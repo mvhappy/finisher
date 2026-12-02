@@ -45,6 +45,11 @@ pub enum PluginFileCall {
         produces: Vec<String>,
         placed: Vec<String>,
     },
+    Matches {
+        path: PathBuf,
+        bytes: u64,
+        blake3: String,
+    },
 }
 
 pub struct PluginFileTask(PluginFileCall);
@@ -87,6 +92,11 @@ impl Task for PluginFileTask {
                         serde_json::from_str(files).map_err(|e| reject(internal(e)))?;
                     encode(&out::check_outputs(out_dir, &files, produces, placed).map_err(reject)?)
                 }
+                PluginFileCall::Matches {
+                    path,
+                    bytes,
+                    blake3,
+                } => encode(&out::file_matches(path, *bytes, blake3).map_err(reject)?),
             },
             || {},
         )
@@ -149,6 +159,22 @@ pub fn plugin_file_outputs(
         files: files_json,
         produces,
         placed,
+    }))
+}
+
+/// Whether `path` is, by fin-shm's rule 1, a file of exactly `bytes` bytes with BLAKE3 `blake3`
+/// (`out::file_matches`): resolves `true` or `false`, or rejects `IO_ERROR`.
+#[napi(catch_unwind)]
+pub fn plugin_file_matches(path: String, bytes: f64, blake3: String) -> AsyncTask<PluginFileTask> {
+    let bytes = if bytes.is_finite() && bytes >= 0.0 {
+        bytes as u64
+    } else {
+        u64::MAX
+    };
+    AsyncTask::new(PluginFileTask(PluginFileCall::Matches {
+        path: path.into(),
+        bytes,
+        blake3,
     }))
 }
 

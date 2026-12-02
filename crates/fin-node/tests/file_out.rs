@@ -15,7 +15,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use fin_plugin_api::protocol::FileOutput;
-use out::check_outputs;
+use out::{check_outputs, file_matches};
 
 const VTT: &str = "WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n";
 
@@ -176,4 +176,21 @@ fn placed_outputs_may_be_gone() {
     )
     .unwrap_err();
     assert_eq!(refused(e), ("subs.vtt".into(), "size".into()));
+}
+
+#[test]
+fn staged_file_matches_only_its_checked_bytes() {
+    let f = fx();
+    let staged = f.out.parent().unwrap().join(".staged.vtt");
+    fs::write(&staged, VTT).unwrap();
+    let hash = blake3::hash(VTT.as_bytes()).to_hex().to_string();
+    assert!(file_matches(&staged, VTT.len() as u64, &hash).unwrap());
+    // Other bytes of the same size, another size, a missing file.
+    let other = blake3::hash(b"x").to_hex().to_string();
+    assert!(!file_matches(&staged, VTT.len() as u64, &other).unwrap());
+    assert!(!file_matches(&staged, VTT.len() as u64 - 1, &hash).unwrap());
+    assert!(!file_matches(&f.out.join("gone.vtt"), 1, &hash).unwrap());
+    // A second link to it is not the file that was checked.
+    fs::hard_link(&staged, f.out.parent().unwrap().join("again.vtt")).unwrap();
+    assert!(!file_matches(&staged, VTT.len() as u64, &hash).unwrap());
 }

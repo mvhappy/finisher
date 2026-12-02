@@ -32,6 +32,10 @@
 //   <direction>NotServed}`: the answer is checked, nothing is committed, placed or reported.
 //   A restart's re-run of this hook (`rerun`, after a crash between a commit and the job's end)
 //   reaches the handler marked so; it must be idempotent by job id (`FileOutputCtx.rerun`).
+// - An export's link, hard link or special file in `out/` is refused by 5C before the hook runs;
+//   its caller gets the export's own error for it, as the export's check would give it
+//   (`plantedOutput`, `jobs/planted.ts`): `FILE_OUTPUT_INVALID {file, reason: link | linked |
+//   notRegular | undeclared}`.
 import { join } from "node:path";
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { FileCommandContribution, FileDirection, FileResult, FileRun, JobRights, Permission } from "@finisher/core-types";
@@ -47,6 +51,7 @@ import { type Invoker, type SessionReach, systemInvoker } from "../../plugins/ho
 import type { PluginTables } from "../../plugins/tables.ts";
 import type { SubmitSpec } from "../api.ts";
 import type { KindSpec } from "../kinds.ts";
+import { setPlantedReader } from "../planted.ts";
 import { installedManifest } from "./analyze.ts";
 
 export const FILE_KIND = "plugin.file";
@@ -144,8 +149,25 @@ function outputOf(d: FileKindDeps, job: JobView & { params: FileRun }, result: u
   });
 }
 
+/** A plain output name (fin-plugin-api's `file_name_ok`, but for Windows' device names). */
+const PLAIN = /^(?!\.)[A-Za-z0-9._-]{1,128}$/u;
+
+/** 5C's refusal of an export's `out/` entry as the export's `FILE_OUTPUT_INVALID` (module docs). */
+export function plantedOutput(e: FinError, job: JobView, result: unknown): FinError | undefined {
+  if ((job.params as Partial<FileRun> | undefined)?.direction !== "export" || e.code !== "JOB_FAILED") return undefined;
+  const d = e.details as { readonly file?: unknown; readonly problem?: unknown } | undefined;
+  if (typeof d?.file !== "string" || !d.file.startsWith("out/")) return undefined;
+  const [name = "", ...below] = d.file.slice("out/".length).split("/");
+  if (name === "") return undefined;
+  const files = (result as { readonly files?: unknown } | null | undefined)?.files;
+  const declared = Array.isArray(files) && files.some((f: unknown) => (f as { readonly name?: unknown } | null)?.name === name);
+  const reason = !declared ? "undeclared" : below.length > 0 ? "notRegular" : d.problem === "link" ? "link" : d.problem === "hardLink" ? "linked" : "notRegular";
+  return finError("FILE_OUTPUT_INVALID", "an output of the export is not what the host accepts", { file: PLAIN.test(name) ? name : "#out", reason }, "the plugin's export wrote other files than it declared; report it to its author");
+}
+
 /** `plugin.file` v1. */
 export function fileKind(d: FileKindDeps): KindSpec<FileRun, unknown> {
+  setPlantedReader(FILE_KIND, plantedOutput);
   const jobsRoot = d.jobsRoot ?? join(d.serverData, "jobs");
   return coldPluginKind<FileRun, unknown>({
     kind: FILE_KIND,

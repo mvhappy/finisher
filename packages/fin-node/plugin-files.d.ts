@@ -28,6 +28,14 @@ export declare function pluginFileStage(root: string, path: string, inDir: strin
 export declare function pluginFileOutputs(outDir: string, files: ReadonlyArray<FileOutput>, produces: ReadonlyArray<string>, placed?: ReadonlyArray<string>): Promise<Array<FileOutput & { readonly blake3?: string }>>;
 
 /**
+ * Whether `path` (absolute, canonical) is, by fin-shm's rule 1 (no link at any component, a
+ * regular file with one link), a file of exactly `bytes` bytes with BLAKE3 `blake3`: an export's
+ * staged copy held to the output that was checked (8L Task 6 review). Missing or breaking the rule:
+ * `false`. Rejects `IO_ERROR`.
+ */
+export declare function pluginFileMatches(path: string, bytes: number, blake3: string): Promise<boolean>;
+
+/**
  * A `plugin.file` job's answer as fin-plugin-api's `FileResult::decode_checked` reads it against
  * its `run` and its command's `produces`: the `FileResult`, or throws `PLUGIN_OUTPUT_INVALID
  * {reason: schema, rule}` (`rule: decode` without the decoder's text) or `FILE_OUTPUT_INVALID

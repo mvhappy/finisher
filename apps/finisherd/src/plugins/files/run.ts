@@ -42,7 +42,7 @@ import { principalClass } from "../host/keys.ts";
 import type { PluginHost } from "../host/processes.ts";
 import { checkBranch, type ReachDeps } from "../host/reach.ts";
 import { requirePermission, type SessionReach } from "../host/rights.ts";
-import { exportTarget, placeExport } from "./export.ts";
+import { type ExportHooks, exportTarget, placeExport } from "./export.ts";
 import { type FileSource, measureFileInput } from "./input.ts";
 
 export interface FileRunDeps {
@@ -63,6 +63,10 @@ export interface FileRunDeps {
   readonly seenOf?: (p: Principal, projectId: string, branch: string) => HostCommit["seen"];
   /** The server's data: no export is placed in it, and its commit temporaries are recorded there. */
   readonly serverData?: string;
+  /** The start-up sweep of export commit temporaries, awaited before an export's record changes. */
+  readonly swept?: PromiseLike<unknown>;
+  /** Test seams of an export's placement. */
+  readonly exportHooks?: ExportHooks;
 }
 
 export interface FileImportRequest {
@@ -235,7 +239,7 @@ export function makeFileRun(d: FileRunDeps) {
 
   /** The kind's export handler: the outputs placed (`placeExport`). */
   const exportDirection: FileDirectionHandler = (ctx) =>
-    d.serverData === undefined ? Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not run file exports", { kind: "plugin.file", reason: "exportNotServed" })) : placeExport({ serverData: d.serverData }, ctx);
+    d.serverData === undefined ? Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not run file exports", { kind: "plugin.file", reason: "exportNotServed" })) : placeExport({ serverData: d.serverData, ...(d.swept === undefined ? {} : { swept: d.swept }), ...(d.exportHooks === undefined ? {} : { hooks: d.exportHooks }) }, ctx);
 
   return { runImport, runExport, directions: { import: importDirection, export: exportDirection } };
 }

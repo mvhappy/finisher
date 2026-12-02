@@ -49,17 +49,20 @@ export interface SourceRequest {
 const notAllowed = (path: string, reason: string): FinError =>
   finError("PATH_NOT_ALLOWED", `${path} is not a file this caller may import from`, { path, reason }, "name a file this caller may read (an agent: under workspace/<session>/… or workspace/shared/…)");
 
+/** The session an agent principal's workspace folder is (an MCP client has none). */
+export const ownSession = (p: Principal): string | undefined => (isAgentSession(p) ? p.id : undefined);
+
 /**
- * Where `path` (absolute, or relative to `projectDir`) lies for an agent (`agent`, `mcp`): beneath
- * its own session's folder or `workspace/shared/` (`root`, canonical, not a link itself), or why
- * not (`outsideWorkspace`, `otherSession`, `linkedFolder`). `folder` (an export's destination,
- * 8L Task 6) also admits that folder itself, and one not made yet.
+ * Where `path` (absolute, or relative to `projectDir`) lies for an agent (`agent`, `mcp`) whose
+ * own session is `own` (`ownSession`): beneath its session's folder or `workspace/shared/` (`root`,
+ * canonical, not a link itself), or why not (`outsideWorkspace`, `otherSession`, `linkedFolder`).
+ * `folder` (an export's destination, 8L Task 6) also admits that folder itself, and one not made
+ * yet.
  */
-export async function agentWorkspaceOf(principal: Principal, projectDir: string, path: string, o: { readonly folder?: boolean } = {}): Promise<FileSource | { readonly reason: string }> {
+export async function agentWorkspaceOf(own: string | undefined, projectDir: string, path: string, o: { readonly folder?: boolean } = {}): Promise<FileSource | { readonly reason: string }> {
   const t = await workspaceTarget(projectDir, path);
   if (t === undefined) return { reason: "outsideWorkspace" };
   // `workspace/<session>/…` is that session's alone: an agent's own, never an MCP client's.
-  const own = isAgentSession(principal) ? principal.id : undefined;
   if (t.sessionId !== undefined && t.sessionId !== own) return { reason: "otherSession" };
   // Directly under `workspace/` is no session's and not shared.
   const folder = join(t.root, t.sessionId ?? "shared");
@@ -73,7 +76,7 @@ export async function agentWorkspaceOf(principal: Principal, projectDir: string,
 /** An agent's source: beneath its own session's folder or `workspace/shared/`, that folder canonical. */
 function workspaceSource(r: SourceRequest): Effect.Effect<FileSource, FinError> {
   return Effect.gen(function* () {
-    const w = yield* Effect.promise(() => agentWorkspaceOf(r.principal, r.projectDir, r.path));
+    const w = yield* Effect.promise(() => agentWorkspaceOf(ownSession(r.principal), r.projectDir, r.path));
     if ("reason" in w) return yield* Effect.fail(notAllowed(r.path, w.reason));
     return w;
   });

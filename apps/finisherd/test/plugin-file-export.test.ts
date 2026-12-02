@@ -1,17 +1,18 @@
 // A file export's placement (8L Task 6, Decision 6): the plugin reads the branch snapshot held at
 // submit and writes its declared files to `out/`; after its process exited the host holds `out/`
 // to the answer (fin-shm's rule 1, the declared size, a declared type's extension, nothing else:
-// `FILE_OUTPUT_INVALID {file, reason}`; a symlink or a hard link in `out/` is refused before that
-// by 5C's own walk of the job directory, `JOB_FAILED {problem}`) and copies each into
-// `workspace/shared/exports/<plugin-local>/<name>` (or a person's `out`) under `exportDestination`'s
-// rules, never over a file there (a taken name gains `-<n>`); the answer names each file as placed,
-// relative to the project. An agent's (here an MCP client's) folder stays in its workspace. The
+// `FILE_OUTPUT_INVALID {file, reason}`, 5C's own refusal of a link in `out/` read the same way)
+// and moves each into `workspace/shared/exports/<plugin-local>/<name>` (or a person's `out`) under
+// `exportDestination`'s rules, walked from a pinned folder without following a link, never over a
+// file there or at a project state file's name (a taken name gains `-<n>`); the answer names each
+// file as placed, relative to the project. An agent's (here an MCP client's) folder stays in its
+// workspace. A re-run after a crash answers only what it can prove this job placed. The
 // fixture plugin (the 8B probe) is installed straight into the control tables through the cold rig
 // (`fileCommands` is not consumable until Task 7), under the real plugin host, job engine and
 // project registry. Every wait is on a gate the test opens or a state it polls, never on the clock.
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { defaultScopes, type FinError, type JobView, type Principal } from "@finisher/contracts";
 import type { CommittedTx, FileExported, FileRun, Permission } from "@finisher/core-types";
 import { Effect, Exit, Fiber, Scope } from "effect";
@@ -19,7 +20,8 @@ import { afterEach, describe, expect, test } from "vitest";
 import { authorOf } from "../src/chain/policy.ts";
 import type { KindSpec } from "../src/jobs/kinds.ts";
 import { FILE_KIND, type FileOutputCtx, fileKind } from "../src/jobs/kinds/plugin.file.ts";
-import { exportTarget } from "../src/plugins/files/export.ts";
+import { readExportRecord } from "../src/media/destination.ts";
+import { type ExportHooks, exportTarget } from "../src/plugins/files/export.ts";
 import { makeFileRun } from "../src/plugins/files/run.ts";
 import { LOCAL } from "../src/principal.ts";
 import { makeProjectRegistry, type ProjectRegistryShape } from "../src/projects.ts";
@@ -31,6 +33,7 @@ const LONG = 60_000;
 const VTT = "WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n";
 const ARGS = { type: "object", additionalProperties: true, properties: {} };
 const EXPORT = { name: "vtt", title: "Export VTT", direction: "export", produces: ["text/vtt"], args: ARGS };
+const JSON_EXPORT = { name: "json", title: "Export JSON", direction: "export", produces: ["application/json"], args: ARGS };
 const GRANTS: Permission[] = [{ perm: "project:read" }];
 /** Where the probe's exports go by default (`<plugin-local>` of `@test/probe`). */
 const EXPORTS = "workspace/shared/exports/probe";
@@ -54,9 +57,11 @@ interface Rig {
   readonly asset: string;
   readonly kind: KindSpec;
   readonly files: ReturnType<typeof makeFileRun>;
+  /** The placement's test seams (set per test). */
+  readonly hooks: ExportHooks;
   as(p: Principal): void;
   /** An export of `probe` (the probe's `args.probe`) as the current invoker, to `out` if given. */
-  run(probe: Record<string, unknown>, out?: string): Promise<Exit.Exit<FileExported, FinError>>;
+  run(probe: Record<string, unknown>, out?: string, command?: Record<string, unknown>): Promise<Exit.Exit<FileExported, FinError>>;
   head(): Promise<number>;
   commit(t: Record<string, unknown>): Promise<CommittedTx>;
   /** The export jobs, newest last. */
@@ -69,12 +74,12 @@ interface Rig {
   ls(rel: string): string[];
 }
 
-async function rig(): Promise<Rig> {
+async function rig(o: { readonly swept?: PromiseLike<unknown> } = {}): Promise<Rig> {
   let files: ReturnType<typeof makeFileRun> | undefined;
   let tables: ColdRig["tables"] | undefined;
   let kind: KindSpec | undefined;
   const cold = await coldRig({
-    manifest: { contributes: { fileCommands: [EXPORT] } },
+    manifest: { contributes: { fileCommands: [EXPORT, JSON_EXPORT] } },
     register: (r, host, serverData) => {
       kind = fileKind({ serverData, host, tables: { installedFull: (id) => tables?.installedFull(id) }, directions: { export: (ctx: FileOutputCtx) => files!.directions.export(ctx) } }) as unknown as KindSpec;
       r.registerKind(kind);
@@ -99,7 +104,8 @@ async function rig(): Promise<Rig> {
     reach: { subtree: (_p, _root, _project, branch) => Effect.succeed(branch) },
     snapshot: (id, branch) => projects.snapshot(id, branch),
   });
-  files = makeFileRun({ host: cold.host, engine: cold.engine, projects, authorOf, serverData: cold.serverData });
+  const hooks: ExportHooks = {};
+  files = makeFileRun({ host: cold.host, engine: cold.engine, projects, authorOf, serverData: cold.serverData, exportHooks: hooks, ...(o.swept === undefined ? {} : { swept: o.swept }) });
   return {
     cold,
     projects,
@@ -108,11 +114,12 @@ async function rig(): Promise<Rig> {
     asset: committed.bindings["$a"]!,
     kind: kind!,
     files,
+    hooks,
     as(p) {
       live = p;
     },
-    run: (probe, out) =>
-      Effect.runPromiseExit(files!.runExport(live, { projectId, plugin: { id: ID, version: VERSION, grants: [...GRANTS] }, command: EXPORT as never, args: { probe }, ...(out === undefined ? {} : { out }) })),
+    run: (probe, out, command = EXPORT) =>
+      Effect.runPromiseExit(files!.runExport(live, { projectId, plugin: { id: ID, version: VERSION, grants: [...GRANTS] }, command: command as never, args: { probe }, ...(out === undefined ? {} : { out }) })),
     head: async () => (await Effect.runPromise(projects.snapshot(projectId, "main"))).rev,
     commit: (t) => Effect.runPromise(projects.commit(projectId, t)) as Promise<CommittedTx>,
     jobs: () => cold.engine.list({ limit: 50 }).jobs.filter((j) => j.kind === FILE_KIND).sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1)),
@@ -130,6 +137,29 @@ const errorOf = (e: Exit.Exit<unknown, FinError>): FinError | undefined => (Exit
 /** A probe that writes `subs.vtt` and declares it. */
 const subs = (more: Record<string, unknown> = {}) => ({ outputs: [{ name: "subs.vtt", text: VTT }], answer: { direction: "export", files: [{ name: "subs.vtt", mediaType: "text/vtt", bytes: VTT.length }] }, ...more });
 const placedAt = (path: string) => ({ external: false, path });
+
+/** A JSON export of one file `name`. */
+const json = (name: string) => ({ outputs: [{ name, text: "{}" }], answer: { direction: "export", files: [{ name, mediaType: "application/json", bytes: 2 }] } });
+
+interface Direct {
+  readonly id: string;
+  readonly out: string;
+  /** The kind's export handler on this job (`rerun` as a restart runs it). */
+  call(rerun: boolean): Promise<Exit.Exit<FileExported, FinError>>;
+}
+
+/** A job directory of the test's own, its `out/` holding `files`, for the export handler run directly. */
+async function direct(r: Rig, id = "01jobrerun0000000000000000", files: Record<string, string> = { "subs.vtt": VTT }): Promise<Direct> {
+  const jobs = realpathSync(mkdtempSync(join(tmpdir(), "fin-file-export-jobs-")));
+  cleanups.push(() => rmSync(jobs, { recursive: true, force: true }));
+  const out = join(jobs, id, "out");
+  mkdirSync(out, { recursive: true });
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(out, name), text);
+  const target = await Effect.runPromise(exportTarget({ principal: LOCAL, projectDir: r.dir, pluginId: ID, protect: [r.cold.serverData] }));
+  const job = { id, kind: FILE_KIND, owner: { kind: "local", id: "local" }, project: r.projectId, params: { command: "vtt", direction: "export", args: {} } } as unknown as FileOutputCtx["job"];
+  const result = { direction: "export", files: Object.entries(files).map(([name, text]) => ({ name, mediaType: "text/vtt", bytes: Buffer.byteLength(text) })) } as FileOutputCtx["result"];
+  return { id, out, call: (rerun) => Effect.runPromiseExit(r.files.directions.export({ job, result, outDir: out, command: EXPORT as never, rerun, host: { out: target } }) as Effect.Effect<FileExported, FinError>) };
+}
 
 /** The export job after the first `before` once its probe wrote its outputs (and is held on its gate). */
 async function written(r: Rig, before: number): Promise<JobView> {
@@ -190,23 +220,25 @@ describe("plugin.file export", () => {
       };
       const reason = (file: string, why: string) => ({ code: "FILE_OUTPUT_INVALID", details: { file, reason: why } });
       // A link, planted where the declared file was once the plugin wrote it: 5C's walk of the job
-      // directory refuses it before the export's check (which refuses it `link` as well, and a
-      // reparse point `lstat` does not see: `tests/file_out.rs`).
+      // directory refuses it first, and the caller gets the export's own reason (as the export's
+      // check gives it for a reparse point `lstat` does not see: `tests/file_out.rs`).
       const link = await refusal(subs(), (out) => {
         unlinkSync(join(out, "subs.vtt"));
         symlinkSync(join(elsewhere, "secret.vtt"), join(out, "subs.vtt"));
       });
-      expect(link).toMatchObject({ code: "JOB_FAILED", details: { problem: "link" } });
+      expect(link).toMatchObject(reason("subs.vtt", "link"));
+      // A link the answer does not declare is undeclared.
+      const stray = await refusal(subs(), (out) => symlinkSync(join(elsewhere, "secret.vtt"), join(out, "stray.vtt")));
+      expect(stray).toMatchObject(reason("stray.vtt", "undeclared"));
       // A folder of the declared name.
       const dir = await refusal(subs(), (out) => {
         unlinkSync(join(out, "subs.vtt"));
         mkdirSync(join(out, "subs.vtt"));
       });
       expect(dir).toMatchObject(reason("subs.vtt", "notRegular"));
-      // A second link to the declared file (from outside `out/`): refused by the same walk
-      // (`linked` in the export's own check).
+      // A second link to the declared file (from outside `out/`): refused by the same walk, read the same way.
       const linked = await refusal(subs(), (out) => linkSync(join(out, "subs.vtt"), join(out, "..", "hard.vtt")));
-      expect(linked).toMatchObject({ code: "JOB_FAILED", details: { problem: "hardLink" } });
+      expect(linked).toMatchObject(reason("subs.vtt", "linked"));
       // Rewritten after the answer was sent, before the process exited: checked after exit.
       const size = await refusal(subs({ rewrite: { name: "subs.vtt", text: `${VTT}more\n` } }));
       expect(size).toMatchObject(reason("subs.vtt", "size"));
@@ -244,24 +276,208 @@ describe("plugin.file export", () => {
     "export_rerun_answers_placed_files",
     async () => {
       const r = await rig();
-      // A restart's re-run of the handler (`rerun`), its job directory as the crash left it.
-      const jobs = realpathSync(mkdtempSync(join(tmpdir(), "fin-file-export-jobs-")));
-      cleanups.push(() => rmSync(jobs, { recursive: true, force: true }));
-      const out = join(jobs, "01jobrerun0000000000000000", "out");
-      mkdirSync(out, { recursive: true });
-      writeFileSync(join(out, "subs.vtt"), VTT);
-      const target = await Effect.runPromise(exportTarget({ principal: LOCAL, projectDir: r.dir, pluginId: ID, protect: [r.cold.serverData] }));
-      const job = { id: "01jobrerun0000000000000000", kind: FILE_KIND, owner: { kind: "local", id: "local" }, project: r.projectId, params: { command: "vtt", direction: "export", args: {} } } as unknown as FileOutputCtx["job"];
-      const ctx = (rerun: boolean): FileOutputCtx => ({ job, result: subs().answer as FileOutputCtx["result"], outDir: out, command: EXPORT as never, rerun, host: { out: target } });
+      const d = await direct(r);
       const placed = [{ name: "subs.vtt", mediaType: "text/vtt", bytes: VTT.length, placed: placedAt(`${EXPORTS}/subs.vtt`) }];
-      expect(await Effect.runPromise(r.files.directions.export(ctx(false)))).toEqual({ files: placed });
-      // Placed and gone from `out/`: answered as placed, never placed again.
-      expect(await Effect.runPromise(r.files.directions.export(ctx(true)))).toEqual({ files: placed });
-      // Copied but still in `out/` (a crash before the copy's source was removed): the same.
-      writeFileSync(join(out, "subs.vtt"), VTT);
-      expect(await Effect.runPromise(r.files.directions.export(ctx(true)))).toEqual({ files: placed });
-      expect(existsSync(join(out, "subs.vtt"))).toBe(false);
+      expect(value(await d.call(false))).toEqual({ files: placed });
+      // Placed and gone from `out/`: a restart's re-run answers it as placed, never places it again.
+      expect(value(await d.call(true))).toEqual({ files: placed });
       expect(r.ls(EXPORTS)).toEqual(["subs.vtt"]);
+    },
+    LONG,
+  );
+
+  test(
+    "replay_after_a_crash_before_the_move_takes_no_file_already_there",
+    async () => {
+      const r = await rig();
+      // The same bytes already lie at the name the export would take: not this job's file.
+      mkdirSync(join(r.dir, EXPORTS), { recursive: true });
+      writeFileSync(join(r.dir, EXPORTS, "subs.vtt"), VTT);
+      const d = await direct(r);
+      let crash = true;
+      r.hooks.moving = () => {
+        if (!crash) return;
+        crash = false;
+        throw new Error("the server stopped before the move");
+      };
+      expect(Exit.isFailure(await d.call(false))).toBe(true);
+      expect(existsSync(join(d.out, "subs.vtt"))).toBe(true);
+      // The re-run places the file itself, under a free name, and leaves the other file alone.
+      expect(value(await d.call(true)).files[0]?.placed).toEqual(placedAt(`${EXPORTS}/subs-1.vtt`));
+      expect(r.ls(EXPORTS)).toEqual(["subs-1.vtt", "subs.vtt"]);
+      expect(existsSync(join(d.out, "subs.vtt"))).toBe(false);
+    },
+    LONG,
+  );
+
+  test(
+    "replay_refuses_a_placement_it_cannot_verify",
+    async () => {
+      const r = await rig();
+      const d = await direct(r);
+      expect(value(await d.call(false)).files[0]?.placed).toEqual(placedAt(`${EXPORTS}/subs.vtt`));
+      // Replaced since by another file (another inode, the same bytes): not what this job placed,
+      // and its source is gone, so the re-run refuses rather than answer it.
+      const other = join(r.dir, EXPORTS, "other.tmp");
+      writeFileSync(other, VTT);
+      renameSync(other, join(r.dir, EXPORTS, "subs.vtt"));
+      expect(errorOf(await d.call(true))).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "changed" } });
+    },
+    LONG,
+  );
+
+  test(
+    "copy_interrupted_around_final_placement_completes",
+    async () => {
+      const r = await rig();
+      // Copied across volumes (forced), the server stopped before the final rename: the re-run finishes it.
+      r.hooks.forceCopy = true;
+      const before = await direct(r, "01jobbefore000000000000000");
+      let crash = true;
+      r.hooks.moving = (step) => {
+        if (step !== "place" || !crash) return;
+        crash = false;
+        throw new Error("the server stopped before the final rename");
+      };
+      expect(Exit.isFailure(await before.call(false))).toBe(true);
+      expect(value(await before.call(true)).files[0]?.placed).toEqual(placedAt(`${EXPORTS}/subs.vtt`));
+      // Stopped after the final rename, before it was recorded: answered from the file's identity.
+      delete r.hooks.moving;
+      crash = true;
+      r.hooks.moved = (step) => {
+        if (step !== "place" || !crash) return;
+        crash = false;
+        throw new Error("the server stopped after the final rename");
+      };
+      const after = await direct(r, "01jobafter0000000000000000");
+      expect(Exit.isFailure(await after.call(false))).toBe(true);
+      expect(value(await after.call(true)).files[0]?.placed).toEqual(placedAt(`${EXPORTS}/subs-1.vtt`));
+      // Nothing staged is left, and nothing was placed twice.
+      expect(r.ls(EXPORTS)).toEqual(["subs-1.vtt", "subs.vtt"]);
+      for (const d of [before, after]) expect(existsSync(join(d.out, "subs.vtt"))).toBe(false);
+    },
+    LONG,
+  );
+
+  test(
+    "every_move_registered_after_the_sweep",
+    async () => {
+      // The start-up sweep of commit temporaries, a thenable that notes it was awaited.
+      let awaited = false;
+      const swept: PromiseLike<unknown> = {
+        then: (ok) => {
+          awaited = true;
+          return Promise.resolve(ok?.(undefined));
+        },
+      } as PromiseLike<unknown>;
+      const r = await rig({ swept });
+      const d = await direct(r);
+      const seen: string[] = [];
+      r.hooks.moving = async (step, to) => {
+        // Before any record changes, the sweep ran; every move (a copy may leave a temporary
+        // beside its target) is in the record first, whatever the volumes.
+        if (!awaited) throw new Error("the record changed before the sweep ran");
+        const entry = (await readExportRecord(r.cold.serverData)).find((e) => e.job === d.id);
+        if (entry?.path !== to) throw new Error(`the ${step} move to ${to} is not in the record`);
+        seen.push(step);
+      };
+      value(await d.call(false));
+      expect(seen).toEqual(["stage", "place"]);
+      // Once placed, its entry is settled (prunable).
+      expect((await readExportRecord(r.cold.serverData)).find((e) => e.job === d.id)).toMatchObject({ settled: true });
+    },
+    LONG,
+  );
+
+  test(
+    "concurrent_exports_never_share_a_name",
+    async () => {
+      const r = await rig();
+      const a = await direct(r, "01jobconcurrenta0000000000");
+      const b = await direct(r, "01jobconcurrentb0000000000");
+      // Both reach their final rename together.
+      let arrived = 0;
+      let release: () => void = () => undefined;
+      const both = new Promise<void>((ok) => (release = ok));
+      r.hooks.moving = async (step) => {
+        if (step !== "place") return;
+        if (++arrived === 2) release();
+        await both;
+      };
+      const placed = (await Promise.all([a.call(false), b.call(false)])).map((e) => value(e).files[0]?.placed.path).sort();
+      expect(placed).toEqual([`${EXPORTS}/subs-1.vtt`, `${EXPORTS}/subs.vtt`]);
+      for (const n of ["subs.vtt", "subs-1.vtt"]) expect(readFileSync(join(r.dir, EXPORTS, n), "utf8")).toBe(VTT);
+      expect(r.ls(EXPORTS)).toEqual(["subs-1.vtt", "subs.vtt"]);
+    },
+    LONG,
+  );
+
+  test(
+    "protected_state_names_refused",
+    async () => {
+      const r = await rig();
+      // The project's own folder: a state file's name is never taken, in any case, suffixed or not.
+      for (const name of ["finisher.rules.json", "FINISHER.Rules.json", "finisher.remembered.json"]) {
+        expect(errorOf(await r.run(json(name), ".", JSON_EXPORT)), name).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "protected" } });
+      }
+      expect(r.ls(".").filter((n) => n.toLowerCase().startsWith("finisher.r"))).toEqual(r.ls(".").filter((n) => ["finisher.rules.json", "finisher.remembered.json"].includes(n)));
+      expect(existsSync(join(r.dir, "finisher.remembered.json"))).toBe(false);
+      // The same name in a folder of its own is no state file.
+      expect(value(await r.run(json("finisher.rules.json"), "deliver", JSON_EXPORT)).files[0]?.placed).toEqual(placedAt("deliver/finisher.rules.json"));
+    },
+    LONG,
+  );
+
+  test(
+    "agent_out_link_in_workspace_refused",
+    async () => {
+      const r = await rig();
+      r.as(mcp());
+      const s2 = join(r.dir, "workspace", "s2");
+      symlinkSync(s2, join(r.dir, "workspace", "shared", "to-s2"));
+      // At the run: a link below the folder it may use is never followed, there or deeper.
+      for (const out of ["workspace/shared/to-s2", "workspace/shared/to-s2/deeper"]) {
+        expect(errorOf(await r.run(subs(), out)), out).toMatchObject({ code: "PATH_NOT_ALLOWED", details: { reason: "linkedFolder" } });
+      }
+      expect(r.jobs()).toEqual([]);
+      // Swapped for a link after the checks, before the move: the walk from the pinned folder refuses it.
+      const mine = join(r.dir, "workspace", "shared", "mine");
+      mkdirSync(mine);
+      let swap = true;
+      r.hooks.moving = () => {
+        if (!swap) return;
+        swap = false;
+        rmSync(mine, { recursive: true });
+        symlinkSync(s2, mine);
+      };
+      expect(errorOf(await r.run(subs(), "workspace/shared/mine"))).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "protected" } });
+      expect(readdirSync(s2)).toEqual([]);
+    },
+    LONG,
+  );
+
+  test(
+    "person_out_swapped_for_link_refused",
+    async () => {
+      const r = await rig();
+      const assets = join(r.dir, "assets");
+      const deliver = join(r.dir, "deliver");
+      mkdirSync(deliver);
+      let swap: (() => void) | undefined = () => {
+        rmSync(deliver, { recursive: true });
+        symlinkSync(assets, deliver);
+      };
+      r.hooks.moving = () => {
+        swap?.();
+        swap = undefined;
+      };
+      // The checked folder swapped for a link to `assets/` before the move: nothing lands there.
+      expect(errorOf(await r.run(subs(), "deliver"))).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "protected" } });
+      expect(readdirSync(assets)).toEqual([]);
+      // A folder the placement makes: a link put where it goes is never followed either.
+      swap = () => symlinkSync(assets, join(r.dir, "later"));
+      expect(errorOf(await r.run(subs(), `later${sep}sub`))).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "protected" } });
+      expect(readdirSync(assets)).toEqual([]);
     },
     LONG,
   );

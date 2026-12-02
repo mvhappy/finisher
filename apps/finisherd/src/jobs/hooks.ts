@@ -9,6 +9,7 @@ import { Cause, Effect, Exit, Fiber } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import { checkNoLinks, type JobDirs, jobDirs } from "./files.ts";
 import { checkTree, openMapped } from "./fsafe.ts";
+import { plantedError } from "./planted.ts";
 import { helperNames } from "./helpers.ts";
 import { type KindSpec, resolveOrFn } from "./kinds.ts";
 import type { RunControl } from "./run-control.ts";
@@ -97,7 +98,8 @@ function layout(kind: KindSpec, row: JobRow): { files: ReadonlyArray<MappedFile>
  * job ended with `ready`) and still holds whatever it opened, `out/` files included, so a hook
  * that moves a file out of the directory must copy it (`commitJobOutput(…, copy)`), never rename
  * it into the worker's reach. The directory is checked first (a link, FIFO or hard link a
- * worker planted fails the job, `JOB_FAILED`, and the hook never runs); then `onSucceeded`. Answers the final result (the hook's replacement,
+ * worker planted fails the job, `JOB_FAILED` or its kind's reading of it, `planted.ts`, and the
+ * hook never runs); then `onSucceeded`. Answers the final result (the hook's replacement,
  * if any) or the failure. A restart's re-run (`rerun`) goes the same way.
  */
 export async function runOnSucceeded(
@@ -117,7 +119,7 @@ export async function runOnSucceeded(
     await checkNoLinks(dirs.job, ["tmp/", ...files.map((f) => f.name), ...helperNames(l.helpers)]);
     await checkTree(dirs.job, files);
   } catch (e) {
-    return { ok: false, error: toFinError(e) };
+    return { ok: false, error: plantedError(kind.kind, toFinError(e), row as JobView, result) };
   }
   // `out/` back on this host before the hook reads it (#327: the local materialiser's is nothing).
   const m = env.registry.family(kind.family)?.materialiser;

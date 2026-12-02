@@ -5389,7 +5389,7 @@
     },
     "ExportDestination": {
       "additionalProperties": false,
-      "description": "`EXPORT_DESTINATION`: a look's or an export's destination it may not write. The preflight\nnames every problem (`reasons`; `reason` the first: `exists`, `protected`, `notWritable`,\n`name`, `space` with the `space` rows) and the `file`; the commit (`media.render.ts`) one\n`reason` and the `file`; a look's frames folder `dir` with the guard's `reason` (or an errno),\nor `reason: framesWithheld` with the agent's `session` or the unverified peer's `cause`.\n`file` and `dir` are locations a plugin caller does not see (`plugins/scrub.ts`).",
+      "description": "`EXPORT_DESTINATION`: a look's or an export's destination it may not write. The preflight\nnames every problem (`reasons`; `reason` the first: `exists`, `protected`, `notWritable`,\n`name`, `space` with the `space` rows) and the `file`; the commit (`media.render.ts`) one\n`reason` and the `file`; a look's frames folder `dir` with the guard's `reason` (or an errno),\nor `reason: framesWithheld` with the agent's `session` or the unverified peer's `cause`; a file\ncommand's export (8L Task 6) a `reason` and the `file`, `changed` when a re-run cannot prove\nthe file placed is still this job's.\n`file` and `dir` are locations a plugin caller does not see (`plugins/scrub.ts`).",
       "properties": {
         "asset": {
           "type": [
@@ -6275,7 +6275,7 @@
           "type": "string"
         },
         "reason": {
-          "description": "Why (Tasks 2, 6): `name` (not `[A-Za-z0-9._-]{1,128}`), `extension` (no declared\n`produces` type has it), `missing` (declared but not in `out/`), `link` (a link at any\ncomponent, `fin-shm` rule 1), `notRegular` (not a regular file), `linked` (more than one\nlink), `size` (not the declared bytes), `undeclared` (in `out/` but not declared; a name\nthat is not plain is `#out`), `tooMany` (over 16 files), `tooLarge` (over 1 GiB\ntogether), `duplicate` (declared twice).",
+          "description": "Why (Tasks 2, 6): `name` (not `[A-Za-z0-9._-]{1,128}`), `extension` (no declared\n`produces` type has it), `missing` (declared but not in `out/`), `link` (a link at any\ncomponent, `fin-shm` rule 1), `notRegular` (not a regular file), `linked` (more than one\nlink), `size` (not the declared bytes), `undeclared` (in `out/` but not declared; a name\nthat is not plain is `#out`), `changed` (its bytes changed while it was placed), `tooMany` (over 16 files), `tooLarge` (over 1 GiB\ntogether), `duplicate` (declared twice).",
           "type": "string"
         }
       },

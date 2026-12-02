@@ -71,8 +71,21 @@ fn hashed(out: &Path, f: &FileOutput, may_be_gone: bool) -> Result<Option<String
         }
         Err(e) => return Err(e),
     };
+    match exact_hash(file, f.bytes) {
+        Ok(Some(hex)) => Ok(Some(hex)),
+        Ok(None) => Err(invalid(&f.name, "size")),
+        Err(e) => Err(
+            CoreError::new("IO_ERROR", "an export's output could not be read").with_details(
+                json!({ "path": format!("out/{}", f.name), "cause": e.kind().to_string() }),
+            ),
+        ),
+    }
+}
+
+/// The BLAKE3 of `file` read whole, when it is exactly `bytes` long (`None` otherwise).
+fn exact_hash(file: std::fs::File, bytes: u64) -> io::Result<Option<String>> {
     let mut hasher = blake3::Hasher::new();
-    let mut reader = file.take(f.bytes.saturating_add(1));
+    let mut reader = file.take(bytes.saturating_add(1));
     let mut buf = vec![0u8; 1 << 16];
     let mut read: u64 = 0;
     loop {
@@ -80,18 +93,32 @@ fn hashed(out: &Path, f: &FileOutput, may_be_gone: bool) -> Result<Option<String
             Ok(0) => break,
             Ok(n) => n,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => {
-                return Err(CoreError::new("IO_ERROR", "an export's output could not be read")
-                    .with_details(json!({ "path": format!("out/{}", f.name), "cause": e.kind().to_string() })));
-            }
+            Err(e) => return Err(e),
         };
         hasher.update(&buf[..n]);
         read += n as u64;
     }
-    if read != f.bytes {
-        return Err(invalid(&f.name, "size"));
-    }
-    Ok(Some(hasher.finalize().to_hex().to_string()))
+    Ok((read == bytes).then(|| hasher.finalize().to_hex().to_string()))
+}
+
+/// Whether `path` (absolute, canonical) is, by fin-shm's rule 1 (no link at any component, a
+/// regular file with one link), a file of exactly `bytes` bytes with BLAKE3 `blake3`: an export's
+/// staged copy held to the output that was checked before it is placed (8L Task 6 review). A file
+/// that is missing or breaks the rule is `false`; an I/O failure is `IO_ERROR`.
+pub fn file_matches(path: &Path, bytes: u64, blake3: &str) -> Result<bool, CoreError> {
+    let file = match fin_shm::checked_open(path, bytes) {
+        Ok(file) => file,
+        Err(e) if e.code == fin_shm::SHM_REFUSED && e.details["reason"] != "io" => {
+            return Ok(false);
+        }
+        Err(e) => return Err(e),
+    };
+    exact_hash(file, bytes)
+        .map(|h| h.as_deref() == Some(blake3))
+        .map_err(|e| {
+            CoreError::new("IO_ERROR", "an export's staged file could not be read")
+                .with_details(json!({ "cause": e.kind().to_string() }))
+        })
 }
 
 /// The declared `files` held to `out_dir` (the job's `out/`; module docs), in their order.

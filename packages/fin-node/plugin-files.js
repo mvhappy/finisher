@@ -17,6 +17,11 @@ export async function pluginFileOutputs(outDir, files, produces, placed = []) {
   return JSON.parse(await call(native.pluginFileOutputs(outDir, JSON.stringify(files), [...produces], [...placed])));
 }
 
+/** Whether `path` is, by fin-shm's rule 1, exactly `bytes` with BLAKE3 `blake3`; see `plugin-files.d.ts`. */
+export async function pluginFileMatches(path, bytes, blake3) {
+  return JSON.parse(await call(native.pluginFileMatches(path, bytes, blake3)));
+}
+
 /** A `plugin.file` job's answer decoded and checked against its run; see `plugin-files.d.ts`. */
 export function pluginFileResultCheck(result, run, produces) {
   return JSON.parse(sync(() => native.pluginFileResultCheck(JSON.stringify(result ?? null), JSON.stringify(run), [...produces])));
