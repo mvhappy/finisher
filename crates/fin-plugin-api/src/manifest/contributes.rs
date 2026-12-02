@@ -366,9 +366,9 @@ impl<'de> Deserialize<'de> for Contributes {
 
 /// Contributions by kind (spec §4.2): the kinds this host consumes. Validation refuses any
 /// other key as `PLUGIN_CONTRIBUTION_UNSUPPORTED`.
-// The schema of `Contributes`, which serialises by hand. `roles`, `prompts` and `skills` join it
-// with the commit that consumes each (8J Tasks 9 to 11), and 8I's `settings`, `profiles` and
-// `suggestions` join it in the commit that consumes each (Tasks 12–14), with its feature row:
+// The schema of `Contributes`, which serialises by hand. 8I's `settings`, `profiles` and
+// `suggestions` join it in the commit that consumes each (Tasks 12–14), with its feature row,
+// and 8J's `roles`, `prompts` and `skills` with the commit that consumes each (Tasks 9 to 11):
 // the manifest schema lists only what a host accepts (`tests/manifest_freeze.rs`), and their own
 // types are exported on their own (`export_schema`). `ui` joins it with the first `ui.*`
 // kind the host consumes, never before: `tests/manifest_freeze.rs` needs a `kind:ui.*` id in
