@@ -332,13 +332,13 @@ describe("the trust screen and the trust record", () => {
     db.close();
   });
 
-  test("agent 0023: customiseHash is NULL on a trust row made before it", () => {
+  test("agent 0024: customiseHash is NULL on a trust row made before it", () => {
     const db = new DatabaseSync(":memory:");
-    const before = AGENT_MIGRATIONS.slice(0, 22);
+    const before = AGENT_MIGRATIONS.slice(0, 23);
     for (const m of before) m.up(db);
     db.prepare("INSERT INTO project_trust (projectId, rulesHash, trustedAt, by) VALUES (?, ?, ?, ?)").run(P, "none", 1, "person:me");
-    AGENT_MIGRATIONS[22]!.up(db);
-    expect(AGENT_MIGRATIONS[22]!.n).toBe(23);
+    AGENT_MIGRATIONS[23]!.up(db);
+    expect(AGENT_MIGRATIONS[23]!.n).toBe(24);
     expect(new RuleStore(db).trustOf(P)?.customiseHash).toBeUndefined();
     db.close();
   });

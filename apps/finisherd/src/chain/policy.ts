@@ -6,6 +6,9 @@
 import { type FinError, type FinRpcTag, isCredential, type Principal, type RpcRule, type RuleFacts, type RuleLayer } from "@finisher/contracts";
 import type { WriteGuard } from "@finisher/core-types";
 import { Effect } from "effect";
+import type { PluginAuthorization, RunAuthorization } from "../agent/egress-authorization.ts";
+import type { EgressBinding } from "../agent/rules.ts";
+import type { AgentOrigin } from "../connections.ts";
 import { branchNotAllowed } from "./fixes.ts";
 import { protectedBranches } from "./protected.ts";
 import { type ChainProjects, type ChainReviews, resolveWrites } from "./resolve.ts";
@@ -19,6 +22,14 @@ export interface Ask {
   readonly command?: string;
   readonly rule?: string;
   readonly layer?: RuleLayer;
+  /** The plugin the call runs, as decided (8J Task 4 review): its card's hash is bound to it, so a grant never runs another. */
+  readonly authorization?: PluginAuthorization;
+  /** Every rule id the call asked under (the card's `rule` and `default.plugin-egress` beside it, 8J Task 4 review). */
+  readonly rules?: readonly string[];
+  /** The plugin's egress the card asked for (only when `default.plugin-egress` asked), which a remembered allow of it is bound to (`rules.ts` `EgressBinding`). */
+  readonly egress?: EgressBinding;
+  /** The decided plugin's tick epoch (`PluginRecord.tick`): the card's hash is bound to it. */
+  readonly tick?: string;
 }
 
 /**
@@ -26,7 +37,7 @@ export interface Ask {
  * one-time grant consumed for it, sub-project 7B Decision 10): run when a later rule denies
  * or asks, and by the chain when the handler fails with a typed error that committed nothing.
  */
-export type Outcome = { readonly allow: true; readonly guard: WriteGuard; readonly undo?: Effect.Effect<void>; readonly read?: HeadRead } | { readonly deny: FinError } | { readonly ask: Ask };
+export type Outcome = { readonly allow: true; readonly guard: WriteGuard; readonly undo?: Effect.Effect<void>; readonly read?: HeadRead; readonly authorization?: PluginAuthorization } | { readonly deny: FinError } | { readonly ask: Ask };
 
 /**
  * A branch head a rule read to decide (#20): the handler acts on this read, never on the head
@@ -60,7 +71,9 @@ export interface PolicyInput {
    * What only the host knows of a `tx.commit` the plugin host makes for a command run (sp8b
    * Task 9's channel, never a payload's): the plugin and command, and whether it is a dry run.
    */
-  readonly host?: { readonly via: { readonly plugin: string; readonly command: string }; readonly dryRun: boolean };
+  readonly host?: { readonly via: { readonly plugin: string; readonly command: string }; readonly dryRun: boolean; readonly authorized?: RunAuthorization };
+  /** Where the connection's peer process comes from (`personPresent`): a person's principal from an agent's process is no person present (AM-Q6; the stage gate, #877). */
+  readonly origin?: () => AgentOrigin | undefined;
 }
 
 /** A rule's answer; `undefined`: no opinion. A `deny` or `ask` ends the stage. */
@@ -168,6 +181,8 @@ export function runPolicies(rules: ReadonlyArray<PolicyRule>, input: PolicyInput
     let allow: Set<string> | undefined;
     let read: HeadRead | undefined;
     let readsDisagree = false;
+    // The plugin the call was decided on (only the command rules decide one: `egress-authorization.ts`).
+    let authorization: PluginAuthorization | undefined;
     for (const r of rules) {
       const o = yield* r(input);
       if (o === undefined) continue;
@@ -176,6 +191,7 @@ export function runPolicies(rules: ReadonlyArray<PolicyRule>, input: PolicyInput
         return o;
       }
       if (o.undo !== undefined) undos.push(o.undo);
+      authorization ??= o.authorization;
       if (o.read !== undefined && !readsDisagree) {
         if (read === undefined) read = o.read;
         else if (!sameRead(read, o.read)) {
@@ -191,7 +207,7 @@ export function runPolicies(rules: ReadonlyArray<PolicyRule>, input: PolicyInput
     const guard: WriteGuard = { denyBranches: [...deny], ...(allow === undefined ? {} : { allowBranches: [...allow] }) };
     const given = undos.splice(0);
     const undo = given.length === 0 ? {} : { undo: Effect.forEach(given, (u) => u, { discard: true }) };
-    return { allow: true, guard, ...undo, ...(read === undefined ? {} : { read }) } satisfies Outcome;
+    return { allow: true, guard, ...undo, ...(read === undefined ? {} : { read }), ...(authorization === undefined ? {} : { authorization }) } satisfies Outcome;
   });
   // A rule that fails gives back what the rules before it took.
   return Effect.tapError(run, () => undoAll);

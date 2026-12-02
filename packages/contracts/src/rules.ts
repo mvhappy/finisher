@@ -1,6 +1,6 @@
 // Agent rules (sub-project 7B Decisions 3-5; spec §7.2): who may run which `fin` command.
 // A rule names a command glob, an effect, and optionally the conditions it applies under.
-// Rules come from five layers; evaluation (a `deny` anywhere wins, then `ask`, then `allow`) is
+// Rules come from six layers (8J Task 4 added the server's `default`); evaluation (a `deny` anywhere wins, then `ask`, then `allow`) is
 // the server's (`agent/rules.ts`); this file is only the shape, shared by the roles' data, the
 // settings files and the admin RPCs.
 import { Schema } from "effect";
@@ -13,8 +13,12 @@ const Count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(
 export const RuleEffect = Schema.Literals(["allow", "ask", "deny"]);
 export type RuleEffect = typeof RuleEffect.Type;
 
-/** Where a rule lives, from the one that cannot be overridden down to a role's own. */
-export const RuleLayer = Schema.Literals(["managed", "local", "project", "user", "role"]);
+/**
+ * Where a rule lives, from the one that cannot be overridden down to a role's own, then the
+ * server's compiled-in `default` layer (8J Task 4), which binds every agent principal and is last
+ * in the tie-break order.
+ */
+export const RuleLayer = Schema.Literals(["managed", "local", "project", "user", "role", "default"]);
 export type RuleLayer = typeof RuleLayer.Type;
 
 /**
@@ -113,6 +117,17 @@ const RuleWhereFields = Schema.Struct({
   costOver: Schema.optionalKey(Count),
   /** A render's output minutes (its range, or the whole timeline). */
   minutesOver: Schema.optionalKey(Count),
+  /**
+   * The permissions of the plugin the call would run (8J Task 4, plugins-first-class §6.3 M5),
+   * resolved by the server: holds when that plugin's grants include one of these and its record
+   * "agents may call this plugin unasked" is not set, or when the plugin cannot be resolved; never
+   * for a call that runs no plugin code. The grants that can send data out only, each once.
+   */
+  pluginHolds: Schema.optionalKey(
+    Schema.Array(Schema.Literals(["net", "secrets"]))
+      .check(Schema.isMinLength(1))
+      .check(Schema.makeFilter((ps: readonly string[]) => new Set(ps).size === ps.length || "pluginHolds names each permission once")),
+  ),
 });
 const WHERE_KEYS: ReadonlySet<string> = new Set(Object.keys(RuleWhereFields.fields));
 

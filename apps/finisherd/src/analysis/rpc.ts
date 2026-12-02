@@ -31,7 +31,8 @@ import type {
 import { ANALYSIS_PAGE_MAX_BYTES } from "@finisher/contracts";
 import type { AnalysisEntry } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { chainOf } from "../chain/chain.ts";
+import { authorizationIn, type CallDecision } from "../agent/egress-authorization.ts";
+import { chainOf, spendGrant } from "../chain/chain.ts";
 import { finError } from "../errors.ts";
 import type { HandlerCtx } from "../handler-ctx.ts";
 import { ANONYMOUS } from "../principal.ts";
@@ -179,9 +180,16 @@ export function analysisHandlers({ analyses, assets, reach, guard, runs }: Analy
           return { ready: ready(entries, byFingerprint), making } satisfies AnalysisStatusReply;
         }),
       ),
-    "analysis.run": (p: AnalysisRunRequestWire, options: object) => guard("analysis.run", withRuns((r) => r.run(principalOf(options), p))),
-    "analysis.runLibrary": (p: AnalysisRunLibraryRequestWire, options: object) => guard("analysis.runLibrary", withRuns((r) => r.runLibrary(principalOf(options), p as AnalysisRunLibraryRequest))),
+    // The analyzer the command rules decided on, and the chain's spend of a grant (8J Task 4 review).
+    "analysis.run": (p: AnalysisRunRequestWire, options: object) => guard("analysis.run", withRuns((r) => r.run(principalOf(options), p, decisionOf(options)))),
+    "analysis.runLibrary": (p: AnalysisRunLibraryRequestWire, options: object) => guard("analysis.runLibrary", withRuns((r) => r.runLibrary(principalOf(options), p as AnalysisRunLibraryRequest, decisionOf(options)))),
   };
+}
+
+/** What the chain decided for an analysis call (`egress-authorization.ts`). */
+function decisionOf(options: object): CallDecision {
+  const authorization = authorizationIn(options);
+  return { ...(authorization === undefined ? {} : { authorization }), spend: () => spendGrant(options) };
 }
 
 /** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */

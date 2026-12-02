@@ -14,7 +14,7 @@ import { Effect, type Fiber } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import { childEnv, passEnv } from "../env.ts";
 import { testHangScaleEnv } from "./test-hang-scale.ts";
-import { AttemptBase, type AttemptSpec, type Facts, helloMismatch, type KillReason, type Outcome, stopped } from "./attempt.ts";
+import { AttemptBase, type AttemptSpec, type Facts, helloMismatch, type KillReason, type Outcome, stopped, usableNow } from "./attempt.ts";
 import type { JobEventSink } from "./events.ts";
 import type { RunFork } from "./calls.ts";
 import { hookCtx, hookTimeoutOf, runHook } from "./hooks.ts";
@@ -77,7 +77,9 @@ export type FailureCause =
   /** A warm worker held a file of the job directory past its `ready` (Decision 36, test-hooks builds). */
   | "heldFiles"
   /** The kind's memory preflight refused the job, at dispatch or after `prepare` (#224, `memoryPreflight`). */
-  | "memory";
+  | "memory"
+  /** The family refused the job right before its spawn or its `start` (`FamilySpec.usable`; a held library stage, #877): the same on every try. */
+  | "refused";
 
 export type AttemptOutcome = AttemptFacts & Outcome;
 
@@ -181,7 +183,7 @@ export async function attemptWith(
       // The family's materialiser binds the job's inputs (#327); its grants stay with the job.
       const bound = materialiseFor(env.registry.family(kind.family)?.materialiser, row, kind, dirs);
       const ctx = { ...hookCtx(row, dirs, files, row.attempts), materialise: bound.materialise };
-      const out = await runHook(env, "prepare", Effect.suspend(() => prepare(ctx)), hookTimeoutOf(kind, row.params), control);
+      const out = await runHook(env, "prepare", Effect.suspend(() => prepare(ctx)), hookTimeoutOf(kind, row.params, "prepare"), control);
       if (control.requested !== undefined) return finish({ ok: false, error: stopped(), cause: "stopped" });
       if (!out.ok) return finish({ ok: false, error: out.error, cause: "prepare" });
       const value = out.value as { extra?: unknown } | undefined;
@@ -250,6 +252,12 @@ class ColdAttempt extends AttemptBase {
     if (control.requested !== undefined || this.fault !== undefined) {
       await this.#endGroup();
       return this.fault === undefined ? { ok: false, error: stopped(), cause: "stopped" } : { ok: false, ...this.fault };
+    }
+    // The family's refusal (a plugin disabled, a library stage held, #877), asked with no await before the program resolves.
+    const refused = usableNow(family, row);
+    if (refused !== undefined) {
+      await this.#endGroup();
+      return { ok: false, error: refused, cause: "refused" };
     }
     try {
       const req = this.#request();
@@ -341,6 +349,13 @@ class ColdAttempt extends AttemptBase {
     const mismatch = helloMismatch(hello, family, kind, false);
     if (mismatch !== undefined) {
       this.failWith(mismatch, "mismatch", "jobEnded");
+      return;
+    }
+    // The family's last word, synchronously before the `start` is written (#877: a library
+    // stage's enabler revoked while the worker came up): no `start`; the cold worker goes.
+    const refused = usableNow(family, this.a.row);
+    if (refused !== undefined) {
+      this.failWith(refused, "refused", "jobEnded");
       return;
     }
     this.sendStart(memoryBytes, grants);

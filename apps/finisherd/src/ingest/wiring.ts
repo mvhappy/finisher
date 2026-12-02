@@ -3,10 +3,12 @@
 // over control.db, the sessions' tokens (dropped with a revoked device's tickets,
 // `Tickets.onDrop`) and the `ingest.*` sessions, served to the handlers as `IngestTag`; and the
 // chunk route (Task 6, `http.ts`) for each listener, its requests in flight shared by both
-// (`server.hello` still hides `ingest.*` until Task 7). Tasks 7–8 add the finish and the sweeper
-// here.
+// (`server.hello` still hides `ingest.*` until Task 8's sweeper lands); and
+// the finish (Task 7, `finish.ts`): started by the last chunk, run again at start for the
+// `placing` rows a restart cut off, and for a project's waiting rows when it opens (`opened`).
+// Task 8 adds the sweeper here.
 import { stat } from "node:fs/promises";
-import { libraryCanonicalRoot, ingestDiscard, ingestOpen, ingestPlacedName, ingestResume, ingestWrite, probeBeneath } from "@finisher/fin-node";
+import { libraryCanonicalRoot, ingestDiscard, ingestFinish, ingestFinishFromTemp, ingestOpen, ingestPlacedName, ingestRemovePlaced, ingestResume, ingestWrite, probeBeneath } from "@finisher/fin-node";
 import { Context, Effect } from "effect";
 import type { Audit } from "../control/audit.ts";
 import type { ControlStore } from "../control/db.ts";
@@ -15,7 +17,10 @@ import { type ServerStartError, startFailure } from "../config.ts";
 import { mkdirSafe } from "../jobs/fsafe.ts";
 import type { ListenerPolicy } from "../http/policy.ts";
 import { readServerSettings } from "../net/server-settings.ts";
+import type { ChainProjects } from "../chain/resolve.ts";
+import type { ProjectRegistryShape } from "../projects.ts";
 import { IngestApi, type IngestApiDeps } from "./api.ts";
+import { IngestFinisher, reachOf } from "./finish.ts";
 import { IngestFlights, type IngestRequestHandler, makeIngestHttp } from "./http.ts";
 import { limitsOf, volumeOf } from "./quota.ts";
 import { IngestStore } from "./store.ts";
@@ -34,12 +39,18 @@ export interface WireIngestDeps {
   readonly clock?: (() => number) | undefined;
   /** Whether a project is open here: a closed one pauses its sessions' chunks (owner question 8). */
   readonly projectOpen?: (projectId: string) => boolean;
+  /** The projects, for the finish's reach (Task 7); none: an upload waits in `placing`. */
+  readonly registry?: Pick<ProjectRegistryShape, "isOpen" | "dirOf" | "indexedDirOf" | "openDirs" | "resolveBranch" | "branches">;
+  /** The library roots (a device's allowed roots hold them). */
+  readonly libraryRoots?: () => ReadonlyArray<string>;
 }
 
 /** The sessions (the handlers' `IngestTag`) and the chunk route of a listener. */
 export interface IngestWiring {
   readonly api: IngestApi;
   readonly http: (policy: ListenerPolicy) => IngestRequestHandler;
+  /** A project opened here (the registry's `onOpened`): its sessions' waiting finishes go on. */
+  readonly opened: (projectId: string) => void;
 }
 
 /** The file-system probes the sessions use, as built (a test passes fakes). */
@@ -61,9 +72,10 @@ export function wireIngest(d: WireIngestDeps, probes: Partial<Probes> = {}): Eff
   return Effect.gen(function* () {
     const stagingDir = yield* Effect.tryPromise({ try: () => mkdirSafe(d.serverData, "ingest"), catch: startFailure });
     const now = d.clock ?? Date.now;
+    const store = new IngestStore(d.control.db, now);
     const api = new IngestApi({
       control: d.control,
-      store: new IngestStore(d.control.db, now),
+      store,
       tokens: new IngestTokens(),
       stagingDir,
       settings: () => limitsOf(readServerSettings(d.serverData).ingest),
@@ -80,6 +92,42 @@ export function wireIngest(d: WireIngestDeps, probes: Partial<Probes> = {}): Eff
     const flights = new IngestFlights();
     const log = (m: string) => void process.stderr.write(`finisherd: ${m}\n`);
     const projectOpen = d.projectOpen ?? (() => true);
-    return { api, http: (policy) => makeIngestHttp({ sessions: api, write: ingestWrite, projectOpen, flights, log }, policy) };
+    const finisher = d.registry === undefined ? undefined : finisherOf(d, api, store, stagingDir, projectOpen, log);
+    void finisher?.restart();
+    const onPlacing = finisher === undefined ? undefined : (session: string) => void finisher.placing(session);
+    return {
+      api,
+      http: (policy) => makeIngestHttp({ sessions: api, write: ingestWrite, projectOpen, flights, log, ...(onPlacing === undefined ? {} : { onPlacing }) }, policy),
+      opened: (projectId) => finisher?.opened(projectId),
+    };
+  });
+}
+
+/**
+ * The finish over the registry: a device's allowed roots as the handlers read them
+ * (`handler-ctx.ts`'s `allowedRoots`: `server.projectRoots`, the library roots, the folders of
+ * projects open here), read live.
+ */
+function finisherOf(d: WireIngestDeps, api: IngestApi, store: IngestStore, stagingDir: string, projectOpen: (projectId: string) => boolean, log: (m: string) => void): IngestFinisher {
+  const registry = d.registry!;
+  const projects: ChainProjects = {
+    isOpen: registry.isOpen,
+    dirOf: registry.dirOf,
+    indexedDirOf: registry.indexedDirOf,
+    resolveBranch: registry.resolveBranch,
+    branches: (projectId) => Effect.map(registry.branches(projectId, true), (r) => r.branches),
+    allowedRoots: () => Effect.sync(() => [...readServerSettings(d.serverData).projectRoots, ...(d.libraryRoots?.() ?? []), ...registry.openDirs()]),
+  };
+  return new IngestFinisher({
+    api,
+    store,
+    stagingDir,
+    settings: () => limitsOf(readServerSettings(d.serverData).ingest),
+    volume: volumeOf,
+    reach: reachOf(projects),
+    projectOpen,
+    deviceLive: (id) => d.devices.get(id) !== undefined,
+    native: { finish: ingestFinish, fromTemp: ingestFinishFromTemp, resume: ingestResume, discard: ingestDiscard, removePlaced: ingestRemovePlaced },
+    log,
   });
 }

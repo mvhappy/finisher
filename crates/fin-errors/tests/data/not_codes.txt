@@ -76,7 +76,7 @@ FIN_TEST_ALONE	crates/fin-workers/src/test_alone.rs	an environment variable's na
 FIN_TEST_AUTH_GATE	crates/fin/src/auth.rs	an environment variable's name
 FIN_TEST_COMMIT_GATE	crates/fin/src/backend_hooks.rs	an environment variable's name
 FIN_TEST_DIAG_BUDGET_MS	crates/fin/src/diag.rs	an environment variable's name
-FIN_TEST_FAKE_SCRIPTS	apps/finisherd/src/agent/wiring.ts	an environment variable's name
+FIN_TEST_FAKE_SCRIPTS	apps/finisherd/src/agent/fake-scripts.ts	an environment variable's name
 FIN_TEST_FAKE_SELF_SANDBOX	crates/fin-workers/src/test_family/mod.rs	an environment variable's name
 FIN_TEST_HANG_SCALE	apps/finisherd/src/jobs/test-hang-scale.ts	an environment variable's name
 FIN_TEST_HERMETIC_CLIS	apps/finisherd/src/agent/cli/hermetic.ts	an environment variable's name
