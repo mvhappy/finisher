@@ -136,6 +136,14 @@ pub struct PluginManifestInvalid {
     pub slot: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub geometry: Option<String>,
+    /// 8K Task 6: a panel's bridge method (`panelMethod`, `panelDoc`), an editor's target
+    /// (`editorTarget`) and a panel's or pane's dock zone (`panelPlacement`, `duplicateZone`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
     /// Developer mode's `devPublisherRequired`: the id the manifest gives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
