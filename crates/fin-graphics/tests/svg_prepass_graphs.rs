@@ -1,9 +1,11 @@
 //! The sanitiser's reference graph (6D Task 14 re-review of 0e7035d5): every input the review
 //! made, from its generators (`gen.py`, `gen2.py`), is refused or converts safely. Each runs on
-//! a thread with a time limit, so a hang fails the test instead of stalling it.
+//! a thread with a time limit, so a hang fails the test instead of stalling it (inline on wasm,
+//! which has no threads).
 
 #![cfg(feature = "svg")]
 
+#[cfg(not(target_family = "wasm"))]
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -23,6 +25,7 @@ fn doc(body: &str) -> String {
 }
 
 /// `sanitise` on a 2 MiB thread, within 20 s.
+#[cfg(not(target_family = "wasm"))]
 fn run(text: String) -> Result<SvgFacts, fin_core::CoreError> {
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
@@ -33,6 +36,12 @@ fn run(text: String) -> Result<SvgFacts, fin_core::CoreError> {
         .unwrap();
     rx.recv_timeout(Duration::from_secs(20))
         .expect("the sanitiser answers within 20 s")
+}
+
+/// wasm32-wasip1 has no threads (#228): inline, on the runtime's stack.
+#[cfg(target_family = "wasm")]
+fn run(text: String) -> Result<SvgFacts, fin_core::CoreError> {
+    sanitise(&text)
 }
 
 fn refused(name: &str, text: String) -> String {

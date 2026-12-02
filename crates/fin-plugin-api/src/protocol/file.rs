@@ -167,6 +167,40 @@ pub struct FileReceipt {
     pub message: Option<String>,
 }
 
+/// Where the host placed an export's file (Decision 6), as `fin_media::jobs::ExportFile` names
+/// an export's: inside the project folder by its project-relative `path` (`/`-separated),
+/// outside it (a person's `--out`) by its file `name` only, never a path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FilePlacedAt {
+    pub external: bool,
+    /// The file name, when `external`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The project-relative path, when not `external`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+/// One file of an export, as placed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FilePlaced {
+    /// Its name in `out/`, as the plugin declared it.
+    pub name: String,
+    pub media_type: String,
+    pub bytes: u64,
+    /// Where it lies now: `<name>`, or `<stem>-<n>.<ext>` when that name was taken.
+    pub placed: FilePlacedAt,
+}
+
+/// The host's answer to an export (Decision 6): its files as placed, in the plugin's order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileExported {
+    pub files: Vec<FilePlaced>,
+}
+
 /// A `plugin.file` v1 job's answer, one per direction.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(

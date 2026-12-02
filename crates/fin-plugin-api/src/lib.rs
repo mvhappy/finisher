@@ -29,6 +29,7 @@ pub mod licence;
 pub mod manifest;
 pub mod media_types;
 pub mod model_info;
+pub mod panel;
 pub mod permission;
 pub mod protocol;
 pub mod provenance;
@@ -69,5 +70,6 @@ pub use validate::compat::{
 };
 pub use validate::{
     ContentChecks, Invalid, MAX_MANIFEST_BYTES, MAX_SETTINGS, MAX_SETTINGS_BYTES, PackageFiles,
-    SourceClass, StructuralChecks, ValidateCtx, settings_worst_case, validate,
+    SourceClass, StructuralChecks, ValidateCtx, forbidden_char, property_name_ok,
+    settings_worst_case, validate,
 };

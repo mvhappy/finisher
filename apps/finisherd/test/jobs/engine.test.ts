@@ -2,7 +2,10 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { FinError } from "@finisher/contracts";
+import { Effect, Exit } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
+import { cancelJob } from "../../src/jobs/control.ts";
+import type { Engine } from "../../src/jobs/engine.ts";
 import type { JobHostFactory } from "../../src/jobs/host.ts";
 import { recordingHost } from "../support/fake-host.ts";
 import { closeTestEngines, failure, OWNER, run, testClock, testEngine, until } from "../support/jobs.ts";
@@ -103,6 +106,33 @@ describe("runs", () => {
     expect((v.result as { value: unknown }).value).toEqual({ n: 42 });
     expect(v.attempts).toBe(1);
     expect(t.engine.workers().processes).toHaveLength(0);
+  });
+
+  // #938 round 5: a job that ends between the wait's first check and its registration still
+  // wakes it (it checks again once registered), never only its timer (an unbounded wait's
+  // ~24.9 days). The end is forced at the registration, on a test clock that never moves first.
+  test("wait_rechecks_after_registering", async () => {
+    const tc = await testClock();
+    const t = await testEngine({ clock: tc.clock });
+    await run(t.engine.pause({ all: true }));
+    const v = await t.submit("test.echo", { value: 1 });
+    const eng = t.engine as unknown as Engine;
+    const add = eng.addWaiter.bind(eng);
+    let forced = false;
+    eng.addWaiter = (id: string, w: () => void) => {
+      if (!forced && id === v.id) {
+        forced = true;
+        void cancelJob(eng, id);
+      }
+      add(id, w);
+    };
+    const waited = Effect.runPromiseExit(t.engine.wait([v.id], { timeoutMs: 60_000 }));
+    await tc.adjust(60_000);
+    const exit = await waited;
+    expect(forced).toBe(true);
+    expect(Exit.isSuccess(exit) ? exit.value[0]?.state : JSON.stringify(exit)).toBe("cancelled");
+    await t.close();
+    await tc.close();
   });
 
   test("progress_events_are_throttled", async () => {

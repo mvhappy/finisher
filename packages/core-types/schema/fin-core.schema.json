@@ -8930,6 +8930,22 @@
         }
       ]
     },
+    "FileExported": {
+      "additionalProperties": false,
+      "description": "The host's answer to an export (Decision 6): its files as placed, in the plugin's order.",
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/FilePlaced"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "files"
+      ],
+      "type": "object"
+    },
     "FileGrant": {
       "description": "One mapped file (or directory, `name` ending in `/`) of the job directory.",
       "properties": {
@@ -9019,6 +9035,60 @@
         "name",
         "mediaType",
         "bytes"
+      ],
+      "type": "object"
+    },
+    "FilePlaced": {
+      "additionalProperties": false,
+      "description": "One file of an export, as placed.",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mediaType": {
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name in `out/`, as the plugin declared it.",
+          "type": "string"
+        },
+        "placed": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/FilePlacedAt"
+            }
+          ],
+          "description": "Where it lies now: `<name>`, or `<stem>-<n>.<ext>` when that name was taken."
+        }
+      },
+      "required": [
+        "name",
+        "mediaType",
+        "bytes",
+        "placed"
+      ],
+      "type": "object"
+    },
+    "FilePlacedAt": {
+      "additionalProperties": false,
+      "description": "Where the host placed an export's file (Decision 6), as `fin_media::jobs::ExportFile` names\nan export's: inside the project folder by its project-relative `path` (`/`-separated),\noutside it (a person's `--out`) by its file `name` only, never a path.",
+      "properties": {
+        "external": {
+          "type": "boolean"
+        },
+        "name": {
+          "description": "The file name, when `external`.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The project-relative path, when not `external`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "external"
       ],
       "type": "object"
     },
@@ -9328,6 +9398,35 @@
           "type": "integer"
         }
       },
+      "type": "object"
+    },
+    "FilterCase": {
+      "description": "A partition filter case, as exported.",
+      "properties": {
+        "allowed": {
+          "type": "boolean"
+        },
+        "filterSees": {
+          "description": "`false` for a navigation that makes no request (`data:`, `blob:`): the filter never sees\nit, so the navigation guard must refuse it.",
+          "type": "boolean"
+        },
+        "instancePackage": {
+          "$ref": "#/$defs/InstancePackage"
+        },
+        "requestUrl": {
+          "type": "string"
+        },
+        "resourceType": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "instancePackage",
+        "requestUrl",
+        "resourceType",
+        "allowed",
+        "filterSees"
+      ],
       "type": "object"
     },
     "FinEndpoint": {
@@ -11061,6 +11160,22 @@
       ],
       "type": "object"
     },
+    "HeaderRow": {
+      "description": "One response header.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "type": "object"
+    },
     "Hello": {
       "description": "`hello` (Decisions 3, 8). A worker names its `family`, `kinds` and `warm`; a helper its\nhelper `kind` and `id`. `envelope` is [`crate::envelope_id`] (bundled processes must send\nit; plugin processes may omit it); `selfSandbox` the profile applied (Decision 9a).",
       "properties": {
@@ -11623,6 +11738,30 @@
       ],
       "type": "object"
     },
+    "HostFilterCase": {
+      "description": "A host-session filter case, as exported.",
+      "properties": {
+        "allowed": {
+          "type": "boolean"
+        },
+        "finisherdOrigin": {
+          "type": "string"
+        },
+        "requestUrl": {
+          "type": "string"
+        },
+        "resourceType": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "finisherdOrigin",
+        "requestUrl",
+        "resourceType",
+        "allowed"
+      ],
+      "type": "object"
+    },
     "HostMethod": {
       "description": "The host methods: host API 1.1's and 8C's.",
       "oneOf": [
@@ -11787,6 +11926,22 @@
           "type": "object"
         }
       ]
+    },
+    "HostOriginCase": {
+      "description": "An origin case, as exported.",
+      "properties": {
+        "accepted": {
+          "type": "boolean"
+        },
+        "finisherdOrigin": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "finisherdOrigin",
+        "accepted"
+      ],
+      "type": "object"
     },
     "HttpMethod": {
       "enum": [
@@ -12277,6 +12432,22 @@
         "source",
         "treeHash",
         "dir"
+      ],
+      "type": "object"
+    },
+    "InstancePackage": {
+      "description": "An instance's package: its id and tree hash (hex, as fin-registry stores it).",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "treeHash": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "treeHash"
       ],
       "type": "object"
     },
@@ -18235,6 +18406,22 @@
       ],
       "type": "object"
     },
+    "MediaTypeRow": {
+      "description": "One served extension.",
+      "properties": {
+        "contentType": {
+          "type": "string"
+        },
+        "ext": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ext",
+        "contentType"
+      ],
+      "type": "object"
+    },
     "MenuEntry": {
       "additionalProperties": false,
       "description": "One entry in `contributes.ui.menus` (fc §5.5): places one of the pack's own commands or a\nshell action, with no label, title, or icon override.",
@@ -20602,6 +20789,108 @@
         "id",
         "title",
         "tree"
+      ],
+      "type": "object"
+    },
+    "PanelTables": {
+      "description": "The panel tables as data (the schema export's `x-panel`).",
+      "properties": {
+        "filterCases": {
+          "items": {
+            "$ref": "#/$defs/FilterCase"
+          },
+          "type": "array"
+        },
+        "frameHeaders": {
+          "items": {
+            "$ref": "#/$defs/HeaderRow"
+          },
+          "type": "array"
+        },
+        "frameOrigin": {
+          "type": "string"
+        },
+        "framePanelOriginToken": {
+          "type": "string"
+        },
+        "frameScheme": {
+          "type": "string"
+        },
+        "hostAppOrigin": {
+          "type": "string"
+        },
+        "hostFilterCases": {
+          "items": {
+            "$ref": "#/$defs/HostFilterCase"
+          },
+          "type": "array"
+        },
+        "hostOriginCases": {
+          "items": {
+            "$ref": "#/$defs/HostOriginCase"
+          },
+          "type": "array"
+        },
+        "hostReservedPrefix": {
+          "type": "string"
+        },
+        "hostStylesheetPath": {
+          "type": "string"
+        },
+        "mediaTypes": {
+          "items": {
+            "$ref": "#/$defs/MediaTypeRow"
+          },
+          "type": "array"
+        },
+        "panelHeaders": {
+          "items": {
+            "$ref": "#/$defs/HeaderRow"
+          },
+          "type": "array"
+        },
+        "panelScheme": {
+          "type": "string"
+        },
+        "resolverExcludes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "resolverRules": {
+          "type": "string"
+        },
+        "resourceTypes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "panelScheme",
+        "frameScheme",
+        "frameOrigin",
+        "hostAppOrigin",
+        "hostReservedPrefix",
+        "hostStylesheetPath",
+        "resolverRules",
+        "resolverExcludes",
+        "panelHeaders",
+        "frameHeaders",
+        "framePanelOriginToken",
+        "mediaTypes",
+        "resourceTypes",
+        "filterCases",
+        "hostOriginCases",
+        "hostFilterCases"
       ],
       "type": "object"
     },
@@ -31018,7 +31307,7 @@
     },
     "TestQosParams": {
       "additionalProperties": false,
-      "description": "`test.qos`: reports its QoS class at the start (`before`), sends one progress, then\nwaits (checking cancel) until a `promote` raised it to utility or `waitMs` passed.",
+      "description": "`test.qos`: reports its QoS class at the start (`before`), sends one progress, then\nwaits (checking cancel) until a `promote` raised it to utility or `waitMs` passed\n(without it, 120 s: a hang backstop for a test that waits for its `promote`).",
       "properties": {
         "waitMs": {
           "format": "uint64",
@@ -31026,9 +31315,6 @@
           "type": "integer"
         }
       },
-      "required": [
-        "waitMs"
-      ],
       "type": "object"
     },
     "TestQosResult": {
@@ -35204,6 +35490,937 @@
     "version": 1
   },
   "x-minReaderSchema": 14,
+  "x-panel": {
+    "filterCases": [
+      {
+        "allowed": true,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": true,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/app.js",
+        "resourceType": "script"
+      },
+      {
+        "allowed": true,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/style.css",
+        "resourceType": "stylesheet"
+      },
+      {
+        "allowed": true,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/img/logo.png",
+        "resourceType": "image"
+      },
+      {
+        "allowed": true,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/fonts/a.woff2",
+        "resourceType": "font"
+      },
+      {
+        "allowed": true,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/other.html?tab=2#top",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": true,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/_finisher/base/v1.css",
+        "resourceType": "stylesheet"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/panel.html",
+        "resourceType": "mainFrame"
+      },
+      {
+        "allowed": true,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-frame://shell/frame.html",
+        "resourceType": "mainFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-frame://shell/frame.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-frame://shell/frame.css",
+        "resourceType": "stylesheet"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-frame://shell/frame.html",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-frame://other/frame.html",
+        "resourceType": "mainFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://x@h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://@acme/storyboard/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme:8443/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel:///ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "FIN-PANEL://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://yd764aareizuivlgo6ejtkv3zto657yacerdgrcvmz3yrgnkxpga.tool.other/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://yd764aareizuivlgo6ejtkv3zto657yacerdgrcvmz3yrgnkxpga.storyboard.acme/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme.evil/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://evil.h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@other/tool",
+          "treeHash": "c0ffee00112233445566778899aabbccddeeff00112233445566778899aabbcc"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": true,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@other/tool",
+          "treeHash": "c0ffee00112233445566778899aabbccddeeff00112233445566778899aabbcc"
+        },
+        "requestUrl": "fin-panel://yd764aareizuivlgo6ejtkv3zto657yacerdgrcvmz3yrgnkxpga.tool.other/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/../../yd764aareizuivlgo6ejtkv3zto657yacerdgrcvmz3yrgnkxpga.tool.other/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/%2e%2e/%2E%2E/secret.js",
+        "resourceType": "script"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui%2fpanel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui\\..\\x.js",
+        "resourceType": "script"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/./panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "http://127.0.0.1:7777/rpc",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "ws://127.0.0.1:7777/rpc",
+        "resourceType": "webSocket"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "http://localhost:7777/panel/x.js",
+        "resourceType": "script"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "https://example.com/beacon",
+        "resourceType": "ping"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "https://example.com/",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "https://example.com/x.png",
+        "resourceType": "image"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-app://shell/index.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "file:///etc/passwd",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "javascript:alert(1)",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": true,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@puuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuub/naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaae",
+          "treeHash": "0000000000000000000000000000000000000000000000000000000000000001"
+        },
+        "requestUrl": "fin-panel://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaq.naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaae.puuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuub/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": false,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "data:text/html,<p>out</p>",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": false,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "blob:fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/2f0b6c1e-3a1d-4e57-9d8a-1c2b3d4e5f60",
+        "resourceType": "subFrame"
+      }
+    ],
+    "frameHeaders": [
+      {
+        "name": "Content-Security-Policy",
+        "value": "default-src 'none'; style-src 'self'; frame-src {panelOrigin}; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+      },
+      {
+        "name": "X-Content-Type-Options",
+        "value": "nosniff"
+      },
+      {
+        "name": "X-DNS-Prefetch-Control",
+        "value": "off"
+      },
+      {
+        "name": "Permissions-Policy",
+        "value": "accelerometer=(), ambient-light-sensor=(), autoplay=(), bluetooth=(), camera=(), clipboard-read=(), clipboard-write=(), compute-pressure=(), display-capture=(), encrypted-media=(), fullscreen=(), gamepad=(), geolocation=(), gyroscope=(), hid=(), identity-credentials-get=(), idle-detection=(), local-fonts=(), magnetometer=(), microphone=(), midi=(), otp-credentials=(), payment=(), picture-in-picture=(), publickey-credentials-create=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), speaker-selection=(), storage-access=(), usb=(), web-share=(), window-management=(), xr-spatial-tracking=()"
+      },
+      {
+        "name": "Referrer-Policy",
+        "value": "no-referrer"
+      },
+      {
+        "name": "Cache-Control",
+        "value": "no-store"
+      }
+    ],
+    "frameOrigin": "fin-frame://shell",
+    "framePanelOriginToken": "{panelOrigin}",
+    "frameScheme": "fin-frame",
+    "hostAppOrigin": "fin-app://shell",
+    "hostFilterCases": [
+      {
+        "allowed": true,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "fin-app://shell/index.html",
+        "resourceType": "mainFrame"
+      },
+      {
+        "allowed": true,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "fin-app://shell/assets/app.js",
+        "resourceType": "script"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "fin-app://other/index.html",
+        "resourceType": "mainFrame"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "fin-app://shell/../x",
+        "resourceType": "mainFrame"
+      },
+      {
+        "allowed": true,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "http://127.0.0.1:7777/auth/token",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": true,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "ws://127.0.0.1:7777/rpc",
+        "resourceType": "webSocket"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "https://127.0.0.1:7777/auth/token",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "wss://127.0.0.1:7777/rpc",
+        "resourceType": "webSocket"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "http://127.0.0.1:7778/auth/token",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "ws://127.0.0.1:7778/rpc",
+        "resourceType": "webSocket"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "http://127.0.0.1/",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "http://localhost:7777/rpc",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "http://[::1]:7777/rpc",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "http://u@127.0.0.1:7777/rpc",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "http://127.0.0.1:7777/a/../b",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "http://192.168.1.5:7777/",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "https://example.com/",
+        "resourceType": "mainFrame"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "https://example.com/x.js",
+        "resourceType": "script"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "file:///etc/hosts",
+        "resourceType": "mainFrame"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "ftp://127.0.0.1:7777/",
+        "resourceType": "other"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "javascript:alert(1)",
+        "resourceType": "mainFrame"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "fin-frame://shell/frame.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": true,
+        "finisherdOrigin": "http://[::1]:7777",
+        "requestUrl": "http://[::1]:7777/rpc",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": true,
+        "finisherdOrigin": "http://[::1]:7777",
+        "requestUrl": "ws://[::1]:7777/rpc",
+        "resourceType": "webSocket"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://[::1]:7777",
+        "requestUrl": "http://127.0.0.1:7777/rpc",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": true,
+        "finisherdOrigin": "http://localhost:7777",
+        "requestUrl": "http://localhost:7777/rpc",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": true,
+        "finisherdOrigin": "http://localhost:7777",
+        "requestUrl": "ws://localhost:7777/rpc",
+        "resourceType": "webSocket"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://localhost:7777",
+        "requestUrl": "http://127.0.0.1:7777/rpc",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": true,
+        "finisherdOrigin": "https://192.168.1.20:7443",
+        "requestUrl": "https://192.168.1.20:7443/auth/token",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": true,
+        "finisherdOrigin": "https://192.168.1.20:7443",
+        "requestUrl": "wss://192.168.1.20:7443/rpc",
+        "resourceType": "webSocket"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "https://192.168.1.20:7443",
+        "requestUrl": "http://192.168.1.20:7443/auth/token",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "https://192.168.1.20:7443",
+        "requestUrl": "https://192.168.1.20:7444/auth/token",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "https://192.168.1.20:7443",
+        "requestUrl": "https://192.168.1.20/auth/token",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "https://192.168.1.20:7443",
+        "requestUrl": "http://127.0.0.1:7777/rpc",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": true,
+        "finisherdOrigin": "https://[2001:db8::5]:7443",
+        "requestUrl": "wss://[2001:db8::5]:7443/rpc",
+        "resourceType": "webSocket"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "https://[2001:db8::5]:7443",
+        "requestUrl": "wss://[2001:db8::6]:7443/rpc",
+        "resourceType": "webSocket"
+      },
+      {
+        "allowed": true,
+        "finisherdOrigin": "http://127.0.0.1:53111",
+        "requestUrl": "ws://127.0.0.1:53111/rpc",
+        "resourceType": "webSocket"
+      },
+      {
+        "allowed": true,
+        "finisherdOrigin": "http://[0:0:0:0:0:0:0:1]:1234",
+        "requestUrl": "http://[::1]:1234/rpc",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": true,
+        "finisherdOrigin": "http://[::1]:7777",
+        "requestUrl": "ws://[0:0:0:0:0:0:0:1]:7777/rpc",
+        "resourceType": "webSocket"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://localhost:7777",
+        "requestUrl": "http://LOCALHOST:7777/rpc",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:53111",
+        "requestUrl": "ws://127.0.0.1:7777/rpc",
+        "resourceType": "webSocket"
+      }
+    ],
+    "hostOriginCases": [
+      {
+        "accepted": true,
+        "finisherdOrigin": "http://127.0.0.1:7777"
+      },
+      {
+        "accepted": true,
+        "finisherdOrigin": "http://[::1]:7777"
+      },
+      {
+        "accepted": true,
+        "finisherdOrigin": "http://localhost:7777"
+      },
+      {
+        "accepted": true,
+        "finisherdOrigin": "http://127.0.0.1"
+      },
+      {
+        "accepted": true,
+        "finisherdOrigin": "https://192.168.1.20:7443"
+      },
+      {
+        "accepted": true,
+        "finisherdOrigin": "https://[2001:db8::5]:7443"
+      },
+      {
+        "accepted": true,
+        "finisherdOrigin": "http://127.0.0.1:53111"
+      },
+      {
+        "accepted": true,
+        "finisherdOrigin": "http://[0:0:0:0:0:0:0:1]:1234"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://[192.0.2.1::]:1"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://[::1:7777"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://finisherd.lan:7777"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "https://example.com"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://my-mac.local:7777"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://LOCALHOST:7777"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://0.0.0.0:7777"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://[::]:7777"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://127.1:7777"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://127.0.0.01:7777"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://127.0.0.1:7777/"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://127.0.0.1:7777/rpc"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://u@127.0.0.1:7777"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://127.0.0.1:0"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://127.0.0.1:70000"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "ws://127.0.0.1:7777"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "fin-app://shell"
+      }
+    ],
+    "hostReservedPrefix": "/_finisher/",
+    "hostStylesheetPath": "/_finisher/base/v1.css",
+    "mediaTypes": [
+      {
+        "contentType": "text/html; charset=utf-8",
+        "ext": "html"
+      },
+      {
+        "contentType": "text/javascript; charset=utf-8",
+        "ext": "js"
+      },
+      {
+        "contentType": "text/javascript; charset=utf-8",
+        "ext": "mjs"
+      },
+      {
+        "contentType": "text/css; charset=utf-8",
+        "ext": "css"
+      },
+      {
+        "contentType": "application/json",
+        "ext": "json"
+      },
+      {
+        "contentType": "text/plain; charset=utf-8",
+        "ext": "txt"
+      },
+      {
+        "contentType": "image/svg+xml",
+        "ext": "svg"
+      },
+      {
+        "contentType": "image/png",
+        "ext": "png"
+      },
+      {
+        "contentType": "image/jpeg",
+        "ext": "jpg"
+      },
+      {
+        "contentType": "image/jpeg",
+        "ext": "jpeg"
+      },
+      {
+        "contentType": "image/gif",
+        "ext": "gif"
+      },
+      {
+        "contentType": "image/webp",
+        "ext": "webp"
+      },
+      {
+        "contentType": "image/avif",
+        "ext": "avif"
+      },
+      {
+        "contentType": "font/woff",
+        "ext": "woff"
+      },
+      {
+        "contentType": "font/woff2",
+        "ext": "woff2"
+      },
+      {
+        "contentType": "font/ttf",
+        "ext": "ttf"
+      },
+      {
+        "contentType": "font/otf",
+        "ext": "otf"
+      }
+    ],
+    "panelHeaders": [
+      {
+        "name": "Content-Security-Policy",
+        "value": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; sandbox allow-scripts allow-forms; frame-ancestors fin-frame://shell"
+      },
+      {
+        "name": "X-Content-Type-Options",
+        "value": "nosniff"
+      },
+      {
+        "name": "X-DNS-Prefetch-Control",
+        "value": "off"
+      },
+      {
+        "name": "Permissions-Policy",
+        "value": "accelerometer=(), ambient-light-sensor=(), autoplay=(), bluetooth=(), camera=(), clipboard-read=(), clipboard-write=(), compute-pressure=(), display-capture=(), encrypted-media=(), fullscreen=(), gamepad=(), geolocation=(), gyroscope=(), hid=(), identity-credentials-get=(), idle-detection=(), local-fonts=(), magnetometer=(), microphone=(), midi=(), otp-credentials=(), payment=(), picture-in-picture=(), publickey-credentials-create=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), speaker-selection=(), storage-access=(), usb=(), web-share=(), window-management=(), xr-spatial-tracking=()"
+      },
+      {
+        "name": "Referrer-Policy",
+        "value": "no-referrer"
+      },
+      {
+        "name": "Cache-Control",
+        "value": "no-store"
+      }
+    ],
+    "panelScheme": "fin-panel",
+    "resolverExcludes": [
+      "127.0.0.1",
+      "::1",
+      "localhost"
+    ],
+    "resolverRules": "MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE ::1, EXCLUDE localhost",
+    "resourceTypes": [
+      "mainFrame",
+      "subFrame",
+      "stylesheet",
+      "script",
+      "image",
+      "font",
+      "object",
+      "xhr",
+      "ping",
+      "cspReport",
+      "media",
+      "webSocket",
+      "other"
+    ],
+    "version": 1
+  },
   "x-schemaVersion": 14,
   "x-ui": {
     "baseThemes": {

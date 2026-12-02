@@ -466,3 +466,66 @@ fn a_folder_swapped_for_a_junction_before_its_removal_removes_nothing_outside() 
     assert_eq!(removed_folders(&r, &["ws/s1/sub"]), [Removed::Changed]);
     assert!(outside.join("s1").join("sub").is_dir());
 }
+
+#[test]
+fn remove_name_in_removes_only_beneath_its_folder_handle() {
+    use std::ffi::OsStr;
+    let (_t, r) = root();
+    let at = |rel: &str, name: &str| remove_name_in(&r, Path::new(rel), OsStr::new(name));
+    write(&r, "job/in/a.srt", b"a");
+    assert!(at("job/in", "a.srt").unwrap());
+    assert!(!r.join("job/in/a.srt").exists());
+    // Nothing of that name: `false`; a name or folder that is not plain: refused.
+    assert!(!at("job/in", "a.srt").unwrap());
+    write(&r, "job/keep.srt", b"keep");
+    assert_eq!(
+        at("job/in", "../keep.srt").unwrap_err().code,
+        "PATH_NOT_ALLOWED"
+    );
+    assert_eq!(
+        at("job/in/..", "keep.srt").unwrap_err().code,
+        "PATH_NOT_ALLOWED"
+    );
+    assert!(r.join("job/keep.srt").exists());
+    // A folder of that name is refused, never removed.
+    std::fs::create_dir(r.join("job/in/sub")).unwrap();
+    assert!(at("job/in", "sub").is_err());
+    assert!(r.join("job/in/sub").is_dir());
+    #[cfg(unix)]
+    {
+        // A link to a file at the name is removed itself, its target kept.
+        write(&r, "other/in/t.srt", b"t");
+        std::os::unix::fs::symlink(r.join("other/in/t.srt"), r.join("job/in/l.srt")).unwrap();
+        assert!(at("job/in", "l.srt").unwrap());
+        assert!(r.join("other/in/t.srt").exists());
+        // A link to a folder at the name is unlinked itself: its target and what it holds stay.
+        std::os::unix::fs::symlink(r.join("other"), r.join("job/in/d")).unwrap();
+        assert!(at("job/in", "d").unwrap());
+        assert!(std::fs::symlink_metadata(r.join("job/in/d")).is_err());
+        assert!(r.join("other/in/t.srt").exists());
+        // A FIFO at the name is refused and kept (never opened, so never waited on).
+        let fifo = r.join("job/in/f.srt");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(at("job/in", "f.srt").is_err());
+        assert!(
+            std::fs::symlink_metadata(&fifo)
+                .is_ok_and(|m| std::os::unix::fs::FileTypeExt::is_fifo(&m.file_type()))
+        );
+        // A link at any component on the way, the folder or an ancestor, is refused: the file
+        // behind it stays.
+        std::os::unix::fs::symlink(r.join("other/in"), r.join("linked")).unwrap();
+        assert_eq!(at("linked", "t.srt").unwrap_err().code, "PATH_NOT_ALLOWED");
+        std::os::unix::fs::symlink(r.join("other"), r.join("swapped")).unwrap();
+        assert_eq!(
+            at("swapped/in", "t.srt").unwrap_err().code,
+            "PATH_NOT_ALLOWED"
+        );
+        assert!(r.join("other/in/t.srt").exists());
+    }
+}

@@ -169,12 +169,20 @@ fn entry(e: &str, files: &dyn PackageFiles, at: &str, out: &mut Vec<Invalid>) {
         && !e.contains(':')
         && !e.contains('\\')
         && e.split('/').all(|s| !s.is_empty() && s != "." && s != "..");
-    if !(relative && e.ends_with(".html") && files.exists(e)) {
+    // Never under the host's reserved prefix on the panel origin, in any case: `finisherd`
+    // refuses to serve it there (plan 8K Task 16), so such an entry would never load.
+    let reserved = format!("/{e}")
+        .to_ascii_lowercase()
+        .starts_with(crate::panel::HOST_RESERVED_PREFIX);
+    if reserved || !(relative && e.ends_with(".html") && files.exists(e)) {
         out.push(
             Invalid::manifest(
                 at,
                 "panelEntry",
-                format!("{e:?} is not a relative path to an .html file of the package"),
+                format!(
+                    "{e:?} is not a relative path to an .html file of the package outside {}",
+                    crate::panel::HOST_RESERVED_PREFIX
+                ),
             )
             .with("entry", e),
         );
