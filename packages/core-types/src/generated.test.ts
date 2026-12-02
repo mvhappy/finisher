@@ -117,3 +117,14 @@ test("SCHEMA_VERSION is exported from the schema's own version (CORE-3)", async 
   expect(Number.isInteger(SCHEMA_VERSION)).toBe(true);
   expect(SCHEMA_VERSION).toBe(schema["x-schemaVersion"]);
 });
+
+test("generated_types_no_drift: the role and saved-prompt definitions are generated from fin-plugin-api (8J Task 7)", () => {
+  expect(block("RoleDefinition")).toMatch(/modeCeiling: AgentMode;/);
+  expect(block("RoleDefinition")).toMatch(/critic\?: true;/);
+  expect(block("RoleDefinition")).toMatch(/rules: RoleRule\[\];/);
+  expect(block("SavedPrompt")).toMatch(/params: SavedPromptParam\[\];/);
+  expect(block("SavedPrompt")).toMatch(/mode: AgentMode;/);
+  const schemas = readFileSync(new URL("../../contracts/src/generated/schemas.ts", import.meta.url), "utf8");
+  expect(schemas).toMatch(/export const SavedPromptSchema\b/);
+  expect(schemas).toMatch(/export const SavedPromptParamSchema\b/);
+});

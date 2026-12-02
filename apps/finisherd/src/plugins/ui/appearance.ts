@@ -44,7 +44,7 @@ const KEYS = ["ui.theme", "ui.layout"] as const;
 
 /** The theme and layout `snapshot`'s layers pick for `ask`, resolved by `select`. */
 export async function uiAppearance(snapshot: Snapshot, ask: AppearanceAsk, select: SelectUi): Promise<UiAppearance> {
-  const resolved = resolveValues(snapshot, { ...(ask.projectId === undefined ? {} : { projectId: ask.projectId }), keys: KEYS, principal: { human: true } });
+  const resolved = resolveValues(snapshot, { ...(ask.projectId === undefined ? {} : { projectId: ask.projectId }), keys: KEYS, audience: "person" });
   const theme = resolved.values["ui.theme"];
   const layout = resolved.values["ui.layout"];
   const request: UiSelectionRequest = {
@@ -58,6 +58,6 @@ export async function uiAppearance(snapshot: Snapshot, ask: AppearanceAsk, selec
   return {
     theme: { ...selection.theme, layer: theme?.layer ?? "kernel" },
     layout: { ...selection.layout, layer: layout?.layer ?? "kernel" },
-    ignored: resolved.ignored.filter((entry) => (KEYS as ReadonlyArray<string>).includes(entry.key)),
+    ignored: resolved.ignored.filter((entry) => entry.key !== undefined && (KEYS as ReadonlyArray<string>).includes(entry.key)),
   };
 }
