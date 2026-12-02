@@ -9,7 +9,7 @@
   },
   {
     "path": "src/media/shader_cache.rs",
-    "reason": "`media --metal-archive <file>` checks that the file finisherd names for the archive does not exist yet, without following a link; never a library path."
+    "reason": "`media --metal-archive <file>` checks that the file finisherd names for the archive does not exist yet, without following a link, and removes it when the device cannot read it back; never a library path."
   },
   {
     "path": "src/media/fonts_test.rs",
