@@ -53,20 +53,14 @@ const NOFOLLOW = constants.O_NOFOLLOW ?? 0;
 const SLOT = /\{\{([a-z][A-Za-z0-9]{0,31})\}\}/g;
 const firstLine = (e: unknown) => (e instanceof Error ? e.message : String(e)).split("\n")[0]!.replace(/\s+/g, " ").trim();
 
-function invalid(source: string, field: string, reason: string, problem?: string, name?: string): never {
-  throw promptRefusal({ source, field, reason, ...(problem === undefined ? {} : { problem }) }, name);
+function invalid(source: string, field: string, reason: string, problem?: string): never {
+  throw promptRefusal({ source, field, reason, ...(problem === undefined ? {} : { problem }) });
 }
-
-/** The prompt's own name in a file, when it is a plain one (so a refusal can say which prompt). */
-const nameIn = (raw: unknown): string | undefined => {
-  const n = typeof raw === "object" && raw !== null ? (raw as { name?: unknown }).name : undefined;
-  return typeof n === "string" && /^[a-z][a-z0-9-]{0,63}$/.test(n) ? n : undefined;
-};
 
 /** A prompt decoded and checked (shape, parameters and template slots in Rust; its role and mode here); `INVALID_REQUEST` otherwise. */
 export function loadPrompt(raw: unknown, source: string, roles: ReadonlyMap<string, Role>): SavedPrompt {
   const parsed = parseSavedPrompt(JSON.stringify(raw) ?? "null");
-  if (!parsed.ok) return invalid(source, parsed.field, parsed.message, parsed.reason, nameIn(raw));
+  if (!parsed.ok) return invalid(source, parsed.field, parsed.message, parsed.reason);
   const p = parsed.definition as SavedPrompt;
   const bad = roleProblem(p, source, roles.get(p.role));
   if (bad !== undefined) throw promptRefusal(bad);

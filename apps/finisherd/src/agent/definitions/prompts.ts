@@ -36,8 +36,8 @@ export interface PromptProblem {
 }
 
 /** `INVALID_REQUEST {source, field, reason, problem}`: the refusal of a saved prompt, at load or at use. */
-export function promptRefusal(p: PromptProblem, name?: string) {
-  return finError("INVALID_REQUEST", `saved prompt ${name === undefined ? "" : `${name} `}(${p.source}): ${p.field === "" ? "" : `${p.field}: `}${p.reason}`, { source: p.source, field: p.field, reason: p.reason, ...(p.problem === undefined ? {} : { problem: p.problem }) }, "a saved prompt is {name, title, role, mode, template, params} (fin_plugin_api::definitions)");
+export function promptRefusal(p: PromptProblem) {
+  return finError("INVALID_REQUEST", `saved prompt (${p.source}): ${p.field === "" ? "" : `${p.field}: `}${p.reason}`, { source: p.source, field: p.field, reason: p.reason, ...(p.problem === undefined ? {} : { problem: p.problem }) }, "a saved prompt is {name, title, role, mode, template, params} (fin_plugin_api::definitions)");
 }
 
 /** The problem with `p`'s role (missing, or the mode above its ceiling), or none. */
