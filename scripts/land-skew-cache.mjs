@@ -7,41 +7,40 @@
 // Key (skewKey): the pin file, the model schema's version and reader floor (the synthetic step is
 // one past them), the wire protocol version, the build scripts, the toolchain file, the synthetic
 // op's source, every line of crates/ that gates the synthetic step (`test-skew`, `test_skew`), the
-// dependency pins (Cargo.lock, pnpm-lock.yaml, .cargo/config.toml, the submodules' commits), the
-// toolchain cargo runs (`rustc -vV`) and the build overrides in the environment (BUILD_ENV).
-// Nothing else (the owner's choice, #317, over rebuilding on every Rust change): the servers one
-// step ahead come from the tree of the batch that missed, so a Rust change that moves none of these
-// is tested against them only once a key input moves. preview.yml's CI cache keys by the Rust
-// sources instead; the two are not meant to match.
+// dependency pins (Cargo.lock, pnpm-lock.yaml, the submodules' commits), what cargo builds with
+// (buildContext: the compiler it selects, every cargo config it reads, the CARGO_* and RUST*
+// environment) and the caller's `extra` (land-client-gates.mjs: the export surface of this tree's
+// addon and wasm bindings, so a landed export change is a new key, not a key whose entries this
+// tree's JS cannot load). Nothing else (the owner's choice, #317, over rebuilding on every Rust
+// change): a Rust change that moves none of these is tested against the servers one step ahead of
+// the last key change. preview.yml's CI cache keys by the Rust sources instead.
 //
-// The pinned client is built from the pinned commit's own sources, so no batch changes it: it has
-// an entry of its own (`client-<key>`), keyed by the pin and its recipe only (clientKey), and a
-// change that rebuilds the servers one step ahead does not rebuild it.
+// The pinned client is built in the pinned commit's own tree, so its entry (`client-<key>`) is keyed
+// by the pin, its recipe, that tree's toolchain file with the compiler it resolves to, and the
+// build environment (clientKey); a change that rebuilds the servers one step ahead does not
+// rebuild it.
 //
-// The servers one step ahead come from the tree of the check that built them. Each build is its
-// own entry, `next-<key>-<builtFrom>` (the commit it was built from), so the build of a batch that
-// does not land never takes the place of a landed one (#1047 measured 18 misses in 19 checks when
-// one entry per key was overwritten or removed by every red batch). A hit is the most recently used
-// entry of the key that passes the caller's `accept` (land-client-gates.mjs): built from a commit
-// that has landed (LAND_BASE or an ancestor of it), and the cached addon and wasm bindings export what this
-// tree's own builds export (this tree's JS loads them; a new native function rebuilds them rather
-// than failing every batch after it). An entry the caller refuses stays; prune keeps, of each kind,
-// KEEP entries: the current key's landed builds first, then the most recently used.
+// Each build of the servers one step ahead is its own entry, `next-<key>-<builtFrom>` (the commit
+// it was built from), so the build of a batch that does not land never takes the place of a landed
+// one (#1047 measured 18 misses in 19 checks when one entry per key was overwritten or removed by
+// every red batch). A hit is the most recently used entry of the key that the caller's `accept`
+// passes (land-client-gates.mjs: built from a commit that has landed, LAND_BASE or an ancestor).
 //
-// Layout: <cache>/<name>/ holds what the harness reads, at the paths it reads them under
-// CARGO_TARGET_DIR (nextParts(), clientParts()), and stamp.json, written last: the kind, the key,
-// the commit it was built from (or the pin), and every file's SHA-256. An entry is used only when
-// its stamp matches the key and every file (no more, no fewer) its hash; otherwise it is removed.
-// Entries appear by rename, so a reader never sees half of one. Checks that share the cache dir
-// take turns on it: an flock(2) on <cache>/.lock, held by a perl child for the whole critical
-// section and dropped by the kernel when its holder dies; the builds themselves run outside it.
-import { spawn, spawnSync } from "node:child_process";
+// No lock (#1047 review: each lock design admitted two writers somewhere). Correctness rests on two
+// things only: an entry is written whole in a temporary dir and appears by one rename, and is
+// never changed after (it is replaced or removed whole); and a reader copies an entry into a
+// staging dir of its own and uses the copy only when every file in it matches the copied stamp
+// (sha256, no more and no fewer files). A remove or replace racing the copy makes a miss, never a
+// bad hit. Only the writer (the merge runner, `write`) stores, prunes and removes; other checks
+// read. Prune keeps, of each kind, KEEP entries: the current key's landed builds first, then the
+// most recently used; a build that does not make that cut is used from staging but not stored.
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, writeSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, relative, resolve } from "node:path";
 
-export const CACHE_VERSION = 2;
+export const CACHE_VERSION = 3;
 /** Entries kept per kind: the newest landed builds of the current key first, then the most recently used. */
 export const KEEP = 3;
 export const CLASSES = Object.freeze(["additive", "breaking"]);
@@ -52,28 +51,52 @@ export const KEY_FILES = Object.freeze([
   "third_party/skew-client.json", "scripts/build-skew-client.mjs", "scripts/build-skew-next.mjs", "scripts/build-wasm.mjs",
   "scripts/check-skew-pin.mjs", "scripts/land-skew-cache.mjs", "rust-toolchain.toml", "crates/fin-core/src/ops/skew_probe.rs",
 ]);
+/** The pinned client's own inputs in this tree (it is built from the pinned commit's sources). */
+export const CLIENT_KEY_FILES = Object.freeze(["third_party/skew-client.json", "scripts/build-skew-client.mjs", "scripts/check-skew-pin.mjs", "scripts/land-skew-cache.mjs"]);
+/** The tree's dependency pins the servers one step ahead build with: hashed whole. */
+export const LOCK_FILES = Object.freeze(["Cargo.lock", "pnpm-lock.yaml"]);
+/** CARGO_* and RUST* variables that do not change what is built (where, how many jobs, how it prints). */
+export const ENV_NOISE = /^(CARGO_TARGET_DIR|CARGO_BUILD_JOBS|CARGO_TERM_.+|CARGO_HOME|CARGO_MAKEFLAGS|CARGO_LOG|RUST_LOG|RUST_BACKTRACE|RUST_LIB_BACKTRACE|RUST_TEST_THREADS|RUST_MIN_STACK|RUSTUP_HOME)$/;
+/** Other variables the C builds of the codec crates read. */
+const C_ENV = /^(CC|CXX|CFLAGS|CXXFLAGS|CPPFLAGS|LDFLAGS|AR|NASM)$/;
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const fileHash = (p) => (existsSync(p) ? sha256(readFileSync(p)) : "-");
 
-/** The pinned client's own inputs in this tree (it is built from the pinned commit's sources). */
-export const CLIENT_KEY_FILES = Object.freeze(["third_party/skew-client.json", "scripts/build-skew-client.mjs", "scripts/check-skew-pin.mjs", "rust-toolchain.toml"]);
-
-/** The tree's dependency pins the servers one step ahead build with: hashed whole. */
-export const LOCK_FILES = Object.freeze(["Cargo.lock", "pnpm-lock.yaml", ".cargo/config.toml"]);
-/** Environment that changes what cargo and the C builds make, whatever the sources say. */
-export const BUILD_ENV = /^(RUSTC|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|CARGO_BUILD_RUSTC|CARGO_BUILD_RUSTC_WRAPPER|RUSTFLAGS|RUSTDOCFLAGS|CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_RUSTFLAGS|CARGO_PROFILE_.+|CARGO_TARGET_.+_RUSTFLAGS|CARGO_TARGET_.+_LINKER|RUSTUP_TOOLCHAIN|CC|CXX|CFLAGS|CXXFLAGS|LDFLAGS|AR)$/;
-
-/**
- * The compiler cargo selects in `root`: RUSTC (or CARGO_BUILD_RUSTC) when set, else rustc as rustup
- * resolves it there (RUSTUP_TOOLCHAIN, an override, rust-toolchain.toml); its `-vV`, and the
- * toolchain rustup names. `.cargo/config.toml`'s build.rustc is keyed with that file.
- */
-export function rustcVersion(root, env = process.env) {
+/** The compiler cargo selects in `dir` under `env`: RUSTC / CARGO_BUILD_RUSTC, else rustc as rustup resolves it there; its `-vV` and rustup's active toolchain. */
+export function rustcVersion(dir, env = process.env) {
   const exe = env.RUSTC || env.CARGO_BUILD_RUSTC || "rustc";
-  const r = spawnSync(exe, ["-vV"], { cwd: root, env, encoding: "utf8" });
+  const r = spawnSync(exe, ["-vV"], { cwd: dir, env, encoding: "utf8" });
   const v = r.status === 0 ? r.stdout.trim() : `${exe} -vV failed: ${r.error?.code ?? r.status}`;
-  const t = spawnSync("rustup", ["show", "active-toolchain"], { cwd: root, env, encoding: "utf8" });
+  const t = spawnSync("rustup", ["show", "active-toolchain"], { cwd: dir, env, encoding: "utf8" });
   return `${exe}\n${v}\n${t.status === 0 ? t.stdout.trim() : "-"}`;
+}
+
+/** Every cargo config cargo reads building in `dir`: .cargo/config[.toml] from `dir` up to /, then CARGO_HOME's; with contents. */
+export function cargoConfigs(dir, env = process.env) {
+  const out = [];
+  const seen = new Set();
+  const top = resolve(dir);
+  // A config inside the tree by its path in the tree (every checkout keys alike), one outside by its own.
+  const label = (p) => (p.startsWith(`${top}/`) ? relative(top, p) : p);
+  const add = (d) => {
+    for (const f of ["config", "config.toml"]) {
+      const p = join(d, f);
+      if (!seen.has(p) && existsSync(p)) seen.add(p), out.push(`${label(p)} ${fileHash(p)}`);
+    }
+  };
+  for (let d = resolve(dir); ; d = dirname(d)) {
+    add(join(d, ".cargo"));
+    if (dirname(d) === d) break;
+  }
+  add(env.CARGO_HOME || join(homedir(), ".cargo"));
+  return out.join("\n");
+}
+
+/** What cargo builds with in `dir`: the compiler it selects, the configs it reads, the CARGO_ and RUST environment and the C build variables. */
+export function buildContext(dir, env = process.env, toolchain = rustcVersion) {
+  const vars = Object.keys(env).filter((k) => ((/^(CARGO_|RUST)/.test(k) && !ENV_NOISE.test(k)) || C_ENV.test(k))).sort().map((k) => `${k}=${env[k]}`);
+  return `compiler\n${toolchain(dir, env)}\nconfigs\n${cargoConfigs(dir, env)}\nenv\n${vars.join("\n")}\n`;
 }
 
 /** The submodules' pinned commits (gitlinks) of the checkout at `root`, sorted; "" outside a repository. */
@@ -83,25 +106,30 @@ export function gitlinks(root) {
   return r.stdout.split("\n").filter((l) => l.startsWith("160000 ")).map((l) => l.replace(/\t/, " ")).sort().join("\n");
 }
 
-/** What the build environment adds to a key: the effective toolchain and the build overrides set. */
-function buildEnvKey(root, env, toolchain) {
-  const vars = Object.keys(env).filter((k) => BUILD_ENV.test(k)).sort().map((k) => `${k}=${env[k]}`);
-  return `toolchain ${toolchain(root, env)}\nenv\n${vars.join("\n")}\n`;
+/**
+ * The pinned tree's toolchain: its rust-toolchain.toml (from the commit, in the repository at
+ * `root`) and the compiler that channel resolves to (`rustup run <channel> rustc -vV`), as its build
+ * runs there with that file.
+ */
+export function pinnedToolchain(root, commit, env = process.env) {
+  const file = spawnSync("git", ["show", `${commit}:rust-toolchain.toml`], { cwd: root, encoding: "utf8" });
+  const text = file.status === 0 ? file.stdout : "-";
+  const channel = /^\s*channel\s*=\s*"([^"]+)"/m.exec(text)?.[1];
+  const r = channel ? spawnSync("rustup", ["run", channel, "rustc", "-vV"], { cwd: root, env, encoding: "utf8" }) : null;
+  return `${sha256(text)}\n${channel ?? "-"}\n${r?.status === 0 ? r.stdout.trim() : `rustc -vV failed: ${r?.error?.code ?? r?.status ?? "no channel"}`}`;
 }
 
-/** The cache key of the pinned client's build: the pin, its recipe and the build environment. */
-export function clientKey(root, { env = process.env, toolchain = rustcVersion } = {}) {
-  const h = createHash("sha256").update(`land-skew-cache ${CACHE_VERSION} client\n`);
-  for (const f of CLIENT_KEY_FILES) {
-    const p = join(root, f);
-    h.update(`${f} ${existsSync(p) ? sha256(readFileSync(p)) : "-"}\n`);
-  }
-  h.update(buildEnvKey(root, env, toolchain));
+/** The cache key of the pinned client's build at `commit`. */
+export function clientKey(root, commit, { env = process.env, toolchain = rustcVersion, pinned = pinnedToolchain } = {}) {
+  const h = createHash("sha256").update(`land-skew-cache ${CACHE_VERSION} client ${commit}\n`);
+  for (const f of CLIENT_KEY_FILES) h.update(`${f} ${fileHash(join(root, f))}\n`);
+  h.update(`pinned toolchain\n${pinned(root, commit, env)}\n`);
+  h.update(buildContext(root, env, toolchain));
   return h.digest("hex");
 }
 
-/** The cache key of the tree at `root` (the servers one step ahead). */
-export function skewKey(root, { env = process.env, toolchain = rustcVersion } = {}) {
+/** The cache key of the tree at `root` (the servers one step ahead); `extra` is the caller's (the export surface). */
+export function skewKey(root, { env = process.env, toolchain = rustcVersion, extra = "" } = {}) {
   const h = createHash("sha256").update(`land-skew-cache ${CACHE_VERSION}\n`);
   const schema = JSON.parse(readFileSync(join(root, SCHEMA_FILE), "utf8"));
   const [version, floor] = [schema["x-schemaVersion"], schema["x-minReaderSchema"]];
@@ -109,16 +137,10 @@ export function skewKey(root, { env = process.env, toolchain = rustcVersion } = 
   const protocol = /\bPROTOCOL_VERSION\s*=\s*(\d+)/.exec(readFileSync(join(root, PROTOCOL_FILE), "utf8"))?.[1];
   if (protocol === undefined) throw new Error(`land-skew-cache: ${PROTOCOL_FILE} has no PROTOCOL_VERSION`);
   h.update(`schema ${version} ${floor}\nprotocol ${protocol}\n`);
-  for (const f of KEY_FILES) {
-    const p = join(root, f);
-    h.update(`${f} ${existsSync(p) ? sha256(readFileSync(p)) : "-"}\n`);
-  }
-  for (const f of LOCK_FILES) {
-    const p = join(root, f);
-    h.update(`${f} ${existsSync(p) ? sha256(readFileSync(p)) : "-"}\n`);
-  }
+  for (const f of [...KEY_FILES, ...LOCK_FILES]) h.update(`${f} ${fileHash(join(root, f))}\n`);
   h.update(`gitlinks\n${gitlinks(root)}\n`);
-  h.update(buildEnvKey(root, env, toolchain));
+  h.update(buildContext(root, env, toolchain));
+  h.update(`extra\n${extra}\n`);
   h.update(`gates\n${skewGates(root)}`);
   return h.digest("hex");
 }
@@ -144,9 +166,9 @@ export function jsSurface(text) {
   return [...out].sort();
 }
 
-/** A fault of the cache's storage or its lock (the disk, not the branch): the caller reports it as the machine's. */
+/** A fault of the cache's storage (the disk, not the branch): the caller reports it as the machine's. */
 export class CacheFault extends Error {}
-const STORAGE = new Set(["ENOSPC", "EDQUOT", "EIO", "EROFS", "EMFILE", "ENFILE"]);
+const STORAGE = new Set(["ENOSPC", "EDQUOT", "EIO", "EROFS", "EMFILE", "ENFILE", "EACCES", "EPERM"]);
 /** Runs `fn`, turning a storage error into a CacheFault. */
 export function cacheOp(what, fn) {
   try {
@@ -154,54 +176,6 @@ export function cacheOp(what, fn) {
   } catch (e) {
     if (e instanceof CacheFault || !STORAGE.has(e?.code)) throw e;
     throw new CacheFault(`land-skew-cache: ${what}: ${e.code} (${e.message}): the queue machine's disk, not this branch`);
-  }
-}
-
-/**
- * The lock holder: a perl child that takes flock(2) on the lock file, prints "locked", and keeps the
- * lock until its stdin closes (this process ends or releases it) or it is killed. The kernel drops
- * a lock whose holder is gone, so there is no takeover and no PID file (#1047 review: a PID-file
- * lock admitted two writers when a waiter removed a lock being written or being reclaimed).
- */
-const HOLDER = 'use Fcntl qw(:flock); open(my $f, ">>", $ARGV[0]) or exit 2; flock($f, LOCK_EX) or exit 3; $| = 1; print "locked\\n"; <STDIN>; exit 0;';
-
-/**
- * Runs `fn` holding an exclusive flock on `<dir>/.lock` for the whole call. A lock not had within
- * `waitMs` is a CacheFault (the machine's); so is a fault of the cache's storage inside `fn`.
- */
-export function withLock(dir, fn, { waitMs = 600_000, poll = 50 } = {}) {
-  cacheOp("making the cache dir", () => mkdirSync(dir, { recursive: true }));
-  const lock = join(dir, ".lock");
-  const ack = cacheOp("making the lock's ack file", () => mkdtempSync(join(tmpdir(), "land-skew-lock-")));
-  const out = openSync(join(ack, "out"), "w");
-  const child = spawn("perl", ["-e", HOLDER, lock], { stdio: ["pipe", out, "ignore"] });
-  closeSync(out);
-  const release = () => {
-    try {
-      child.stdin.destroy();
-    } catch {}
-    try {
-      process.kill(child.pid, "SIGTERM");
-    } catch {}
-    rmSync(ack, { recursive: true, force: true });
-  };
-  try {
-    const tries = Math.max(1, Math.ceil(waitMs / poll));
-    for (let i = 0; ; i++) {
-      if (readFileSync(join(ack, "out"), "utf8").includes("locked")) break;
-      if (child.exitCode !== null || child.signalCode !== null) throw new CacheFault(`land-skew-cache: the lock holder for ${lock} exited (${child.exitCode ?? child.signalCode})`);
-      if (child.pid === undefined) throw new CacheFault(`land-skew-cache: perl did not start to hold ${lock}`);
-      if (i >= tries) throw new CacheFault(`land-skew-cache: ${lock} was not had within ${waitMs / 1000}s (another check holds it)`);
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, poll);
-    }
-  } catch (e) {
-    release();
-    throw e;
-  }
-  try {
-    return cacheOp(`working in ${dir}`, fn);
-  } finally {
-    release();
   }
 }
 
@@ -240,30 +214,30 @@ function files(dir) {
 }
 const digest = (p) => (lstatSync(p).isSymbolicLink() ? sha256(`link ${readlinkSync(p)}`) : sha256(readFileSync(p)));
 
-/** Why the entry at `entry` cannot serve `key` with `list` (its parts), or null when it can. */
+/** Why the entry (or copy) at `entry` cannot serve `key` with `list` (its parts), or null when it can. */
 export function problem(entry, key, list) {
-  const stamp = readStamp(entry);
-  if (stamp === null) return "no readable stamp.json";
-  if (stamp.version !== CACHE_VERSION || stamp.key !== key) return "its stamp names another key";
-  for (const p of list) if (!existsSync(join(entry, p))) return `${p} is missing`;
-  const want = Object.keys(stamp.files ?? {}).sort();
-  const have = files(entry).filter((f) => f !== "stamp.json");
-  if (want.join("\n") !== have.join("\n")) return "its files are not the ones the stamp lists";
-  for (const f of want) if (digest(join(entry, f)) !== stamp.files[f]) return `${f} changed since it was stored`;
-  return null;
+  try {
+    const stamp = readStamp(entry);
+    if (stamp === null) return "no readable stamp.json";
+    if (stamp.version !== CACHE_VERSION || stamp.key !== key) return "its stamp names another key";
+    for (const p of list) if (!existsSync(join(entry, p))) return `${p} is missing`;
+    const want = Object.keys(stamp.files ?? {}).sort();
+    const have = files(entry).filter((f) => f !== "stamp.json");
+    if (want.join("\n") !== have.join("\n")) return "its files are not the ones the stamp lists";
+    for (const f of want) if (digest(join(entry, f)) !== stamp.files[f]) return `${f} changed since it was stored`;
+    return null;
+  } catch (e) {
+    return `it could not be read whole (${e.code ?? e.message})`;
+  }
 }
 
-/**
- * An entry's directory name: `next-<key>-<builtFrom>` (one per commit a build came from, so a later
- * build never takes the place of an earlier one) or `client-<key>`.
- */
+/** An entry's dir name: `next-<key>-<builtFrom>` (one per commit a build came from) or `client-<key>`. */
 export const entryName = (kind, key, builtFrom = null) => (kind === "next" ? `next-${key}-${builtFrom ?? "none"}` : `client-${key}`);
 
 /**
- * Stores `list` as built under `target` as the entry `name`; its path. Copied first to a temporary
- * dir, then renamed in. An entry already there stays only when `keep(entry)` says it may serve
- * (another check stored a good one first); otherwise it is replaced by this build (#1047: a rejected
- * entry of the same name must not come back in place of the fresh output).
+ * Stores `list` as built under `target` as the entry `name` (the writer only); its path. Written
+ * whole to a temporary dir, then renamed in; an entry of that name that does not `keep` (serve) is
+ * removed first, so a rejected entry never comes back in place of the fresh output.
  */
 export function store(cacheDir, name, target, list, stampExtra = {}, { keep = () => false } = {}) {
   return cacheOp(`storing ${name}`, () => {
@@ -294,160 +268,159 @@ export function store(cacheDir, name, target, list, stampExtra = {}, { keep = ()
   });
 }
 
-/** Puts `list` from the entry under `target` (what was under each part's top dir goes first). */
-export function materialize(entry, target, list) {
-  cacheOp(`copying ${entry}`, () => {
+/** Puts `list` from `from` under `target` (what was under each part's top dir goes first). */
+export function materialize(from, target, list) {
+  cacheOp(`copying from ${from}`, () => {
     for (const top of new Set(list.map((p) => p.split("/")[0]))) rmSync(join(target, top), { recursive: true, force: true });
     for (const p of list) {
       mkdirSync(dirname(join(target, p)), { recursive: true });
-      cpSync(join(entry, p), join(target, p), { recursive: true, verbatimSymlinks: true });
+      cpSync(join(from, p), join(target, p), { recursive: true, verbatimSymlinks: true });
     }
   });
 }
 
 /**
+ * Copies the entry at `entry` into the fresh dir `into` and checks the copy against its own copied
+ * stamp: null when the copy serves `key`, else why not. A copy that fails partway (the entry was
+ * removed or replaced meanwhile) is a miss; a storage fault in `into` is a CacheFault.
+ */
+export function copyVerified(entry, into, key, list) {
+  try {
+    cpSync(entry, into, { recursive: true, verbatimSymlinks: true });
+  } catch (e) {
+    if (STORAGE.has(e?.code) && e.code !== "EACCES" && e.code !== "EPERM") throw cacheOp(`copying ${entry}`, () => { throw e; });
+    return `it could not be copied whole (${e.code ?? e.message})`;
+  }
+  return problem(into, key, list);
+}
+
+/**
  * Keeps, of each kind, `keep` entries: `first` ones (the current key's landed builds) before the
- * rest, each group newest use first; removes the others, entries without a stamp, stale leftovers,
- * and the entries of an older layout.
+ * rest, each group newest use first; removes the others, entries without a stamp, stale temporary
+ * dirs, and anything of another layout. An `incoming` entry (about to be stored) is ranked with its
+ * own kind, once, as the newest: room is made for it only when it makes the cut itself (`admit`).
  */
 export function prune(cacheDir, { keep = KEEP, first = () => false, now = Date.now(), incoming = null } = {}) {
-  return cacheOp("pruning the cache", () => pruneNow(cacheDir, { keep, first, now, incoming }));
-}
-function pruneNow(cacheDir, { keep, first, now, incoming }) {
-  const removed = [];
-  removed.admit = true;
-  if (!existsSync(cacheDir)) return removed;
-  const kinds = { next: [], client: [] };
-  const drop = (name) => (rmSync(join(cacheDir, name), { recursive: true, force: true }), removed.push(name));
-  for (const name of readdirSync(cacheDir)) {
-    if (name === ".lock") continue;
-    const p = join(cacheDir, name);
-    if (name.startsWith(".tmp-")) {
-      if (now - statSync(p).mtimeMs > 86_400_000) drop(name);
-      continue;
+  return cacheOp("pruning the cache", () => {
+    const removed = [];
+    removed.admit = true;
+    if (!existsSync(cacheDir)) return removed;
+    const kinds = { next: [], client: [] };
+    const drop = (name) => (rmSync(join(cacheDir, name), { recursive: true, force: true }), removed.push(name));
+    for (const name of readdirSync(cacheDir)) {
+      const p = join(cacheDir, name);
+      if (name.startsWith(".tmp-") || name.startsWith(".stage-")) {
+        if (now - statSync(p).mtimeMs > 86_400_000) drop(name);
+        continue;
+      }
+      const kind = name.startsWith("next-") ? "next" : name.startsWith("client-") ? "client" : null;
+      if (kind === null || !existsSync(join(p, "stamp.json"))) drop(name);
+      else if (name !== incoming?.name) kinds[kind].push({ name, used: statSync(join(p, "stamp.json")).mtimeMs, first: first(name, readStamp(p)) });
     }
-    const kind = name.startsWith("next-") ? "next" : name.startsWith("client-") ? "client" : null;
-    if (kind === null || !existsSync(join(p, "stamp.json"))) drop(name);
-    else kinds[kind].push({ name, used: statSync(join(p, "stamp.json")).mtimeMs, first: first(name, readStamp(p)) });
-  }
-  // An entry about to be stored is ranked with its own kind (as the newest), so making room for it
-  // never evicts what outranks it, nor an entry of the other kind; when it does not make the cut
-  // itself, `admit` is false and nothing goes for it.
-  if (incoming) kinds[incoming.kind].push({ name: incoming.name, used: Infinity, first: incoming.first, incoming: true });
-  for (const list of Object.values(kinds)) {
-    list.sort((a, b) => Number(b.first) - Number(a.first) || b.used - a.used);
-    const out = list.slice(keep);
-    if (out.some((e) => e.incoming)) {
-      removed.admit = false;
-      continue;
+    if (incoming) kinds[incoming.kind].push({ name: incoming.name, used: Infinity, first: incoming.first, incoming: true });
+    for (const list of Object.values(kinds)) {
+      list.sort((a, b) => Number(b.first) - Number(a.first) || b.used - a.used);
+      const out = list.slice(keep);
+      if (out.some((e) => e.incoming)) {
+        removed.admit = false;
+        continue;
+      }
+      for (const e of out) drop(e.name);
     }
-    for (const e of out) drop(e.name);
-  }
-  return removed;
+    return removed;
+  });
 }
 
 const touch = (entry) => {
-  const now = new Date();
-  utimesSync(join(entry, "stamp.json"), now, now);
+  try {
+    const now = new Date();
+    utimesSync(join(entry, "stamp.json"), now, now);
+  } catch {} // the entry may be gone already; its use is only a hint for prune
 };
 
 /**
  * The skew builds under `target`, each part from the cache when it can serve: the servers one step
- * ahead from the most recently used `next` entry of the tree's key that passes `accept(entry, stamp)`
- * (null, or why not: the caller's landed-and-same-exports check), the pinned client from its own
- * `client` entry. A hit is copied, under the lock, to a staging dir of this run's own, so another
- * check that evicts it meanwhile changes nothing here. What no entry serves is built (`buildClient()`,
- * `buildNext()`; they fill `target`) and stored: each build is its own entry (by the commit it was
- * built from), so a build of a batch that does not land never takes the place of a landed one; an
- * entry of the same name that does not serve is replaced by the fresh build. An entry whose files no
- * longer match its stamp is removed; one the caller refuses stays until prune drops it, the current
- * key's landed builds kept first (`landed(stamp)`); prune runs on every lookup and before a store,
- * so a run that dies after storing leaves at most one entry over KEEP. Then `cleanup()` (the builds'
- * leftovers, also after a failed build) and the parts put under `target`. A fault of the cache's
- * disk or lock throws CacheFault (the machine's); a failed build throws what it threw.
- * Returns {hit, clientHit, key, entry, clientEntry}.
+ * ahead from the most recently used `next` entry of the key that the caller's `accept(copy, stamp)`
+ * passes (null, or why not), the pinned client from its `client` entry. Each hit is a verified copy
+ * in a staging dir of this run's own (copyVerified). What no entry serves is built (`buildClient()`,
+ * `buildNext()`; they fill `target`), and, when `write`, stored and the cache pruned. Then
+ * `cleanup()` (the builds' leftovers, also after a failed build) and the parts put under `target`
+ * from the staging dir. A fault of the cache's disk throws CacheFault (the machine's); a failed
+ * build throws what it threw. Returns {hit, clientHit, key, entry, clientEntry}.
  */
-export function restoreOrBuild({ root, cacheDir, target, commit, buildNext, buildClient, cleanup = () => {}, accept = () => null, landed = () => true, builtFrom = null, log = console.log, keys = {} }) {
+export function restoreOrBuild({ root, cacheDir, target, commit, buildNext, buildClient, cleanup = () => {}, accept = () => null, landed = () => true, builtFrom = null, write = true, log = console.log, keys = {} }) {
   const key = keys.next ?? skewKey(root);
-  const ckey = commit ? (keys.client ?? clientKey(root)) : null;
+  const ckey = commit ? (keys.client ?? clientKey(root, commit)) : null;
   const first = (name, stamp) => name.startsWith(`next-${key}-`) && stamp?.key === key && landed(stamp);
   const stage = cacheOp("making a staging dir", () => (mkdirSync(target, { recursive: true }), mkdtempSync(join(target, ".skew-stage-"))));
-  const serves = (entry, list, k) => problem(entry, k, list) === null;
   try {
-    const found = withLock(cacheDir, () => {
-      prune(cacheDir, { first });
-      let next = null;
-      const tried = [];
-      const names = readdirSync(cacheDir).filter((n) => n.startsWith(`next-${key}-`));
-      const used = (n) => (existsSync(join(cacheDir, n, "stamp.json")) ? statSync(join(cacheDir, n, "stamp.json")).mtimeMs : 0);
-      for (const n of names.sort((a, b) => used(b) - used(a))) {
-        const entry = join(cacheDir, n);
-        const bad = problem(entry, key, nextParts());
-        if (bad !== null) {
-          rmSync(entry, { recursive: true, force: true });
-          tried.push(`${n.slice(-12)}: ${bad}, removed`);
-          continue;
-        }
-        const why = accept(entry, readStamp(entry));
-        if (why === null) {
-          next = entry;
-          break;
-        }
-        tried.push(`${n.slice(-12)}: ${why}`);
+    if (write) prune(cacheDir, { first });
+    const names = cacheOp("listing the cache", () => (existsSync(cacheDir) ? readdirSync(cacheDir) : []));
+    const used = (n) => {
+      try {
+        return statSync(join(cacheDir, n, "stamp.json")).mtimeMs;
+      } catch {
+        return 0;
       }
-      for (const t of tried) log(`land-skew-cache: ${key.slice(0, 12)} entry not used (${t})`);
-      let client = null;
-      if (ckey) {
-        const entry = join(cacheDir, entryName("client", ckey));
-        if (existsSync(entry)) {
-          const bad = problem(entry, ckey, clientParts(commit));
-          if (bad === null) client = entry;
-          else rmSync(entry, { recursive: true, force: true }), log(`land-skew-cache: the pinned client's entry is removed (${bad})`);
-        }
+    };
+    let next = null;
+    for (const n of names.filter((x) => x.startsWith(`next-${key}-`)).sort((a, b) => used(b) - used(a))) {
+      const copy = join(stage, `next-${n.slice(-12)}`);
+      const bad = copyVerified(join(cacheDir, n), copy, key, nextParts());
+      const why = bad ?? accept(copy, readStamp(copy));
+      if (why === null) {
+        next = { name: n, copy };
+        break;
       }
-      for (const e of [next, client]) if (e) touch(e);
-      if (next) materialize(next, stage, nextParts());
-      if (client) materialize(client, stage, clientParts(commit));
-      return { next, client };
-    });
-    const clientOk = !ckey || found.client !== null;
-    log(`land-skew-cache: ${found.next ? `hit ${key.slice(0, 12)} (${found.next})` : `miss ${key.slice(0, 12)}: building the servers one step ahead`}; ${ckey ? (found.client ? "pinned client: hit" : "pinned client: miss, building it") : "no pinned client"}`);
-    let stored = { next: found.next, client: found.client };
+      log(`land-skew-cache: ${key.slice(0, 12)} entry not used (${n.slice(-12)}: ${why})`);
+      if (bad !== null && write) cacheOp("removing a bad entry", () => rmSync(join(cacheDir, n), { recursive: true, force: true }));
+    }
+    let client = null;
+    if (ckey) {
+      const n = entryName("client", ckey);
+      if (names.includes(n)) {
+        const copy = join(stage, "client");
+        const bad = copyVerified(join(cacheDir, n), copy, ckey, clientParts(commit));
+        if (bad === null) client = { name: n, copy };
+        else log(`land-skew-cache: the pinned client's entry is not used (${bad})`);
+      }
+    }
+    for (const h of [next, client]) if (h) touch(join(cacheDir, h.name));
+    const clientOk = !ckey || client !== null;
+    const nextHit = next !== null;
+    log(`land-skew-cache: ${next ? `hit ${key.slice(0, 12)} (${next.name})` : `miss ${key.slice(0, 12)}: building the servers one step ahead`}; ${ckey ? (client ? "pinned client: hit" : "pinned client: miss, building it") : "no pinned client"}${write ? "" : " (reading only)"}`);
+    const out = { next: next ? join(cacheDir, next.name) : null, client: client ? join(cacheDir, client.name) : null };
     try {
       if (!clientOk) buildClient();
-      if (!found.next) buildNext();
-      if (!found.next || !clientOk) {
-        stored = withLock(cacheDir, () => {
-          // Room first, within the build's own kind and only when it makes the cut itself: a store
-          // that dies leaves the cache bounded, and a red batch's build never pushes a landed one out.
-          const out = { next: found.next, client: found.client };
-          if (!found.next) {
-            const name = entryName("next", key, builtFrom);
-            if (prune(cacheDir, { first, incoming: { kind: "next", name, first: landed({ builtFrom }) } }).admit) {
-              out.next = store(cacheDir, name, target, nextParts(), { kind: "next", key, builtFrom }, { keep: (e) => serves(e, nextParts(), key) && accept(e, readStamp(e)) === null });
-              materialize(out.next, stage, nextParts());
-            } else materialize(target, stage, nextParts());
-          }
-          if (!clientOk) {
-            const name = entryName("client", ckey);
-            if (prune(cacheDir, { first, incoming: { kind: "client", name, first: false } }).admit) {
-              out.client = store(cacheDir, name, target, clientParts(commit), { kind: "client", key: ckey, commit }, { keep: (e) => serves(e, clientParts(commit), ckey) });
-              materialize(out.client, stage, clientParts(commit));
-            } else materialize(target, stage, clientParts(commit));
-          }
-          return out;
-        });
-        cleanup();
+      if (!next) buildNext();
+      if (!next) {
+        const copy = join(stage, "next-built");
+        materialize(target, copy, nextParts());
+        next = { copy };
+        const name = entryName("next", key, builtFrom);
+        if (write && prune(cacheDir, { first, incoming: { kind: "next", name, first: landed({ builtFrom }) } }).admit) {
+          out.next = store(cacheDir, name, target, nextParts(), { kind: "next", key, builtFrom }, { keep: (e) => problem(e, key, nextParts()) === null && accept(e, readStamp(e)) === null });
+        }
       }
+      if (!clientOk) {
+        const copy = join(stage, "client-built");
+        materialize(target, copy, clientParts(commit));
+        client = { copy };
+        const name = entryName("client", ckey);
+        if (write && prune(cacheDir, { first, incoming: { kind: "client", name, first: false } }).admit) {
+          out.client = store(cacheDir, name, target, clientParts(commit), { kind: "client", key: ckey, commit }, { keep: (e) => problem(e, ckey, clientParts(commit)) === null });
+        }
+      }
+      if (!nextHit || !clientOk) cleanup();
     } catch (e) {
       try {
         cleanup();
       } catch {}
       throw e;
     }
-    materialize(stage, target, nextParts());
-    if (ckey) materialize(stage, target, clientParts(commit));
-    return { hit: found.next !== null && clientOk, clientHit: ckey ? found.client !== null : null, key, entry: stored.next, clientEntry: stored.client };
+    materialize(next.copy, target, nextParts());
+    if (ckey) materialize(client.copy, target, clientParts(commit));
+    return { hit: nextHit && clientOk, clientHit: ckey ? clientOk : null, key, entry: out.next, clientEntry: out.client };
   } finally {
     rmSync(stage, { recursive: true, force: true });
   }

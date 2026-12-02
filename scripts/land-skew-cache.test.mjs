@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, w
 import { join } from "node:path";
 import { CLASSES } from "./build-skew-next.mjs";
 import { fixtureRoot } from "./gate-helpers.mjs";
-import { CacheFault, cacheOp, CLIENT_KEY_FILES, clientKey, clientParts, entryName, gitlinks, jsSurface, KEEP, KEY_FILES, LOCK_FILES, nextParts, parts, problem, prune, readStamp, restoreOrBuild, skewKey, rustcVersion, store, withLock } from "./land-skew-cache.mjs";
-import { spawn, spawnSync } from "node:child_process";
+import { CacheFault, cacheOp, cargoConfigs, CLIENT_KEY_FILES, clientKey, clientParts, copyVerified, entryName, gitlinks, jsSurface, KEEP, KEY_FILES, LOCK_FILES, nextParts, parts, pinnedToolchain, problem, prune, readStamp, restoreOrBuild, skewKey, rustcVersion, store } from "./land-skew-cache.mjs";
+import { spawnSync } from "node:child_process";
 
 const COMMIT = "c0ffee";
 /** A tree with the key's inputs. */
@@ -66,7 +66,7 @@ test("a miss builds both, stores only what the harness reads, cleans the build u
   const first = run({ root, cacheDir, target: t1, builtFrom: "abc", cleanup: () => cleanups++ });
   assert.deepEqual([first.r.hit, first.client, first.next, cleanups], [false, 1, 1, 1]);
   assert.equal(problem(first.r.entry, first.r.key, nextParts()), null);
-  assert.equal(problem(first.r.clientEntry, clientKey(root), clientParts(COMMIT)), null);
+  assert.equal(problem(first.r.clientEntry, clientKey(root, COMMIT), clientParts(COMMIT)), null);
   assert.equal(existsSync(join(first.r.entry, "skew-next/additive/target")), false, "no build tree in the cache");
   assert.equal(existsSync(join(t1, "skew-next/additive/target")), false, "the target holds the stored parts only");
   assert.equal(readStamp(first.r.entry).builtFrom, "abc");
@@ -79,9 +79,11 @@ test("a miss builds both, stores only what the harness reads, cleans the build u
 });
 
 test("the pinned client's key follows its pin and recipe only; a next-step rebuild keeps the cached client", () => {
-  const k = clientKey(tree());
-  for (const f of CLIENT_KEY_FILES) assert.notEqual(clientKey(tree({ [f]: "changed" })), k, f);
-  assert.equal(clientKey(tree({ "scripts/build-skew-next.mjs": "changed", "crates/fin-core/src/lib.rs": "x" })), k);
+  const pin = { pinned: () => "pinned toolchain" };
+  const k = clientKey(tree(), COMMIT, pin);
+  for (const f of CLIENT_KEY_FILES) assert.notEqual(clientKey(tree({ [f]: "changed" }), COMMIT, pin), k, f);
+  assert.equal(clientKey(tree({ "scripts/build-skew-next.mjs": "changed", "crates/fin-core/src/lib.rs": "x" }), COMMIT, pin), k);
+  assert.notEqual(clientKey(tree(), COMMIT, { pinned: () => "another toolchain" }), k, "the pinned tree's toolchain");
   // The servers one step ahead are refused (another export surface): only they are rebuilt.
   const root = tree();
   const cacheDir = join(fixtureRoot({}), "skew");
@@ -119,7 +121,7 @@ test("a check killed in its build (exit 75, a failed cargo) leaves the landed bu
   assert.throws(() => run({ root, cacheDir, target: fixtureRoot({}), builtFrom: "B2", accept: () => "the cached additive addon exports differ", failNext: "disk below the floor (exit 75)", cleanup: () => cleaned++ }), /exit 75/);
   assert.equal(cleaned, 1);
   const names = readdirSync(cacheDir).filter((n) => n !== ".lock").sort();
-  assert.deepEqual(names, [entryName("client", clientKey(root)), entryName("next", skewKey(root), "L1")]);
+  assert.deepEqual(names, [entryName("client", clientKey(root, COMMIT)), entryName("next", skewKey(root), "L1")]);
   const next = run({ root, cacheDir, target: fixtureRoot({}), builtFrom: "L3" });
   assert.deepEqual([next.r.hit, next.next, next.client], [true, 0, 0]);
 });
@@ -204,7 +206,7 @@ test("an entry another check evicts while this one builds the other part changes
   const cacheDir = join(fixtureRoot({}), "skew");
   run({ root, cacheDir, target: fixtureRoot({}), builtFrom: "L1" });
   const target = fixtureRoot({});
-  const clientEntry = join(cacheDir, entryName("client", clientKey(root)));
+  const clientEntry = join(cacheDir, entryName("client", clientKey(root, COMMIT)));
   // The client is a hit; the servers one step ahead are refused and rebuilt, and meanwhile another
   // check's prune evicts the client entry this run picked.
   const r = run({ root, cacheDir, target, builtFrom: "L2", tag: "2", accept: () => "the cached additive addon exports differ", buildNext: () => (rmSync(clientEntry, { recursive: true, force: true }), builtNext(target, "2")) });
@@ -234,15 +236,15 @@ test("a fresh build replaces a refused entry of the same name; a good one anothe
 });
 
 test("the next key follows the dependency pins, the submodules' commits, the toolchain and the build overrides; the client key the toolchain and overrides only (#1047 review 5)", () => {
-  const opts = { env: {}, toolchain: () => "rustc 1.99.1" };
+  const opts = { env: {}, toolchain: () => "rustc 1.99.1", pinned: () => "p" };
   const k = skewKey(tree(), opts);
-  const ck = clientKey(tree(), opts);
+  const ck = clientKey(tree(), COMMIT, opts);
   for (const f of LOCK_FILES) assert.notEqual(skewKey(tree({ [f]: "changed" }), opts), k, f);
-  assert.equal(clientKey(tree({ "Cargo.lock": "changed" }), opts), ck, "the client builds from its pin's own lockfiles");
+  assert.equal(clientKey(tree({ "Cargo.lock": "changed" }), COMMIT, opts), ck, "the client builds from its pin's own lockfiles");
   assert.notEqual(skewKey(tree(), { ...opts, toolchain: () => "rustc 1.100.0" }), k);
-  assert.notEqual(clientKey(tree(), { ...opts, toolchain: () => "rustc 1.100.0" }), ck);
+  assert.notEqual(clientKey(tree(), COMMIT, { ...opts, toolchain: () => "rustc 1.100.0" }), ck);
   assert.notEqual(skewKey(tree(), { ...opts, env: { RUSTFLAGS: "-C target-cpu=native" } }), k);
-  assert.notEqual(clientKey(tree(), { ...opts, env: { CARGO_PROFILE_RELEASE_LTO: "fat" } }), ck);
+  assert.notEqual(clientKey(tree(), COMMIT, { ...opts, env: { CARGO_PROFILE_RELEASE_LTO: "fat" } }), ck);
   assert.equal(skewKey(tree(), { ...opts, env: { HOME: "/elsewhere" } }), k, "other variables do not count");
   // A submodule's pinned commit (a gitlink) moves the key.
   const repo = tree();
@@ -257,7 +259,8 @@ test("the next key follows the dependency pins, the submodules' commits, the too
 
 test("a fault of the cache's disk is a CacheFault; a store that dies leaves the cache at most one entry over KEEP (#1047 review 6)", () => {
   assert.throws(() => cacheOp("storing x", () => { throw Object.assign(new Error("no space"), { code: "ENOSPC" }); }), (e) => e instanceof CacheFault && /ENOSPC/.test(e.message));
-  assert.throws(() => cacheOp("x", () => { throw Object.assign(new Error("other"), { code: "EACCES" }); }), (e) => !(e instanceof CacheFault));
+  assert.throws(() => cacheOp("x", () => { throw Object.assign(new Error("perm"), { code: "EACCES" }); }), (e) => e instanceof CacheFault && /EACCES/.test(e.message));
+  assert.throws(() => cacheOp("x", () => { throw Object.assign(new Error("other"), { code: "ENOENT" }); }), (e) => !(e instanceof CacheFault));
   const root = tree();
   const cacheDir = join(fixtureRoot({}), "skew");
   // Each build refused by the next check (another export surface): a new entry every time.
@@ -267,45 +270,6 @@ test("a fault of the cache's disk is a CacheFault; a store that dies leaves the 
   const nexts = readdirSync(cacheDir).filter((n) => n.startsWith("next-"));
   assert.ok(nexts.length <= KEEP, `${nexts.length} entries: ${nexts.join(" ")}`);
   assert.ok(nexts.some((n) => n.endsWith("-D")), "the newest build is among them");
-});
-
-/** A node process that takes withLock on `dir`, writes `held`, and keeps the lock until `go` appears. */
-function holder(dir) {
-  const mod = new URL("./land-skew-cache.mjs", import.meta.url).href;
-  const code = `import { existsSync, writeFileSync } from "node:fs"; import { withLock } from ${JSON.stringify(mod)};
-    withLock(${JSON.stringify(dir)}, () => { writeFileSync(${JSON.stringify(join(dir, "held"))}, "1"); while (!existsSync(${JSON.stringify(join(dir, "go"))})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); });`;
-  return spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: "ignore" });
-}
-/** Waits (a bounded condition wait) until `file` exists. */
-function until(file) {
-  for (let i = 0; i < 1500 && !existsSync(file); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-  assert.ok(existsSync(file), `${file} never appeared`);
-}
-
-test("withLock: an OS lock held for the whole call; another process waits, then is refused as the machine's fault (#1047 review 2, N1, N2)", async () => {
-  const dir = fixtureRoot({});
-  assert.equal(withLock(dir, () => "ran"), "ran");
-  const child = holder(dir);
-  until(join(dir, "held"));
-  assert.throws(() => withLock(dir, () => "never", { waitMs: 200 }), (e) => e instanceof CacheFault && /not had within/.test(e.message));
-  writeFileSync(join(dir, "go"), "1");
-  await new Promise((r) => child.on("exit", r));
-  assert.equal(withLock(dir, () => "after", { waitMs: 30_000 }), "after");
-});
-
-test("withLock: a holder that dies (killed, no cleanup) frees the lock: the kernel drops it, nothing to take over", async () => {
-  const dir = fixtureRoot({});
-  const child = holder(dir);
-  until(join(dir, "held"));
-  child.kill("SIGKILL");
-  await new Promise((r) => child.on("exit", r));
-  assert.equal(withLock(dir, () => "taken", { waitMs: 30_000 }), "taken");
-});
-
-test("a storage fault while the lock is held is the machine's (CacheFault), as is one in the lock's own dir (#1047 review 6)", () => {
-  const dir = fixtureRoot({});
-  assert.throws(() => withLock(dir, () => { throw Object.assign(new Error("read-only"), { code: "EROFS" }); }), (e) => e instanceof CacheFault && /EROFS/.test(e.message));
-  assert.equal(withLock(dir, () => "again"), "again", "the lock was released");
 });
 
 test("prune makes room for an incoming build only within its own kind and only when it outranks what would go (#1047 review N3)", () => {
@@ -339,4 +303,63 @@ test("the compiler cargo selects is keyed: RUSTC, its wrapper, the toolchain rus
   const opts = { env: {}, toolchain: () => "rustc 1.99.1" };
   const k = skewKey(tree(), opts);
   for (const v of ["RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTC"]) assert.notEqual(skewKey(tree(), { ...opts, env: { [v]: "/usr/bin/x" } }), k, v);
+});
+
+test("a reader (not the merge runner) uses what it finds and writes nothing: no store, no prune, no removal", () => {
+  const root = tree();
+  const cacheDir = join(fixtureRoot({}), "skew");
+  const reader = run({ root, cacheDir, target: fixtureRoot({}), builtFrom: "P1", write: false });
+  assert.deepEqual([reader.r.hit, reader.next, reader.client], [false, 1, 1]);
+  assert.equal(existsSync(cacheDir) && readdirSync(cacheDir).length, false, "nothing stored");
+  run({ root, cacheDir, target: fixtureRoot({}), builtFrom: "L1" });
+  const entry = join(cacheDir, entryName("next", skewKey(root), "L1"));
+  writeFileSync(join(entry, "skew-next/additive/addon/f.bin"), "tampered");
+  const t = fixtureRoot({});
+  const again = run({ root, cacheDir, target: t, builtFrom: "P2", tag: "2", write: false });
+  assert.deepEqual([again.r.hit, again.next, again.client], [false, 1, 0], "the bad entry is a miss; the client still hits");
+  assert.ok(existsSync(entry), "a reader never removes an entry");
+  assert.equal(readFileSync(join(t, "skew-next/additive/addon/f.bin"), "utf8"), "skew-next/additive/addon 2");
+});
+
+test("copyVerified: a copy that does not match its copied stamp, or an entry gone mid-copy, is a miss, never a hit (#1047 review: no lock)", () => {
+  const root = tree();
+  const cacheDir = join(fixtureRoot({}), "skew");
+  const { r } = run({ root, cacheDir, target: fixtureRoot({}), builtFrom: "L1" });
+  const into = () => join(fixtureRoot({}), "copy");
+  assert.equal(copyVerified(r.entry, into(), r.key, nextParts()), null);
+  writeFileSync(join(r.entry, "skew-next/breaking/addon/f.bin"), "replaced while copying");
+  assert.match(copyVerified(r.entry, into(), r.key, nextParts()), /changed since it was stored/);
+  assert.match(copyVerified(join(cacheDir, "next-gone"), into(), r.key, nextParts()), /could not be copied whole \(ENOENT\)/);
+});
+
+test("the export surface is part of the next key: a landed export change is a new key, not a blocked one (#1047 review N3')", () => {
+  const opts = { env: {}, toolchain: () => "rustc", extra: "addon a b\nwasm x" };
+  const k = skewKey(tree(), opts);
+  assert.notEqual(skewKey(tree(), { ...opts, extra: "addon a b c\nwasm x" }), k);
+  assert.equal(skewKey(tree(), { ...opts }), k);
+});
+
+test("every cargo config cargo reads is keyed (the tree's by its path in it, CARGO_HOME's), and every CARGO_*/RUST* variable but the noise (#1047 review 5)", () => {
+  const home = fixtureRoot({ "config.toml": "[build]\nrustflags = []\n" });
+  const opts = (env) => ({ env: { CARGO_HOME: home, ...env }, toolchain: () => "rustc" });
+  const k = skewKey(tree(), opts({}));
+  writeFileSync(join(home, "config.toml"), '[build]\nrustflags = ["-C", "target-cpu=native"]\n');
+  assert.notEqual(skewKey(tree(), opts({})), k, "CARGO_HOME's config");
+  const k2 = skewKey(tree(), opts({}));
+  assert.notEqual(skewKey(tree({ ".cargo/config.toml": "[build]\n" }), opts({})), k2, "the tree's config");
+  assert.match(cargoConfigs(tree({ ".cargo/config.toml": "x" }), { CARGO_HOME: home }), /^\.cargo\/config\.toml /m, "by its path in the tree");
+  for (const v of ["CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTFLAGS", "RUSTC_BOOTSTRAP"]) assert.notEqual(skewKey(tree(), opts({ [v]: "x" })), k2, v);
+  for (const v of ["CARGO_TARGET_DIR", "CARGO_BUILD_JOBS", "RUST_LOG", "CARGO_TERM_COLOR"]) assert.equal(skewKey(tree(), opts({ [v]: "x" })), k2, v);
+});
+
+test("pinnedToolchain reads the pinned commit's own rust-toolchain.toml, not the current tree's", () => {
+  const repo = fixtureRoot({ "rust-toolchain.toml": '[toolchain]\nchannel = "1.90.0"\n' });
+  const git = (...a) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: repo, encoding: "utf8" });
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-qm", "pin");
+  const pin = git("rev-parse", "HEAD").stdout.trim();
+  writeFileSync(join(repo, "rust-toolchain.toml"), '[toolchain]\nchannel = "1.99.1"\n');
+  const t = pinnedToolchain(repo, pin, { ...process.env, PATH: "" });
+  assert.match(t, /^[0-9a-f]{64}\n1\.90\.0\n/, "the pinned commit's channel");
 });

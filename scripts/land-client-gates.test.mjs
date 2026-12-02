@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { CacheFault } from "./land-skew-cache.mjs";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import {
-  acceptEntry, checkLibs, landedEntry, freeDisk, gatesEnv, gatesTarget, lacksMessage, lavapipeFound, MachineLacks, missingLibs, prepare, projectTimes, RUN_ENV, run, runEnv, runGates, verdict,
+  acceptEntry, checkLibs, exportFingerprint, landedEntry, writesCache, freeDisk, gatesEnv, gatesTarget, lacksMessage, lavapipeFound, MachineLacks, missingLibs, prepare, projectTimes, RUN_ENV, run, runEnv, runGates, verdict,
 } from "./land-client-gates.mjs";
 import { REQUIRE_VARS } from "./check-client-gates.mjs";
 
@@ -145,7 +145,7 @@ test("prepare: fin linked from the check's target, every build in the step's own
   ]);
   assert.ok(calls.every((c) => c.target === own && c.jobs === "4"), "never the check's target dir, never all the cores");
   assert.deepEqual(calls.map((c) => c.online ?? "-"), ["-", "-", "-", "1", "-", "-", "-"], "only the old tree's install is online");
-  assert.deepEqual([given.target, given.cacheDir, given.commit], [own, join(cache, "skew2"), JSON.parse(readFileSync(new URL("../third_party/skew-client.json", import.meta.url), "utf8")).commit]);
+  assert.deepEqual([given.target, given.cacheDir, given.commit], [own, join(cache, "skew3"), JSON.parse(readFileSync(new URL("../third_party/skew-client.json", import.meta.url), "utf8")).commit]);
   assert.throws(() => prepare({ cache, env: { CARGO_TARGET_DIR: fixtureRoot({}) }, runStep, skew }), /release\/fin is missing/);
 });
 
@@ -247,6 +247,16 @@ test("a signal to the whole check (a timeout, a watchdog) fails it with 128+n, n
   assert.match(out, /=== land-check: cut short, the log so far:\n\n=== land-check: client gates: until /, "the killed group's logs are printed");
   assert.match(summary, /land-check: FAILED \(exit 143\)/);
   assert.doesNotMatch(out, /land-check: passed/);
+});
+
+test("only the merge runner writes the skew cache; the export fingerprint names both surfaces", () => {
+  assert.equal(writesCache({ LAND_ENTRIES: "a b" }), true);
+  assert.equal(writesCache({ LAND_ENTRIES: "a", LAND_PRESUBMIT_RESULT: "/tmp/r" }), false, "a presubmit reads only");
+  assert.equal(writesCache({}), false, "a check by hand reads only");
+  const root = fixtureRoot({ "packages/fin-node/fin.node": "x", "packages/preview/dist/wasm/fin_wasm.js": "export function a() {}\n" });
+  const fp = exportFingerprint({ root, surface: () => ["ingest", "plan"] });
+  assert.equal(fp, "addon ingest plan\nwasm a");
+  assert.notEqual(exportFingerprint({ root, surface: () => ["ingest", "plan", "measure"] }), fp);
 });
 
 test("landedEntry: an entry counts as landed only when built from LAND_BASE or an ancestor of it, not from a pending batch HEAD descends from (#1047 review 4)", () => {

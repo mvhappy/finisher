@@ -38,10 +38,10 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MACHINE_FAULT_EXIT } from "./build-skew-next.mjs";
-import { CacheFault, CLASSES as SKEW_CLASSES, jsSurface, restoreOrBuild } from "./land-skew-cache.mjs";
+import { CacheFault, CLASSES as SKEW_CLASSES, jsSurface, restoreOrBuild, skewKey } from "./land-skew-cache.mjs";
 
-/** The skew cache's dir under the check's cache: skew2 for the entry layout of #1047 (the old checks' prune would take its lock). */
-export const SKEW_CACHE_DIR = "skew2";
+/** The skew cache's dir under the check's cache: one per cache protocol, so no two revisions of it share a dir (#1047). */
+export const SKEW_CACHE_DIR = "skew3";
 import { pnpmSync } from "./run-pnpm.mjs";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -197,6 +197,22 @@ export function landedEntry({ root = ROOT, base = process.env.LAND_BASE, isAnces
 }
 
 /**
+ * The export surface of this tree's own builds (made before the tests group): the production
+ * addon's and the wasm bindings'. It is part of the skew cache's key, so a landed change to either
+ * is a new key, never a key whose entries this tree's JS cannot load (#1047 review).
+ */
+export function exportFingerprint({ root = ROOT, surface = addonSurface } = {}) {
+  const own = nodeFile(join(root, "packages/fin-node"));
+  const glue = join(root, "packages/preview/dist/wasm/fin_wasm.js");
+  const addon = own.length === 1 ? surface(own[0]).join(" ") : `${own.length} addons`;
+  const js = existsSync(glue) ? jsSurface(readFileSync(glue, "utf8")).join(" ") : "no wasm bindings";
+  return `addon ${addon}\nwasm ${js}`;
+}
+
+/** Whether this check is the merge queue's runner (land-runner exports LAND_ENTRIES; a presubmit sets LAND_PRESUBMIT_RESULT): only it writes the skew cache. */
+export const writesCache = (env) => Boolean(env.LAND_ENTRIES) && !env.LAND_PRESUBMIT_RESULT;
+
+/**
  * Whether a cache entry may serve this tree (land-skew-cache.mjs `accept`): built from a commit that
  * has landed (LAND_BASE or an ancestor of it), and its addon and wasm bindings export what this tree's own
  * builds (made before the tests group) export, since this tree's JS loads them.
@@ -226,7 +242,7 @@ export function acceptEntry({ root = ROOT, base = process.env.LAND_BASE, isAnces
  * The step's builds, in its own target dir: `fin` linked from the check's (a `-p fin` build could
  * relink it with other features), the fixture writer, the harness page, the skew builds (cached).
  */
-export function prepare({ cache, env = process.env, runStep = run, skew = restoreOrBuild, accept = acceptEntry(), landed = landedEntry() }) {
+export function prepare({ cache, env = process.env, runStep = run, skew = restoreOrBuild, accept = acceptEntry(), landed = landedEntry(), key = () => skewKey(ROOT, { extra: exportFingerprint() }) }) {
   const own = gatesEnv(env);
   const exe = process.platform === "win32" ? "fin.exe" : "fin";
   const fin = join(target(env), "release", exe);
@@ -245,6 +261,7 @@ export function prepare({ cache, env = process.env, runStep = run, skew = restor
   try {
     out = skew({
       root: ROOT, cacheDir: join(resolve(cache), SKEW_CACHE_DIR), target: own.CARGO_TARGET_DIR, commit: pin.commit, builtFrom: head, accept, landed,
+      write: writesCache(env), keys: { next: key() },
       buildClient: () => {
         roomFirst();
         runStep(process.execPath, ["scripts/build-skew-client.mjs", "--clean"], { env: own });
