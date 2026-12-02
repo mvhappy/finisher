@@ -55,6 +55,7 @@ import { forgetColdJob } from "./cold.ts";
 import { crashLoopError, splitVia } from "./program.ts";
 import type { JobRights, Permission, PluginContext } from "@finisher/core-types";
 import { type Invoker, rightsFor, type SessionReach } from "./rights.ts";
+import type { EnablerReach } from "../../library/stage-enablers.ts";
 
 /**
  * The host API a code plugin must accept to be enabled (sp8b Decision 14): 1.2 consumes hooks
@@ -397,6 +398,8 @@ export function makePluginHost(d: PluginHostDeps) {
   });
 
   const host = {
+    /** Whether a library stage's enabler reaches its library (set by `handler-ctx.ts`): a stage's job is held at dispatch without it (`program.ts` `stageHeld`). */
+    stageReach: undefined as EnablerReach | undefined,
     /**
      * Registers the `plugin` family and the `plugin.hook` kind (before the engine starts) and
      * empties the keys' temp and moves the `pluginData` layout before #310 (`registerPluginFamily`).
@@ -411,6 +414,7 @@ export function makePluginHost(d: PluginHostDeps) {
         looped,
         // An agent's job runs only as its call was decided (8J Task 4 review, `program.ts` `egressRefusal`).
         records: (id) => egressRecords.of(id),
+        stageReach: () => host.stageReach,
         onJobKey,
         rootSessionOf,
         generations,

@@ -204,7 +204,7 @@ pub enum ScanMode {
 }
 
 /// A library's warning in the one warning shape (#571): `ROOT_UNMOUNTED {dir}`,
-/// `DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION {count}`, `WATCH_DEGRADED`, ….
+/// `DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION {count}`, `WATCH_DEGRADED`, `STAGE_HELD {stage, reason}`, ….
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LibraryWarning {
@@ -214,7 +214,8 @@ pub struct LibraryWarning {
     pub details: Option<LibraryWarningDetails>,
 }
 
-/// A library warning's details: the directory it names, or how many names collide.
+/// A library warning's details: the directory it names, how many names collide, or the stage
+/// held and why (`STAGE_HELD {stage, reason}`; `reason` an open string, `needsPerson` today).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LibraryWarningDetails {
@@ -222,6 +223,10 @@ pub struct LibraryWarningDetails {
     pub dir: Option<String>,
     #[serde(default)]
     pub count: Option<u64>,
+    #[serde(default)]
+    pub stage: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 /// One stage at one version: its files per state (`StageCountSchema`; `skippedTotal`: files it
