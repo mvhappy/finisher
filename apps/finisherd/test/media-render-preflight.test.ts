@@ -601,6 +601,21 @@ describe("the facts gathered (Decision 9)", () => {
     const exists = await run(exportPreflightOf(deps, { projectId: s.pid, branch: "main", timeline: "tl1", template: av1Web(), purpose: "export" }));
     expect(exists.report.refusals.map((r) => [r.code, (r.details as { reason?: string }).reason])).toEqual([["EXPORT_DESTINATION", "exists"]]);
     expect(s.submits).toEqual([]);
+    // `--overwrite` onto it: allowed on macOS and Linux; on Windows refused before any work, for
+    // a person's export and an agent's alike, until plan 6E Batch G (#1057 ruling).
+    const req = { projectId: s.pid, branch: "main", timeline: "tl1", template: av1Web(), purpose: "export", overwrite: true } as const;
+    const replaces = await run(exportPreflightOf({ ...deps, platform: "linux" }, req));
+    expect(replaces.report.refusals).toEqual([]);
+    expect(replaces.destination.replaces).toBe(true);
+    for (const confine of [false, true]) {
+      const refused = await Effect.runPromise(Effect.flip(exportPreflightOf({ ...deps, platform: "win32" }, { ...req, confine })));
+      expect(refused, String(confine)).toMatchObject({ code: "EXPORT_DESTINATION", message: "an export does not replace a file on Windows yet", details: { reason: "exists", file: { external: false, path: "workspace/shared/exports/tl1-av1-web.mp4" } }, fix: "remove the existing file or export under a new name" });
+    }
+    // A new name on Windows is no replace: not refused.
+    const fresh = await run(exportPreflightOf({ ...deps, platform: "win32" }, { ...req, out: "workspace/shared/exports/new.mp4" }));
+    expect(fresh.report.refusals).toEqual([]);
+    expect(readFileSync(join(s.dir, "workspace", "shared", "exports", "tl1-av1-web.mp4"), "utf8")).toBe("old");
+    expect(s.submits).toEqual([]);
   });
 
   // Not as root (it enters every folder), not on Windows (no mode bits).

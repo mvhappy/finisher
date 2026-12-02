@@ -18,6 +18,10 @@ use super::{Mode, Opened, Plan, copy_exact, temp_name};
 
 mod confined;
 use crate::checks::{Facts, Fail, Kind, Reason, check_file};
+pub(crate) use confined::{
+    entry_exists as confined_entry_exists, open_for_read as open_confined_for_read,
+    sweep_temps as sweep_export_temporaries,
+};
 
 /// Where a checked file is: its parent's descriptor (from the walk) and its name.
 pub(crate) struct Anchor {
@@ -304,14 +308,22 @@ fn sync_dir(dir: &OwnedFd) {
 }
 
 pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(), Fail> {
-    let (dir, name, os_name) = match plan.confine {
-        Some(root) => {
-            let walked = confined::open_dest_dir(root, plan.confine_id, to)?;
-            crate::hooks::run_after_confined_walk();
-            walked
-        }
-        None => open_dest_dir(to)?,
-    };
+    if let Some(root) = plan.confine {
+        return confined::commit(src, root, to, cap, plan);
+    }
+    let (dir, name, os_name) = open_dest_dir(to)?;
+    commit_in(src, &dir, &name, os_name, cap, plan)
+}
+
+/// The move (or copy) into the destination's folder `dir`, opened by the caller.
+fn commit_in(
+    src: &Opened,
+    dir: &OwnedFd,
+    name: &CStr,
+    os_name: &OsStr,
+    cap: u64,
+    plan: &Plan,
+) -> Result<(), Fail> {
     if !plan.copy {
         if let Some(mode) = plan.mode {
             fchmod(&src.file, mode)?;
@@ -319,12 +331,12 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(
         crate::sync::sync_file(&src.file).map_err(Fail::io)?;
         let pfd = src.anchor.parent.as_raw_fd();
         let moved = if plan.replace {
-            renameat(pfd, &src.anchor.name, dir.as_raw_fd(), &name)
+            renameat(pfd, &src.anchor.name, dir.as_raw_fd(), name)
         } else {
-            native_no_replace(pfd, &src.anchor.name, dir.as_raw_fd(), &name)
+            native_no_replace(pfd, &src.anchor.name, dir.as_raw_fd(), name)
         };
         match moved {
-            Ok(()) => return arrived(src, &dir, &name, cap),
+            Ok(()) => return arrived(src, dir, name, cap),
             Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {}
             // No atomic no-replace rename here: the copy path's fallback links a copy, never the
             // job's own file (a crash between its link and its unlink would leave the output with
@@ -333,7 +345,7 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(
             Err(e) => return Err(rename_fail(e)),
         }
     }
-    copy_across(src, &dir, &name, os_name, plan)
+    copy_across(src, dir, name, os_name, plan)
 }
 
 /// A failed final rename: `Exists` for a destination a no-replace rename found, else the OS's.
@@ -565,29 +577,4 @@ fn copy_across(
         unlinkat(pfd, &src.anchor.name);
     }
     Ok(())
-}
-
-pub(crate) fn open_confined_for_read(
-    root: &Path,
-    root_id: Option<(u64, u64)>,
-    target: &Path,
-) -> Result<Option<File>, Fail> {
-    confined::open_for_read(root, root_id, target)
-}
-
-pub(crate) fn confined_entry_exists(
-    root: &Path,
-    root_id: Option<(u64, u64)>,
-    target: &Path,
-) -> Result<bool, Fail> {
-    confined::entry_exists(root, root_id, target)
-}
-
-pub(crate) fn sweep_export_temporaries(
-    target: &Path,
-    pid: u32,
-    root: Option<&Path>,
-    root_id: Option<(u64, u64)>,
-) -> Result<Vec<std::path::PathBuf>, Fail> {
-    confined::sweep_temps(target, pid, root, root_id)
 }

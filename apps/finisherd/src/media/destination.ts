@@ -193,7 +193,13 @@ export interface ExportDestination {
    * from `root` to it without following links and makes any missing folders relative to it.
    */
   readonly confined?: { readonly root: string; readonly rootId: string; readonly path: string };
+  /** A regular file is there and `overwrite` lets the export replace it (no `problem`). */
+  readonly replaces?: true;
 }
+
+/** Windows, any export with `--overwrite` and a file there: refused, at the preflight and again at the commit, until plan 6E Batch G runs the confined commit's replace on a host (#1057 ruling). */
+export const replaceUnsupported = (file: ExportFile): FinError =>
+  finError("EXPORT_DESTINATION", "an export does not replace a file on Windows yet", { reason: "exists", file }, "remove the existing file or export under a new name");
 
 /** C0 and C1 controls, DEL, and the bidirectional controls (a name that reads other than it is). */
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
@@ -329,6 +335,7 @@ export async function exportDestination(
   try {
     const st = await ORIGINAL_FS.lstat(path);
     if (!(st.isFile() && overwrite)) return { ...found, problem: "exists" };
+    return { ...found, replaces: true };
   } catch (e) {
     if (isBusy(e)) throw forClient(e);
     if (errno(e) !== "ENOENT" && errno(e) !== "ENOTDIR") return { ...found, problem: "notWritable" };

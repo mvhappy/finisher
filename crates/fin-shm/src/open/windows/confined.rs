@@ -15,6 +15,11 @@
 //!   in the mount point's target. Every handle is also checked against `GetFinalPathNameByHandleW`
 //!   as a defense-in-depth backstop; any cleanup deletes strictly through open handles
 //!   (`FileDispositionInfoEx` / `FileDispositionInfo`), never by path.
+//! - **Links are name surrogates** ([`crate::reparse::walk_kind`]): a folder with another reparse
+//!   tag (OneDrive Files On-Demand's `CLOUD*`) is held as an ordinary folder.
+//! - **A refused commit removes the folders its walk made**, deepest first, each reopened
+//!   relative to its parent's handle and deleted only when it still has the file ID it was made
+//!   with and is no link; anything else is left and reported (`cleanup_failed`).
 //! - **The move is relative to the held folder's handle** (`FILE_RENAME_INFORMATION.RootDirectory`
 //!   via `NtSetInformationFile`, bare name), and **never replaces**: a confined commit asked to
 //!   replace is refused `ReplaceUnsupported` when a file is there (fail closed until plan 6E
@@ -34,7 +39,7 @@ use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_READ_ATTRIBUTES};
 
 use super::confined_nt::{
     DIR_ALL_SHARE, DIR_HOLD_SHARE, DIR_OPTS, DIR_TRAVERSE, below, child_of, delete_now, escapes,
-    is_missing, nt_create_rel, same_path, shown, walk_root,
+    is_missing, nt_create_rel, same_path, shown, walk_facts, walk_root,
 };
 use super::{Opened, Plan, copy_exact, final_path, info, temp_name};
 use crate::checks::{Fail, Kind, Reason, check_file};
@@ -69,8 +74,15 @@ fn escaped_and_removed(h: &impl AsRawHandle, what: &str, at: &str) -> Fail {
 }
 
 /// Removes an empty folder newly created below `parent` strictly relative to `parent`'s handle
-/// (never by path).
-fn remove_made_rel(f: Fail, parent: &OwnedHandle, seg: &[u16]) -> Fail {
+/// (never by path), and only when what is there now is that folder: no link, and the file ID it
+/// had when it was made (`made_id`; unknown, it is left), so a folder or junction swapped in
+/// under its name is never deleted.
+fn remove_made_rel(
+    f: Fail,
+    parent: &OwnedHandle,
+    seg: &[u16],
+    made_id: Option<(u64, u64)>,
+) -> Fail {
     match nt_create_rel(
         parent,
         seg,
@@ -79,8 +91,13 @@ fn remove_made_rel(f: Fail, parent: &OwnedHandle, seg: &[u16]) -> Fail {
         FILE_OPEN,
         DIR_OPTS,
     )
-    .and_then(|h| delete_now(&h).map_err(Fail::io))
-    {
+    .and_then(|h| {
+        let now = walk_facts(&h)?;
+        if now.kind != Kind::Dir || Some(now.id) != made_id {
+            return Err(escapes("it is no longer the folder the commit made"));
+        }
+        delete_now(&h).map_err(Fail::io)
+    }) {
         Ok(()) => Fail {
             message: format!("{}; the folder made there was removed", f.message),
             ..f
@@ -107,11 +124,15 @@ fn backstop(file: &File, root: &[u16], to: &Path) -> Result<(), Fail> {
     }
 }
 
+/// A held folder below the root: its name and, when the walk made it, `Some` of its file ID then
+/// (`None` inside when it could not be read: such a folder is never removed).
+type Walked = (Vec<u16>, Option<Option<(u64, u64)>>);
+
 /// The held folders, root first, with the root's and the last folder's final paths, and per
-/// folder below the root its name and whether the walk made it.
+/// folder below the root what [`Walked`] records.
 struct Held {
     folders: Vec<OwnedHandle>,
-    walked: Vec<(Vec<u16>, bool)>,
+    walked: Vec<Walked>,
     root_path: Vec<u16>,
     last_path: Vec<u16>,
 }
@@ -182,8 +203,8 @@ fn hold(root: &Path, root_id: Option<(u64, u64)>, to: &Path) -> Result<Held, Fai
     }
     let (root_h, root_path) = walk_root(root, root_id, DIR_TRAVERSE, DIR_HOLD_SHARE)?;
     let mut folders: Vec<OwnedHandle> = Vec::with_capacity(1 + segs.len());
-    // Per held folder below the root: its name and whether this walk made it.
-    let mut walked: Vec<(Vec<u16>, bool)> = Vec::with_capacity(segs.len());
+    // Per held folder below the root: its name and, when this walk made it, its file ID then.
+    let mut walked: Vec<Walked> = Vec::with_capacity(segs.len());
     let mut prev = root_path.clone();
     folders.push(root_h);
     crate::hooks::run_after_confined_hold(0);
@@ -195,14 +216,15 @@ fn hold(root: &Path, root_id: Option<(u64, u64)>, to: &Path) -> Result<Held, Fai
             Ok(v) => v,
             Err(f) => return Err(unwind(f, folders, walked)),
         };
+        // The handle `FILE_CREATE` answered is the folder made: its ID is the one to remove.
+        let made = made.then(|| info(&opened).ok().map(|i| i.id));
         match checked(&opened, &prev, &seg) {
             Ok(here) => prev = here,
             Err(f) => {
                 drop(opened);
-                let f = if made {
-                    remove_made_rel(f, parent, &seg)
-                } else {
-                    f
+                let f = match made {
+                    Some(id) => remove_made_rel(f, parent, &seg, id),
+                    None => f,
                 };
                 return Err(unwind(f, folders, walked));
             }
@@ -219,10 +241,10 @@ fn hold(root: &Path, root_id: Option<(u64, u64)>, to: &Path) -> Result<Held, Fai
     })
 }
 
-/// A held folder's checks: a folder, no reparse point, at the final path its walk expects (the
+/// A held folder's checks: a folder, no name-surrogate reparse point, at the final path its walk expects (the
 /// child `seg` of `prev`). Answers its final path.
 fn checked(opened: &OwnedHandle, prev: &[u16], seg: &[u16]) -> Result<Vec<u16>, Fail> {
-    match info(opened)?.kind {
+    match walk_facts(opened)?.kind {
         Kind::Dir => {}
         Kind::Link => {
             return Err(escapes(format!(
@@ -253,11 +275,11 @@ fn checked(opened: &OwnedHandle, prev: &[u16], seg: &[u16]) -> Result<Vec<u16>, 
 /// `f` after letting go of a refused walk's held folders, deepest first, removing each one the
 /// walk made relative to its parent's handle (a held folder shares no delete, so it is closed
 /// before its removal).
-fn unwind(mut f: Fail, mut folders: Vec<OwnedHandle>, mut walked: Vec<(Vec<u16>, bool)>) -> Fail {
+fn unwind(mut f: Fail, mut folders: Vec<OwnedHandle>, mut walked: Vec<Walked>) -> Fail {
     while let Some((seg, made)) = walked.pop() {
         drop(folders.pop());
-        if made && let Some(parent) = folders.last() {
-            f = remove_made_rel(f, parent, &seg);
+        if let (Some(id), Some(parent)) = (made, folders.last()) {
+            f = remove_made_rel(f, parent, &seg, id);
         }
     }
     f

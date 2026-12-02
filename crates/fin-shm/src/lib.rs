@@ -36,6 +36,7 @@
 mod checks;
 mod layout;
 mod open;
+mod reparse;
 mod ring;
 mod sync;
 

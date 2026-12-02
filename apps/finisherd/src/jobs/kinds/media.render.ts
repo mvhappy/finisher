@@ -39,7 +39,7 @@ import { checkExportOutput, CommitCancel, commitJobOutput, exportCommitBound, ex
 import { Effect } from "effect";
 import { finError, finErrorRaw, toFinError } from "../../errors.ts";
 import { explainChecking } from "../../media/encoder-quality.ts";
-import { exportDestination, inside, readExportRecord, recordExport } from "../../media/destination.ts";
+import { exportDestination, inside, readExportRecord, recordExport, replaceUnsupported } from "../../media/destination.ts";
 import { avoidExtra } from "../../media/avoid.ts";
 import { deadlineIn, type Deadline } from "../../media/deadline.ts";
 import { inProcessLimit, type MediaProbeWorker } from "../../media/probe-worker.ts";
@@ -233,7 +233,7 @@ export function commitError(e: unknown, jobDir: string, file: ExportReport["file
       "export to a local folder, or pass --overwrite to replace whatever is there",
     );
   }
-  if (err.code === "SHM_REFUSED" && d.reason === "replaceUnsupported") return REPLACE_UNSUPPORTED(file);
+  if (err.code === "SHM_REFUSED" && d.reason === "replaceUnsupported") return replaceUnsupported(file);
   if (err.code === "SHM_REFUSED" && d.reason === "escapes") {
     // fin-shm says when something it made could not be removed (`details.cleanup`).
     const tail = d.cleanup === "failed" ? "something it made could not be removed and may remain" : "nothing was written";
@@ -249,9 +249,6 @@ export function commitError(e: unknown, jobDir: string, file: ExportReport["file
   return finErrorRaw(err.code, err.message.split(d.file).join(rel), { ...(err.details as object), file: rel }, err.fix);
 }
 
-/** Windows, any export with `--overwrite` and a file there: refused until plan 6E Batch G runs the confined commit's replace on a host (#1057 ruling). */
-const REPLACE_UNSUPPORTED = (file: ExportReport["file"]): FinError =>
-  finError("EXPORT_DESTINATION", "an export does not replace a file on Windows yet", { reason: "exists", file }, "remove the existing file or export under a new name");
 
 /** The device of `path`, or of its nearest existing ancestor (a confined commit's folder is made by fin-shm, after this). */
 const defaultDevOf = async (path: string): Promise<bigint> => {
@@ -415,7 +412,7 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
         // so a file that arrives meanwhile is refused atomically, not replaced.
         const winNoReplace = p.overwrite === true && win32;
         if (winNoReplace && (yield* exists())) {
-          return yield* Effect.fail(REPLACE_UNSUPPORTED(dest.file));
+          return yield* Effect.fail(replaceUnsupported(dest.file));
         }
         const checkBy = deadlineIn(exportCheckBudgetMs(p, report.bytes) - (Date.now() - started));
         yield* checkExport(deps.mediaProbes, from, report, extra.sizeCap, checkBy, p.projectId).pipe(Effect.mapError((e) => commitError(e, jobDir, dest.file, confined)));
@@ -429,7 +426,7 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
           try: () => commitJobOutput(from, c.path, extra.sizeCap, copy, { noReplace: !p.overwrite || winNoReplace, publicMode: true, confineRoot: c.root, confineRootId: c.rootId }, cancel),
           catch: (e) => {
             const err = toFinError(e);
-            if (winNoReplace && err.code === "SHM_REFUSED" && (err.details as { reason?: unknown } | undefined)?.reason === "exists") return REPLACE_UNSUPPORTED(dest.file);
+            if (winNoReplace && err.code === "SHM_REFUSED" && (err.details as { reason?: unknown } | undefined)?.reason === "exists") return replaceUnsupported(dest.file);
             return commitError(err, jobDir, dest.file, confined);
           },
         }).pipe(Effect.onInterrupt(() => Effect.sync(() => cancel.cancel())));

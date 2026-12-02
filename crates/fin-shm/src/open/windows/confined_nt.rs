@@ -8,6 +8,9 @@
 //!   `FILE_SHARE_DELETE` (share-checked because `FILE_TRAVERSE` is non-attribute access).
 //! - Removals operate strictly through open handles (`FileDispositionInfoEx` with POSIX
 //!   semantics, falling back to `FileDispositionInfo`).
+//! - A folder on the way is a link only when its reparse tag is a name surrogate
+//!   ([`crate::reparse::walk_kind`], plan 5D Decision 8): a OneDrive Files On-Demand folder
+//!   (`CLOUD*`) is an ordinary folder.
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -30,18 +33,18 @@ use windows_sys::Win32::Foundation::{
     UNICODE_STRING,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    DELETE, FILE_ATTRIBUTE_NORMAL, FILE_DISPOSITION_FLAG_DELETE,
+    DELETE, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_TAG_INFO, FILE_DISPOSITION_FLAG_DELETE,
     FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
     FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS,
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES,
-    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FileDispositionInfo,
-    FileDispositionInfoEx, FileIdBothDirectoryInfo, GetFileInformationByHandleEx, OPEN_EXISTING,
-    SYNCHRONIZE, SetFileInformationByHandle,
+    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FileAttributeTagInfo,
+    FileDispositionInfo, FileDispositionInfoEx, FileIdBothDirectoryInfo,
+    GetFileInformationByHandleEx, OPEN_EXISTING, SYNCHRONIZE, SetFileInformationByHandle,
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
 use super::{create_file, final_path, info, spelling, split};
-use crate::checks::{Fail, Kind, Reason};
+use crate::checks::{Facts, Fail, Kind, Reason};
 use crate::open::is_temp_name_for;
 
 pub(super) const SEP: u16 = b'\\' as u16;
@@ -52,6 +55,31 @@ pub(super) const DIR_OPTS: u32 = FILE_DIRECTORY_FILE | FILE_OPEN_FOR_BACKUP_INTE
 
 pub(super) fn escapes(m: impl Into<String>) -> Fail {
     Fail::new(Reason::Escapes, m)
+}
+
+/// The facts of a folder on a confined walk: [`info`]'s, its kind by [`crate::reparse::walk_kind`]
+/// over `FileAttributeTagInfo` when it has a reparse point (a non-surrogate tag, as on OneDrive's
+/// cloud folders, is no link).
+pub(super) fn walk_facts(h: &impl AsRawHandle) -> Result<Facts, Fail> {
+    let mut facts = info(h)?;
+    if facts.kind == Kind::Link {
+        // SAFETY: plain data, filled by the call.
+        let mut t: FILE_ATTRIBUTE_TAG_INFO = unsafe { std::mem::zeroed() };
+        // SAFETY: a valid handle and an out buffer of the class's size.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                h.as_raw_handle() as HANDLE,
+                FileAttributeTagInfo,
+                (&raw mut t).cast(),
+                std::mem::size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+            )
+        };
+        if ok == 0 {
+            return Err(Fail::io(io::Error::last_os_error()));
+        }
+        facts.kind = crate::reparse::walk_kind(t.FileAttributes, t.ReparseTag);
+    }
+    Ok(facts)
 }
 
 pub(super) fn shown(w: &[u16]) -> String {
@@ -223,7 +251,7 @@ pub(super) fn delete_now(h: &impl AsRawHandle) -> io::Result<()> {
 
 /// Walks from the volume root (`\\?\C:\` or `\\?\UNC\server\share\`) to `root` one segment at a
 /// time via `NtCreateFile(OBJ_DONT_REPARSE, FILE_OPEN_REPARSE_POINT)`, verifying every segment is
-/// a real folder (never a reparse point) and matches its parent's final path. With `root_id`,
+/// a real folder (never a name-surrogate reparse point) and matches its parent's final path. With `root_id`,
 /// verifies `root`'s low-32-bit volume serial and 64-bit file index (`Escapes` if missing or
 /// changed). Intermediate segments request traverse-only access and share deletes; `root` itself
 /// takes `root_access` and `root_share`.
@@ -272,7 +300,7 @@ pub(super) fn walk_root(
             }
             Err(f) => return Err(f),
         };
-        let facts = info(&opened)?;
+        let facts = walk_facts(&opened)?;
         match facts.kind {
             Kind::Dir => {}
             Kind::Link => {
@@ -357,7 +385,7 @@ fn walk_existing_dir(
             Err(f) if is_missing(&f) => return Ok(None),
             Err(f) => return Err(f),
         };
-        match info(&opened)?.kind {
+        match walk_facts(&opened)?.kind {
             Kind::Dir => {}
             Kind::Link => {
                 return Err(escapes(format!(

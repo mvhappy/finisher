@@ -6,8 +6,9 @@
 //! - Each folder below `root` to the target's parent is opened with `DIR_FLAGS` (and created with
 //!   `mkdirat` on commit when missing), so commits, idempotence reads, existence probes and
 //!   restart temporary sweeps all operate strictly relative to the opened folder descriptor.
-//! - A walk refused part way (a link deeper down) removes the folders it made, each relative to
-//!   its parent's descriptor; one it cannot remove is reported (`cleanup_failed`).
+//! - A refused confined commit (its walk, say a link deeper down, or the move or copy after it)
+//!   removes the folders its walk made, each relative to its parent's descriptor and only while
+//!   it is still that folder (`dev`, `ino`); one it cannot remove is reported (`cleanup_failed`).
 
 use std::ffi::{CStr, CString, OsStr};
 use std::fs::File;
@@ -84,14 +85,31 @@ fn walk_root(root: &Path, root_id: Option<(u64, u64)>) -> Result<OwnedFd, Fail> 
     Ok(cur)
 }
 
+/// A folder a confined walk made: its parent's descriptor, its name and its `(dev, ino)`.
+type Made = (OwnedFd, CString, (u64, u64));
+
+/// A confined commit (`plan.confine` is `root`): the walk to the destination's folder, then the
+/// move or copy into it; a refused commit removes the folders its walk made (`unmake`).
+pub(super) fn commit(
+    src: &super::Opened,
+    root: &Path,
+    to: &Path,
+    cap: u64,
+    plan: &super::Plan,
+) -> Result<(), Fail> {
+    let (dir, name, os_name, made) = open_dest_dir(root, plan.confine_id, to)?;
+    crate::hooks::run_after_confined_walk();
+    super::commit_in(src, &dir, &name, os_name, cap, plan).map_err(|f| unmake(f, made))
+}
+
 /// A confined commit's destination folder: walks from `/` to `root` without following any link,
 /// checks `root_id`, then walks/makes each folder below `root` to `to`'s parent with `DIR_FLAGS`
-/// and `mkdirat`.
-pub(super) fn open_dest_dir<'p>(
+/// and `mkdirat`. Answers the folders it made too.
+fn open_dest_dir<'p>(
     root: &Path,
     root_id: Option<(u64, u64)>,
     to: &'p Path,
-) -> Result<(OwnedFd, CString, &'p OsStr), Fail> {
+) -> Result<(OwnedFd, CString, &'p OsStr, Vec<Made>), Fail> {
     let (Some(dir), Some(name)) = (to.parent(), to.file_name()) else {
         return Err(Fail::new(
             Reason::NotAbsolute,
@@ -103,7 +121,7 @@ pub(super) fn open_dest_dir<'p>(
     })?;
     let mut cur = walk_root(root, root_id)?;
     // The folders this walk made, each with its parent's descriptor, to remove on a refusal.
-    let mut made: Vec<(OwnedFd, CString)> = Vec::new();
+    let mut made: Vec<Made> = Vec::new();
     for c in rel.components() {
         let step = match c {
             Component::Normal(seg) => {
@@ -115,32 +133,47 @@ pub(super) fn open_dest_dir<'p>(
         };
         match step {
             Ok(((fd, was_made), cn)) => {
+                let id = stat_fd(fd.as_raw_fd()).map(|st| facts_of(&st).id);
                 let parent = std::mem::replace(&mut cur, fd);
-                if was_made {
-                    made.push((parent, cn));
+                match (was_made, id) {
+                    (true, Ok(id)) => made.push((parent, cn, id)),
+                    (true, Err(e)) => return Err(unmake(Fail::io(e), made)),
+                    (false, _) => {}
                 }
             }
             Err(f) => return Err(unmake(f, made)),
         }
     }
     match cname(name) {
-        Ok(cn) => Ok((cur, cn, name)),
+        Ok(cn) => Ok((cur, cn, name, made)),
         Err(f) => Err(unmake(f, made)),
     }
 }
 
-/// `f` after removing the (empty) folders a refused walk made, deepest first, each relative to
-/// its parent's descriptor; one that cannot be removed is reported, never removed by path.
-fn unmake(f: Fail, made: Vec<(OwnedFd, CString)>) -> Fail {
+/// `f` after removing the (empty) folders a refused walk or commit made, deepest first, each
+/// relative to its parent's descriptor and only while it is still the folder made (no link, the
+/// same `(dev, ino)`); one that cannot be removed is reported, never removed by path.
+fn unmake(f: Fail, made: Vec<Made>) -> Fail {
     if made.is_empty() {
         return f;
     }
     let mut left: Vec<String> = Vec::new();
-    for (parent, name) in made.into_iter().rev() {
-        // SAFETY: a valid descriptor and C string; `AT_REMOVEDIR` removes only an empty folder
-        // and never follows a link at `name`.
-        if unsafe { libc::unlinkat(parent.as_raw_fd(), name.as_ptr(), libc::AT_REMOVEDIR) } < 0 {
-            let e = io::Error::last_os_error();
+    for (parent, name, id) in made.into_iter().rev() {
+        let pfd = parent.as_raw_fd();
+        let gone = match stat_nofollow(pfd, &name) {
+            Ok(st) if facts_of(&st).kind == Kind::Dir && facts_of(&st).id == id => {
+                // SAFETY: a valid descriptor and C string; `AT_REMOVEDIR` removes only an empty
+                // folder and never follows a link at `name`.
+                if unsafe { libc::unlinkat(pfd, name.as_ptr(), libc::AT_REMOVEDIR) } < 0 {
+                    Err(io::Error::last_os_error().to_string())
+                } else {
+                    Ok(())
+                }
+            }
+            Ok(_) => Err("no longer the folder the commit made".to_owned()),
+            Err(e) => Err(e.to_string()),
+        };
+        if let Err(e) = gone {
             left.push(format!("`{}` ({e})", name.to_string_lossy()));
         }
     }
@@ -222,7 +255,7 @@ fn walk_existing_dir(
 /// Opens a regular file at `target` below the pinned `root` for reading without following any
 /// link (`Ok(None)` when missing, or when the final entry is a link, directory or special file;
 /// `Err(Escapes)` when `root` or any parent folder is a link or changed).
-pub(super) fn open_for_read(
+pub(crate) fn open_for_read(
     root: &Path,
     root_id: Option<(u64, u64)>,
     target: &Path,
@@ -266,7 +299,7 @@ pub(super) fn open_for_read(
 
 /// Whether any entry exists at `target` below the pinned `root` (refuses swapped parents as
 /// `Escapes`; never follows a link at the leaf).
-pub(super) fn entry_exists(
+pub(crate) fn entry_exists(
     root: &Path,
     root_id: Option<(u64, u64)>,
     target: &Path,
@@ -293,7 +326,7 @@ impl Drop for DirStream {
 
 /// Lists and unlinks regular commit-temporary files (`is_temp_name_for`) in `target`'s folder
 /// strictly relative to a no-follow walk from `/` (and verifying `root_id` at `root` when given).
-pub(super) fn sweep_temps(
+pub(crate) fn sweep_temps(
     target: &Path,
     pid: u32,
     root: Option<&Path>,

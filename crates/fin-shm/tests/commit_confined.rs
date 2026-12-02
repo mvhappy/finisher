@@ -150,6 +150,32 @@ fn a_refused_walk_removes_the_folders_it_made() {
     assert!(from.exists());
 }
 
+/// A commit refused after its walk (here cancelled before its copy) removes the folders the walk
+/// made too, and leaves a folder that was already there.
+#[test]
+fn a_commit_refused_after_its_walk_removes_the_folders_it_made() {
+    let t = tree();
+    let from = output(&t, b"frames");
+    std::fs::create_dir(t.root.join("cuts")).unwrap();
+    let cancel = CommitCancel::new();
+    cancel.cancel();
+    let opts = CommitOptions {
+        copy: true,
+        replace: false,
+        public_mode: true,
+        cancel: Some(&cancel),
+        confine: Some(&t.root),
+        confine_id: None,
+    };
+    let to = t.root.join("cuts").join("new").join("sub").join("e.mp4");
+    let e = commit_output_with(&from, &to, CAP, &opts).unwrap_err();
+    assert_eq!(reason(&e), "cancelled", "{e:?}");
+    assert!(e.details.get("cleanup").is_none(), "{e:?}");
+    assert_eq!(names(&t.root), ["cuts"]);
+    assert!(names(&t.root.join("cuts")).is_empty());
+    assert!(from.exists());
+}
+
 #[test]
 fn confined_commit_refuses_a_dangling_link_and_a_path_outside_the_root() {
     let t = tree();
