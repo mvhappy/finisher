@@ -12,6 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
 use super::analyzers::AnalyzerContribution;
+use super::customise::{ProfileContribution, SettingContribution, SuggestionContribution};
 use super::file_commands::FileCommandContribution;
 use super::ui::UiContributions;
 use crate::contribution::ContributionKind;
@@ -134,6 +135,11 @@ pub struct Contributes {
     /// first-party template (`fin_media::export::template::parse`), named by its own `name`.
     /// `Some` whenever the key is present, as `hooks`.
     pub format_templates: Option<Vec<String>>,
+    /// 8I's customisation kinds (Task 2): typed and checked, each `Some` whenever its key is
+    /// present, as `hooks`; refused until the task that consumes each adds its feature row.
+    pub settings: Option<Vec<SettingContribution>>,
+    pub profiles: Option<Vec<ProfileContribution>>,
+    pub suggestions: Option<Vec<SuggestionContribution>>,
     /// `contributes.ui` (plan 8K Decision 1): typed by surface, each surface its own kind
     /// ([`UiContributions::kinds`]); an unknown surface key is a schema error.
     pub ui: Option<UiContributions>,
@@ -169,6 +175,15 @@ impl Contributes {
         if self.format_templates.is_some() {
             v.push(ContributionKind::FormatTemplates);
         }
+        if self.settings.is_some() {
+            v.push(ContributionKind::Settings);
+        }
+        if self.profiles.is_some() {
+            v.push(ContributionKind::Profiles);
+        }
+        if self.suggestions.is_some() {
+            v.push(ContributionKind::Suggestions);
+        }
         if self.file_commands.is_some() {
             v.push(ContributionKind::FileCommands);
         }
@@ -203,6 +218,15 @@ impl Serialize for Contributes {
         }
         if let Some(t) = &self.format_templates {
             m.serialize_entry(ContributionKind::FormatTemplates.key(), t)?;
+        }
+        if let Some(s) = &self.settings {
+            m.serialize_entry(ContributionKind::Settings.key(), s)?;
+        }
+        if let Some(p) = &self.profiles {
+            m.serialize_entry(ContributionKind::Profiles.key(), p)?;
+        }
+        if let Some(s) = &self.suggestions {
+            m.serialize_entry(ContributionKind::Suggestions.key(), s)?;
         }
         if let Some(f) = &self.file_commands {
             m.serialize_entry(ContributionKind::FileCommands.key(), f)?;
@@ -250,8 +274,26 @@ impl<'de> Deserialize<'de> for Contributes {
                             .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
                     );
                 }
+                "settings" => {
+                    c.settings = Some(
+                        serde_json::from_value(value)
+                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
+                    );
+                }
                 "fileCommands" => {
                     c.file_commands = Some(
+                        serde_json::from_value(value)
+                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
+                    );
+                }
+                "profiles" => {
+                    c.profiles = Some(
+                        serde_json::from_value(value)
+                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
+                    );
+                }
+                "suggestions" => {
+                    c.suggestions = Some(
                         serde_json::from_value(value)
                             .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
                     );
@@ -279,7 +321,10 @@ impl<'de> Deserialize<'de> for Contributes {
 
 /// Contributions by kind (spec §4.2): the kinds this host consumes. Validation refuses any
 /// other key as `PLUGIN_CONTRIBUTION_UNSUPPORTED`.
-// The schema of `Contributes`, which serialises by hand. `ui` joins it with the first `ui.*`
+// The schema of `Contributes`, which serialises by hand. 8I's `settings`, `profiles` and
+// `suggestions` join it in the commit that consumes each (Tasks 12–14), with its feature row:
+// the manifest schema lists only what a host accepts (`tests/manifest_freeze.rs`), and their own
+// types are exported on their own (`export_schema`). `ui` joins it with the first `ui.*`
 // kind the host consumes, never before: `tests/manifest_freeze.rs` needs a `kind:ui.*` id in
 // `HOST_FEATURES` (consumed) or a `PENDING_FEATURES` row to cover its fields, and
 // `tests/ui_manifest.rs` (`contributes_schema_gains_ui_with_its_first_consumed_kind`) fails the

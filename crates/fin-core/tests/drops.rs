@@ -2,7 +2,7 @@
 //! `drop` records leave dropped, and how merges, the merged state, cherry-picks and the undo
 //! stacks treat a dropped origin.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 

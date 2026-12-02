@@ -1,8 +1,7 @@
 //! `review.verdict` v1 (5E Task 4, Decision 20): the kind, its golden, the 64-id cap, the
 //! training-only `reason`, and the shape 7A's outcome tracker sends.
 
-#[path = "events_samples/mod.rs"]
-mod samples;
+use crate::events_samples as samples;
 
 use std::path::Path;
 

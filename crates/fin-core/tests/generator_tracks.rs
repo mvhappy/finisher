@@ -5,7 +5,7 @@
 //! (`TRACK_KIND_MISMATCH {reason: notYet}`). A client may not send the restores that bring a
 //! generator back (`INVALID_OP`: they are internal), and nothing changes.
 
-mod common;
+use crate::common;
 
 use common::*;
 use fin_core::{

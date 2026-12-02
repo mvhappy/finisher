@@ -272,6 +272,11 @@ jobs:
         # As above for the patched wgpu-hal copy (7C Task 21): crates.io's tarball, SHA-256 checked.
         if: ${{ !cancelled() && (runner.os == 'Linux') }}
         run: node scripts/check-wgpu-hal-copy.mjs --verify
+      - name: Sandbox IOKit denials (a macOS diagnostic, the VM's GPU classes a worker profile was refused, #228)
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: |
+          ioreg -lw0 | grep -oE '"?[A-Za-z0-9_]*(Paravirt|UserClient)[A-Za-z0-9_]*' | tr -d '"' | sort | uniq -c | sort -rn | head -40 || true
+          log show --last 6h --style compact --predicate 'sender == "Sandbox" AND eventMessage CONTAINS "iokit"' 2>/dev/null | grep -oE 'deny\([0-9]+\) iokit[-a-z]* [A-Za-z0-9_]+' | sort | uniq -c | sort -rn | head -40 || true
       - name: Install cargo-deny
         if: ${{ !cancelled() && (runner.os != 'Windows') }}
         run: cargo install cargo-deny --locked --version 0.20.2

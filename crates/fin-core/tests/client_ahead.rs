@@ -3,7 +3,7 @@
 //! at its own version, or refuses that one edit `EDIT_TOO_NEW` naming the op or key and both
 //! versions. Without a floor, or with one above this code, today's `SCHEMA_VERSION` refusal stays.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

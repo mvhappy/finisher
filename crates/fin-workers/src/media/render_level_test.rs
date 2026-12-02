@@ -20,7 +20,7 @@ const L41: H264Level = H264Level { idc: 41 };
 /// The social export of a scripted stream: `level` in its record and in-band SPSs, packet `n`
 /// of `sizes[n]` bytes; the result and the file's bytes (when written).
 fn scripted(level: u8, sizes: Vec<usize>) -> (Result<VideoOut, JobError>, Option<Vec<u8>>) {
-    let t = find("social-9x16-1080p").unwrap();
+    let t = fixture("social-9x16-1080p").unwrap();
     let size = Size::new(1080, 1920);
     let cfg = export_config(t, size, Rational::from_int(30), RenderPurpose::Export).unwrap();
     let (j, r) = (job(), range(3));
