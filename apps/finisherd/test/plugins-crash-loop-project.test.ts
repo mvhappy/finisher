@@ -512,9 +512,11 @@ describe("hooks", () => {
     expect(p.rows().map((x) => x.handler)).toEqual(["guard", "advice", "seen", "after"]);
   });
 
-  test("looped_project_ontimeout_allow_still_fails_closed (until 7F Task 14)", async () => {
-    const { p } = source();
+  // The plugin layer answers `closed` for an advisory handler too; the engine lets it lapse (OD1, plugins-hooks-closed).
+  test("looped_project_ontimeout_allow_answers_closed: no job runs", async () => {
+    const { p, submitted } = source();
     expect(await p.run(hook("PreCommand", "advice"), req("PreCommand"), at(PA))).toMatchObject({ closed: "crashLoop", closedProject: PA });
+    expect(submitted).toEqual([]);
   });
 
   test("server_scoped_event_blocked_only_by_server_loop: an event without a project ignores project rows", async () => {

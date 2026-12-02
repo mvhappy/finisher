@@ -32,8 +32,8 @@
 
 #[path = "props_devices/concurrent.rs"]
 mod concurrent;
-mod integration_support;
-mod props_common;
+use crate::integration_support;
+use crate::props_common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

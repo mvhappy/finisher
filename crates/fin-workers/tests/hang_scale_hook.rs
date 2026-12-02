@@ -4,8 +4,8 @@
 //! product limits are unchanged: a worker without the variable, as every release worker is (the
 //! variable is read only under `test-hooks`), keeps the unscaled deadline.
 
-mod media_support;
-mod support;
+use crate::media_support;
+use crate::support;
 
 use fin_jobs::HostMsg;
 use media_support::{TEST_HANG_SCALE, host_env, unscaled_worker_env};

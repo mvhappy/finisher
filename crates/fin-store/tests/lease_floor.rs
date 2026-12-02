@@ -15,7 +15,7 @@
 //! - the restart shortcut raises a branch it re-takes and releases at once, as one it keeps;
 //! - a compaction run whose raise fails (an asked-for run or a tick's) writes nothing.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 use std::path::{Path, PathBuf};

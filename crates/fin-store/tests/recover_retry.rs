@@ -2,8 +2,8 @@
 //! the request's identity; other commands' records, or a recovery of other groups, are
 //! `IDEM_KEY_REUSED`. Setup as `tests/recover.rs`.
 
-mod integration_support;
-mod tagged_recover;
+use crate::integration_support;
+use crate::tagged_recover;
 
 use fin_core::{CommittedTx, Op, SCHEMA_VERSION, Tx};
 use fin_store::{BranchCreate, MAIN, RecoverReport, RecoverReq, RecoverSel, Store};

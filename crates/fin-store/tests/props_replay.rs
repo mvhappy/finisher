@@ -15,8 +15,8 @@
 //!
 //! 16 cases by default (about 5 s in a debug build); `PROPTEST_CASES=300` for a stress run.
 
-mod integration_support;
-mod props_common;
+use crate::integration_support;
+use crate::props_common;
 
 use fin_core::AssetKind;
 use fin_store::{MAIN, Store};

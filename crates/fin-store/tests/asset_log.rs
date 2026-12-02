@@ -3,7 +3,7 @@
 //! them, ending at the asset's newest `asset.add`; every other record, and every record below
 //! that add, is left unread.
 
-mod integration_support;
+use crate::integration_support;
 
 use fin_core::{CoreError, Op, Rational, SCHEMA_VERSION, Tx};
 use fin_store::{BranchCreate, CherryPickReq, HistoryReq, MAIN, MergeReq, RevertReq, Store};

@@ -2,7 +2,7 @@
 //! when salvage was incomplete, survives a crash mid-swap, rebuilds a damaged header, and
 //! verify does not cry wolf on sync folders.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 use std::path::{Path, PathBuf};
