@@ -90,11 +90,13 @@ export const removable = {
   goneAtStop: (r: Sourced): boolean => r.source === "dev",
 } as const;
 
-/** A person's own two packs, by the layer each sits at (fc §4.2; 8I Decided here 1). */
-const PERSON_PACKS = {
-  server: "@local/server",
-  user: "@local/user",
-} as const;
+/**
+ * The person's own scope (fin-plugin-api `LOCAL_PUBLISHER`): its two packs are named by the layer
+ * each sits at, `@local/<layer>` (`LOCAL_SERVER_PACK`, `LOCAL_USER_PACK`; fc §4.2, 8I Decided here
+ * 1), so their ids are derived here, never written out as pack ids in host code.
+ */
+const LOCAL_PUBLISHER = "local";
+type PersonLayer = "server" | "user";
 
 /** The publisher scope developer mode loads (`--plugin-dir`). */
 const DEV_SCOPE = "@dev/";
@@ -106,7 +108,7 @@ export const publisherScopes = {
   /** Whether an installed row holds a bundled plugin's id from another source. */
   heldElsewhere: (r: Sourced): boolean => r.source !== "bundled",
   /** The id of the person's own pack at `layer`: the only ids the `local` source class admits. */
-  personPack: (layer: keyof typeof PERSON_PACKS): string => PERSON_PACKS[layer],
+  personPack: (layer: PersonLayer): string => `@${LOCAL_PUBLISHER}/${layer}`,
 } as const;
 
 /** fc §2.3 "Named in diagnostics": bundled plugins by name, every other one by a keyed hash. */
