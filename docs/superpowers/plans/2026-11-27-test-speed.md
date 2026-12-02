@@ -233,6 +233,39 @@ Measure how often `cargo test -p X` rebuilds crates that a workspace build alrea
 features resolve differently. Evaluate cargo-hakari (Apache-2.0/MIT) and its workspace-hack crate
 against the rebuild time it saves and the upkeep it costs (a generated crate checked by the gates).
 
+**Outcome (2026-12-02, #1048): measured, nothing adopted.** Method: each of the land check's
+release cargo calls, in its order, as a unit graph (`cargo … --unit-graph -Z unstable-options`
+under `RUSTC_BOOTSTRAP=1`, analysis only), with every unit keyed as cargo keys an artifact
+(package, target, mode, profile, features, and its dependencies' keys); then the same calls built
+for real with `--timings` (8-vCPU VM, `CARGO_BUILD_JOBS=3`, `CI=true`), cold and after a fin-core
+edit. The divergence is real: of 60 workspace libs, 41 are built more than once in one full check
+(102 extra builds; fin-core 9 times). Two causes. (1) The test-only workspace features
+(`test-hooks`, `testing`, `test-measurer`, `test-http`) and dev-dependency unification: the
+default members' build has them, CI's separate lines (`rust fin-node`, `fin-fetch`,
+`fin-registry`, `fin-codecs`, plugin conformance) each resolve their own set, and
+`check-test-hooks` exists so they never meet. (2) A handful of third-party features
+(`serde_json/raw_value`, `schemars/semver1`, `syn`'s, `libc`'s, `cc/parallel`) that one graph has
+and another lacks, which re-keys every workspace crate above them even with the same own features.
+Only (2) is unification's to fix, and it is small: the rust build is 91 % workspace CPU (7395 of
+8086 CPU-s cold). After a fin-core edit the separate lines' builds take 440 s beside the rust
+build's 2019 s (medians of two); a perfect third-party unification (hakari's best case, simulated
+on the unit graph, priced with the runs' per-unit times) would share 19 workspace units, about
+135 CPU-s, a minute of wall at most, inside the run-to-run spread. Cold, it would share 211 units,
+about 695 CPU-s of the rust build and test steps. Rejected: **cargo-hakari** (0.9.39 tried, then
+reverted): its workspace-hack made every crate depend on the union (fin-core's normal graph grew to
+180 crates, with aws-lc-rs, ring, rustls and proptest) and fin-core's wasm32 build failed on
+aws-lc-sys; making it fit needs per-crate excludes and a tool on every machine, for the cold-only
+gain above. **`resolver = "1"`**: it unifies dev-dependencies into shipped builds, so the
+`test-hooks` features reach fin and fin-node. **One cargo call for the three `test-hooks` lines**:
+more units (2381 -> 2418: every test target of fin-node and fin-registry) and each crate no longer
+builds alone, which is what those lines check. **The test addon without `--target`**: shares its
+units with host builds, but only about 265 CPU-s cold and two workspace units warm. Open for L4
+and the owner: on Linux `rust fin-codecs` reruns the 353 fin-codecs tests `rust tests` already ran
+(fin-codecs gets `testing` in the default members' build too), 97 s of build after a fin-core edit
+plus 47 s of tests; its only extra is the crate built in its own resolution. The cost that is left
+is the workspace's own: 808 integration-test binaries in the rust build at the measured base
+(`7b158c958`; Task 12, where #1047 has since folded fin-core's 149 into one).
+
 ### Task 14: the vitest pool and isolation
 
 Measure the vitest version in use (and the newest one past the 7-day hold) with `pool: threads`
