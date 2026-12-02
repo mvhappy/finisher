@@ -32,7 +32,7 @@
     "reason": "Opens the server lock file in the server data directory."
   },
   {
-    "path": "src/registry/mod.rs",
+    "path": "src/registry/manifest_read.rs",
     "reason": "Reads a plugin source directory's manifest in validateManifest; plugin sources are never library paths."
   },
   {
