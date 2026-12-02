@@ -263,8 +263,15 @@ fin-workers (58 binaries; its tests run the worker binary, so they rebuild when 
 changes, measured after `touch crates/fin-core/src/lib.rs`): 167 s wall and 592 CPU-s before,
 104 s and 49 CPU-s after; the same 644 names, nextest 644/644, plain `cargo test` 5 of 5. Own
 binaries: the host tests that run themselves again, install a global allocator or set the
-environment (the gate refuses all three in a shared binary). Next: the other crates with many
-binaries.
+environment (the gate refuses all three in a shared binary).
+
+fin-plugin-api (33 binaries; own binary: `manifest_freeze`, which the gates run by name): 59 s
+and 249 CPU-s before, 28 s and 19 CPU-s after; the same 295 names, plain `cargo test` 5 of 5.
+
+The whole workspace (`cargo test --release --no-run` after `touch crates/fin-core/src/lib.rs`,
+what the land check builds): 1249 s wall and 9693 CPU-s on integration before the change, 882 s
+and 6626 CPU-s with fin-core, fin-store and fin-workers merged; no merged binary is on the tail.
+Next, by CPU in that build: fin, fin-node, fin-compositor, fin-wasm, fin-registry.
 
 ## Dead ends
 
