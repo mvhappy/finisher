@@ -5,17 +5,18 @@ Base: home/fu-874-followups (lane c's #874; lands first), merged at 8834d4c5a; h
 
 ## Status
 - Launch forces code_mode_host/code_mode_interrupt on for command roles; detection refuses a missing, untrusted or mismatched host (codex/host.ts); spec 7 §4.6 entry.
-- The binary's and the host's denied-grant refusals share install.ts deniedGrantHolding; the confined probe test's denied host is in ~/.ssh.
-- The probe's CODEX_HOME is #831's sandbox-set throwaway home on every OS; #861's Windows-only probeSpawnEnv went at the sp4c merge (its spelling check stays as probeHomeSpellings).
-- A standalone install's host in ~/.codex is granted as AgentInput `helper` through #874's one-file hole (profile/agent.rs; codexLaunchGuard `helper`).
+- A standalone install's host in ~/.codex is a one-file hole (AgentInput `helper`) only where the launched codex's Codex looks for it (profile/codex_install.rs).
+- A session is also granted the codex's package manifest (`packageManifest`): confined, Codex's resolver could not see it and fell back to a missing bin host.
+- The host's release is its own file's package's (links followed); a host linked out of the package to no package is codeModeHostMismatch.
+- The spawn's environment step is spawn-env.ts `spawnEnv`, tested for a simulated Windows host.
 
 ## Next step
-- Codex review (lane b), then land after #874.
+- Codex re-check (lane b), then land after #874.
 
 ## Blockers/questions
-- Full gates fail check-test-waits: agent-codex-detect.test.ts has 5 wall-clock waits, 4 on the base (an earlier commit of this branch added one).
-- Unverified: full gates past check-test-waits; tsc and the vitest set after 975860acf's last two test-only edits; macOS/Windows-only AgentInput literals (`helper: None`) unbuilt.
+- Full gates fail check-test-waits: agent-codex-detect.test.ts 5 waits against 4 (lane c's #874 commit 1e40f932c; lane c fixes it).
+- Unverified: full gates (lane b, on t3code); the rewritten confined standalone test on Linux; Windows-only AgentInput literals unbuilt.
 
 ## Last verification
-- worker1, 975860acf's tree: cargo fmt --check, pnpm regen (only AgentInput.helper changed), cargo clippy -p fin-sandbox --all-targets -D warnings, cargo test -p fin-sandbox (all pass, new install_tests included), cargo check -p fin-core: clean.
-- Before the two test-only edits: vitest from the root on agent-codex-*, agent-sandbox*, agent-cli-trust, agent-trust, agent-claude-detect 626 pass, 5 skip, 1 fail (resolver returns `layout` too: now toMatchObject); tsc --noEmit 1 error (exactOptionalPropertyTypes in agent-codex-install.test.ts: fixed).
+- Mac, f674cce2c's tree: cargo fmt; cargo clippy -p fin-sandbox -p fin-agent-fakes --all-targets -D warnings clean; cargo test -p fin-sandbox 196 pass; cargo check -p fin -p fin-node -p fin-agent-fakes --tests clean.
+- Mac: tsc --noEmit clean; pnpm regen (core types gain packageManifest, committed); vitest from the root on agent-codex-*, agent-sandbox*, agent-cli-trust, agent-trust, agent-claude-detect: 29 files, 625 pass, 9 skipped (Linux/Windows/real-binary only); the confined standalone test ran under Seatbelt.
