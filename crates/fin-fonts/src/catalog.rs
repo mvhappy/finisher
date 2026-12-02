@@ -215,6 +215,26 @@ impl FontCatalog {
             .flat_map(|e| e.styles.iter().map(move |s| (e, s)))
     }
 
+    /// Every distinct family name in this catalog (entry families and face families), in catalog
+    /// order.
+    pub fn families(&self) -> Vec<String> {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut out = Vec::new();
+        for entry in &self.entries {
+            if seen.insert(entry.family.as_str()) {
+                out.push(entry.family.clone());
+            }
+            for style in &entry.styles {
+                for face in &style.file.faces {
+                    if seen.insert(face.family.as_str()) {
+                        out.push(face.family.clone());
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// The styles whose files an archive with this SHA-256 holds, with their members.
     #[cfg_attr(not(feature = "fetch"), allow(dead_code))]
     pub(crate) fn archive_members(

@@ -3,6 +3,9 @@
 //! helpers pick the next event of one process and keep the others in order.
 
 #![allow(dead_code)]
+// It inspects job directories and process state by path, as every host test that uses it does
+// (`clippy-allow.json`, `tests`); in the shared binary the allow sits here, not in each file.
+#![allow(clippy::disallowed_methods)]
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

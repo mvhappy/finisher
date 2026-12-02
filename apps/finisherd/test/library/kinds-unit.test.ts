@@ -57,7 +57,7 @@ function recordingCatalogs(): { catalogs: Catalogs; rec: Recorded } {
   return { catalogs: { indexer: proxy(), reader: proxy() } as unknown as Catalogs, rec };
 }
 
-function setup() {
+function setup(library: (id: string) => LibraryRow | undefined = () => lib()) {
   const jobsRoot = mkdtempSync(join(tmpdir(), "fin-libk-unit-"));
   scratch.push(jobsRoot);
   const registry: KindRegistry = makeKindRegistry();
@@ -66,7 +66,7 @@ function setup() {
   const kinds = registerLibraryKinds(registry, {
     catalogs,
     jobsRoot,
-    library: () => lib(),
+    library,
     online: () => Effect.succeed(true),
     events: { rescan: (_l, dirs) => void rescans.push(dirs) },
   });
@@ -230,6 +230,26 @@ describe("params and pools", () => {
     expect((probe.resources as (p: unknown) => string[])(probeParams(lib(), [1]))).toEqual([pools.read, "cpu"]);
     expect(probe.dedupe).toBeUndefined();
     expect((s.registry.kind("library.hash")!.resources as (p: unknown) => string[])(hashParams(lib(), [1]))).toEqual([pools.read]);
+  });
+});
+
+describe("pools after a volume move", () => {
+  test("a job queued under the old key takes the library's current pools (#1054)", () => {
+    const OLD = "fedcba9876543210fedcba9876543210";
+    const moved = { ...lib(), volume: { ...volume, key: OLD } };
+    const s = setup();
+    const res = (kind: string, params: unknown) => (s.registry.kind(kind)!.resources as (p: unknown) => string[])(params);
+    const now = libraryPools(KEY);
+    expect(res("library.scan", scanParams(moved, { mode: "full", gen: 1 }))).toEqual([now.scan]);
+    expect(res("library.probe", probeParams(moved, [1]))).toEqual([now.read, "cpu"]);
+    expect(res("library.hash", hashParams(moved, [1]))).toEqual([now.read]);
+  });
+
+  test("the params' key stands in for a library the registry does not hold", () => {
+    const OLD = "fedcba9876543210fedcba9876543210";
+    const gone = { ...lib(), volume: { ...volume, key: OLD } };
+    const s = setup(() => undefined);
+    expect((s.registry.kind("library.scan")!.resources as (p: unknown) => string[])(scanParams(gone, { mode: "full", gen: 1 }))).toEqual([libraryPools(OLD).scan]);
   });
 });
 

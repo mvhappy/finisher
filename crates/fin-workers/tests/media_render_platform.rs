@@ -18,11 +18,11 @@
 #![cfg(any(windows, target_os = "macos"))]
 
 #[cfg(target_os = "macos")]
-mod media_support;
+use crate::media_support;
 #[cfg(target_os = "macos")]
-mod render_support;
+use crate::render_support;
 #[cfg(target_os = "macos")]
-mod support;
+use crate::support;
 
 use fin_media::export::choose::{self, CapsView, Os};
 use fin_media::export::template::fixture;

@@ -112,6 +112,7 @@ export interface Snapshot {
 export type Audience = "person" | "agent";
 
 export interface ResolveAsk {
+  /** The project asked about; the project layer applies only when it is named. */
   readonly projectId?: string;
   /** Only these keys (kernel keys, `defaults.provider.<capability>` keys or `@plugin:key`); all when absent. */
   readonly keys?: ReadonlyArray<string>;

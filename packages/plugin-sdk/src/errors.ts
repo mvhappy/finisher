@@ -45,6 +45,8 @@ export const codes = {
   PLUGIN_COMMAND_FAILED: "PLUGIN_COMMAND_FAILED",
   /** A job's output file is not what the host created (`{reason: size|truncated|link|notRegular}`, spec §13). */
   PLUGIN_OUTPUT_INVALID: "PLUGIN_OUTPUT_INVALID",
+  /** An export's file the host does not accept (`{file, reason}`: name, extension, count, size). */
+  FILE_OUTPUT_INVALID: "FILE_OUTPUT_INVALID",
   /** 5C's cancelled job (`fin_jobs::JobError::cancelled`). */
   JOB_CANCELLED: "JOB_CANCELLED",
 } as const;

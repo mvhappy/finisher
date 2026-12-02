@@ -1,7 +1,7 @@
 //! The scrubbed 4B fixture opens read-only `OLD_LAYOUT` (spec §4.9.5) and holds the states
 //! and stacks it was generated with (the states in model v2: `expected_v2.json`).
 
-mod integration_support;
+use crate::integration_support;
 
 use std::path::{Path, PathBuf};
 

@@ -286,6 +286,32 @@ describe("command order and live slots (Task 6 review)", () => {
     expect(h.adapter.log.turns[1]!.text).toBe(`trim${block([AUDIO, AUDIO])}`);
     expect(h.adapter.log.steers).toEqual([]);
   });
+
+  test("queued_hook_steer_refused_at_admission_stays_hook_context: never joined into a person's steer", async () => {
+    // The provider takes no steers (its capabilities are the first script's): what was held for
+    // b's queued run cannot be steered in.
+    const BUSY: FakeScript = { ...WORKING, name: "busy", capabilities: { steer: false } };
+    const NO_STEER: FakeScript = { name: "no-steer", capabilities: { steer: false }, turns: [[{ emit: [msg("ok"), done] }], [{ emit: [msg("again"), done] }]] };
+    const h = hooked([BUSY, NO_STEER], [], { limits: { maxLiveBuiltin: 1 } });
+    await h.runtime.boot();
+    const { session: a } = await run(h.runtime.start({ projectId: "P1", prompt: "busy" }, PEOPLE, META));
+    await until(() => status(a.id) === "running" && h.adapter.log.turns.length === 1, "a runs");
+    const { session: b } = await run(h.runtime.start({ projectId: "P1", prompt: "go" }, PEOPLE, META));
+    await until(() => store.nodes(b.id).some((n) => n.kind === "notice" && payload(n).code === "SESSION_QUEUED"), "b queued");
+    h.wiring.session.deliver({ projectId: b.projectId, session: store.get(b.id)!, principal: AGENT }, "Notification", { ran: 1, context: "CI is red", contextHooks: ["ci"] });
+    await until(() => store.nodes(b.id).some((n) => n.kind === "userMessage" && payload(n).trigger === "hook"), "the hook steer recorded with b's queued run");
+    await run(h.runtime.interrupt(a.id, PEOPLE));
+    await until(() => h.adapter.log.turns.length === 2 && status(b.id) === "idle", "b's run ends");
+    // wall-clock: a negative check; a late join into a person's steer would land in this window.
+    await new Promise((r) => setTimeout(r, 100));
+    const personSteers = store.nodes(b.id).filter((n) => n.kind === "userMessage" && payload(n).trigger === "steer");
+    expect(personSteers).toEqual([]);
+    expect(store.runs(b.id)).toHaveLength(1);
+    // It waits as hook context for b's next run.
+    await run(h.runtime.prompt(b.id, "next", PEOPLE));
+    await until(() => h.adapter.log.turns.length === 3, "b's next run");
+    expect(h.adapter.log.turns[2]!.text).toBe(`next${block([CI])}`);
+  });
 });
 
 describe("hook context a provider hands back (7F with 7D Decision 13)", () => {

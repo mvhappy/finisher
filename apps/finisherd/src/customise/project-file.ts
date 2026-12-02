@@ -194,7 +194,8 @@ function ignoredAliases(names: ProjectCustomise["names"], profile?: string): Pro
 function ignoredOf(state: ProjectFileState, packs: ReadonlyArray<SnapshotPack>, kernel: ReadonlyArray<KernelKey>): ProjectIgnored[] {
   if (state.doc === undefined) return [];
   const s: Snapshot = { kernel, packs, server: {}, user: {}, managed: {}, activeProfiles: [], project: { trusted: state.doc } };
-  const values = resolveValues(s, { audience: "person" })
+  // The project layer applies only to a read that names a project; the listing is about this one.
+  const values = resolveValues(s, { audience: "person", projectId: "listed" })
     .ignored.filter((i) => i.layer === "project")
     .map(({ layer: _, profile, ...rest }) => ({ ...rest, ...(profile === undefined ? {} : { fromProfile: profile }) }));
   const def = state.profile?.def;

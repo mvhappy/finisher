@@ -9,7 +9,7 @@
 //! never regenerate the committed fixture from a newer checkout. See
 //! `tests/fixtures/u2s2/README.md`.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::collections::BTreeMap;
 use std::fs;
