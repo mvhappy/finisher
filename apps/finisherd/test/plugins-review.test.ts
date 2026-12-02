@@ -812,6 +812,44 @@ describe("a signed disable is applied whatever interrupts its refresh", () => {
     expect((await run(s.life.enable("@acme/pack"))).enabled).toBe(true);
   });
 
+  test("a_repair_that_fails_after_its_commit_reports_both_the_failure_and_the_revocation", async () => {
+    // Review (codex): refresh-all dropped a repair candidate's failed refresh, and with it the
+    // revocations its sweep applied. A legacy empty generation whose refresh commits a disable and
+    // then fails writing its state reports both.
+    const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
+    await install(s, "@acme/pack");
+    const trust = join(f.serverData, "plugins", "trust", s.reg.rootSha256);
+    mkdirSync(join(trust, "gen-99", "roles"), { recursive: true });
+    writeFileSync(join(trust, "current"), "99");
+    f.publish(s.reg, { advisories: [advisory("@acme/pack", "1.0.0")] });
+    const native = s.native.registryRefresh.bind(s.native);
+    s.native.registryRefresh = async (id: string, human: boolean) => {
+      await native(id, human);
+      throw new Error("the trust state could not be written");
+    };
+    const r = await run(s.plugins.refresh(undefined, CONSOLE));
+    expect(r.results.map((x) => [x.id, x.kind])).toEqual([["team", "failed"]]);
+    expect(r.applied.revocations.map((v) => v.id)).toEqual(["@acme/pack"]);
+    expect(s.tables.installedOne("@acme/pack")).toMatchObject({ state: "revoked", enabled: false });
+  });
+
+  test("a_refresh_of_every_registry_tries_only_an_empty_generation", async () => {
+    // Only the empty-generation condition makes a listing problem a repair candidate: a store
+    // with a partial generation (or any other invalid one) is left alone, as before.
+    const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
+    const trust = join(f.serverData, "plugins", "trust", s.reg.rootSha256);
+    const gen = join(trust, `gen-${readFileSync(join(trust, "current"), "utf8").trim()}`);
+    rmSync(join(gen, "targets.json"));
+    const tried: string[] = [];
+    const native = s.native.registryRefresh.bind(s.native);
+    s.native.registryRefresh = (id: string, human: boolean) => {
+      tried.push(id);
+      return native(id, human);
+    };
+    const r = await run(s.plugins.refresh(undefined, CONSOLE));
+    expect([tried, r.results]).toEqual([[], []]);
+  });
+
   test("removing_a_held_registry_ends_its_hold", async () => {
     // Review (codex): a hold outlived its registry and blocked its plugins' jobs for ever. It goes
     // with the registry; the plugins installed from it then follow the removal rules: they stay

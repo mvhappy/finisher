@@ -8,6 +8,8 @@
 //   may install from it depends on who asked (`byHuman`, Task 9b).
 // - `control.db`'s `registries` rows and fin-registry's folders are reconciled at start (a
 //   crash between the two writes leaves one without the other).
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { Registry } from "@finisher/fin-node";
 import { dropOrphanHolds, holdRemoved } from "./advisories.ts";
 import type { FinError, InstalledRow, PendingFound, PluginInfoResult, PluginSearchRequest, RefreshResult, RegistryAddRequest, RegistryEntry, RegistryListResult, RegistryRefreshResult } from "@finisher/contracts";
@@ -228,11 +230,11 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
       Effect.gen(function* () {
         const listed = id !== undefined ? undefined : yield* list();
         const ids = id !== undefined ? [id] : listed!.registries.map((r) => r.id);
-        // A registry listed as a problem for its trust store (`REGISTRY_INVALID`) is tried too: a
-        // refresh opens it with `open_for_refresh`, which repairs an older build's empty recovery
-        // generation and nothing else, so only one that refreshes is reported; any other stays a
-        // problem, as before (review, codex).
-        const repairable = (listed?.problems ?? []).filter((p) => p.code === "REGISTRY_INVALID").map((p) => p.id);
+        // A registry listed as a problem only because its trust store's generation is empty (an
+        // older build's recovery) is refreshed too: the refresh opens it with `open_for_refresh`,
+        // which repairs that. Its outcome is reported like any other, revocations included; any
+        // other problem stays one, as before (review, codex).
+        const repairable = (listed?.problems ?? []).map((p) => p.id).filter((rid) => emptyGeneration(serverData, tables.rootOf(rid)));
         const results: RefreshResult[] = [];
         const revoked: Array<RegistryRefreshResult["applied"]["revocations"][number]> = [];
         const updates: Installed[] = [];
@@ -240,7 +242,6 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
         for (const rid of [...ids, ...repairable]) {
           const one = yield* refreshApplying(rid, by);
           if (id !== undefined && one.result.kind === "failed") return yield* Effect.fail(failed(one.result)!);
-          if (one.result.kind === "failed" && repairable.includes(rid)) continue;
           results.push(one.result);
           revoked.push(...one.revoked);
           updates.push(...one.updates);
@@ -370,3 +371,19 @@ export const layerPlugins = (serverData: string, { clock = Date.now, sweepMs = 6
       return plugins;
     }),
   );
+
+/**
+ * Whether trust root `root`'s store names a generation holding no files at all (an empty
+ * `roles/`, as an older build's recovery committed it on a first refresh): the one listing
+ * problem a refresh repairs (`open_for_refresh`). Any read failure: not that case.
+ */
+function emptyGeneration(serverData: string, root: string | undefined): boolean {
+  if (root === undefined) return false;
+  try {
+    const dir = join(serverData, "plugins", "trust", root);
+    const gen = join(dir, `gen-${readFileSync(join(dir, "current"), "utf8").trim()}`);
+    return readdirSync(gen).every((n) => (n === "roles" || n === "kept") && readdirSync(join(gen, n)).length === 0);
+  } catch {
+    return false;
+  }
+}
