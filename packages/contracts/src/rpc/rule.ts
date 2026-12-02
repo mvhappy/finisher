@@ -65,11 +65,12 @@ export interface RuleFacts {
    */
   readonly indexedDir?: boolean;
   /**
-   * With `indexedDir`: the indexed folder of each such project, as the authoriser checked it. The
-   * handler reads that folder, never looks the project up again (third review: the index may
-   * change while the call waits).
+   * `projectReach`: the folder of each project the call names, captured at resolution (the open
+   * project's, else its indexed one, which the authoriser checks against a device's roots). The
+   * handler reads and writes that folder and never looks the project up again (the index may
+   * change while the call waits); a project with none captured is read as having no folder.
    */
-  readonly indexedDirs?: Readonly<Record<string, string>>;
+  readonly projectDirs?: Readonly<Record<string, string>>;
   /** `jobs.submit`: the scopes of the kind named, a kind clients may submit (5C-2 Decision 5). */
   readonly kindScopes?: ReadonlyArray<Scope>;
   /**

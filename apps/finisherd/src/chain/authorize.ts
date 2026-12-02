@@ -132,9 +132,9 @@ export function authorize(
       if (resolved.openDir !== undefined) checks.push({ path: resolved.openDir, shown: resolved.openDirShown ?? resolved.openDir });
       if (resolved.facts.reopens === true || resolved.facts.indexedDir === true) {
         for (const id of resolved.projects) {
-          // An `indexedDir` read checks the folder its handler will read (`indexedDirs`), never a second lookup.
-          const read = resolved.facts.indexedDirs?.[id];
-          const dir = read !== undefined ? read : deps.isOpen(id) ? undefined : deps.indexedDirOf?.(id);
+          // An `indexedDir` call checks the folder its handler will use (`projectDirs`, captured at
+          // resolution); one with none captured uses no folder, so there is nothing to check.
+          const dir = resolved.facts.indexedDir === true ? resolved.facts.projectDirs?.[id] : deps.isOpen(id) ? undefined : deps.indexedDirOf?.(id);
           // Read as bytes (#543): one with no UTF-8 spelling is checked as inside no root, so refused.
           if (dir !== undefined) checks.push({ path: (yield* canonicalKnown(dir)) ?? unspellable(dir), shown: dir });
         }

@@ -233,10 +233,11 @@ export function resolve(
       const v = field(payload, "projectId");
       if (typeof v === "string") {
         projects.push(v);
-        if (!deps.isOpen(v)) {
-          const dir = deps.indexedDirOf?.(v);
-          facts = { ...facts, indexedDir: true, ...(dir === undefined ? {} : { indexedDirs: { ...facts.indexedDirs, [v]: dir } }) };
-        }
+        // The folder is captured now, open or indexed: the handler uses it and never looks it up again.
+        const open = deps.isOpen(v);
+        const dir = open ? deps.dirOf(v) : deps.indexedDirOf?.(v);
+        if (!open) facts = { ...facts, indexedDir: true };
+        if (dir !== undefined) facts = { ...facts, projectDirs: { ...facts.projectDirs, [v]: dir } };
       }
     }
     // A job's project is checked for reach; nothing is opened for it.
