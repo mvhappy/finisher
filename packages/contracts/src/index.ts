@@ -32,6 +32,7 @@ export * from "./plugins.ts";
 export * from "./plugin-lifecycle.ts";
 export * from "./plugin-content.ts";
 export * from "./plugin-commands.ts";
+export * from "./plugin-project.ts";
 export * from "./library.ts";
 export * from "./devices.ts";
 export * from "./ingest.ts";

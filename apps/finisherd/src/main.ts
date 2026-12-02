@@ -525,7 +525,7 @@ export const serve = ({
         ),
       );
       // 8I Tasks 7, 8: layer sources, the person's packs served, the project file's trust (`CustomiseTag`).
-      const served = Context.add(built, CustomiseTag, customiseWiring({ serverData, control: controlStore, plugins: Context.get(built, PluginsTag), agent: agentRuntime, projects, log: (m) => logSink("warning", m) }));
+      const served = Context.add(built, CustomiseTag, customiseWiring({ serverData, control: controlStore, plugins: Context.get(built, PluginsTag), agent: agentRuntime, projects, reviews: started.reviews, log: (m) => logSink("warning", m) }));
       yield* Layer.build(
         Layer.mergeAll(serveRpc(local, connections.local), serveRpc(ws, connections.ws), serveRpc(remote.socketServer(), connections.wss)).pipe(
           Layer.provide(Layer.succeedContext(served)),

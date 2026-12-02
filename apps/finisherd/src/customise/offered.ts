@@ -1,0 +1,95 @@
+// What a project offers (8I Task 11a; plugins-first-class §4.6): the enablement intersection
+// (`enablement.ts`) over the project's snapshot (`sources.ts`: `managed`, the switched-on profiles,
+// the trusted project file), the plugin rows and the person's own records (`plugins/project-store.ts`).
+// The commands (`plugin.commands`, `plugin.command.run`), content (`plugin.content.get`, a pack
+// template) and analyzers (`analysis/choose.ts`) of a project ask here; hooks never do.
+//
+// **Where the project file is read:** the folder the chain captured for the call
+// (`RuleFacts.projectDirs`, `projectReach`) when it has one, else the project's open folder
+// (`dirOf`): a command run resolves the open project, never an indexed one. Without either, the
+// project file is not read and narrows nothing (it is not a guard, §4.6 part 3).
+//
+// **Stale recommendations:** each read that finds the project's folder tells `stale` (the project
+// file's `pluginSuggestion` items, `reviews/suggestions.ts`), so the items a file made are
+// superseded once its `customiseHash` is no longer trusted.
+
+import type { FinError } from "@finisher/contracts";
+import { Effect } from "effect";
+import { finError, toFinError } from "../errors.ts";
+import { bareId } from "../plugins/offer-filter.ts";
+import type { PersonSwitch } from "../plugins/project-store.ts";
+import { enablementOf, inputOf, type Offer, type OfferRow } from "./enablement.ts";
+import type { BuildAt, Built } from "./sources.ts";
+import type { Snapshot } from "./types.ts";
+
+export interface EnablementDeps {
+  readonly sources: { build(projectId?: string, at?: BuildAt): Promise<Built> };
+  /** Every installed plugin. */
+  readonly rows: () => ReadonlyArray<OfferRow>;
+  readonly people: { rows(projectId: string): ReadonlyArray<PersonSwitch> };
+  /** The project's open folder, when no folder was captured. */
+  readonly dirOf?: (projectId: string) => string | undefined;
+  /** The project file's recommendations against its trust now (read from `dir`). */
+  readonly stale?: (projectId: string, dir: string, snapshot: Snapshot) => void;
+}
+
+/** One project's offer. */
+export interface ProjectOffer {
+  readonly projectId: string;
+  /** Every installed plugin's entry, by id. */
+  readonly all: () => ReadonlyArray<Offer>;
+  readonly get: (pluginId: string) => Offer | undefined;
+  /** Whether `pluginId`'s contributions are offered (a plugin no row holds is not narrowed here). */
+  readonly offered: (pluginId: string) => boolean;
+}
+
+/** `PLUGIN_NOT_ENABLED_FOR_PROJECT {plugin, projectId, by}`: the first term that narrowed it. */
+export function notEnabled(projectId: string, offer: Offer): FinError {
+  const by = offer.narrowedBy[0]?.by ?? "server";
+  const fix =
+    by === "person"
+      ? `switch it on for the project: finisherd plugin project ${projectId} ${offer.id} on`
+      : by === "projectFile"
+        ? "the project's finisher.customise.json disables it: edit the file, or trust it again without the entry"
+        : by === "profile"
+          ? "a switched-on profile leaves it out: switch the profile off, or change its plugin list"
+          : by === "managed"
+            ? "managed-settings.json forbids it: ask whoever manages this machine"
+            : "an owner can enable it on the server";
+  return finError("PLUGIN_NOT_ENABLED_FOR_PROJECT", `${offer.id} is not enabled for this project (${by})`, { plugin: offer.id, projectId, by }, fix);
+}
+
+export class Enablement {
+  readonly #d: EnablementDeps;
+
+  constructor(d: EnablementDeps) {
+    this.#d = d;
+  }
+
+  /** `projectId`'s offer, its project file read from `dir` (else the open folder). */
+  async forProject(projectId: string, dir?: string): Promise<ProjectOffer> {
+    const folder = dir ?? this.#d.dirOf?.(projectId);
+    const { snapshot } = await this.#d.sources.build(projectId, folder === undefined ? {} : { dir: folder });
+    if (folder !== undefined) this.#d.stale?.(projectId, folder, snapshot);
+    const by = enablementOf(inputOf(snapshot, this.#d.rows(), this.#d.people.rows(projectId)));
+    return {
+      projectId,
+      all: () => [...by.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+      get: (id) => by.get(bareId(id)),
+      offered: (id) => by.get(bareId(id))?.offered !== false,
+    };
+  }
+
+  /** The offer as an effect (a build that fails is the caller's error). */
+  offer(projectId: string, dir?: string): Effect.Effect<ProjectOffer, FinError> {
+    return Effect.tryPromise({ try: () => this.forProject(projectId, dir), catch: toFinError });
+  }
+
+  /** Fails `PLUGIN_NOT_ENABLED_FOR_PROJECT` when `pluginId` is not offered in `projectId`. */
+  check(projectId: string, pluginId: string, dir?: string): Effect.Effect<void, FinError> {
+    return Effect.flatMap(this.offer(projectId, dir), (o) => {
+      const entry = o.get(pluginId);
+      return entry === undefined || entry.offered ? Effect.void : Effect.fail(notEnabled(projectId, entry));
+    });
+  }
+}

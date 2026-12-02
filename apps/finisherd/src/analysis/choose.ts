@@ -14,14 +14,21 @@
 //   inserts `defaults.provider.<capability>` (`transcribe:<language>`) and `PROVIDER_AMBIGUOUS`.
 //   An analyzer of the kind that exists but covers no such language is
 //   `ANALYSIS_LANGUAGE_UNSUPPORTED {language, supported}`.
+// - **Per project (8I Task 11a, fc §4.6):** `chooseAnalyzer` with a `projectId` chooses among the
+//   analyzers of plugins that project offers (`setAnalyzerOffer`, installed by
+//   `customise/wiring.ts`: the enablement intersection; none installed, nothing is narrowed). A
+//   named analyzer of a plugin the project does not offer answers `PLUGIN_NOT_ENABLED_FOR_PROJECT
+//   {by}`; an unnamed choice passes it over. `analyzersFor` itself stays the server's list.
 // - **`pluginOfCall(rpc, params)`** names the plugin an `analysis.run`/`analysis.runLibrary`
 //   call would run (8J's M5 `pluginHolds`), by the same choice, synchronously; nothing for any
-//   other call or one that would be refused.
+//   other call or one that would be refused. It does not narrow per project (the offer is read
+//   asynchronously): a hold it names for a plugin the project does not offer only asks more.
 import type { FinError } from "@finisher/contracts";
 import type { AnalyzerContribution, ModelRef, Permission } from "@finisher/core-types";
 import { analysisLanguage } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
+import { offeredAnalyzers } from "../plugins/offer-filter.ts";
 import { fallback, shortName } from "../plugins/provenance.ts";
 import { rangeMatches } from "./model-choice.ts";
 
@@ -56,6 +63,23 @@ export function setAnalyzerSource(next: AnalyzerSource): () => void {
 /** The one site the enabled analyzers come from (fc §4.6; 8I narrows it per project). */
 export function analyzersFor(projectId: string | undefined): ReadonlyArray<AnalyzerRow> {
   return source(projectId);
+}
+
+/**
+ * What a project offers (`customise/offered.ts`): for each plugin id, the refusal of a plugin the
+ * project does not offer (`PLUGIN_NOT_ENABLED_FOR_PROJECT`), else `undefined`.
+ */
+export type AnalyzerOffer = (projectId: string) => Effect.Effect<(pluginId: string) => FinError | undefined, FinError>;
+
+let offer: AnalyzerOffer | undefined;
+
+/** Installs the server's offer (8I Task 11a); the previous one is restored by the answer. */
+export function setAnalyzerOffer(next: AnalyzerOffer): () => void {
+  const prev = offer;
+  offer = next;
+  return () => {
+    if (offer === next) offer = prev;
+  };
 }
 
 /** The qualified id of a plugin's analyzer (fc §4.4). */
@@ -109,10 +133,26 @@ export function pickAnalyzer(rows: ReadonlyArray<AnalyzerRow>, kind: string, lan
 
 const isFinError = (v: AnalyzerRow | FinError): v is FinError => typeof (v as { code?: unknown }).code === "string";
 
+/**
+ * The analyzers `projectId` offers, and the refusal of a plugin it does not (none without a
+ * project or an installed offer).
+ */
+export function offeredFor(projectId: string | undefined): Effect.Effect<{ readonly rows: ReadonlyArray<AnalyzerRow>; readonly refused: (pluginId: string) => FinError | undefined }, FinError> {
+  return Effect.suspend(() => {
+    const rows = analyzersFor(projectId);
+    if (projectId === undefined || offer === undefined) return Effect.succeed({ rows, refused: () => undefined });
+    return Effect.map(offer(projectId), (refused) => ({ rows: offeredAnalyzers(rows, (id) => refused(id) === undefined), refused }));
+  });
+}
+
 /** Decision 19's choice for `projectId`'s analyzers (frozen interface; `named`: the request's `analyzer`). */
 export function chooseAnalyzer(kind: string, language: string | undefined, projectId?: string, named?: string): Effect.Effect<AnalyzerRow, FinError> {
-  return Effect.suspend(() => {
-    const got = pickAnalyzer(analyzersFor(projectId), kind, language, named);
+  return Effect.flatMap(offeredFor(projectId), ({ rows, refused }) => {
+    // A named analyzer of a plugin the project does not offer is refused by why, not as missing.
+    const hidden = named === undefined ? undefined : pickAnalyzer(analyzersFor(projectId), kind, language, named);
+    const why = hidden === undefined || isFinError(hidden) ? undefined : refused(hidden.plugin.id);
+    if (why !== undefined) return Effect.fail(why);
+    const got = pickAnalyzer(rows, kind, language, named);
     return isFinError(got) ? Effect.fail(got) : Effect.succeed(got);
   });
 }

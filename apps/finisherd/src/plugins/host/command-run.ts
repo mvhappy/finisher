@@ -1,6 +1,7 @@
 // `plugin.command.run` (sp8b plan Task 9; spec §3.8, Decision 7). In order:
 // 1. the name resolves to an enabled plugin's command the caller may use (`PLUGIN_NOT_FOUND`),
-//    and `args` pass the command's schema (`PLUGIN_COMMAND_ARGS {problems}`) before any job;
+//    the project offers the plugin (8I Task 11a: `PLUGIN_NOT_ENABLED_FOR_PROJECT {by}`), and
+//    `args` pass the command's schema (`PLUGIN_COMMAND_ARGS {problems}`) before any job;
 // 2. the branch resolves to its id and its snapshot is read **now** and held for the run
 //    (`HostCalls.hold`): its rev is `CommandRun.rev`, every page the plugin reads, and the
 //    transaction's `baseRev`, and its history generation goes with the commit, so a rewind in
@@ -117,6 +118,8 @@ export interface CommandRunDeps {
   readonly clock?: () => number;
   /** What an agent caller's `data` is scrubbed with and spilled to (`command-data.ts`). */
   readonly data?: CommandDataDeps;
+  /** Whether the project offers the plugin (8I Task 11a): fails `PLUGIN_NOT_ENABLED_FOR_PROJECT` when it does not. */
+  readonly offer?: (projectId: string, pluginId: string) => Effect.Effect<void, FinError>;
 }
 
 export function commandTimeout(entry: CommandEntry): FinError {
@@ -189,6 +192,8 @@ export function makeCommandRun(d: CommandRunDeps) {
     const body = Effect.gen(function* () {
       const e = yield* d.registry.resolve(principal, req.name);
       entry = e;
+      // A plugin the project does not offer runs nothing there (fc §4.6), before its arguments are read.
+      if (d.offer !== undefined) yield* d.offer(req.projectId, e.row.id);
       const args = req.args ?? {};
       const checked = e.args.validate(args);
       if (!checked.ok) return yield* Effect.fail(finError("PLUGIN_COMMAND_ARGS", `the arguments of ${e.info.name} do not match its schema`, { name: e.info.name, problems: checked.problems }, "Check the command's arguments with `fin help`."));

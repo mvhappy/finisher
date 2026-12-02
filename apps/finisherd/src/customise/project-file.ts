@@ -222,8 +222,15 @@ export class ProjectFiles {
     return dir === undefined ? { kind: "none" } : readProjectFile(dir);
   }
 
-  state(projectId: string, packs: ReadonlyArray<SnapshotPack>): ProjectFileState {
-    return projectFileState(this.#read(projectId), this.#d.trustOf(projectId)?.customiseHash, packs);
+  /** The file (read from `at` when given, else the project's folder) against its trust. */
+  state(projectId: string, packs: ReadonlyArray<SnapshotPack>, at?: string): ProjectFileState {
+    return projectFileState(this.#read(projectId, at), this.#d.trustOf(projectId)?.customiseHash, packs);
+  }
+
+  /** The hash the project is trusted for now, when the file applies as it is (else `undefined`). */
+  trustedHash(projectId: string, packs: ReadonlyArray<SnapshotPack>, at?: string): string | undefined {
+    const s = this.state(projectId, packs, at);
+    return s.status === "trusted" ? s.customiseHash : undefined;
   }
 
   /**

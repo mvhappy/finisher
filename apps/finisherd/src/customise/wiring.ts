@@ -4,7 +4,8 @@
 // `main.ts` makes one call here once the plugin registries are served and provides what it returns
 // as `CustomiseTag` to the handlers: the RPCs that read the snapshot (Task 10), and the project
 // file's trust (Task 8: `agent.rules.list` and `agent.project.trust`, over `projectFiles`), and the
-// layer writer `customise.set` uses (Task 10, `write.ts`).
+// layer writer `customise.set` uses (Task 10, `write.ts`), and what each project offers (Task 11a,
+// `offered.ts`): the command handlers, the content packs and the analyzers ask it.
 
 import { join } from "node:path";
 import type { FormatTemplate, ValidationReport } from "@finisher/core-types";
@@ -20,7 +21,13 @@ import type { Content } from "../plugins/content.ts";
 import { storeDirOf } from "../plugins/host/program.ts";
 import { whatItIs } from "../plugins/provenance.ts";
 import type { PluginTables } from "../plugins/tables.ts";
+import { setAnalyzerOffer } from "../analysis/choose.ts";
+import { PluginProjects } from "../plugins/project-store.ts";
 import { realPathNative } from "../real-path.ts";
+import type { ReviewStore } from "../reviews/store.ts";
+import { projectFileSuggestions } from "../reviews/suggestions.ts";
+import { Effect } from "effect";
+import { Enablement, notEnabled } from "./offered.ts";
 import { stagingDir } from "./confined.ts";
 import { factsOf, LocalPacks, type PackRow, templateNames } from "./local-packs.ts";
 import { layerFiles } from "./paths.ts";
@@ -39,6 +46,8 @@ export interface CustomiseWiringDeps {
   readonly agent: { readonly rules: { readonly serverData: string }; readonly roles: ReadonlyMap<string, Role>; readonly ruleStore: { trustOf(projectId: string): ProjectTrust | undefined; moveCustomiseTrust(projectId: string, from: string, to: string): boolean } };
   readonly projects: { dirOf(projectId: string): string | undefined; indexedDirOf(projectId: string): string | undefined };
   readonly log: (message: string) => void;
+  /** The review store (the project file's recommendations, Task 11a); absent: none are recorded. */
+  readonly reviews?: { readonly store: ReviewStore };
 }
 
 /** fin-node's validation report of the package in `dir`, for `source`. */
@@ -85,5 +94,21 @@ export function customiseWiring(d: CustomiseWiringDeps): Customise {
   });
   d.plugins.content.useLocal(packs.content());
   const writer = new LayerWriter({ serverData: d.serverData, store, patchSection, trust: d.agent.ruleStore });
-  return { store, sources, projectFiles, packs: async () => (await sources.build()).snapshot.packs, writer };
+  const people = new PluginProjects(d.control);
+  const recommendations = d.reviews === undefined ? undefined : projectFileSuggestions(d.reviews.store);
+  const enablement = new Enablement({
+    sources,
+    rows: () => tables.installed(),
+    people,
+    // A run's project is open; an indexed one is read only from a folder the chain captured.
+    dirOf: (id) => d.projects.dirOf(id),
+    ...(recommendations === undefined ? {} : { stale: (id, dir, snapshot) => recommendations.stale(id, projectFiles.trustedHash(id, snapshot.packs, dir)) }),
+  });
+  // Content and analyzers of a project ask what it offers (hooks never do).
+  d.plugins.content.useOffer((projectId, pluginId) => enablement.check(projectId, pluginId));
+  setAnalyzerOffer((projectId) => Effect.map(enablement.offer(projectId), (o) => (id: string) => {
+    const entry = o.get(id);
+    return entry === undefined || entry.offered ? undefined : notEnabled(projectId, entry);
+  }));
+  return { store, sources, projectFiles, packs: async () => (await sources.build()).snapshot.packs, writer, enablement, people, ...(recommendations === undefined ? {} : { recommendations }) };
 }

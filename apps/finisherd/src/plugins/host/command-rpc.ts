@@ -1,6 +1,8 @@
 // The RPC handlers of plugin commands (sp8b Task 9): `plugin.commands` and `plugin.command.run`,
 // served once the plugin host runs (`PluginCommandsTag`; without it both answer
 // `PLUGIN_RUNTIME_UNAVAILABLE`). The commit goes through the chain's `tx.commit` (`commitVia`).
+// With a project (8I Task 11a), the list holds only the plugins that project offers and a run of
+// one it does not answers `PLUGIN_NOT_ENABLED_FOR_PROJECT {by}` (`customise/offered.ts`).
 import { actsForAgent, type FinError, isAgentSession, type Principal, type Session } from "@finisher/contracts";
 import type { Cursor } from "../../agent/read-cursors.ts";
 import type { PluginCommandRunRequest } from "@finisher/core-types";
@@ -12,7 +14,8 @@ import type { JobEngine } from "../../jobs/api.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { callerOf, type CommandDataDeps, commandDataOf } from "./command-data.ts";
 import { type CommandRunEvent, type CommitAsInvoker, makeCommandRun } from "./command-run.ts";
-import { type CommandRegistry, makeCommandRegistry } from "./commands.ts";
+import { type CommandRegistry, commandsDigest, makeCommandRegistry } from "./commands.ts";
+import { type Offered, offeredCommands } from "../offer-filter.ts";
 import type { KindSpec } from "../../jobs/kinds.ts";
 import { pluginCommandKind } from "../../jobs/kinds/plugin.command.ts";
 import type { PluginTables } from "../tables.ts";
@@ -20,6 +23,7 @@ import { withHostCommit } from "./commit-channel.ts";
 import type { PluginHost } from "./processes.ts";
 import { sessionReach } from "./rights.ts";
 import type { HandlerCtx } from "../../handler-ctx.ts";
+import type { Enablement } from "../../customise/offered.ts";
 
 export interface PluginCommandsService {
   readonly registry: CommandRegistry;
@@ -48,6 +52,14 @@ export interface CommandHandlerDeps {
   readonly guard: <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
   /** What an agent caller's `data` is scrubbed with and spilled to (8J Task 3, `command-data.ts`). */
   readonly data?: CommandDataDeps;
+  /** What a project offers (8I Task 11a, `customise/offered.ts`); absent: nothing is narrowed. */
+  readonly offer?: {
+    /** Whether `projectId` offers each plugin, its project file read from `dir` (the captured folder). */
+    readonly offered: (projectId: string, dir: string | undefined) => Effect.Effect<Offered, FinError>;
+    readonly check: (projectId: string, pluginId: string) => Effect.Effect<void, FinError>;
+  };
+  /** The project's folder the chain captured for the call (`RuleFacts.projectDirs`). */
+  readonly authorizedDir?: (options: object, projectId: string) => string | undefined;
 }
 
 const unavailable = (): FinError => finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not run plugin commands", {});
@@ -78,16 +90,21 @@ export function commandHandlers(d: CommandHandlerDeps) {
       },
       ...(s.onRun === undefined ? {} : { onRun: s.onRun }),
       ...(d.data === undefined ? {} : { data: d.data }),
+      ...(d.offer === undefined ? {} : { offer: d.offer.check }),
     });
   };
   return {
-    "plugin.commands": (_: object, options: object) =>
+    "plugin.commands": ({ projectId }: { readonly projectId?: string }, options: object) =>
       d.guard(
         "plugin.commands",
         Effect.suspend(() => {
           const p = principalOf(options);
           if (d.service === undefined || p === undefined) return Effect.fail(unavailable());
-          return d.service.registry.list(p);
+          const all = d.service.registry.list(p);
+          // A project's list (8I Task 11a): only the plugins it offers, with that list's digest.
+          const offer = d.offer;
+          if (projectId === undefined || offer === undefined) return all;
+          return Effect.flatMap(offer.offered(projectId, d.authorizedDir?.(options, projectId)), (offered) => Effect.map(all, (list) => offeredCommands(list, offered, commandsDigest)));
         }),
       ),
     "plugin.command.run": (req: PluginCommandRunRequest, options: object) =>
@@ -117,6 +134,14 @@ export function serverPluginCommands(d: { readonly serverData: string; readonly 
   };
 }
 
+/** The offer as the command handlers ask it (a run's project is open: its folder is `dirOf`'s). */
+function offerOf(e: Enablement, dirOf: (projectId: string) => string | undefined): NonNullable<CommandHandlerDeps["offer"]> {
+  return {
+    offered: (projectId, dir) => Effect.map(e.offer(projectId, dir ?? dirOf(projectId)), (o) => o.offered),
+    check: (projectId, pluginId) => e.check(projectId, pluginId, dirOf(projectId)),
+  };
+}
+
 /** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
 export const rpcHandlers = (ctx: HandlerCtx) => {
   const commands = commandHandlers({
@@ -128,6 +153,8 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
     cursorOf: (a, p, b) => ctx.agents.store.cursors.get(a, p, b), // arch D41: an agent's command commits under the cursor read at invoke
     guard: ctx.guard,
     data: commandDataOf(ctx),
+    ...(ctx.customise === undefined ? {} : { offer: offerOf(ctx.customise.enablement, (id) => ctx.registry.dirOf(id)) }),
+    authorizedDir: (options, projectId) => chainOf(options)?.facts.projectDirs?.[projectId],
   });
   return {
     "plugin.commands": (payload: object, options: object) => commands["plugin.commands"](payload, options),

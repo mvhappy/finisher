@@ -25,7 +25,8 @@
 // challenge; here again), a listed rule naming it is flagged `unknownWhere`. The project file
 // `finisher.customise.json` (8I Task 8, `customise/project-file.ts`): a project listing gives it to
 // people as `projectCustomise` (its `customiseHash` covers the profile it names, read from the
-// packs in reach), and `agent.project.trust`'s `expectedCustomiseHash` trusts it as shown.
+// packs in reach), and `agent.project.trust`'s `expectedCustomiseHash` trusts it as shown; its
+// `recommend` then becomes `pluginSuggestion` items (8I Task 11a), superseded once it no longer applies.
 import { type FinError, isPerson, type ListedRule, type Principal, type Rule, type Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { Audit } from "../control/audit.ts";
@@ -48,6 +49,7 @@ import { checkTrustedHooks } from "../hooks/config.ts";
 import { checkTrustedPrompts } from "./saved-prompts.ts";
 import { ProjectFiles } from "../customise/project-file.ts";
 import type { SnapshotPack } from "../customise/types.ts";
+import type { ProjectFileSuggestions } from "../reviews/suggestions.ts";
 import type { AgentStore } from "./store.ts";
 import { managedRules, trustProject, userRules } from "./trust.ts";
 import { REMEMBERED_FILE } from "./remembered-file.ts";
@@ -70,6 +72,8 @@ export interface RulesRpcDeps {
   readonly naming?: CommandNaming;
   /** The packs in reach, for the profile a project file names (8I Task 8); absent: none is (it hashes as `missing`). */
   readonly packs?: () => Promise<ReadonlyArray<SnapshotPack>>;
+  /** The project file's `recommend` as review items (8I Task 11a), and whether a plugin is installed (never suggested then). */
+  readonly recommendations?: { readonly suggestions: ProjectFileSuggestions; readonly installed: (id: string) => boolean };
 }
 
 const inReach = (p: Principal, projectId: string) => p.projects === "*" || p.projects.includes(projectId);
@@ -159,8 +163,10 @@ export function rulesHandlers(deps: RulesRpcDeps) {
           const a = { ...(r.source === REMEMBERED_FILE ? withAdoption(l, r, adoption, adopted) : l), ...rootFlags(r) };
           return hostPath === undefined ? a : { ...a, hostPath };
         };
-        // The project file (8I Task 8), to people: what the trust screen prints and binds.
+        // The project file (8I Task 8), to people: what the trust screen prints and binds; the items
+        // its `recommend` made are superseded once it no longer applies as trusted (Task 11a).
         const projectCustomise = project === undefined || !isPerson(p) ? undefined : projectFiles.listing(project, yield* packsInReach);
+        if (project !== undefined && projectCustomise !== undefined) deps.recommendations?.suggestions.stale(project, projectCustomise.status === "trusted" ? projectCustomise.customiseHash : undefined);
         return {
           ...(projectCustomise === undefined ? {} : { projectCustomise }),
           rules: [
@@ -263,6 +269,9 @@ export function rulesHandlers(deps: RulesRpcDeps) {
         });
         const hashes = { ...(promptsHash === undefined ? {} : { promptsHash }), ...(hooksHash === undefined ? {} : { hooksHash }), ...(customiseHash === undefined ? {} : { customiseHash }) };
         const remembered = rememberedHash === undefined ? {} : { rememberedHash };
+        // A person trusted the project file as shown: its `recommend` becomes review items, never a plan (Task 11a).
+        const rec = deps.recommendations;
+        if (customiseHash !== undefined && rec !== undefined) rec.suggestions.record(projectId, projectFiles.suggestions(projectId, packs).map((x) => x.id), customiseHash, rec.installed);
         audited("agent.project.trust", p, { rpc: "agent.project.trust", projectId, rulesHash: trust.rulesHash, ...hashes, ...remembered, adopted: adopted.length });
         for (const r of adopted) audited("agent.rule.add", p, { rpc: "agent.project.trust", ...auditRule(r.id), layer: "project", value: "allow", projectId, from: "adopt" });
         return { projectId, rulesHash: trust.rulesHash, rulesTotal: count, ...hashes, ...remembered, adoptedTotal: adopted.length, trustedAt: trust.trustedAt };
@@ -272,4 +281,4 @@ export function rulesHandlers(deps: RulesRpcDeps) {
 
 /** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
 export const rpcHandlers = (ctx: HandlerCtx) =>
-  rulesHandlers({ guard: ctx.guard, store: ctx.agents.store, rules: ctx.agentRuntime.rules, ruleStore: ctx.agentRuntime.ruleStore, audit: ctx.audit, clock: ctx.agents.clock, roles: ctx.agentRuntime.roles, dirOf: (id) => ctx.registry.dirOf(id) ?? ctx.registry.indexedDirOf(id), principalOf: ctx.principalOf, naming: ctx.agentRuntime.naming, ...(ctx.customise === undefined ? {} : { packs: ctx.customise.packs }) });
+  rulesHandlers({ guard: ctx.guard, store: ctx.agents.store, rules: ctx.agentRuntime.rules, ruleStore: ctx.agentRuntime.ruleStore, audit: ctx.audit, clock: ctx.agents.clock, roles: ctx.agentRuntime.roles, dirOf: (id) => ctx.registry.dirOf(id) ?? ctx.registry.indexedDirOf(id), principalOf: ctx.principalOf, naming: ctx.agentRuntime.naming, ...(ctx.customise === undefined ? {} : { packs: ctx.customise.packs }), ...(ctx.customise?.recommendations === undefined ? {} : { recommendations: { suggestions: ctx.customise.recommendations, installed: (id: string) => ctx.plugins.tables.installedFull(id) !== undefined } }) });
