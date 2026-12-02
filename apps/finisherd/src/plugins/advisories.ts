@@ -42,7 +42,7 @@ export function makeAdvisories({ native, tables, clock, stopCode }: AdvisoryDeps
 
   /**
    * Applies every signed `disable` advisory in the trusted metadata the installed rows do not
-   * reflect yet, of every registry a row came from (review, codex): a refresh commits the metadata
+   * reflect yet, of every added registry (review, codex): a refresh commits the metadata
    * natively before the host applies it, and a disconnect, a failure after the commit or a dying
    * process could leave it unapplied. Idempotent (a revoked row is skipped), so it runs with every
    * refresh, at start and before every approval and enable; a registry whose metadata cannot be
@@ -50,9 +50,9 @@ export function makeAdvisories({ native, tables, clock, stopCode }: AdvisoryDeps
    */
   const applyAdvisories = (): Effect.Effect<Revoked[]> =>
     Effect.gen(function* () {
-      const ids = [...new Set(tables.installed().flatMap((p) => (p.registryId === undefined || p.state === "revoked" ? [] : [p.registryId])))].sort();
+      // Every added registry: `revoke` takes the rows verified under each one's root itself.
       const out: Revoked[] = [];
-      for (const id of ids) out.push(...(yield* Effect.orElseSucceed(revoke(id), () => [] as Revoked[])));
+      for (const r of tables.registries()) out.push(...(yield* Effect.orElseSucceed(revoke(r.id), () => [] as Revoked[])));
       return out;
     });
   /**

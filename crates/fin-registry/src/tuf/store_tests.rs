@@ -14,8 +14,7 @@ fn a_held_store_lock_is_waited_for_only_so_long() {
         let started = Instant::now();
         let e = store
             .lock_within(Duration::from_millis(200), shared)
-            .err()
-            .expect("the lock is held elsewhere");
+            .expect_err("the lock is held elsewhere");
         assert!(started.elapsed() >= Duration::from_millis(200));
         assert!(started.elapsed() < Duration::from_secs(5));
         assert_eq!(e.code, "IO_ERROR");
