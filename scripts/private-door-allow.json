@@ -365,14 +365,6 @@
       "row": "debt",
       "closes": "P0 Task 11",
       "why": "the host's own fin guide skills, until @finisher/agents carries them"
-    },
-    {
-      "path": "crates/fin-media/src/export/template.rs",
-      "rule": "content",
-      "sites": 4,
-      "row": "debt",
-      "closes": "P0 Task 9",
-      "why": "the four first-party format templates compiled in, until @finisher/formats carries them"
     }
   ]
 }

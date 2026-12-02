@@ -26,7 +26,7 @@ use fin_core::{
     new_project,
 };
 use fin_jobs::HostMsg;
-use fin_media::export::template::find;
+use fin_media::export::template::fixture as template_fixture;
 use fin_media::jobs::render::ExportReport;
 use fin_media::jobs::{
     InputName, JobSnapshot, MANIFEST_VERSION, ManifestAsset, ManifestFonts, PlanSample,
@@ -217,7 +217,7 @@ impl Fixture {
             timeline: "tl1".into(),
             from,
             to,
-            template: find("av1-web").unwrap().clone(),
+            template: template_fixture("av1-web").unwrap().clone(),
             pack: None,
             purpose,
             out_name: "export.mp4".into(),

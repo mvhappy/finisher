@@ -1,6 +1,6 @@
 //! `eval_audio` (plan 4C Task 16) over projects built literally from model types.
 
-mod eval_common;
+use crate::eval_common;
 
 use eval_common::*;
 use fin_core::eval::{AudioItem, AudioPlan, GainSegment, PanSegment, Shape, ShapeKind, eval_audio};

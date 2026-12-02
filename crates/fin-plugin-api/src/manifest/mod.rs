@@ -3,6 +3,7 @@
 
 mod analyzers;
 mod contributes;
+mod customise;
 mod file_commands;
 mod id;
 mod runtime;
@@ -19,6 +20,10 @@ pub use analyzers::{
 pub use contributes::{
     CaptionStyleContribution, CommandAlias, CommandAliasState, CommandContribution, Contributes,
     FontCatalogContribution, FormatTemplateContribution, HookContribution, MAX_COMMAND_ALIASES,
+};
+pub use customise::{
+    CustomiseNames, CustomiseValues, PluginFilter, ProfileContribution, SettingContribution,
+    SettingScope, SettingType, SuggestionContribution,
 };
 pub use file_commands::{
     DEFAULT_FILE_COMMAND_TIMEOUT_S, FileCommandContribution, FileDirection,
@@ -162,7 +167,7 @@ pub struct Manifest {
 
 /// A key that, when present, is a list: `Some` of it (absence is `default`'s `None`); `null` is
 /// the error `null`.
-fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+pub(super) fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
     null: &str,
 ) -> Result<Option<Vec<T>>, D::Error> {

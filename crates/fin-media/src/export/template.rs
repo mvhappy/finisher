@@ -9,8 +9,8 @@
 //! audio codec but AAC-LC and Opus, is `EXPORT_TEMPLATE_UNSUPPORTED {reason: codec}`.
 //!
 //! [`parse`] (and [`parse_bytes`]) is the one entry every template goes through: the
-//! first-party files below (`templates/*.json`, compiled in and parsed once) and, from Task 2b,
-//! a content pack's `formatTemplates` at install (owner answer 6 (b)). It is a pure function;
+//! bundled pack's files (`@finisher/formats`; this crate compiles in none, P0 Task 9) and a
+//! content pack's `formatTemplates` at install (owner answer 6 (b)). It is a pure function;
 //! its errors carry the JSON pointer of the field at fault (`details.path`, also at the head of
 //! the message), or the line and column for a document that is not a template's shape.
 //!
@@ -22,6 +22,7 @@
 //! "maxBps"}}`; `gop` is `{"secondsMilli", "closed"}`. Bits a pixel and GOP seconds are in
 //! thousandths so the size and bitrate arithmetic stays integer (`export/fit.rs`).
 
+#[cfg(feature = "testing")]
 use std::sync::OnceLock;
 
 use fin_core::CoreError;
@@ -158,8 +159,12 @@ pub struct LoudnessTarget {
     pub true_peak: Option<f64>,
 }
 
-// The bundled `@finisher/formats` pack's files (P0 Task 8), compiled in until P0 Task 9 removes them.
-const FIRST_PARTY_JSON: [&str; 4] = [
+/// The kernel compiles in no template (P0 Task 9; fc §2.5): a template reaches a render through a
+/// pack. What follows is for tests only (the `testing` feature, never in a shipped build): the
+/// bundled `@finisher/formats` pack's own files (read by path, in the manifest's order) and
+/// `test-av1-aac`.
+#[cfg(feature = "testing")]
+const PACK_JSON: &[&str] = &[
     include_str!("../../../../resources/plugins/bundled/formats/templates/social-9x16-1080p.json"),
     include_str!("../../../../resources/plugins/bundled/formats/templates/master-16x9-1080p.json"),
     include_str!("../../../../resources/plugins/bundled/formats/templates/master-16x9-2160p.json"),
@@ -169,37 +174,31 @@ const FIRST_PARTY_JSON: [&str; 4] = [
 #[cfg(feature = "testing")]
 const TESTING_JSON: &str = include_str!("templates/test-av1-aac.json");
 
-/// The first-party templates, in the order `fin render --list-templates` shows them (Decision 3).
-/// Parsed once through [`parse`]; `tests/export_templates.rs` checks every file.
-pub fn first_party() -> &'static [FormatTemplate] {
+/// The `@finisher/formats` pack's four templates as the pack ships them, in its manifest's order,
+/// parsed once through [`parse_compiled`]. Tests only.
+#[cfg(feature = "testing")]
+pub fn pack_fixtures() -> &'static [FormatTemplate] {
     static ALL: OnceLock<Vec<FormatTemplate>> = OnceLock::new();
-    ALL.get_or_init(|| FIRST_PARTY_JSON.iter().map(|j| compiled(j)).collect())
+    ALL.get_or_init(|| PACK_JSON.iter().map(|j| compiled(j)).collect())
 }
 
-/// The first-party template `name` (and, with the `testing` feature, the test template).
-pub fn find(name: &str) -> Option<&'static FormatTemplate> {
-    first_party()
+/// The pack's template `name`, or `test-av1-aac`. Tests only: the file `tests/export_templates.rs`
+/// `pack_templates_parse_with_fin_media` reads is the one compiled in here.
+#[cfg(feature = "testing")]
+pub fn fixture(name: &str) -> Option<&'static FormatTemplate> {
+    static T: OnceLock<FormatTemplate> = OnceLock::new();
+    pack_fixtures()
         .iter()
         .find(|t| t.name == name)
-        .or_else(|| testing().filter(|t| t.name == name))
+        .or_else(|| Some(T.get_or_init(|| compiled(TESTING_JSON))).filter(|t| t.name == name))
 }
 
 #[cfg(feature = "testing")]
-fn testing() -> Option<&'static FormatTemplate> {
-    static T: OnceLock<FormatTemplate> = OnceLock::new();
-    Some(T.get_or_init(|| compiled(TESTING_JSON)))
-}
-
-#[cfg(not(feature = "testing"))]
-fn testing() -> Option<&'static FormatTemplate> {
-    None
-}
-
 fn compiled(json: &str) -> FormatTemplate {
     match parse_compiled(json) {
         Ok(t) => t,
-        // A compiled-in file; `first_party_parse_and_validate` keeps this unreachable.
-        Err(e) => panic!("a first-party template does not parse: {}", e.message),
+        // A file this crate compiles in for tests; `pack_templates_parse_with_fin_media` keeps this unreachable.
+        Err(e) => panic!("a fixture template does not parse: {}", e.message),
     }
 }
 
@@ -265,8 +264,8 @@ enum Zones {
     Catalogue,
 }
 
-/// [`parse`] of a compiled-in template (or a first-party one a job copied): its zone names
-/// read the frozen table.
+/// [`parse`] of a template a job copied with no pack set (and of the test fixtures): its zone
+/// names read the frozen table.
 pub(crate) fn parse_compiled(json: &str) -> Result<FormatTemplate, CoreError> {
     parse_in(json, Zones::Frozen)
 }
@@ -534,11 +533,11 @@ fn loudness(l: &LoudnessTarget) -> Result<(), CoreError> {
 mod tests {
     use fin_core::captions::presets::{Catalogue, default_style, presets, with_catalogue};
 
-    /// A compiled-in template names a frozen v1 zone, so a release whose catalogue drops that
+    /// A fixture template names a frozen v1 zone, so a release whose catalogue drops that
     /// zone still loads it; a pack's template is checked against the catalogue.
     #[test]
     fn compiled_templates_read_the_frozen_zones() {
-        let json = super::FIRST_PARTY_JSON[0];
+        let json = super::PACK_JSON[0];
         assert!(json.contains("\"safeZone\""));
         let empty = Catalogue {
             presets: presets().to_vec(),

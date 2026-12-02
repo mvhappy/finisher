@@ -4,8 +4,8 @@
 //! (`track.closeRange`, #724); nothing to cut is a noop; and every builder over transcripts is
 //! undone exactly.
 
-mod common;
-mod transcript_support;
+use crate::common;
+use crate::transcript_support;
 
 use common::*;
 use fin_core::analysis::{Transcript, WordRange};
