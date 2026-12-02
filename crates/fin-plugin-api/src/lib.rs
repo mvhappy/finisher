@@ -29,6 +29,7 @@ pub mod licence;
 pub mod manifest;
 pub mod media_types;
 pub mod model_info;
+pub mod panel;
 pub mod permission;
 pub mod protocol;
 pub mod provenance;
