@@ -2,8 +2,8 @@
 //! positions, the track end and the list slots a write names are read in each op's own frame;
 //! after the base the engine's rebase is the oracle (`remap_conflict`, in `seen_rev.rs`).
 
-mod common;
-mod seen_support;
+use crate::common;
+use crate::seen_support;
 
 use common::moves::{link, move_to, slide, with_v2};
 use common::*;

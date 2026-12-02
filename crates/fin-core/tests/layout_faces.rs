@@ -1,7 +1,7 @@
 //! What a project needs from fonts, and which pinned faces a caption is measured with (plan 4C
 //! Task 18, Decisions 35–36): `layout::font_needs`, `faces_for`, `scripts_of`.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

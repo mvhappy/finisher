@@ -93,7 +93,7 @@ pub fn hist() -> Histogram {
 }
 
 #[path = "../events_support/plugin.rs"]
-mod plugin_samples;
+pub mod plugin_samples;
 
 /// One payload of every kind, content fields filled.
 pub fn samples() -> Vec<AnyPayload> {

@@ -2,7 +2,7 @@
 //! `asset.move`, and `asset.remove` as a client op. Markers never ripple (Decision 26); an
 //! asset an item, an effect or a font pin uses cannot go.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

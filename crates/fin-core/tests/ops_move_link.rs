@@ -1,7 +1,7 @@
 //! `item.move`, `item.slide`, `item.link`/`item.unlink` and link-group behaviour of the
 //! structural ops (plan 4C Task 9, Decisions 15, 19 and 23).
 
-mod common;
+use crate::common;
 
 use common::ids_json::ids_cover_every_id_in_json;
 use common::moves::*;
