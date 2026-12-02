@@ -322,7 +322,9 @@ describe("the orphan matte sweep at project open (#363)", () => {
     const other = (await run(h.r.create(join(tmp, "q"), "Other", "30"))).projectId;
     await run(h.r.close(projectId));
     h.arm(projectId);
-    await run(h.r.open(dir));
+    // The open may itself land in the sweep under load (#782) and then wait for it, so it is
+    // awaited after the release below: awaited here, it would wait on a sweep only the test ends.
+    const opened = run(h.r.open(dir));
     await h.started();
     const engine = h.r.engineOf(projectId)!;
     while (!engine.longCallHeldForTest()) await new Promise((res) => setImmediate(res));
@@ -337,6 +339,7 @@ describe("the orphan matte sweep at project open (#363)", () => {
     expect(h.sweptAt()).toBe(Number.POSITIVE_INFINITY);
     const released = performance.now();
     engine.releaseLongCallForTest();
+    await opened;
     const done = await Promise.all(calls);
     for (const { out } of done) expect(out).toMatchObject({ _tag: "Success" });
     // The reads waited for the sweep (`status` answers from its cache meanwhile).

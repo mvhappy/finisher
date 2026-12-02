@@ -108,9 +108,10 @@ libc = "0.2.191"
 # Private server-data directories (owner-only DACLs) and the native pipe listener (5A Task 11:
 # overlapped pipes, an I/O completion port, the client's token, `FilePipeLocalInformation`)
 # on Windows (MIT OR Apache-2.0); a process's parent from the process snapshot (`peer.rs`,
-# AM-Q6).
+# AM-Q6); the ingest staging files, made and opened relative to their folder (`ingest/`).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
+    "Wdk_Foundation",
     "Wdk_Storage_FileSystem",
     "Win32_Foundation",
     "Win32_Security",
@@ -130,6 +131,10 @@ napi-build = "2"
 serde_json = "1"
 
 [dev-dependencies]
+# `tests/render_prepare.rs` takes the bundled formats pack's templates through `template::fixture` (P0 Task 9; tests only).
+fin-media = { path = "../fin-media", features = ["testing"] }
+# `tests/ingest_finish.rs` forces the classic Windows delete through the placement's hooks.
+fin-probe = { path = "../fin-probe", features = ["test-hooks"] }
 # `tests/render_facts.rs` measures captions with fin-core's fake measurer (tests only).
 fin-core = { path = "../fin-core", features = ["test-measurer"] }
 # `tests/bundled.rs` copies a bundled tree to tamper with it (already in the tree).

@@ -4,7 +4,7 @@
 //! both gone a person's restore snaps to the nearest boundary (`relocated`) and an agent's is
 //! `NEIGHBOURS_GONE`; every restored item reports its outcome.
 
-mod common;
+use crate::common;
 
 use common::memlog::MemLog;
 use common::moves::move_to;

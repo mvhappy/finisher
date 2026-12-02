@@ -1,11 +1,12 @@
 // Server-data location, local socket path and the `finisherd.json` discovery file.
 import { createHash } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { PROTOCOL_VERSION } from "@finisher/contracts";
 import { checkPrivateDir, checkServerDataLocal, makePrivateDir } from "@finisher/fin-node";
 import { harnessDirOf, type PreviewHarnessOptions } from "./http/harness.ts";
+import { realPathNative } from "./real-path.ts";
 
 export const SERVER_VERSION = "0.0.0";
 
@@ -193,12 +194,13 @@ export function ensureServerData(serverData: string, platform: NodeJS.Platform =
  * contained worker's fin-shm requires a file's final path to be the path it was handed, exactly
  * past the volume, so every path the host builds under server data (jobs and their `in/`, `out/`
  * and `tmp/`, warm workers, grants, plugin calls) starts from this one. Elsewhere unchanged: those
- * names are case-sensitive, and the openers there resolve no final path.
+ * names are case-sensitive, and the openers there resolve no final path; what finisherd compares
+ * or hands a worker is resolved by `realPathNative` there too (#228).
  */
 export function canonicalServerData(
   serverData: string,
   platform: NodeJS.Platform = process.platform,
-  real: (p: string) => string = realpathSync.native,
+  real: (p: string) => string = realPathNative,
 ): string {
   return platform === "win32" ? real(serverData) : serverData;
 }

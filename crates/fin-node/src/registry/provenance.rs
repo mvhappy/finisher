@@ -19,10 +19,9 @@ pub(super) fn class_of(source: &SourceReq) -> SourceClass {
 
 /// The source kind a plan request's source is journaled as.
 pub(super) fn kind_of(source: &SourceReq) -> SourceKind {
-    match class_of(source) {
-        SourceClass::Bundled => SourceKind::Bundled,
-        SourceClass::Registry => SourceKind::Registry,
-        SourceClass::Dev => SourceKind::Dev,
+    match source {
+        SourceReq::Bundled { .. } => SourceKind::Bundled,
+        _ => SourceKind::Registry,
     }
 }
 

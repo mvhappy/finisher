@@ -1,7 +1,7 @@
 //! Font pins (plan 4C Task 18, Decision 29): `font.pin|unpin|repin`. Pins are plain data:
 //! applying one never fetches and never reads font bytes (there is no provider to give it).
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

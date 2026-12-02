@@ -23,6 +23,7 @@ import {
   IngestBeginSuccess,
   IngestPlaced,
   IngestResult,
+  IngestSessionIdSchema,
   IngestSettingsSchema,
   IngestStateSchema,
   MAX_INGEST_STREAMS,
@@ -154,6 +155,15 @@ describe("begin payload", () => {
     for (const bytes of [1, 2 ** 31, Number.MAX_SAFE_INTEGER]) expect(decode(IngestBeginPayload, begin({ bytes })), String(bytes)).toBe(true);
     expect(decode(IngestBeginPayload, begin({ mtimeMs: -1 }))).toBe(false);
     expect(decode(IngestBeginPayload, begin({ extra: true }))).toBe(false);
+  });
+});
+
+describe("session ids", () => {
+  // The server mints them; fin-node's staging takes only this alphabet, so one id is one folder
+  // name on a case-insensitive volume too (review of plan Task 2, item 2).
+  test("session_ids_are_lowercase_canonical", () => {
+    for (const ok of ["s1", "01jabc_def-9", "a".repeat(64)]) expect(decode(IngestSessionIdSchema, ok), ok).toBe(true);
+    for (const bad of ["S1", "sA", "", "a".repeat(65), "a/b", "a.b"]) expect(decode(IngestSessionIdSchema, bad), bad).toBe(false);
   });
 });
 

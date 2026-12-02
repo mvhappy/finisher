@@ -83,7 +83,7 @@ function refuseMissingDependencies(svc: LibraryService, stages: ReadonlyArray<st
  * Pausing cancels the library's scans (they cost no attempt, Decision 40); resuming plans it
  * again; new include or exclude rules start a full scan, so known rows they now exclude go.
  */
-export async function setLibrary(svc: LibraryService, id: string, patch: LibraryPatch, actor: Actor, principal?: Principal): Promise<LibraryView> {
+export async function setLibrary(svc: LibraryService, id: string, patch: LibraryPatch, actor: Actor, principal?: Principal, present = true): Promise<LibraryView> {
   const before = svc.registry.get(id);
   if (before === undefined) throw notFound(id);
   if (patch.stages !== undefined) refuseMissingDependencies(svc, patch.stages);
@@ -92,10 +92,11 @@ export async function setLibrary(svc: LibraryService, id: string, patch: Library
   // the change, and nothing is written.
   const gate = svc.stageGate;
   const check = principal === undefined || gate === undefined ? undefined : (current: LibraryRow) => {
-    const refused = gate(principal, patch, current);
+    const refused = gate(principal, patch, current, present);
     if (refused !== undefined) throw refused;
   };
-  const row = await exec(svc.registry.set(id, patch, actor, check));
+  // `present` false (a person's key from an agent's process): the stages it sets are not a person's (`stage-enablers.ts`).
+  const row = await exec(svc.registry.set(id, patch, actor, check, present));
   if (row.state === "paused" && before.state !== "paused") {
     for (const job of svc.deps.engine.list({ kind: "library.scan", library: id, state: [...ACTIVE], limit: 500 }).jobs) {
       await exec(svc.deps.engine.cancel(job.id)).catch(() => undefined);

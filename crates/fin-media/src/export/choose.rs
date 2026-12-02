@@ -47,7 +47,7 @@ pub use crate::backend::Os;
 use crate::backend::{BACKENDS, EncodePurpose, PolicyReason, VendorClass, encoder_allowed};
 use crate::backend_audio::audio_encoder_allowed;
 use crate::jobs::{
-    Batch, CapLevel, CodecCaps, Direction, Guidance, GuidanceCode, MediaCapabilities, Profile,
+    Batch, CodecCaps, Direction, Guidance, GuidanceCode, MediaCapabilities, Profile,
     QualifiedAdapter, QualifiedEncoder,
 };
 use crate::{AudioCodec, VideoCodec};
@@ -318,7 +318,7 @@ fn video(
             let mut guidance = Vec::new();
             for r in export_rows(c, codec, t.video.profile) {
                 let encoders = (r.backends.iter())
-                    .filter(|b| b.direction == Direction::Encode && r.encode != CapLevel::None);
+                    .filter(|b| b.direction == Direction::Encode && r.encode.available());
                 for b in encoders {
                     if !listed.iter().any(|(name, _, _)| *name == b.name) {
                         listed.push((b.name.clone(), b.class, b.hw));
@@ -472,7 +472,7 @@ fn audio(
         Some(r) => (
             r.backends
                 .iter()
-                .filter(|b| b.direction == Direction::Encode && r.encode != CapLevel::None)
+                .filter(|b| b.direction == Direction::Encode && r.encode.available())
                 .map(|b| (b.name.clone(), b.class, b.hw))
                 .collect(),
             encode_lines(&r.guidance).collect(),

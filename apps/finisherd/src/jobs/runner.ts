@@ -13,7 +13,8 @@ import { resolveMemoryRule } from "@finisher/fin-node";
 import { Effect, type Fiber } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import { childEnv, passEnv } from "../env.ts";
-import { AttemptBase, type AttemptSpec, type Facts, helloMismatch, type KillReason, type Outcome, stopped } from "./attempt.ts";
+import { testHangScaleEnv } from "./test-hang-scale.ts";
+import { AttemptBase, type AttemptSpec, type Facts, helloMismatch, type KillReason, type Outcome, stopped, usableNow } from "./attempt.ts";
 import type { JobEventSink } from "./events.ts";
 import type { RunFork } from "./calls.ts";
 import { hookCtx, hookTimeoutOf, runHook } from "./hooks.ts";
@@ -76,7 +77,9 @@ export type FailureCause =
   /** A warm worker held a file of the job directory past its `ready` (Decision 36, test-hooks builds). */
   | "heldFiles"
   /** The kind's memory preflight refused the job, at dispatch or after `prepare` (#224, `memoryPreflight`). */
-  | "memory";
+  | "memory"
+  /** The family refused the job right before its spawn or its `start` (`FamilySpec.usable`; a held library stage, #877): the same on every try. */
+  | "refused";
 
 export type AttemptOutcome = AttemptFacts & Outcome;
 
@@ -250,6 +253,12 @@ class ColdAttempt extends AttemptBase {
       await this.#endGroup();
       return this.fault === undefined ? { ok: false, error: stopped(), cause: "stopped" } : { ok: false, ...this.fault };
     }
+    // The family's refusal (a plugin disabled, a library stage held, #877), asked with no await before the program resolves.
+    const refused = usableNow(family, row);
+    if (refused !== undefined) {
+      await this.#endGroup();
+      return { ok: false, error: refused, cause: "refused" };
+    }
     try {
       const req = this.#request();
       this.spawnedAt(req.qos);
@@ -294,7 +303,7 @@ class ColdAttempt extends AttemptBase {
       family: family.family,
       program: "path" in program ? { path: program.path } : { bundled: program.binary },
       args: [...program.args],
-      env: own?.env ?? { ...childEnv(), ...env.registry.familyEnv(family.family), ...passEnv(family.env), ...extras.env, TMPDIR: dirs.tmp, TEMP: dirs.tmp, TMP: dirs.tmp },
+      env: own?.env ?? { ...childEnv(), ...env.registry.familyEnv(family.family), ...passEnv(family.env), ...testHangScaleEnv(family.family), ...extras.env, TMPDIR: dirs.tmp, TEMP: dirs.tmp, TMP: dirs.tmp },
       cwd: own?.cwd ?? dirs.job,
       // `tmp/` read-write and each mapped file at its own mode (9a review H1); not the job
       // directory itself, which holds the helpers' own directories (9b review L4).
@@ -340,6 +349,13 @@ class ColdAttempt extends AttemptBase {
     const mismatch = helloMismatch(hello, family, kind, false);
     if (mismatch !== undefined) {
       this.failWith(mismatch, "mismatch", "jobEnded");
+      return;
+    }
+    // The family's last word, synchronously before the `start` is written (#877: a library
+    // stage's enabler revoked while the worker came up): no `start`; the cold worker goes.
+    const refused = usableNow(family, this.a.row);
+    if (refused !== undefined) {
+      this.failWith(refused, "refused", "jobEnded");
       return;
     }
     this.sendStart(memoryBytes, grants);

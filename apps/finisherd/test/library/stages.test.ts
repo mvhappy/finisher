@@ -209,7 +209,7 @@ describe("stage enablers (8J Task 4 review, round 4, item iii)", () => {
     await setLibrary(s.rig.svc, s.lib, { stages: ["t.other", "t.enabled"] }, { kind: "agent", id: "01S" });
     expect(s.rig.svc.registry.get(s.lib)?.stageEnablers).toEqual({ "t.other": "local:test", "t.enabled": "agent:01S" });
     s.rig.svc.stages.kick(s.lib);
-    await sleep(1500);
+    await s.rig.svc.stages.idle();
     expect(stageJobs(s.rig)).toHaveLength(before);
     expect((await stageRows(s, "t.enabled")).filter((r) => r.state === "done")).toEqual([]);
     // It reaches the library again: the stage runs.

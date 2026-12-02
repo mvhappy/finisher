@@ -45,7 +45,7 @@ impl Writer {
     }
 
     fn open_active(&mut self, ts: u64) -> io::Result<()> {
-        files::ensure_dir(&self.dir)?;
+        files::ensure_root(&self.dir, &self.sh.opts)?;
         self.active_blob_bytes = 0;
         let day = ts / DAY_MS;
         if let Some(m) = self.files.last()

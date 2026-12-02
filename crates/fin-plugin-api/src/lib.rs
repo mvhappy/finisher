@@ -4,7 +4,7 @@
 //! manifest against the files of its package, the plugin protocol's types ([`protocol`]) and
 //! the command argument schema subset ([`schema_subset`], from the leaf crate
 //! `fin-schema-subset`), and the customisation model's kernel key table and alias kinds
-//! ([`customise`], 8I plan Task 1).
+//! ([`customise`], 8I plan Task 1) with its layer documents and contributions (Task 2).
 //!
 //! No I/O, clock, environment or randomness: package files come in through
 //! [`validate::PackageFiles`], and the checks of contributed content (font catalogs, caption
@@ -39,7 +39,9 @@ pub mod validate;
 
 pub use approval::{Approval, Reapproval, reapproval_reasons, requires_reapproval};
 pub use canonical::{CanonicalError, canonical_json, canonical_sha256};
-pub use contribution::{ContributionKind, HOST_API, Stability, consumable, host_api};
+pub use contribution::{
+    ContributionKind, HOST_API, Stability, behaviour_changing_key, consumable, host_api,
+};
 pub use customise::{AliasKind, KERNEL_KEYS, KernelKey};
 pub use features::{FeatureId, host_features};
 pub use lenient::Lenient;
@@ -47,9 +49,10 @@ pub use licence::{LicenceClass, classify};
 pub use manifest::{
     AnalyzerContribution, CaptionStyleContribution, CommandAlias, CommandAliasState,
     CommandContribution, Contributes, FileCommandContribution, FileDirection,
-    FontCatalogContribution, FormatTemplateContribution, HookContribution, IdError, MANIFEST_FILE,
-    MAX_COMMAND_ALIASES, Manifest, ModelFile, ModelRef, Platform, PluginId, PluginKind, Publisher,
-    Runtime,
+    FontCatalogContribution, FormatTemplateContribution, HookContribution, IdError,
+    LOCAL_SERVER_PACK, LOCAL_USER_PACK, MANIFEST_FILE, MAX_COMMAND_ALIASES, Manifest, ModelFile,
+    ModelRef, Platform, PluginFilter, PluginId, PluginKind, ProfileContribution, Publisher,
+    Runtime, SettingContribution, SettingScope, SettingType, SuggestionContribution,
 };
 pub use model_info::{ModelChoiceEvent, ModelEvent, ModelInfo, ModelState};
 pub use permission::{
@@ -62,6 +65,6 @@ pub use validate::compat::{
     platform_excluded_signed,
 };
 pub use validate::{
-    ContentChecks, Invalid, MAX_MANIFEST_BYTES, PackageFiles, SourceClass, StructuralChecks,
-    ValidateCtx, validate,
+    ContentChecks, Invalid, MAX_MANIFEST_BYTES, MAX_SETTINGS, MAX_SETTINGS_BYTES, PackageFiles,
+    SourceClass, StructuralChecks, ValidateCtx, settings_worst_case, validate,
 };

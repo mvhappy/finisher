@@ -5,7 +5,7 @@
 //! transaction, count `enabled` the same way everywhere and count the names an item already
 //! holds; the client value rules (`PARAM_ANIMATED`, Bézier ranges) do not bind an inverse.
 
-mod common;
+use crate::common;
 
 use common::*;
 use fin_core::{

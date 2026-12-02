@@ -39,6 +39,8 @@ import { Connections } from "../src/connections.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { ANALYZE_KIND } from "../src/jobs/kinds/analyze.ts";
 import { addLibrary } from "../src/library/admin.ts";
+import { isPersonEnabler } from "../src/library/stage-enablers.ts";
+import { stageHold } from "../src/library/stage-hold.ts";
 import { libraryHandlers } from "../src/library/rpc.ts";
 import { pluginRecordsFor } from "../src/plugins/agent-access.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
@@ -220,6 +222,46 @@ describe("the stage gate at the write (item 3)", () => {
     record = { ...record, perms: ["project:read"], egress: [], tick: "e3" };
     expect(await set([ASR])).toBeUndefined();
     expect(rig.svc.registry.get(library.id)!).toMatchObject({ stages: [ASR], stageEnablers: { [ASR]: `agent:${AGENT.id}` } });
+  });
+});
+
+describe("a person's key from an agent's process (round 6, #877)", () => {
+  const NET = "@acme/net";
+  const STAGE = stageNameOf(NET, "transcribe");
+  const rows: AnalyzerRow[] = [{ id: `${NET}:transcribe`, plugin: { id: NET, version: "1.0.0", source: "registry", bundled: false }, grants: [], contribution: { id: "transcribe", artifact: "transcript", appliesTo: { languages: ["en"] }, stage: { library: true } } as unknown as AnalyzerContribution, models: [] }];
+  const LOCAL: Principal = { kind: "local", id: "local", scopes: [...SCOPES], projects: "*", branches: "*", human: true };
+
+  test("agent_origin_local_cannot_unhold_a_stage: the owner's local key proved from an agent session's process is refused an egress stage, and never recorded as a person", { timeout: 90_000 }, async () => {
+    const root = join(liveRoots(), "held");
+    tree(root, { "": ["a.png"] });
+    const rig = await liveRig();
+    const { library } = await addLibrary(rig.svc, { root }, { kind: "console", id: "console" });
+    let record: PluginRecord = { version: "1.0.0", perms: ["net"], unasked: false, grants: "g", egress: ["net:"], tick: "e1" };
+    const deps = { records: { of: () => record }, registered: () => undefined, analyzers: () => rows, library: () => rig.svc.registry.get(library.id) };
+    rig.svc.stageGate = (principal, patch, current, present) => libraryRefusal(deps, principal, patch, current, present);
+    // The connection proved the owner's `local` key; its peer process descends from an agent session's CLI.
+    const connections = new Connections("socket", () => "/sd/run/fin.sock");
+    connections.attach(1, { close() {}, closeAfterReply() {}, terminate() {} });
+    connections.get(1)!.principal = LOCAL;
+    connections.get(1)!.peer = { pid: 4242 };
+    connections.useLineage({ match: () => ({ session: "01S", pid: 4242, start: "s" }), lives: () => false });
+    const handlers = libraryHandlers({ service: rig.svc, engine: rig.t.engine, guard: <A>(_t: string, e: Effect.Effect<A, FinError>) => e });
+    const chained = withChain(handlers as never, { connections, projects: PROJECTS, policies: [libraryStageGate(deps)] }) as unknown as Record<string, (p: unknown, o: unknown) => Effect.Effect<unknown, FinError>>;
+    const set = async (stages: string[]) => {
+      const e = await Effect.runPromiseExit(chained["library.set"]!({ id: library.id, stages }, { client: { id: 1 }, headers: {} }));
+      return Exit.isFailure(e) ? (Exit.findErrorOption(e) as { value: FinError }).value : undefined;
+    };
+    // The egress stage: refused HUMAN_ONLY, as an agent's would be; nothing is written.
+    expect(await set([STAGE])).toMatchObject({ code: "HUMAN_ONLY", details: { reason: "stageEgress" } });
+    expect(rig.svc.registry.get(library.id)!.stages).toEqual([]);
+    // A stage it may set (its plugin holds no egress now) is recorded as from an agent's process, never a person's:
+    // once the plugin gains net, it is held.
+    record = { ...record, perms: ["project:read"], egress: [], tick: "e2" };
+    expect(await set([STAGE])).toBeUndefined();
+    const enabler = rig.svc.registry.get(library.id)!.stageEnablers[STAGE]!;
+    expect(enabler).toBe("agentProcess:local:local");
+    expect(isPersonEnabler(enabler)).toBe(false);
+    expect(stageHold({ egress: true, library: library.id, enabler }, () => true)).toBe("needsPerson");
   });
 });
 

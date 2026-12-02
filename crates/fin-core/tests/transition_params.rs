@@ -3,7 +3,7 @@
 //! restore of what it stored are byte-identical), and only the structural cap (256) binds a
 //! restore: the client cap (64) is policy.
 
-mod common;
+use crate::common;
 
 use common::*;
 use fin_core::{ApplyMode, CoreError, MemIds, Op, Project, TrackRemove, Transition, apply_tx_mode};

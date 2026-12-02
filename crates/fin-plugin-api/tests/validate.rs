@@ -5,7 +5,10 @@ mod support;
 use std::cell::RefCell;
 
 use fin_plugin_api::features::host_features;
-use fin_plugin_api::{ContentChecks, ContributionKind, Platform, SourceClass, ValidateCtx};
+use fin_plugin_api::{
+    ContentChecks, ContributionKind, LOCAL_SERVER_PACK, LOCAL_USER_PACK, Manifest, PackageFiles,
+    Platform, SourceClass, ValidateCtx, validate,
+};
 use semver::Version;
 use serde_json::{Value, json};
 use support::{
@@ -686,4 +689,124 @@ fn ui_contributions_are_keyed_by_surface() {
     );
     assert_eq!(ContributionKind::from_key("importers"), None);
     assert_eq!(ContributionKind::from_key("ui"), None);
+}
+
+/// `v` with its id replaced.
+fn with_id(v: Value, id: &str) -> Value {
+    set(v, "/id", json!(id))
+}
+
+/// Validates `v` from `source` against every fixture file.
+fn check_from(v: &Value, source: SourceClass) -> Vec<String> {
+    reasons(check_with(v, &MemFiles::full(), &ctx(source)))
+}
+
+#[test]
+fn local_admits_only_the_two_packs() {
+    for id in [LOCAL_USER_PACK, LOCAL_SERVER_PACK] {
+        let v = with_id(fixture("content-pack"), id);
+        assert!(check_from(&v, SourceClass::Local).is_empty(), "{id}");
+        // Registry and Dev refuse the reserved scope as before.
+        for source in [SourceClass::Registry, SourceClass::Dev] {
+            assert_eq!(
+                check_from(&v, source),
+                ["reservedPublisher"],
+                "{id} {source:?}"
+            );
+        }
+    }
+    // Any other `@local/*` id is the reserved scope; any other publisher is not a local pack.
+    let v = with_id(fixture("content-pack"), "@local/workspace");
+    assert_eq!(check_from(&v, SourceClass::Local), ["reservedPublisher"]);
+    let errs = check_with(&v, &MemFiles::full(), &ctx(SourceClass::Local)).unwrap_err();
+    assert!(errs[0].message.contains("a person's own packs"), "{errs:?}");
+    let v = fixture("content-pack");
+    assert_eq!(check_from(&v, SourceClass::Local), ["localPackId"]);
+    let v = with_id(fixture("content-pack"), "@finisher/pack");
+    assert_eq!(check_from(&v, SourceClass::Local), ["localPackId"]);
+}
+
+#[test]
+fn local_refuses_code() {
+    let v = with_id(fixture("code-node"), LOCAL_USER_PACK);
+    assert_eq!(check_from(&v, SourceClass::Local), ["localContentOnly"]);
+}
+
+#[test]
+fn local_unknown_licence_accepted() {
+    // Unknown is not flagged; copyleft is not refused either (only bundled refuses it).
+    for spdx in ["LicenseRef-acme", "GPL-3.0-only"] {
+        let v = set(
+            with_id(fixture("content-pack"), LOCAL_USER_PACK),
+            "/license",
+            json!(spdx),
+        );
+        assert!(check_from(&v, SourceClass::Local).is_empty(), "{spdx}");
+    }
+}
+
+#[test]
+fn local_noncommercial_refused() {
+    let v = set(
+        with_id(fixture("content-pack"), LOCAL_SERVER_PACK),
+        "/license",
+        json!("CC-BY-NC-4.0"),
+    );
+    assert_eq!(check_from(&v, SourceClass::Local), ["licenceNonCommercial"]);
+}
+
+#[test]
+fn bundled_may_not_use_local() {
+    for id in [LOCAL_USER_PACK, LOCAL_SERVER_PACK, "@local/captions"] {
+        let v = with_id(fixture("content-pack"), id);
+        assert_eq!(
+            check_from(&v, SourceClass::Bundled),
+            ["localReserved"],
+            "{id}"
+        );
+    }
+    // The other reserved scopes stay bundled-only.
+    let v = with_id(fixture("content-pack"), "@finisher/captions");
+    assert!(check_from(&v, SourceClass::Bundled).is_empty());
+}
+
+/// A bundled tree on disk; `.1` are the executables the build places later (a native package's
+/// binaries are not in the repository's tree), taken as present.
+struct DirFiles(std::path::PathBuf, Vec<String>);
+
+impl PackageFiles for DirFiles {
+    fn exists(&self, path: &str) -> bool {
+        self.1.iter().any(|e| e == path) || self.0.join(path).is_file()
+    }
+
+    fn read(&self, path: &str) -> Option<Vec<u8>> {
+        std::fs::read(self.0.join(path)).ok()
+    }
+}
+
+#[test]
+fn bundled_tree_has_no_local_pack() {
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources/plugins/bundled");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(&root).unwrap() {
+        let dir = entry.unwrap().path();
+        if !dir.is_dir() {
+            continue;
+        }
+        seen += 1;
+        let bytes = std::fs::read(dir.join("finisher-plugin.json")).unwrap();
+        let manifest: Manifest = serde_json::from_slice(&bytes).unwrap();
+        assert!(
+            !manifest.id.is_local(),
+            "{} uses the @local scope",
+            dir.display()
+        );
+        // Every folder validates as bundled, a native one with its executables (built later,
+        // fin-node's `bundled_native` assembles them) taken as present.
+        let files = DirFiles(dir.clone(), manifest.executables());
+        validate(&bytes, &files, &ctx(SourceClass::Bundled))
+            .unwrap_or_else(|e| panic!("{} does not validate: {e:?}", dir.display()));
+    }
+    assert!(seen > 0, "no bundled trees under {}", root.display());
 }

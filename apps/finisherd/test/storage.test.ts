@@ -11,6 +11,7 @@ import { Effect, Exit, Fiber, PubSub, Scope, Stream } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { Channel, follower, Hubs } from "../src/hubs.ts";
 import { makeProjectRegistry, type ProjectRegistryShape, type RegistryOptions } from "../src/projects.ts";
+import { deadline, guardMs } from "./support/hang-guard.ts";
 import { commit, generationOf, addAsset, connectProved, NdjsonClient, ok, type RunningServer, startServer, tx } from "./support/ndjson-client.ts";
 
 let tmp: string;
@@ -38,8 +39,10 @@ async function server(name = "sd"): Promise<NdjsonClient> {
   return c;
 }
 
+// A wait on a condition, or a hang check: on a loaded machine it waits as long as the test may
+// run (`hang-guard.ts`), so a step slowed by load (an fsync under a saturated disk) is not a failure.
 async function until<T>(f: () => T | undefined, ms: number, what: string): Promise<T> {
-  const end = Date.now() + ms;
+  const end = deadline(ms);
   for (;;) {
     const v = f();
     if (v !== undefined) return v;
@@ -163,7 +166,7 @@ describe("storage RPCs", () => {
     expect(lost.projectStatus!.branches.find((b) => b.branch === "main")!.readOnly?.reason).toBe("LEASE_LOST");
     c.interrupt(sub.id);
     await sub.done;
-  }, 30_000);
+  }, guardMs(30_000));
 
   test("follower ops.subscribe receives imported edits", async () => {
     const writer = await server("sd-writer");
@@ -190,7 +193,7 @@ describe("storage RPCs", () => {
     expect(refused.ok ? undefined : refused.error.code).toBe("PROJECT_READ_ONLY");
     follower.interrupt(sub.id);
     await sub.done;
-  }, 30_000);
+  }, guardMs(30_000));
 });
 
 describe("engine events in the registry", () => {
@@ -199,9 +202,9 @@ describe("engine events in the registry", () => {
     return Effect.runPromise(Scope.provide(scope)(makeProjectRegistry(join(tmp, "sd"), options)));
   }
 
-  /** `exit`, or `undefined` when it has not settled within `ms`. */
+  /** `exit`, or `undefined` when it has not settled within `ms` (a hang check: `guardMs`). */
   async function within<A>(p: Promise<A>, ms: number): Promise<A | undefined> {
-    return Promise.race([p, new Promise<undefined>((r) => setTimeout(() => r(undefined), ms))]);
+    return Promise.race([p, new Promise<undefined>((r) => setTimeout(() => r(undefined), guardMs(ms)))]);
   }
   const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
 
@@ -269,7 +272,7 @@ describe("engine events in the registry", () => {
     engine.delayNextLongCallForTest(1_500);
     const verifying = run(r.verify(projectId));
     // Wait until the verify has the store (status answers at once, with `busy`).
-    for (const end = Date.now() + 5_000; ((await run(r.status(projectId))) as Status).busy === null; ) {
+    for (const end = deadline(5_000); ((await run(r.status(projectId))) as Status).busy === null; ) {
       if (Date.now() > end) throw new Error("the verify never started");
       await new Promise((res) => setTimeout(res, 20));
     }
@@ -301,7 +304,7 @@ describe("engine events in the registry", () => {
     expect(exit, "the subscriber never ended").toBeDefined();
     expect(failureOf(exit!)?.code).toBe("HISTORY_REWOUND");
     expect(revs.every((rev) => rev <= 3)).toBe(true);
-  }, 15_000);
+  }, guardMs(15_000));
 
   /** A subscriber that takes rev 1 and then waits on `gate` before taking anything else. */
   function pausedAfterFirst(r: ProjectRegistryShape, projectId: string) {
@@ -338,6 +341,9 @@ describe("engine events in the registry", () => {
     expect(sub.revs).toEqual([1]);
   });
 
+  // Its time is the store's: `create` and six commits, each synchronous=FULL, took 8–15 s beside
+  // a saturated disk (#1007) and 0.15 s alone. The explicit bounds of this file are hang guards,
+  // so they take the test timeout as their floor (`guardMs`) and keep their own under strict timing.
   test("a gap refill at a newer generation (a rewind) ends with HISTORY_REWOUND", async () => {
     const r = await registry({ hubCapacity: 2 });
     const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
@@ -360,7 +366,7 @@ describe("engine events in the registry", () => {
     expect(e?.code).toBe("HISTORY_REWOUND");
     expect(e?.details).toMatchObject({ branch: "main", reason: "GENERATION" });
     expect(sub.revs).toEqual([1]);
-  }, 15_000);
+  }, guardMs(15_000));
 
   test("an ending is skipped by a subscriber that already read the generation it produces", () => {
     const err = (reason: string): FinError => ({ code: "HISTORY_REWOUND", message: reason, details: {} }) as FinError;
@@ -424,7 +430,7 @@ describe("engine events in the registry", () => {
     const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
     await run(r.commit(projectId, tx("tx-0", 0, [addAsset("$a0")])));
     const exported = async () => ((await run(r.status(projectId))) as { branches: { exportedThrough: number }[] }).branches[0]?.exportedThrough === 1;
-    for (let end = Date.now() + 10_000; !(await exported()); await new Promise((res) => setTimeout(res, 100))) {
+    for (let end = deadline(10_000); !(await exported()); await new Promise((res) => setTimeout(res, 100))) {
       if (Date.now() > end) throw new Error("tx-0 was never exported");
     }
     // Main's seed differs from the log, as a background replay would record: rebuilt in session.
@@ -441,7 +447,7 @@ describe("engine events in the registry", () => {
     expect(((await run(r.snapshot(projectId, "main"))) as { rev: number }).rev).toBe(1);
     expect(r.engineOf(projectId)).not.toBe(engine);
     await run(r.commit(projectId, tx("tx-1", 1, [addAsset("$a1")])));
-  }, 40_000);
+  }, guardMs(40_000));
 
   test("an idle engine is closed (lease released) and the next call reopens it", async () => {
     const r = await registry({ idleCloseMs: 300 });
@@ -520,7 +526,7 @@ describe("engine events in the registry", () => {
     expect(await closing).toEqual({ closed: true });
     // Not ENGINE_CLOSED, and not read-only: the reopen waited for the old engine to let go.
     expect((await committing).rev).toBe(1);
-  }, 15_000);
+  }, guardMs(15_000));
 
   test("subscribe beyond head fails BASE_REV_AHEAD", async () => {
     const r = await registry();

@@ -6,7 +6,7 @@
 //! terms read the same way, and its shapes multiply the amplitude. The terms are read from
 //! the plan's JSON, the wire form the mixer and the hashes see.
 
-mod eval_common;
+use crate::eval_common;
 
 use eval_common::*;
 use fin_core::eval::{AudioItem, AudioPlan, ShapeKind, bezier_y, eval_audio};
