@@ -8,7 +8,7 @@ import { Deferred, Effect } from "effect";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { Engine, JobEngine } from "../../src/jobs/engine.ts";
 import { openControlStore } from "../../src/control/db.ts";
-import { HOOK_END_RETRY_MS } from "../../src/jobs/hooks.ts";
+import { HOOK_END_REMIND_EVERY, HOOK_END_RETRY_MS } from "../../src/jobs/hooks.ts";
 import { JobStore, type JobRow } from "../../src/jobs/store.ts";
 import { FakeHost } from "../support/fake-host.ts";
 import { closeTestEngines, processGone, run, testEngine, until, testClock, type TestClockHandle, waitThroughBackoff } from "../support/jobs.ts";
@@ -245,8 +245,9 @@ describe("terminal-write failure after onSucceeded (#1055)", () => {
     try {
       let hookCalls = 0;
       let succeededWrites = 0;
-      // Past the whole backoff schedule: the write keeps being tried at its last step's pace.
-      const failures = HOOK_END_RETRY_MS.length + 4;
+      // Past the backoff and one reminder period: the write keeps being tried at its last step's pace.
+      const failures = HOOK_END_RETRY_MS.length + HOOK_END_REMIND_EVERY + 1;
+      const at: number[] = [];
       const t = await testEngine({
         clock: clock.clock,
         testKinds: {
@@ -270,20 +271,28 @@ describe("terminal-write failure after onSucceeded (#1055)", () => {
       });
       const real = JobStore.prototype.transition;
       vi.spyOn(JobStore.prototype, "transition").mockImplementation(function (this: JobStore, id, to, patch) {
+        if (to === "succeeded") at.push(clock.now());
         if (to === "succeeded" && ++succeededWrites <= failures) throw new Error("SQLITE_FULL: database or disk is full");
         return real.call(this, id, to, patch);
       });
       const v = await t.submit("test.echo", { value: 5 });
-      await until(() => hookCalls === 1 && succeededWrites >= 1);
-      for (let i = 0; i < 40 && succeededWrites <= failures; i++) await clock.adjust(250);
+      await until(() => hookCalls === 1 && succeededWrites === 1);
+      // The clock moves only here, by each retry's expected delay: every attempt lands exactly then.
+      for (let i = 0; i < failures; i++) {
+        const delay = HOOK_END_RETRY_MS[Math.min(i, HOOK_END_RETRY_MS.length - 1)]!;
+        await clock.adjust(delay);
+        await until(() => succeededWrites === i + 2);
+        expect(at[i + 1]! - at[i]!).toBe(delay);
+      }
       const done = await t.wait(v.id);
       expect(done).toMatchObject({ state: "succeeded", result: { committed: true, value: 5 } });
       expect(succeededWrites).toBe(failures + 1);
       expect(hookCalls).toBe(1);
       expect(t.sink.done).toEqual([expect.objectContaining({ outcome: "succeeded" })]);
-      // Each backoff step is logged, then once that it still fails: no warning per retry.
-      expect(warnings).toHaveLength(HOOK_END_RETRY_MS.length + 1);
-      expect(warnings.at(-1)).toMatch(/still failing/);
+      // Each backoff step is logged, then a reminder every HOOK_END_REMIND_EVERY retries: no warning per retry.
+      expect(warnings).toHaveLength(HOOK_END_RETRY_MS.length + 2);
+      expect(warnings.at(-2)).toMatch(`still failing after ${HOOK_END_RETRY_MS.length + 1} attempts`);
+      expect(warnings.at(-1)).toMatch(`still failing after ${HOOK_END_RETRY_MS.length + HOOK_END_REMIND_EVERY + 1} attempts`);
       await t.close();
     } finally {
       await clock.close();
@@ -598,6 +607,106 @@ describe("terminal-write failure after onSucceeded (#1055)", () => {
       expect(await t.wait(a.id)).toMatchObject({ state: "succeeded", result: { committed: true, value: 1 } });
       expect(aSucceededWrites).toBe(2);
       await t.close();
+    } finally {
+      await clock.close();
+    }
+  });
+
+  test("a_throwing_dispatch_in_the_retry_pump_never_reaches_the_retrying_job", async () => {
+    const clock = await testClock();
+    try {
+      const started = new Map<string, number>();
+      const fake = new FakeHost((host, proc) => {
+        host.emit({
+          type: "hello",
+          proc,
+          hello: { v: 1, minor: 0, role: "worker", family: "test", kinds: [{ kind: "test.echo", version: 1 }], warm: false, pid: 1 },
+        });
+      });
+      fake.onSend = (_host, proc, msg) => {
+        if (msg.t === "start") started.set(msg.job.id, proc);
+      };
+      let hookCalls = 0;
+      const t = await testEngine({
+        clock: clock.clock,
+        cores: 2,
+        jobHost: fake.factory,
+        testKinds: { overrides: { "test.echo": { onSucceeded: () => Effect.sync(() => void hookCalls++) } } },
+      });
+      const engine = t.engine as Engine;
+      const errors: string[] = [];
+      const log = engine.env.log;
+      vi.spyOn(engine.env, "log").mockImplementation((level, message) => {
+        if (level === "error") errors.push(message);
+        log(level, message);
+      });
+      const a = await t.submit("test.echo", { value: 1 });
+      await until(() => started.has(a.id));
+      const b = await t.submit("test.echo", { value: 2 });
+      expect(t.jobs.get(b.id)?.state).toBe("queued");
+
+      let aSucceededWrites = 0;
+      let bRunningWrites = 0;
+      let storeDown = true;
+      const real = JobStore.prototype.transition;
+      vi.spyOn(JobStore.prototype, "transition").mockImplementation(function (this: JobStore, id, to, patch) {
+        if (id === a.id && to === "succeeded" && (aSucceededWrites++, storeDown)) throw new Error("SQLITE_FULL: database or disk is full");
+        // B's start fails in the pump A's first failed write runs (B's lost dispatch is pre-existing).
+        if (id === b.id && to === "running") {
+          bRunningWrites++;
+          throw new Error("SQLITE_BUSY: database is locked");
+        }
+        return real.call(this, id, to, patch);
+      });
+
+      const procA = started.get(a.id)!;
+      fake.emit({ type: "message", proc: procA, msg: { t: "result", job: a.id, value: { value: 1 } } });
+      fake.exit(procA, { reason: "exited", code: 0 });
+      await until(() => aSucceededWrites === 1 && bRunningWrites === 1);
+      expect(errors.some((m) => m.includes(`job ${a.id}: the queue's pump failed`))).toBe(true);
+      // A is still retrying, never failed INTERNAL; once the store recovers its write lands.
+      expect(t.jobs.row(a.id)).toMatchObject({ state: "running", phase: "hooks" });
+      storeDown = false;
+      await clock.adjust(HOOK_END_RETRY_MS[0]!);
+      expect(await t.wait(a.id)).toMatchObject({ state: "succeeded" });
+      expect(aSucceededWrites).toBe(2);
+      expect(hookCalls).toBe(1);
+      await t.close();
+    } finally {
+      await clock.close();
+    }
+  });
+
+  test("close_completes_with_a_persistent_row_read_fault_while_a_terminal_write_retries", async () => {
+    const data = serverData();
+    const clock = await testClock();
+    try {
+      let succeededWrites = 0;
+      const t = await testEngine({ serverData: data, clock: clock.clock, testKinds: { overrides: { "test.echo": { onSucceeded: () => Effect.succeed({ committed: true }) } } } });
+      const realTransition = JobStore.prototype.transition;
+      vi.spyOn(JobStore.prototype, "transition").mockImplementation(function (this: JobStore, id, to, patch) {
+        if (to === "succeeded") {
+          succeededWrites++;
+          throw new Error("SQLITE_FULL: database or disk is full");
+        }
+        return realTransition.call(this, id, to, patch);
+      });
+      const v = await t.submit("test.echo", { value: 3 });
+      await until(() => succeededWrites === 1);
+      // The job sleeps before its next retry; now every read of its row fails too.
+      const realRow = JobStore.prototype.row;
+      vi.spyOn(JobStore.prototype, "row").mockImplementation(function (this: JobStore, id) {
+        if (id === v.id) throw new Error("SQLITE_IOERR: disk I/O error");
+        return realRow.call(this, id);
+      });
+      await expect(t.close()).resolves.toBeUndefined();
+      vi.restoreAllMocks();
+      const control = openControlStore(data, { serverId: "sid-test", checkpoint: false });
+      try {
+        expect(new JobStore(control).row(v.id)).toMatchObject({ state: "running", phase: "hooks" });
+      } finally {
+        await control.close();
+      }
     } finally {
       await clock.close();
     }

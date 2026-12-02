@@ -194,7 +194,14 @@ export async function retryTerminalWrite(env: RunnerEnv, id: string, outcome: Jo
         env.log("error", `job ${id}: terminal write (${outcome}) after onSucceeded failed at close; it stays in phase: hooks and the next start re-runs the hook: ${msg}`);
         return undefined;
       }
-      if (i === 0) r.waiting();
+      if (i === 0) {
+        // Another job's dispatch failing in this pump is its own: it must never reach this job's run.
+        try {
+          r.waiting();
+        } catch (err) {
+          env.log("error", `job ${id}: the queue's pump failed while its terminal write waits: ${toFinError(err).message}`);
+        }
+      }
       const delay = HOOK_END_RETRY_MS[Math.min(i, HOOK_END_RETRY_MS.length - 1)]!;
       // Every step of the backoff is logged, then a reminder about once a minute (`HOOK_END_REMIND_EVERY`).
       const past = i - HOOK_END_RETRY_MS.length;
