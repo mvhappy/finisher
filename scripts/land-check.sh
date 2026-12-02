@@ -410,7 +410,17 @@ rerun_step() { # id name rerun-command
 # check's PID, and `heavy` on this host holds back lane builds that are not part of this check (dotfiles' heavy,
 # HEAVY_EXCLUSIVE_FILE). Written atomically, removed when the group ends and on every exit (finish).
 exclusive_on() {
-  [ -n "${LAND_TESTS_ACTIVE_FILE:-}" ] && [ "$1" = "${LAND_EXCLUSIVE_GROUP:-tests}" ] || return 0
+  # Only land-runner's own check (LAND_ENTRIES, no LAND_PRESUBMIT_RESULT): a lane's presubmit never holds the host,
+  # even if land.env exported the variable to it.
+  [ -n "${LAND_TESTS_ACTIVE_FILE:-}" ] && [ -n "${LAND_ENTRIES:-}" ] && [ -z "${LAND_PRESUBMIT_RESULT:-}" ] &&
+    [ "$1" = "${LAND_EXCLUSIVE_GROUP:-tests}" ] || return 0
+  # Another live check's marker (one code runner per host is the setup; a second one must not lift the
+  # first one's hold when it ends): left as it is.
+  local held; held=$(head -n 1 "$LAND_TESTS_ACTIVE_FILE" 2>/dev/null) || held=""
+  if [[ $held =~ ^[1-9][0-9]*$ ]] && [ "$held" != "$$" ] && kill -0 "$held" 2>/dev/null; then
+    echo "land-check: another check (pid $held) holds the tests-group marker $LAND_TESTS_ACTIVE_FILE: left to it" >&2
+    return 0
+  fi
   mkdir -p "$(dirname "$LAND_TESTS_ACTIVE_FILE")" 2>/dev/null &&
     printf '%s\n' "$$" > "$LAND_TESTS_ACTIVE_FILE.$$" && mv -f "$LAND_TESTS_ACTIVE_FILE.$$" "$LAND_TESTS_ACTIVE_FILE" ||
     echo "land-check: could not write the tests-group marker $LAND_TESTS_ACTIVE_FILE (lane builds are not held back)" >&2
