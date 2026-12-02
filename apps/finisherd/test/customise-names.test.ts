@@ -34,21 +34,23 @@ function hit(r: NameHit | FinError): NameHit {
 const STYLE: AliasKind = "captionStyle";
 const brand = pack("@acme/brand", { captionStyle: ["bold", "loud"] }, { profiles: [profileWith("client", STYLE, { bold: "@acme/brand:loud" })] });
 const basic = bundled("@finisher/captions-basic", { captionStyle: ["bold", "clean"] });
+/** Alias targets the precedence tests point at. */
+const targets = pack("@t/x", { captionStyle: ["server", "user", "project"] });
 
 describe("resolveName", () => {
   test("person_alias_beats_everything", () => {
     const s = snapshot({
-      packs: [basic, brand, own("user", { captionStyle: ["bold"] })],
-      server: aliases(STYLE, { bold: "@acme/brand:server" }),
-      user: aliases(STYLE, { bold: "@acme/brand:user" }),
+      packs: [basic, brand, targets, own("user", { captionStyle: ["bold"] })],
+      server: aliases(STYLE, { bold: "@t/x:server" }),
+      user: aliases(STYLE, { bold: "@t/x:user" }),
       local: aliases(STYLE, { bold: "@acme/brand:loud" }),
-      project: { trusted: aliases(STYLE, { bold: "@acme/brand:project" }) },
+      project: { trusted: aliases(STYLE, { bold: "@t/x:project" }) },
       activeProfiles: [on("@acme/brand:client")],
     });
     expect(hit(resolveName(s, STYLE, "bold"))).toEqual({ id: "@acme/brand:loud", step: 1, layer: "local" });
     const { local: _l, ...noLocal } = s;
-    expect(hit(resolveName(noLocal, STYLE, "bold"))).toEqual({ id: "@acme/brand:user", step: 1, layer: "user" });
-    expect(hit(resolveName({ ...noLocal, user: {} }, STYLE, "bold"))).toEqual({ id: "@acme/brand:server", step: 1, layer: "server" });
+    expect(hit(resolveName(noLocal, STYLE, "bold"))).toEqual({ id: "@t/x:user", step: 1, layer: "user" });
+    expect(hit(resolveName({ ...noLocal, user: {} }, STYLE, "bold"))).toEqual({ id: "@t/x:server", step: 1, layer: "server" });
   });
 
   test("person_definition_beats_profile_alias", () => {
@@ -63,12 +65,12 @@ describe("resolveName", () => {
   test("profile_alias_beats_project_alias", () => {
     const other = pack("@other/pack", {}, { profiles: [profileWith("late", STYLE, { bold: "@acme/brand:bold" })] });
     const s = snapshot({
-      packs: [basic, brand, other],
-      project: { trusted: aliases(STYLE, { bold: "@acme/brand:project" }) },
+      packs: [basic, brand, other, targets],
+      project: { trusted: aliases(STYLE, { bold: "@t/x:project" }) },
       activeProfiles: [on("@acme/brand:client"), on("@other/pack:late")],
     });
     expect(hit(resolveName(s, STYLE, "bold"))).toEqual({ id: "@acme/brand:bold", step: 3, layer: "plugin", profile: "@other/pack:late" });
-    expect(hit(resolveName({ ...s, activeProfiles: [] }, STYLE, "bold"))).toEqual({ id: "@acme/brand:project", step: 4, layer: "project" });
+    expect(hit(resolveName({ ...s, activeProfiles: [] }, STYLE, "bold"))).toEqual({ id: "@t/x:project", step: 4, layer: "project" });
     // A changed pin stops the profile's aliases too.
     const changed = { ...s, activeProfiles: [{ ...on("@acme/brand:client"), current: false }] };
     expect(hit(resolveName(changed, STYLE, "bold"))).toMatchObject({ step: 4 });
@@ -128,8 +130,10 @@ describe("resolveName", () => {
     expect(hit(resolveName(s, "prompt", "tidy"))).toEqual({ id: "tidy", step: 2, layer: "user" });
     expect(hit(resolveName(s, "prompt", "recap"))).toEqual({ id: "recap", step: 4, layer: "project" });
     expect(hit(resolveName(s, "prompt", "ship"))).toEqual({ id: "@finisher/agents:ship", step: 5, layer: "bundled" });
-    // An untrusted project's prompts are not read.
-    expect(hit(resolveName({ ...s, project: { trusted: null, prompts: ["recap"] } }, "prompt", "recap"))).toMatchObject({ step: 5 });
+    // A project's prompts follow their own trust (promptsHash; the builder lists only trusted ones),
+    // not the project file's.
+    expect(hit(resolveName({ ...s, project: { trusted: null, prompts: ["recap"] } }, "prompt", "recap"))).toEqual({ id: "recap", step: 4, layer: "project" });
+    expect(hit(resolveName({ ...s, project: { trusted: {} } }, "prompt", "recap"))).toMatchObject({ step: 5 });
   });
 
   test("unqualified_lists_candidates", () => {
@@ -145,6 +149,28 @@ describe("resolveName", () => {
     const two = resolveName(snapshot({ packs: [basic, bundled("@finisher/more", { captionStyle: ["bold"] })] }), STYLE, "bold");
     expect(isError(two) && two.details).toMatchObject({ candidates: ["@finisher/captions-basic:bold", "@finisher/more:bold"] });
     expect(hit(resolveName(snapshot({ kernelNames: { captionStyle: ["plain"] }, packs: [basic] }), STYLE, "plain"))).toEqual({ id: "plain", step: 5, layer: "kernel" });
+  });
+
+  test("a_dangling_alias_is_refused_not_skipped", () => {
+    for (const where of ["user", "profile", "project"] as const) {
+      const s = snapshot({
+        packs: [basic, pack("@acme/brand", { captionStyle: [] }, { profiles: [profileWith("client", STYLE, { bold: "@acme/brand:retired" })] })],
+        ...(where === "user" ? { user: aliases(STYLE, { bold: "@acme/brand:retired" }) } : {}),
+        ...(where === "profile" ? { activeProfiles: [on("@acme/brand:client")] } : {}),
+        ...(where === "project" ? { project: { trusted: aliases(STYLE, { bold: "@acme/brand:retired" }) } } : {}),
+      });
+      const r = resolveName(s, STYLE, "bold");
+      expect(isError(r) && r.code, where).toBe("NAME_UNQUALIFIED");
+      expect(isError(r) && r.message, where).toContain("@acme/brand:retired");
+    }
+  });
+
+  test("only_own_alias_properties_count", () => {
+    const s = snapshot({ packs: [basic], user: aliases(STYLE, { bold: "@finisher/captions-basic:bold" }) });
+    for (const name of ["constructor", "toString", "hasOwnProperty"]) {
+      const r = resolveName(s, STYLE, name);
+      expect(isError(r) && r.code, name).toBe("NAME_UNQUALIFIED");
+    }
   });
 });
 
@@ -165,6 +191,14 @@ describe("resolveProvider", () => {
       { id: "@finisher/a", fallback: true },
     ]);
     expect(isError(twoBundled) && twoBundled.details).toEqual({ capability: "matte", candidates: ["@finisher/a", "@finisher/b"] });
+    // Several bundled providers: the kernel key table's named default decides.
+    const table = KERNEL_KEYS.map((k) => (k.param === "capability" ? { ...k, default: "@finisher/b" } : k));
+    expect(
+      resolveProvider(snapshot({ kernel: table }), "matte", [
+        { id: "@finisher/a", fallback: true },
+        { id: "@finisher/b", fallback: true },
+      ]),
+    ).toEqual({ provider: "@finisher/b", layer: "kernel" });
     // A locked default wins whatever the person set.
     const locked = snapshot({ user: { values: { "defaults.provider.matte": "@acme/m" } }, managed: { values: { "defaults.provider.matte": "@corp/m" } } });
     expect(resolveProvider(locked, "matte", cands)).toEqual({ provider: "@corp/m", layer: "managed" });
@@ -195,6 +229,18 @@ describe("listNames", () => {
     expect(person.shorts?.find((x) => x.name === "loud")?.resolves).toEqual({ id: "@acme/brand:loud", step: 1, layer: "user" });
     expect(person.shorts?.find((x) => x.name === "bold")?.resolves).toEqual({ id: "@finisher/captions-basic:bold", step: 5, layer: "bundled" });
     expect(listNames(s, "role", "person").definitions).toEqual([{ id: "@finisher/agents:editor", layer: "bundled" }]);
+    // Titles reach agents too.
+    const titled = snapshot({ packs: [pack("@acme/brand", { captionStyle: ["bold"] }, { titles: { captionStyle: { bold: "style.bold" } } })] });
+    expect(listNames(titled, STYLE, "agent").definitions).toEqual([{ id: "@acme/brand:bold", title: "style.bold" }]);
+  });
+
+  test("person_listing_has_a_project_named_profiles_aliases", () => {
+    const s = snapshot({
+      packs: [pack("@acme/brand", { captionStyle: ["bold"] }, { profiles: [profileWith("client", STYLE, { delivery: "@acme/brand:bold" })] })],
+      project: { trusted: { profile: "@acme/brand:client" } },
+    });
+    const listed = listNames(s, STYLE, "person").shorts?.find((x) => x.name === "delivery");
+    expect(listed?.resolves).toEqual({ id: "@acme/brand:bold", step: 4, layer: "project", profile: "@acme/brand:client" });
   });
 });
 

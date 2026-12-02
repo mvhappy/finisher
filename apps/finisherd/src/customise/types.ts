@@ -36,6 +36,8 @@ export interface SnapshotPack {
   readonly shortName?: true;
   /** Its named definitions, by kind (Task 6). */
   readonly definitions?: DefinitionsByKind;
+  /** Their titles' message keys, by kind and local name. */
+  readonly titles?: Readonly<Partial<Record<AliasKind, Readonly<Record<string, string>>>>>;
   readonly settings: ReadonlyArray<SettingContribution>;
   readonly profiles: ReadonlyArray<ProfileContribution>;
 }
@@ -55,7 +57,10 @@ export interface ActiveProfile {
 /** The project layer: the project file when it is trusted (`null` while untrusted or changed, Task 8). */
 export interface SnapshotProject {
   readonly trusted: ProjectCustomise | null;
-  /** The trusted project's own saved prompts (`prompts/*.json`, agent §6.4), by name. */
+  /**
+   * The project's own saved prompts (`prompts/*.json`, agent §6.4), by name, when trusted under
+   * their own record (`project_trust.promptsHash`), whatever the project file's trust.
+   */
   readonly prompts?: ReadonlyArray<string>;
 }
 
