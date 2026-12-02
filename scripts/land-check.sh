@@ -14,6 +14,16 @@
 # (default sp4c-edit-breadth), LAND_HEAD to HEAD, the changed files to that diff:
 #   LAND_CHECK_PLAN=1 bash scripts/land-check.sh               # print the plan and exit
 #   LAND_BASE=<rev> bash scripts/land-check.sh                 # run it
+# LAND_CHECK_SCOPE=diff (set only by land submit's presubmit check, land-presubmit-check.sh; the merge
+# queue's runner never sets it, so its check is the one full gate) runs the same plan with three
+# things narrowed to the range: in the gates step, cargo deny only when Cargo.lock or deny.toml
+# changed, the typecheck only when a TypeScript package or a declaration file is changed, and the
+# wasm32 builds and clippy lines of gates.mjs only for the selected crates; and the clippy step lints
+# the selected crates (`-p`, with and without --all-targets, the latter for its default members)
+# instead of `--workspace` and all the default members. A range that changes the gate wiring
+# (land-plan.mjs GATE_WIRING: gates.mjs, the land scripts, deny.toml…) runs the full scope anyway,
+# and a Cargo.lock or deny.toml change is never docs-only. Every other step (the node gate checks,
+# the builds, the tests the range selects, doc tests, wasm, plugin conformance) is as the runner runs it.
 # Settings: LAND_CARGO_TARGET_DIR (default <root>/land-check-<hash of this checkout's path>: kept
 # between landings, so builds are incremental, and never shared with another checkout; the root is
 # the host's LAND_PRESUBMIT_TARGET_ROOT, from presubmit.env too, else ~/.cache/fin-targets:
