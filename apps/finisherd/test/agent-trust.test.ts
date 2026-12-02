@@ -4,7 +4,7 @@
 // remembered rules (`finisher.remembered.json`, #678) apply with any trust row. Also the console's
 // `agent rules` and `project trust`, and agent migration 0004. The project file
 // `finisher.customise.json` under its own `customiseHash` (8I Task 8; the pure parts are in
-// `customise-project-file.test.ts`).
+// `customise-project-file.test.ts`), and its `recommend` as review items (8I Task 11a).
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -339,6 +339,36 @@ describe("finisher.customise.json (8I Task 8)", () => {
     expect(linked.projectCustomise).toMatchObject({ status: "unreadable" });
     expect(linked.projectCustomise?.customiseHash).toBeUndefined();
     expect(code(await confirmed(owner, "agent.project.trust", { projectId, expectedHash: linked.rulesHash, expectedCustomiseHash: "none" }))).toBe("INVALID_REQUEST");
+  });
+
+  // 8I Task 11a: the trusted file's `recommend` as the project file's review items, superseded by
+  // the next read (`agent.rules.list`, or an enablement read) once its hash is no longer trusted.
+  test("project_file_recommend_becomes_plugin_suggestion, superseded once the file changes", async () => {
+    const { owner, projectId, dir } = await setUp();
+    type Item = { state: string; subject: { pluginId: string }; requestedBy: { principal: string } };
+    const items = async () =>
+      ok<{ reviews: Item[] }>(await owner.call("review.list", { projectId, kind: "pluginSuggestion" })).reviews.map((i) => [i.subject.pluginId, i.state, i.requestedBy.principal]);
+    const trustNow = async () => {
+      const now = ok<Listed>(await owner.call("agent.rules.list", { projectId }));
+      return ok(await confirmed(owner, "agent.project.trust", { projectId, expectedHash: now.rulesHash, expectedCustomiseHash: now.projectCustomise!.customiseHash }));
+    };
+    writeCustomise(dir, { plugins: { recommend: ["@acme/looks"] } });
+    expect(await items()).toEqual([]);
+    await trustNow();
+    expect(await items()).toEqual([["@acme/looks", "open", "system:projectFile"]]);
+    // Trusted again as the same file: nothing new.
+    await trustNow();
+    expect(await items()).toHaveLength(1);
+    // The file changes: the next `agent.rules.list` supersedes what the old file made.
+    writeCustomise(dir, { plugins: { recommend: ["@acme/other"] } });
+    ok(await owner.call("agent.rules.list", { projectId }));
+    expect(await items()).toEqual([["@acme/looks", "superseded", "system:projectFile"]]);
+    // Trusted as changed, then changed again: an enablement read supersedes it the same way.
+    await trustNow();
+    expect((await items()).filter((r) => r[1] === "open")).toEqual([["@acme/other", "open", "system:projectFile"]]);
+    writeCustomise(dir, {});
+    ok(await owner.call("plugin.project.list", { projectId }));
+    expect((await items()).filter((r) => r[1] === "open")).toEqual([]);
   });
 });
 

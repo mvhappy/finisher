@@ -70,7 +70,8 @@ const PROJECT_FILE_REASON = "recommended by the project's finisher.customise.jso
 export interface ProjectFileSuggestions {
   /**
    * The file trusted as `customiseHash` recommends `ids`: opens one item per plugin not installed
-   * (`installed`), and supersedes the open ones an earlier file made.
+   * (`installed`) and not already recorded under this hash (in any state: a dismissed one stays
+   * dismissed), and supersedes the open ones an earlier file made.
    */
   record(projectId: string, ids: ReadonlyArray<string>, customiseHash: string, installed: (id: string) => boolean): void;
   /** The project file's trusted hash now (`undefined`: it does not apply): supersedes the open items made under another. */
@@ -96,12 +97,37 @@ export function projectFileSuggestions(store: ReviewStore): ProjectFileSuggestio
     record: (projectId, ids, customiseHash, installed) => {
       stale(projectId, customiseHash);
       const have = new Set(open(projectId).map(subjectPlugin));
+      // Any item this file made, in any state: a person's decision on it stands until the file changes.
+      const made = new Set(
+        store
+          .list(projectId, { kind: "pluginSuggestion" })
+          .filter((i) => i.requestedBy.principal === PROJECT_FILE && subjectHash(i) === customiseHash)
+          .map(subjectPlugin),
+      );
       for (const id of new Set(ids)) {
         if (have.size >= MAX_SUGGESTIONS) break;
-        if (have.has(id) || installed(id)) continue;
+        if (have.has(id) || made.has(id) || installed(id)) continue;
         store.open({ projectId, kind: "pluginSuggestion", title: id, summary: PROJECT_FILE_REASON, requestedBy: { principal: PROJECT_FILE }, subject: { pluginId: id, customiseHash } });
         have.add(id);
       }
     },
+  };
+}
+
+/**
+ * `s` with each failure logged instead of thrown: the items are a by-product of a trust or a read,
+ * so a review-store error never fails `agent.project.trust` (after its audit) or `agent.rules.list`.
+ */
+export function loggedSuggestions(s: ProjectFileSuggestions, log: (message: string) => void): ProjectFileSuggestions {
+  const logged = (what: string, projectId: string, f: () => void) => {
+    try {
+      f();
+    } catch (e) {
+      log(`finisherd: the project file's recommendations of ${projectId} were not ${what}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+  return {
+    record: (projectId, ids, customiseHash, installed) => logged("recorded", projectId, () => s.record(projectId, ids, customiseHash, installed)),
+    stale: (projectId, trustedHash) => logged("updated", projectId, () => s.stale(projectId, trustedHash)),
   };
 }

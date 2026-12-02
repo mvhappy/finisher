@@ -29,5 +29,6 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
     // The project's folder as the chain captured it (`projectReach`): the project file is read there.
     authorizedDir: (options, projectId) => chainOf(options)?.facts.projectDirs?.[projectId],
     audit: ctx.audit,
+    log: (m) => void process.stderr.write(`${m}\n`),
   });
 };

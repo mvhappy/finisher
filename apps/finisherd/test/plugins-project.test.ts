@@ -21,14 +21,14 @@ import { reviews0002 } from "../src/control/migrations/reviews/0002.ts";
 import { reviews0003 } from "../src/control/migrations/reviews/0003.ts";
 import { reviews0004 } from "../src/control/migrations/reviews/0004.ts";
 import { reviews0005 } from "../src/control/migrations/reviews/0005.ts";
-import { Enablement } from "../src/customise/offered.ts";
+import { Enablement, staleRecommendations } from "../src/customise/offered.ts";
 import { PROJECT_CUSTOMISE_FILE, ProjectFiles } from "../src/customise/project-file.ts";
 import type { Snapshot } from "../src/customise/types.ts";
 import { projectHandlers } from "../src/plugins/project-handlers.ts";
 import { PluginProjects } from "../src/plugins/project-store.ts";
 import type { ControlStore } from "../src/control/db.ts";
 import { ReviewStore } from "../src/reviews/store.ts";
-import { projectFileSuggestions } from "../src/reviews/suggestions.ts";
+import { loggedSuggestions, type ProjectFileSuggestions, projectFileSuggestions } from "../src/reviews/suggestions.ts";
 
 const P = "01P00000000000000000000001";
 const OWNER: Principal = { kind: "console", id: "owner", scopes: ["plugin.admin", "plugin.read"], projects: "*", branches: "*", human: true } as unknown as Principal;
@@ -39,6 +39,7 @@ let dir: string;
 let db: DatabaseSync;
 let trust: Map<string, string>;
 let audit: AuditInput[];
+let logged: string[];
 
 beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), "fin-plugin-project-"));
@@ -46,6 +47,7 @@ beforeEach(() => {
   mkdirSync(dir);
   trust = new Map();
   audit = [];
+  logged = [];
   db = new DatabaseSync(":memory:");
   for (const m of [plugins0013, customise0001, reviews0001, reviews0002, reviews0003, reviews0004, reviews0005]) m.up(db);
 });
@@ -63,12 +65,18 @@ const ROWS = [
   { id: "@c/off", enabled: false, state: "active" },
 ];
 
-function harness() {
+function harness(more: { readonly failingReads?: () => boolean; readonly stale?: ProjectFileSuggestions } = {}) {
   const people = new PluginProjects({ db }, () => 1234);
   const enablement = new Enablement({
-    sources: { build: async (projectId, at = {}) => ({ snapshot: snapshot({ managed: { forbid: { plugins: ["@b/*"] } }, ...(projectId === undefined ? {} : { project: { trusted: at.dir === undefined ? null : files().layer(projectId, at.dir).trusted([]) } }) }), problems: [] }) },
+    sources: {
+      build: async (projectId, at = {}) => {
+        if (more.failingReads?.() === true) throw new Error("customise sources are unreadable");
+        return { snapshot: snapshot({ managed: { forbid: { plugins: ["@b/*"] } }, ...(projectId === undefined ? {} : { project: { trusted: at.dir === undefined ? null : files().layer(projectId, at.dir).trusted([]) } }) }), problems: [] };
+      },
+    },
     rows: () => ROWS,
     people,
+    ...(more.stale === undefined ? {} : { stale: staleRecommendations(more.stale, files()) }),
   });
   const h = projectHandlers({
     guard: (_tag, self) => self,
@@ -79,6 +87,7 @@ function harness() {
     presentOf: (o) => (o as { present?: boolean }).present === true,
     authorizedDir: (_o, id) => (id === P ? dir : undefined),
     audit: { append: (r) => void audit.push(r) },
+    log: (m) => void logged.push(m),
   });
   return { h, people, enablement };
 }
@@ -138,6 +147,17 @@ describe("plugin.project.set and list", () => {
     await run(h["plugin.project.set"]({ projectId: P, id: "@a/tools", enabled: false }, person));
     expect(dump()).toEqual(before);
   });
+
+  test("set answers success with the record as written when the offer cannot be read again", async () => {
+    let failing = false;
+    const { h, people } = harness({ failingReads: () => failing });
+    failing = true;
+    const off = await run(h["plugin.project.set"]({ projectId: P, id: "@a/tools", enabled: false }, person));
+    expect(off).toEqual({ projectId: P, pluginProject: { id: "@a/tools", offered: false, narrowedBy: [{ by: "person" }], person: { enabled: false, setBy: "console:owner", setAt: 1234 } } });
+    expect(people.rows(P)).toEqual([{ pluginId: "@a/tools", enabled: false, by: "console:owner", at: 1234 }]);
+    expect(audit.map((a) => a.kind)).toEqual(["plugin.disable"]);
+    expect(logged).toEqual([expect.stringContaining("customise sources are unreadable")]);
+  });
 });
 
 describe("the project file's recommendations", () => {
@@ -173,5 +193,53 @@ describe("the project file's recommendations", () => {
     s.record(P, ["@x/one"], "sha256:bbb", () => false);
     s.record(P, ["@x/three"], "sha256:ccc", () => false);
     expect(ids(store).filter((r) => r[1] === "open")).toEqual([["@x/three", "open", "system:projectFile"]]);
+  });
+
+  test("a recommendation decided under the trusted hash does not come back on the next trust", () => {
+    const store = new ReviewStore(control(), () => 1000);
+    const s = projectFileSuggestions(store);
+    s.record(P, ["@x/one", "@x/two"], "sha256:aaa", () => false);
+    const one = store.list(P, { kind: "pluginSuggestion" }).find((i) => (i.subject as { pluginId: string }).pluginId === "@x/one")!;
+    store.setState(one.id, "dismissed", "console:owner");
+    // Trusted again as the same file (the folder moved, a pack refreshed): nothing reopens.
+    s.record(P, ["@x/one", "@x/two"], "sha256:aaa", () => false);
+    expect(ids(store)).toEqual([
+      ["@x/one", "dismissed", "system:projectFile"],
+      ["@x/two", "open", "system:projectFile"],
+    ]);
+    // A changed file is another recommendation: it may ask again.
+    s.record(P, ["@x/one"], "sha256:bbb", () => false);
+    expect(ids(store).filter((r) => r[1] === "open")).toEqual([["@x/one", "open", "system:projectFile"]]);
+  });
+
+  test("a failing review store is logged, never the trust's or the read's", () => {
+    const failing: ProjectFileSuggestions = {
+      record: () => {
+        throw new Error("database is locked");
+      },
+      stale: () => {
+        throw new Error("database is locked");
+      },
+    };
+    const s = loggedSuggestions(failing, (m) => void logged.push(m));
+    s.record(P, ["@x/one"], "sha256:aaa", () => false);
+    s.stale(P, undefined);
+    expect(logged).toEqual([expect.stringContaining("database is locked"), expect.stringContaining("database is locked")]);
+  });
+
+  test("an enablement read supersedes the items once the file's hash is no longer trusted", async () => {
+    const store = new ReviewStore(control(), () => 1000);
+    const s = projectFileSuggestions(store);
+    const { h } = harness({ stale: s });
+    writeFileSync(join(dir, PROJECT_CUSTOMISE_FILE), JSON.stringify({ plugins: { recommend: ["@x/new"] } }));
+    const hash = files().state(P, []).customiseHash!;
+    trust.set(P, hash);
+    s.record(P, ["@x/new"], hash, () => false);
+    await run(h["plugin.project.list"]({ projectId: P }, person));
+    expect(ids(store)).toEqual([["@x/new", "open", "system:projectFile"]]);
+    // The file changed: its trust no longer applies, and the next read supersedes what it made.
+    writeFileSync(join(dir, PROJECT_CUSTOMISE_FILE), JSON.stringify({ plugins: { recommend: ["@x/other"] } }));
+    await run(h["plugin.project.list"]({ projectId: P }, person));
+    expect(ids(store)).toEqual([["@x/new", "superseded", "system:projectFile"]]);
   });
 });
