@@ -71,6 +71,13 @@ export declare class Registry {
    */
   packTemplate(dir: string, name: string): Promise<string>;
   /**
+   * The theme and layout for a `UiSelectionRequest` JSON (8K Task 4): the `ui.theme` and
+   * `ui.layout` values 8I's value resolver answered, resolved against the `ui.themes` and
+   * `ui.layouts` of the content packs in `packs` (store folders); resolves to the `UiSelection`
+   * JSON, each half naming the contribution it selected or why it fell back.
+   */
+  uiSelection(requestJson: string): Promise<string>;
+  /**
    * Parses `@<publisher>/<pack>:<name>` with `fin_plugin_api::content_ref` (the parser `fin`
    * uses): `{ id, name }` JSON; throws `INVALID_OP {reason, ref}` (`refShape` for a bare name,
    * which always means first-party content; `refName`; or the id's reason).

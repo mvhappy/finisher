@@ -90,8 +90,15 @@ pub struct LowContrastWarning {
 
 /// WCAG 2.1/2.2 relative luminance of an 8-bit sRGB colour `[r, g, b]` in `[0.0, 1.0]`.
 pub fn relative_luminance(rgb: [u8; 3]) -> f64 {
-    let linear = |c: u8| {
-        let s = f64::from(c) / 255.0;
+    relative_luminance_of(rgb.map(f64::from))
+}
+
+/// Relative luminance of an sRGB colour whose channels are on the 8-bit scale `[0.0, 255.0]` but
+/// fractional, as compositing leaves them: rounding them to 8 bits first can lift a failing pair
+/// over its threshold (`#0800288b` on white is 4.4989:1 unrounded, 4.5028:1 rounded).
+fn relative_luminance_of(rgb: [f64; 3]) -> f64 {
+    let linear = |c: f64| {
+        let s = c / 255.0;
         if s <= 0.04045 {
             s / 12.92
         } else {
@@ -101,32 +108,26 @@ pub fn relative_luminance(rgb: [u8; 3]) -> f64 {
     0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2])
 }
 
-/// Composites `fg` (`[r, g, b, a]`) over an opaque `backdrop` (`[r, g, b]`) in sRGB.
-pub fn composite_over(fg: [u8; 4], backdrop: [u8; 3]) -> [u8; 3] {
-    if fg[3] == 255 {
-        return [fg[0], fg[1], fg[2]];
-    }
+/// Composites `fg` (`[r, g, b, a]`) over an opaque `backdrop` in sRGB, keeping the result's
+/// channels fractional (on the 8-bit scale) so luminance is computed before any rounding.
+pub fn composite_over(fg: [u8; 4], backdrop: [f64; 3]) -> [f64; 3] {
     let alpha = f64::from(fg[3]) / 255.0;
-    let blend = |f: u8, b: u8| -> u8 {
-        (alpha * f64::from(f) + (1.0 - alpha) * f64::from(b))
-            .round()
-            .clamp(0.0, 255.0) as u8
-    };
-    [
-        blend(fg[0], backdrop[0]),
-        blend(fg[1], backdrop[1]),
-        blend(fg[2], backdrop[2]),
-    ]
+    let blend = |i: usize| (alpha * f64::from(fg[i]) + (1.0 - alpha) * backdrop[i]).clamp(0.0, 255.0);
+    [blend(0), blend(1), blend(2)]
 }
 
 /// Composites `bg` over `backdrop` when `bg` is translucent, then composites `fg` over the
 /// resulting opaque background in sRGB, and returns the WCAG 2.x contrast ratio
-/// `(L_lighter + 0.05) / (L_darker + 0.05)`.
+/// `(L_lighter + 0.05) / (L_darker + 0.05)`. Channels stay fractional throughout.
 pub fn contrast_ratio(fg: [u8; 4], bg: [u8; 4], backdrop: [u8; 3]) -> f64 {
+    contrast_over(fg, bg, backdrop.map(f64::from))
+}
+
+fn contrast_over(fg: [u8; 4], bg: [u8; 4], backdrop: [f64; 3]) -> f64 {
     let bg_rgb = composite_over(bg, backdrop);
     let fg_rgb = composite_over(fg, bg_rgb);
-    let l1 = relative_luminance(fg_rgb);
-    let l2 = relative_luminance(bg_rgb);
+    let l1 = relative_luminance_of(fg_rgb);
+    let l2 = relative_luminance_of(bg_rgb);
     let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
     (hi + 0.05) / (lo + 0.05)
 }
@@ -145,9 +146,9 @@ pub fn check_theme(theme: &ThemeContribution) -> Vec<ContrastIssue> {
     };
     let base_canvas = match base_tokens(theme.base).get("bg-canvas") {
         Some(TokenValue::String(s)) => parse_hex_color(s)
-            .map(|c| [c[0], c[1], c[2]])
-            .unwrap_or([0, 0, 0]),
-        _ => [0, 0, 0],
+            .map(|c| [c[0], c[1], c[2]].map(f64::from))
+            .unwrap_or([0.0; 3]),
+        _ => [0.0; 3],
     };
     let canvas_rgb = color("bg-canvas")
         .map(|c| composite_over(c, base_canvas))
@@ -162,7 +163,7 @@ pub fn check_theme(theme: &ThemeContribution) -> Vec<ContrastIssue> {
         } else {
             canvas_rgb
         };
-        let ratio = contrast_ratio(fg, bg, backdrop);
+        let ratio = contrast_over(fg, bg, backdrop);
         if ratio < p.min_ratio {
             // Truncate down to two decimals so a failing ratio never rounds up to `required`.
             let reported = (ratio * 100.0).floor() / 100.0;

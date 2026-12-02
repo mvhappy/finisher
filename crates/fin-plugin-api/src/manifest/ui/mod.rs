@@ -19,6 +19,7 @@ pub mod expr;
 pub mod handles;
 pub mod marks;
 pub mod overlays;
+pub mod selection;
 pub mod spaces;
 pub mod state;
 pub mod surfaces;

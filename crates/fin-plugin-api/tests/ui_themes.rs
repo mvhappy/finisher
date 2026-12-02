@@ -14,7 +14,7 @@ use fin_plugin_api::manifest::ui::themes::{
 };
 use fin_plugin_api::manifest::ui::tokens::{
     BUILTIN_FONT_FAMILIES, LOCKED_TOKENS, LockedCategory, TOKEN_ROLES, TokenCategory, TokenKind,
-    TokenValue, base_tokens, is_locked_token, token_role,
+    TokenValue, base_tokens, check_token_value, is_locked_token, token_role,
 };
 use fin_plugin_api::validate::ui::contrast::{
     AA_LARGE_OR_UI, AA_NORMAL_TEXT, LowContrastWarning, check_theme, contrast_ratio,
@@ -453,7 +453,10 @@ fn contrast_below_aa_warns_low_contrast() {
 }
 
 #[test]
-fn ui_theme_key_resolves_theme_ref() {
+fn resolve_ui_theme_picks_installed_ref_or_falls_back() {
+    // The helper under `select_ui` (`tests/ui_selection.rs`); the plan's
+    // `ui_theme_key_resolves_theme_ref` drives a project's value through the layers to it in
+    // `apps/finisherd/test/ui-appearance.test.ts`.
     // 8I Task 1's kernel key row for `ui.theme`: class V, project-settable, ref of `theme`.
     let key = kernel_key("ui.theme").expect("ui.theme is in KERNEL_KEYS");
     assert_eq!(key.class, PrecedenceClass::V);
@@ -475,8 +478,8 @@ fn ui_theme_key_resolves_theme_ref() {
         theme: &custom,
     }];
 
-    // Project-layer `ui.theme` naming an installed theme selects it and resolves missing tokens
-    // from its base.
+    // A `ui.theme` ref naming an installed theme selects it and resolves missing tokens from its
+    // base.
     let picked = resolve_ui_theme(
         Some(&json!("@acme/brand:midnight")),
         &installed,
@@ -645,6 +648,59 @@ fn failing_ratio_never_rounds_up_to_required_and_warning_round_trips() {
     let encoded = serde_json::to_string(&warnings[0]).unwrap();
     let decoded: LowContrastWarning = serde_json::from_str(&encoded).unwrap();
     assert_eq!(decoded, warnings[0]);
+}
+
+#[test]
+fn contrast_keeps_fractional_channels_at_the_aa_boundary() {
+    // `#0800288b` over opaque white composites to (120.36, 116.0, 137.80) in sRGB: 4.4989:1,
+    // below AA 4.5. Rounding each composited channel to 8 bits first, (120, 116, 138), scores
+    // 4.5028:1 and would let the failing pair through, so channels stay fractional all the way
+    // through relative luminance.
+    let r = contrast_ratio([0x08, 0x00, 0x28, 0x8b], [0xff, 0xff, 0xff, 0xff], [0, 0, 0]);
+    assert!((r - 4.498_907).abs() < 1e-5, "unrounded composite is 4.4989:1, got {r}");
+    assert!(r < AA_NORMAL_TEXT, "{r} must fail AA 4.5:1");
+
+    // The same pair on a theme: `fg-primary` against an opaque white `bg-canvas` warns.
+    let mut theme = ThemeContribution {
+        name: "edge".into(),
+        title: None,
+        base: ThemeBase::Light,
+        tokens: Default::default(),
+    };
+    theme
+        .tokens
+        .insert("bg-canvas".into(), TokenValue::String("#ffffff".into()));
+    theme
+        .tokens
+        .insert("fg-primary".into(), TokenValue::String("#0800288b".into()));
+    let issues = check_theme(&theme);
+    let issue = issues
+        .iter()
+        .find(|i| i.role == "fg-primary" && i.against == "bg-canvas")
+        .unwrap_or_else(|| panic!("#0800288b over #ffffff fails AA 4.5:1: {issues:?}"));
+    assert_eq!(issue.ratio, 4.49);
+    assert_eq!(issue.required, AA_NORMAL_TEXT);
+
+    // Neighbours keep their verdicts: one alpha step more opaque passes, one less still fails.
+    let opaque_step = contrast_ratio([0x08, 0x00, 0x28, 0x8c], [0xff; 4], [0, 0, 0]);
+    assert!(opaque_step >= AA_NORMAL_TEXT, "{opaque_step}");
+    let clear_step = contrast_ratio([0x08, 0x00, 0x28, 0x8a], [0xff; 4], [0, 0, 0]);
+    assert!(clear_step < AA_NORMAL_TEXT, "{clear_step}");
+}
+
+#[test]
+fn font_family_limit_counts_characters() {
+    // The limit is 128 characters (fc §5.6), not 128 UTF-8 bytes: a 128-character family of
+    // two-byte characters (256 bytes) is a well-formed value, and 129 characters is not.
+    let role = token_role("font-ui").expect("font-ui is a token role");
+    let at_limit = "é".repeat(128);
+    assert_eq!(at_limit.len(), 256);
+    assert!(check_token_value(role, &TokenValue::String(at_limit)).is_ok());
+    let over = "é".repeat(129);
+    assert!(check_token_value(role, &TokenValue::String(over)).is_err());
+    let ascii_over = "a".repeat(129);
+    assert!(check_token_value(role, &TokenValue::String(ascii_over)).is_err());
+    assert!(check_token_value(role, &TokenValue::String("a".repeat(128))).is_ok());
 }
 
 #[test]

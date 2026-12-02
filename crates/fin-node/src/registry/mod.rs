@@ -20,6 +20,7 @@ mod lifecycle;
 mod log;
 mod provenance;
 mod registries;
+mod ui;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

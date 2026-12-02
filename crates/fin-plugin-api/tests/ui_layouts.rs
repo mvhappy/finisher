@@ -403,7 +403,10 @@ fn rail_item_opens_pane_panel_or_browser() {
 }
 
 #[test]
-fn ui_layout_key_resolves_layout_ref() {
+fn resolve_ui_layout_picks_installed_ref_or_falls_back() {
+    // The helper under `select_ui` (`tests/ui_selection.rs`); the plan's
+    // `ui_layout_key_resolves_layout_ref` drives a project's value through the layers to it in
+    // `apps/finisherd/test/ui-appearance.test.ts`.
     // 8I Task 1's kernel key row for `ui.layout`: class V, project-settable, ref of `layout`.
     let key = kernel_key("ui.layout").expect("ui.layout is in KERNEL_KEYS");
     assert_eq!(key.class, PrecedenceClass::V);
@@ -433,8 +436,8 @@ fn ui_layout_key_resolves_layout_ref() {
     }];
     let available: BTreeSet<String> = ["@acme/brand:looks".into(), "inspector".into()].into();
 
-    // Project-layer `ui.layout` naming an installed layout selects it; absent plugin surfaces are
-    // skipped (fc §5.7).
+    // A `ui.layout` ref naming an installed layout selects it; absent plugin surfaces are skipped
+    // (fc §5.7).
     let picked = resolve_ui_layout(
         Some(&json!("@acme/brand:edit")),
         &installed,

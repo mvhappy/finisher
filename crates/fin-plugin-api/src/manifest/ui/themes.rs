@@ -71,16 +71,20 @@ pub enum ThemeFallbackReason {
 }
 
 /// The resolved active theme for a client or project.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResolvedTheme {
     /// Selected theme id, or `None` when falling back to the built-in base theme.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected: Option<String>,
     /// The `ui.theme` ref requested (retained when falling back so callers can report it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requested: Option<String>,
     pub base: ThemeBase,
     /// Complete token map (missing tokens filled from `base`; never includes locked tokens).
     pub tokens: BTreeMap<String, TokenValue>,
     /// Present when the built-in base theme was used instead of a named theme.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback: Option<ThemeFallbackReason>,
 }
 

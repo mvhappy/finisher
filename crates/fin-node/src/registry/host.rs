@@ -1,6 +1,7 @@
 //! What plans and validation need from this binary: content checks over `fin-fonts`, whether a
 //! pack's font catalogs merge with the built-in catalog and the installed packs' (as content
-//! sync merges them), and the running host's API, platform and Node version.
+//! sync merges them), the running host's API, platform and Node version, and the theme and
+//! layout the installed packs offer for 8I's `ui.theme` and `ui.layout` values (8K Task 4).
 
 // Reads an installed plugin's manifest from the plugin store; never a library path.
 #![allow(clippy::disallowed_methods)]
@@ -8,6 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use fin_fonts::FontCatalog;
+use fin_plugin_api::manifest::ui::selection::{UiSelection, UiSelectionRequest, select_ui};
 use fin_plugin_api::{
     ContentChecks, MANIFEST_FILE, Manifest, Platform, PluginId, PluginKind, SourceClass,
     ValidateCtx, host_api, validate,
@@ -308,4 +310,20 @@ pub(super) fn package_dir(base: &Path, rel: &str) -> Option<std::path::PathBuf> 
         p.push(part);
     }
     Some(p)
+}
+
+/// The theme and layout a client shows (8K Task 4; first-class spec §4.3, §5.6, §5.7):
+/// `req`'s `ui.theme` and `ui.layout` values, as 8I's value resolver answered them, resolved
+/// against the `ui.themes` and `ui.layouts` of the content packs in `req.packs` (package
+/// directories relative to `base`, as `control.db` records them). A folder that is not a store
+/// folder, or whose manifest does not read, offers nothing: a ref into it falls back and says so.
+pub(crate) fn ui_selection(base: &Path, req: &UiSelectionRequest) -> UiSelection {
+    let packs: Vec<Manifest> = req
+        .packs
+        .iter()
+        .filter_map(|rel| package_dir(base, rel))
+        .filter_map(|dir| read_manifest(&dir))
+        .filter(|m| m.kind == PluginKind::Content)
+        .collect();
+    select_ui(req, &packs.iter().collect::<Vec<_>>())
 }

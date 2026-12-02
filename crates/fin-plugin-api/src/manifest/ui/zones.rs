@@ -214,11 +214,14 @@ pub enum LayoutFallbackReason {
 }
 
 /// The resolved active layout for a client or project.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResolvedLayout {
     /// Selected layout id, or `None` when falling back to [`default_layout`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected: Option<String>,
     /// The `ui.layout` ref requested (retained when falling back so callers can report it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requested: Option<String>,
     /// Active dock assignments, with absent surfaces removed when `available_surfaces` was given.
     pub docks: Vec<DockAssignment>,
@@ -226,6 +229,7 @@ pub struct ResolvedLayout {
     /// (fc §5.7).
     pub skipped_surfaces: Vec<String>,
     /// Present when the default layout was used instead of a named layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback: Option<LayoutFallbackReason>,
 }
 

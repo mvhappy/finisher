@@ -299,6 +299,9 @@ pub enum TokenValueProblem {
     InvalidValue(&'static str),
 }
 
+/// The longest font-family token, in characters (Unicode scalar values, not UTF-8 bytes; fc §5.6).
+pub const MAX_FONT_FAMILY_CHARS: usize = 128;
+
 /// Validates a token value against its role's [`TokenKind`] and bounds.
 pub fn check_token_value(role: &TokenRole, value: &TokenValue) -> Result<(), TokenValueProblem> {
     if let TokenValue::String(s) = value
@@ -316,12 +319,12 @@ pub fn check_token_value(role: &TokenRole, value: &TokenValue) -> Result<(), Tok
         TokenKind::FontFamily => match value {
             TokenValue::String(s) => {
                 if s.is_empty()
-                    || s.len() > 128
+                    || s.chars().count() > MAX_FONT_FAMILY_CHARS
                     || s.contains(',')
                     || s.chars().any(|c| c.is_control())
                 {
                     Err(TokenValueProblem::InvalidValue(
-                        "expected a single font family name (1..=128 printable chars, no comma)",
+                        "expected a single font family name (1..=128 characters, no comma or control character)",
                     ))
                 } else {
                     Ok(())

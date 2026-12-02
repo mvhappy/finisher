@@ -67,6 +67,10 @@ export class Registry {
     return call(this.#native.packTemplate(dir, name));
   }
 
+  uiSelection(requestJson) {
+    return call(this.#native.uiSelection(requestJson));
+  }
+
   static parseContentRef(text) {
     try {
       return native.Registry.parseContentRef(text);

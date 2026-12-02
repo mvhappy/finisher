@@ -224,3 +224,80 @@ fn validate_dir_uses_installed_pack_fonts_with_server_data_or_store_path() {
     let report = host::validate_dir(&stored, SourceClass::Registry, None, None);
     assert!(!has_font_unknown(&report), "{:?}", report.errors);
 }
+
+/// A content pack with two themes and a layout in the store folder `rel` under `plugins_dir`.
+fn install_look_pack(plugins_dir: &Path, rel: &str, id: &str) {
+    let manifest = json!({
+        "manifestVersion": 1,
+        "id": id,
+        "version": "1.0.0",
+        "kind": "content",
+        "license": "MIT",
+        "publisher": { "name": "Acme" },
+        "hostApi": "^1.6.0",
+        "preview": ["ui.themes", "ui.layouts"],
+        "requires": ["kind:ui.themes", "kind:ui.layouts", "field:preview"],
+        "contributes": {
+            "ui": {
+                "themes": [
+                    { "name": "midnight", "base": "dark", "tokens": { "bg-canvas": "#050608" } },
+                    { "name": "daylight", "base": "light", "tokens": {} }
+                ],
+                "layouts": [{
+                    "name": "edit",
+                    "docks": [{ "zone": "left", "surfaces": ["looks", "ghost"] }]
+                }]
+            }
+        }
+    });
+    write_json(&plugins_dir.join(rel), "finisher-plugin.json", &manifest);
+}
+
+#[test]
+fn ui_selection_reads_offered_packs_from_the_store() {
+    use fin_plugin_api::manifest::ui::selection::UiSelectionRequest;
+    use fin_plugin_api::manifest::ui::themes::{ThemeBase, ThemeFallbackReason};
+    use fin_plugin_api::manifest::ui::zones::LayoutFallbackReason;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let plugins_dir = tmp.path().join("plugins");
+    let brand = "store/@acme/brand/1.0.0-000000000000";
+    let other = "store/@other/look/1.0.0-000000000000";
+    install_look_pack(&plugins_dir, brand, "@acme/brand");
+    install_look_pack(&plugins_dir, other, "@other/look");
+
+    let req = |theme: &str, layout: &str, packs: &[&str]| UiSelectionRequest {
+        theme: Some(json!(theme)),
+        layout: Some(json!(layout)),
+        base: ThemeBase::Light,
+        packs: packs.iter().map(|p| (*p).to_string()).collect(),
+        surfaces: Some(vec!["looks".into()]),
+    };
+
+    // The resolver's refs name an offered pack's theme and layout: selected, read from its folder.
+    let picked = host::ui_selection(
+        &plugins_dir,
+        &req("@acme/brand:midnight", "@acme/brand:edit", &[brand]),
+    );
+    assert_eq!(picked.theme.selected.as_deref(), Some("@acme/brand:midnight"));
+    assert_eq!(picked.theme.base, ThemeBase::Dark);
+    assert_eq!(picked.layout.selected.as_deref(), Some("@acme/brand:edit"));
+    assert_eq!(picked.layout.docks[0].surfaces, vec!["looks"]);
+    assert_eq!(picked.layout.skipped_surfaces, vec!["ghost"]);
+
+    // An installed pack that is not offered, an unknown name and a folder outside the store
+    // select nothing: each falls back and keeps the ref it could not use.
+    for (theme, packs) in [
+        ("@other/look:midnight", vec![brand]),
+        ("@acme/brand:gone", vec![brand, other]),
+        ("@acme/brand:midnight", vec!["../outside", "store/../../etc"]),
+    ] {
+        let gone = host::ui_selection(&plugins_dir, &req(theme, "@acme/brand:edit", &packs));
+        assert_eq!(gone.theme.selected, None, "{theme} over {packs:?}");
+        assert_eq!(gone.theme.requested.as_deref(), Some(theme));
+        assert_eq!(gone.theme.fallback, Some(ThemeFallbackReason::UnknownRef));
+        assert_eq!(gone.theme.base, ThemeBase::Light);
+    }
+    let no_layout = host::ui_selection(&plugins_dir, &req("@acme/brand:midnight", "@x/y:z", &[brand]));
+    assert_eq!(no_layout.layout.fallback, Some(LayoutFallbackReason::UnknownRef));
+}

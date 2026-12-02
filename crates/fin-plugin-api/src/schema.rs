@@ -139,6 +139,8 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<crate::manifest::ui::zones::DockAssignment>();
     g.subschema_for::<crate::manifest::ui::zones::LayoutContribution>();
     g.subschema_for::<crate::manifest::ui::zones::LayoutFallbackReason>();
+    g.subschema_for::<crate::manifest::ui::selection::UiSelectionRequest>();
+    g.subschema_for::<crate::manifest::ui::selection::UiSelection>();
     g.subschema_for::<crate::validate::ui::contrast::ContrastIssue>();
     g.subschema_for::<crate::validate::ui::contrast::LowContrastWarning>();
 }
