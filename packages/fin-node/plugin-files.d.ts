@@ -1,4 +1,4 @@
-import type { FileInput, FileResult, FileRun } from "@finisher/core-types";
+import type { FileInput, FileOutput, FileResult, FileRun } from "@finisher/core-types";
 
 /**
  * The run's input of the source `path` beneath the canonical `root` (8L Task 4, Decision 4):
@@ -16,6 +16,16 @@ export declare function pluginFileMeasure(root: string, path: string, accepts: R
  * reason: changed}` (no file left) when the source is no longer the run's bytes.
  */
 export declare function pluginFileStage(root: string, path: string, inDir: string, input: FileInput, accepts: ReadonlyArray<string>): Promise<void>;
+
+/**
+ * An export's declared `files` held to the job's `outDir` after its process exited (8L Task 6,
+ * Decision 6): each a plain name with an extension of its `mediaType`, one of `produces`;
+ * opened by fin-shm's rule 1, the declared size, hashed; nothing else in `out/`. In order, each
+ * with the BLAKE3 of what `out/` holds; a name in `placed` (an earlier run placed it) that is
+ * gone from `out/` comes back without `blake3`. Rejects `FILE_OUTPUT_INVALID {file, reason:
+ * name | extension | missing | link | notRegular | linked | size | undeclared}`.
+ */
+export declare function pluginFileOutputs(outDir: string, files: ReadonlyArray<FileOutput>, produces: ReadonlyArray<string>, placed?: ReadonlyArray<string>): Promise<Array<FileOutput & { readonly blake3?: string }>>;
 
 /**
  * A `plugin.file` job's answer as fin-plugin-api's `FileResult::decode_checked` reads it against

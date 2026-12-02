@@ -38,6 +38,7 @@ import type { FileCommandContribution, FileDirection, FileResult, FileRun, JobRi
 import { pluginFileResultCheck } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
+import type { ExportTarget } from "../../plugins/files/export.ts";
 import { type FileSource, locationOf, stageFileInput } from "../../plugins/files/input.ts";
 import type { HostCalls } from "../../plugins/host/calls.ts";
 import { coldPluginKind } from "../../plugins/host/cold.ts";
@@ -69,6 +70,8 @@ export interface FileOutputCtx {
    * answered, never made twice), or refuse.
    */
   readonly rerun: boolean;
+  /** The submitter's host-only state (`SubmitSpec.host`, persisted): an export's destination. */
+  readonly host?: unknown;
 }
 
 export type FileDirectionHandler = (ctx: FileOutputCtx) => Effect.Effect<unknown, FinError>;
@@ -128,7 +131,7 @@ function prepareFile(d: FileKindDeps, jobsRoot: string, job: JobView & { params:
 }
 
 /** The checked answer handed to its direction's handler (module docs). */
-function outputOf(d: FileKindDeps, job: JobView & { params: FileRun }, result: unknown, outDir: string, rerun: boolean) {
+function outputOf(d: FileKindDeps, job: JobView & { params: FileRun }, result: unknown, outDir: string, rerun: boolean, host: unknown) {
   return Effect.gen(function* () {
     const command = commandOf(d, job, job.params.command);
     if (command === undefined) return yield* Effect.fail(finError("PLUGIN_NOT_FOUND", `${job.via?.plugin ?? "the plugin"} has no file command ${job.params.command}`, { plugin: job.via?.plugin ?? "", name: job.params.command }));
@@ -137,7 +140,7 @@ function outputOf(d: FileKindDeps, job: JobView & { params: FileRun }, result: u
     if (handler === undefined) {
       return yield* Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", `this server does not ${checked.direction} through file commands yet`, { kind: FILE_KIND, reason: `${checked.direction}NotServed` }));
     }
-    return yield* handler({ job, result: checked, outDir, command, rerun });
+    return yield* handler({ job, result: checked, outDir, command, rerun, host });
   });
 }
 
@@ -159,7 +162,7 @@ export function fileKind(d: FileKindDeps): KindSpec<FileRun, unknown> {
     jobsRoot,
     contextOf: (job, o) => d.host.contextOf(job, o),
     prepareCold: (job, ctx) => prepareFile(d, jobsRoot, job, ctx.host),
-    onOutput: ({ job, result, outDir, rerun }) => outputOf(d, job, result, outDir, rerun),
+    onOutput: ({ job, result, outDir, rerun, host }) => outputOf(d, job, result, outDir, rerun, host),
   });
 }
 
@@ -175,6 +178,8 @@ export interface FileSubmit {
   readonly run: FileRun;
   /** Where the input lies (`resolveFileSource`): an import's and a publish's. */
   readonly location?: FileSource;
+  /** Where an export's files go (`exportTarget`). */
+  readonly out?: ExportTarget;
   readonly project?: string;
 }
 
@@ -188,7 +193,7 @@ export function fileSubmit(host: Pick<PluginHost, "rightsOf">, s: FileSubmit): S
     params: s.run,
     via: { plugin: `${s.plugin.id}@${s.plugin.version}` },
     rights: host.rightsOf(invoker, fileGrants(s.run.direction, s.plugin.grants), s.sessionRoot),
-    ...(s.location === undefined ? {} : { host: { location: s.location } }),
+    ...(s.location === undefined && s.out === undefined ? {} : { host: { ...(s.location === undefined ? {} : { location: s.location }), ...(s.out === undefined ? {} : { out: s.out }) } }),
     ...(s.project === undefined ? {} : { project: s.project }),
   };
 }

@@ -1,4 +1,4 @@
-// A `plugin.file` job's input and answer (8L Task 4; `crates/fin-node/src/plugin_files/`); types
+// A `plugin.file` job's input, outputs and answer (8L Tasks 4, 6; `crates/fin-node/src/plugin_files/`); types
 // in `plugin-files.d.ts`.
 import { call, native, sync } from "./native.js";
 
@@ -10,6 +10,11 @@ export async function pluginFileMeasure(root, path, accepts) {
 /** `path` beneath `root` copied into `inDir` as `input` declares it; see `plugin-files.d.ts`. */
 export async function pluginFileStage(root, path, inDir, input, accepts) {
   await call(native.pluginFileStage(root, path, inDir, JSON.stringify(input), [...accepts]));
+}
+
+/** An export's declared outputs held to its `out/`; see `plugin-files.d.ts`. */
+export async function pluginFileOutputs(outDir, files, produces, placed = []) {
+  return JSON.parse(await call(native.pluginFileOutputs(outDir, JSON.stringify(files), [...produces], [...placed])));
 }
 
 /** A `plugin.file` job's answer decoded and checked against its run; see `plugin-files.d.ts`. */

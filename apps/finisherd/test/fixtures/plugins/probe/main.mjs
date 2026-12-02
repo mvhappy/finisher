@@ -132,10 +132,12 @@ async function cold(job, v) {
  * A `plugin.file` job (8L Task 4), driven by `params.args.probe`: writes `observed-<job>.json`
  * into the key's temp with what `in/` holds, the staged input's length and SHA-256, its
  * context's `limits`, and each of `calls` (`{rev}` of an answer, or `{error: {code, details}}`;
- * a `{waitFor: <file>}` entry waits until that file exists beside the probe); then `gate` (a
+ * a `{waitFor: <file>}` entry waits until that file exists beside the probe); writes each of
+ * `outputs` (`{name, text}`) into `out/` (8L Task 6) before the observation; then `gate` (a
  * file name) holds it until that file exists beside the probe, `sleepMs` waits, `crash` exits 3, else it answers `answer` (a `FileResult`), or the JSON of
  * the file `answerFrom` beside the probe (read once the gate opened: an answer the test makes
- * after the submit), by default an empty answer of the run's direction.
+ * after the submit), by default an empty answer of the run's direction. `rewrite` (`{name,
+ * text}`) writes `out/<name>` again once the answer is sent, before the process exits.
  */
 async function file(job, v) {
   const fs = await import("node:fs");
@@ -156,12 +158,14 @@ async function file(job, v) {
     const r = await call(c.method, c.params ?? {});
     seen.calls.push(r.error === undefined ? { rev: r.value?.rev ?? null } : { error: { code: r.error.code, details: r.error.details } });
   }
+  for (const o of v.outputs ?? []) fs.writeFileSync(join(process.env.FIN_PLUGIN_ROOT_OUT, o.name), o.text);
   fs.writeFileSync(join(process.env.FIN_PLUGIN_ROOT_TMP, `observed-${job.id}.json`), JSON.stringify(seen));
   // A gate the test opens (a file beside the probe): the run is held until then, however slow the runner.
   if (v.gate) await held(600_000, v.gate);
   if (v.sleepMs) await new Promise((r) => setTimeout(r, v.sleepMs));
   if (v.crash) process.exit(3);
-  if (v.answer !== undefined) return v.answer;
+  const after = v.rewrite === undefined ? undefined : () => fs.writeFileSync(join(process.env.FIN_PLUGIN_ROOT_OUT, v.rewrite.name), v.rewrite.text);
+  if (v.answer !== undefined) return after === undefined ? v.answer : { [AFTER]: after, value: v.answer };
   if (v.answerFrom !== undefined) return JSON.parse(fs.readFileSync(new URL(`./${v.answerFrom}`, import.meta.url), "utf8"));
   const d = job.params.direction;
   return d === "import" ? { direction: d, tx: { ops: [] } } : d === "export" ? { direction: d, files: [] } : { direction: d, receipt: {} };

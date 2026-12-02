@@ -8712,6 +8712,22 @@
         }
       ]
     },
+    "FileExported": {
+      "additionalProperties": false,
+      "description": "The host's answer to an export (Decision 6): its files as placed, in the plugin's order.",
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/FilePlaced"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "files"
+      ],
+      "type": "object"
+    },
     "FileGrant": {
       "description": "One mapped file (or directory, `name` ending in `/`) of the job directory.",
       "properties": {
@@ -8801,6 +8817,60 @@
         "name",
         "mediaType",
         "bytes"
+      ],
+      "type": "object"
+    },
+    "FilePlaced": {
+      "additionalProperties": false,
+      "description": "One file of an export, as placed.",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mediaType": {
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name in `out/`, as the plugin declared it.",
+          "type": "string"
+        },
+        "placed": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/FilePlacedAt"
+            }
+          ],
+          "description": "Where it lies now: `<name>`, or `<stem>-<n>.<ext>` when that name was taken."
+        }
+      },
+      "required": [
+        "name",
+        "mediaType",
+        "bytes",
+        "placed"
+      ],
+      "type": "object"
+    },
+    "FilePlacedAt": {
+      "additionalProperties": false,
+      "description": "Where the host placed an export's file (Decision 6), as `fin_media::jobs::ExportFile` names\nan export's: inside the project folder by its project-relative `path` (`/`-separated),\noutside it (a person's `--out`) by its file `name` only, never a path.",
+      "properties": {
+        "external": {
+          "type": "boolean"
+        },
+        "name": {
+          "description": "The file name, when `external`.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The project-relative path, when not `external`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "external"
       ],
       "type": "object"
     },

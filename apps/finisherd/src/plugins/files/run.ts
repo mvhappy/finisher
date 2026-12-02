@@ -20,8 +20,14 @@
 // gone) never commits; it answers the commit that txId names (`tx.get`), an empty transaction's
 // no-op, or refuses (`JOB_PARAMS_INVALID {field: snapshot}`: run the import again). A handler with
 // no live run (the caller went away as the job ended) does the same.
+// Export half (Task 6, Decision 6): the job's rights are the invoker's ∩ the plugin's grants
+// without egress, and need `project:read` (`PLUGIN_PERMISSION_DENIED`); the destination is
+// checked before anything runs (`export.ts`' `exportTarget`: `EXPORT_DESTINATION`, an agent's
+// `PATH_NOT_ALLOWED`) and travels in the job's host state; the branch's snapshot is held as an
+// import's is; the kind's export handler places the outputs (`placeExport`) and its answer,
+// `FileExported`, is the run's.
 import { type FinError, isAgentSession, type JobView, type Principal, samePrincipal } from "@finisher/contracts";
-import type { FileCommandContribution, FileRun, JobRights, Permission, PluginCommandRunResult } from "@finisher/core-types";
+import type { FileCommandContribution, FileExported, FileRun, JobRights, Permission, PluginCommandRunResult } from "@finisher/core-types";
 import { Effect, Exit } from "effect";
 import { branchNotAllowed } from "../../chain/fixes.ts";
 import { finError } from "../../errors.ts";
@@ -36,6 +42,7 @@ import { principalClass } from "../host/keys.ts";
 import type { PluginHost } from "../host/processes.ts";
 import { checkBranch, type ReachDeps } from "../host/reach.ts";
 import { requirePermission, type SessionReach } from "../host/rights.ts";
+import { exportTarget, placeExport } from "./export.ts";
 import { type FileSource, measureFileInput } from "./input.ts";
 
 export interface FileRunDeps {
@@ -47,13 +54,15 @@ export interface FileRunDeps {
     rootsOf?(projectId: string): readonly string[];
   };
   readonly engine: Pick<JobEngine, "submit" | "wait" | "cancel">;
-  readonly projects: Pick<ProjectRegistryShape, "resolveBranch" | "snapshot" | "txGet">;
+  readonly projects: Pick<ProjectRegistryShape, "resolveBranch" | "snapshot" | "txGet"> & { readonly dirOf?: ProjectRegistryShape["dirOf"] };
   /** The author the invoker's records carry (the chain stamps a credential's own anyway). */
   readonly authorOf: (p: Principal) => string;
   /** An agent session's reach (`sessionReach`). */
   readonly sessionRootOf?: (p: Principal) => SessionReach | undefined;
   /** An `agent` or `mcp` invoker's read cursor on a branch id, read at invoke. */
   readonly seenOf?: (p: Principal, projectId: string, branch: string) => HostCommit["seen"];
+  /** The server's data: no export is placed in it, and its commit temporaries are recorded there. */
+  readonly serverData?: string;
 }
 
 export interface FileImportRequest {
@@ -71,6 +80,17 @@ export interface FileImportRequest {
   readonly dryRun?: boolean;
   /** The invoker's own `tx.commit`, on its connection (`command-rpc.ts`' `CommitAsInvoker`). */
   readonly commit: CommitAsInvoker;
+}
+
+export interface FileExportRequest {
+  readonly projectId: string;
+  /** Default `main`. */
+  readonly branch?: string;
+  readonly plugin: { readonly id: string; readonly version: string; readonly grants: ReadonlyArray<Permission> };
+  readonly command: FileCommandContribution;
+  readonly args: unknown;
+  /** A folder for the files (absolute, or relative to the project folder; Decision 6). */
+  readonly out?: string;
 }
 
 /** A run waiting for its job's answer, by the hold its job names. */
@@ -110,6 +130,21 @@ export function makeFileRun(d: FileRunDeps) {
       (job, exit) => (Exit.isSuccess(exit) ? Effect.void : Effect.ignore(d.engine.cancel(job.id))),
     );
 
+  /** The branch `branchName` resolved, checked against an agent's reach, and its snapshot read now. */
+  const branchSnapshot = (rights: JobRights, projectId: string, branchName: string): Effect.Effect<{ readonly branch: string; readonly pin: Pinned }, FinError> =>
+    Effect.gen(function* () {
+      const branch = yield* d.projects.resolveBranch(projectId, branchName);
+      // An agent's rights reach its session's subtree: another branch is refused before its
+      // snapshot is read or a job runs, as `plugin.command.run` refuses it.
+      if (rights.branch != null || isAgentSession(rights.principal)) {
+        const reach = d.host.reach?.();
+        if (reach === undefined) return yield* Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not run file commands", {}));
+        yield* checkBranch(rights, projectId, branch, reach).pipe(Effect.catchIf((e) => e.code === "BRANCH_NOT_ALLOWED", () => Effect.fail(branchNotAllowed("plugin.file.run", branchName))));
+      }
+      const snap = yield* d.projects.snapshot(projectId, branch);
+      return { branch, pin: d.host.rootsOf === undefined ? pinOf(snap) : pinOf(snap, d.host.rootsOf(projectId)) };
+    });
+
   /** An import of `r.command` as `principal` (module docs). */
   const runImport = (principal: Principal, r: FileImportRequest): Effect.Effect<PluginCommandRunResult, FinError> =>
     Effect.gen(function* () {
@@ -120,17 +155,7 @@ export function makeFileRun(d: FileRunDeps) {
       const denied = requirePermission(rights, "project:write");
       if (denied !== undefined) return yield* Effect.fail(denied);
       const input = yield* measureFileInput(r.source, r.command.accepts ?? []);
-      const branchName = r.branch ?? "main";
-      const branch = yield* d.projects.resolveBranch(r.projectId, branchName);
-      // An agent's rights reach its session's subtree: another branch is refused before its
-      // snapshot is read or a job runs, as `plugin.command.run` refuses it.
-      if (rights.branch != null || isAgentSession(rights.principal)) {
-        const reach = d.host.reach?.();
-        if (reach === undefined) return yield* Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not run file commands", {}));
-        yield* checkBranch(rights, r.projectId, branch, reach).pipe(Effect.catchIf((e) => e.code === "BRANCH_NOT_ALLOWED", () => Effect.fail(branchNotAllowed("plugin.file.run", branchName))));
-      }
-      const snap = yield* d.projects.snapshot(r.projectId, branch);
-      const pin = d.host.rootsOf === undefined ? pinOf(snap) : pinOf(snap, d.host.rootsOf(r.projectId));
+      const { branch, pin } = yield* branchSnapshot(rights, r.projectId, r.branch ?? "main");
       const seenAt = d.seenOf?.(principal, r.projectId, branch);
       const via = { plugin: `${r.plugin.id}@${r.plugin.version}`, command: r.command.name };
       return yield* Effect.acquireUseRelease(
@@ -180,7 +205,39 @@ export function makeFileRun(d: FileRunDeps) {
       return committed.result;
     });
 
-  return { runImport, directions: { import: importDirection } };
+  /** An export of `r.command` as `principal` (module docs, export half). */
+  const runExport = (principal: Principal, r: FileExportRequest): Effect.Effect<FileExported, FinError> =>
+    Effect.gen(function* () {
+      const name = `plugin:${r.plugin.id}/${r.command.name}`;
+      const sessionRoot = d.sessionRootOf?.(principal);
+      const invoker = { kind: principal.kind, id: principal.id, scopes: principal.scopes, projects: principal.projects };
+      const rights = d.host.rightsOf(invoker, fileGrants("export", r.plugin.grants), sessionRoot);
+      const denied = requirePermission(rights, "project:read");
+      if (denied !== undefined) return yield* Effect.fail(denied);
+      const serverData = d.serverData;
+      if (serverData === undefined) return yield* Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not run file exports", { kind: "plugin.file", reason: "exportNotServed" }));
+      const projectDir = d.projects.dirOf?.(r.projectId);
+      if (projectDir === undefined) return yield* Effect.fail(finError("PROJECT_NOT_FOUND", `project ${r.projectId} is not open`, { projectId: r.projectId }));
+      const out = yield* exportTarget({ principal, projectDir, pluginId: r.plugin.id, ...(r.out === undefined ? {} : { out: r.out }), protect: [serverData] });
+      const { branch, pin } = yield* branchSnapshot(rights, r.projectId, r.branch ?? "main");
+      return yield* Effect.acquireUseRelease(
+        Effect.sync(() => d.host.calls.hold(r.projectId, branch, pin)),
+        (held) =>
+          Effect.gen(function* () {
+            const run: FileRun = { command: r.command.name, direction: "export", args: r.args as FileRun["args"], snapshot: { project: r.projectId, branch, rev: pin.rev, held: held.id } };
+            const owner = { kind: principal.kind as JobView["owner"]["kind"], id: principal.id };
+            const submit = fileSubmit(d.host, { owner, invoker, ...(sessionRoot === undefined ? {} : { sessionRoot }), plugin: r.plugin, run, out, project: r.projectId });
+            return (yield* runJob(principal, name, r.command.timeoutS ?? FILE_DEFAULT_TIMEOUT_S, { ...submit, priority: "interactive" })) as FileExported;
+          }),
+        (held) => Effect.sync(() => held.release()),
+      );
+    });
+
+  /** The kind's export handler: the outputs placed (`placeExport`). */
+  const exportDirection: FileDirectionHandler = (ctx) =>
+    d.serverData === undefined ? Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not run file exports", { kind: "plugin.file", reason: "exportNotServed" })) : placeExport({ serverData: d.serverData }, ctx);
+
+  return { runImport, runExport, directions: { import: importDirection, export: exportDirection } };
 }
 
 export type FileRunner = ReturnType<typeof makeFileRun>;

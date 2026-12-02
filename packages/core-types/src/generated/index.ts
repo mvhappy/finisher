@@ -10124,6 +10124,52 @@ export interface FeedMeta {
   width: number;
 }
 /**
+ * The host's answer to an export (Decision 6): its files as placed, in the plugin's order.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FileExported".
+ */
+export interface FileExported {
+  files: FilePlaced[];
+}
+/**
+ * One file of an export, as placed.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FilePlaced".
+ */
+export interface FilePlaced {
+  bytes: number;
+  mediaType: string;
+  /**
+   * Its name in `out/`, as the plugin declared it.
+   */
+  name: string;
+  /**
+   * Where it lies now: `<name>`, or `<stem>-<n>.<ext>` when that name was taken.
+   */
+  placed: FilePlacedAt;
+}
+/**
+ * Where the host placed an export's file (Decision 6), as `fin_media::jobs::ExportFile` names
+ * an export's: inside the project folder by its project-relative `path` (`/`-separated),
+ * outside it (a person's `--out`) by its file `name` only, never a path.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FilePlacedAt".
+ */
+export interface FilePlacedAt {
+  external: boolean;
+  /**
+   * The file name, when `external`.
+   */
+  name?: string;
+  /**
+   * The project-relative path, when not `external`.
+   */
+  path?: string;
+}
+/**
  * The file the host staged in this job's `in/` before the process started.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema

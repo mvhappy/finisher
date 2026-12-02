@@ -294,6 +294,71 @@ export async function exportDestination(
   return found;
 }
 
+/** A folder of a file command's exports (8L Decision 6) as its run and its placement see it. */
+export interface ExportFolder {
+  /** The folder, resolved through links (an unconfined placement's). */
+  readonly dir: string;
+  /** How a refusal names it: project-relative inside the project, its name outside it. */
+  readonly file: ExportFile;
+  readonly problem?: DestinationProblem;
+  /** The project's real root (what placed files are named relative to). */
+  readonly root?: string;
+  /** A confined placement's walk (`ExportDestination.confined`): the folder spelled from the root. */
+  readonly confined?: { readonly root: string; readonly rootId: string; readonly dir: string };
+}
+
+/**
+ * Where a file command's export goes (8L Decision 6) under `exportDestination`'s rules for its
+ * folder: `out` (absolute, or relative to the project folder; a trailing separator is the
+ * folder's own), else `fallback` (absolute). The problems, the first that applies: `name` (`out`'s
+ * folders not spelled alike on every OS), `protected` (inside `.finisher`, `assets/` or one of
+ * `protect`; `confine`d, not inside the project's real folder), `notWritable`. With `create` an
+ * unconfined folder is made and checked again; a confined one is made by the placement's walk
+ * from the root. The files' names are the caller's (`exists` is the placement's).
+ */
+export async function exportFolder(
+  projectDir: string,
+  out: string | null | undefined,
+  fallback: string,
+  protect: ReadonlyArray<string> = [],
+  opts: { readonly create?: boolean; readonly confine?: boolean } = {},
+): Promise<ExportFolder> {
+  const spelled = out == null ? undefined : out.replace(/(?<=.)[/\\]+$/u, "");
+  const asked = spelled === undefined ? fallback : resolve(projectDir, spelled);
+  const lexical = reported(asked, projectDir);
+  if (spelled !== undefined && !outSpellingOk(spelled)) return { dir: asked, file: lexical, problem: "name" };
+  const check = async (): Promise<ExportFolder | { readonly real: string; readonly root: string; readonly within?: { readonly at: string; readonly id: string } }> => {
+    const g = await guard(projectDir, asked, protect);
+    if ("why" in g) return { dir: asked, file: lexical, problem: "protected" };
+    if (opts.confine !== true) return g;
+    const within = await withinByIdentity(g.real, g.root);
+    return within === undefined ? { dir: asked, file: lexical, problem: "protected" } : { ...g, within };
+  };
+  try {
+    let at = await check();
+    if (!("real" in at)) return at;
+    if (opts.create === true && opts.confine !== true) {
+      await ORIGINAL_FS.call(asked, () => mkdir(asked, { recursive: true }));
+      at = await check();
+      if (!("real" in at)) return at;
+    }
+    const found: ExportFolder = {
+      dir: at.real,
+      file: reported(at.real, at.root),
+      root: at.root,
+      ...(at.within === undefined ? {} : { confined: { root: at.root, rootId: at.within.id, dir: join(at.root, relative(at.within.at, at.real)) } }),
+    };
+    return (await writable(at.real)) ? found : { ...found, problem: "notWritable" };
+  } catch (e) {
+    // A stalled volume (#218): retryable `MEDIA_BUSY`, naming no host path.
+    if (isBusy(e)) throw forClient(e);
+    return { dir: asked, file: lexical, problem: "notWritable" };
+  }
+}
+
+/** Decision 17's name of `path` (an export's placed file): project-relative under `root`, else its file name. */
+export const reportedFile = (path: string, root: string): ExportFile => reported(path, root);
+
 /** Whether the nearest existing ancestor of `dir` (resolved) is a folder this process may write into. */
 async function writable(dir: string): Promise<boolean> {
   for (let cur = dir; ; cur = dirname(cur)) {

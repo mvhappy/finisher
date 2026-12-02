@@ -6275,7 +6275,7 @@
           "type": "string"
         },
         "reason": {
-          "description": "Why (Task 6): `name` (not `[A-Za-z0-9._-]{1,128}`), `extension` (no declared `produces`\ntype has it), `missing` (declared but not in `out/`), `notRegular` (a link or not a\nregular file, `fin-shm` rule 1), `size` (not the declared bytes), `tooMany` (over 16\nfiles), `tooLarge` (over 1 GiB together), `duplicate` (declared twice).",
+          "description": "Why (Tasks 2, 6): `name` (not `[A-Za-z0-9._-]{1,128}`), `extension` (no declared\n`produces` type has it), `missing` (declared but not in `out/`), `link` (a link at any\ncomponent, `fin-shm` rule 1), `notRegular` (not a regular file), `linked` (more than one\nlink), `size` (not the declared bytes), `undeclared` (in `out/` but not declared; a name\nthat is not plain is `#out`), `tooMany` (over 16 files), `tooLarge` (over 1 GiB\ntogether), `duplicate` (declared twice).",
           "type": "string"
         }
       },

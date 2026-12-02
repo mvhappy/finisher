@@ -78,9 +78,9 @@ export interface ColdKindSpec<P, R> {
   /**
    * After the process exited: the answer checked and committed from `outDir` (the host's path).
    * `rerun`: a restart runs it again for a job whose last run stopped in it (`restart.ts`), so
-   * what it commits may already be committed.
+   * what it commits may already be committed. `host`: the submitter's host-only state.
    */
-  readonly onOutput: (ctx: { readonly job: JobView & { params: P }; readonly result: unknown; readonly outDir: string; readonly rerun: boolean }) => Effect.Effect<R, FinError>;
+  readonly onOutput: (ctx: { readonly job: JobView & { params: P }; readonly result: unknown; readonly outDir: string; readonly rerun: boolean; readonly host?: unknown }) => Effect.Effect<R, FinError>;
 }
 
 const HANDLE_ID = /^[a-z0-9._-]{1,128}$/;
@@ -209,7 +209,7 @@ export function coldPluginKind<P, R>(spec: ColdKindSpec<P, R>): KindSpec<P, R> {
       Effect.gen(function* () {
         const failed = itemFailure(ctx.items);
         if (failed !== undefined) return yield* Effect.fail(failed);
-        return yield* spec.onOutput({ job: ctx.job, result: ctx.result, outDir: join(spec.jobsRoot, ctx.job.id, "out"), rerun: ctx.rerun });
+        return yield* spec.onOutput({ job: ctx.job, result: ctx.result, outDir: join(spec.jobsRoot, ctx.job.id, "out"), rerun: ctx.rerun, host: ctx.host });
       }),
   };
 }
