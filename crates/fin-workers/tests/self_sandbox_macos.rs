@@ -390,6 +390,48 @@ fn library_probe_runs_under_the_worker_profile() {
     assert_eq!(e.details["state"]["code"], "PERMISSION_DENIED", "{e:?}");
 }
 
+/// #104: a confined scan measures the library's volume key finisherd measures unconfined (the
+/// volume UUID, read through the mount point's metadata, which the `worker` profile grants), so
+/// its pools never move when the first scan lands. Without that grant the worker took the
+/// `f_fsid` key; now a refused UUID read is an error, never another key.
+#[test]
+fn a_confined_scan_measures_the_unconfined_volume_key() {
+    use fin_library::ExcludeSpec;
+    use fin_library::params::{LibraryScanParams, ScanMode};
+    if !seatbelt("a_confined_scan_measures_the_unconfined_volume_key") {
+        return;
+    }
+    let lib = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(lib.path()).unwrap();
+    support::write_file(&root, "a/f.mov", b"x");
+    let unconfined = support::identity_of(&root);
+    let server = Server::new();
+    let job = server.job();
+    let params = LibraryScanParams {
+        library: "lib1".into(),
+        root: root.to_str().unwrap().into(),
+        mode: ScanMode::Full,
+        generation: 1,
+        dirs: None,
+        excludes: ExcludeSpec {
+            exclude: vec![],
+            include: None,
+            case_sensitive: true,
+        },
+        threads: Some(2),
+        volume: Some(unconfined.clone()),
+        timing: None,
+    };
+    let mut p = sandboxed("library", &server.input(&job, vec![root.clone()]), &[]);
+    p.send(&HostMsg::Start(job.start(
+        "library.scan",
+        serde_json::to_value(&params).unwrap(),
+        &["out/"],
+    )));
+    let run = p.drive(|_, _| Ok(json!({})));
+    assert_eq!(run.result()["identity"]["key"], json!(unconfined.key));
+}
+
 /// The stubbed statuses (plan 7C Task 3) on macOS: a disabled mechanism applies nothing and
 /// says so in `hello` (`selfSandbox: "none"`); where the host lacks Seatbelt the worker exits
 /// 78 before `hello`, naming the need.
