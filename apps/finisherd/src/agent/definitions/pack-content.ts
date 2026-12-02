@@ -85,6 +85,8 @@ export interface ManifestPackDeps {
   /** A row's folder, absolute (`storeDirOf`); throws for a row with none. */
   readonly dirOf: (row: InstalledFull) => string;
   readonly log: (message: string) => void;
+  /** The folder's reader (default fin-node's `packAgentContent`; a test's seam). */
+  readonly read?: (dir: string) => ReturnType<typeof packAgentContent>;
 }
 
 /** What one row's folder held when last read: the folder, the stats of the files read, the definitions. */
@@ -95,19 +97,31 @@ interface FolderRead {
   readonly roles: readonly PackDefinition<RoleDefinition>[];
 }
 
-/** The stats of `files` under `dir`, a link never followed: a file deleted, replaced or edited changes it. */
-function printOf(dir: string, files: readonly string[]): string {
-  return files
-    .map((f) => {
-      try {
-        const s = lstatSync(join(dir, ...f.split("/")), { bigint: true });
-        return `${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}:${s.isSymbolicLink() ? "l" : "f"}`;
-      } catch {
-        return "-";
-      }
-    })
-    .join("|");
+/** One path's stats, a link never followed; `-` when it cannot be read. */
+function statOf(path: string): string {
+  try {
+    const s = lstatSync(path, { bigint: true });
+    return `${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}:${s.isSymbolicLink() ? "l" : s.isDirectory() ? "d" : "f"}`;
+  } catch {
+    return "-";
+  }
 }
+
+/**
+ * The stats of the folder `dir`, of every folder on the way to each of `files` and of the files
+ * themselves, a link never followed: a file or folder deleted, replaced or edited changes it.
+ */
+function printOf(dir: string, files: readonly string[]): string {
+  const paths = new Set<string>([dir]);
+  for (const f of files) {
+    const parts = f.split("/");
+    for (let i = 1; i <= parts.length; i++) paths.add(join(dir, ...parts.slice(0, i)));
+  }
+  return [...paths].map((p) => `${p}=${statOf(p)}`).join("|");
+}
+
+/** Whether a fingerprint holds a path that could not be read. */
+const missing = (print: string): boolean => print.split("|").some((e) => e.endsWith("=-"));
 
 /**
  * The enabled plugins' validated `contributes.roles` (8J Task 9), read from each one's folder by
@@ -115,9 +129,10 @@ function printOf(dir: string, files: readonly string[]): string {
  * folder followed), each with the provenance its row gives (`provenance.ts`). A plugin that is
  * disabled, revoked or crash-looped lists nothing; one whose folder no longer holds what was
  * validated, or whose manifest names another plugin than its row, lists nothing and is logged
- * once. Every lookup checks the files a folder's definitions came from (their stats, never their
- * text) and reads a folder again when one changed, so a file deleted or edited after a read is
- * never served from the cache; the rows are read again when they change.
+ * once. Every lookup checks the folder, the folders on the way and the files its definitions came
+ * from (their stats, never their text) and reads it again when one changed, so a file deleted or
+ * edited after a read is never served from the cache; a read the folder changed under is neither
+ * served nor cached (`load`). The rows are read again when they change.
  */
 export function manifestPackContent(d: ManifestPackDeps): LivePackContent {
   let ready = false;
@@ -136,20 +151,35 @@ export function manifestPackContent(d: ManifestPackDeps): LivePackContent {
     logged.add(once);
     return undefined;
   };
-  const load = (row: InstalledFull, dir: string): FolderRead | undefined => {
-    let got: ReturnType<typeof packAgentContent>;
+  const read = (row: InstalledFull, dir: string): ReturnType<typeof packAgentContent> | undefined => {
     try {
-      got = packAgentContent(dir);
+      return (d.read ?? packAgentContent)(dir);
     } catch (e) {
       return refuse(row, "", "dir", (e as Error).message);
     }
+  };
+  /**
+   * The folder read so that what is cached is what its fingerprint describes: a first read finds
+   * the files, the fingerprint is taken, the folder is read again and fingerprinted again. Any
+   * difference, or a path that cannot be read, means the folder changed under the read: nothing is
+   * served for this lookup and nothing is cached, so the next lookup reads it afresh.
+   */
+  const load = (row: InstalledFull, dir: string): FolderRead | undefined => {
+    const first = read(row, dir);
+    if (first === undefined) return undefined;
+    if (!first.ok) return refuse(row, first.file, first.reason, first.message);
+    const before = printOf(dir, first.files);
+    const got = read(row, dir);
+    if (got === undefined) return undefined;
     if (!got.ok) return refuse(row, got.file, got.reason, got.message);
+    const print = printOf(dir, got.files);
+    if (print !== before || missing(print)) return undefined;
     // The folder is the row's plugin's: its manifest names the row's id, which every id here is under.
     if (got.id !== row.id) return refuse(row, "finisher-plugin.json", "idMismatch", "the manifest names another plugin than the installed row");
     const named = shortName.flag(row);
     const source = row.source as PackSource;
     const roles = got.roles.map((f) => ({ id: idOf(row.id, f.definition.name), pack: row.id, local: f.definition.name, source, shortName: named, sha256: f.sha256, definition: f.definition }));
-    return { dir, files: got.files, print: printOf(dir, got.files), roles };
+    return { dir, files: got.files, print, roles };
   };
   const folder = (row: InstalledFull): FolderRead | undefined => {
     let dir: string;
