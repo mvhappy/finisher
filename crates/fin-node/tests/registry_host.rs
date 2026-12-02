@@ -304,12 +304,22 @@ fn ui_selection_reads_offered_packs_from_the_store() {
         assert_eq!(gone.theme.fallback, Some(ThemeFallbackReason::UnknownRef));
         assert_eq!(gone.theme.base, ThemeBase::Light);
     }
+    // A layout of a pack that is not offered is unknown; a ref of the wrong shape is invalid.
     let no_layout = host::ui_selection(
         &plugins_dir,
-        &req("@acme/brand:midnight", "@x/y:z", &[brand]),
+        &req("@acme/brand:midnight", "@other/look:edit", &[brand]),
     );
     assert_eq!(
         no_layout.layout.fallback,
         Some(LayoutFallbackReason::UnknownRef)
     );
+    assert_eq!(
+        no_layout.layout.requested.as_deref(),
+        Some("@other/look:edit")
+    );
+    let bad = host::ui_selection(
+        &plugins_dir,
+        &req("@acme/brand:midnight", "@x/y:z", &[brand]),
+    );
+    assert_eq!(bad.layout.fallback, Some(LayoutFallbackReason::InvalidRef));
 }
