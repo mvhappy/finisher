@@ -9,7 +9,7 @@
 // - `control.db`'s `registries` rows and fin-registry's folders are reconciled at start (a
 //   crash between the two writes leaves one without the other).
 import { Registry } from "@finisher/fin-node";
-import { holdRemoved } from "./advisories.ts";
+import { dropOrphanHolds, holdRemoved } from "./advisories.ts";
 import type { FinError, InstalledRow, PendingFound, PluginInfoResult, PluginSearchRequest, RefreshResult, RegistryAddRequest, RegistryEntry, RegistryListResult, RegistryRefreshResult } from "@finisher/contracts";
 import type { Listing, PluginInfo, RefreshReport, RegistryList, RegistryStatus } from "@finisher/core-types";
 import { Context, Effect, Layer } from "effect";
@@ -303,6 +303,8 @@ export function reconcile(native: Registry, tables: PluginTables, clock: () => n
     const l = yield* attemptJson<RegistryList>(() => native.registryList());
     const real = new Map<string, RegistryStatus | undefined>([...l.registries.map((s) => [s.id, s] as const), ...l.problems.map((p) => [p.id, undefined] as const)]);
     for (const r of tables.registries()) if (!real.has(r.id)) tables.removeRegistry(r.id);
+    // The holds of roots no registry trusts now go with them (a crash after a native removal).
+    dropOrphanHolds(tables);
     for (const [id, s] of real) {
       if (tables.registry(id) !== undefined) continue;
       tables.addRegistry({ id, kind: s?.kind ?? "local", rootSha256: s?.rootSha256 ?? "", freshness: s?.freshness ?? "relaxed", addedBy: "system:reconcile", addedAt: clock() });

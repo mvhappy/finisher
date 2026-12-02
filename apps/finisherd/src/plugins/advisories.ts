@@ -4,13 +4,21 @@
 // The lifecycle calls these under its lock.
 import type { FinError, RefreshApplied } from "@finisher/contracts";
 import type { Registry } from "@finisher/fin-node";
-import { Effect, Exit } from "effect";
+import { type Cause, Effect, Exit, Option } from "effect";
 import { attemptJson, finError, toFinError } from "../errors.ts";
 import type { Audit } from "../control/audit.ts";
 import type { PluginHostHooks } from "./host/processes.ts";
 import type { PluginTables } from "./tables.ts";
 
 type Revoked = RefreshApplied["revocations"][number];
+
+/** Revocations read and not recorded: their transaction (state and audit rows) failed. */
+class Unwritten {
+  readonly error: FinError;
+  constructor(error: FinError) {
+    this.error = error;
+  }
+}
 
 /** Who a revocation is audited as: the principal whose request applied it. */
 export interface AuditedBy {
@@ -42,7 +50,7 @@ export function makeAdvisories({ native, tables, clock, stopCode, audit: log }: 
    * and its audit row (as `by`'s) are one transaction, written before any process is waited for
    * (review, codex).
    */
-  const revoke = (id: string, by: AuditedBy): Effect.Effect<Revoked[], FinError> =>
+  const revoke = (id: string, by: AuditedBy): Effect.Effect<Revoked[], FinError | Unwritten> =>
     Effect.gen(function* () {
       // The rows verified under the root `id` has now, whichever registry id they were installed
       // through (registries on one root share its metadata; an id reused on another root leaves
@@ -51,7 +59,8 @@ export function makeAdvisories({ native, tables, clock, stopCode, audit: log }: 
       const root = tables.rootOf(id);
       const rows = root === undefined ? [] : tables.installed().filter((p) => p.state !== "revoked" && tables.installedFull(p.id)?.rootSha256 === root);
       const hits = yield* attemptJson<Revoked[]>(() => native.revocations(id, JSON.stringify(rows.map((p) => ({ id: p.id, version: p.version })))));
-      yield* Effect.try({
+      // Read: a failure from here on is one of writing what was read (`Unwritten`).
+      yield* Effect.mapError(Effect.try({
         try: () =>
           tables.store.tx(() => {
             for (const h of hits) {
@@ -63,7 +72,7 @@ export function makeAdvisories({ native, tables, clock, stopCode, audit: log }: 
             }
           }),
         catch: toFinError,
-      });
+      }), (error) => new Unwritten(error));
       for (const h of hits) yield* stopCode(h.id, { fail: finError("PLUGIN_REVOKED", `${h.id} is revoked`, { plugin: h.id }) });
       return hits;
     });
@@ -88,8 +97,16 @@ export function makeAdvisories({ native, tables, clock, stopCode, audit: log }: 
         for (const r of tables.registries()) {
           const read = yield* Effect.exit(revoke(r.id, by));
           if (Exit.isFailure(read)) {
+            const error = Exit.findErrorOption(read);
+            // Revocations read and not recorded (the transaction rolled back, an audit row could not
+            // be written): the root's jobs are held until a sweep records them, and the step fails
+            // with the write's error, whatever it was for (review, codex).
+            if (Option.isSome(error) && error.value instanceof Unwritten) {
+              unread(tables, r.rootSha256, true);
+              return yield* Effect.fail(error.value.error);
+            }
             if (atStart) unread(tables, r.rootSha256, true);
-            if (r.id === required) return yield* Effect.failCause(read.cause);
+            if (r.id === required) return yield* Effect.failCause(read.cause as Cause.Cause<FinError>);
             continue;
           }
           // This root's metadata was read: its hold (whichever registry id it was recorded through) ends.
@@ -107,11 +124,14 @@ export function makeAdvisories({ native, tables, clock, stopCode, audit: log }: 
    * metadata and its revocations, and a refresh that fails after its commit still applies them.
    * Nothing in it takes the lock again.
    */
-  const refreshAndRevoke = <R>(by: AuditedBy, refresh: Effect.Effect<R, FinError>): Effect.Effect<{ refreshed: Exit.Exit<R, FinError>; revoked: Revoked[] }> =>
+  const refreshAndRevoke = <R>(by: AuditedBy, refresh: Effect.Effect<R, FinError>): Effect.Effect<{ refreshed: Exit.Exit<R, FinError>; revoked: Revoked[] }, FinError> =>
     Effect.uninterruptible(
       Effect.gen(function* () {
         const refreshed = yield* Effect.exit(refresh);
-        const revoked = yield* Effect.orElseSucceed(applyAdvisories(by), () => [] as Revoked[]);
+        // Another registry's unreadable metadata is left to the next run (`applyAdvisories`); a
+        // revocation read and not recorded fails the refresh (its root held) rather than reporting
+        // success while the plugin stays runnable (review, codex).
+        const revoked = yield* applyAdvisories(by);
         return { refreshed, revoked };
       }),
     );
@@ -143,6 +163,20 @@ export function holdRemoved(tables: PluginTables, root: string): void {
 }
 
 /**
+ * Drops every hold whose root no registry trusts any more: at start, in the reconciliation that
+ * drops the rows of registries whose folders are gone, so a crash between a native removal and
+ * `holdRemoved` holds nothing for ever (review, codex).
+ */
+export function dropOrphanHolds(tables: PluginTables): void {
+  const roots = new Set(tables.registries().map((r) => r.rootSha256));
+  const keys = tables.store.db.prepare("SELECT key FROM meta WHERE key LIKE ?").all(`${UNREAD}%`) as Array<{ key: string }>;
+  for (const k of keys) {
+    const root = k.key.slice(UNREAD.length);
+    if (!roots.has(root)) unread(tables, root, false);
+  }
+}
+
+/**
  * The dispatch guard of a trust root whose advisories could not be read at start (review, codex):
  * a disable nobody applied may stand there, so the jobs of plugins verified under that root (the
  * installed row's `rootSha256`, its provenance) are refused (retryable) until a sweep reads the
@@ -156,7 +190,7 @@ export function advisoriesHold(tables: PluginTables): (row: { readonly id: strin
     if (!held.has(row.rootSha256 as string)) return undefined;
     return finError(
       "PLUGIN_RUNTIME_UNAVAILABLE",
-      `${row.id}'s registry could not be checked for advisories at start, so its jobs wait`,
+      `${row.id}'s registry's advisories are not all applied (its metadata could not be read at start, or a revocation could not be recorded), so its jobs wait`,
       { plugin: row.id, reason: "advisoriesUnread" },
       "Refresh its registry (finisherd registry refresh) or restart the server; its jobs run again once the check succeeds.",
     );

@@ -9,6 +9,7 @@ import { Effect, Exit, Fiber } from "effect";
 import { describe, expect, test, vi } from "vitest";
 import { advisoriesHold, applyAdvisoriesAtStart } from "../src/plugins/advisories.ts";
 import { jobRow } from "../src/plugins/host/program.ts";
+import { reconcile } from "../src/plugins/registries.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
 import { scrubParts } from "../src/plugins/scrub.ts";
 import { MAX_OPEN_PLANS } from "../src/plugins/plans.ts";
@@ -800,14 +801,37 @@ describe("a signed disable is applied whatever interrupts its refresh", () => {
     s.audit.appendStrict = () => {
       throw new Error("database or disk is full");
     };
-    await Effect.runPromiseExit(s.plugins.refresh("team", CONSOLE));
+    // The refresh does not report success, and the root's jobs are held until a sweep applies it
+    // (review, codex): the revocation is known and unrecorded.
+    const exit = await Effect.runPromiseExit(s.plugins.refresh("team", CONSOLE));
+    expect(Exit.isFailure(exit)).toBe(true);
     expect(s.tables.installedOne("@acme/pack")).toMatchObject({ state: "active", enabled: true });
     expect(s.rows().filter((r) => r.kind === "plugin.revoke")).toEqual([]);
+    expect(advisoriesHold(s.tables)(s.tables.installedFull("@acme/pack")!)?.code).toBe("PLUGIN_RUNTIME_UNAVAILABLE");
     // The next sweep applies it, audited.
     s.audit.appendStrict = strict;
     await run(s.plugins.applyAdvisories());
     expect(s.tables.installedOne("@acme/pack")).toMatchObject({ state: "revoked", enabled: false });
     expect(s.rows().filter((r) => r.kind === "plugin.revoke").map((r) => r.details.pluginId)).toEqual(["@acme/pack"]);
+    expect(advisoriesHold(s.tables)(s.tables.installedFull("@acme/pack")!)).toBeUndefined();
+  });
+
+  test("a_crash_between_a_removal_and_its_hold_cleanup_is_repaired_at_start", async () => {
+    // Review (codex): the native removal ran and nothing after it; the start sweep cannot read the
+    // registry (its configuration is gone), so its root is held, and the start's reconciliation,
+    // which drops the registry's row, drops holds no registry's root names with it.
+    const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
+    await install(s, "@acme/pack");
+    await s.native.registryRemove("team");
+    const tables = new PluginTables(f.control);
+    await run(applyAdvisoriesAtStart({ native: s.native, tables, clock: () => f.now, audit: s.audit }));
+    const row = () => tables.installedFull("@acme/pack")!;
+    expect(advisoriesHold(tables)(row())?.code).toBe("PLUGIN_RUNTIME_UNAVAILABLE");
+    await run(reconcile(s.native, tables, () => f.now));
+    expect(tables.registry("team")).toBeUndefined();
+    expect(advisoriesHold(tables)(row())).toBeUndefined();
+    // The removal rules: still installed, and it runs.
+    expect(tables.installedOne("@acme/pack")).toMatchObject({ state: "active", enabled: true });
   });
 
   test("a_revocations_audit_row_is_written_with_it_before_its_processes_stop", async () => {
