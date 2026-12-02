@@ -168,8 +168,12 @@ fn round_trips(shape: &Shape, txs: &[Vec<G>]) -> Result<(), TestCaseError> {
         let a = apply_tx_mode(&p, &t, &mut MemIds::after(&p), mode_for(&w.ops)).unwrap();
         prop_assert_eq!(&a.project, &w.state);
         let forward = check(&p, &a.project, Some(&a.diff))?;
-        let back = apply_internal(&a.project, &tx(a.inverse.clone()), &mut MemIds::after(&a.project))
-            .unwrap();
+        let back = apply_internal(
+            &a.project,
+            &tx(a.inverse.clone()),
+            &mut MemIds::after(&a.project),
+        )
+        .unwrap();
         prop_assert_eq!(&back.project, &p);
         check(&a.project, &p, Some(&back.diff))?;
         patch::apply(&mut flat, &forward);
@@ -206,7 +210,11 @@ fn mask_then_move_linked_round_trips() {
     };
     let txs = vec![
         vec![G::Mask(0, 0, 0, 14)],
-        vec![G::MoveLinked { k: 0, to: 0, at: Some(0) }],
+        vec![G::MoveLinked {
+            k: 0,
+            to: 0,
+            at: Some(0),
+        }],
     ];
     round_trips(&shape, &txs).unwrap();
 }
