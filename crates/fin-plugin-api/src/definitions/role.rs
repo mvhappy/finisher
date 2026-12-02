@@ -6,6 +6,8 @@
 //!  tools: {allow: [tool…]}, budget, spawn?: {roles: [name…], maxChildren?}, critic?: true}
 //! ```
 //!
+//! `spawn.roles` names local roles (slugs) or other packs' by qualified id.
+//!
 //! A role narrows, never widens: `defaultMode` sits at or below `modeCeiling`; `tools.allow`
 //! names tools of [`ROLE_TOOLS`] only; a rule may not take a `default.` id, `allow` a scope no
 //! session may hold, or name `where.costOver` (#185); the budget's limits are at least 1.
@@ -166,6 +168,19 @@ pub fn parse_role(json: &str) -> Result<Parsed<RoleDefinition>, Problem> {
     })
 }
 
+/// A spawnable role: a local name (a slug, resolved by the reader) or a qualified id
+/// (`@<publisher>/<pack>:<name>`, a role of another pack, checked at use, fc §3.2).
+fn spawn_name(v: &Value, at: &str) -> Check<()> {
+    if v.as_str().is_some_and(|s| s.starts_with('@')) {
+        let s = string(v, at, 1, 200)?;
+        return match crate::content_ref::ContentRef::parse(s) {
+            Ok(_) => Ok(()),
+            Err(e) => fail(at, "pattern", format!("{s:?}: {e}")),
+        };
+    }
+    slug(v, at).map(|_| ())
+}
+
 fn check_role(v: &Value) -> Check<()> {
     let m = object(v, "", ROLE_KEYS, ROLE_REQUIRED)?;
     slug(&m["name"], "name")?;
@@ -208,7 +223,7 @@ fn check_role(v: &Value) -> Check<()> {
     if let Some(s) = m.get("spawn") {
         let s = object(s, "spawn", &["roles", "maxChildren"], &["roles"])?;
         for (i, r) in array(&s["roles"], "spawn.roles", 0, ROLE_LIST_MAX)?.iter().enumerate() {
-            slug(r, &index("spawn.roles", i))?;
+            spawn_name(r, &index("spawn.roles", i))?;
         }
         if let Some(n) = s.get("maxChildren") {
             int(n, "spawn.maxChildren", 1, 8)?;
