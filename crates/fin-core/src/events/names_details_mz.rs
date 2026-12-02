@@ -319,4 +319,5 @@ pub(super) const M_Z: &[&str] = &[
     "workerCheckVersion",
     "wrapped",
     "written",
+    "zone",
 ];

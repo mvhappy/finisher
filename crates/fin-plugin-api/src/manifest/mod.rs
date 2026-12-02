@@ -18,8 +18,9 @@ pub use analyzers::{
     MAX_ANALYZER_THREADS, MediaKind, StageDecl,
 };
 pub use contributes::{
-    CaptionStyleContribution, CommandAlias, CommandAliasState, CommandContribution, Contributes,
-    FontCatalogContribution, FormatTemplateContribution, HookContribution, MAX_COMMAND_ALIASES,
+    COMMAND_CATEGORIES, CaptionStyleContribution, CommandAlias, CommandAliasState, CommandAudience,
+    CommandContribution, CommandInput, Contributes, FontCatalogContribution,
+    FormatTemplateContribution, HookContribution, MAX_COMMAND_ALIASES, is_command_category,
 };
 pub use customise::{
     CustomiseNames, CustomiseValues, PluginFilter, ProfileContribution, SettingContribution,
