@@ -6,12 +6,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { ClientUi, FinError } from "@finisher/contracts";
+import { type ClientUi, type FinError, type Principal, ruleOf } from "@finisher/contracts";
 import { KERNEL_KEYS } from "@finisher/contracts/customise-keys";
 import { UI_TABLES } from "@finisher/contracts/ui-tables";
 import type { PluginUiContributions, UiContributions } from "@finisher/core-types";
 import { pluginHostFeatures } from "@finisher/fin-node";
-import { Effect } from "effect";
+import { Effect, Exit } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { ControlStore } from "../src/control/db.ts";
 import { plugins0014 } from "../src/control/migrations/plugins/0014.ts";
@@ -28,6 +28,12 @@ const Q = "01P00000000000000000000002";
 const SERVED = servedUiKinds(pluginHostFeatures());
 const CONSOLE = consoleUi(SERVED, UI_TABLES.gestures);
 const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
+const PERSON = { kind: "console", id: "owner", scopes: ["project.read"], projects: "*", branches: "*" } as unknown as Principal;
+const failure = async (e: Effect.Effect<unknown, FinError>): Promise<FinError> => {
+  const exit = await Effect.runPromiseExit(e);
+  if (Exit.isSuccess(exit)) throw new Error("expected a failure");
+  return (exit.cause.reasons.find((r) => r._tag === "Fail") as unknown as { error: FinError }).error;
+};
 
 let db: DatabaseSync;
 beforeEach(() => {
@@ -42,6 +48,8 @@ interface Rig {
   readonly people: PluginProjects;
   readonly reads: Map<string, number>;
   readonly ask: (projectId: string, client?: ClientUi) => Promise<PluginUiContributions>;
+  /** The call as `principal` makes it. */
+  readonly askAs: (principal: Principal | undefined) => Effect.Effect<PluginUiContributions, FinError>;
 }
 
 /** The handler over `rows` and their `uis`, offered through a real `Enablement` (the person's switches in `people`). */
@@ -60,6 +68,7 @@ function rig(rows: InstalledFull[], uis: ReadonlyMap<string, UiContributions | u
   const h = contributionsHandlers({
     guard: (_tag, self) => self,
     service,
+    principalOf: (o) => (o as { principal?: Principal }).principal,
     offered: (projectId) => Effect.map(enablement.offer(projectId, { captured: undefined }), (o) => o.offered),
     clientOf: (o) => (o as { ui?: ClientUi }).ui,
     console: CONSOLE,
@@ -75,7 +84,8 @@ function rig(rows: InstalledFull[], uis: ReadonlyMap<string, UiContributions | u
     looped,
     people,
     reads,
-    ask: (projectId, client) => run(h["plugin.ui.contributions"]({ projectId }, client === undefined ? {} : { ui: client })),
+    ask: (projectId, client) => run(h["plugin.ui.contributions"]({ projectId }, { principal: PERSON, ...(client === undefined ? {} : { ui: client }) })),
+    askAs: (principal) => h["plugin.ui.contributions"]({ projectId: P }, principal === undefined ? {} : { principal }),
   };
 }
 
@@ -188,6 +198,23 @@ describe("plugin.ui.contributions", () => {
     expect([...r.reads.values()].every((n) => n === 1)).toBe(true);
     expect(firstMs).toBeLessThanOrEqual(500);
     expect(againMs).toBeLessThanOrEqual(500);
+  });
+
+  test("only_people_read_ui_contributions", async () => {
+    // fc §5.10 U5 (D16): `fin` and agents get no UI surface; a person's console or device does.
+    const r = rig([row("@a/look")], uisOf("@a/look"));
+    for (const kind of ["console", "device"]) {
+      expect(ids(await run(r.askAs({ ...PERSON, kind } as unknown as Principal)))).toEqual(["@a/look"]);
+    }
+    for (const kind of ["agent", "mcp", "local", "plugin", "anonymous"]) {
+      const e = await failure(r.askAs({ ...PERSON, kind } as unknown as Principal));
+      expect([e.code, e.details]).toEqual(["SCOPE_DENIED", { tag: "plugin.ui.contributions", scopes: [], principal: kind, allowed: ["console", "device"], reason: "principalKind" }]);
+    }
+    expect((await failure(r.askAs(undefined))).details).toMatchObject({ principal: "anonymous", reason: "principalKind" });
+    // The rule says so too: the chain refuses them before the handler (arch D53).
+    expect(ruleOf("plugin.ui.contributions").only).toBe("people");
+    // Nothing was read for a refused caller.
+    expect(r.reads.get("@a/look@1.0.0")).toBe(1);
   });
 
   test("ui_kinds_consumable_but_panels", () => {
