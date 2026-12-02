@@ -22,5 +22,6 @@ import { agent0020 } from "./0020.ts";
 import { agent0021 } from "./0021.ts";
 import { agent0022 } from "./0022.ts";
 import { agent0023 } from "./0023.ts";
+import { agent0024 } from "./0024.ts";
 
-export const AGENT_MIGRATIONS = [agent0001, agent0002, agent0003, agent0004, agent0005, agent0006, agent0007, agent0008, agent0009, agent0010, agent0011, agent0012, agent0013, agent0014, agent0015, agent0016, agent0017, agent0018, agent0019, agent0020, agent0021, agent0022, agent0023] as const;
+export const AGENT_MIGRATIONS = [agent0001, agent0002, agent0003, agent0004, agent0005, agent0006, agent0007, agent0008, agent0009, agent0010, agent0011, agent0012, agent0013, agent0014, agent0015, agent0016, agent0017, agent0018, agent0019, agent0020, agent0021, agent0022, agent0023, agent0024] as const;

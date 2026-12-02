@@ -43,7 +43,10 @@ fn referenced_keys(m: &Manifest) -> Vec<(String, String)> {
         // Well-formed keys only, without compiling the schema (`content` does that once);
         // a malformed description is `content`'s `argsSchema`.
         for (at, key) in c.args.descriptions() {
-            v.push((format!("{base}/args{at}"), key));
+            // Under a refused argument name: reported once, as `propertyName`.
+            if super::command_text::pointer_clean(&at) {
+                v.push((format!("{base}/args{at}"), key));
+            }
         }
     }
     let c = &m.contributes;

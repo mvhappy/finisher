@@ -2,14 +2,16 @@
 // the staging root `<server-data>/ingest/` (owner-only, never through a link), the session store
 // over control.db, the sessions' tokens (dropped with a revoked device's tickets,
 // `Tickets.onDrop`) and the `ingest.*` sessions, served to the handlers as `IngestTag`; and the
-// chunk route (Task 6, `http.ts`) for each listener, its requests in flight shared by both
-// (`server.hello` still hides `ingest.*` until Task 8's sweeper lands); and
+// chunk route (Task 6, `http.ts`) for each listener, its requests in flight shared by both; and
 // the finish (Task 7, `finish.ts`): started by the last chunk, run again at start for the
-// `placing` rows a restart cut off, and for a project's waiting rows when it opens (`opened`).
-// Task 8 adds the sweeper here.
+// `placing` rows a restart cut off, and for a project's waiting rows when it opens (`opened`);
+// and the sweeper (Task 8, `sweep.ts`): at start after the finisher's restart, then every
+// `SWEEP_EVERY_MS` for the server's lifetime, and a revoked device's end (`revoke`, which
+// `main.ts` hands to the revoke path).
 import { stat } from "node:fs/promises";
-import { libraryCanonicalRoot, ingestDiscard, ingestFinish, ingestFinishFromTemp, ingestOpen, ingestPlacedName, ingestRemovePlaced, ingestResume, ingestWrite, probeBeneath } from "@finisher/fin-node";
-import { Context, Effect } from "effect";
+import { realpath } from "node:fs/promises";
+import { libraryCanonicalRoot, ingestDiscard, ingestSweepTemps, ingestFinish, ingestFinishFromTemp, ingestOpen, ingestPlacedName, ingestRemovePlaced, ingestResume, ingestWrite, probeBeneath } from "@finisher/fin-node";
+import { Context, Effect, type Scope } from "effect";
 import type { Audit } from "../control/audit.ts";
 import type { ControlStore } from "../control/db.ts";
 import type { Tickets } from "../auth/tickets.ts";
@@ -21,6 +23,7 @@ import type { ChainProjects } from "../chain/resolve.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { IngestApi, type IngestApiDeps } from "./api.ts";
 import { IngestFinisher, reachOf } from "./finish.ts";
+import { IngestSweeper, SWEEP_EVERY_MS } from "./sweep.ts";
 import { IngestFlights, type IngestRequestHandler, makeIngestHttp } from "./http.ts";
 import { limitsOf, volumeOf } from "./quota.ts";
 import { IngestStore } from "./store.ts";
@@ -51,6 +54,8 @@ export interface IngestWiring {
   readonly http: (policy: ListenerPolicy) => IngestRequestHandler;
   /** A project opened here (the registry's `onOpened`): its sessions' waiting finishes go on. */
   readonly opened: (projectId: string) => void;
+  /** A device was revoked (inside `revokeDevice`, synchronously): its sessions end. */
+  readonly revoke: (deviceId: string) => void;
 }
 
 /** The file-system probes the sessions use, as built (a test passes fakes). */
@@ -68,7 +73,7 @@ const probesOf = (serverData: string): Probes => ({
 });
 
 /** The `ingest.*` sessions over this server's data and control store, and their chunk route. */
-export function wireIngest(d: WireIngestDeps, probes: Partial<Probes> = {}): Effect.Effect<IngestWiring, ServerStartError> {
+export function wireIngest(d: WireIngestDeps, probes: Partial<Probes> = {}): Effect.Effect<IngestWiring, ServerStartError, Scope.Scope> {
   return Effect.gen(function* () {
     const stagingDir = yield* Effect.tryPromise({ try: () => mkdirSafe(d.serverData, "ingest"), catch: startFailure });
     const now = d.clock ?? Date.now;
@@ -93,12 +98,23 @@ export function wireIngest(d: WireIngestDeps, probes: Partial<Probes> = {}): Eff
     const log = (m: string) => void process.stderr.write(`finisherd: ${m}\n`);
     const projectOpen = d.projectOpen ?? (() => true);
     const finisher = d.registry === undefined ? undefined : finisherOf(d, api, store, stagingDir, projectOpen, log);
-    void finisher?.restart();
+    const sweeper = sweeperOf(d, api, store, stagingDir, flights, now, log);
+    // The placing rows first (a restart's), then the start sweep: a temporary is a placing row's or stale.
+    void (finisher?.restart() ?? Promise.resolve()).then(() => sweeper.start());
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const timer = setInterval(() => void sweeper.sweep(), SWEEP_EVERY_MS);
+        timer.unref();
+        return timer;
+      }),
+      (timer) => Effect.sync(() => clearInterval(timer)),
+    );
     const onPlacing = finisher === undefined ? undefined : (session: string) => void finisher.placing(session);
     return {
       api,
       http: (policy) => makeIngestHttp({ sessions: api, write: ingestWrite, projectOpen, flights, log, ...(onPlacing === undefined ? {} : { onPlacing }) }, policy),
       opened: (projectId) => finisher?.opened(projectId),
+      revoke: (deviceId) => void sweeper.revoke(deviceId),
     };
   });
 }
@@ -128,6 +144,30 @@ function finisherOf(d: WireIngestDeps, api: IngestApi, store: IngestStore, stagi
     projectOpen,
     deviceLive: (id) => d.devices.get(id) !== undefined,
     native: { finish: ingestFinish, fromTemp: ingestFinishFromTemp, resume: ingestResume, discard: ingestDiscard, removePlaced: ingestRemovePlaced },
+    log,
+  });
+}
+
+/**
+ * The sweeper over the registry: a project is known while open or in its index; without a
+ * registry (a test) every project is known and no temporary is swept.
+ */
+function sweeperOf(d: WireIngestDeps, api: IngestApi, store: IngestStore, stagingDir: string, flights: IngestFlights, now: () => number, log: (m: string) => void): IngestSweeper {
+  const registry = d.registry;
+  const dirOf = (id: string) => registry?.dirOf(id) ?? registry?.indexedDirOf(id);
+  return new IngestSweeper({
+    api,
+    store,
+    stagingDir,
+    settings: () => limitsOf(readServerSettings(d.serverData).ingest),
+    now,
+    flights,
+    projectKnown: (id) => registry === undefined || dirOf(id) !== undefined,
+    projectFolder: async (id) => {
+      const dir = dirOf(id);
+      return dir === undefined ? undefined : realpath(dir);
+    },
+    native: { discard: ingestDiscard, sweepTemps: ingestSweepTemps },
     log,
   });
 }

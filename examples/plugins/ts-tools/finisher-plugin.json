@@ -21,26 +21,26 @@
     "commands": [
       {
         "name": "trim-silence",
-        "title": "commands.trimSilence.title",
+        "title": "commands.trimsilence.title",
         "writes": true,
         "args": {
           "type": "object",
           "properties": {
-            "thresholdDb": { "type": "number", "minimum": -120, "maximum": 0, "description": "commands.trimSilence.thresholdDb" },
-            "mode": { "type": "string", "enum": ["ripple", "lift"], "description": "commands.trimSilence.mode" }
+            "thresholdDb": { "type": "number", "minimum": -120, "maximum": 0, "description": "commands.trimsilence.threshold" },
+            "mode": { "type": "string", "enum": ["ripple", "lift"], "description": "commands.trimsilence.mode" }
           },
           "additionalProperties": false
         }
       },
       {
         "name": "fetch-title",
-        "title": "commands.fetchTitle.title",
+        "title": "commands.fetchtitle.title",
         "writes": false,
         "timeoutS": 30,
         "args": {
           "type": "object",
           "properties": {
-            "url": { "type": "string", "pattern": "^https://api\\.example\\.org/", "maxLength": 2048, "description": "commands.fetchTitle.url" }
+            "url": { "type": "string", "pattern": "^https://api\\.example\\.org/", "maxLength": 2048, "description": "commands.fetchtitle.url" }
           },
           "required": ["url"],
           "additionalProperties": false
