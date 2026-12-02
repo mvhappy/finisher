@@ -181,7 +181,11 @@ describe("starting a session of a pack's role", () => {
     const fixer = ok<{ sessionInfo: Session }>(await spawn("@finisher/agents:fixer")).sessionInfo;
     expect(row(fixer.id)).toMatchObject({ roleId: "@finisher/agents:fixer" });
     for (const missing of ["ghost", "@gone/pack:fixer"]) {
-      expect(failure(await spawn(missing)), missing).toMatchObject({ code: "ROLE_UNKNOWN", details: { parentRole: "lead" } });
+      const e = failure(await spawn(missing));
+      expect(e, missing).toMatchObject({ code: "ROLE_UNKNOWN", details: { parentRole: "lead" } });
+      // An agent is offered only the children that resolve: no unresolved id, in `details` or `fix`.
+      expect(e!.details, missing).toMatchObject({ roles: ["helper", "@finisher/agents:fixer"] });
+      expect(e!.fix, missing).not.toMatch(/ghost|@gone\/pack/);
     }
     // A role not in its list stays refused.
     expect(failure(await spawn("@finisher/agents:critic"))).toMatchObject({ code: "ROLE_UNKNOWN" });
@@ -201,6 +205,36 @@ describe("starting a session of a pack's role", () => {
 });
 
 describe("who sees a developer pack's role", () => {
+  test("disabled_dev_spawn_target_unadvertised: an agent is offered only children that resolve for it; a person sees every one", () => {
+    const off = new Set(["@dev/pack"]);
+    const lead = role("lead", { spawn: { roles: ["@dev/pack:scout", "helper"] } });
+    const orphan = role("orphan", { spawn: { roles: ["@dev/pack:scout", "@gone/pack:fixer"] } });
+    const catalogue = new RoleCatalogue({ host: BUNDLED_ROLES, packs: content([pack("@dev/pack", [role("scout")], "dev"), pack(REGISTRY, [lead, orphan, role("helper")])], off) });
+    const refusal = (parent: string, ref: string, v: { agent?: boolean }) => {
+      try {
+        catalogue.child(catalogue.resolve(`@test/pack:${parent}`), ref, v);
+      } catch (e) {
+        return e as { code: string; details: { roles: readonly string[] }; fix: string };
+      }
+      throw new Error("the spawn was not refused");
+    };
+    // The disabled developer role is no option of an agent's, named or not.
+    for (const ref of ["missing", "@dev/pack:scout"]) {
+      const e = refusal("lead", ref, { agent: true });
+      expect(e, ref).toMatchObject({ code: "ROLE_UNKNOWN", details: { roles: ["helper"] } });
+      expect(e.fix, ref).not.toContain("@dev/pack");
+    }
+    // A person is told of it, and how to bring it back.
+    expect(refusal("lead", "missing", {}).details.roles).toEqual(["@dev/pack:scout", "helper"]);
+    expect(refusal("lead", "@dev/pack:scout", {}).fix).toContain("fin plugin enable @dev/pack");
+    // Every option unresolved: an agent gets an empty list and a fix that names no id.
+    const none = refusal("orphan", "missing", { agent: true });
+    expect(none.details.roles).toEqual([]);
+    expect(none.fix).toBe("ask a person to install or enable the roles this role spawns");
+    expect(JSON.stringify(none)).not.toMatch(/@dev\/pack|@gone\/pack/);
+    expect(refusal("orphan", "@gone/pack:fixer", {}).fix).toContain("fin plugin enable @gone/pack");
+  });
+
   test("dev_pack_role_hidden_from_agents: an agent cannot list, start or spawn one; a person can", async () => {
     const dev = pack("@dev/pack", [role("scout")], "dev");
     const lead = pack(REGISTRY, [role("lead", { spawn: { roles: ["@dev/pack:scout", "helper"] } }), role("helper")]);

@@ -114,22 +114,22 @@ export class RoleCatalogue {
   /**
    * The child role `ref` a session of `parent` starts (7B Decision 17): one its `spawn.roles`
    * names, resolved now; `ROLE_UNKNOWN` when the list does not name it or its target is not here.
-   * The list is what `v` may see of it (Visibility): an entry naming a role here that `v` may not
-   * see is not there for `v`, in the match and in the refusal alike; a missing target stays.
+   * An agent (Visibility, fc §2.3) is offered only the entries that resolve for it: one missing,
+   * disabled or a developer pack's (which cannot be told apart) is not there for it, in the match
+   * and in the refusal alike, and only a person is told which pack to install or enable.
    */
   child(parent: Role, ref: string, v: RoleViewer = {}): Role {
     const home = packOf(parent.id);
     const qualify = (e: string) => (isQualified(e) || home === undefined ? e : `${home}:${e}`);
-    const hidden = (e: string) => v.agent === true && this.byId(qualify(e), v) === undefined && this.byId(qualify(e)) !== undefined;
-    const listed = (parent.spawn?.roles ?? []).filter((e) => !hidden(e));
+    const declared = parent.spawn?.roles ?? [];
+    const listed = v.agent === true ? declared.filter((e) => this.byId(qualify(e), v) !== undefined) : declared;
     const match = listed.filter((e) => e === ref || qualify(e) === ref);
+    const options = (): string => {
+      if (listed.length > 0) return `spawn one of: ${listed.join(", ")}`;
+      return declared.length === 0 ? `a ${parent.name} session spawns no children` : "ask a person to install or enable the roles this role spawns";
+    };
     const refuse = (why: string, fix?: string): never => {
-      throw finError(
-        "ROLE_UNKNOWN",
-        why,
-        { role: ref, parentRole: parent.name, roles: [...listed] },
-        fix ?? (listed.length === 0 ? `a ${parent.name} session spawns no children` : `spawn one of: ${listed.join(", ")}`),
-      );
+      throw finError("ROLE_UNKNOWN", why, { role: ref, parentRole: parent.name, roles: [...listed] }, fix ?? options());
     };
     if (ref === "") return refuse("a child needs a role");
     if (match.length !== 1) return refuse(`a ${parent.name} session may not spawn a ${ref} child`);
