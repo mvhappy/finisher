@@ -214,6 +214,10 @@ fn spawn_in(
             inner.sink.clone(),
         ));
         p.state().qos = req.qos.class();
+        #[cfg(feature = "test-hooks")]
+        if let Some(clock) = &inner.opts.deadline_clock_for_test {
+            p.out.use_deadline_clock(clock.clone());
+        }
         t.procs.insert(id, p.clone());
         let g = t
             .groups

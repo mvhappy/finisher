@@ -61,7 +61,7 @@ impl<'a> Walker<'a> {
         let threads = opts.threads.clamp(1, super::pool::TASKS_MAX);
         Walker {
             plan,
-            pool: Pool::new(src, opts.excludes.clone(), threads),
+            pool: Pool::new(src, opts.excludes.clone(), threads, Arc::clone(&opts.clock)),
             batch: Batcher::new(
                 sink,
                 cancel,
@@ -204,8 +204,9 @@ impl<'a> Walker<'a> {
 
     fn wait(&self) -> Duration {
         let mut wait = Duration::from_millis(100);
+        let now = self.pool.now();
         for p in self.running.values().filter(|p| !p.finished()) {
-            let left = self.entry.saturating_sub(self.pool.since(p.stamp()));
+            let left = self.entry.saturating_sub(Pool::since(now, p.stamp()));
             wait = wait.min(left);
         }
         if let Some(due) = self.batch.due() {
@@ -228,10 +229,12 @@ impl<'a> Walker<'a> {
     /// whose answer is still queued is not one). As many stuck threads as the walk has read
     /// threads means the volume no longer answers: offline.
     fn expire(&mut self) -> Result<(), WalkError> {
+        // The clock first, then each stamp (`Pool::since`).
+        let now = self.pool.now();
         let overdue: Vec<u64> = self
             .running
             .iter()
-            .filter(|(_, p)| !p.finished() && self.pool.since(p.stamp()) >= self.entry)
+            .filter(|(_, p)| !p.finished() && Pool::since(now, p.stamp()) >= self.entry)
             .map(|(id, _)| *id)
             .collect();
         for id in overdue {

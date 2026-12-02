@@ -40,6 +40,7 @@ skipping, weakening or making flaky a single test.
 | 11-28 | typecheck single-threaded under memory pressure | stalls of 10-64 min | not seen again yet | low-memory machines |
 | 11-28 | target-dir hand-off touch | wrong results, silently | correct, 16 s rebuild | every worktree switch |
 | 11-28 | land check's Rust tests on nextest | step p50 11.2 min | 5.7 min | every code entry in the queue |
+| 12-02 | incremental gates: a step green at the same inputs is not run | warm 41-52 s | same state 0-1 s; one Rust file 35-39 s (52 s) | every local `pnpm gates` rerun |
 
 The land check's own times are in the entries below: its Rust tests halved on nextest, and a
 code check now spends most of its wall time waiting for a build slot (2026-12-01).
@@ -303,6 +304,35 @@ addon without `--target` saves about 265 CPU-s cold, nothing warm. **Left open**
 Linux `rust fin-codecs` reruns the 353 tests `rust tests` already ran, 97 s of build after a
 fin-core edit plus 47 s of tests, for the crate built in its own resolution.
 
+### 2026-12-02: incremental gates (#1050)
+
+**Problem.** A warm `pnpm gates` took 41-52 s even when nothing it reads had changed: a rerun
+after a rejection, a revert, or a Rust-only change that still ran the 17 s typecheck.
+**Change.** `scripts/gate-cache.mjs` keys each step by a sha256 over the step, the platform, Node,
+the steering environment (`FIN_*`, `RUST*`, `CARGO_*` but the target dir), the content of the
+working tree as it is on disk (`git ls-files -s`, with every path `git status` reports hashed from
+disk; untracked files count, marked as such, ignored ones do not), what pnpm last installed
+(`node_modules/.pnpm/lock.yaml`) and the range's commits. A passed step leaves
+an empty file named by its key in `~/.cache/finisher/gates` (shared by worktrees, pruned after 14
+days); a later run at the same key skips it and names it. A step can declare narrower inputs: the
+typecheck reads no `.rs` or `.md` files, the Rust format check only `.rs`, `.toml`, `Cargo.lock` and
+`scripts/`; a declared step also ignores history. A step is marked green only when its inputs are
+the same after the run as before it. Off in CI and the land check (`CI` set; land-check.sh exports
+`CI=true`), for `--fast` and `--scope`, with `FIN_GATES_CACHE=0`, during a merge conflict, when
+a submodule has changes of its own and with an untracked directory (a nested repository); cargo
+deny (network advisories) and check-pack-files (`pnpm pack` lists ignored build outputs) are never
+cached.
+**Numbers** (M-series Mac, warm target dir, one sample each, other lanes' work beside it): no
+change 41-52 s -> 0-1 s; after reverting an edit 1 s; one `crates/fin-text` file 52 s -> 35 and
+39 s (typecheck skipped); one `apps/finisherd` file 41 s -> 36 s (the format check skipped).
+Serially the warm steps sum to 55 s, of which typecheck is 17 s and the format check 6.6 s; every
+cargo step is under 1.1 s warm, so cargo's own fingerprints already make them cheap and the cache
+does not narrow them. **Trade-off.** Every undeclared step keys on the whole tree and the range,
+so a commit (a new HEAD) reruns them even when the tree is unchanged; narrowing one more step means
+reading what it opens, which is where a wrong declaration would hide a failure. Ignored files
+other than the install record are not keyed, and a file edited and put back during a run is not
+seen.
+
 ## Dead ends
 
 - **sccache across target dirs (Rust).** A crate with a build script gets
@@ -337,4 +367,4 @@ fin-core edit plus 47 s of tests, for the crate built in its own resolution.
   `rust fin-codecs` rerunning what `rust tests` ran (2026-12-02 entry).
 - TypeScript: the vitest pool (threads vs forks, isolation), sharding the slow analysis and media
   files (plan Task 9), caching the addon by source hash.
-- gates: incremental (skip checks whose inputs did not change).
+- gates: narrower inputs for more steps (the cache keys most of them on the whole tree and range).

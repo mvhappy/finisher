@@ -31001,7 +31001,7 @@
     },
     "TestQosParams": {
       "additionalProperties": false,
-      "description": "`test.qos`: reports its QoS class at the start (`before`), sends one progress, then\nwaits (checking cancel) until a `promote` raised it to utility or `waitMs` passed.",
+      "description": "`test.qos`: reports its QoS class at the start (`before`), sends one progress, then\nwaits (checking cancel) until a `promote` raised it to utility or `waitMs` passed\n(without it, 120 s: a hang backstop for a test that waits for its `promote`).",
       "properties": {
         "waitMs": {
           "format": "uint64",
@@ -31009,9 +31009,6 @@
           "type": "integer"
         }
       },
-      "required": [
-        "waitMs"
-      ],
       "type": "object"
     },
     "TestQosResult": {
