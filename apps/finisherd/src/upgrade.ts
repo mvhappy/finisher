@@ -34,6 +34,8 @@ import * as NetAddress from "effect/net/NetAddress";
 import * as Socket from "effect/socket/Socket";
 import { SocketServer, SocketServerError, SocketServerOpenError } from "effect/socket/SocketServer";
 import { WebSocketServer, type WebSocket } from "ws";
+import { MAX_INGEST_STREAMS } from "@finisher/contracts";
+import { type IngestRequestHandler, isIngestRequest } from "./ingest/http.ts";
 import { isMediaRequest, MAX_MEDIA_STREAMS, type MediaRequestHandler } from "./media/http.ts";
 import type { Principal } from "./principal.ts";
 import { principalKeyOf, type Tickets } from "./auth/tickets.ts";
@@ -164,6 +166,15 @@ export interface WebSocketServerOptions {
    * header timeout, but its socket still counts against its address's `perAddress`.
    */
   readonly media?: MediaRequestHandler;
+  /**
+   * Remote ingest's chunk route (plan 2026-11-28-remote-ingest Task 6): `PUT`/`HEAD
+   * /ingest/<sessionId>` and every other path under `/ingest`, before `onRequest`, as `media`.
+   * Its bodies are why the listener has no request timeout (the header timeout and the
+   * pre-upgrade pool's timer stay), and an `Expect: 100-continue` request is answered by it.
+   */
+  readonly ingest?: IngestRequestHandler;
+  /** How long a kept-alive socket may sit idle between requests (Node's `keepAliveTimeout`; tests). */
+  readonly keepAliveTimeoutMs?: number;
   /** The port to listen on (default 0: any). */
   readonly port?: number;
   /** TLS (5B's remote listener): `node:https` with this key and certificate, TLS 1.2 or later. */
@@ -268,25 +279,49 @@ export const makeTicketedWebSocketServer = (options: WebSocketServerOptions) =>
           res.end(status === 426 ? JSON.stringify({ protocol: SERVER_PROTOCOL }) : "");
         };
         const front = options.onRequest ?? plain;
-        const media = options.media;
-        const route =
-          media === undefined
-            ? front
-            : (req: IncomingMessage, res: ServerResponse) =>
-                isMediaRequest(req.url)
-                  ? media(req, res, () => {
-                      // Over TLS the request comes on the `TLSSocket`; the pool tracked its raw socket (`_parent`).
-                      const socket = req.socket as Duplex & { _parent?: Duplex };
-                      (unauthenticated.get(socket) ?? unauthenticated.get(socket._parent as Duplex))?.served();
-                    })
-                  : front(req, res);
-        const opts = { headersTimeout: timeout, requestTimeout: timeout, connectionsCheckingInterval: 1000 };
+        const { media, ingest } = options;
+        // A raw route's request whose token checks out: its socket leaves the pre-upgrade pool.
+        const served = (req: IncomingMessage) => () => {
+          // Over TLS the request comes on the `TLSSocket`; the pool tracked its raw socket (`_parent`).
+          const socket = req.socket as Duplex & { _parent?: Duplex };
+          (unauthenticated.get(socket) ?? unauthenticated.get(socket._parent as Duplex))?.served();
+        };
+        // Every request but a chunk's `PUT` must arrive whole within the timeout: with the
+        // listener's `requestTimeout` off, a served socket (out of the pool) could otherwise hold
+        // a front request open by trickling its body.
+        const deadline = (req: IncomingMessage) => {
+          const t = setTimeout(() => {
+            if (!req.complete) req.socket.destroy();
+          }, timeout);
+          t.unref();
+          const clear = () => clearTimeout(t);
+          req.once("end", clear);
+          req.once("close", clear);
+        };
+        const routeOf = (expectContinue: boolean) => (req: IncomingMessage, res: ServerResponse) => {
+          if (ingest !== undefined && isIngestRequest(req.url)) {
+            if (req.method?.toUpperCase() !== "PUT") deadline(req);
+            return ingest(req, res, served(req), expectContinue);
+          }
+          deadline(req);
+          // Node's own answer to `Expect: 100-continue` for every other route.
+          if (expectContinue) res.writeContinue();
+          return media !== undefined && isMediaRequest(req.url) ? media(req, res, served(req)) : front(req, res);
+        };
+        const route = routeOf(false);
+        // `requestTimeout` would cover a request's body too, and a chunk's body may take minutes
+        // (ingest cuts its own by pace): off. `headersTimeout` still bounds every request's
+        // headers, `deadline` every other request's body, and the pool's timer every socket no
+        // token has checked out.
+        const opts = { headersTimeout: timeout, requestTimeout: 0, connectionsCheckingInterval: 1000, ...(options.keepAliveTimeoutMs === undefined ? {} : { keepAliveTimeout: options.keepAliveTimeoutMs }) };
         const server: Server =
           options.tls === undefined
             ? createServer(opts, route)
             : (createHttpsServer({ ...opts, key: options.tls.key, cert: options.tls.cert, minVersion: "TLSv1.2" }, route) as unknown as Server);
+        // An `Expect: 100-continue` request is told to go on by its route (ingest: once its checks pass).
+        server.on("checkContinue", routeOf(true));
         // A backstop only: the caps below decide first.
-        server.maxConnections = maxUnauthenticated + maxWebSockets + (media === undefined ? 0 : MAX_MEDIA_STREAMS);
+        server.maxConnections = maxUnauthenticated + maxWebSockets + (media === undefined ? 0 : MAX_MEDIA_STREAMS) + (ingest === undefined ? 0 : MAX_INGEST_STREAMS);
         return server;
       }),
       (server) =>

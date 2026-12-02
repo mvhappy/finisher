@@ -3,7 +3,7 @@
 //! transaction, against `Store::with_guard`'s guard. A refusal (`BRANCH_NOT_ALLOWED`,
 //! `BRANCH_PROTECTED`) writes nothing and leaves the txId free for a retry that may write.
 
-mod integration_support;
+use crate::integration_support;
 
 use fin_core::{CommittedTx, CoreError, Op, SCHEMA_VERSION, Tx};
 use fin_store::{

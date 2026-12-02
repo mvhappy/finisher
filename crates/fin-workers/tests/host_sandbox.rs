@@ -7,7 +7,7 @@
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 #![allow(clippy::disallowed_methods)]
 
-mod host_support;
+use crate::host_support;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

@@ -1,7 +1,7 @@
 //! Store integration (plan Task 11): open, tick, read-only states and following, with two or
 //! more servers (one server-data dir each) on one project folder.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 

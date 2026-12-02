@@ -90,6 +90,39 @@ export function fakeCheckEngine(staged: (p: Params) => boolean = () => true) {
   return { engine: engine as unknown as CheckEngine, jobs, calls, flags, pass, fail, pauseAll };
 }
 
+/**
+ * `fake`'s engine whose waits end only when their job ends or the test runs one out (`expireFirst`:
+ * the job's oldest wait still running fails `WAIT_TIMEOUT`), never by the clock: a test about the
+ * order of two waits sets it, rather than racing two timers under load (#1035). `waiting` counts
+ * the waits running on a job, so a test syncs on each being registered.
+ */
+export function heldWaits(fake: ReturnType<typeof fakeCheckEngine>) {
+  const waits: { readonly id: string; readonly expire: () => void }[] = [];
+  const engine: CheckEngine = {
+    ...fake.engine,
+    wait: (ids) =>
+      Effect.flatMap(
+        Effect.promise(() => {
+          const job = fake.jobs.find((j) => j.id === ids[0]) as FakeJob;
+          let w!: (typeof waits)[number];
+          return new Promise<JobView | undefined>((resolve) => {
+            w = { id: job.id, expire: () => resolve(undefined) };
+            waits.push(w);
+            void job.done.then(resolve);
+          }).finally(() => waits.splice(waits.indexOf(w), 1));
+        }),
+        (done) => (done === undefined ? Effect.fail(finError("WAIT_TIMEOUT", "the test ran the wait out")) : Effect.succeed([done])),
+      ),
+  };
+  return {
+    engine,
+    /** How many waits on `job` are running. */
+    waiting: (job: FakeJob) => waits.filter((w) => w.id === job.id).length,
+    /** Runs out `job`'s oldest running wait. */
+    expireFirst: (job: FakeJob) => waits.find((w) => w.id === job.id)?.expire(),
+  };
+}
+
 /** A pass of an SVG check's params (64 × 32, no fonts; the faces asked for). */
 export const svgPass = (p: Params) => ({
   fingerprint: p.fingerprint,

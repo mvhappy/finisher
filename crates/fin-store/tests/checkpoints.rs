@@ -3,7 +3,7 @@
 //! at a checkpoint; `undo --to` as one undo record for the author's units after it, all or
 //! nothing, reversed whole by one redo; dry runs, retries, followers and a rebuild.
 
-mod integration_support;
+use crate::integration_support;
 
 use fin_core::branch::BranchState;
 use fin_core::{CommittedTx, CoreError, Edge, Link, Op, Project, Rational, SCHEMA_VERSION, Tx};

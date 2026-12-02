@@ -4,8 +4,8 @@
 // Tests build fixtures by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
-mod media_support;
-mod support;
+use crate::media_support;
+use crate::support;
 
 use fin_jobs::HostMsg;
 use fin_media::jobs::{Bound, InputName, LookResult};
