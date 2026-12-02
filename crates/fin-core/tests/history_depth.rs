@@ -2,7 +2,7 @@
 //! cycles, and long or looping origin chains, plan on a 2 MiB stack (a libuv worker's, where
 //! fin-node runs history as napi async tasks) without recursing per record.
 
-mod common;
+use crate::common;
 
 use common::memlog::MemLog;
 use common::*;

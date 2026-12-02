@@ -2,7 +2,7 @@
 //! the items it meets plus one linear pass per track, not items × transitions. 20,000 items
 //! with 10,000 transitions per track; the bounds are generous (debug builds, slow machines).
 
-mod eval_common;
+use crate::eval_common;
 
 use std::time::{Duration, Instant};
 

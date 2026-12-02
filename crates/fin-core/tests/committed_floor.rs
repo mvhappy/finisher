@@ -3,7 +3,7 @@
 //! same protocol that predates the key (no `deny_unknown_fields` on `CommittedTx` or `Project`)
 //! still reads both a record and a served snapshot (`minModelSchemaVersion`).
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

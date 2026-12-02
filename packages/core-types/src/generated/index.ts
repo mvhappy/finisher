@@ -1940,47 +1940,52 @@ export type HookOnTimeout = "allow" | "block";
  * via the `definition` "ContributionKind".
  */
 export type ContributionKind =
-  | "fontCatalogs"
-  | "captionStyles"
-  | "commands"
-  | "hooks"
-  | "skills"
-  | "prompts"
-  | "roles"
-  | "rubrics"
-  | "analyzers"
-  | "providers"
-  | "codecBackends"
-  | "matteProducers"
-  | "audioProcessors"
-  | "luts"
-  | "effects"
-  | "transitions"
-  | "lottieTemplates"
-  | "formatTemplates"
-  | "exportPresets"
-  | "qaProfiles"
-  | "duckingRules"
-  | "editPresets"
-  | "ui.surfaces"
-  | "ui.inspectors"
-  | "ui.overlays"
-  | "ui.railItems"
-  | "ui.menus"
-  | "ui.keybindings"
-  | "ui.keymaps"
-  | "ui.themes"
-  | "ui.layouts"
-  | "ui.panels"
-  | "ui.handles"
-  | "ui.tools"
-  | "ui.overlays.clip"
-  | "ui.editors"
-  | "ui.surfaces.cards"
-  | "agentProviders"
-  | "slots"
-  | "fileCommands"
-  | "embedders";
+  | (
+      | "fontCatalogs"
+      | "captionStyles"
+      | "commands"
+      | "hooks"
+      | "skills"
+      | "prompts"
+      | "roles"
+      | "rubrics"
+      | "analyzers"
+      | "providers"
+      | "codecBackends"
+      | "matteProducers"
+      | "audioProcessors"
+      | "luts"
+      | "effects"
+      | "transitions"
+      | "lottieTemplates"
+      | "formatTemplates"
+      | "exportPresets"
+      | "qaProfiles"
+      | "duckingRules"
+      | "editPresets"
+      | "ui.surfaces"
+      | "ui.inspectors"
+      | "ui.overlays"
+      | "ui.railItems"
+      | "ui.menus"
+      | "ui.keybindings"
+      | "ui.keymaps"
+      | "ui.themes"
+      | "ui.layouts"
+      | "ui.panels"
+      | "ui.handles"
+      | "ui.tools"
+      | "ui.overlays.clip"
+      | "ui.editors"
+      | "ui.surfaces.cards"
+      | "agentProviders"
+      | "slots"
+      | "fileCommands"
+      | "embedders"
+    )
+  | "settings"
+  | "profiles"
+  | "suggestions";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ProjectId".
@@ -3898,6 +3903,21 @@ export type SandboxProfile = "agent" | "hook" | "worker" | "plugin";
  */
 export type SessionTrigger = "user" | "savedPrompt" | "subagent" | "hook" | "eval";
 /**
+ * A layer a setting may be set in (§3.12; owner answer 3 names the spec body's `workspace`
+ * layer `server`, which the decoder still accepts).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SettingScope".
+ */
+export type SettingScope = "server" | "user" | "project";
+/**
+ * What a setting's value is.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SettingType".
+ */
+export type SettingType = ("bool" | "int" | "number") | "string" | "enum" | "secretRef";
+/**
  * A contribution kind's stability mark (fc §3.14): a manifest contributing a `preview` kind
  * lists it in its `preview` key, and its install plan warns `previewApi {kinds}`.
  *
@@ -4085,6 +4105,15 @@ export interface AclGrant {
   path: string;
   scope: AclScope;
   trustee: AclTrustee;
+}
+/**
+ * `profiles.active` as a layer stores it: qualified profile ids, later entries winning.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ActiveProfiles".
+ */
+export interface ActiveProfiles {
+  active: string[];
 }
 /**
  * Who caused an entry: a person, an agent (with its session and the tool call that ran
@@ -8787,6 +8816,30 @@ export interface Ctx {
   branch?: BranchId;
   project?: ProjectId;
   txId?: IdRef;
+}
+/**
+ * One layer's customisation: the `customise` key of `settings.json` (`user`), the whole
+ * `server/customise.json` (`server`), and the `local` layer's rows.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CustomiseDoc".
+ */
+export interface CustomiseDoc {
+  /**
+   * Aliases by alias kind, then short name, to a qualified id.
+   */
+  names?: {
+    [k: string]: {
+      [k: string]: string;
+    };
+  };
+  profiles?: ActiveProfiles;
+  /**
+   * Kernel values by key (`ui.theme`), and plugin settings by `@pub/name:<key>`.
+   */
+  values?: {
+    [k: string]: unknown;
+  };
 }
 /**
  * Everything the TypeScript mirror and the reference page are generated from.
@@ -14150,6 +14203,18 @@ export interface PluginFile {
   path: string;
 }
 /**
+ * The plugins a profile offers (§4.7): only those it lists, or all except them. Each entry is
+ * `@publisher/*` or a plugin id; exactly one of the two is set (an explicit `null` is a schema
+ * error, never read as absent).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginFilter".
+ */
+export interface PluginFilter {
+  except?: string[];
+  only?: string[];
+}
+/**
  * Everything a registry signs about one plugin.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -14798,6 +14863,73 @@ export interface ProbeFailure {
   code: string;
   details?: unknown;
   message: string;
+}
+/**
+ * A named, switchable fragment of customisation (§4.7), `@publisher/name:<name>`. It applies
+ * inside the layer that defines it and only fills in what that layer does not set.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ProfileContribution".
+ */
+export interface ProfileContribution {
+  /**
+   * `[a-z0-9][a-z0-9-]{0,63}`, unique in the pack.
+   */
+  name: string;
+  names?: {
+    [k: string]: {
+      [k: string]: string;
+    };
+  };
+  /**
+   * Narrows what plugins offer; never grants, enables or stops a hook.
+   */
+  plugins?: PluginFilter;
+  /**
+   * A message key in the `en` catalogue.
+   */
+  title: string;
+  values?: {
+    [k: string]: unknown;
+  };
+}
+/**
+ * `finisher.customise.json` (§4.6), applied only while the project is trusted for it
+ * (`customiseHash`, 8I Task 8). Only `projectSettable` keys and aliases apply.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ProjectCustomise".
+ */
+export interface ProjectCustomise {
+  names?: {
+    [k: string]: {
+      [k: string]: string;
+    };
+  };
+  plugins?: ProjectPlugins;
+  /**
+   * One more profile, applied in the `project` layer with the project's limits.
+   */
+  profile?: string;
+  values?: {
+    [k: string]: unknown;
+  };
+}
+/**
+ * What a project file says about plugins: it recommends and narrows, never installs or enables.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ProjectPlugins".
+ */
+export interface ProjectPlugins {
+  /**
+   * Plugin ids not offered in this project (their hooks keep running).
+   */
+  disable?: string[];
+  /**
+   * Plugin ids offered as suggestions labelled as the project file's.
+   */
+  recommend?: string[];
 }
 /**
  * `project.snapshot`: one page of the call's project and branch at the job's pinned `rev`,
@@ -15764,6 +15896,56 @@ export interface SetAside {
   txId: string;
 }
 /**
+ * One of a plugin's own settings (§3.12), `@publisher/name:<key>`; a plugin reads only its own
+ * keys, in `PluginContext.settings` (8I Task 12).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SettingContribution".
+ */
+export interface SettingContribution {
+  /**
+   * Whether a non-human caller of `customise.get` sees it; not by default.
+   */
+  agentVisible?: boolean;
+  /**
+   * The plugin's default, of `type` and within the bounds.
+   */
+  default: unknown;
+  /**
+   * A message key in the `en` catalogue.
+   */
+  description: string;
+  /**
+   * `[a-z][A-Za-z0-9]*` segments joined by `.`, at most 64 bytes, unique in the plugin.
+   */
+  key: string;
+  /**
+   * The greatest value of an `int` or `number`.
+   */
+  max?: number;
+  /**
+   * A `string`'s most characters, 1 to 1024 (8I Decision 6).
+   */
+  maxLength?: number;
+  /**
+   * The least value of an `int` or `number`.
+   */
+  min?: number;
+  /**
+   * The layers that may set it, each once, at least one.
+   */
+  scope: SettingScope[];
+  /**
+   * A message key in the `en` catalogue.
+   */
+  title: string;
+  type: SettingType;
+  /**
+   * An `enum`'s values, each once.
+   */
+  values?: string[];
+}
+/**
  * `media.shaderCache` v1 takes no params, by design: what it writes is native code every
  * confined media worker loads, so nothing a client says may shape it (it is only ever
  * submitted by `finisherd`, as the `system` owner).
@@ -15891,6 +16073,27 @@ export interface StripSprite {
 export interface StripTile {
   at: Rational;
   frame: number;
+}
+/**
+ * Values and aliases a pack proposes for a person's `user` layer (§3.5, §4.5): listed in the
+ * install plan and written only for the entries the person ticks.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SuggestionContribution".
+ */
+export interface SuggestionContribution {
+  names?: {
+    [k: string]: {
+      [k: string]: string;
+    };
+  };
+  /**
+   * A message key in the `en` catalogue.
+   */
+  title: string;
+  values?: {
+    [k: string]: unknown;
+  };
 }
 /**
  * `media.svgCheck` v2: check the SVG in `in/svg.svg`, whose BLAKE3 is `blake3` (the identity

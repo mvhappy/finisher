@@ -20,6 +20,10 @@
 // GIT_DIR / GIT_INDEX_FILE would redirect it). A kill of this process alone (not its build step)
 // leaves the worktree registered until the next run's drop() or `--clean` removes it. The CI pnpm store is seeded from the pin's lockfile
 // before the offline install (`pnpm fetch` in the old tree), which is CI's job, not this script's.
+// FIN_SKEW_CLIENT_ONLINE=1 installs online instead (still `--frozen-lockfile`, so the same
+// packages, integrity-checked): the merge queue's machines check each package's age through their
+// registry (pnpm's minimum-release-age), which needs metadata `pnpm fetch` does not cache, so an
+// offline install fails there with ERR_PNPM_NO_OFFLINE_META (scripts/land-client-gates.mjs).
 import { spawnSync } from "node:child_process";
 import { pnpmSync } from "./run-pnpm.mjs";
 import { constants as osConstants } from "node:os";
@@ -266,7 +270,7 @@ export async function buildSkewClient({ root, env = process.env, log = console.l
       tools = env.FIN_TOOLS_ROOT; // no wasm-bindgen locked there: its build says what it needs
     }
     const child = oldTreeEnv(env, { target: join(out, "target"), tools, locked });
-    step(src, child, "pnpm", ["install", "--frozen-lockfile", "--offline"]);
+    step(src, child, "pnpm", ["install", "--frozen-lockfile", ...(env.FIN_SKEW_CLIENT_ONLINE === "1" ? [] : ["--offline"])]);
     step(src, child, process.execPath, ["scripts/build-wasm.mjs"]);
     step(src, child, process.execPath, ["scripts/build-preview.mjs"]);
     const sha = await verify(src, pin);

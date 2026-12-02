@@ -119,7 +119,7 @@ Gates 3 and 4 need nothing that is not built. **fin-core's diagnostics name tabl
 | **Agent roles** (`editor`, `critic`, `fixer`, `clip-finder`, `caption-stylist`, `colourist`, `mixer`) | files in `apps/finisherd/src/agent/roles/*.json`, read at start (agent §6.2, built 7B) | **`@finisher/agents`**, contributing `roles` | P0 (§8.1) |
 | **Saved prompt `make-shorts`** | `agent/prompts/*.json` (agent §6.4, built 7B) | `@finisher/agents`, contributing `prompts` | P0 |
 | **`fin guide` skills** | files in `apps/finisherd/src/agent/skills/*.md` (built, 7G) | `@finisher/agents`, contributing `skills` | P0 (§8.1) |
-| **Format templates** (`social-9x16-1080p`, `master-16x9-1080p`, `master-16x9-2160p`, `av1-web`) | JSON files compiled into `fin-media` (`export/templates/*.json`, read by `template::first_party()`; built, 6E plan Decision 2) | **`@finisher/formats`**, contributing `formatTemplates` | P0 (§14.0 answer 2, §8.1) |
+| **Format templates** (`social-9x16-1080p`, `master-16x9-1080p`, `master-16x9-2160p`, `av1-web`) | JSON files compiled into `fin-media` until P0 Task 9; now none: the pack's files in `resources/plugins/bundled/formats` (6E plan Decision 2; P0 Tasks 8–9) | **`@finisher/formats`**, contributing `formatTemplates` | P0 (§14.0 answer 2, §8.1) |
 | QA profiles, critic rubrics | not built (sub-project 10) | `@finisher/review`, contributing `qaProfiles`, `rubrics` | sub-project 10 |
 | Lottie and caption template packs, edit presets, ducking rules | not built | content packs (already the plan, pl §4.2) | sub-project 11, 8D |
 | Default theme, keymap and layout | not built | **`@finisher/ui-defaults`**, contributing `ui.themes`, `ui.keymaps`, `ui.layouts` | sub-project 9 |
@@ -133,7 +133,7 @@ Gates 3 and 4 need nothing that is not built. **fin-core's diagnostics name tabl
 
 **Each new bundled pack needs a row in `fin-core`'s closed `BUNDLED_PLUGINS` name table** (exempt from gate 3, §2.4: it names, never authorises) (`crates/fin-core/src/events/plugin_names.rs`, pl §11; today it holds `finisher/captions-basic`, `finisher/formats` and `finisher/speech`), in the batch that adds the pack.
 
-**No kernel fallback hides a disabled pack.** With `@finisher/formats` disabled, `fin render` without a template it can resolve fails with `NAME_UNQUALIFIED` and the pack to enable in its `fix`; the kernel keeps no template of its own once that pack exists (until then, under question 2's fallback, 6E's compiled-in templates remain). The same holds for roles: with `@finisher/agents` disabled, `editor` does not resolve.
+**No kernel fallback hides a disabled pack.** With `@finisher/formats` disabled, `fin render` without a template it can resolve fails with `NAME_UNQUALIFIED` and the pack to enable in its `fix`; the kernel keeps no template of its own (built, P0 Task 9). The same holds for roles: with `@finisher/agents` disabled, `editor` does not resolve.
 
 **What stays kernel on purpose:** the built-in effect kinds `colorAdjust`, `lut`, `blur` and the 6C audio effect kinds (they are `fin-core`'s `&'static` ParamSpecs, valid in every project without a pin, pl §10.4), the base font catalog (packs may add, never shadow, pl §4.2), the native `.otio` adapter (D12), and the three agent providers (§2.6).
 
