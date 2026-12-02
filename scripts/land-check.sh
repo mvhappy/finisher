@@ -199,6 +199,7 @@ export LAND_VITEST_JSON="$results/vitest-report.json"
 t0=$(date +%s)
 finish() {
   local rc=$? f unfinished=""
+  ! declare -F exclusive_off >/dev/null || exclusive_off
   # A step that started and wrote no summary line was killed (it, its group or the check): never a pass.
   for f in "$results"/*.name; do
     [ -f "$f" ] && [ ! -f "${f%.name}.line" ] && unfinished+="$(cat "$f")"$'\n'
@@ -405,10 +406,25 @@ rerun_step() { # id name rerun-command
   return 1
 }
 
+# The tests group holds the host (land-runner only): while it runs, LAND_TESTS_ACTIVE_FILE holds this
+# check's PID, and `heavy` on this host holds back lane builds that are not part of this check (dotfiles' heavy,
+# HEAVY_EXCLUSIVE_FILE). Written atomically, removed when the group ends and on every exit (finish).
+exclusive_on() {
+  [ -n "${LAND_TESTS_ACTIVE_FILE:-}" ] && [ "$1" = "${LAND_EXCLUSIVE_GROUP:-tests}" ] || return 0
+  mkdir -p "$(dirname "$LAND_TESTS_ACTIVE_FILE")" 2>/dev/null &&
+    printf '%s\n' "$$" > "$LAND_TESTS_ACTIVE_FILE.$$" && mv -f "$LAND_TESTS_ACTIVE_FILE.$$" "$LAND_TESTS_ACTIVE_FILE" ||
+    echo "land-check: could not write the tests-group marker $LAND_TESTS_ACTIVE_FILE (lane builds are not held back)" >&2
+}
+exclusive_off() { # only our own marker: another runner's check on this host may hold the file
+  [ -n "${LAND_TESTS_ACTIVE_FILE:-}" ] || return 0
+  rm -f "$LAND_TESTS_ACTIVE_FILE.$$" 2>/dev/null
+  [ "$(head -n 1 "$LAND_TESTS_ACTIVE_FILE" 2>/dev/null)" != "$$" ] || rm -f "$LAND_TESTS_ACTIVE_FILE"
+}
 pending="" pending_group=""
 flush() {
   [ -n "$pending" ] || return 0
   local rc=0 first=$n name run rerun i=0 id
+  exclusive_on "$pending_group"
   if [ "$(wc -l <<< "$pending")" -gt 1 ] && [ "${LAND_CHECK_SERIAL:-0}" != 1 ]; then group "$pending" || rc=$?
   else
     local r
@@ -426,6 +442,7 @@ flush() {
     done <<< "$pending"
   fi
   pending="" pending_group=""
+  exclusive_off
   outcome "$rc"
 }
 while IFS=$'\t' read -r name grp run rerun; do
