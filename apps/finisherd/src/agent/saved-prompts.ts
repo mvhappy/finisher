@@ -9,6 +9,11 @@
 //   wrote. A bundled prompt that does not load fails the server's start (as a role does); a
 //   settings or project prompt that does not load is left out and reported (`invalid`), never
 //   silently, and never the whole list.
+// - **Where the schema lives** (8J Task 7): in Rust, `fin_plugin_api::definitions`
+//   (`SavedPrompt`, generated into `@finisher/core-types` and the contracts), reached through
+//   fin-node's `parseSavedPrompt`: the shape, the parameters and the template's slots are checked
+//   there (a refusal is `INVALID_REQUEST {source, field, reason, problem}`, `problem` the crate's
+//   stable word); the role and the mode against its ceiling are checked here.
 // - **Templates are data.** `{{name}}` names a declared parameter and nothing else: no
 //   expressions, no code. A `{{` that is not exactly a declared name's slot is refused at load.
 //   Substitution is one pass over the template, so a value holding `{{x}}` is not expanded.
@@ -27,8 +32,8 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { AGENT_TEXT_MAX, type ErrorDetails, type ListedSavedPrompt, type ProjectRulesStatus, PROMPT_STRING_MAX, SavedPrompt, type SavedPromptParam, type SavedPromptSource } from "@finisher/contracts";
-import { Schema } from "effect";
+import { AGENT_TEXT_MAX, type ErrorDetails, type ListedSavedPrompt, type ProjectRulesStatus, PROMPT_STRING_MAX, type SavedPrompt, type SavedPromptParam, type SavedPromptSource } from "@finisher/contracts";
+import { parseSavedPrompt } from "@finisher/fin-node";
 import { finError } from "../errors.ts";
 import { readAgentSettings } from "./settings.ts";
 import { MODE_RANK, type Role } from "./roles.ts";
@@ -45,63 +50,19 @@ const NOFOLLOW = constants.O_NOFOLLOW ?? 0;
 const SLOT = /\{\{([a-z][A-Za-z0-9]{0,31})\}\}/g;
 const firstLine = (e: unknown) => (e instanceof Error ? e.message : String(e)).split("\n")[0]!.replace(/\s+/g, " ").trim();
 
-function invalid(source: string, field: string, reason: string): never {
-  throw finError("INVALID_REQUEST", `saved prompt (${source}): ${field === "" ? "" : `${field}: `}${reason}`, { source, field, reason }, "a saved prompt is {name, title, role, mode, template, params} (agent/saved-prompts.ts)");
+function invalid(source: string, field: string, reason: string, problem?: string): never {
+  throw finError("INVALID_REQUEST", `saved prompt (${source}): ${field === "" ? "" : `${field}: `}${reason}`, { source, field, reason, ...(problem === undefined ? {} : { problem }) }, "a saved prompt is {name, title, role, mode, template, params} (fin_plugin_api::definitions)");
 }
 
-/** A prompt decoded and checked (role, mode, parameters, template slots); `INVALID_REQUEST` otherwise. */
+/** A prompt decoded and checked (shape, parameters and template slots in Rust; its role and mode here); `INVALID_REQUEST` otherwise. */
 export function loadPrompt(raw: unknown, source: string, roles: ReadonlyMap<string, Role>): SavedPrompt {
-  let p: SavedPrompt;
-  try {
-    p = Schema.decodeUnknownSync(SavedPrompt)(raw, { onExcessProperty: "error" });
-  } catch (e) {
-    return invalid(source, "", firstLine(e));
-  }
+  const parsed = parseSavedPrompt(JSON.stringify(raw) ?? "null");
+  if (!parsed.ok) return invalid(source, parsed.field, parsed.message, parsed.reason);
+  const p = parsed.definition as SavedPrompt;
   const role = roles.get(p.role);
-  if (role === undefined) invalid(source, "role", `no agent role named ${p.role}`);
-  if (MODE_RANK[p.mode] > MODE_RANK[role.modeCeiling]) invalid(source, "mode", `the ${role.name} role works in ${role.modeCeiling} mode at most`);
-  const declared = new Set<string>();
-  for (const q of p.params) {
-    if (declared.has(q.name)) invalid(source, `params.${q.name}`, "is declared twice");
-    if (Object.hasOwn(Object.prototype, q.name)) invalid(source, `params.${q.name}`, "is the name of an Object.prototype member");
-    declared.add(q.name);
-    checkParam(q, source);
-  }
-  const widest = new Map(p.params.map((q) => [q.name, widestValue(q)]));
-  let worst = 0;
-  const rest = p.template.replace(SLOT, (_, n: string) => {
-    if (!declared.has(n)) invalid(source, "template", `{{${n}}} is not a declared parameter`);
-    worst += widest.get(n)!;
-    return "";
-  });
-  if (rest.includes("{{")) invalid(source, "template", "a {{ that is not exactly a declared parameter's {{name}} slot (templates have no expressions)");
-  if (rest.length + worst > AGENT_TEXT_MAX) invalid(source, "template", `prompt ${p.name} could expand past ${AGENT_TEXT_MAX} characters (the template's ${rest.length} plus each slot's longest value)`);
+  if (role === undefined) invalid(source, "role", `no agent role named ${p.role}`, "unknownRole");
+  if (MODE_RANK[p.mode] > MODE_RANK[role.modeCeiling]) invalid(source, "mode", `the ${role.name} role works in ${role.modeCeiling} mode at most`, "aboveCeiling");
   return p;
-}
-
-/** The most characters a run can put in one slot of `q`. */
-function widestValue(q: SavedPromptParam): number {
-  if (q.type === "int") return 17;
-  if (q.type === "enum") return Math.max(0, ...(q.values ?? []).map((v) => v.length));
-  return PROMPT_STRING_MAX;
-}
-
-function checkParam(q: SavedPromptParam, source: string): void {
-  const at = `params.${q.name}`;
-  if (q.type === "enum") {
-    if (q.values === undefined || q.values.length === 0) invalid(source, at, "an enum needs values");
-    if (new Set(q.values).size !== q.values.length) invalid(source, at, "values repeat");
-    if (q.min !== undefined || q.max !== undefined) invalid(source, at, "only an int has min and max");
-  } else if (q.values !== undefined) invalid(source, at, "only an enum has values");
-  if (q.type !== "int" && (q.min !== undefined || q.max !== undefined)) invalid(source, at, "only an int has min and max");
-  if (q.min !== undefined && q.max !== undefined && q.min > q.max) invalid(source, at, "min is above max");
-  if (q.default !== undefined) {
-    try {
-      coerce(q, q.default);
-    } catch {
-      invalid(source, at, "its default does not satisfy the parameter");
-    }
-  }
 }
 
 /** `value` as the parameter's typed string, or throws a reason (`required`, `notInt`, `outOfRange`, ...). */
@@ -123,7 +84,7 @@ function coerce(q: SavedPromptParam, value: unknown): string {
 }
 
 /** The first prompt for a run: the template with each slot's typed value; `AGENT_ARGS` naming the field. */
-export function expand(p: SavedPrompt, given: Readonly<Record<string, unknown>>): string {
+export function expand(p: Pick<SavedPrompt, "name" | "template"> & { readonly params: readonly SavedPromptParam[] }, given: Readonly<Record<string, unknown>>): string {
   const args = (field: string, reason: string, extra: Partial<ErrorDetails["AGENT_ARGS"]> = {}) =>
     finError("AGENT_ARGS", `saved prompt ${p.name}: parameter ${field}: ${reason}`, { prompt: p.name, field, reason, ...extra }, `give ${field} as the prompt's parameter list says (finisherd agent prompts)`);
   const known = new Map(p.params.map((q) => [q.name, q]));
@@ -192,7 +153,7 @@ const manifestHash = (files: readonly FileRead[]) => (files.length === 0 ? NO_FI
 function loadFile(f: FileRead, source: string, roles: ReadonlyMap<string, Role>): SavedPrompt {
   if (f.json === undefined) invalid(source, "", f.invalid ?? "unreadable");
   const p = loadPrompt(f.json, source, roles);
-  if (f.file !== `${p.name}.json`) invalid(source, "name", `must match the file name (${p.name}.json)`);
+  if (f.file !== `${p.name}.json`) invalid(source, "name", `must match the file name (${p.name}.json)`, "nameMismatch");
   return p;
 }
 

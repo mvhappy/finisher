@@ -20,6 +20,9 @@ use serde_json::Value;
 
 pub const BIN: &str = env!("CARGO_BIN_EXE_fin-workers");
 pub const WAIT: Duration = Duration::from_secs(10);
+/// A clocked host's wait for an event: no host deadline passes until the test moves the
+/// clock, so a correct run never comes near it; it only turns a hang into a failure.
+pub const HANG_BACKSTOP: Duration = Duration::from_secs(120);
 
 pub fn bin_dir() -> PathBuf {
     Path::new(BIN).parent().unwrap().to_path_buf()
@@ -36,11 +39,55 @@ pub fn timing() -> Timing {
     }
 }
 
+/// A clock only the test moves (`HostOptions::deadline_clock_for_test`).
+pub struct TestClock {
+    origin: Instant,
+    nanos: std::sync::atomic::AtomicU64,
+}
+
+impl TestClock {
+    pub fn new() -> TestClock {
+        TestClock {
+            origin: Instant::now(),
+            nanos: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    pub fn now(&self) -> Instant {
+        self.origin + self.offset()
+    }
+
+    /// The time the test has moved the clock by.
+    pub fn offset(&self) -> Duration {
+        Duration::from_nanos(self.nanos.load(std::sync::atomic::Ordering::SeqCst))
+    }
+
+    pub fn advance(&self, d: Duration) {
+        let n = u64::try_from(d.as_nanos()).expect("a test step");
+        self.nanos.fetch_add(n, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 pub struct TestHost {
     pub host: Host,
     rx: Receiver<HostEvent>,
     backlog: Vec<HostEvent>,
     pub dir: tempfile::TempDir,
+    /// The host's deadlines run on a [`TestClock`]: an event is waited for up to
+    /// [`HANG_BACKSTOP`], since no deadline passes until the test moves the clock
+    /// ([`host_clocked`]).
+    pub clocked: bool,
+}
+
+/// A host whose `hello`, hung and stall deadlines pass only when the test moves `clock`.
+pub fn host_clocked(clock: &Arc<TestClock>, f: impl FnOnce(&mut HostOptions)) -> TestHost {
+    let c = Arc::clone(clock);
+    let mut h = host_with(|o| {
+        o.deadline_clock_for_test = Some(Arc::new(move || c.now()));
+        f(o);
+    });
+    h.clocked = true;
+    h
 }
 
 pub fn host() -> TestHost {
@@ -73,6 +120,7 @@ pub fn host_observed(
         rx,
         backlog: Vec::new(),
         dir,
+        clocked: false,
     }
 }
 
@@ -145,12 +193,27 @@ impl TestHost {
     }
 
     /// The next event matching `pred`, keeping the others for later.
+    #[track_caller]
     pub fn next(&mut self, mut pred: impl FnMut(&HostEvent) -> bool) -> HostEvent {
         if let Some(i) = self.backlog.iter().position(&mut pred) {
             return self.backlog.remove(i);
         }
         let until = Instant::now() + WAIT;
         loop {
+            if self.clocked {
+                let e = self.rx.recv_timeout(HANG_BACKSTOP).unwrap_or_else(|_| {
+                    panic!(
+                        "hang: no matching event within the {HANG_BACKSTOP:?} backstop of a \
+                         clocked host; backlog {:?}",
+                        self.backlog
+                    )
+                });
+                if pred(&e) {
+                    return e;
+                }
+                self.backlog.push(e);
+                continue;
+            }
             let left = until.saturating_duration_since(Instant::now());
             let e = self.rx.recv_timeout(left).unwrap_or_else(|_| {
                 panic!(
@@ -166,6 +229,7 @@ impl TestHost {
     }
 
     /// The next event of `proc` other than `Spawned` and `Stderr`.
+    #[track_caller]
     pub fn next_of(&mut self, proc: ProcId) -> HostEvent {
         self.next(|e| {
             proc_of(e) == Some(proc)
@@ -173,6 +237,7 @@ impl TestHost {
         })
     }
 
+    #[track_caller]
     pub fn hello(&mut self, proc: ProcId) -> Hello {
         match self.next_of(proc) {
             HostEvent::Hello { hello, .. } => hello,
@@ -180,6 +245,7 @@ impl TestHost {
         }
     }
 
+    #[track_caller]
     pub fn message(&mut self, proc: ProcId) -> WorkerMsg {
         match self.next_of(proc) {
             HostEvent::Message { msg, .. } => msg,
@@ -187,6 +253,7 @@ impl TestHost {
         }
     }
 
+    #[track_caller]
     pub fn result(&mut self, proc: ProcId) -> Value {
         loop {
             match self.message(proc) {
@@ -197,7 +264,28 @@ impl TestHost {
         }
     }
 
+    /// Returns once `proc`'s stdout reader waits on its pipe again (`reader_waiting_for_test`).
+    /// A clocked test calls it after the worker's last event and before it moves the clock:
+    /// the reader marks the wait (on the test clock) only after it has handed the event on,
+    /// and a mark after the move starts the silence at the moved time, so the hung limit is
+    /// never reached (#1015). It yields, never sleeps; the backstop only turns a hang into a
+    /// failure.
+    #[track_caller]
+    pub fn until_reader_waits(&self, proc: ProcId) {
+        // wall-clock: the hang backstop (HANG_BACKSTOP), not a sync point.
+        let until = Instant::now() + HANG_BACKSTOP;
+        while !self.host.reader_waiting_for_test(proc) {
+            assert!(
+                Instant::now() < until,
+                "hang: the reader of {proc:?} did not wait on its pipe within the \
+                 {HANG_BACKSTOP:?} backstop"
+            );
+            std::thread::yield_now();
+        }
+    }
+
     /// The process's `Exit`, skipping its other events.
+    #[track_caller]
     pub fn exit(&mut self, proc: ProcId) -> ExitInfo {
         match self.next(|e| matches!(e, HostEvent::Exit { proc: p, .. } if *p == proc)) {
             HostEvent::Exit { info, .. } => info,

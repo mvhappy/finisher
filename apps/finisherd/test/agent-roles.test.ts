@@ -154,7 +154,8 @@ describe("role_invalid_fails_start", () => {
     const e = invalid(broken("editor.json", (r) => { r.rules = [{ id: "a", effect: "ask", command: "render" }, { id: "pricey", effect: "deny", command: "render", where: { mode: "draft", costOver: 5 } }]; }));
     expect(e.code).toBe("ROLE_INVALID");
     expect(e.details).toMatchObject({ file: "editor.json", field: "rules[1].where.costOver" });
-    expect(e.details?.reason).toMatch(/^notSupported: rule "pricey" names where.costOver/);
+    expect(e.details?.reason).toBe("notSupported");
+    expect((e as { message?: string }).message).toMatch(/rule "pricey" names where.costOver/);
     // No shipped role names it: the bundled roles load.
     for (const role of BUNDLED_ROLES.values()) for (const r of role.rules) expect(r.where?.costOver, `${role.name} ${r.id}`).toBeUndefined();
   });

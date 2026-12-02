@@ -259,7 +259,7 @@ export function makeHostCalls(h: HostCallsDeps) {
           return yield* analysisCalls.act(deps.analysis, analysisCall(deps, ctx, narrowed, branch), method, params);
         case "job.submit": {
           const c = analysisCall(deps, ctx, narrowed, branch);
-          return yield* submits.act(deps.jobs, job, ctx.owner, narrowed, params as unknown as JobSubmit, (fp) => analysisCalls.reaches(deps.analysis, c, fp), analysisCalls.admit);
+          return yield* submits.act(deps.jobs, { ...job, ...(ctx.host === undefined ? {} : { host: ctx.host }) }, ctx.owner, narrowed, params as unknown as JobSubmit, (fp) => analysisCalls.reaches(deps.analysis, c, fp), analysisCalls.admit);
         }
       }
     });
