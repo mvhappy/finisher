@@ -10,7 +10,7 @@
 //! Folders: `P` is home (A writes it, F follows); `Q` is a copy of it made "by a pull": its
 //! project file names `replicaOf`, and its `devices/` holds only B's claim.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 use std::path::PathBuf;

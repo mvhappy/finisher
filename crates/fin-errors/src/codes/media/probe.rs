@@ -402,6 +402,11 @@ pub struct CodecUnavailable {
     pub fourcc: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub r#where: Option<String>,
+    /// The browser preview names the proxy `tier` and the frame `index` too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -310,13 +310,9 @@ impl Gpu {
         }
         let adapter = found.adapter;
         let summary = summary_of(&adapter.get_info(), found.seen, found.pick, found.source);
-        Ok(Gpu::assemble(
-            device,
-            queue,
-            summary,
-            crate::luid::of(&adapter),
-            None,
-        ))
+        let gpu = Gpu::assemble(device, queue, summary, crate::luid::of(&adapter), None);
+        gpu.use_metal_archive_from_env();
+        Ok(gpu)
     }
 
     /// A `Gpu` over `device`, with the device-lost and uncaptured-error hooks every device

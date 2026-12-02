@@ -4,7 +4,7 @@
 //! prefix of it first; merges limited by `include` and `sourceUpTo`, and the review plan
 //! (plan 5E Task 3).
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 use std::path::PathBuf;
