@@ -42,3 +42,4 @@ export * from "./analysis-models.ts";
 export * from "./model-picker.ts";
 export * from "./analysis.ts";
 export * from "./ui-expr.ts";
+export * from "./customise.ts";

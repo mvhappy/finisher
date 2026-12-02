@@ -77,6 +77,23 @@ describe("audit details", () => {
     expect(auditDetailsValid("agent.project.trust", { ...row, customiseHash: "abc" })).toBe(false);
   });
 
+  test("customise_set_names_layer_and_key_never_a_free_value (8I Task 10)", () => {
+    const id = "01m6yfjx51brn5wdjt6gsrsq7g";
+    const ok = [
+      { rpc: "customise.set", layer: "user", key: "defaults.captions.style", value: "@acme/brand:bold" },
+      { layer: "server", key: "@acme/brand:watermark.opacity", value: 0.5 },
+      { layer: "local", key: "@acme/brand:watermark.on", value: true, projectId: id },
+      { layer: "project", key: "names.captionStyle.bold", value: "preset:bold", projectId: id, customiseHash: `sha256:${"c".repeat(64)}`, trustMoved: true },
+      { layer: "user", key: "profiles.active" },
+      { layer: "user", key: "ui.theme", removed: true },
+      { layer: "user", key: "@acme/tools:loud", value: false },
+    ];
+    for (const row of ok) expect(auditDetailsValid("customise.set", row), JSON.stringify(row)).toBe(true);
+    for (const bad of [{ layer: "folder" }, { layer: "managed" }, { key: "../etc/passwd" }, { key: "Ui.theme" }, { value: "/home/someone/file" }, { value: "a free sentence" }, { value: ["@a/b:c"] }, { value: { provider: "@a/b:c" } }, { customiseHash: "abc" }]) {
+      expect(auditDetailsValid("customise.set", bad), JSON.stringify(bad)).toBe(false);
+    }
+  });
+
   test("hook_block_details_are_closed", () => {
     const id = "01m6yfjx51brn5wdjt6gsrsq7g";
     const row = { event: "PreCommand", hookId: "no-friday-trims", layer: "project", session: id, projectId: id, rpc: "item.trim" };

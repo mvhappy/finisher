@@ -3,7 +3,8 @@
 // this server data, and the person's two packs served beside installed ones (`plugin.content.get`).
 // `main.ts` makes one call here once the plugin registries are served and provides what it returns
 // as `CustomiseTag` to the handlers: the RPCs that read the snapshot (Task 10), and the project
-// file's trust (Task 8: `agent.rules.list` and `agent.project.trust`, over `projectFiles`).
+// file's trust (Task 8: `agent.rules.list` and `agent.project.trust`, over `projectFiles`), and the
+// layer writer `customise.set` uses (Task 10, `write.ts`).
 
 import { join } from "node:path";
 import type { FormatTemplate, ValidationReport } from "@finisher/core-types";
@@ -13,6 +14,7 @@ import type { ProjectTrust } from "../agent/rule-store.ts";
 import type { Role } from "../agent/roles.ts";
 import { promptNames, SavedPrompts } from "../agent/saved-prompts.ts";
 import { settingsPath } from "../config.ts";
+import { patchSection } from "../settings-write.ts";
 import type { ControlStore } from "../control/db.ts";
 import type { Content } from "../plugins/content.ts";
 import { storeDirOf } from "../plugins/host/program.ts";
@@ -26,6 +28,7 @@ import { ProjectFiles } from "./project-file.ts";
 import { LayerSources, type PromptNames } from "./sources.ts";
 import { CustomiseStore } from "./store.ts";
 import type { Customise } from "./tag.ts";
+import { LayerWriter } from "./write.ts";
 
 export interface CustomiseWiringDeps {
   readonly serverData: string;
@@ -33,7 +36,7 @@ export interface CustomiseWiringDeps {
   /** The plugin registries' service (`PluginsTag`): its rows and its content packs. */
   readonly plugins: { readonly tables: PluginTables; readonly content: Content };
   /** The agent runtime's roles and project trust (saved prompts, `agent/saved-prompts.ts`). */
-  readonly agent: { readonly rules: { readonly serverData: string }; readonly roles: ReadonlyMap<string, Role>; readonly ruleStore: { trustOf(projectId: string): ProjectTrust | undefined } };
+  readonly agent: { readonly rules: { readonly serverData: string }; readonly roles: ReadonlyMap<string, Role>; readonly ruleStore: { trustOf(projectId: string): ProjectTrust | undefined; trustCustomise(projectId: string, customiseHash: string): unknown } };
   readonly projects: { dirOf(projectId: string): string | undefined; indexedDirOf(projectId: string): string | undefined };
   readonly log: (message: string) => void;
 }
@@ -81,5 +84,6 @@ export function customiseWiring(d: CustomiseWiringDeps): Customise {
     project: (projectId) => projectFiles.layer(projectId),
   });
   d.plugins.content.useLocal(packs.content());
-  return { store, sources, projectFiles, packs: async () => (await sources.build()).snapshot.packs };
+  const writer = new LayerWriter({ serverData: d.serverData, store, patchSection, dirOf: (id) => d.projects.dirOf(id) ?? d.projects.indexedDirOf(id), trust: d.agent.ruleStore });
+  return { store, sources, projectFiles, packs: async () => (await sources.build()).snapshot.packs, writer };
 }

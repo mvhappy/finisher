@@ -7,6 +7,7 @@ import type { ProjectFiles } from "./project-file.ts";
 import type { LayerSources } from "./sources.ts";
 import type { CustomiseStore } from "./store.ts";
 import type { SnapshotPack } from "./types.ts";
+import type { LayerWriter } from "./write.ts";
 
 export interface Customise {
   readonly store: CustomiseStore;
@@ -15,6 +16,8 @@ export interface Customise {
   readonly projectFiles: ProjectFiles;
   /** The packs in reach server-wide (the profiles a project file may name). */
   readonly packs: () => Promise<ReadonlyArray<SnapshotPack>>;
+  /** `customise.set`'s layer writes (Task 10). */
+  readonly writer: LayerWriter;
 }
 
 /** Optional in `handler-ctx.ts`: a test server may not wire customisation. */

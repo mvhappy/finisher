@@ -1,0 +1,16 @@
+// The customise feature's handler module (8I Task 10): `customise.get`, `customise.names` and
+// `customise.set` (`handlers.ts`) over the customisation service `main.ts` provides
+// (`CustomiseTag`, `wiring.ts`). A server that does not wire it (a test server) answers each call
+// `INTERNAL {reason: customiseNotWired}`.
+import { Effect } from "effect";
+import { finError } from "../errors.ts";
+import type { HandlerCtx } from "../handler-ctx.ts";
+import { customiseHandlers } from "./handlers.ts";
+
+const notWired = (tag: string) => () => Effect.fail(finError("INTERNAL", `${tag}: customisation is not available on this server`, { reason: "customiseNotWired" }));
+
+export const rpcHandlers = (ctx: HandlerCtx) => {
+  const c = ctx.customise;
+  if (c === undefined) return { "customise.get": notWired("customise.get"), "customise.names": notWired("customise.names"), "customise.set": notWired("customise.set") };
+  return customiseHandlers({ guard: ctx.guard, sources: c.sources, writer: c.writer, principalOf: ctx.principalOf, audit: ctx.audit });
+};

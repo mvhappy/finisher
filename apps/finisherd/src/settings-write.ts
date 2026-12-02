@@ -69,12 +69,14 @@ export function mergeSettings(
  * of `mergeSettings` hold: a file that does not parse is never overwritten (`SETTINGS_INVALID`),
  * the write is temp-then-rename, 0600, fsynced (`SETTINGS_WRITE_FAILED`). `check` may refuse
  * the merged section (throw) before anything is written. The agent settings (`agents.local`,
- * `training.closedModelTargets`; 7A Task 12) are written through it, by the owner only.
+ * `training.closedModelTargets`; 7A Task 12) are written through it, by the owner only. `patch`
+ * may be a function of the section as read (a copy), for a change that depends on it (8I Task 10:
+ * one key of `customise.values`), so the read and the write are one call.
  */
 export function patchSection(
   serverData: string,
   section: string,
-  patch: Readonly<Record<string, unknown>>,
+  patch: Readonly<Record<string, unknown>> | ((current: Readonly<Record<string, unknown>>) => Readonly<Record<string, unknown>>),
   check: (merged: Record<string, unknown> | undefined, file: string) => void = () => {},
 ): Record<string, unknown> | undefined {
   const file = settingsPath(serverData);
@@ -99,7 +101,8 @@ export function patchSection(
     throw invalid(file, `${section} is not an object`);
   }
   const merged: Record<string, unknown> = { ...((current as Record<string, unknown> | undefined) ?? {}) };
-  for (const [key, value] of Object.entries(patch)) {
+  const changes = typeof patch === "function" ? patch(structuredClone(merged)) : patch;
+  for (const [key, value] of Object.entries(changes)) {
     if (value === null || value === undefined) delete merged[key];
     else merged[key] = value;
   }

@@ -81,6 +81,9 @@ export const AUDIT_KINDS = [
   "agent.rule.add",
   "agent.rule.remove",
   "agent.project.trust",
+  // A customisation layer written by a person (8I Task 10, `customise.set`): the layer, the key and
+  // the project; the value only for an unguarded key, and only as a word, a number or a ref.
+  "customise.set",
   // A workspace gc that deleted (7G Task 11, Decision 13): its project, how many files and bytes
   // went and how many were skipped; never a path.
   "workspace.gc",
@@ -251,6 +254,28 @@ const RULE_FIELDS = {
 };
 
 /**
+ * What a `customise.set` row may say (8I Task 10, fc §4.2): the layer written, the key (a kernel
+ * key, a plugin's `@pub/name:<key>` or an alias `names.<kind>.<short>`), whether it was removed,
+ * the project file's new hash and whether the project's trust moved to it. `value` only for an
+ * unguarded key, and only a boolean, a number or a ref (`@pub/pack:<name>`, a content name,
+ * `preset:<name>`): never a guarded key's value, a free string or a path.
+ */
+const CUSTOMISE_FIELDS = {
+  layer: Schema.optional(Schema.Literals(["server", "user", "local", "project"])),
+  key: Schema.optional(Schema.String.check(Schema.isMaxLength(200), Schema.isPattern(/^(?:@[a-z0-9][a-z0-9-]{1,38}\/[a-z0-9][a-z0-9-]{1,63}:[a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9]*)*|[a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9:-]*)+)$/))),
+  value: Schema.optional(
+    Schema.Union([
+      Schema.Boolean,
+      Schema.Finite,
+      Schema.String.check(Schema.isPattern(/^(?:@[a-z0-9][a-z0-9-]{1,38}\/[a-z0-9][a-z0-9-]{1,63}:|preset:)?[a-z0-9][a-z0-9-]{0,63}$/)),
+    ]),
+  ),
+  removed: Schema.optional(Schema.Literal(true)),
+  customiseHash: Schema.optional(Schema.String.check(Schema.isPattern(/^(?:sha256:[0-9a-f]{64}|none)$/))),
+  trustMoved: Schema.optional(Schema.Boolean),
+};
+
+/**
  * `history.drop {item?, count, records?, txId?, dropTx?, droppedBy?}`, `review.merge {item, protected,
  * auto}` (with `auto: true` also `snapshot`, `session?`, `verdicts`, `enabledBy`) and
  * `review.policy {old, new}` (`autoMergeRoles`, `autoMergeInto` since 7B Task 12; 5E Decisions 19, 26; the cancelled-drop fields: owner amendment to
@@ -378,9 +403,10 @@ const LibraryDetails = Schema.Struct({ ...COMMON, ...LIBRARY });
 const FolderDetails = Schema.Struct({ ...COMMON, ...FOLDER });
 const ReviewDetails = Schema.Struct({ ...COMMON, ...REVIEW_FIELDS });
 const WorkspaceDetails = Schema.Struct({ ...COMMON, ...WORKSPACE_FIELDS });
+const CustomiseDetails = Schema.Struct({ ...COMMON, ...CUSTOMISE_FIELDS });
 const NamedDetails = Schema.Struct({ ...COMMON, ...SERVER, ...NAMES });
 const AddressedDetails = Schema.Struct({ ...COMMON, ...SERVER, ...NAMES, ...ADDRESS });
-type DetailsSchema = typeof WorkspaceDetails | typeof PlainDetails | typeof LibraryDetails | typeof FolderDetails | typeof NamedDetails | typeof AddressedDetails | typeof PluginDetails | typeof RuleDetails | typeof DenialDetails | typeof SandboxDetails | typeof ReviewDetails | typeof HookDetails;
+type DetailsSchema = typeof CustomiseDetails | typeof WorkspaceDetails | typeof PlainDetails | typeof LibraryDetails | typeof FolderDetails | typeof NamedDetails | typeof AddressedDetails | typeof PluginDetails | typeof RuleDetails | typeof DenialDetails | typeof SandboxDetails | typeof ReviewDetails | typeof HookDetails;
 
 /** Kinds whose details may name a plugin, a registry and a version. */
 export const AUDIT_PLUGIN_KINDS: ReadonlySet<AuditKind> = new Set<AuditKind>(AUDIT_KINDS.filter((k) => k.startsWith("plugin.") || k.startsWith("registry.")));
@@ -390,6 +416,7 @@ export const AUDIT_RULE_KINDS: ReadonlySet<AuditKind> = new Set<AuditKind>(["age
 
 function detailsSchema(kind: AuditKind): DetailsSchema {
   if (kind === "workspace.gc") return WorkspaceDetails;
+  if (kind === "customise.set") return CustomiseDetails;
   if (kind === "sandbox.violation") return SandboxDetails;
   if (kind === "hook.block") return HookDetails;
   if (kind === "auth.denied") return DenialDetails;
@@ -409,6 +436,7 @@ export const AUDIT_DETAILS: { readonly [K in AuditKind]: DetailsSchema } = Objec
 
 const DECODE = {
   workspace: Schema.decodeUnknownExit(WorkspaceDetails),
+  customise: Schema.decodeUnknownExit(CustomiseDetails),
   sandbox: Schema.decodeUnknownExit(SandboxDetails),
   hook: Schema.decodeUnknownExit(HookDetails),
   rule: Schema.decodeUnknownExit(RuleDetails),
@@ -426,6 +454,8 @@ const DECODE = {
 export function auditDetailsValid(kind: AuditKind, details: unknown): boolean {
   const decode = kind === "workspace.gc"
     ? DECODE.workspace
+    : kind === "customise.set"
+    ? DECODE.customise
     : kind === "sandbox.violation"
     ? DECODE.sandbox
     : kind === "hook.block"
