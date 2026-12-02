@@ -2,7 +2,7 @@
 //! content (formats 1 and 2, decoded from old folders since U2 stage 2 writes every file 4/4,
 //! `format_v4.rs`), per-file-kind reader versions, and DB migration 0002 from a 4A database.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 use std::path::{Path, PathBuf};

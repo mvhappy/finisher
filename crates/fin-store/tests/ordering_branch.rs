@@ -10,8 +10,8 @@
 //! - an export round skips a branch its fence pass finds lost and writes the others;
 //! - #578's seed `CATCHING_UP` and the lease's on one branch are one refusal with both causes.
 
-mod integration_support;
-mod ordering_support;
+use crate::integration_support;
+use crate::ordering_support;
 
 use std::fs;
 use std::sync::{Arc, Mutex};

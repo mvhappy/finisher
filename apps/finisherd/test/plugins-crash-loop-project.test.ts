@@ -292,7 +292,8 @@ describe("runtime", () => {
     f.control = openControlStore(f.serverData, { serverId: "sid-1", checkpoint: false });
     const again = new PluginTables(f.control);
     expect(again.crashLoops.of(ID)).toMatchObject([{ scope: PA }]);
-    const job = (project: string) => ({ id: "j", via: { plugin: `${ID}@1.0.0` }, project }) as unknown as JobView;
+    // Every job has an owner (here a person's): the stage hold reads it (8J Task 4).
+    const job = (project: string) => ({ id: "j", via: { plugin: `${ID}@1.0.0` }, project, owner: { kind: "local", id: "local" } }) as unknown as JobView;
     const of = (project: string) => jobRow((id) => again.installedFull(id), job(project), (id, scope) => again.crashLoops.looped(id, scope));
     expect("error" in of(PA) && of(PA)).toMatchObject({ error: { code: "PLUGIN_CRASH_LOOP", details: { projectId: PA } } });
     expect("row" in of(PB)).toBe(true);
@@ -512,9 +513,11 @@ describe("hooks", () => {
     expect(p.rows().map((x) => x.handler)).toEqual(["guard", "advice", "seen", "after"]);
   });
 
-  test("looped_project_ontimeout_allow_still_fails_closed (until 7F Task 14)", async () => {
-    const { p } = source();
+  // The plugin layer answers `closed` for an advisory handler too; the engine lets it lapse (OD1, plugins-hooks-closed).
+  test("looped_project_ontimeout_allow_answers_closed: no job runs", async () => {
+    const { p, submitted } = source();
     expect(await p.run(hook("PreCommand", "advice"), req("PreCommand"), at(PA))).toMatchObject({ closed: "crashLoop", closedProject: PA });
+    expect(submitted).toEqual([]);
   });
 
   test("server_scoped_event_blocked_only_by_server_loop: an event without a project ignores project rows", async () => {

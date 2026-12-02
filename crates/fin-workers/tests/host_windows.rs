@@ -8,7 +8,7 @@
 #![allow(clippy::disallowed_methods)]
 #![cfg(windows)]
 
-mod host_support;
+use crate::host_support;
 
 use std::io::{self, PipeReader};
 use std::os::windows::io::AsRawHandle;

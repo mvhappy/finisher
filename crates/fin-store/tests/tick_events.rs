@@ -1,7 +1,7 @@
 //! Events of every import pass (open, takeover, rebuild), and ticks that leave the heavy steps
 //! (daily backup, compaction) to the caller (`TickOptions`).
 
-mod integration_support;
+use crate::integration_support;
 
 use std::path::PathBuf;
 use std::time::Duration;
