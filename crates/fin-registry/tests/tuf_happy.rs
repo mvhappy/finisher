@@ -109,6 +109,70 @@ fn a_generation_missing_a_role_it_delegates_is_an_error() {
     assert!(TrustedRepo::open(TrustStore::new(&r.trust, &sha).unwrap()).is_ok());
 }
 
+/// The generation `current` names, in `trust` for the root whose SHA-256 is `sha`.
+fn current_generation(trust: &Path, sha: &str) -> std::path::PathBuf {
+    let dir = trust.join(sha);
+    let k = std::fs::read_to_string(dir.join("current")).unwrap();
+    dir.join(format!("gen-{}", k.trim()))
+}
+
+/// What a fast-forward recovery commits after an online-key rotation: the generation less its
+/// timestamp and snapshot. Missing a delegated role, or its `targets.json`, it is damaged: every
+/// generation the store commits has `targets.json` and every role it delegates (review, codex).
+#[test]
+fn a_recovery_generation_missing_a_role_or_its_targets_is_an_error() {
+    let mut r = Reg::new(None);
+    let acme = r.publisher("acme");
+    r.b.publish(&r.pkg("@acme/pack", "1.0.0"), &acme).unwrap();
+    let mut c = r.client();
+    r.refresh(&mut c).unwrap();
+    let sha = sha256_hex(&r.b.first_root_bytes().unwrap());
+    let generation = current_generation(&r.trust, &sha);
+    for name in ["timestamp.json", "snapshot.json"] {
+        std::fs::remove_file(generation.join(name)).unwrap();
+    }
+    // Whole, as recovery writes it: it opens.
+    assert!(TrustedRepo::open(TrustStore::new(&r.trust, &sha).unwrap()).is_ok());
+    for missing in ["roles/acme.json", "targets.json"] {
+        let p = generation.join(missing);
+        let kept = std::fs::read(&p).unwrap();
+        std::fs::remove_file(&p).unwrap();
+        let Err(e) = TrustedRepo::open(TrustStore::new(&r.trust, &sha).unwrap()) else {
+            panic!("a recovery generation missing {missing} opened");
+        };
+        assert_eq!(
+            (e.code, e.details["reason"].clone()),
+            ("REGISTRY_INVALID", json!("trustStore")),
+            "{missing}"
+        );
+        std::fs::write(&p, kept).unwrap();
+    }
+}
+
+/// A store's first refresh through a root that rotates the online keys has no timestamp or
+/// snapshot to drop: the recovery commits nothing, and the refresh's own generation is the first.
+#[test]
+fn a_first_refresh_rotation_commits_no_recovery_generation() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tuf/vectors/rotated");
+    let expected: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("expected.json")).unwrap()).unwrap();
+    let root = std::fs::read(dir.join("metadata/1.root.json")).unwrap();
+    let sha = expected["rootSha256"].as_str().unwrap();
+    let trust = tempfile::tempdir().unwrap();
+    let mut c = TrustedRepo::init(TrustStore::new(trust.path(), sha).unwrap(), &root, sha).unwrap();
+    let at = UNIX_EPOCH + Duration::from_secs(expected["createdAt"].as_u64().unwrap());
+    c.refresh(
+        Arc::new(FsTransport::new(&dir)),
+        &Policy::default(),
+        &FixedClock::new(at),
+    )
+    .unwrap();
+    assert_eq!(
+        current_generation(trust.path(), sha).file_name().unwrap(),
+        "gen-1"
+    );
+}
+
 #[test]
 fn custom_metadata_round_trips() {
     let mut r = Reg::new(Some(30));

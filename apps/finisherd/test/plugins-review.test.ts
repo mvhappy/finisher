@@ -2,7 +2,7 @@
 // may cost (M2), an advisory between plan and install (M3), who sees locations (L1, L2), a
 // removal whose folder is gone (L3), store folders without rows and rows without folders (L4),
 // the audit details (L5), and the lifecycle's lock and rollbacks (L6).
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
 import { Effect, Exit, Fiber } from "effect";
@@ -760,6 +760,26 @@ describe("a signed disable is applied whatever interrupts its refresh", () => {
     await run(applyAdvisoriesAtStart({ native: s.native, tables, clock: () => f.now, audit: s.audit }));
     expect(advisoriesHold(tables)(tables.installedFull("@acme/pack")!)?.code).toBe("PLUGIN_RUNTIME_UNAVAILABLE");
   });
+
+  // Review (codex): a fast-forward recovery's generation (no timestamp or snapshot) skipped the
+  // completeness check. Every committed generation has `targets.json` and every role it delegates:
+  // missing either, an enable is refused and, at start, the root's jobs are held.
+  for (const missing of ["roles", "targets.json"]) {
+    test(`a_recovery_generation_missing_${missing === "roles" ? "a_role" : "its_targets"}_refuses_and_holds`, async () => {
+      const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
+      await install(s, "@acme/pack");
+      await run(s.life.disable("@acme/pack"));
+      const trust = join(f.serverData, "plugins", "trust", s.reg.rootSha256);
+      const gen = join(trust, `gen-${readFileSync(join(trust, "current"), "utf8").trim()}`);
+      for (const name of ["timestamp.json", "snapshot.json", missing]) rmSync(join(gen, name), { recursive: true });
+      const e = await failure(s.life.enable("@acme/pack"));
+      expect([e?.code, (e?.details as { reason?: string }).reason]).toEqual(["REGISTRY_INVALID", "trustStore"]);
+      expect(s.tables.installedOne("@acme/pack")).toMatchObject({ enabled: false });
+      const tables = new PluginTables(f.control);
+      await run(applyAdvisoriesAtStart({ native: s.native, tables, clock: () => f.now, audit: s.audit }));
+      expect(advisoriesHold(tables)(tables.installedFull("@acme/pack")!)?.code).toBe("PLUGIN_RUNTIME_UNAVAILABLE");
+    });
+  }
 
   test("removing_a_held_registry_ends_its_hold", async () => {
     // Review (codex): a hold outlived its registry and blocked its plugins' jobs for ever. It goes

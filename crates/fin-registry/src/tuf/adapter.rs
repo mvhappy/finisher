@@ -128,9 +128,14 @@ impl Adapter {
         self.store.save_root(version, &bytes)?;
         if rotates_online_keys(&prev, &bytes) {
             let mut files = self.store.current()?;
-            files.remove("timestamp.json");
-            files.remove("snapshot.json");
-            self.store.commit(&files)?;
+            let ts = files.remove("timestamp.json").is_some();
+            let snap = files.remove("snapshot.json").is_some();
+            // Only when there is a timestamp or snapshot to drop: a store's first refresh has
+            // none, and commits nothing, so every generation it commits has `targets.json`
+            // (review, codex).
+            if ts || snap {
+                self.store.commit(&files)?;
+            }
         }
         st.saved_root = version;
         st.roots_added += 1;

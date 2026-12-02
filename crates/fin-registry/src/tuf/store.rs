@@ -269,20 +269,19 @@ impl TrustStore {
             }
         }
         // What `commit` writes: a refresh's whole set (timestamp, snapshot, targets, roles), or a
-        // fast-forward recovery's, the previous generation less its timestamp and snapshot. So
-        // timestamp and snapshot come together, and a snapshot comes with the targets it names;
-        // anything else is damaged, never "no targets", which would read as no advisories
-        // (review, codex).
+        // fast-forward recovery's, the previous generation less its timestamp and snapshot (and
+        // only when it had them, so never before a first full refresh). So every generation has
+        // its `targets.json`, and timestamp and snapshot come together; anything else is
+        // damaged, never "no targets", which would read as no advisories (review, codex).
         let has = |n: &str| out.contains_key(n);
-        let missing = match (
-            has("timestamp.json"),
-            has("snapshot.json"),
-            has("targets.json"),
-        ) {
-            (true, false, _) => Some("snapshot.json"),
-            (false, true, _) => Some("timestamp.json"),
-            (true, true, false) => Some("targets.json"),
-            _ => None,
+        let missing = if !has("targets.json") {
+            Some("targets.json")
+        } else if has("timestamp.json") && !has("snapshot.json") {
+            Some("snapshot.json")
+        } else if has("snapshot.json") && !has("timestamp.json") {
+            Some("timestamp.json")
+        } else {
+            None
         };
         if let Some(name) = missing {
             return Err(TufError::invalid(
