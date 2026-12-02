@@ -1,6 +1,6 @@
 //! Validation rule families (spec §4.1, §4.2; 8A Decision 4).
 
-mod support;
+use crate::support;
 
 use std::cell::RefCell;
 

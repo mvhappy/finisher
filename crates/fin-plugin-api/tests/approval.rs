@@ -1,6 +1,6 @@
 //! `requires_reapproval`: what an update must not change without a person (spec §4.3, §5.3).
 
-mod support;
+use crate::support;
 
 use fin_plugin_api::{Approval, Manifest, Reapproval, reapproval_reasons, requires_reapproval};
 use serde_json::{Value, json};

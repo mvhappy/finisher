@@ -1,7 +1,7 @@
 //! Coordinate spaces, gestures and options, `ui.handles` and `ui.tools` (plan 8K Task 3;
 //! first-class spec §5.12, §5.17).
 
-mod support;
+use crate::support;
 
 use fin_plugin_api::manifest::ui::handles::{HANDLE_SHAPES, HandleShape};
 use fin_plugin_api::manifest::ui::spaces::{
