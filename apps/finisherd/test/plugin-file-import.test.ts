@@ -164,14 +164,13 @@ async function rig(o: RigOptions = {}): Promise<Rig> {
   const submitted: Array<(job: JobView) => void> = [];
   const base = o.engine?.(cold.engine) ?? cold.engine;
   // The engine is a class: its methods are bound one by one (a spread would drop them).
-  const engine: Pick<ColdRig["engine"], "submit" | "wait" | "get" | "cancel" | "cancelRequested" | "inHooks"> = {
+  const engine: Pick<ColdRig["engine"], "submit" | "wait" | "get" | "cancel" | "cancelRequested"> = {
     submit: (owner, spec) => Effect.tap(base.submit(owner, spec), (job) => Effect.sync(() => submitted.splice(0).forEach((f) => f(job)))),
     wait: (ids, opts) => base.wait(ids, opts),
     get: (id) => base.get(id),
     cancel: (id) => base.cancel(id),
     // The engine's state is the real engine's (a test's wrapper only shapes the run's calls).
     cancelRequested: (id) => cold.engine.cancelRequested(id),
-    inHooks: (id) => cold.engine.inHooks(id),
   };
   files = makeFileRun({ host: cold.host, engine, projects: lookups, authorOf: o.authorOf ?? authorOf, ...(o.waitAgainAfter === undefined ? {} : { waitAgainAfter: o.waitAgainAfter }) });
 
@@ -741,7 +740,7 @@ describe("plugin.file import", () => {
       // The worker got its cancel; it answers anyway, inside the grace.
       r.open("gate-cancel-938");
       const e = errorOf(await Effect.runPromise(Fiber.join(fiber)));
-      const job = await Effect.runPromise(r.cold.engine.get(r.jobs()[0]!.id));
+      const job = await r.cold.wait(r.jobs()[0]!.id, LONG / 2);
       expect(e?.code, JSON.stringify(e)).toBe("PLUGIN_TIMEOUT");
       expect(job.state, JSON.stringify(job)).toBe("failed");
       expect(job.error).toMatchObject({ code: "JOB_CANCELLED" });
@@ -789,19 +788,35 @@ describe("plugin.file import", () => {
   test(
     "import_deadline_before_hooks_cancels_and_releases",
     async () => {
+      // The engine's clock holds the cancel's grace open: a worker that ignores its cancel keeps
+      // running, and the run must not wait on it (#938 round 8, 1).
+      const tc = await testClock();
+      cleanups.push(() => tc.close());
+      const started = latch();
       let waits = 0;
       const r = await rig({
+        clock: tc.clock,
         engine: (e) => ({
           submit: (o, s) => e.submit(o, s),
           get: (id) => e.get(id),
-          wait: (ids, opts) => (waits++ === 0 ? Effect.fail(finError("WAIT_TIMEOUT", "timed out", {})) : e.wait(ids, opts)),
+          // The deadline once the worker runs (its first progress).
+          wait: (ids, opts) => (waits++ === 0 ? Effect.promise(() => started.p).pipe(Effect.andThen(Effect.fail(finError("WAIT_TIMEOUT", "timed out", {})))) : e.wait(ids, opts)),
           cancel: (id) => e.cancel(id),
         }),
       });
       const base = await r.head();
-      const e = errorOf(await r.run({ gate: "gate-never-938", ...answer([insert(5, 5, r.ids["$a"])]) }));
+      cleanups.push(
+        r.cold.engine.onEvent((ev) => {
+          if (ev.type === "progress") started.open();
+        }),
+      );
+      const e = errorOf(await r.run({ progress: true, gate: "gate-never-938", ...answer([insert(5, 5, r.ids["$a"])]) }));
       expect(e?.code, JSON.stringify(e)).toBe("PLUGIN_TIMEOUT");
-      const job = await Effect.runPromise(r.cold.engine.get(r.jobs()[0]!.id));
+      // The cancel was fired, not awaited: the run answered with the worker still in its grace;
+      // past it the worker is stopped and the job ends cancelled.
+      expect(r.cold.host.calls.heldSnapshots()).toBe(0);
+      await tc.adjust(1000);
+      const job = await r.cold.wait(r.jobs()[0]!.id, LONG / 2);
       expect(job.state).toBe("cancelled");
       expect(await r.head()).toBe(base);
       expect(r.commits).toHaveLength(0);
@@ -810,41 +825,127 @@ describe("plugin.file import", () => {
     LONG,
   );
 
-  // Review of #938 round 7, 1: the deadline falls due with the import still queued, and the
-  // engine's write that would end it cancelled fails (reads still work), as does every later
-  // wait. Nothing can commit (no hook runs), so the run answers the cancel's error after a few
-  // waits, and the hold goes.
+  // Review of #938 rounds 7-8: the deadline falls due with the import paused before it ran, and
+  // the engine's write that would end it cancelled fails (reads still work). The run never waits
+  // on it: the cancel is fired, the import disarmed, the timeout answered at once and the hold
+  // released. Resumed later, the job runs and ends without committing.
   test(
     "import_cancel_that_fails_outside_the_hooks_is_answered",
     async () => {
       let waits = 0;
+      const timeouts: number[] = [];
       const r = await rig({
         engine: (e) => ({
           submit: (o, s) => e.submit(o, s),
           get: (id) => e.get(id),
-          wait: () => (waits++ === 0 ? Effect.fail(finError("WAIT_TIMEOUT", "timed out", {})) : Effect.fail(finError("INTERNAL", "the wait failed", {}))),
+          // The first wait pauses the job (it has not run), then its deadline falls due.
+          wait: (ids, opts) => (timeouts.push(opts.timeoutMs), waits++ === 0 ? e.pause({ job: ids[0]! }).pipe(Effect.andThen(Effect.fail(finError("WAIT_TIMEOUT", "timed out", {})))) : e.wait(ids, opts)),
           cancel: (id) => e.cancel(id),
         }),
-        waitAgainAfter: () => Effect.void,
       });
       await Effect.runPromise(r.cold.engine.pause({ all: true }));
       const store = (r.cold.engine as unknown as Engine).d.store;
       const transition = store.transition.bind(store);
+      const failing = latch();
       store.transition = (id, to, patch) => {
-        if (to === "cancelled") throw new Error("the job store's write failed");
+        if (to === "cancelled") {
+          failing.open();
+          throw new Error("the job store's write failed");
+        }
         return transition(id, to, patch);
       };
       cleanups.push(() => void (store.transition = transition));
       const base = await r.head();
       const e = errorOf(await r.run(answer([insert(5, 5, r.ids["$a"])])));
-      expect(e?.message, JSON.stringify(e)).toContain("the job store's write failed");
-      expect((await Effect.runPromise(r.cold.engine.get(r.jobs()[0]!.id))).state).toBe("queued");
+      expect(e?.code, JSON.stringify(e)).toBe("PLUGIN_TIMEOUT");
       expect(r.cold.host.calls.heldSnapshots()).toBe(0);
+      // One wait, the run's own: none after the deadline.
+      expect(waits).toBe(1);
+      expect(timeouts).toEqual([600 * 1000]);
+      await failing.p;
+      const job = r.jobs()[0]!;
+      expect((await Effect.runPromise(r.cold.engine.get(job.id))).state).toBe("paused");
+      // The store works again and the job is resumed: it runs, and never commits.
+      store.transition = transition;
+      await Effect.runPromise(r.cold.engine.resume({ all: true }));
+      await Effect.runPromise(r.cold.engine.resume({ job: job.id }));
+      const end = await r.cold.wait(job.id, LONG / 2);
+      expect(end.state, JSON.stringify(end)).toBe("failed");
       expect(await r.head()).toBe(base);
       expect(r.commits).toHaveLength(0);
-      // The first wait, then a few more in the release, never an unbounded one.
-      expect(waits).toBeGreaterThan(1);
-      expect(waits).toBeLessThan(10);
+      expect(await Effect.runPromise(r.projects.txGet(r.projectId, job.id))).toBeNull();
+    },
+    LONG,
+  );
+
+  // Review of #938 round 8, 2: a wait that fails while the commit is already in flight (the
+  // hook waits in the registry's commit gate, past its `writing` mark): the answer is the job's
+  // end, the commit, never the wait's error.
+  test(
+    "import_answers_its_commit_when_the_first_wait_fails_mid_write",
+    async () => {
+      const [atGate, openGate, failed] = [latch(), latch(), latch()];
+      let armed = false;
+      let waits = 0;
+      const r = await rig({
+        commitGate: async () => {
+          if (!armed) return;
+          armed = false;
+          atGate.open();
+          await openGate.p;
+        },
+        engine: (e) => ({
+          submit: (o, s) => e.submit(o, s),
+          get: (id) => e.get(id),
+          wait: (ids, opts) =>
+            waits++ === 0 ? Effect.promise(() => atGate.p).pipe(Effect.andThen(Effect.fail(finError("INTERNAL", "the wait failed", {}))), Effect.tapError(() => Effect.sync(() => failed.open()))) : e.wait(ids, opts),
+          cancel: (id) => e.cancel(id),
+        }),
+      });
+      const base = await r.head();
+      armed = true;
+      const fiber = Effect.runFork(Effect.promise(() => r.run(answer([insert(5, 5, r.ids["$a"])]))));
+      await failed.p;
+      openGate.open();
+      const done = value(await Effect.runPromise(Fiber.join(fiber)));
+      const job = await Effect.runPromise(r.cold.engine.get(r.jobs()[0]!.id));
+      expect(done).toMatchObject({ outcome: "accepted", rev: base + 1, txId: job.id });
+      expect(job.result).toEqual(done);
+      expect(await r.head()).toBe(base + 1);
+    },
+    LONG,
+  );
+
+  // Round 8, 2, the other order: a wait that fails before the write started disarms the import:
+  // the error is answered, and the job, let go afterwards, ends without committing.
+  test(
+    "import_wait_failure_before_the_write_disarms_it",
+    async () => {
+      const started = latch();
+      let waits = 0;
+      const r = await rig({
+        engine: (e) => ({
+          submit: (o, s) => e.submit(o, s),
+          get: (id) => e.get(id),
+          wait: (ids, opts) => (waits++ === 0 ? Effect.promise(() => started.p).pipe(Effect.andThen(Effect.fail(finError("INTERNAL", "the wait failed", {})))) : e.wait(ids, opts)),
+          cancel: (id) => e.cancel(id),
+        }),
+      });
+      cleanups.push(
+        r.cold.engine.onEvent((ev) => {
+          if (ev.type === "progress") started.open();
+        }),
+      );
+      const base = await r.head();
+      const e = errorOf(await r.run({ progress: true, gate: "gate-disarm-938", ...answer([insert(5, 5, r.ids["$a"])]) }));
+      expect(e?.code, JSON.stringify(e)).toBe("INTERNAL");
+      expect(r.cold.host.calls.heldSnapshots()).toBe(0);
+      // The worker answers after the run gave up: refused (its cancel), or stopped by it.
+      r.open("gate-disarm-938");
+      const end = await r.cold.wait(r.jobs()[0]!.id, LONG / 2);
+      expect(end.state, JSON.stringify(end)).not.toBe("succeeded");
+      expect(await r.head()).toBe(base);
+      expect(r.commits).toHaveLength(0);
     },
     LONG,
   );
