@@ -87,32 +87,69 @@ export interface WriteAsk {
 /** A write's outcome: done, refused because the file changed since it was read, or an error. */
 export type Wrote = { readonly ok: true } | { readonly changed: true } | { readonly error: string };
 
-/** Writes `w` (`WriteAsk`). */
+/** A file's identity through one `O_NOFOLLOW` descriptor: its device, inode and `sha256:` hash; `null` when nothing is there. */
+interface Seen {
+  readonly dev: number;
+  readonly ino: number;
+  readonly hash: string;
+}
+
+/** `path` as it is now (`Seen`), through `env` (`at`); throws `ELOOP` for a link or anything not a regular file. */
+function seenAt(path: string, env: PathEnv): Seen | null {
+  return at(env, path, () => {
+    let fd: number;
+    try {
+      fd = openSync(path, constants.O_RDONLY | NONBLOCK | NOFOLLOW);
+    } catch (e) {
+      const code = codeOf(e);
+      if (code === "ENOENT" || code === "ENOTDIR") return null;
+      throw e;
+    }
+    try {
+      const st = fstatSync(fd);
+      if (!st.isFile()) throw Object.assign(new Error("not a regular file"), { code: "ELOOP" });
+      return { dev: Number(st.dev), ino: Number(st.ino), hash: `sha256:${createHash("sha256").update(readFileSync(fd)).digest("hex")}` };
+    } finally {
+      closeSync(fd);
+    }
+  });
+}
+
+const sameSeen = (a: Seen | null, b: Seen | null): boolean => (a === null || b === null ? a === b : a.dev === b.dev && a.ino === b.ino && a.hash === b.hash);
+
+/**
+ * Writes `w` (`WriteAsk`). The file is compared with what the main thread read (its hash), then
+ * checked again, through a fresh `O_NOFOLLOW` descriptor (device, inode, hash), immediately before
+ * the rename or the removal (8I Task 10 re-review): a save made meanwhile answers `changed` and is
+ * kept. A window of the length of one `rename` stays between that last check and the rename: no
+ * file system offers a compare-and-swap on a path, so an edit landing inside it is replaced.
+ */
 export function writeFileAsk(w: WriteAsk, env: PathEnv): Wrote {
   const { path } = w;
-  let now: string | null;
+  let first: Seen | null;
   try {
     // Every call on the path through the job's file system (`at`): traced, a dead mount blocks there.
     if (!at(env, path, () => lstatSync(path)).isFile()) return { error: "not a regular file" };
-    now = at(env, path, () => {
-      const fd = openSync(path, constants.O_RDONLY | NONBLOCK | NOFOLLOW);
-      try {
-        if (!fstatSync(fd).isFile()) throw Object.assign(new Error("not a regular file"), { code: "ELOOP" });
-        return `sha256:${createHash("sha256").update(readFileSync(fd)).digest("hex")}`;
-      } finally {
-        closeSync(fd);
-      }
-    });
+    first = seenAt(path, env);
   } catch (e) {
     const code = codeOf(e);
     if (code === "ELOOP") return { error: "not a regular file" };
     if (code !== "ENOENT" && code !== "ENOTDIR") return { error: String(code ?? "error") };
-    now = null;
+    first = null;
   }
-  if (now !== w.before) return { changed: true };
+  if ((first?.hash ?? null) !== w.before) return { changed: true };
+  /** Whether the file is still the one compared (else the write answers `changed`). */
+  const unchanged = (): boolean => {
+    try {
+      return sameSeen(seenAt(path, env), first);
+    } catch {
+      return false;
+    }
+  };
   try {
     sweepTemps(path, env);
     if (w.bytes === null) {
+      if (!unchanged()) return { changed: true };
       at(env, path, () => rmSync(path, { force: true }));
       return { ok: true };
     }
@@ -123,8 +160,12 @@ export function writeFileAsk(w: WriteAsk, env: PathEnv): Wrote {
         writeFileSync(tmp, bytes, { flag: "wx", mode: w.mode });
         // The mode as it was, whatever the umask.
         chmodSync(tmp, w.mode);
-        renameSync(tmp, path);
       });
+      if (!unchanged()) {
+        at(env, path, () => rmSync(tmp, { force: true }));
+        return { changed: true };
+      }
+      at(env, path, () => renameSync(tmp, path));
     } catch (e) {
       at(env, path, () => rmSync(tmp, { force: true }));
       throw e;
