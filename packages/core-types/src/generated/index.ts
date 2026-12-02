@@ -3735,10 +3735,24 @@ export type PickTarget = "item" | "asset" | "track" | "mark";
 export type Placeholder =
   "dataless" | "icloudStub" | "nextcloud" | "owncloud" | "recallOnOpen" | "recallOnData" | "offline" | "unpinned";
 /**
+ * A permission that lets a plugin send data out (`where.pluginHolds`, 8J Task 4).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginHold".
+ */
+export type PluginHold = "net" | "secrets";
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "Severity".
  */
 export type Severity = "low" | "medium" | "high" | "critical";
+/**
+ * A parameter's default: an integer, or text (an `int`'s digits, an enum's value).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PromptDefault".
+ */
+export type PromptDefault = number | string;
 /**
  * The codec of a proxy's audio (spec §7.1).
  *
@@ -3819,6 +3833,11 @@ export type ThemeBase = "light" | "dark";
  * via the `definition` "ThemeFallbackReason".
  */
 export type ThemeFallbackReason = "unset" | "invalidRef" | "unknownRef";
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RuleEffect".
+ */
+export type RuleEffect = "allow" | "ask" | "deny";
 /**
  * A root's state (Decision 17): `online` carries the identity measured now (its key may
  * differ from the stored one when the change was confirmed harmless); every other state
@@ -3924,6 +3943,11 @@ export type SandboxNetworkFilter =
  * via the `definition` "SandboxProfile".
  */
 export type SandboxProfile = "agent" | "hook" | "worker" | "plugin";
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SavedPromptParamType".
+ */
+export type SavedPromptParamType = "int" | "string" | "enum";
 /**
  * What started the session.
  *
@@ -15110,6 +15134,19 @@ export interface ProjectViewText {
   text: string;
 }
 /**
+ * A saved prompt's budget: the session's limits (`0` allowed, as `agent.session.start`'s).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PromptBudget".
+ */
+export interface PromptBudget {
+  modelCallsPerRun?: number;
+  moneyMicros?: number;
+  tokens?: number;
+  toolCallsPerRun?: number;
+  wallMs?: number;
+}
+/**
  * The proxy's audio track (recipe v2, 6C plan Task 20): the source's audio at 48 kHz in its
  * canonical layout (a mono source stays one channel), as Opus at 128 kb/s stereo or 64 kb/s
  * mono; its edit list presents exactly the source's samples after `priming`.
@@ -15895,6 +15932,122 @@ export interface ReviewPlan {
   truncated: boolean;
 }
 /**
+ * The role's budget: lower than the server's defaults, never higher.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RoleBudget".
+ */
+export interface RoleBudget {
+  modelCallsPerRun?: number;
+  moneyMicros?: number;
+  tokens?: number;
+  toolCallsPerRun?: number;
+  wallMs?: number;
+}
+/**
+ * A role definition as its file writes it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RoleDefinition".
+ */
+export interface RoleDefinition {
+  budget: RoleBudget;
+  /**
+   * Declares the critic (8J Task 5): only ever `true`.
+   */
+  critic?: true;
+  defaultMode: AgentMode;
+  modeCeiling: AgentMode;
+  models: RoleModels;
+  /**
+   * The local name (`<pack>:<name>` is its qualified id).
+   */
+  name: string;
+  prompt: RolePrompt;
+  rules: RoleRule[];
+  spawn?: RoleSpawn;
+  title: string;
+  tools: RoleTools;
+}
+/**
+ * The model a session of the role uses when the starter names none, per harness (and preset).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RoleModels".
+ */
+export interface RoleModels {
+  builtin?: string;
+  claudeCode?: string;
+  codex?: string;
+  local?: string;
+}
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RolePrompt".
+ */
+export interface RolePrompt {
+  /**
+   * `fin guide` topics.
+   */
+  skills: string[];
+  text: string;
+}
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RoleRule".
+ */
+export interface RoleRule {
+  /**
+   * A command glob (`render`, `asset.*`, `plugin:@acme/*`, `tool:Bash(curl *)`).
+   */
+  command: string;
+  effect: RuleEffect;
+  id: string;
+  where?: RuleWhere;
+}
+/**
+ * The conditions a rule applies under; all that are present must hold.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RuleWhere".
+ */
+export interface RuleWhere {
+  branch?: string;
+  bytesOver?: number;
+  /**
+   * Never in a role (`notSupported`, #185: no per-call cost estimate yet); kept in the type
+   * because the other layers read it.
+   */
+  costOver?: number;
+  minutesOver?: number;
+  mode?: AgentMode;
+  /**
+   * At least one, each once (checked).
+   */
+  pluginHolds?: PluginHold[];
+  preset?: string;
+}
+/**
+ * The roles a session of this one may start as children.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RoleSpawn".
+ */
+export interface RoleSpawn {
+  maxChildren?: number;
+  roles: string[];
+}
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RoleTools".
+ */
+export interface RoleTools {
+  /**
+   * Names of [`ROLE_TOOLS`], at least one (checked).
+   */
+  allow: string[];
+}
+/**
  * What `fin-sandbox-exec --probe` prints.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -15919,6 +16072,38 @@ export interface SandboxStatus {
   os: SandboxOs;
   plugin: SandboxMechanism;
   worker: SandboxMechanism;
+}
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SavedPrompt".
+ */
+export interface SavedPrompt {
+  budget?: PromptBudget;
+  mode: AgentMode;
+  name: string;
+  /**
+   * At most [`PROMPT_PARAMS_MAX`] (checked, not in the schema: an array bound would type it
+   * as tuples).
+   */
+  params: SavedPromptParam[];
+  /**
+   * The role's local name.
+   */
+  role: string;
+  template: string;
+  title: string;
+}
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SavedPromptParam".
+ */
+export interface SavedPromptParam {
+  default?: PromptDefault;
+  max?: number;
+  min?: number;
+  name: string;
+  type: SavedPromptParamType;
+  values?: string[];
 }
 /**
  * One batch file of a scan (Decision 26): up to 4,096 entries, in `seq` order per job.
