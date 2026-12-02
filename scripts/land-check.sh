@@ -30,6 +30,10 @@
 # writes is read by the other mid-run (vitest's setup builds are no-ops by then), at the price of
 # more load on timing-bound tests (#859), LAND_CHECK_NO_RERUN=1 (see below), LAND_CHECK_FAIL_FAST=1 (stop at the first failing step; by default every step runs and the
 # check fails at the end).
+# Exit status: 0 passed; 1 a step failed (the branch's fault); 75 (EX_TEMPFAIL) the machine is not fit: the
+# preflight, the disk step, or every failed step exited 75 (a step's own machine fault, e.g. the skew
+# builds' disk floor), and land-runner requeues the batch. One failed step that exited anything else,
+# or was killed, makes it 1. A step that exited 75 is never rerun (a machine fault is not a flake).
 # Rust tests run through cargo-nextest when it is installed (scripts/land-nextest.mjs), for speed:
 # the binaries are CI's, but each test runs in its own process, which can differ from CI's
 # `cargo test` for tests that share in-process state. LAND_RUST_RUNNER=cargo runs the binaries
@@ -49,7 +53,7 @@
 # client-path and skew specs in all three shells, then check-client-gates.mjs --report, as
 # preview.yml's client-gates job. Their tools (Playwright's headless shell, Electron, the open-codecs
 # ffmpeg) are fetched by the setup step "client-gates tools" into LAND_CACHE_DIR and checked; a
-# machine without lavapipe or a library the shells load fails there at once, exit 2. The step runs
+# machine without lavapipe or a library the shells load fails there at once, exit 75. The step runs
 # in the tests group, its cargo work in <target>/client-gates with LAND_CLIENT_GATES_JOBS (default
 # 4) jobs; its skew builds are kept in LAND_CACHE_DIR/skew, keyed by the pins (land-skew-cache.mjs).
 # Needs Node and pnpm, the Rust toolchain, cmake and nasm, cargo-deny and, for the GPU tests,
@@ -208,6 +212,13 @@ finish() {
   done
   if [ "$rc" = 0 ]; then echo "land-check: passed in $(fmt $(( $(date +%s) - t0 )))"
   else echo "land-check: FAILED (exit $rc) after $(fmt $(( $(date +%s) - t0 )))"; fi
+  if [ "$rc" = 75 ]; then
+    local fault="" fid
+    for fid in "$results"/*.rc; do
+      if [ -f "$fid" ] && [ "$(cat "$fid")" = 75 ]; then fault+="$(cat "${fid%.rc}.name"), "; fi
+    done
+    echo "land-check: the machine is not fit for a check: ${fault%, } (exit 75: not this branch's fault; the batch is requeued)"
+  fi
   # The closing blocks: the tests that failed (of the steps that failed), then the flaky ones. With
   # the summary above they fit the tail land-runner mails (its last 60 lines): at most 20 failed and
   # 10 flaky, fewer when the summary is long, each list pointing at the log for the rest.
@@ -331,7 +342,7 @@ if [ "${LAND_CHECK_SKIP_SETUP:-0}" != 1 ]; then
   # Each submodule at its pin with a clean tree, repaired where it is not (scripts/land-submodules.sh).
   step "submodules" "bash scripts/land-submodules.sh$submodule_repair"
   step "pnpm install" "pnpm install --frozen-lockfile --loglevel error"
-  # Before any step, as the tools above: a machine that lacks one fails here (exit 2), not mid-run.
+  # Before any step, as the tools above: a machine that lacks one fails here (exit 75), not mid-run.
   # shellcheck disable=SC2016 # $cache expands in the step's eval
   if grep -q $'^client gates\t' <<< "$plan"; then step "client-gates tools" 'node scripts/land-client-gates.mjs tools --cache "$cache"'; fi
 fi
@@ -341,7 +352,22 @@ rm -f "$CARGO_TARGET_DIR/land-tests-failed.json"
 # Every planned step runs even after one failed (unless LAND_CHECK_FAIL_FAST=1), so a rejection
 # names every failure at once; the check fails at the end.
 failed=0
-outcome() { if [ "$1" != 0 ]; then failed=1; [ "${LAND_CHECK_FAIL_FAST:-0}" != 1 ] || exit 1; fi; }
+# What the check exits with once a step failed: 75 when at least one did and every failed step
+# exited 75 (the machine is not fit: land-runner requeues), else 1. A step killed by a signal (128+n)
+# or one that never wrote its rc (killed with its group) is a failure of the check, never a 75.
+failed_rc() {
+  local f any=0 rc
+  for f in "$results"/*.rc; do
+    [ -f "$f" ] || continue
+    rc=$(cat "$f")
+    if [ "$rc" = 75 ]; then any=1; elif [ "$rc" != 0 ]; then echo 1; return; fi
+  done
+  for f in "$results"/*.name; do
+    if [ -f "$f" ] && [ ! -f "${f%.name}.rc" ]; then echo 1; return; fi
+  done
+  if [ "$any" = 1 ]; then echo 75; else echo 1; fi
+}
+outcome() { if [ "$1" != 0 ]; then failed=1; [ "${LAND_CHECK_FAIL_FAST:-0}" != 1 ] || exit "$(failed_rc)"; fi; }
 # Reruns a failed test step's failures once, alone (the header says why); returns its verdict.
 rerun_step() { # id name rerun-command
   local id=$1 name=$2 run=$3 rc=0 start took first names count
@@ -385,6 +411,8 @@ flush() {
     while IFS=$'\t' read -r name run rerun; do
       i=$((i + 1)); id=$(printf '%03d' $((first + i)))
       [ "$(cat "$results/$id.rc")" != 0 ] || continue
+      # A machine fault (exit 75) is not a flake: no rerun, the step stays failed with its 75.
+      if [ "$(cat "$results/$id.rc")" = 75 ]; then rc=1; continue; fi
       if [ -z "$rerun" ] || [ "$rerun" = "-" ] || ! rerun_step "$id" "$name" "$rerun"; then rc=1; fi
     done <<< "$pending"
   fi
@@ -409,4 +437,4 @@ tree_clean() {
 }
 rc=0; step "tree clean" tree_clean || rc=$?
 outcome "$rc"
-[ "$failed" = 0 ] || exit 1
+[ "$failed" = 0 ] || exit "$(failed_rc)"
