@@ -30,6 +30,8 @@ const PROJECT = "01project0000000000000000p";
 const device = (n: number): Principal => ({ kind: "device", id: `01device${String(n).padStart(18, "0")}`, scopes: [...SCOPES], projects: "*", branches: "*", human: true });
 const DEV_A = device(1);
 const DEV_B = device(2);
+/** An mtime long past: a temporary this old is stale whatever the clock (fin-node's 10 minutes). */
+const LONG_AGO = new Date("2020-01-01T00:00:00Z");
 const TEMP = (n: number) => `.~fin-01JDZ8X9Q0000000000000000${n}.tmp`;
 
 let tmp: string;
@@ -279,11 +281,10 @@ describe("the start sweep", () => {
     store.setTempName(p.session, TEMP(1));
     const sources = join(projectDir, "sources");
     mkdirSync(sources);
-    const hourAgo = new Date(Date.now() - HOUR);
     for (const n of [0, 1, 2]) writeFileSync(join(sources, TEMP(n)), "x");
-    for (const n of [0, 1]) utimesSync(join(sources, TEMP(n)), hourAgo, hourAgo);
+    for (const n of [0, 1]) utimesSync(join(sources, TEMP(n)), LONG_AGO, LONG_AGO);
     writeFileSync(join(sources, "clip-0123456789abcdef.mp4"), "placed");
-    utimesSync(join(sources, "clip-0123456789abcdef.mp4"), hourAgo, hourAgo);
+    utimesSync(join(sources, "clip-0123456789abcdef.mp4"), LONG_AGO, LONG_AGO);
     await sweeper().start();
     // TEMP(0) is stale and nobody's; TEMP(1) is a placing row's; TEMP(2) is fresh.
     expect(readdirSync(sources).sort()).toEqual(["clip-0123456789abcdef.mp4", TEMP(1), TEMP(2)].sort());
@@ -300,8 +301,7 @@ describe("the start sweep", () => {
     store.setTempName(s.session, TEMP(3));
     mkdirSync(join(projectDir, "sources"));
     writeFileSync(join(projectDir, "sources", TEMP(3)), c.slice(0, 1000));
-    const hourAgo = new Date(Date.now() - HOUR);
-    utimesSync(join(projectDir, "sources", TEMP(3)), hourAgo, hourAgo);
+    utimesSync(join(projectDir, "sources", TEMP(3)), LONG_AGO, LONG_AGO);
     const finisher = new IngestFinisher({
       api,
       store,
