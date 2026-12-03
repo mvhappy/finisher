@@ -354,6 +354,34 @@ test("too little free disk fails the disk step first with exit 75, naming the ma
   assert.match(ok.stdout, /--- land-check: disk ok/, ok.stdout + ok.stderr);
 });
 
+test("a plan with client gates needs the skew builds' floor plus the build growth free up front, or exits 75 at the disk step", { skip: SKIP }, () => {
+  const s = setup();
+  const cache = join(fixtureRoot({}), "cache");
+  const gates = [["x", "-", "true", "-"], ["client gates", "tests", "true", "-"]];
+  const setupEnv = { LAND_CHECK_SKIP_SETUP: "0", LAND_CACHE_DIR: cache, LAND_MIN_FREE_GB: "0" };
+  const r = check(s, gates, { ...setupEnv, FIN_SKEW_MIN_FREE_GB: "99999990", LAND_BUILD_GROWTH_GB: "10" });
+  assert.equal(r.status, 75, r.stdout + r.stderr);
+  assert.match(r.stderr, /^land-check: the machine has only \d+ GB free at the target dir, needed 100000000 for a check with client gates \(the skew builds' 99999990 after the check's builds grow it by about 10, LAND_BUILD_GROWTH_GB\): .*the landing itself is not at fault$/m);
+  assert.match(r.stdout, /disk +FAILED \(exit 75\)/);
+  assert.doesNotMatch(r.stdout, /=== land-check: x:/, "no later step ran");
+  // The same disk without client gates in the plan: only LAND_MIN_FREE_GB applies.
+  const plain = check(s, [["x", "-", "true", "-"]], { ...setupEnv, FIN_SKEW_MIN_FREE_GB: "99999990", LAND_BUILD_GROWTH_GB: "10" });
+  assert.match(plain.stdout, /--- land-check: disk ok/, plain.stdout + plain.stderr);
+  assert.match(plain.stdout, /GB at the target dir \(need 0\)/);
+  // With room, the need is logged and the end of the check logs the free disk left, to tune the growth.
+  const ok = check(s, gates, { ...setupEnv, FIN_SKEW_MIN_FREE_GB: "0", LAND_BUILD_GROWTH_GB: "0" });
+  assert.match(ok.stdout, /--- land-check: disk ok/, ok.stdout + ok.stderr);
+  assert.match(ok.stdout, /GB at the target dir \(need 0\)/);
+  assert.match(ok.stdout, /^land-check: free at the end: \d+ GB at the target dir$/m);
+});
+
+test("a growth or floor that is not whole GB is the host's settings: exit 75, not a rejection", { skip: SKIP }, () => {
+  const s = setup();
+  const r = check(s, [["client gates", "tests", "true", "-"]], { LAND_CHECK_SKIP_SETUP: "0", LAND_CACHE_DIR: join(fixtureRoot({}), "cache"), LAND_MIN_FREE_GB: "0", LAND_BUILD_GROWTH_GB: "20GB" });
+  assert.equal(r.status, 75, r.stdout + r.stderr);
+  assert.match(r.stderr, /LAND_BUILD_GROWTH_GB \(20GB\) must be whole GB: fix the host's settings/);
+});
+
 test("a step that exits 75 with the others passing exits the check 75, naming the step: the machine, not the branch", { skip: SKIP }, () => {
   const s = setup();
   const r = check(s, [["first", "-", "true"], ["skew builds", "-", "echo no room; exit 75"], ["last", "-", "true"]]);
