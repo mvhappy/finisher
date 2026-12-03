@@ -14,7 +14,11 @@ blake3 = "1"
 # Snapshot pages, `net.read` pages and request bodies are base64 in the envelope.
 base64 = "0.23"
 fin-core = { path = "../fin-core" }
+# The `content` profile runs the host's real font-catalog and format-template consumer checks
+# (`FontCatalog::from_json`, `fin_media::export::template::parse_bytes`; no HTTP fetcher).
+fin-fonts = { path = "../fin-fonts", default-features = false }
 fin-jobs = { path = "../fin-jobs" }
+fin-media = { path = "../fin-media" }
 fin-plugin-api = { path = "../fin-plugin-api" }
 # The fake HTTPS API (spec §7.4): a loopback TLS server with a certificate made per run and a
 # client that trusts only it. Both are in the tree already (rcgen through fin-node, rustls

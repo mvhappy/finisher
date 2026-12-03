@@ -2,7 +2,8 @@
 //! - **definitions (`definition`):** every declared content file (`roles`, `prompts`, `skills`,
 //!   `captionStyles`, `fontCatalogs`, `formatTemplates`) validates with its consumer's check
 //!   (`fin_plugin_api::definitions::{parse_role, parse_saved_prompt, parse_skill}`,
-//!   `fin_core::captions::parse_style_file`, plus cross-checks within the pack such as a saved
+//!   `fin_core::captions::parse_style_file`, `fin_fonts::FontCatalog::from_json`,
+//!   `fin_media::export::template::parse_bytes`, plus cross-checks within the pack such as a saved
 //!   prompt's mode against its pack role's ceiling and intra-pack role/skill references);
 //! - **names (`names`):** the plugin id is publishable (not a reserved publisher scope or `@dev`),
 //!   every definition has a valid qualified `ContentRef` (`@publisher/pack:<local>`), and local
@@ -11,8 +12,9 @@
 //!   valid locale tags and catalogues;
 //! - **scrubber (`scrub`):** agent-facing text (role titles and prompts, saved-prompt titles,
 //!   templates and parameter text, skill titles, summaries and bodies, and `en` catalogue values)
-//!   holds no host path (`scan::has_path`) and no forbidden control/bidi/zero-width/tag character
-//!   (`fin_plugin_api::forbidden_char`; `\n` and `\t` are allowed in multi-line bodies).
+//!   holds no host path (`scan::has_data_path`, matching `scrub.ts`'s `stripDataPaths`) and no
+//!   forbidden control/bidi/zero-width/tag character (`fin_plugin_api::forbidden_char`; `\n` and
+//!   `\t` are allowed in multi-line bodies).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -65,22 +67,31 @@ impl PackageFiles for ContentFiles<'_> {
     }
 }
 
-/// Consumer-level content checks for `fin_plugin_api::validate`.
+/// Consumer-level content checks for `fin_plugin_api::validate` (matching `fin-node`'s `Checks`).
 struct ConsumerChecks;
 
 impl ContentChecks for ConsumerChecks {
     fn font_catalog(&self, bytes: &[u8]) -> Result<(), String> {
-        match serde_json::from_slice::<Value>(bytes) {
-            Ok(Value::Object(_)) => Ok(()),
-            Ok(_) => Err("not a JSON object".into()),
-            Err(e) => Err(format!("not JSON: {e}")),
-        }
+        let text = std::str::from_utf8(bytes).map_err(|e| format!("not UTF-8: {e}"))?;
+        fin_fonts::FontCatalog::from_json(text)
+            .map(|_| ())
+            .map_err(|e| e.message)
     }
 
     fn caption_style(&self, bytes: &[u8]) -> Result<(), String> {
         fin_core::captions::parse_style_file(bytes)
             .map(|_| ())
             .map_err(|e| e.to_string())
+    }
+
+    fn format_template(&self, bytes: &[u8]) -> Result<(), String> {
+        fin_media::export::template::parse_bytes(bytes)
+            .map(|_| ())
+            .map_err(|e| format!("{}: {}", e.code, e.message))
+    }
+
+    fn font_families(&self) -> Vec<String> {
+        fin_fonts::FontCatalog::builtin().families()
     }
 }
 
@@ -181,7 +192,7 @@ fn scrub_check(
     field: &str,
     findings: &mut Vec<Finding>,
 ) {
-    if scan::has_path(text) {
+    if scan::has_data_path(text) {
         findings.push(finding(
             "scrub",
             "CONTENT_SCRUB_FAILED",

@@ -2,7 +2,7 @@
 // its fork must agree on, and the provenance differences the scenario asserts instead.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aliasedTemplates, commandResultsDiff, findingsDiff, renderCheckDiff, renderReportDiff, retargeted, styleRecordsDiff } from "./fork-cases.mjs";
+import { agentSessionDiff, aliasedTemplates, commandResultsDiff, findingsDiff, guideTopicDiff, renderCheckDiff, renderReportDiff, retargeted, savedPromptDiff, styleRecordsDiff } from "./fork-cases.mjs";
 
 const FROM = "@finisher/captions-basic";
 const TO = "@e2e/captions-basic";
@@ -146,4 +146,49 @@ test("bare_names_reach_the_bundled_pack", () => {
   assert.deepEqual(aliasedTemplates(listed), [["av1-web", "@finisher/formats:av1-web"], ["master-16x9-1080p", "@finisher/formats:master-16x9-1080p"]]);
   assert.deepEqual(aliasedTemplates({ templates: [] }), []);
   assert.deepEqual(aliasedTemplates(undefined), []);
+});
+
+const AGENT = { from: "@example/agent-content", to: "@e2e/agent-content" };
+
+test("agent_content_consumers_equal_but_pack_id", () => {
+  const topic = (pack, extra = {}) => ({ slug: `${pack}:pacing-checks`, title: "Pacing checks", summary: "Checklist.", version: 1, text: "Check the intro.", ...extra });
+  assert.deepEqual(guideTopicDiff(topic(AGENT.from), topic(AGENT.to), AGENT), []);
+  assert.deepEqual(guideTopicDiff(topic(AGENT.from), topic(AGENT.from), AGENT), ['slug: the fork\'s is "@example/agent-content:pacing-checks", not @e2e/agent-content:…']);
+  assert.deepEqual(guideTopicDiff(topic(AGENT.from), topic(AGENT.to, { text: "Other." }), AGENT), ['text: "Check the intro." ≠ "Other."']);
+
+  const prompt = (pack, extra = {}) => ({
+    id: `${pack}:tighten-pacing`,
+    name: "tighten-pacing",
+    title: "Tighten pacing",
+    role: "pacer",
+    mode: "draft",
+    template: "Review {{section}}.",
+    parameters: [{ name: "section", type: "enum", values: ["intro", "body"], defaultText: "intro" }],
+    source: "pack",
+    packSource: "registry",
+    ...extra,
+  });
+  assert.deepEqual(savedPromptDiff(prompt(AGENT.from), prompt(AGENT.to), AGENT), []);
+  assert.deepEqual(savedPromptDiff(prompt(AGENT.from), prompt(AGENT.from), AGENT), ['id: the fork\'s is "@example/agent-content:tighten-pacing", not @e2e/agent-content:…']);
+  assert.deepEqual(savedPromptDiff(prompt(AGENT.from), prompt(AGENT.to, { mode: "plan" }), AGENT), ['mode: "draft" ≠ "plan"']);
+
+  const hex = (c) => c.repeat(64);
+  const session = (pack, extra = {}) => ({
+    id: `s-${pack}`,
+    role: "pacer",
+    roleId: `${pack}:pacer`,
+    roleSha256: pack === AGENT.from ? hex("a") : hex("b"),
+    promptId: `${pack}:tighten-pacing`,
+    promptSha256: hex("c"),
+    mode: "draft",
+    status: "idle",
+    title: "Tighten pacing",
+    ...extra,
+  });
+  assert.deepEqual(agentSessionDiff(session(AGENT.from), session(AGENT.to), AGENT), []);
+  assert.deepEqual(agentSessionDiff(session(AGENT.from), session(AGENT.from), AGENT), [
+    'promptId: the fork\'s is "@example/agent-content:tighten-pacing", not @e2e/agent-content:…',
+    'roleId: the fork\'s is "@example/agent-content:pacer", not @e2e/agent-content:…',
+  ]);
+  assert.deepEqual(agentSessionDiff(session(AGENT.from), session(AGENT.to, { promptSha256: hex("d") }), AGENT), [`promptSha256: "${hex("c")}" ≠ "${hex("d")}"`]);
 });
