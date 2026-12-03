@@ -500,10 +500,11 @@ describe("approval", () => {
     expect(existsSync(join(serverData, "plugins", dir))).toBe(false);
   });
 
-  // Root reads and writes through any mode: these refusals cannot be made, so the tests skip.
-  const asRoot = process.getuid?.() === 0;
+  // Root reads and writes through any mode, and on Windows chmod cannot take a folder's access
+  // away: these refusals cannot be made there, so the tests skip.
+  const cannotRevoke = process.platform === "win32" || process.getuid?.() === 0;
 
-  test.skipIf(asRoot)("remove_with_purge_can_be_retried", async () => {
+  test.skipIf(cannotRevoke)("remove_with_purge_can_be_retried", async () => {
     // Re-review blocker 1: the row goes first, so a removal whose store rename fails returns an
     // error with the row already gone; the retry finishes it (the leftover folder and the data
     // go) and succeeds; with nothing left, it is `PLUGIN_NOT_INSTALLED` again.
@@ -533,7 +534,7 @@ describe("approval", () => {
     expect(existsSync(data)).toBe(false);
   });
 
-  test.skipIf(asRoot)("remove_with_purge_keeps_data_it_cannot_see", async () => {
+  test.skipIf(cannotRevoke)("remove_with_purge_keeps_data_it_cannot_see", async () => {
     // Re-review 2, blocker 1: data whose publisher folder cannot be searched is not "gone": the
     // purge and the retry's probe fail with `IO_ERROR`, the data stays, and a retry once it can
     // be read purges it.

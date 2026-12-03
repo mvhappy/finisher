@@ -216,7 +216,7 @@ impl Store {
         purge_data: bool,
     ) -> Result<(), RegistryError> {
         let _busy = self.lock();
-        let root = self.plugin_root(id);
+        let root = self.real_root(id)?;
         let own = format!("store/@{}/{}/", id.publisher(), id.name());
         // Matched by file name among the version's folders, never joined (see [`child_dir`]).
         let found: Vec<PathBuf> = dir
@@ -248,7 +248,7 @@ impl Store {
         purge_data: bool,
     ) -> Result<(), RegistryError> {
         let _busy = self.lock();
-        let root = self.plugin_root(id);
+        let root = self.real_root(id)?;
         let own = format!("store/@{}/{}/", id.publisher(), id.name());
         // A name the store writes (a version or its tag, and the hash), then the folder of that
         // exact name among the root's entries: a drive prefix, `..`, a path or a link is none.
@@ -264,6 +264,29 @@ impl Store {
             .collect();
         let missing = || format!("{id} ({tree_hash}) is not in the store at {dir}");
         self.remove_found(id, &root, &found, purge_data, missing)
+    }
+
+    /// The plugin's root under `store/`, refused (`IO_ERROR`) when it or a folder above it up to
+    /// the store is a symbolic link: removal never follows one out of the store. A folder that is
+    /// not there is fine (nothing under it is found).
+    fn real_root(&self, id: &PluginId) -> Result<PathBuf, RegistryError> {
+        let root = self.plugin_root(id);
+        let publisher = root.parent().map(Path::to_path_buf).unwrap_or_default();
+        for p in [self.store_dir(), publisher, root.clone()] {
+            match fs::symlink_metadata(&p) {
+                Ok(m) if m.file_type().is_symlink() => {
+                    return Err(RegistryError::io(
+                        "symlink",
+                        &p,
+                        "a symbolic link in the store",
+                    ));
+                }
+                Ok(_) => {}
+                Err(e) if e.kind() == ErrorKind::NotFound => break,
+                Err(e) => return Err(RegistryError::io("stat", &p, e)),
+            }
+        }
+        Ok(root)
     }
 
     /// Whether `id` has data (`pdata/` or the layout before #310) a purge would delete;
@@ -299,7 +322,19 @@ impl Store {
             // installed; the sweep finishes it.
             let hidden = root.join(format!(".tmp-rm-{}", rand_suffix()));
             fs::rename(dir, &hidden).map_err(|e| RegistryError::io("rename", dir, e))?;
+            // A folder swapped for a link since it was listed: the link goes, never its target.
+            let linked = fs::symlink_metadata(&hidden)
+                .map_err(|e| RegistryError::io("stat", &hidden, e))?
+                .file_type()
+                .is_symlink();
             remove_tree(&hidden);
+            if linked {
+                return Err(RegistryError::io(
+                    "remove",
+                    dir,
+                    "it became a symbolic link",
+                ));
+            }
         }
         if purge_data {
             for data in [self.data_dir(id), self.legacy_data_dir(id)] {
@@ -434,8 +469,13 @@ impl Store {
 }
 
 /// Files read-only (or writable again) under `root`; directories keep their modes so the tree
-/// can be renamed and removed.
+/// can be renamed and removed. A symbolic link is never followed: `root` being one is an
+/// `IO_ERROR`, and one inside is left alone.
 pub(super) fn set_read_only(root: &Path, on: bool) -> Result<(), RegistryError> {
+    let meta = fs::symlink_metadata(root).map_err(|e| RegistryError::io("stat", root, e))?;
+    if meta.file_type().is_symlink() {
+        return Err(RegistryError::io("chmod", root, "a symbolic link"));
+    }
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let entries = fs::read_dir(&dir).map_err(|e| RegistryError::io("read", &dir, e))?;
@@ -494,7 +534,24 @@ fn tree_hash_of(p: &Path) -> Option<String> {
     tree_hash(p).ok()
 }
 
+/// Deletes the directory `p`, never following a symbolic link: a link is unlinked and what it
+/// points at stays as it was.
 pub(super) fn remove_tree(p: &Path) {
-    let _ = set_read_only(p, false);
-    let _ = fs::remove_dir_all(p);
+    match fs::symlink_metadata(p) {
+        Ok(m) if m.file_type().is_symlink() => {
+            // A link to a directory is a directory entry on Windows, a file elsewhere.
+            if fs::remove_file(p).is_err() {
+                let _ = fs::remove_dir(p);
+            }
+        }
+        Ok(_) => {
+            let _ = set_read_only(p, false);
+            let _ = fs::remove_dir_all(p);
+        }
+        Err(_) => {}
+    }
 }
+
+#[cfg(test)]
+#[path = "tree_tests.rs"]
+mod tests;

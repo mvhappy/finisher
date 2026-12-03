@@ -600,8 +600,8 @@ fn purge_fails_on_unreadable_data() {
 }
 
 /// Re-review 2, blocker 2: removal by name takes only a folder enumerated under the plugin's
-/// root whose name is a version (or a long version's tag) and the hash: a drive prefix, `..`,
-/// an absolute path, a name that is no version, a symbolic link or a name no child has is
+/// root whose name is a version (or a long version's tag) and the hash: `..`, an absolute
+/// path, a name that is no version, a symbolic link or a name no child has is
 /// refused, and what it names stays.
 #[test]
 fn remove_by_name_takes_only_a_real_child_folder() {
@@ -612,13 +612,9 @@ fn remove_by_name_takes_only_a_real_child_folder() {
     let outside = fx.plugins().join("outside");
     fs::create_dir_all(&outside).unwrap();
     fs::write(outside.join("keep.txt"), b"keep").unwrap();
-    // Children whose names carry the hash but no version.
-    let children = [
-        format!("C:-{h}"),
-        format!("..-{h}"),
-        format!("bogus-{h}"),
-        format!("v~zz-{h}"),
-    ];
+    // Children whose names carry the hash but no version (a drive prefix only in the Windows
+    // test below: joined there, it would leave the store).
+    let children = [format!("..-{h}"), format!("bogus-{h}"), format!("v~zz-{h}")];
     for c in &children {
         fs::create_dir_all(root.join(c)).unwrap();
     }
@@ -650,7 +646,8 @@ fn remove_by_name_takes_only_a_real_child_folder() {
     assert!(!abs(&fx, &got).exists());
 }
 
-/// A drive-relative name (`C:-<hash>`) would replace the base when joined on Windows: refused.
+/// A drive-relative name (`C:-<hash>`) would replace the base when joined on Windows: refused,
+/// without any such path made.
 #[cfg(windows)]
 #[test]
 fn remove_by_name_refuses_a_drive_prefix() {
@@ -663,4 +660,56 @@ fn remove_by_name_refuses_a_drive_prefix() {
         .unwrap_err();
     assert_eq!(err.code, "PLUGIN_NOT_INSTALLED");
     assert!(abs(&fx, &got).exists());
+}
+
+/// Re-review 3, blocker 1: removal never follows a symbolic link out of the store. A plugin
+/// root, or its publisher folder, that is a link is refused with `IO_ERROR`, and the tree it
+/// points at stays.
+#[cfg(unix)]
+#[test]
+fn removal_refuses_a_linked_plugin_root() {
+    let fx = Fx::new();
+    let got = install(&fx, &content("@acme/pack", "1.0.0"), &default_files());
+    let publisher = fx.plugins().join("store/@acme");
+    let elsewhere = fx.plugins().join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    // The name folder is a link.
+    fs::rename(publisher.join("pack"), elsewhere.join("pack")).unwrap();
+    std::os::unix::fs::symlink(elsewhere.join("pack"), publisher.join("pack")).unwrap();
+    let kept = elsewhere
+        .join("pack")
+        .join(got.dir.rsplit('/').next().unwrap());
+    let refused = |fx: &Fx| {
+        let e = fx
+            .store
+            .remove_tree(&pack_id(), &v("1.0.0"), &got.tree_hash, &got.dir, true)
+            .unwrap_err();
+        assert_eq!(e.code, "IO_ERROR", "{e:?}");
+        let e = fx
+            .store
+            .remove_folder(&pack_id(), &got.tree_hash, &got.dir, false)
+            .unwrap_err();
+        assert_eq!(e.code, "IO_ERROR", "{e:?}");
+        assert!(
+            kept.join("finisher-plugin.json").exists(),
+            "the target stays"
+        );
+    };
+    refused(&fx);
+    // The publisher folder is a link.
+    fs::remove_file(publisher.join("pack")).unwrap();
+    fs::remove_dir(&publisher).unwrap();
+    fs::rename(&elsewhere, fx.plugins().join("elsewhere2")).unwrap();
+    let moved = fx.plugins().join("elsewhere2");
+    std::os::unix::fs::symlink(&moved, &publisher).unwrap();
+    let kept2 = moved.join("pack").join(got.dir.rsplit('/').next().unwrap());
+    let e = fx
+        .store
+        .remove_tree(&pack_id(), &v("1.0.0"), &got.tree_hash, &got.dir, false)
+        .unwrap_err();
+    assert_eq!(e.code, "IO_ERROR", "{e:?}");
+    assert!(
+        kept2.join("finisher-plugin.json").exists(),
+        "the target stays"
+    );
 }
