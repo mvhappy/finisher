@@ -113,13 +113,20 @@ const LIT = "bundled|registry|dev|local";
 const P1 = [new RegExp(String.raw`\bsource(?:\.kind)?\s*[!=]=\s*"(?:${LIT})"`), new RegExp(String.raw`"(?:${LIT})"\s*[!=]=\s*[\w.]*\bsource\b`)];
 const ARM = /(?:^|[|(,])\s*"(?:bundled|registry|dev)"\s*(?:\||=>)/;
 const LOCAL_ARM = /(?:^|[|(,])\s*"local"\s*(?:\||=>)/;
-const LOCAL_MATCHES = /\bmatches!\s*\([^;)]*\bsource\b[^;)]*,\s*[^;)]*"local"/;
+const LOCAL_MATCHES = /\bmatches!\s*\((?:[^;()]|\([^()]*\))*\bsource\b(?:[^;()]|\([^()]*\))*,(?:[^;()]|\([^()]*\))*(?:\([^;)]*)?"local"/;
 const P4 = [/\.is_reserved\(\)/, /\.is_dev\(\)/, /\.is_local(?:_pack)?\(\)/, /\bRESERVED_PUBLISHERS\b/, /\bDEV_PUBLISHER\b/, /\bLOCAL_PUBLISHER\b/];
 const P6 = /\bBUNDLED_PLUGINS\b/;
 const CONTENT = /\binclude_(?:str|bytes)!\(\s*"(?:[^"]*\/)?(?:templates|roles|prompts|skills)\//;
 
-/** Index of the closing quote when `s[i]` starts a string or char literal, else `i`. */
+/** Index of the closing delimiter when `s[i]` starts a string, raw string (`r#*"…"#*`, `br#*"…"#*`) or char literal, else `i`. */
 function skipLiteral(s, i) {
+  if ((s[i] === "r" || (s[i] === "b" && s[i + 1] === "r")) && !/[\w$]/.test(s[i - 1] ?? "")) {
+    const m = /^b?r(#*)"/.exec(s.slice(i, i + 40));
+    if (m) {
+      const end = s.indexOf(`"${m[1]}`, i + m[0].length);
+      return end === -1 ? s.length - 1 : end + m[1].length;
+    }
+  }
   if (s[i] === '"') {
     i++;
     while (i < s.length && s[i] !== '"') i += s[i] === "\\" ? 2 : 1;
@@ -144,9 +151,10 @@ function localArmLines(code) {
     let i = open;
     let depth = 1;
     while (i < code.length && depth > 0) {
-      if (code[i] === '"' || code[i] === "'") i = skipLiteral(code, i);
-      else if (code[i] === "{") depth++;
-      else if (code[i] === "}") depth--;
+      const c = code[i];
+      if (c === '"' || c === "'" || c === "r" || c === "b") i = skipLiteral(code, i);
+      else if (c === "{") depth++;
+      else if (c === "}") depth--;
       i++;
     }
     const body = code.slice(open, i - 1);
@@ -160,9 +168,10 @@ function localArmLines(code) {
         if (LOCAL_ARM.test(line)) localLines.push(startLine + off);
       }
       for (let j = 0; j < line.length; j++) {
-        if (line[j] === '"' || line[j] === "'") j = skipLiteral(line, j);
-        else if (line[j] === "{") d++;
-        else if (line[j] === "}") d--;
+        const c = line[j];
+        if (c === '"' || c === "'" || c === "r" || c === "b") j = skipLiteral(line, j);
+        else if (c === "{") d++;
+        else if (c === "}") d--;
       }
     });
     if (hasSource) for (const l of localLines) flagged.add(l);

@@ -279,13 +279,17 @@ test("rust_string_arm_refused", () => {
     'let k = matches!(s, "bundled" | "dev");',
     'match m { "bundles" => 1, _ => 2 }',
     'match spec.source.as_str() {',
+    '    "other" => { let _ = r#"}"#; }',
     '    "local" => return,',
     '    _ => {}',
     '}',
     'let l = matches!(spec.source, "local");',
+    'let l2 = matches!(spec.source.as_str(), "local");',
+    'let l3 = matches!(p.source(), "local");',
+    'let ok = matches!(spec.source, "other") && label == "local";',
     'match lower.as_str() { "local" => Ok(StorageKind::Local), "network" => Ok(StorageKind::Network), _ => Err(()) }',
   ].join("\n"));
-  assert.deepEqual(rules(out), ["2 P2", "3 P2", "4 P2", "7 P2", "10 P2", "13 P2"]);
+  assert.deepEqual(rules(out), ["2 P2", "3 P2", "4 P2", "7 P2", "11 P2", "14 P2", "15 P2", "16 P2"]);
 });
 
 test("rust_local_alias_refused", () => {
