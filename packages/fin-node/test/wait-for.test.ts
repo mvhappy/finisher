@@ -3,9 +3,12 @@
 import { expect, test } from "vitest";
 import { waitFor } from "./fontserver.ts";
 
-test("waitFor fails fast on a stored promise", async () => {
+test("waitFor fails on the second poll of a stored promise", async () => {
   const stored = Promise.resolve(undefined);
-  await expect(waitFor(() => stored, 60_000)).rejects.toThrow("f returns the same promise on every poll; await it instead");
+  let calls = 0;
+  const f = () => (++calls <= 2 ? stored : Promise.resolve(calls));
+  await expect(waitFor(f, 60_000)).rejects.toThrow("f returns the same promise on every poll; await it instead");
+  expect(calls).toBe(2);
 });
 
 test("waitFor polls an async f that makes a new promise each call", async () => {

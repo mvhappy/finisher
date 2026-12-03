@@ -12,9 +12,12 @@ const helpers = [
   ["codex-session until", (f: () => Promise<number | undefined>) => codexUntil(f, 60_000)],
 ] as const;
 
-test.each(helpers)("%s fails fast on a stored promise", async (_name, wait) => {
+test.each(helpers)("%s fails on the second poll of a stored promise", async (_name, wait) => {
   const stored = Promise.resolve(undefined);
-  await expect(wait(() => stored)).rejects.toThrow("f returns the same promise on every poll; await it instead");
+  let calls = 0;
+  const f = () => (++calls <= 2 ? stored : Promise.resolve(calls));
+  await expect(wait(f)).rejects.toThrow("f returns the same promise on every poll; await it instead");
+  expect(calls).toBe(2);
 });
 
 test.each(helpers)("%s polls an async f that makes a new promise each call", async (_name, wait) => {

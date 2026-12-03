@@ -141,8 +141,10 @@ export async function waitFor<T>(f: () => Promise<T | undefined> | T | undefined
   let previous: unknown;
   for (;;) {
     const p = f();
-    // A stored promise is one value: awaiting it again can't see a change, so the wait would only spin (#1045).
-    if (p === previous && typeof (p as { then?: unknown } | null)?.then === "function") {
+    // The same promise (or thenable, never a primitive) on two polls in a row is refused; the first poll still awaits
+    // it. A stored promise has one settlement, so awaiting it again can't see a change and the wait would spin (#1045).
+    const thenable = (typeof p === "object" && p !== null) || typeof p === "function";
+    if (p === previous && thenable && typeof (p as { then?: unknown }).then === "function") {
       throw new Error("f returns the same promise on every poll; await it instead");
     }
     previous = p;
