@@ -149,9 +149,11 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     };
     let (install, toolchains): (Vec<&PathBuf>, Vec<&PathBuf>) =
         i.toolchains.iter().partition(|t| {
+            let manifest = i.package_manifest.as_deref();
             let launched = i.program.as_ref().is_some_and(|p| {
                 p == *t
-                    || i.helper.as_ref() == Some(*t) && codex_install::is_host_of(p, t)
+                    || i.helper.as_ref() == Some(*t)
+                        && codex_install::is_host_of(p, t, manifest, &own_home)
                     || i.package_manifest.as_ref() == Some(*t)
                         && codex_install::is_manifest_of(p, t)
             });
