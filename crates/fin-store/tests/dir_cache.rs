@@ -40,14 +40,18 @@ fn on_a_linux_nfs_share_the_ordering_rule_waits_out_the_directory_attribute_cach
         b.read_only_for(fin_store::MAIN),
         Some(ReadOnlyReason::CatchingUp)
     );
+    // `b`'s lease beats, and idle-releases when due, at every fake second ([`Env::advance_stepped`]):
+    // with a plain advance its heartbeat thread, starved on a loaded host, sleeps through the
+    // 20 s self-fence while the clock runs on, and the lease is lost (#228).
+    let leases = tables(&[&b]);
     // The 10 s a Windows share waits is not enough here.
-    e.advance(10);
+    e.advance_stepped(&leases, 10);
     e.poll(&mut b);
     assert_eq!(
         b.read_only_for(fin_store::MAIN),
         Some(ReadOnlyReason::CatchingUp)
     );
-    e.advance(window - 10);
+    e.advance_stepped(&leases, window - 10);
     e.poll(&mut b);
     assert_eq!(
         b.read_only_for(fin_store::MAIN),
