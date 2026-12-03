@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, watch, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { CacheFault } from "./land-skew-cache.mjs";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import {
-  acceptEntry, checkLibs, freeDisk, gatesEnv, gatesTarget, lacksMessage, lavapipeFound, MachineLacks, missingLibs, prepare, projectTimes, RUN_ENV, run, runEnv, runGates, verdict,
+  acceptEntry, checkLibs, exportFingerprint, landedEntry, writesCache, freeDisk, gatesEnv, gatesTarget, lacksMessage, lavapipeFound, MachineLacks, missingLibs, prepare, projectTimes, RUN_ENV, run, runEnv, runGates, verdict,
 } from "./land-client-gates.mjs";
 import { REQUIRE_VARS } from "./check-client-gates.mjs";
 
@@ -125,7 +126,8 @@ test("prepare: fin linked from the check's target, every build in the step's own
   let given;
   const skew = (o) => {
     given = o;
-    o.build();
+    o.buildClient();
+    o.buildNext();
     o.cleanup();
     return { hit: false };
   };
@@ -143,7 +145,7 @@ test("prepare: fin linked from the check's target, every build in the step's own
   ]);
   assert.ok(calls.every((c) => c.target === own && c.jobs === "4"), "never the check's target dir, never all the cores");
   assert.deepEqual(calls.map((c) => c.online ?? "-"), ["-", "-", "-", "1", "-", "-", "-"], "only the old tree's install is online");
-  assert.deepEqual([given.target, given.cacheDir, given.commit], [own, join(cache, "skew"), JSON.parse(readFileSync(new URL("../third_party/skew-client.json", import.meta.url), "utf8")).commit]);
+  assert.deepEqual([given.target, given.cacheDir, given.commit], [own, join(cache, "skew3"), JSON.parse(readFileSync(new URL("../third_party/skew-client.json", import.meta.url), "utf8")).commit]);
   assert.throws(() => prepare({ cache, env: { CARGO_TARGET_DIR: fixtureRoot({}) }, runStep, skew }), /release\/fin is missing/);
 });
 
@@ -168,10 +170,69 @@ const runShell = (root, steps, env = {}) => {
   const cache = join(fixtureRoot({}), "cache");
   const r = spawnSync("bash", ["-e", "-o", "pipefail", "scripts/land-check.sh"], {
     cwd: root, encoding: "utf8",
-    env: { ...baseEnv, PATH: `${join(root, "bin")}:${process.env.PATH}`, LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHECK_STEPS: file, LAND_CACHE_DIR: cache, LAND_CARGO_TARGET_DIR: fixtureRoot({}), LAND_MIN_FREE_GB: "0", LAND_TARGET_MAX_GB: "1000", ...env },
+    env: { ...baseEnv, PATH: `${join(root, "bin")}:${process.env.PATH}`, LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHECK_STEPS: file, LAND_CACHE_DIR: cache, LAND_CARGO_TARGET_DIR: fixtureRoot({}), LAND_MIN_FREE_GB: "0", FIN_SKEW_MIN_FREE_GB: "0", LAND_BUILD_GROWTH_GB: "0", LAND_TARGET_MAX_GB: "1000", ...env },
   });
   return { ...r, toolsRan: existsSync(join(cache, "..", "tools.ran")) ? readFileSync(join(cache, "..", "tools.ran"), "utf8") : null };
 };
+
+/** shellRepo(0) with a `df` that reports `gb` GB free at the checkout (".") and `target` GB elsewhere (POSIX -Pk output, the 4th column in KiB). */
+function diskRepo(gb, target = gb) {
+  const root = shellRepo(0);
+  writeFileSync(join(root, "bin/df"), `#!/bin/sh\nif [ "$2" = . ]; then kb=${gb * 1048576}; else kb=${target * 1048576}; fi\necho "Filesystem 1024-blocks Used Available Capacity Mounted"\necho "fake 0 0 $kb 0% /"\n`);
+  chmodSync(join(root, "bin/df"), 0o755);
+  return root;
+}
+const GATES = [["first", "-", "true"], ["client gates", "tests", "true", "-"]];
+const DISK = { FIN_SKEW_MIN_FREE_GB: undefined, LAND_BUILD_GROWTH_GB: undefined };
+
+test("a plan with client gates needs the skew builds' floor plus the build growth free up front: the whole check passes at it, exits 75 one GB under", { skip: SKIP }, () => {
+  const at = runShell(diskRepo(45), GATES, DISK);
+  assert.equal(at.status, 0, at.stdout + at.stderr);
+  assert.match(at.stdout, /^free: 45 GB here, 45 GB at the target dir \(need 45\);/m);
+  assert.match(at.stdout, /^land-check: free at the end: 45 GB at the target dir$/m);
+  // The need is the target dir's (the skew builds'), not the checkout's.
+  const under = runShell(diskRepo(45, 44), GATES, DISK);
+  assert.equal(under.status, 75, under.stdout + under.stderr);
+  assert.match(under.stderr, /^land-check: the machine has only 44 GB free at the target dir, needed 45 for a check with client gates \(the skew builds' 25 after the check's builds grow it by about 20, LAND_BUILD_GROWTH_GB\): .*the landing itself is not at fault$/m);
+  assert.match(under.stdout, /disk +FAILED \(exit 75\)/);
+  assert.equal(under.toolsRan, null, "no later step ran");
+  // Without client gates in the plan only LAND_MIN_FREE_GB applies.
+  const plain = runShell(diskRepo(44), [["first", "-", "true"]], DISK);
+  assert.equal(plain.status, 0, plain.stdout + plain.stderr);
+  assert.match(plain.stdout, /\(need 0\);/);
+});
+
+test("the up-front need: decimal settings (never octal), empty skew floor 0 as the skew builds read it, the greater of it and LAND_MIN_FREE_GB logged", { skip: SKIP }, () => {
+  // 010 + 20 is 30 (octal would make it 28 and pass at 29).
+  const octal = runShell(diskRepo(29), GATES, { FIN_SKEW_MIN_FREE_GB: "010", LAND_BUILD_GROWTH_GB: "20" });
+  assert.equal(octal.status, 75, octal.stdout + octal.stderr);
+  assert.match(octal.stderr, /needed 30 for a check with client gates/);
+  const lead = runShell(diskRepo(30), GATES, { FIN_SKEW_MIN_FREE_GB: "08", LAND_BUILD_GROWTH_GB: "022" });
+  assert.equal(lead.status, 0, lead.stdout + lead.stderr);
+  const empty = runShell(diskRepo(20), GATES, { FIN_SKEW_MIN_FREE_GB: "", LAND_BUILD_GROWTH_GB: undefined });
+  assert.equal(empty.status, 0, empty.stdout + empty.stderr);
+  assert.match(empty.stdout, /\(need 20\);/);
+  const min = runShell(diskRepo(60), GATES, { ...DISK, LAND_MIN_FREE_GB: "50" });
+  assert.equal(min.status, 0, min.stdout + min.stderr);
+  assert.match(min.stdout, /\(need 50\);/);
+  for (const bad of ["20GB", "-1", "1234567"]) {
+    const r = runShell(diskRepo(100), GATES, { ...DISK, LAND_BUILD_GROWTH_GB: bad });
+    assert.equal(r.status, 75, `${bad}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /must be whole GB \(at most 6 digits\): fix the host's settings/);
+  }
+});
+
+test("a df that fails at the end leaves no free-at-end line and keeps the check's verdict", { skip: SKIP }, () => {
+  const root = diskRepo(45);
+  // A failing df that still prints a usable-looking row and an error (DF_BROKEN, split in the step's
+  // own logged command): neither is logged.
+  const broken = `#!/bin/sh\\necho "Filesystem 1024-blocks Used Available Capacity Mounted"\\necho "fake 0 0 99999999 0%% /"\\necho DF_BRO""KEN >&2\\nexit 1\\n`;
+  const r = runShell(root, [["first", "-", `printf '${broken}' > ${join(root, "bin/df")}`]], DISK);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(readFileSync(join(root, "bin/df"), "utf8"), /DF_BRO""KEN/, "the step replaced df");
+  assert.doesNotMatch(r.stdout + r.stderr, /free at the end|DF_BROKEN/);
+  assert.match(r.stdout, /^land-check: passed in/m);
+});
 
 test("land-check.sh sets the client gates' tools up before any step when the plan runs them; a machine without one exits 75", { skip: SKIP }, () => {
   const marker = join(fixtureRoot({}), "ran");
@@ -247,6 +308,45 @@ test("a signal to the whole check (a timeout, a watchdog) fails it with 128+n, n
   assert.doesNotMatch(out, /land-check: passed/);
 });
 
+test("only the merge runner writes the skew cache; the export fingerprint names both surfaces", () => {
+  assert.equal(writesCache({ LAND_ENTRIES: "a b" }), true);
+  assert.equal(writesCache({ LAND_ENTRIES: "a", LAND_PRESUBMIT_RESULT: "/tmp/r" }), false, "a presubmit reads only");
+  assert.equal(writesCache({}), false, "a check by hand reads only");
+  const root = fixtureRoot({ "packages/fin-node/fin.node": "x", "packages/preview/dist/wasm/fin_wasm.js": "export function a() {}\n" });
+  const fp = exportFingerprint({ root, surface: () => ["ingest", "plan"] });
+  assert.equal(fp, "addon ingest plan\nwasm a");
+  assert.notEqual(exportFingerprint({ root, surface: () => ["ingest", "plan", "measure"] }), fp);
+});
+
+test("landedEntry: an entry counts as landed only when built from LAND_BASE or an ancestor of it, not from a pending batch HEAD descends from (#1047 review 4)", () => {
+  // Integration at A; a batch B being checked; a later check C on top of B (B has not landed).
+  const repo = fixtureRoot({ "f.txt": "a\n" });
+  const git = (...a) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: repo, encoding: "utf8" });
+  git("init", "-q");
+  const commit = (msg) => {
+    writeFileSync(join(repo, "f.txt"), `${msg}\n`);
+    git("add", "-A");
+    assert.equal(git("commit", "-qm", msg).status, 0, msg);
+    return git("rev-parse", "HEAD").stdout.trim();
+  };
+  const A = commit("A");
+  const B = commit("B");
+  const C = commit("C");
+  const landed = landedEntry({ root: repo, base: A });
+  assert.deepEqual([landed({ builtFrom: A }), landed({ builtFrom: B }), landed({ builtFrom: C })], [true, false, false], "B is an ancestor of HEAD but has not landed");
+  const accept = acceptEntry({ root: repo, base: A, surface: () => [] });
+  assert.match(accept(repo, { builtFrom: B }), /has not landed/);
+  assert.deepEqual([landedEntry({ root: repo, base: "" })({ builtFrom: A }), landed({}), landed(null)], [false, false, false], "no base: nothing has landed");
+});
+
+test("prepare: a fault of the skew cache's disk or lock is the machine's (MachineLacks, exit 75), a failed build is not", { skip: SKIP }, () => {
+  const main = fixtureRoot({ "release/fin": "bin" });
+  const env = { CARGO_TARGET_DIR: main, PATH: process.env.PATH, FIN_SKEW_MIN_FREE_GB: "0" };
+  const runStep = () => {};
+  assert.throws(() => prepare({ cache: fixtureRoot({}), env, runStep, skew: () => { throw new CacheFault("land-skew-cache: storing x: ENOSPC"); } }), (e) => e instanceof MachineLacks && /ENOSPC/.test(e.message));
+  assert.throws(() => prepare({ cache: fixtureRoot({}), env, runStep, skew: () => { throw new Error("cargo failed"); } }), (e) => !(e instanceof MachineLacks) && /cargo failed/.test(e.message));
+});
+
 test("acceptEntry: a cache entry serves only when built from a landed commit and exporting what this tree's builds export", () => {
   const glue = "export class Session {\n    apply(tx) {}\n}\n";
   const root = fixtureRoot({ "packages/fin-node/fin-node.linux-x64-gnu.node": "own", "packages/preview/dist/wasm/fin_wasm.js": glue });
@@ -261,7 +361,7 @@ test("acceptEntry: a cache entry serves only when built from a landed commit and
   const accept = acceptEntry({ root, isAncestor: (c) => c === "landed", surface });
   assert.equal(accept(entry, { builtFrom: "landed" }), null);
   assert.match(accept(entry, { builtFrom: null }), /names no commit/);
-  assert.match(accept(entry, { builtFrom: "rejected" }), /not an ancestor of HEAD/);
+  assert.match(accept(entry, { builtFrom: "rejected" }), /has not landed/);
   surfaces.own = ["Engine", "Engine.bind", "Engine.lease"];
   assert.match(accept(entry, { builtFrom: "landed" }), /addon exports differ .*\+Engine\.lease/);
   surfaces.own = surfaces.cached;

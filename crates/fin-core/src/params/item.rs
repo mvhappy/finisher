@@ -5,9 +5,13 @@ use serde_json::json;
 use crate::error::CoreError;
 use crate::model::{Item, ItemBody, LottieInfo};
 use crate::params::check::{spec_only, unknown};
-use crate::params::{DefaultValue, ParamSpec, ParamType, Scope, effect_path, effects};
+use crate::params::lookup::SpecSource;
+use crate::params::{
+    DefaultValue, Names, ParamSpec, ParamType, Scope, borrowed, borrowed_opt, effect_path, effects,
+    names,
+};
 
-pub(super) const ALL: &[&str] = &[
+pub(super) const ALL: Names = names![
     "clip",
     "caption",
     "graphic",
@@ -16,14 +20,14 @@ pub(super) const ALL: &[&str] = &[
     "nested",
     "generator",
 ];
-const SOURCED: &[&str] = &["clip", "nested"];
+const SOURCED: Names = names!["clip", "nested"];
 /// The kinds with a picture of their own to fit into the frame (plan 6D Decision 21).
-const PICTURED: &[&str] = &["clip", "graphic", "image", "nested"];
-const GRAPHIC: &[&str] = &["graphic"];
+const PICTURED: Names = names!["clip", "graphic", "image", "nested"];
+const GRAPHIC: Names = names!["graphic"];
 
 const fn spec(
     path: &'static str,
-    kinds: &'static [&'static str],
+    kinds: Names,
     ty: ParamType,
     animatable: bool,
     default: DefaultValue,
@@ -31,13 +35,13 @@ const fn spec(
     fix: &'static str,
 ) -> ParamSpec {
     ParamSpec {
-        path,
+        path: borrowed(path),
         scope: Scope::Item { kinds },
         ty,
         animatable,
         default,
-        unit,
-        fix,
+        unit: borrowed_opt(unit),
+        fix: borrowed(fix),
     }
 }
 
@@ -47,7 +51,7 @@ const POSITION: f64 = 100_000.0;
 pub(crate) const MASK_CHOKE: f64 = 1000.0;
 const CROP: ParamType = ParamType::Number { min: 0.0, max: 1.0 };
 const CROP_FIX: &str = "use a crop from {min} to {max} (a fraction of the item's size)";
-const FADE: ParamType = ParamType::Time { min: Some("0") };
+const FADE: ParamType = ParamType::time(Some("0"));
 
 pub(super) const SPECS: &[ParamSpec] = &[
     spec(
@@ -147,12 +151,12 @@ pub(super) const SPECS: &[ParamSpec] = &[
         "blend",
         ALL,
         ParamType::Enum {
-            values: &[
+            values: names![
                 "normal", "multiply", "screen", "overlay", "add", "darken", "lighten",
             ],
         },
         false,
-        DefaultValue::Text("normal"),
+        DefaultValue::text("normal"),
         None,
         "use a blend mode: normal, multiply, screen, overlay, add, darken or lighten",
     ),
@@ -160,21 +164,21 @@ pub(super) const SPECS: &[ParamSpec] = &[
         "fit",
         PICTURED,
         ParamType::Enum {
-            values: &["contain", "cover", "none"],
+            values: names!["contain", "cover", "none"],
         },
         false,
-        DefaultValue::Text("contain"),
+        DefaultValue::text("contain"),
         None,
         "use contain (fit whole), cover (fill the frame) or none (one source pixel per frame pixel)",
     ),
     spec(
         "frameBlend",
-        &["clip"],
+        names!["clip"],
         ParamType::Enum {
-            values: &["none", "blend"],
+            values: names!["none", "blend"],
         },
         false,
-        DefaultValue::Text("none"),
+        DefaultValue::text("none"),
         None,
         "use none (the nearest source frame) or blend (mix the two frames around the source time)",
     ),
@@ -207,7 +211,7 @@ pub(super) const SPECS: &[ParamSpec] = &[
         SOURCED,
         FADE,
         false,
-        DefaultValue::Text("0"),
+        DefaultValue::text("0"),
         Some("s"),
         "use a fade-in of at least {min} {unit}",
     ),
@@ -216,7 +220,7 @@ pub(super) const SPECS: &[ParamSpec] = &[
         SOURCED,
         FADE,
         false,
-        DefaultValue::Text("0"),
+        DefaultValue::text("0"),
         Some("s"),
         "use a fade-out of at least {min} {unit}",
     ),
@@ -225,7 +229,7 @@ pub(super) const SPECS: &[ParamSpec] = &[
         SOURCED,
         FADE,
         false,
-        DefaultValue::Text("0"),
+        DefaultValue::text("0"),
         Some("s"),
         "use a fade-in offset of at least {min} {unit}",
     ),
@@ -234,7 +238,7 @@ pub(super) const SPECS: &[ParamSpec] = &[
         SOURCED,
         FADE,
         false,
-        DefaultValue::Text("0"),
+        DefaultValue::text("0"),
         Some("s"),
         "use a fade-out offset of at least {min} {unit}",
     ),
@@ -273,13 +277,10 @@ pub(super) const SPECS: &[ParamSpec] = &[
     ),
     spec(
         "speed",
-        &["clip"],
-        ParamType::Rational {
-            min: "1/100",
-            max: "100",
-        },
+        names!["clip"],
+        ParamType::rational("1/100", "100"),
         false,
-        DefaultValue::Text("1"),
+        DefaultValue::text("1"),
         None,
         "use a speed from {min} to {max} (n or n/d; the source must cover duration × speed)",
     ),
@@ -310,7 +311,7 @@ pub(super) const SLOTS: &[ParamSpec] = &[
         "slots.<id>",
         GRAPHIC,
         ParamType::AssetRef {
-            kinds: &["image", "svg"],
+            kinds: names!["image", "svg"],
         },
         false,
         DefaultValue::None,
@@ -385,11 +386,12 @@ pub(crate) fn generator_not_yet(item: &Item, path: &str) -> CoreError {
 }
 
 /// The spec `path` names on `item` (see the module docs of [`crate::params`]).
-pub(super) fn find(
+pub(super) fn find<'s>(
+    src: &'s dyn SpecSource,
     item: &Item,
     template: Option<&LottieInfo>,
     path: &str,
-) -> Result<&'static ParamSpec, CoreError> {
+) -> Result<&'s ParamSpec, CoreError> {
     let kind = item.kind_name();
     if let Some((fx, param)) = effect_path(path) {
         let Some(e) = item.common.effects.iter().find(|e| e.id == fx) else {
@@ -403,7 +405,7 @@ pub(super) fn find(
                 &candidates,
             ));
         };
-        return effects::find(&e.kind, param, |p| format!("effects.{fx}.{p}"));
+        return effects::find(src, &e.kind, param, |p| format!("effects.{fx}.{p}"));
     }
     if let Some(slot) = path.strip_prefix("slots.")
         && let ItemBody::Graphic { asset, .. } = &item.body
@@ -435,8 +437,7 @@ pub(super) fn find(
                 .with_fix("give it a mask first (mask.set)"),
         );
     }
-    let applies =
-        |s: &&ParamSpec| matches!(s.scope, Scope::Item { kinds } if kinds.contains(&kind));
+    let applies = |s: &&ParamSpec| matches!(&s.scope, Scope::Item { kinds } if kinds.iter().any(|k| k == kind));
     if let Some(s) = SPECS.iter().filter(applies).find(|s| s.path == path) {
         return Ok(s);
     }
@@ -452,7 +453,12 @@ pub(super) fn find(
         candidates.extend(t.slots.iter().map(|s| format!("slots.{}", s.id)));
     }
     for e in &item.common.effects {
-        candidates.extend(effects::params_of(&e.kind).map(|p| format!("effects.{}.{p}", e.id)));
+        let specs = src.kind_specs(&e.kind).unwrap_or_default();
+        candidates.extend(
+            specs
+                .iter()
+                .map(|s| format!("effects.{}.{}", e.id, effects::param_of(s))),
+        );
     }
     for m in &item.common.masks {
         let params = crate::model::MASK_ENTRY_PARAMS

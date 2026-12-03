@@ -68,7 +68,7 @@ fn apply_preset_adds_one_style_then_reuses_it() {
     let paths: Vec<&str> = specs()
         .iter()
         .filter(|s| s.scope == Scope::Style && s.path != "name")
-        .map(|s| s.path)
+        .map(|s| s.path.as_ref())
         .collect();
     for path in &paths {
         let optional = matches!(

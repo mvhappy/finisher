@@ -352,3 +352,37 @@ fn a_value_outside_the_id_grammar_is_covered_by_its_encoded_id_exactly() {
             .is_valid()
     );
 }
+
+#[test]
+fn slots_are_after_the_freeze_and_covered_by_their_kind_id() {
+    // `slots` (plan 8H Task 11) is typed ahead of the host serving it: its fields are not in the
+    // first release, and `kind:slots` (a `PENDING_FEATURES` row until 8H Task 13) covers them.
+    let entries = manifest_entries();
+    let frozen = frozen();
+    let slots: Vec<&String> = entries
+        .iter()
+        .filter(|e| e.starts_with("contributes.slots"))
+        .collect();
+    assert!(
+        slots
+            .iter()
+            .any(|e| e.as_str() == "contributes.slots[].maxBytes"),
+        "{slots:?}"
+    );
+    assert!(slots.iter().all(|e| !frozen.contains(*e)), "{slots:?}");
+    assert!(
+        slots
+            .iter()
+            .any(|e| e.starts_with("contributes.slots[].on="))
+    );
+    let roots = covered_roots(DERIVED_FIELDS, &all_features());
+    assert!(roots.contains("contributes.slots"));
+    assert!(unlisted(&entries, &frozen, &roots).is_empty());
+    // Without the kind id, they would be unlisted.
+    let none = covered_roots(DERIVED_FIELDS, &[]);
+    assert!(
+        unlisted(&entries, &frozen, &none)
+            .iter()
+            .any(|e| e == "contributes.slots")
+    );
+}

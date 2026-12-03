@@ -453,3 +453,9 @@ Protocol behaviour no manifest key names.
 A `tx` command result's `minSchemaVersion`: the reader floor beside the plugin's `schemaVersion`. Send it only to a host that announces this id.
 
 To rely on it, add `"requires": ["wire:tx.minSchemaVersion"]` to the manifest.
+
+## Reserved
+
+Typed but not served yet: a manifest requiring one is refused with `PLUGIN_HOST_API`, and a call answers `featureMissing`.
+
+- `kind:slots`: reserved for batch 8H Task 13 (once served: `"requires": ["kind:slots"]`). One slot a plugin declares: its own typed value on a project, timeline, track, item or asset, written only by the plugin (`slot.set`) and read by anyone who can read the project.

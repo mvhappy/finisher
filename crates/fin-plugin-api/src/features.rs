@@ -438,7 +438,10 @@ pub const HOST_FEATURES: &[Feature] = &[
 /// `PLUGIN_CONTRIBUTION_UNSUPPORTED`; its row is the id that covers its manifest fields
 /// (`tests/manifest_freeze.rs`). No method has been pending since 8C Task 16 served the analysis
 /// calls.
-pub const PENDING_FEATURES: &[(Feature, &str)] = &[];
+pub const PENDING_FEATURES: &[(Feature, &str)] = &[
+    // Slots (8H Task 11 types them; Task 13 serves `slot.set` and `slot.remove` and consumes them).
+    (Feature::Kind(ContributionKind::Slots), "8H Task 13"),
+];
 
 /// Whether `m` is a typed method the host does not serve yet ([`PENDING_FEATURES`]).
 pub fn pending_method(m: HostMethod) -> bool {

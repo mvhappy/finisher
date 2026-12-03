@@ -223,14 +223,14 @@ pub fn params(scope: Option<&str>, path: Option<&str>) -> Result<Value, CoreErro
             "pass --scope with a scope, an item kind or an effect kind",
         ));
     }
-    let in_scope = |spec: &fin_core::params::ParamSpec| match (scope, spec.scope) {
+    let in_scope = |spec: &fin_core::params::ParamSpec| match (scope, &spec.scope) {
         (None, _) => true,
         (Some("item"), Scope::Item { .. }) | (Some("effect"), Scope::Effect { .. }) => true,
         (Some("track"), Scope::Track)
         | (Some("timeline"), Scope::Timeline)
         | (Some("marker"), Scope::Marker)
         | (Some("style"), Scope::Style) => true,
-        (Some(k), Scope::Item { kinds }) => kinds.contains(&k),
+        (Some(k), Scope::Item { kinds }) => kinds.iter().any(|x| x == k),
         (Some(k), Scope::Effect { kind }) => kind == k,
         _ => false,
     };
@@ -239,7 +239,7 @@ pub fn params(scope: Option<&str>, path: Option<&str>) -> Result<Value, CoreErro
         .filter(|s| in_scope(s) && path.is_none_or(|p| s.path.starts_with(p)))
         .map(|s| {
             let mut v = json!(s);
-            if let Scope::Effect { kind } = s.scope {
+            if let Scope::Effect { kind } = &s.scope {
                 v["domain"] = json!(effect_domain(kind));
             }
             v

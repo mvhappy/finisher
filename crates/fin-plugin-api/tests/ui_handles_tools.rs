@@ -373,10 +373,13 @@ fn slot_binding_requires_slots_kind() {
     assert_eq!(e.details["slot"], slot);
     // With `slots`, the slot kind is still refused until 8H.
     // (Undeclared in `requires` too, which this host could not meet: no `kind:slots` yet.)
+    // (`slots` declares the slot `look` by name: an empty list would not declare it.)
+    let look = json!([{ "name": "look", "on": "item", "maxBytes": 1024,
+        "schema": { "type": "object", "additionalProperties": false } }]);
     let v = set(
         with("/handles/3/binds/x", slot.clone()),
         "/contributes/slots",
-        json!([]),
+        look,
     );
     let errs = run(&v, KEYS).unwrap_err();
     assert!(
@@ -670,7 +673,12 @@ fn review_round_one_rules() {
             json!({ "x": "@acme/glue:other/x", "y": "@acme/glue:look/y" }),
         ),
         "/contributes/slots",
-        json!([]),
+        json!([
+            { "name": "look", "on": "item", "maxBytes": 1024,
+              "schema": { "type": "object", "additionalProperties": false } },
+            { "name": "other", "on": "item", "maxBytes": 1024,
+              "schema": { "type": "object", "additionalProperties": false } }
+        ]),
     );
     let errs = run(&v, KEYS).unwrap_err();
     let hits: Vec<_> = errs
