@@ -1,13 +1,12 @@
 //! The VideoToolbox AV1 gate keeps only a definite answer (issue #228): a "no decoder" status
 //! is kept for the process, any other failure is tried once more and answers no that time only,
-//! so a passing failure does not route AV1 to dav1d for good on one side of a plan; concurrent
-//! first askers make one check between them. Its own test binary: the gate's answer is kept per
+//! so a passing failure does not route AV1 to dav1d for good on one side of a plan (the shared
+//! `gate::Kept`'s serialised first ask has hardware-independent unit tests). Its own test binary: the gate's answer is kept per
 //! process, and this forces it. The VideoToolbox gate it asks first is kept at yes, so this tests
 //! the AV1 gate's own policy wherever it runs (a VM whose VideoToolbox makes no session too).
 
 #![cfg(target_os = "macos")]
 
-use std::thread;
 use std::time::Duration;
 
 use fin_codecs::apple::{av1_decode_available, testing};
@@ -61,21 +60,15 @@ fn only_a_definite_no_is_kept() {
     assert_eq!(testing::av1_gate_kept(), Some(yes));
     assert_eq!(ask(), (yes, 0));
 
-    // In a VM, a check that stalls (a wedged codec service) is a definite no at its deadline;
-    // concurrent first askers make that one check between them and all take its answer. The
-    // stall is a latch the test holds and the deadline is zero: nothing waits on the clock.
+    // In a VM, a check that stalls (a wedged codec service) is a definite no at its deadline,
+    // kept. The stall is a latch the test holds and the deadline is zero: nothing waits on the
+    // clock.
     testing::forget_av1_gate();
     testing::fake_vm(true);
     assert!(testing::fail_av1_session_probe(NOT_AVAILABLE_NOW));
     testing::set_videotoolbox_gate_deadline(Some(Duration::ZERO));
     let release = testing::stall_videotoolbox_session_probe();
-    let before = testing::av1_session_checks();
-    let answers: Vec<bool> = thread::scope(|s| {
-        let askers: Vec<_> = (0..4).map(|_| s.spawn(av1_decode_available)).collect();
-        askers.into_iter().map(|h| h.join().unwrap()).collect()
-    });
-    assert_eq!(answers, [false; 4]);
-    assert_eq!(testing::av1_session_checks() - before, 1);
+    assert_eq!(ask(), (false, 1));
     assert_eq!(testing::av1_gate_kept(), Some(false));
     assert_eq!(ask(), (false, 0));
     drop(release);

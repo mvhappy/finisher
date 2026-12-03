@@ -749,15 +749,28 @@ fn videotoolbox_proxies_under_the_worker_profile_on_hardware_and_is_absent_on_a_
 
 /// A file the test puts in the user's own Metal shader cache (`getconf DARWIN_USER_CACHE_DIR`'s
 /// `com.apple.metal`, made if missing), so the cache's refusal is asked of a file it holds even
-/// on a machine whose Metal has never written there (a fresh VM). Removed on drop, with the
-/// cache directory when the test made it.
+/// on a machine whose Metal has never written there (a fresh VM). The file is made new under a
+/// random name (never one an earlier run left, or another file of the cache's) and removed on
+/// drop; the cache directory goes too, if empty, only when this probe made it.
 struct UsersMetalCacheProbe {
-    file: PathBuf,
-    made_dir: Option<PathBuf>,
+    file: tempfile::NamedTempFile,
+    _dir: MadeDir,
+}
+
+/// A directory removed on drop if this test made it (and only if empty).
+struct MadeDir(Option<PathBuf>);
+
+impl Drop for MadeDir {
+    fn drop(&mut self) {
+        if let Some(dir) = &self.0 {
+            let _ = std::fs::remove_dir(dir);
+        }
+    }
 }
 
 impl UsersMetalCacheProbe {
     fn new() -> Self {
+        use std::io::Write;
         let out = std::process::Command::new("/usr/bin/getconf")
             .arg("DARWIN_USER_CACHE_DIR")
             .output()
@@ -765,22 +778,28 @@ impl UsersMetalCacheProbe {
         assert!(out.status.success(), "getconf DARWIN_USER_CACHE_DIR");
         let dir =
             PathBuf::from(String::from_utf8(out.stdout).unwrap().trim()).join("com.apple.metal");
-        let made_dir = (!dir.exists()).then(|| dir.clone());
-        std::fs::create_dir_all(&dir).unwrap();
+        let made = match std::fs::create_dir(&dir) {
+            Ok(()) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
+            Err(e) => panic!("{dir:?}: {e}"),
+        };
+        let dir_guard = MadeDir(made.then(|| dir.clone()));
         let dir = std::fs::canonicalize(&dir).unwrap();
-        let file = dir.join(format!("finisher-sandbox-probe-{}", std::process::id()));
-        std::fs::write(&file, b"probe").unwrap();
-        let made_dir = made_dir.map(|_| dir);
-        Self { file, made_dir }
-    }
-}
-
-impl Drop for UsersMetalCacheProbe {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.file);
-        if let Some(dir) = &self.made_dir {
-            let _ = std::fs::remove_dir(dir);
+        // Owned (removed on drop) from its exclusive creation on, before anything is written.
+        let mut file = tempfile::Builder::new()
+            .prefix("finisher-sandbox-probe-")
+            .tempfile_in(&dir)
+            .unwrap();
+        file.write_all(b"probe").unwrap();
+        file.flush().unwrap();
+        Self {
+            file,
+            _dir: dir_guard,
         }
+    }
+
+    fn path(&self) -> PathBuf {
+        self.file.path().to_path_buf()
     }
 }
 
@@ -984,7 +1003,7 @@ fn confined_look_on_a_vm(server: &Server) {
 /// nothing of it is written), readable unconfined. Asked of a file the test puts there.
 fn users_metal_cache_is_refused(server: &Server) {
     let probe = UsersMetalCacheProbe::new();
-    let file = probe.file.clone();
+    let file = probe.path();
     let run = run_files(
         server,
         &server.job(),

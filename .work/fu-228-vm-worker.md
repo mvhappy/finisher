@@ -18,6 +18,9 @@
 - Done (Codex re-check 2): one shared gate helper (gate::Kept) serialises the AV1 gate's first
   ask as the VT gate's (retry policy kept), with a concurrency test; AV1 test keeps the VT gate
   at yes; user Metal cache denial asked of a probe file the test puts there (always runs).
+- Done (Codex re-check 3): Metal cache probe made exclusively under a random name (tempfile),
+  owned before writing, folder removed only if this test made it; gate::Kept unit tests
+  (gate_tests.rs: latch + waiter count, transient/definite/poison); AV1 test single-ask.
 
 ## Next step
 - Lane b reviews and lands; then confirm GitHub macos-15 runs the VM branches green.
@@ -26,9 +29,10 @@
 - None.
 
 ## Last verification
-- macOS (Apple M4): fin-codecs --features testing 376/0, also with FIN_TEST_MAC_VM=1;
-  apple_vt_gate and apple_av1_gate_kept 20/20 each, both modes (AV1 concurrency check fails
-  4≠1 with the lock removed); self_sandbox_macos 11/11 hardware and 11/11 with
-  FIN_TEST_MAC_VM=1 FIN_TEST_SANDBOX_NO_IOKIT=1; clippy -D warnings (fin-codecs no features and
-  testing, fin-workers test-hooks); fmt, check-file-size, check-test-waits clean.
+- macOS (Apple M4): fin-codecs --features testing 380/0, also with FIN_TEST_MAC_VM=1;
+  Kept unit tests and apple_av1_gate_kept 20/20 each, both modes (Kept concurrency test fails
+  3/3 with the lock removed: no asker waits); self_sandbox_macos 11/11 hardware and 11/11 with
+  FIN_TEST_MAC_VM=1 FIN_TEST_SANDBOX_NO_IOKIT=1, no probe left in the Metal cache; clippy
+  -D warnings (fin-codecs no features and testing, fin-workers test-hooks); fmt,
+  check-file-size, check-test-waits clean.
 - Not run here: the VM Metal test's unrecorded-archive fallback (a real GPU records it).
