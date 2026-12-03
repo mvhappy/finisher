@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { berlinDay, commentBody, MAX_LINES, normalId, postComments, readList, report } from "./land-quarantine.mjs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { berlinDay, commentBody, MAX_LINES, normalId, postComments, readList, report, writeJobDir } from "./land-quarantine.mjs";
 import { fixtureRoot } from "./gate-helpers.mjs";
 
 const ID = "apps/finisherd/test/x.test.ts > a suite a flaky test";
@@ -202,4 +202,37 @@ test("land-check: a broken list or a missing module is a warning, never a verdic
   const r = land(c, ID, { LAND_ENTRIES: "e1" });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stderr, /flaky-quarantine\.json is not valid JSON/);
+});
+
+test("detached job handoff writes into a private dir, never follows a planted symlink, and cleans up after --post", { skip: SKIP }, () => {
+  const c = checkout(LIST);
+  const dir = dirname(c.qlog);
+  const target = join(dir, "sentinel.txt");
+  writeFileSync(target, "untouched");
+  const job = { pending: [{ issue: 77, ids: [ID] }], range: "aaa..bbb", day: "2026-12-03" };
+  symlinkSync(target, join(dir, `land-quarantine-${process.pid}-${job.day}-${job.pending.length}.json`));
+
+  const box = writeJobDir(job, dir);
+  assert.equal(dirname(box), dir);
+  assert.equal(statSync(box).mode & 0o777, 0o700);
+  const jobFile = join(box, "job.json");
+  assert.equal(statSync(jobFile).mode & 0o777, 0o600);
+  assert.deepEqual(JSON.parse(readFileSync(jobFile, "utf8")), job);
+  assert.equal(readFileSync(target, "utf8"), "untouched");
+
+  const r = spawnSync(process.execPath, [join(c.root, "scripts/land-quarantine.mjs"), "--post", box], {
+    cwd: c.root, encoding: "utf8", env: { ...baseEnv, PATH: `${c.bin}:${process.env.PATH}` },
+  });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(existsSync(box), false, "the private job dir is removed after --post");
+  assert.match(readFileSync(c.log, "utf8"), /^issue comment 77 /m);
+
+  // Even a corrupt job file leaves its private directory cleaned up.
+  const bad = mkdtempSync(join(dir, ".land-quarantine-"));
+  writeFileSync(join(bad, "job.json"), "{ bad", { flag: "wx", mode: 0o600 });
+  const s = spawnSync(process.execPath, [join(c.root, "scripts/land-quarantine.mjs"), "--post", bad], {
+    cwd: c.root, encoding: "utf8", env: { ...baseEnv, PATH: `${c.bin}:${process.env.PATH}` },
+  });
+  assert.equal(s.status, 0, s.stdout + s.stderr);
+  assert.equal(existsSync(bad), false, "a broken job dir is still removed");
 });

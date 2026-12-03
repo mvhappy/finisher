@@ -20,7 +20,7 @@
 // test that failed again on its rerun is not in the flaky file. Any trouble is a warning on stderr
 // (or in the log) and exit 0.
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -142,21 +142,45 @@ export async function postComments({ pending, range, day, comment = addComment, 
 /** Where the detached posting writes its lines. */
 export const logFile = (env) => env.LAND_QUARANTINE_LOG || join(env.XDG_STATE_HOME || join(env.HOME || tmpdir(), ".local", "state"), "land", "quarantine-comments.log");
 
-/** Hands `job` to a detached `--post` process that the caller never waits for. */
-function postDetached(job, env) {
-  const file = join(tmpdir(), `land-quarantine-${process.pid}-${job.day}-${job.pending.length}.json`);
-  writeFileSync(file, JSON.stringify(job));
-  const log = logFile(env);
-  mkdirSync(dirname(log), { recursive: true });
-  const fd = openSync(log, "a");
-  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "--post", file], { detached: true, stdio: ["ignore", fd, fd], env });
-  child.unref();
-  closeSync(fd);
+/** Writes `job` into a fresh private directory under `dir` (never follows a symlink); returns the directory path. */
+export function writeJobDir(job, dir) {
+  const box = mkdtempSync(join(dir, ".land-quarantine-"));
+  try {
+    writeFileSync(join(box, "job.json"), JSON.stringify(job), { flag: "wx", mode: 0o600 });
+  } catch (e) {
+    rmSync(box, { recursive: true, force: true });
+    throw e;
+  }
+  return box;
 }
 
-async function post(file) {
-  const job = JSON.parse(readFileSync(file, "utf8"));
-  rmSync(file, { force: true });
+/** Hands `job` to a detached `--post` process that the caller never waits for. */
+function postDetached(job, env) {
+  const log = logFile(env);
+  const logDir = dirname(log);
+  mkdirSync(logDir, { recursive: true });
+  const box = writeJobDir(job, logDir);
+  let fd;
+  try {
+    fd = openSync(log, "a");
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "--post", box], { detached: true, stdio: ["ignore", fd, fd], env });
+    child.unref();
+  } catch (e) {
+    rmSync(box, { recursive: true, force: true });
+    throw e;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+async function post(box) {
+  if (!box) return;
+  let job;
+  try {
+    job = JSON.parse(readFileSync(join(box, "job.json"), "utf8"));
+  } finally {
+    rmSync(box, { recursive: true, force: true });
+  }
   const cap = setTimeout(() => {
     console.log(`land-quarantine: gave up posting after ${POST_LIMIT_MS / 1000} s (range ${job.range})`);
     process.exit(0);
