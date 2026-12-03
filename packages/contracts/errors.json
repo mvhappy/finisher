@@ -15463,7 +15463,7 @@
     },
     "PluginManifestInvalid": {
       "additionalProperties": false,
-      "description": "`PLUGIN_MANIFEST_INVALID` (8A Tasks 2–3): a manifest or package that breaks a rule, at JSON\npointer `path` for `reason` (8H's pack shaders add `stageAbi`, `stageSource`,\n`stageBinding`, `stagePasses`, `stageTextures`, `stageUniform` and `stageBounds`); the rest name what the rule is about. Every key is optional: the\nhost's own refusals (a command's args schema that does not compile, a store folder's manifest\ngone) carry only some, `fin-node`'s args compile carries none when the schema is not JSON.",
+      "description": "`PLUGIN_MANIFEST_INVALID` (8A Tasks 2–3): a manifest or package that breaks a rule, at JSON\npointer `path` for `reason` (8H's pack shaders add `stageAbi`, `stageSource`,\n`stageBinding`, `stagePasses`, `stageTextures`, `stageUniform` and `stageBounds`, and its\nmedia files `fileUnreadable`); the rest name what the rule is about. Every key is optional: the\nhost's own refusals (a command's args schema that does not compile, a store folder's manifest\ngone) carry only some, `fin-node`'s args compile carries none when the schema is not JSON.",
       "properties": {
         "admits": {
           "type": [
