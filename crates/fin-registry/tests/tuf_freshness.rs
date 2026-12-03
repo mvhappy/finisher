@@ -1,6 +1,6 @@
 //! Freshness with the injected clock and the clock check (8A Task 4b, Decisions 12–13).
 
-mod support;
+use crate::support;
 
 use std::time::Duration;
 

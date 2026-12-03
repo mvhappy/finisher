@@ -3,7 +3,7 @@
 //! malformed is not a package, and a listing carries `incompatible` exactly as the plan's
 //! `PLUGIN_HOST_API` details.
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 

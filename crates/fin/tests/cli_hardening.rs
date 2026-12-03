@@ -4,7 +4,7 @@
 //! is up, however fast each single answer is). The deadline test is scaled down (decimal
 //! seconds) so it runs in under two seconds.
 
-mod support;
+use crate::support;
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};

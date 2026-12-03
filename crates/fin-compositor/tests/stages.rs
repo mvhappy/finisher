@@ -3,7 +3,7 @@
 //! picture's own chain at `L − ⌊L⌋`. Lengths in timeline pixels convert to processed pixels by
 //! `placement::axis_scale`. Kinds whose stage has not landed stay skipped.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

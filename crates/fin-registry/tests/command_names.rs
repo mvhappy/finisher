@@ -3,7 +3,7 @@
 //! compare), and the host's plan against its record (re-pointing on every plan, the window on a
 //! registry update against the installed manifest).
 
-mod support;
+use crate::support;
 
 use fin_registry::editor::EditorError;
 use fin_registry::package::pack;

@@ -2,7 +2,7 @@
 //! actor headers on every request, `cli.command` fire-and-forget (and only when it may be),
 //! the exit budget, the map. The journal itself is `cli_diagnostics_online.rs`.
 
-mod support;
+use crate::support;
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
