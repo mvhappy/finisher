@@ -11,6 +11,7 @@ import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { type CodexDetectDeps, detectCodex, invalidateCodexDetection } from "../src/agent/codex/detect.ts";
 import { checkCodeModeHost, checkCodeModeHostVersion, codeModeHostName, codexLaunchGuard, recheckCodeModeHost } from "../src/agent/codex/host.ts";
+import { referenceSchema } from "../src/agent/codex/drift.ts";
 import { type PinDeps, pinnedCodexVersion } from "../src/agent/codex/pin.ts";
 import { openSessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
@@ -208,5 +209,52 @@ describe("the release evidence fails closed (blocker 3)", () => {
     // Gone: Codex would see no package.
     unlinkSync(p.manifest);
     changed("its codex's package is now none");
+  });
+});
+
+describe("concurrent detection returns the evidence its verdict checked (Codex review of 3bd3cfb15)", () => {
+  test.skipIf(NO_FAKE || WIN)("a_caller_joining_a_flight_returns_the_host_that_flight_checked", async () => {
+    // A's flight checks A's host; B, joining it, captured its own after the host was relinked into
+    // another package, which no release check saw: B returns the flight's host, never its own.
+    const p = pkg("flight");
+    const other = pkg("other");
+    const original = realpathSync(p.host);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let entered!: () => void;
+    const inSchema = new Promise<void>((r) => (entered = r));
+    let joined!: () => void;
+    const bChecked = new Promise<void>((r) => (joined = r));
+    let hostChecks = 0;
+    const d: CodexDetectDeps = {
+      ...searched(p.bin),
+      trust: (path) => {
+        if (path === p.host && ++hostChecks === 2) joined();
+        return undefined;
+      },
+      schema: async () => {
+        entered();
+        await gate;
+        return referenceSchema(PIN);
+      },
+    };
+    const a = Effect.runPromise(detectCodex(d));
+    await inSchema;
+    unlinkSync(p.host);
+    symlinkSync(other.host, p.host);
+    const b = Effect.runPromise(detectCodex(d));
+    await bChecked;
+    // B's host check and its join of the flight run in one step; let it finish before A's verdict.
+    await new Promise((r) => setImmediate(r));
+    release();
+    const [ra, rb] = await Promise.all([a, b]);
+    expect(ra.host).toMatchObject({ real: original });
+    expect(ra.host?.foreign).toBeUndefined();
+    expect(rb.host).toEqual(ra.host);
+    expect(rb.host?.foreign).toBeUndefined();
+    // B's own capture, fresh, is refused: the evidence it would have returned was never checked.
+    invalidateCodexDetection();
+    const e = await failure(detectCodex(searched(p.bin)));
+    expect(e).toMatchObject({ details: { reason: "codeModeHostMismatch", at: p.host } });
   });
 });

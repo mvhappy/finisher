@@ -280,12 +280,12 @@ export function accountAnswer(serverData: string, a: Account | null | undefined)
 
 // Detection runs on every `agent.providers` call, so its answers are kept: the version while the
 // binary is the same file (realpath, mtime, size), the account for `AUTH_TTL_MS`; concurrent
-// callers share one run.
+// callers share one run and return the host it checked, never their own (review of 3bd3cfb15).
 type Answer = Omit<CodexDetection, "path" | "pinned">;
 let generation = 0;
 const versions = new Map<string, string>();
 const accounts = new Map<string, { at: number; answer: Omit<Answer, "version"> }>();
-const flights = new Map<string, Promise<Exit.Exit<Answer, FinError>>>();
+const flights = new Map<string, Promise<Exit.Exit<{ readonly answer: Answer; readonly host: CodexHost }, FinError>>>();
 
 /**
  * Forgets what detection has kept: tests, and `agent.providers {fresh: true}` (#474, `rpc.ts`),
@@ -418,7 +418,7 @@ export function detectCodex(deps: CodexDetectDeps): Effect.Effect<CodexDetection
     const flightKey = key === undefined ? undefined : `${deps.sandbox.serverData}\0${home}\0${key}`;
     let flight = flightKey === undefined ? undefined : flights.get(flightKey);
     if (flight === undefined) {
-      const started = Effect.runPromiseExit(probe(deps, real, identity, pin.version, home, (v) => checkCodeModeHostVersion(host, v)));
+      const started = Effect.runPromiseExit(probe(deps, real, identity, pin.version, home, (v) => checkCodeModeHostVersion(host, v)).pipe(Effect.map((answer) => ({ answer, host }))));
       flight = started;
       if (flightKey !== undefined) {
         flights.set(flightKey, started);
@@ -428,8 +428,8 @@ export function detectCodex(deps: CodexDetectDeps): Effect.Effect<CodexDetection
       }
     }
     const r = yield* Effect.promise(() => flight);
-    const d = yield* r;
-    return { path, real, ...(identity === undefined ? {} : { identity }), host, pinned: pin.version, ...d } satisfies CodexDetection;
+    const { answer: d, host: checked } = yield* r;
+    return { path, real, ...(identity === undefined ? {} : { identity }), host: checked, pinned: pin.version, ...d } satisfies CodexDetection;
   });
 }
 
