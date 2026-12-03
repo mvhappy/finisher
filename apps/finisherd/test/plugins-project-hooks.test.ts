@@ -29,6 +29,7 @@ import type { ManagedDoc, Snapshot } from "../src/customise/types.ts";
 import type { ConfiguredHook } from "../src/hooks/config.ts";
 import type { HookAt } from "../src/hooks/engine.ts";
 import { makePluginHooks } from "../src/plugins/host/hooks.ts";
+import { pluginHookKind } from "../src/jobs/kinds/plugin.hook.ts";
 import { MANIFEST_FILE } from "../src/plugins/host/program.ts";
 import { rpcHandlers as mediaHandlers } from "../src/media/rpc.ts";
 import { projectHandlers } from "../src/plugins/project-handlers.ts";
@@ -68,7 +69,7 @@ function devPlugin(id: string, hooks: ReadonlyArray<object>, state = "active") {
 }
 
 /** The plugin layer over `plugins`, a job engine that answers every handler, and the jobs it was asked to run. */
-function layer(plugins: ReadonlyArray<ReturnType<typeof devPlugin>>) {
+function layer(plugins: ReadonlyArray<ReturnType<typeof devPlugin>>, wait: () => unknown = () => ({ state: "succeeded", result: { reply: "allow" } })) {
   const rows = new Map(plugins.map((p) => [p.row.id, p]));
   const tables = {
     installed: () => [...rows.values()].map((p) => p.row),
@@ -82,7 +83,7 @@ function layer(plugins: ReadonlyArray<ReturnType<typeof devPlugin>>) {
       submitted.push(spec.params.handler);
       return Effect.succeed({ id: `j${submitted.length}` } as never);
     },
-    wait: (ids: readonly string[]) => Effect.succeed([{ id: ids[0], state: "succeeded", result: { reply: "allow" } }] as never),
+    wait: (ids: readonly string[]) => Effect.sync(() => [{ id: ids[0], ...(wait() as object) }] as never),
     cancel: () => Effect.void,
   } as never);
   return { hooks, submitted };
@@ -131,6 +132,57 @@ describe("a person's per-project hook stop", () => {
     hooks.useStops(stopsOf(snapshot.managed));
     await hooks.run(hookRow(GATE, "guard"), REQ, at(P));
     expect(submitted).toEqual(["guard"]);
+  });
+
+  test("stopped_after_queued_never_starts: the hook kind's prepare asks the stop again (8I review)", async () => {
+    const store = people();
+    let managed: ManagedDoc = {};
+    const { hooks } = layer([devPlugin(GATE, [{ event: "PreMerge", handler: "guard" }])]);
+    hooks.useStops(hookStops({ managed: () => managed, person: (projectId, pluginId) => store.get(projectId, pluginId) }));
+    const kind = pluginHookKind({ contextOf: () => ({}) as never, source: hooks });
+    const job = { via: { plugin: `${GATE}@1.0.0` }, project: P, params: { handler: "guard", request: { ...REQ, event: "PreMerge" } } };
+    const prepare = () => Effect.runPromiseExit(kind.prepare!({ job } as never) as Effect.Effect<unknown, FinError>);
+    // Queued while nothing stopped it: it would start.
+    expect(Exit.isSuccess(await prepare())).toBe(true);
+    const refusal = async () => {
+      const exit = await prepare();
+      if (Exit.isSuccess(exit)) throw new Error("expected a refusal");
+      return (exit.cause.reasons.find((r) => r._tag === "Fail") as unknown as { error: FinError }).error;
+    };
+    managed = { forbid: { plugins: [GATE] } };
+    expect([(await refusal()).code, (await refusal()).details]).toEqual(["PLUGIN_NOT_ENABLED_FOR_PROJECT", { plugin: GATE, projectId: P, by: "managed" }]);
+    managed = { forbid: { kinds: ["hooks"] } };
+    expect((await refusal()).details).toEqual({ plugin: GATE, projectId: P, by: "managed", kind: "hooks" });
+    managed = {};
+    store.set(P, GATE, false, "console:owner");
+    expect((await refusal()).details).toEqual({ plugin: GATE, projectId: P, by: "person" });
+  });
+
+  test("stopped_while_waiting_is_not_received: a refused, cancelled or answered job never blocks (8I review)", async () => {
+    const store = people();
+    let managed: ManagedDoc = {};
+    // The stop lands while the job waits; the job then ends as the stop made it, or answered block.
+    let end: object = {};
+    const { hooks, submitted } = layer([devPlugin(GATE, [{ event: "PreMerge", handler: "guard" }])], () => {
+      managed = { forbid: { plugins: [GATE] } };
+      return end;
+    });
+    hooks.useStops(hookStops({ managed: () => managed, person: (projectId, pluginId) => store.get(projectId, pluginId) }));
+    const run = () => hooks.run(hookRow(GATE, "guard", "PreMerge"), { ...REQ, event: "PreMerge" }, at(P));
+    for (const ended of [
+      { state: "failed", error: { code: "PLUGIN_NOT_ENABLED_FOR_PROJECT", message: "m", details: { plugin: GATE, projectId: P, by: "managed" } } },
+      { state: "cancelled" },
+      { state: "succeeded", result: { reply: "block", reason: "no" } },
+    ]) {
+      managed = {};
+      end = ended;
+      expect(await run()).toEqual({ notRun: "notReceived", detail: "managed-settings.json forbids the plugin" });
+    }
+    expect(submitted).toHaveLength(3);
+    // Not stopped: a block stands.
+    const plain = layer([devPlugin(GATE, [{ event: "PreMerge", handler: "guard" }])], () => ({ state: "succeeded", result: { reply: "block", reason: "no" } }));
+    plain.hooks.useStops(hookStops({ managed: () => ({}), person: () => undefined }));
+    expect(await plain.hooks.run(hookRow(GATE, "guard", "PreMerge"), { ...REQ, event: "PreMerge" }, at(P))).toMatchObject({ reply: "block" });
   });
 
   test("a stop that cannot be read keeps the guard", async () => {

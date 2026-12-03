@@ -82,6 +82,7 @@ import type { InstalledFull, PluginTables } from "../tables.ts";
 import { agentVisible, installedBy, whatItIs } from "../provenance.ts";
 import { hostRoots } from "./log.ts";
 import { grantsOf } from "../store-sync.ts";
+import { finError } from "../../errors.ts";
 import { MANIFEST_FILE, storeDirOf } from "./program.ts";
 import { type Invoker, reaches, type SessionReach, sessionReach } from "./rights.ts";
 
@@ -115,6 +116,24 @@ export interface PluginHooksDeps {
  * event), or `undefined` when nothing stops them (8I Task 11b, `customise/hook-stops.ts`).
  */
 export type HookStop = (pluginId: string, projectId: string | undefined) => string | undefined;
+
+/** The reasons a `HookStop` answers (`customise/hook-stops.ts`), which name who stopped it. */
+export const STOPPED = {
+  plugin: "managed-settings.json forbids the plugin",
+  hooksKind: "managed-settings.json forbids the hooks kind",
+  person: "a person switched the plugin off for this project",
+} as const;
+
+/** The refusal of a hook job whose handler was stopped after it was queued (`STOPPED`'s reason `why`). */
+export function stoppedError(why: string, pluginId: string, projectId: string | undefined): FinError {
+  const by = why === STOPPED.person ? "person" : "managed";
+  return finError("PLUGIN_NOT_ENABLED_FOR_PROJECT", `${pluginId}'s hook handler does not run: ${why}`, {
+    plugin: pluginId,
+    ...(projectId === undefined ? {} : { projectId }),
+    by,
+    ...(why === STOPPED.hooksKind ? { kind: "hooks" } : {}),
+  });
+}
 
 export interface PluginHooks extends PluginHookSource {
   /** The started job engine (`PluginHost.bind`); until then a handler's run is `unavailable`. */
@@ -383,6 +402,11 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
     useStops(stop) {
       stops = stop;
     },
+    stopped: (via, projectId) => {
+      const id = via.lastIndexOf("@") > 0 ? via.slice(0, via.lastIndexOf("@")) : via;
+      const why = stoppedFor(id, projectId);
+      return why === undefined ? undefined : stoppedError(why, id, projectId);
+    },
     guards(id) {
       const row = d.tables.installedFull(id);
       if (row === undefined || row.kind !== "code") return false;
@@ -443,6 +467,10 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
       if (stale || entry === undefined) return failure("unavailable", "the plugin's files changed during this event");
       if (engine === undefined) return failure("unavailable", "the job engine is not running");
       const ran = await runJob(engine, h, row, timeoutOfEntry(entry), req, at, rights, signal);
+      // Stopped while it waited or ran (8I review): the outcome is not received, never a block,
+      // whether the job was refused at dispatch, cancelled by the person's off or answered.
+      const late = stoppedFor(row.id, at.projectId);
+      if (late !== undefined) return notReceived(late);
       // A failure because the folder went after the check above (before or while the job ran) is
       // the missing folder's, not a single failure an advisory `onTimeout: allow` would pass, nor a
       // refusal (`PLUGIN_CRASH_LOOP`, `PLUGIN_REVOKED`) that would lapse (#980 review).

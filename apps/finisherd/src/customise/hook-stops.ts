@@ -13,7 +13,7 @@
 // A profile and a trusted project file narrow what is offered and never stop a hook (§4.6). The
 // server's own switch is the plugin layer's (`held`), not a stop.
 import type { Effect } from "effect";
-import type { HookStop } from "../plugins/host/hooks.ts";
+import { type HookStop, STOPPED } from "../plugins/host/hooks.ts";
 import type { PluginHostHooks } from "../plugins/host/processes.ts";
 import type { PersonSwitch } from "../plugins/project-store.ts";
 import { kindForbidden, namesPlugin } from "./enablement.ts";
@@ -40,9 +40,9 @@ export interface HookStopDeps {
 export function hookStops(d: HookStopDeps): HookStop {
   return (pluginId, projectId) => {
     const managed = d.managed();
-    if (managed.unreadable !== true && (managed.forbid?.plugins ?? []).some((e) => namesPlugin(e, pluginId))) return "managed-settings.json forbids the plugin";
-    if (kindForbidden({ managed }, "hooks")) return "managed-settings.json forbids the hooks kind";
-    if (projectId !== undefined && d.person(projectId, pluginId)?.enabled === false) return "a person switched the plugin off for this project";
+    if (managed.unreadable !== true && (managed.forbid?.plugins ?? []).some((e) => namesPlugin(e, pluginId))) return STOPPED.plugin;
+    if (kindForbidden({ managed }, "hooks")) return STOPPED.hooksKind;
+    if (projectId !== undefined && d.person(projectId, pluginId)?.enabled === false) return STOPPED.person;
     return undefined;
   };
 }
