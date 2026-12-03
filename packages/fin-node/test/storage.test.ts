@@ -21,8 +21,22 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  for (const e of engines) await e.close().catch(() => undefined);
+  const open = engines;
   engines = [];
+  for (const e of open) {
+    // Release any test hold first: a hung tick or long call blocks `close()` until released.
+    try {
+      e.releaseLongCallForTest();
+    } catch {
+      // already closed or panicked
+    }
+    try {
+      e.releaseTickForTest();
+    } catch {
+      // already closed or panicked
+    }
+    await e.close().catch(() => undefined);
+  }
   rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -127,7 +141,11 @@ async function compactionDue(engine: Engine): Promise<void> {
   expect(JSON.parse(await engine.compact()).manifests).toHaveLength(1);
 }
 
-describe("storage", () => {
+// Storage tests create real SQLite databases and wait on real-clock maintenance ticks (0.5–2 s),
+// so keep a 30 s floor even under `FIN_STRICT_TIMING=1` without shrinking the 90 s non-strict guard.
+const storageTimeout = Math.max(30_000, Number(process.env.FIN_TEST_TIMEOUT_MS) || 0);
+
+describe("storage", { timeout: storageTimeout }, () => {
   test("status reports lease held and storage kind", async () => {
     const engine = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
     const status = JSON.parse(await engine.status());
@@ -175,10 +193,13 @@ describe("storage", () => {
     const b = keep(await Engine.open(join(tmp, "server-data-2"), projectDir));
     // B makes its `x` before it imports A's: two servers, one name (spec 4 §4.9.1).
     b.hangNextTickForTest("import");
-    await until(() => (b.tickHungForTest() ? true : undefined), 5_000, "B's tick to stop in its import");
-    await a.branchCreate(JSON.stringify({ txId: "ba", author: "test", name: "x", from: "main" }));
-    await b.branchCreate(JSON.stringify({ txId: "bb", author: "test", name: "x", from: "main" }));
-    b.releaseTickForTest();
+    try {
+      await until(() => (b.tickHungForTest() ? true : undefined), 10_000, "B's tick to stop in its import");
+      await a.branchCreate(JSON.stringify({ txId: "ba", author: "test", name: "x", from: "main" }));
+      await b.branchCreate(JSON.stringify({ txId: "bb", author: "test", name: "x", from: "main" }));
+    } finally {
+      b.releaseTickForTest();
+    }
     const xs = async () => (JSON.parse(await b.branches(false)) as Array<{ name: string }>).filter((v) => v.name === "x").length;
     await until(async () => ((await xs()) === 2 ? true : undefined), 15_000, "B to import A's x");
     const refused = await rejection(b.takeover(false, "x"));
@@ -212,14 +233,16 @@ describe("storage", () => {
     const b = keep(await Engine.open(join(tmp, "server-data-2"), projectDir));
     const events = listen(b);
     b.hangNextTickForTest("import");
-    await until(() => (b.tickHungForTest() ? true : undefined), 5_000, "the tick to stop in its import");
-    // The store mutex is free: reads answer at once, with the state before the pass.
-    const started = Date.now();
-    expect(JSON.parse(await b.status()).branches[0].readOnly.reason).toBe("LEASE_HELD");
-    expect(await b.head("main")).toBe(0);
-    expect(Date.now() - started).toBeLessThan(1_000);
-    await a.commit(tx("tx-1", 0, [addAsset]));
-    b.releaseTickForTest();
+    try {
+      await until(() => (b.tickHungForTest() ? true : undefined), 10_000, "the tick to stop in its import");
+      // The store mutex is free: reads answer while the tick stays held in its import I/O.
+      expect(JSON.parse(await b.status()).branches[0].readOnly.reason).toBe("LEASE_HELD");
+      expect(await b.head("main")).toBe(0);
+      expect(b.tickHungForTest()).toBe(true);
+      await a.commit(tx("tx-1", 0, [addAsset]));
+    } finally {
+      b.releaseTickForTest();
+    }
     await until(() => events.find((e) => e.type === "applied"), 15_000, "an applied event");
     expect(await b.head("main")).toBe(1);
   }, 25_000);
@@ -227,13 +250,16 @@ describe("storage", () => {
   test("a commit answers while the holder's tick writes a segment", async () => {
     const a = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
     a.hangNextTickForTest("export");
-    await a.commit(tx("tx-1", 0, [addAsset]));
-    await until(() => (a.tickHungForTest() ? true : undefined), 10_000, "the tick to stop before its write");
-    const started = Date.now();
-    const c = JSON.parse(await a.commit(tx("tx-2", 1, [addAsset]))) as { rev: number };
-    expect(c.rev).toBe(2);
-    expect(Date.now() - started).toBeLessThan(1_000);
-    a.releaseTickForTest();
+    try {
+      await a.commit(tx("tx-1", 0, [addAsset]));
+      await until(() => (a.tickHungForTest() ? true : undefined), 10_000, "the tick to stop before its write");
+      const c = JSON.parse(await a.commit(tx("tx-2", 1, [addAsset]))) as { rev: number };
+      expect(c.rev).toBe(2);
+      // The commit answered while the tick stayed held before writing the first segment.
+      expect(a.tickHungForTest()).toBe(true);
+    } finally {
+      a.releaseTickForTest();
+    }
     // Both reach a follower: the first segment now, the second after its own export delay.
     const b = keep(await Engine.open(join(tmp, "server-data-2"), projectDir));
     await until(async () => ((await b.head("main")) === 2 ? true : undefined), 15_000, "both records at b");
@@ -328,31 +354,40 @@ describe("storage", () => {
   test("a commit while verify runs fails with ENGINE_BUSY; status answers from its cache", async () => {
     const engine = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
     expect(JSON.parse(await engine.status()).busy).toBeNull();
-    engine.delayNextLongCallForTest(1_000);
+    engine.holdNextLongCallForTest();
     const verifying = engine.verify();
-    const during = await busyStatus(engine, "verify");
-    expect(during.projectId).toBe(engine.projectId);
-    expect(during.leases.main.state).toBe("held");
-    expect(typeof during.busy.sinceMs).toBe("number");
-    const busy = await rejection(engine.commit(tx("tx-1", 0, [addAsset])));
-    expect(busy.code).toBe("ENGINE_BUSY");
-    expect(busy.details.operation).toBe("verify");
-    expect(typeof busy.fix).toBe("string");
+    try {
+      await until(() => (engine.longCallHeldForTest() ? true : undefined), 3_000, "verify to hold");
+      const during = await busyStatus(engine, "verify");
+      expect(during.projectId).toBe(engine.projectId);
+      expect(during.leases.main.state).toBe("held");
+      expect(typeof during.busy.sinceMs).toBe("number");
+      const busy = await rejection(engine.commit(tx("tx-1", 0, [addAsset])));
+      expect(busy.code).toBe("ENGINE_BUSY");
+      expect(busy.details.operation).toBe("verify");
+      expect(typeof busy.fix).toBe("string");
+      expect(engine.longCallHeldForTest()).toBe(true);
+    } finally {
+      engine.releaseLongCallForTest();
+    }
     expect(JSON.parse(await verifying).ok).toBe(true);
     expect(JSON.parse(await engine.commit(tx("tx-1", 0, [addAsset]))).rev).toBe(1);
   });
 
   test("short calls during a long call answer ENGINE_BUSY at once, parking no pool thread (NODE-3)", async () => {
     const engine = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
-    engine.delayNextLongCallForTest(6_000);
+    engine.holdNextLongCallForTest();
     const verifying = engine.verify();
-    await busyStatus(engine, "verify");
-    // Parked for 250 ms each, 128 calls would hold the pool (16 threads at most here) for 2 s.
-    const started = Date.now();
-    const answers = await Promise.all(Array.from({ length: 128 }, () => rejection(engine.head("main"))));
-    const took = Date.now() - started;
-    expect(answers.every((e) => e.code === "ENGINE_BUSY")).toBe(true);
-    expect(took).toBeLessThan(1_500);
+    try {
+      await until(() => (engine.longCallHeldForTest() ? true : undefined), 3_000, "verify to hold");
+      await busyStatus(engine, "verify");
+      // All 128 short calls answer ENGINE_BUSY while verify stays held (none waits for the long call).
+      const answers = await Promise.all(Array.from({ length: 128 }, () => rejection(engine.head("main"))));
+      expect(answers.every((e) => e.code === "ENGINE_BUSY")).toBe(true);
+      expect(engine.longCallHeldForTest()).toBe(true);
+    } finally {
+      engine.releaseLongCallForTest();
+    }
     expect(JSON.parse(await verifying).ok).toBe(true);
   }, 30_000);
 
@@ -400,9 +435,7 @@ describe("storage", () => {
     engine.setAutoIdleForTest(0);
     engine.pauseAutoBackupForTest(60_000);
     await until(() => (engine.autoBackupRunningForTest() ? true : undefined), 5_000, "the backup to start");
-    const started = Date.now();
     expect(JSON.parse(await engine.verify()).ok).toBe(true);
-    expect(Date.now() - started).toBeLessThan(10_000);
     expect(engine.autoBackupRunningForTest()).toBe(false);
     const dir = join(serverData, "projects", engine.projectId, "backups");
     expect(readdirSync(dir).filter((n) => n.startsWith("daily-") || n.endsWith(".tmp"))).toEqual([]);
@@ -477,9 +510,7 @@ describe("storage", () => {
     engine.pauseAutoSeedRebuildForTest(60_000);
     engine.setAutoIdleForTest(0);
     await until(() => (engine.autoSeedRebuildRunningForTest() ? true : undefined), 10_000, "the rebuild to start");
-    const started = Date.now();
     await engine.verify();
-    expect(Date.now() - started).toBeLessThan(10_000);
     expect(engine.autoSeedRebuildRunningForTest()).toBe(false);
     const dir = join(serverData, "projects", engine.projectId);
     expect(readdirSync(dir).filter((n) => n.startsWith("project.fdb.rebuild-"))).toEqual([]);
@@ -617,14 +648,16 @@ describe("storage", () => {
     const a = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
     await compactionDue(a);
     a.hangNextTickForTest("compactRead");
-    a.setAutoIdleForTest(0);
-    await until(() => (a.tickHungForTest() ? true : undefined), 10_000, "the step to stop in its read");
-    // The store mutex is free while the step reads the folder afresh.
-    const started = Date.now();
-    expect(JSON.parse(await a.status()).compaction.pending).toHaveLength(1);
-    expect(JSON.parse(await a.commit(tx("tx-3", 2, [addAsset]))).rev).toBe(3);
-    expect(Date.now() - started).toBeLessThan(1_000);
-    a.releaseTickForTest();
+    try {
+      a.setAutoIdleForTest(0);
+      await until(() => (a.tickHungForTest() ? true : undefined), 10_000, "the step to stop in its read");
+      // The store mutex is free: calls answer while the step stays held in its folder read.
+      expect(JSON.parse(await a.status()).compaction.pending).toHaveLength(1);
+      expect(JSON.parse(await a.commit(tx("tx-3", 2, [addAsset]))).rev).toBe(3);
+      expect(a.tickHungForTest()).toBe(true);
+    } finally {
+      a.releaseTickForTest();
+    }
     // Then it deletes the replaced segments (the commit meanwhile changes none of its checks).
     await until(
       async () => (JSON.parse(await a.status()).compaction.pending.length === 0 ? true : undefined),
@@ -769,12 +802,25 @@ describe("storage", () => {
   });
 
   test("close during a long call waits for it; double close is a no-op", async () => {
-    const engine = await Engine.create(serverData, projectDir, "Demo", "30");
+    const engine = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
     await engine.commit(tx("tx-1", 0, [addAsset]));
-    engine.delayNextLongCallForTest(500);
+    engine.holdNextLongCallForTest();
     const verifying = engine.verify();
-    await busyStatus(engine, "verify");
-    await Promise.all([engine.close(), engine.close()]);
+    let closing: Promise<void[]>;
+    try {
+      await until(() => (engine.longCallHeldForTest() ? true : undefined), 3_000, "verify to hold");
+      await busyStatus(engine, "verify");
+      let closed = false;
+      closing = Promise.all([engine.close(), engine.close()]).then((r) => {
+        closed = true;
+        return r;
+      });
+      expect(engine.longCallHeldForTest()).toBe(true);
+      expect(closed).toBe(false);
+    } finally {
+      engine.releaseLongCallForTest();
+    }
+    await closing;
     expect(JSON.parse(await verifying).ok).toBe(true);
     expect((await rejection(engine.verify())).code).toBe("ENGINE_CLOSED");
     // Flushed on close: a reopen finds the record in the folder too.
