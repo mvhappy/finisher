@@ -1,7 +1,7 @@
 //! The test-only HTTP transport (8A Task 5): the same repository served over loopback HTTP
 //! refreshes to the same trusted set as from the folder, and caps hold.
 
-mod support;
+use crate::support;
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;

@@ -2,7 +2,7 @@
 //! the validator's `PLUGIN_NODE_VERSION {range, node}` and registry search's
 //! `Listing.nodeExcluded`.
 
-mod support;
+use crate::support;
 
 use fin_plugin_api::{SourceClass, ValidateCtx, node_excluded};
 use semver::{Version, VersionReq};

@@ -3,7 +3,7 @@
 //! `fin-config.json` is never touched, there is no fallback to the local key, and the author
 //! is the server's. Against a real `finisherd` that opens sessions (`support::agent_host`).
 
-mod support;
+use crate::support;
 
 use std::ffi::OsStr;
 use std::path::Path;

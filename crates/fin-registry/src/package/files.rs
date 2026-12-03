@@ -25,6 +25,39 @@ impl PackageFiles for DirFiles<'_> {
     }
 }
 
+/// [`DirFiles`] that also refuses a symbolic link anywhere on a path below its root: an
+/// installed package's folder read after install (a store folder, or a developer plugin's own),
+/// where a listed file or a folder on its path swapped for a link would serve content from
+/// outside the package under the package's identity. The root itself is the caller's (it may
+/// lie under a linked folder such as `/var` on macOS).
+pub struct LinkFreeDirFiles<'a>(pub &'a Path);
+
+impl PackageFiles for LinkFreeDirFiles<'_> {
+    fn exists(&self, path: &str) -> bool {
+        check_path(path, &Limits::default()).is_ok()
+            && is_exact_file(self.0, path)
+            && link_free(self.0, path)
+    }
+
+    fn read(&self, path: &str) -> Option<Vec<u8>> {
+        if !self.exists(path) {
+            return None;
+        }
+        let bytes = fs::read(self.0.join(path)).ok()?;
+        // Again after the read: a link put in place between the check and the read is refused too.
+        link_free(self.0, path).then_some(bytes)
+    }
+}
+
+/// Whether no component of `root/<path>` below `root` is a symbolic link (never followed).
+fn link_free(root: &Path, path: &str) -> bool {
+    let mut at = root.to_path_buf();
+    path.split('/').all(|c| {
+        at.push(c);
+        fs::symlink_metadata(&at).is_ok_and(|m| !m.file_type().is_symlink())
+    })
+}
+
 /// Whether `root/<path>` is a file whose every component is spelt exactly as in `path` (the
 /// `/`-separated package path). `Path::is_file` alone answers through a case- or
 /// normalisation-insensitive file system: on APFS and NTFS `Styles/Bold.json` finds
@@ -49,4 +82,34 @@ pub(crate) fn is_exact_file(root: &Path, path: &str) -> bool {
         }
     }
     false
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn link_free_files_refuse_a_linked_file_or_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (pkg, out) = (tmp.path().join("pkg"), tmp.path().join("out"));
+        fs::create_dir_all(pkg.join("roles")).unwrap();
+        fs::create_dir_all(out.join("roles")).unwrap();
+        fs::write(pkg.join("roles/a.json"), b"{}").unwrap();
+        fs::write(out.join("roles/b.json"), b"{}").unwrap();
+        let files = LinkFreeDirFiles(&pkg);
+        assert_eq!(files.read("roles/a.json").as_deref(), Some(&b"{}"[..]));
+        // A linked file: `DirFiles` follows it, `LinkFreeDirFiles` does not.
+        symlink(out.join("roles/b.json"), pkg.join("roles/b.json")).unwrap();
+        assert!(DirFiles(&pkg).read("roles/b.json").is_some());
+        assert!(files.read("roles/b.json").is_none());
+        // A linked folder on the path.
+        symlink(out.join("roles"), pkg.join("linked")).unwrap();
+        assert!(DirFiles(&pkg).read("linked/b.json").is_some());
+        assert!(!files.exists("linked/b.json"));
+        // A root under a linked folder is the caller's: it still reads.
+        let via = tmp.path().join("via");
+        symlink(&pkg, &via).unwrap();
+        assert!(LinkFreeDirFiles(&via).read("roles/a.json").is_some());
+    }
 }

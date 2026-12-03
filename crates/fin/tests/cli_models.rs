@@ -3,7 +3,7 @@
 //! (`models.choose`, human-only), so `fin`, which runs as `local` or an agent, has no command for
 //! it (owner, 2026-11-28): the console (`finisherd models choose`) and the client's picker do.
 
-mod support;
+use crate::support;
 
 use serde_json::json;
 use support::scripted::{Reply, Scripted, basics};

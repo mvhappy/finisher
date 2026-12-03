@@ -3,7 +3,7 @@
 //! worker. Rendering needs a GPU adapter: `FIN_GPU=software` is set for the server; a machine
 //! with none skips the rendering checks unless `FIN_REQUIRE_GPU=1`.
 
-mod support;
+use crate::support;
 
 use std::ffi::OsString;
 

@@ -2,7 +2,7 @@
 //! host icon and category tables, Decision 5 (`ui`-only commands), and their host-API feature
 //! ids (plan 8K Task 5; first-class spec §3.8, §5.15).
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 

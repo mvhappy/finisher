@@ -7,7 +7,7 @@
 
 #![cfg(not(target_os = "wasi"))]
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 
