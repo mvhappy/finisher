@@ -31,7 +31,7 @@ import { join } from "node:path";
 import { FIN, FIN_PLUGIN, ROOT, assertEqual, fin, live, log, removeTmp, scenarioTmp, socketCall, startServer, stopServer, storedEntries, waitFor } from "./lib.mjs";
 import { FAKE_CLAUDE, installFake, signIn } from "./claude-lib.mjs";
 import { filesUnder, leaks } from "./diagnostics-lib.mjs";
-import { FAKE_ACCOUNT, FAKE_CLAUDE_SCRIPT, FORK as AGENTS_FORK, agentsLeg } from "./fork-agents.mjs";
+import { EDITOR_PROMPT, FAKE_ACCOUNT, FAKE_CLAUDE_SCRIPT, FORK as AGENTS_FORK, agentsLeg } from "./fork-agents.mjs";
 import { styleRecordsDiff } from "./fork-cases.mjs";
 import { examplesLeg } from "./fork-examples.mjs";
 import { FORK as FORMATS_FORK, formatsLeg } from "./fork-formats.mjs";
@@ -106,34 +106,35 @@ const sha256 = (path) => createHash("sha256").update(readFileSync(path)).digest(
 export async function run() {
   const started = Date.now();
   const saved = Object.fromEntries(SWITCHES.map((k) => [k, process.env[k]]));
-  for (const k of SWITCHES) delete process.env[k];
-  const runExamples = examplesRunHere();
-  let examplesNote = runExamples ? undefined : `SKIP fork: examples need a platform the example plugins list (not ${PLATFORM})`;
-  if (runExamples && (await testHooksFinNode()).sandboxStatus().plugin.kind === "unavailable") examplesNote = "SKIP fork: the examples need the plugin profile, unavailable on this host";
-  const tmp = scenarioTmp("finisher-e2e-fork-");
-  live.tmp = tmp;
-  const sd = join(tmp, "s");
-  const work = join(tmp, "w");
-  mkdirSync(work, { recursive: true });
-  mkdirSync(sd, { recursive: true, mode: 0o700 });
-  // The warmed font cache (the captions' frames), seeded into the server's own store, offline
-  // (`FIN_FONTS_OFFLINE`); without it nothing is fetched.
-  const cache = realCache();
-  // `fake-claude` (`fin-agent-fakes`) for the agents' leg, on its own temporary `CLAUDE_CONFIG_DIR`.
-  if (!existsSync(FAKE_CLAUDE)) throw new Error(`fake-claude is not built (${FAKE_CLAUDE}): cargo build --release -p fin-agent-fakes --bin fake-claude`);
-  const claudeHome = join(tmp, "claude-home");
-  const fakeClaude = installFake(join(tmp, "cli"), { script: FAKE_CLAUDE_SCRIPT, home: claudeHome });
-  signIn(claudeHome, FAKE_ACCOUNT);
-  writeFileSync(
-    join(sd, "settings.json"),
-    `${JSON.stringify({ agents: { finPath: FIN, claudeCode: { enabled: true, path: fakeClaude.binary, autoMode: false }, codex: { enabled: false } }, fonts: { autoFetch: cache !== undefined } })}\n`,
-  );
-  if (cache) log(`seeded ${seedFonts(cache, join(sd, "fonts"))} font cache files from ${cache}`);
-  const resolveFile = join(tmp, "resolve.json");
-  writeFileSync(resolveFile, JSON.stringify(["127.0.0.1"]));
+  let tmp;
   let server;
   let origin;
   try {
+    for (const k of SWITCHES) delete process.env[k];
+    const runExamples = examplesRunHere();
+    let examplesNote = runExamples ? undefined : `SKIP fork: examples need a platform the example plugins list (not ${PLATFORM})`;
+    if (runExamples && (await testHooksFinNode()).sandboxStatus().plugin.kind === "unavailable") examplesNote = "SKIP fork: the examples need the plugin profile, unavailable on this host";
+    // `fake-claude` (`fin-agent-fakes`) for the agents' leg, on its own temporary `CLAUDE_CONFIG_DIR`.
+    if (!existsSync(FAKE_CLAUDE)) throw new Error(`fake-claude is not built (${FAKE_CLAUDE}): cargo build --release -p fin-agent-fakes --bin fake-claude`);
+    tmp = scenarioTmp("finisher-e2e-fork-");
+    live.tmp = tmp;
+    const sd = join(tmp, "s");
+    const work = join(tmp, "w");
+    mkdirSync(work, { recursive: true });
+    mkdirSync(sd, { recursive: true, mode: 0o700 });
+    // The warmed font cache (the captions' frames), seeded into the server's own store, offline
+    // (`FIN_FONTS_OFFLINE`); without it nothing is fetched.
+    const cache = realCache();
+    const claudeHome = join(tmp, "claude-home");
+    const fakeClaude = installFake(join(tmp, "cli"), { script: FAKE_CLAUDE_SCRIPT, home: claudeHome });
+    signIn(claudeHome, FAKE_ACCOUNT);
+    writeFileSync(
+      join(sd, "settings.json"),
+      `${JSON.stringify({ agents: { finPath: FIN, claudeCode: { enabled: true, path: fakeClaude.binary, autoMode: false }, codex: { enabled: false } }, fonts: { autoFetch: cache !== undefined } })}\n`,
+    );
+    if (cache) log(`seeded ${seedFonts(cache, join(sd, "fonts"))} font cache files from ${cache}`);
+    const resolveFile = join(tmp, "resolve.json");
+    writeFileSync(resolveFile, JSON.stringify(["127.0.0.1"]));
     const env = { ...(cache ? { FIN_FONTS_OFFLINE: "1" } : {}), CLAUDE_CONFIG_DIR: claudeHome };
     if (examplesNote === undefined) {
       origin = await startOrigin();
@@ -193,7 +194,7 @@ export async function run() {
     step(6, "the journal: the bundled plugin named, the forks keyed, the same facts otherwise, no free text");
     const entries = await storedEntries(server);
     journalChecks(entries, { examples: examplesNote === undefined });
-    const needles = [FORK, FORMATS_FORK, AGENTS_FORK, "e2e/captions-basic", "e2e/formats", "e2e/agents", "e2e/ts-tools", "e2e/rust-tools", "e2e/agent-content", FAKE_ACCOUNT, ...WORDS, tmp, sd, work];
+    const needles = [FORK, FORMATS_FORK, AGENTS_FORK, "e2e/captions-basic", "e2e/formats", "e2e/agents", "e2e/ts-tools", "e2e/rust-tools", "e2e/agent-content", FAKE_ACCOUNT, EDITOR_PROMPT, ...WORDS, tmp, sd, work];
     need(filesUnder(join(sd, "events")).length > 0, "the journal wrote no file: the grep would pass vacuously");
     const found = leaks(filesUnder(join(sd, "events")), needles);
     need(found.length === 0, `free text in the journal: ${JSON.stringify(found.slice(0, 3))}`);
@@ -204,7 +205,7 @@ export async function run() {
     await origin?.close();
     for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k];
     else process.env[k] = v;
-    removeTmp(tmp);
+    if (tmp) removeTmp(tmp);
   }
 }
 

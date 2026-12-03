@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { FIN, ROOT, assertEqual, consoleCall, fin, log, socketCall } from "./lib.mjs";
 import { waitSession } from "./agent-lib.mjs";
 import { finAsync } from "./auth-lib.mjs";
-import { agentSessionDiff, commandResultsDiff, findingsDiff, guideTopicDiff, savedPromptDiff } from "./fork-cases.mjs";
+import { agentSessionDiff, commandResultsDiff, findingsDiff, guideListEntryDiff, guideTopicDiff, savedPromptDiff } from "./fork-cases.mjs";
 import { installFork, runProfile } from "./fork-lib.mjs";
 import { makeRegistry } from "./plugins-lib.mjs";
 import { API, EXAMPLES, TITLE, stageExamples } from "./plugin-code-lib.mjs";
@@ -71,18 +71,19 @@ async function film(sd, tmp, name, clip) {
  */
 async function agentContentConsumers({ server, a, b, ids }) {
   const listedTopics = (await socketCall(server, "agent.guide", { projectId: a.projectId }, "console")).topics;
-  for (const id of [ids.from, ids.to]) {
-    need(listedTopics.some((t) => t.slug === `${id}:pacing-checks`), `agent.guide list missing ${id}:pacing-checks`);
-  }
+  const origEntry = listedTopics.find((t) => t.slug === `${ids.from}:pacing-checks`);
+  const forkEntry = listedTopics.find((t) => t.slug === `${ids.to}:pacing-checks`);
+  need(origEntry !== undefined && forkEntry !== undefined, `agent.guide list missing ${ids.from} or ${ids.to}:pacing-checks`);
+  assertEqual(guideListEntryDiff(origEntry, forkEntry, { ...ids, slug: "pacing-checks" }), [], `agent.guide list: ${ids.to} against ${ids.from}`);
   const origTopic = (await socketCall(server, "agent.guide", { projectId: a.projectId, topic: `${ids.from}:pacing-checks` }, "console")).topic;
   const forkTopic = (await socketCall(server, "agent.guide", { projectId: b.projectId, topic: `${ids.to}:pacing-checks` }, "console")).topic;
-  assertEqual(guideTopicDiff(origTopic, forkTopic, ids), [], `agent.guide topic: ${ids.to} against ${ids.from}`);
+  assertEqual(guideTopicDiff(origTopic, forkTopic, { ...ids, slug: "pacing-checks" }), [], `agent.guide topic: ${ids.to} against ${ids.from}`);
 
   const listedPrompts = (await socketCall(server, "agent.savedPrompt.list", { projectId: a.projectId }, "console")).prompts;
   const origPrompt = listedPrompts.find((p) => p.id === `${ids.from}:tighten-pacing`);
   const forkPrompt = listedPrompts.find((p) => p.id === `${ids.to}:tighten-pacing`);
   need(origPrompt !== undefined && forkPrompt !== undefined, `agent.savedPrompt.list missing ${ids.from} or ${ids.to}`);
-  assertEqual(savedPromptDiff(origPrompt, forkPrompt, ids), [], `agent.savedPrompt.list: ${ids.to} against ${ids.from}`);
+  assertEqual(savedPromptDiff(origPrompt, forkPrompt, { ...ids, name: "tighten-pacing", requireParameters: true }), [], `agent.savedPrompt.list: ${ids.to} against ${ids.from}`);
 
   const runPrompt = async (side, pack) => {
     const started = await consoleCall(server, "agent.savedPrompt.run", { projectId: side.projectId, name: `${pack}:tighten-pacing`, params: { section: "intro" }, harness: "fake" });
