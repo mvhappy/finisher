@@ -10,11 +10,6 @@
     "added": "2026-12-01"
   },
   {
-    "id": "apps/finisherd/test/template-size-check.test.ts > the backstop of a look's sized check (#569) an export's direct checkSized joining a look's queued sized job keeps the backstop off it",
-    "issue": 1037,
-    "added": "2026-12-01"
-  },
-  {
     "id": "fin-jobs::worker_runtime alive_every_interval_from_its_own_thread",
     "issue": 999,
     "added": "2026-12-01"

@@ -58,6 +58,42 @@ fn role_rule_default_id_refused() {
 }
 
 #[test]
+fn role_skill_may_name_a_pack_topic() {
+    // 8J Task 11 (OD9 lifted): `prompt.skills` names a bundled topic by slug or a pack's by its
+    // qualified id; whether either exists is checked at use, never here.
+    let patch = |skills: serde_json::Value| {
+        definitions_corpus::with_patch(
+            Kind::Role,
+            serde_json::json!({ "prompt": { "text": "t", "skills": skills } }),
+        )
+    };
+    parse_role(&patch(serde_json::json!([
+        "timeline-basics",
+        "@acme/cuts:rough-cut"
+    ])))
+    .unwrap();
+    for bad in [
+        "@acme/cuts",
+        "@acme:rough-cut",
+        "acme/cuts:rough-cut",
+        "@Acme/cuts:rough-cut",
+        "@acme/cuts:Rough",
+        "@acme/cuts:",
+        "@/cuts:a",
+        "@acme/cuts:a:b",
+        // A publisher of one character is no plugin id (`ContentRef`, as `spawn.roles` reads it).
+        "@a/cuts:rough-cut",
+    ] {
+        let p = parse_role(&patch(serde_json::json!([bad]))).unwrap_err();
+        assert_eq!(
+            (p.field.as_str(), p.reason.as_str()),
+            ("prompt.skills[0]", "pattern"),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
 fn ts_and_rust_role_hash_equal() {
     // The hash is the canonical form's: a key-reordered, re-spaced copy hashes the same.
     for (file, text) in bundled("roles") {
@@ -131,6 +167,39 @@ fn role_vocabularies() {
         assert!(NEVER_SESSION_SCOPES.contains(&s), "{s}");
     }
     assert!(!NEVER_SESSION_SCOPES.contains(&"agent.run"));
+}
+
+/// 8J Task 9 (plugins-first-class §3.2): a spawn entry is a local name or another pack's
+/// qualified id, checked at use; anything else is refused at parse.
+#[test]
+fn spawn_roles_local_or_qualified() {
+    let with = |roles: serde_json::Value| {
+        parse_role(&definitions_corpus::with_patch(
+            Kind::Role,
+            serde_json::json!({ "spawn": { "roles": roles } }),
+        ))
+    };
+    with(serde_json::json!([
+        "helper",
+        "@finisher/agents:fixer",
+        "@someone/pack:a-b"
+    ]))
+    .unwrap();
+    for bad in [
+        "Helper",
+        "@finisher/agents:",
+        "@finisher:fixer",
+        "finisher/agents:fixer",
+        "@a/b:c:d",
+        "@x/agents:fixer",
+    ] {
+        let p = with(serde_json::json!(["helper", bad])).expect_err(bad);
+        assert_eq!(
+            (p.field.as_str(), p.reason.as_str()),
+            ("spawn.roles[1]", "pattern"),
+            "{bad}"
+        );
+    }
 }
 
 /// finisherd's `KNOWN_TOOLS` (`agent/roles.ts`, the tool names its adapters map) is this crate's
