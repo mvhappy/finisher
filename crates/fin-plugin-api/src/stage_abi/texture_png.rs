@@ -1,7 +1,8 @@
 //! A static texture's PNG, read whole and strictly (pl §10.4; plan 8H Task 3): its chunk
-//! structure and every CRC, its IHDR, its decoded size against the entry's budget before any
-//! allocation, its zlib stream inflated in place to exactly the image's filtered bytes with its
-//! Adler-32, and the image decoded by `png`.
+//! structure and every CRC, its IHDR, its decoded size against the entry's budget before the
+//! image buffers are allocated (the walk keeps only each IDAT's byte range), its zlib stream
+//! inflated in place to exactly the image's filtered bytes with its Adler-32, and the image
+//! decoded by `png`.
 
 use std::ops::Range;
 
