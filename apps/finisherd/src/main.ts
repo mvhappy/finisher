@@ -49,7 +49,7 @@ import { withServerLock } from "./lock.ts";
 // Registers the `jobs` migration chain: imported before the control store opens.
 import "./jobs/store.ts";
 import { customiseWiring } from "./customise/wiring.ts"; // registers the `customise` chain too
-import { CustomiseTag } from "./customise/tag.ts";
+import { type Customise, CustomiseTag } from "./customise/tag.ts";
 import { PluginsTag } from "./plugins/registries.ts";
 import { ReviewsTag } from "./reviews/service.ts";
 import { JobEventSinkTag } from "./jobs/events.ts";
@@ -229,10 +229,16 @@ export const serve = ({
       // its hook spawn is refused, never let through; a failed start or a close aborts the wait.
       // Aborted only after the engine has closed (finalizers run in reverse): the close interrupts
       // a prepare still waiting (`cause: stopped`, re-queued without spending an attempt), where an
-      // abort first would fail it for good (`test/jobs/policy-latch-close.test.ts`).
+      // abort first would fail it for good (`test/jobs/policy-latch-close.test.ts`). The installed
+      // offer is uninstalled then too, so a later server in this process announces its own.
+      let customised: Customise | undefined;
       yield* Effect.acquireRelease(
         Effect.sync(() => [awaitAnalyzerOffer(), plugins.host.pluginHooks.awaitStops()]),
-        (aborts) => Effect.sync(() => aborts.forEach((abort) => abort())),
+        (aborts) =>
+          Effect.sync(() => {
+            aborts.forEach((abort) => abort());
+            customised?.close?.();
+          }),
       );
       const jobsContext = yield* Layer.build(
         // Windows: each job process's grants go through the broker (plan 7C Decision 18).
@@ -534,7 +540,8 @@ export const serve = ({
         ),
       );
       // 8I Tasks 7, 8: layer sources, the person's packs served, the project file's trust (`CustomiseTag`).
-      const served = Context.add(built, CustomiseTag, customiseWiring({ serverData, control: controlStore, plugins: Context.get(built, PluginsTag), agent: agentRuntime, projects, reviews: started.reviews, host: plugins.host, log: (m) => logSink("warning", m) }));
+      customised = customiseWiring({ serverData, control: controlStore, plugins: Context.get(built, PluginsTag), agent: agentRuntime, projects, reviews: started.reviews, host: plugins.host, log: (m) => logSink("warning", m) });
+      const served = Context.add(built, CustomiseTag, customised);
       // The plugins are settled (bundled ones synced in `served`): the agents' pack content is read
       // and checked now, before any transport serves; two bundled definitions of one name stop the start.
       yield* Effect.try({ try: () => agentRuntime.checkPackContent(), catch: startFailure });

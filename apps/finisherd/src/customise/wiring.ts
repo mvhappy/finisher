@@ -127,7 +127,8 @@ export function customiseWiring(d: CustomiseWiringDeps): Customise {
   // Content and analyzers of a project ask what it offers (hooks never do), a content read by its kind.
   d.plugins.content.useOffer((projectId, pluginId, where, kind) => enablement.check(projectId, pluginId, where, kind));
   // An analysis resolves the open project (`project`): its project file is read from the open folder.
-  setAnalyzerOffer((projectId) => Effect.map(enablement.offer(projectId, "open"), (o) => (id: string) => (o.kindForbidden("analyzers") ? kindRefused(projectId, bareId(id), "analyzers") : refusal(projectId, o.get(id)))));
+  // Uninstalled at the server's close (`close`), so a later server in this process announces its own.
+  const restoreOffer = setAnalyzerOffer((projectId) => Effect.map(enablement.offer(projectId, "open"), (o) => (id: string) => (o.kindForbidden("analyzers") ? kindRefused(projectId, bareId(id), "analyzers") : refusal(projectId, o.get(id)))));
   // A kind `managed` forbids, where it is served without an offer (Task 11c): font catalogs (from the
   // next sync: this one, each plugin change and each `fonts.*` read) and the agents' roles, prompts and skills.
   // A plugin `managed` forbids is served from nowhere, these included (a readable file's: an
@@ -156,5 +157,6 @@ export function customiseWiring(d: CustomiseWiringDeps): Customise {
     people,
     ...(recommendations === undefined ? {} : { recommendations }),
     ...(pluginHooks === undefined ? {} : { pluginHooks }),
+    close: restoreOffer,
   };
 }

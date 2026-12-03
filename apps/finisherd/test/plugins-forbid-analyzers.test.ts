@@ -86,6 +86,23 @@ describe("job.submit of a plugin's own analyzer", () => {
     later();
   });
 
+  test("a closed server's offer is uninstalled: the next server announces and waits for its own (8I review)", async () => {
+    // The first server installs its offer and closes (`Customise.close`, from `main.ts`).
+    const first = awaitAnalyzerOffer();
+    const closeFirst = setAnalyzerOffer((projectId) => Effect.succeed((id: string) => kindRefused(projectId, id, "analyzers")));
+    first();
+    closeFirst();
+    // The next one's announce is a latch again: a check waits for its offer, not the first's.
+    const second = awaitAnalyzerOffer();
+    let answered = false;
+    const next = Effect.runPromise(Effect.tap(analyzerRefusal(P), () => Effect.sync(() => void (answered = true))));
+    await Promise.resolve();
+    expect(answered).toBe(false);
+    undo = setAnalyzerOffer(() => Effect.succeed(() => undefined));
+    expect((await next)("@acme/speech")).toBeUndefined();
+    second();
+  });
+
   test("an offer that cannot be read refuses the submit with its own error", async () => {
     const refused = () => Effect.fail({ code: "CUSTOMISE_UNREADABLE" } as unknown as FinError);
     expect(failure(await act(deps({ refused }))).code).toBe("CUSTOMISE_UNREADABLE");

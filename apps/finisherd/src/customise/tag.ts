@@ -34,6 +34,8 @@ export interface Customise {
     /** Stops a plugin's processes that served a project. */
     stop(id: string, projectId: string): Effect.Effect<void>;
   };
+  /** Uninstalls what the wiring installed process-wide (the analyzer offer); `main.ts` calls it after the engine closes. */
+  readonly close?: () => void;
 }
 
 /** Optional in `handler-ctx.ts`: a test server may not wire customisation. */
