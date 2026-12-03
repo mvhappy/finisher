@@ -8,7 +8,9 @@
 //! to it. A native code package is also found by its platform-free `rest_hash`, the hash a pin
 //! of it records. Also the file-mode and removal helpers the store shares.
 
+use std::ffi::OsStr;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use fin_plugin_api::{MANIFEST_FILE, Manifest, PluginId, PluginKind, Runtime};
@@ -94,6 +96,36 @@ fn version_prefix(version: &str) -> String {
         version.to_string()
     } else {
         version_tag(version)
+    }
+}
+
+/// Whether a directory name's `prefix` is one the store writes: a SemVer version as it prints,
+/// short enough to be one, or a long version's tag.
+fn valid_prefix(prefix: &str) -> bool {
+    match prefix.strip_prefix(TAG_PREFIX) {
+        Some(tag) => tag.len() == 32 && lower_hex(tag),
+        None => semver::Version::parse(prefix)
+            .is_ok_and(|v| v.to_string() == prefix && version_prefix(prefix) == prefix),
+    }
+}
+
+/// The directory `name` among the entries of `root`, matched by its exact file name and never a
+/// symbolic link. A caller's name is never joined to a path: on Windows `C:x` would replace it.
+fn child_dir(root: &Path, name: &str) -> Option<PathBuf> {
+    fs::read_dir(root)
+        .ok()?
+        .flatten()
+        .find(|e| e.file_name() == OsStr::new(name) && e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.path())
+}
+
+/// Whether `p` exists; any failure but its absence (a folder that cannot be searched) is an
+/// `IO_ERROR`, never "gone".
+fn present(p: &Path) -> Result<bool, RegistryError> {
+    match fs::symlink_metadata(p) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(RegistryError::io("stat", p, e)),
     }
 }
 
@@ -186,19 +218,19 @@ impl Store {
         let _busy = self.lock();
         let root = self.plugin_root(id);
         let own = format!("store/@{}/{}/", id.publisher(), id.name());
-        let component = dir
+        // Matched by file name among the version's folders, never joined (see [`child_dir`]).
+        let found: Vec<PathBuf> = dir
             .strip_prefix(&own)
-            .filter(|c| !c.is_empty() && !c.contains(['/', '\\']));
-        let found: Vec<PathBuf> = component
-            .map(|c| root.join(c))
-            .into_iter()
-            .flat_map(|want| {
+            .map(|c| {
                 version_dirs(&root, version)
                     .into_iter()
-                    .filter(move |(d, named)| *d == want && holds(d, named, tree_hash))
+                    .filter(|(d, named)| {
+                        d.file_name() == Some(OsStr::new(c)) && holds(d, named, tree_hash)
+                    })
+                    .map(|(d, _)| d)
+                    .collect()
             })
-            .map(|(d, _)| d)
-            .collect();
+            .unwrap_or_default();
         let missing = || format!("{id} {version} ({tree_hash}) is not in the store at {dir}");
         self.remove_found(id, &root, &found, purge_data, missing)
     }
@@ -218,25 +250,30 @@ impl Store {
         let _busy = self.lock();
         let root = self.plugin_root(id);
         let own = format!("store/@{}/{}/", id.publisher(), id.name());
+        // A name the store writes (a version or its tag, and the hash), then the folder of that
+        // exact name among the root's entries: a drive prefix, `..`, a path or a link is none.
         let found: Vec<PathBuf> = dir
             .strip_prefix(&own)
-            .filter(|c| !c.contains(['/', '\\']))
             .and_then(|c| match parse_name(c) {
-                Some((_, Named::Full(h))) if h == tree_hash => Some(root.join(c)),
+                Some((p, Named::Full(h))) if h == tree_hash && valid_prefix(p) => {
+                    child_dir(&root, c)
+                }
                 _ => None,
             })
-            .filter(|d| d.is_dir())
             .into_iter()
             .collect();
         let missing = || format!("{id} ({tree_hash}) is not in the store at {dir}");
         self.remove_found(id, &root, &found, purge_data, missing)
     }
 
-    /// Whether `id` has data (`pdata/` or the layout before #310) a purge would delete.
-    pub fn has_data(&self, id: &PluginId) -> bool {
-        [self.data_dir(id), self.legacy_data_dir(id)]
-            .iter()
-            .any(|d| d.exists())
+    /// Whether `id` has data (`pdata/` or the layout before #310) a purge would delete;
+    /// `IO_ERROR` when that cannot be told (a folder on the way that cannot be searched).
+    pub fn has_data(&self, id: &PluginId) -> Result<bool, RegistryError> {
+        let mut any = false;
+        for d in [self.data_dir(id), self.legacy_data_dir(id)] {
+            any |= present(&d)?;
+        }
+        Ok(any)
     }
 
     /// Removes the folders `found` under a plugin's `root`, then its data with `purge_data`.
@@ -266,7 +303,8 @@ impl Store {
         }
         if purge_data {
             for data in [self.data_dir(id), self.legacy_data_dir(id)] {
-                if data.exists() {
+                // Data it cannot see is an error, so a retry still purges it.
+                if present(&data)? {
                     fs::remove_dir_all(&data).map_err(|e| RegistryError::io("remove", &data, e))?;
                 }
             }

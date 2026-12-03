@@ -565,3 +565,102 @@ fn orphan_long_version_folder_removed_by_name() {
     );
     assert!(old.exists());
 }
+
+/// Re-review 2, blocker 1: a purge that cannot see the data (its publisher folder unsearchable)
+/// fails with `IO_ERROR` and leaves the data for a retry, never reports it gone.
+#[cfg(unix)]
+#[test]
+fn purge_fails_on_unreadable_data() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fx::new();
+    let got = install(&fx, &content("@acme/pack", "1.0.0"), &default_files());
+    let publisher = fx.plugins().join("pdata/@acme");
+    let data = publisher.join("pack/_/owner");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join("state.json"), b"{}").unwrap();
+    let mode = |m: u32| fs::set_permissions(&publisher, fs::Permissions::from_mode(m)).unwrap();
+    mode(0o000);
+    if fs::read_dir(&publisher).is_ok() {
+        mode(0o755);
+        return; // root reads it anyway: nothing to refuse
+    }
+    let err = fx
+        .store
+        .remove_tree(&pack_id(), &v("1.0.0"), &got.tree_hash, &got.dir, true)
+        .unwrap_err();
+    mode(0o755);
+    assert_eq!(err.code, "IO_ERROR", "{err:?}");
+    assert!(
+        data.join("state.json").exists(),
+        "the data stays for a retry"
+    );
+    // The retry (no folder left) purges it.
+    fx.store.remove_folder(&pack_id(), "", "", true).unwrap();
+    assert!(!data.exists());
+}
+
+/// Re-review 2, blocker 2: removal by name takes only a folder enumerated under the plugin's
+/// root whose name is a version (or a long version's tag) and the hash: a drive prefix, `..`,
+/// an absolute path, a name that is no version, a symbolic link or a name no child has is
+/// refused, and what it names stays.
+#[test]
+fn remove_by_name_takes_only_a_real_child_folder() {
+    let fx = Fx::new();
+    let got = install(&fx, &content("@acme/pack", "1.0.0"), &default_files());
+    let h = got.tree_hash.clone();
+    let root = fx.plugins().join("store/@acme/pack");
+    let outside = fx.plugins().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("keep.txt"), b"keep").unwrap();
+    // Children whose names carry the hash but no version.
+    let children = [
+        format!("C:-{h}"),
+        format!("..-{h}"),
+        format!("bogus-{h}"),
+        format!("v~zz-{h}"),
+    ];
+    for c in &children {
+        fs::create_dir_all(root.join(c)).unwrap();
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, root.join(format!("2.0.0-{h}"))).unwrap();
+    let mut names: Vec<String> = children.to_vec();
+    names.extend([
+        format!("2.0.0-{h}"),
+        format!("3.0.0-{h}"),
+        format!("../outside-{h}"),
+        format!("{}-{h}", outside.display()),
+    ]);
+    for name in &names {
+        let rel = format!("store/@acme/pack/{name}");
+        let err = fx
+            .store
+            .remove_folder(&pack_id(), &h, &rel, false)
+            .unwrap_err();
+        assert_eq!(err.code, "PLUGIN_NOT_INSTALLED", "{name}");
+    }
+    for c in &children {
+        assert!(root.join(c).is_dir(), "{c} stays");
+    }
+    assert!(outside.join("keep.txt").exists());
+    // The real one goes.
+    fx.store
+        .remove_folder(&pack_id(), &h, &got.dir, false)
+        .unwrap();
+    assert!(!abs(&fx, &got).exists());
+}
+
+/// A drive-relative name (`C:-<hash>`) would replace the base when joined on Windows: refused.
+#[cfg(windows)]
+#[test]
+fn remove_by_name_refuses_a_drive_prefix() {
+    let fx = Fx::new();
+    let got = install(&fx, &content("@acme/pack", "1.0.0"), &default_files());
+    let rel = format!("store/@acme/pack/C:-{}", got.tree_hash);
+    let err = fx
+        .store
+        .remove_folder(&pack_id(), &got.tree_hash, &rel, false)
+        .unwrap_err();
+    assert_eq!(err.code, "PLUGIN_NOT_INSTALLED");
+    assert!(abs(&fx, &got).exists());
+}

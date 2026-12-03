@@ -500,7 +500,10 @@ describe("approval", () => {
     expect(existsSync(join(serverData, "plugins", dir))).toBe(false);
   });
 
-  test("remove_with_purge_can_be_retried", async () => {
+  // Root reads and writes through any mode: these refusals cannot be made, so the tests skip.
+  const asRoot = process.getuid?.() === 0;
+
+  test.skipIf(asRoot)("remove_with_purge_can_be_retried", async () => {
     // Re-review blocker 1: the row goes first, so a removal whose store rename fails returns an
     // error with the row already gone; the retry finishes it (the leftover folder and the data
     // go) and succeeds; with nothing left, it is `PLUGIN_NOT_INSTALLED` again.
@@ -514,7 +517,7 @@ describe("approval", () => {
     chmodSync(parent, 0o555);
     const blocked = await codeOf(s.h["plugin.remove"]({ id: "@acme/pack", purgeData: true }, as(CONSOLE)));
     chmodSync(parent, 0o755);
-    if (blocked === undefined) return; // root writes anyway: nothing to retry
+    expect(blocked).toBe("IO_ERROR");
     expect(s.tables.installedOne("@acme/pack")).toBeUndefined();
     expect(existsSync(dir)).toBe(true);
     expect(existsSync(data)).toBe(true);
@@ -528,6 +531,33 @@ describe("approval", () => {
     expect(existsSync(data)).toBe(true);
     expect(await run(s.h["plugin.remove"]({ id: "@acme/pack", purgeData: true }, as(CONSOLE)))).toEqual({ removed: true });
     expect(existsSync(data)).toBe(false);
+  });
+
+  test.skipIf(asRoot)("remove_with_purge_keeps_data_it_cannot_see", async () => {
+    // Re-review 2, blocker 1: data whose publisher folder cannot be searched is not "gone": the
+    // purge and the retry's probe fail with `IO_ERROR`, the data stays, and a retry once it can
+    // be read purges it.
+    const s = await setup({ packages: ["@acme/pack@1.0.0"] });
+    await install(s, "@acme/pack");
+    const dir = join(serverData, "plugins", s.tables.installedFull("@acme/pack")!.dir);
+    const publisher = join(serverData, "plugins", "pdata", "@acme");
+    const data = join(publisher, "pack", "_", "owner");
+    mkdirSync(data, { recursive: true });
+    writeFileSync(join(data, "state.json"), "{}");
+    const parent = join(dir, "..");
+    chmodSync(parent, 0o555);
+    expect(await codeOf(s.h["plugin.remove"]({ id: "@acme/pack", purgeData: true }, as(CONSOLE)))).toBe("IO_ERROR");
+    chmodSync(parent, 0o755);
+    expect(s.tables.installedOne("@acme/pack")).toBeUndefined();
+    chmodSync(publisher, 0o000);
+    const blocked = await codeOf(s.h["plugin.remove"]({ id: "@acme/pack", purgeData: true }, as(CONSOLE)));
+    chmodSync(publisher, 0o755);
+    expect(blocked).toBe("IO_ERROR");
+    expect(existsSync(join(data, "state.json"))).toBe(true);
+    expect(await run(s.h["plugin.remove"]({ id: "@acme/pack", purgeData: true }, as(CONSOLE)))).toEqual({ removed: true });
+    expect(existsSync(dir)).toBe(false);
+    expect(existsSync(join(publisher, "pack"))).toBe(false);
+    expect(await codeOf(s.h["plugin.remove"]({ id: "@acme/pack", purgeData: true }, as(CONSOLE)))).toBe("PLUGIN_NOT_INSTALLED");
   });
 
   test("remove_deletes_the_store_directory_and_refuses_bundled", async () => {

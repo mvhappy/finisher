@@ -57,7 +57,10 @@ export declare class Registry {
    * when an old-style directory's files cannot be read).
    */
   installedDirs(): Promise<string>;
-  /** Whether plugin `id` has data a purge would delete (a removal that failed half way left it). */
+  /**
+   * Whether plugin `id` has data a purge would delete (a removal that failed half way left it);
+   * rejects with `IO_ERROR` when that cannot be told (a folder on the way cannot be searched).
+   */
   pluginDataExists(id: string): Promise<boolean>;
   /**
    * The contributions of the installed content pack in `dir` (as `control.db` records it):

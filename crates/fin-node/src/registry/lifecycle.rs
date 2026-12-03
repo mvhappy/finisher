@@ -63,13 +63,19 @@ impl Registry {
         })
     }
 
-    /// Whether plugin `id` has data a purge would delete (`pdata/`, or the layout before #310).
+    /// Whether plugin `id` has data a purge would delete (`pdata/`, or the layout before #310);
+    /// rejects with `IO_ERROR` when that cannot be told.
     #[napi(catch_unwind, ts_return_type = "Promise<boolean>")]
     pub fn plugin_data_exists<'e>(&self, env: &'e Env, id: String) -> Result<Object<'e>> {
         let inner = self.inner.clone();
-        on_worker(env, &self.worker, move || {
-            Ok(fin_plugin_api::PluginId::parse(&id).is_ok_and(|p| inner.store.has_data(&p)))
-        })
+        on_worker(
+            env,
+            &self.worker,
+            move || match fin_plugin_api::PluginId::parse(&id) {
+                Ok(p) => inner.store.has_data(&p).map_err(|e| reject(core(e))),
+                Err(_) => Ok(false),
+            },
+        )
     }
 
     /// Deletes the plan `plan_id` and its staged files; resolves to whether there was one.

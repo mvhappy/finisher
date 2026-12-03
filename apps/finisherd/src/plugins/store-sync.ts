@@ -119,7 +119,7 @@ export function reconcileStore(
 /**
  * `plugin.remove` of an id with no row (8H Task 8 review): the row goes before its tree, so a
  * removal that failed half way leaves its folders, and with a purge its data; this retry removes
- * them, each folder by its identity, and succeeds. With nothing left (no folder, and no data or no
+ * them, each folder by its identity, and succeeds; data it cannot see is `IO_ERROR`, never gone. With nothing left (no folder, and no data or no
  * purge asked) it fails with `missing`, `PLUGIN_NOT_INSTALLED`.
  */
 export function removeLeftovers(native: Registry, id: string, purgeData: boolean, missing: FinError): Effect.Effect<undefined, FinError> {
