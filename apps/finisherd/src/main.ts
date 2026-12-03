@@ -227,7 +227,10 @@ export const serve = ({
       // The analyzer offer and the hook stops (`customise/wiring.ts`, below) are installed after the
       // engine recovers queued work: announced now, a recovered job's prepare waits for them and
       // its hook spawn is refused, never let through; a failed start or a close aborts the wait.
-      const policyAborts = yield* Effect.acquireRelease(
+      // Aborted only after the engine has closed (finalizers run in reverse): the close interrupts
+      // a prepare still waiting (`cause: stopped`, re-queued without spending an attempt), where an
+      // abort first would fail it for good (`test/jobs/policy-latch-close.test.ts`).
+      yield* Effect.acquireRelease(
         Effect.sync(() => [awaitAnalyzerOffer(), plugins.host.pluginHooks.awaitStops()]),
         (aborts) => Effect.sync(() => aborts.forEach((abort) => abort())),
       );
@@ -238,8 +241,6 @@ export const serve = ({
         ),
       );
       const engine = Context.get(jobsContext, JobEngineTag);
-      // Aborted again before the engine closes (finalizers run in reverse): no prepare waits on it then.
-      yield* Effect.addFinalizer(() => Effect.sync(() => policyAborts.forEach((abort) => abort())));
       retireWarm = (id) => retireClosedLooks(engine, looked, id, (m) => logSink("warning", m));
       plugins.bind(engine);
       const caps = engine.workers().caps;
