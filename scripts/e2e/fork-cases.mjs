@@ -116,13 +116,17 @@ export function aliasedTemplates(listed) {
 const HEX64 = /^[0-9a-f]{64}$/;
 
 /**
- * Two `agent.guide` topic answers (`{slug, title, summary, version, text}`) from a pack and its
+ * Two `agent.guide` topic answers (`{slug, title, revision, text}`, `guide.ts`) from a pack and its
  * fork: equal once the fork's pack id is read as the original's, with the fork's `slug` naming `to`.
+ * A topic with no `revision` or `text` is a difference too (the comparison would hold vacuously).
  */
 export function guideTopicDiff(orig, fork, { from, to }) {
   const out = [];
   if (typeof fork?.slug !== "string" || !fork.slug.startsWith(`${to}:`)) out.push(`slug: the fork's is ${JSON.stringify(fork?.slug)}, not ${to}:…`);
-  const pick = (t) => ({ slug: t?.slug, title: t?.title, summary: t?.summary, version: t?.version, text: t?.text });
+  for (const [who, t] of [["the original's", orig], ["the fork's", fork]]) {
+    if (!Number.isInteger(t?.revision) || typeof t?.text !== "string") out.push(`${who} topic has no revision or text`);
+  }
+  const pick = (t) => ({ slug: t?.slug, title: t?.title, summary: t?.summary, revision: t?.revision, text: t?.text });
   return [...out, ...differences(pick(orig), pick(retargeted(fork, { from: to, to: from })))].sort();
 }
 
@@ -140,10 +144,17 @@ export function savedPromptDiff(orig, fork, { from, to }) {
  * Two `Session` records started from a pack's role or saved prompt and its fork's: equal on role,
  * qualified ids, mode, status, title and `promptSha256` (when present) once the fork's pack id is
  * read as the original's, with `roleSha256` present on both (a role referencing its own pack's
- * skill legitimately hashes differently after retargeting).
+ * skill legitimately hashes differently after retargeting). `prompted`: both were started from a
+ * saved prompt, so each must record its prompt's id and 64-hex hash (else both omitting them would
+ * compare equal).
  */
-export function agentSessionDiff(orig, fork, { from, to }) {
+export function agentSessionDiff(orig, fork, { from, to, prompted = false }) {
   const out = [];
+  if (prompted) {
+    for (const [who, s] of [["the original's", orig], ["the fork's", fork]]) {
+      if (typeof s?.promptId !== "string" || typeof s?.promptSha256 !== "string" || !HEX64.test(s.promptSha256)) out.push(`${who} session has no prompt id and 64-hex promptSha256`);
+    }
+  }
   if (typeof fork?.roleId !== "string" || !fork.roleId.startsWith(`${to}:`)) out.push(`roleId: the fork's is ${JSON.stringify(fork?.roleId)}, not ${to}:…`);
   if (orig?.promptId !== undefined && (typeof fork?.promptId !== "string" || !fork.promptId.startsWith(`${to}:`))) {
     out.push(`promptId: the fork's is ${JSON.stringify(fork?.promptId)}, not ${to}:…`);

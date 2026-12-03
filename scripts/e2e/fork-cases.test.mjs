@@ -151,10 +151,13 @@ test("bare_names_reach_the_bundled_pack", () => {
 const AGENT = { from: "@example/agent-content", to: "@e2e/agent-content" };
 
 test("agent_content_consumers_equal_but_pack_id", () => {
-  const topic = (pack, extra = {}) => ({ slug: `${pack}:pacing-checks`, title: "Pacing checks", summary: "Checklist.", version: 1, text: "Check the intro.", ...extra });
+  const topic = (pack, extra = {}) => ({ slug: `${pack}:pacing-checks`, title: "Pacing checks", revision: 1, text: "Check the intro.", ...extra });
   assert.deepEqual(guideTopicDiff(topic(AGENT.from), topic(AGENT.to), AGENT), []);
   assert.deepEqual(guideTopicDiff(topic(AGENT.from), topic(AGENT.from), AGENT), ['slug: the fork\'s is "@example/agent-content:pacing-checks", not @e2e/agent-content:…']);
   assert.deepEqual(guideTopicDiff(topic(AGENT.from), topic(AGENT.to, { text: "Other." }), AGENT), ['text: "Check the intro." ≠ "Other."']);
+  // The guide answers `revision` (guide.ts): a real difference fails, and a topic without one is never vacuously equal.
+  assert.deepEqual(guideTopicDiff(topic(AGENT.from), topic(AGENT.to, { revision: 2 }), AGENT), ["revision: 1 ≠ 2"]);
+  assert.deepEqual(guideTopicDiff(topic(AGENT.from, { revision: undefined }), topic(AGENT.to, { revision: undefined }), AGENT), ["the fork's topic has no revision or text", "the original's topic has no revision or text"]);
 
   const prompt = (pack, extra = {}) => ({
     id: `${pack}:tighten-pacing`,
@@ -191,4 +194,12 @@ test("agent_content_consumers_equal_but_pack_id", () => {
     'roleId: the fork\'s is "@example/agent-content:pacer", not @e2e/agent-content:…',
   ]);
   assert.deepEqual(agentSessionDiff(session(AGENT.from), session(AGENT.to, { promptSha256: hex("d") }), AGENT), [`promptSha256: "${hex("c")}" ≠ "${hex("d")}"`]);
+  // Sessions from a saved prompt must both record it: two that omit the record never compare equal.
+  const unprompted = { promptId: undefined, promptSha256: undefined };
+  assert.deepEqual(agentSessionDiff(session(AGENT.from), session(AGENT.to), { ...AGENT, prompted: true }), []);
+  assert.deepEqual(agentSessionDiff(session(AGENT.from, unprompted), session(AGENT.to, unprompted), AGENT), []);
+  assert.deepEqual(agentSessionDiff(session(AGENT.from, unprompted), session(AGENT.to, unprompted), { ...AGENT, prompted: true }), [
+    "the fork's session has no prompt id and 64-hex promptSha256",
+    "the original's session has no prompt id and 64-hex promptSha256",
+  ]);
 });

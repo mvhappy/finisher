@@ -104,7 +104,7 @@ async function agentContentConsumers({ server, a, b, ids }) {
     return done;
   };
   const [promptA, promptB] = [await runPrompt(a, ids.from), await runPrompt(b, ids.to)];
-  assertEqual(agentSessionDiff(promptA, promptB, ids), [], `agent.savedPrompt.run: ${ids.to} against ${ids.from}`);
+  assertEqual(agentSessionDiff(promptA, promptB, { ...ids, prompted: true }), [], `agent.savedPrompt.run: ${ids.to} against ${ids.from}`);
 
   const runRole = async (side, pack) => {
     const started = await consoleCall(server, "agent.session.start", { projectId: side.projectId, role: `${pack}:pacer`, mode: "draft", prompt: "check pacing", harness: "fake" });
