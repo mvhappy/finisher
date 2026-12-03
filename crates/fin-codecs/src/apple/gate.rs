@@ -56,6 +56,9 @@ pub(super) struct Kept {
     answer: AtomicU8,
     /// Held by an ask while it checks.
     first: Mutex<()>,
+    /// Asks that found `first` held and waited for it (unit tests' sync point).
+    #[cfg(test)]
+    waited: std::sync::atomic::AtomicUsize,
 }
 
 impl Kept {
@@ -63,6 +66,8 @@ impl Kept {
         Self {
             answer: AtomicU8::new(UNKNOWN),
             first: Mutex::new(()),
+            #[cfg(test)]
+            waited: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 
@@ -73,7 +78,7 @@ impl Kept {
         if let Some(yes) = self.kept() {
             return yes;
         }
-        let _first = self.first.lock().unwrap_or_else(PoisonError::into_inner);
+        let _first = self.lock_first();
         if let Some(yes) = self.kept() {
             return yes;
         }
@@ -83,6 +88,20 @@ impl Kept {
                 .store(if yes { YES } else { NO }, Ordering::Release);
         }
         answer.unwrap_or(false)
+    }
+
+    /// Takes `first` (a panicked checker's poison is ignored: it kept no answer). Unit tests count
+    /// the asks that find it held before they wait.
+    fn lock_first(&self) -> std::sync::MutexGuard<'_, ()> {
+        #[cfg(test)]
+        match self.first.try_lock() {
+            Ok(guard) => return guard,
+            Err(std::sync::TryLockError::Poisoned(p)) => return p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                self.waited.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        self.first.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The kept answer, `None` until a definite one.
@@ -299,11 +318,5 @@ pub(super) mod hooks {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_check_is_bounded_by_the_proxy_hang_deadline() {
-        assert_eq!(check_config().hang_deadline(), Duration::from_secs(4));
-    }
-}
+#[path = "gate_tests.rs"]
+mod tests;
