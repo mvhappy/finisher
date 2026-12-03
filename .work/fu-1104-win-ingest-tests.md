@@ -1,11 +1,11 @@
 # fu-1104-win-ingest-tests
 
-Goal: Gitea #1104: Windows variants of fin-probe's cfg(unix) ingest_place link tests (junction and dir symlink as sources/, ancestor swapped for a junction, swapped sources during place, sweep through a junction, NTFS case-only names); build and pass on Windows.
+Goal: Gitea #1104: Windows variants of fin-probe's cfg(unix) ingest_place link tests; build and pass on Windows.
 
-Status: all 6 Windows tests green on p3b @8cc21bb69; swap test now asserts both outcomes; merged origin/sp4c-edit-breadth.
+Status: done, ready to land (not submitted). Six windows:: tests in crates/fin-probe/tests/ingest_place.rs; merged origin/sp4c-edit-breadth.
 
-Next step: p3b reruns the two swap tests (--nocapture, swap lines); then pnpm gates on pc-worker; rm ~/.cache/fin-targets/l3-1104.
+Next step: L3 lands the branch; close #1104 citing the merge commit.
 
-Blockers/questions: none (p3b: Developer Mode is on; PC queued behind lane a #189).
+Blockers/questions: none.
 
-Last verification: clippy --target x86_64-pc-windows-gnu -D warnings clean; Linux ingest_place 33 passed.
+Last verification: @31b5d4576: p3b Windows 11 windows:: 6/6 (swap Ok confirmed); Windows-target clippy -D warnings clean; Linux ingest_place 33/33; pnpm gates PASS on pc-worker.
