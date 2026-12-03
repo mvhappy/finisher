@@ -166,6 +166,19 @@ describe("commandOf", () => {
     expect(commandsOf("tx.commit", { ...claimed, via: claimed.tx.via }).some((n) => n.startsWith("plugin:"))).toBe(false);
   });
 
+  test("plugin_file_run_is_named_plugin_first_then_its_command (8L Task 7)", () => {
+    // `fin plugin file <name>` sends `plugin.file.run`: a rule on the plugin's command and a rule on
+    // `plugin.file` (the `fin` command) both hold for the run; `plugin.files` is the list's command.
+    const name = "plugin:@acme/tools/import-srt";
+    const run = { projectId: "01P", name, args: {}, from: "subs.srt" };
+    expect(commandsOf("plugin.file.run", run)).toEqual([name, "plugin.file", "rpc:plugin.file.run"]);
+    expect(commandOf("plugin.file.run", run)).toBe(name);
+    expect(commandsOf("plugin.file.list", {})).toEqual(["plugin.files", "rpc:plugin.file.list"]);
+    // A name of another shape is not a plugin's: the `fin` command still names it.
+    expect(commandsOf("plugin.file.run", { ...run, name: "nope" })).toEqual(["plugin.file", "rpc:plugin.file.run"]);
+    for (const c of REGISTRY.commands.filter((c) => c.name.startsWith("plugin.file"))) for (const r of c.rpcs) expect(tags, `${c.name} → ${r.method}`).toContain(r.method);
+  });
+
   test("plugin_command_run_is_named_plugin_id_command", () => {
     // The 7B contract (spec §3.8): `fin @<id> <command>` sends `plugin.command.run` with
     // `name: "plugin:<id>/<command>"`; that name is what `commandOf` returns, so a rule on

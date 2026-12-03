@@ -186,6 +186,13 @@ pub const UI_SURFACE_REVEALABLE: Feature = Feature::Field("ui.surfaces[].reveala
 /// only to a host announcing this. Added after the freeze: no legacy row.
 pub const TX_FLOOR: Feature = Feature::Wire("tx.minSchemaVersion");
 
+/// A file command's `direction: publish` (8L Task 7, Decision 2): a publish sends a finished file
+/// through brokered egress, which the host serves from Task 10. Typed and validated now, so a
+/// manifest that sets it must `require` this id and is `PLUGIN_HOST_API {missing}` on a host that
+/// does not announce it (not in [`HOST_FEATURES`] until Task 10). Added after the freeze: no
+/// legacy row.
+pub const FILE_PUBLISH: Feature = Feature::Field("fileCommands[].direction.publish");
+
 /// The `field:` ids validation derives from a manifest (`featureUndeclared`, `validate::host_api`):
 /// a manifest setting one must `require` it. A field id is only enforced from this list, so every
 /// `field:` id naming a manifest field or value is here (`tests/manifest_freeze.rs`, #742), and
@@ -198,6 +205,7 @@ pub const DERIVED_FIELDS: &[Feature] = &[
     COMMAND_ALIASES,
     MODEL_LANGUAGES,
     PREVIEW,
+    FILE_PUBLISH,
     COMMAND_AUDIENCE,
     COMMAND_CATEGORY,
     COMMAND_ICON,
@@ -238,6 +246,10 @@ pub const FEATURE_SUMMARIES: &[(Feature, &str)] = &[
     (
         PREVIEW,
         "A manifest's `preview`: the preview contribution kinds it contributes (every `ui.*` kind), each once. The host may change a preview kind in a minor, and the install plan says so (`previewApi`).",
+    ),
+    (
+        FILE_PUBLISH,
+        "A file command's `direction: publish`: it sends a finished export through brokered egress. The host announces this id once it serves a publish; a pack that sets it requires it.",
     ),
     (
         COMMAND_AUDIENCE,
@@ -360,6 +372,8 @@ pub const HOST_FEATURES: &[Feature] = &[
     Feature::Kind(ContributionKind::Prompts),
     // 8J Task 11: a manifest's `skills`, the pack's `fin guide` topics.
     Feature::Kind(ContributionKind::Skills),
+    // 8L Task 7: file commands (import and export; publish waits for Task 10's field id).
+    Feature::Kind(ContributionKind::FileCommands),
     HOOK_ON_TIMEOUT,
     TEMPLATE_ENCODER,
     ANALYZER_QUALIFIED_KIND,
@@ -425,8 +439,6 @@ pub const HOST_FEATURES: &[Feature] = &[
 /// (`tests/manifest_freeze.rs`). No method has been pending since 8C Task 16 served the analysis
 /// calls.
 pub const PENDING_FEATURES: &[(Feature, &str)] = &[
-    // File commands (8L Task 1 types them; Task 7 serves `plugin.file.run` and consumes them).
-    (Feature::Kind(ContributionKind::FileCommands), "8L Task 7"),
     // Slots (8H Task 11 types them; Task 13 serves `slot.set` and `slot.remove` and consumes them).
     (Feature::Kind(ContributionKind::Slots), "8H Task 13"),
 ];

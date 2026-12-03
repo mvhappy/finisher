@@ -8,6 +8,7 @@
 #![allow(clippy::disallowed_methods)]
 
 use std::io::{BufRead, BufReader};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -163,6 +164,79 @@ pub(crate) fn sleep_until_or_cancel(
             return Ok(());
         }
         std::thread::sleep(left.min(STEP));
+    }
+}
+
+/// Validates a test gate's `releaseFile` name (a plain filename directly under the job's `tmp/`,
+/// no path separators and not `.` or `..`) and returns its path (#1027).
+pub(crate) fn release_gate(
+    ctx: &fin_jobs::worker::JobCtx<'_>,
+    name: Option<&str>,
+) -> Result<Option<PathBuf>, JobError> {
+    let Some(name) = name else {
+        return Ok(None);
+    };
+    let mut comps = Path::new(name).components();
+    let plain = !name.contains(['/', '\\', '\0'])
+        && matches!(comps.next(), Some(Component::Normal(_)))
+        && comps.next().is_none();
+    if !plain {
+        return Err(JobError::new(
+            "JOB_PARAMS_INVALID",
+            format!("releaseFile must be a plain filename under tmp/: {name:?}"),
+        ));
+    }
+    Ok(Some(ctx.dirs().tmp.join(name)))
+}
+
+/// Whether the gate `path` is a regular file in the job's `tmp/` (#1027).
+pub(crate) fn released(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+}
+
+/// Waits (checking cancel) until the gate `path` is [`released`]. `None` returns at once.
+pub(crate) fn wait_released(
+    ctx: &fin_jobs::worker::JobCtx<'_>,
+    path: Option<&Path>,
+) -> Result<(), JobError> {
+    let Some(path) = path else {
+        return Ok(());
+    };
+    while !released(path) {
+        sleep_or_cancel(&ctx.cancel_token(), 10)?;
+    }
+    Ok(())
+}
+
+/// Holds a gated `test.qos` until `open` (#1027), sampling the class with `class` every poll:
+/// the gate is read before the class, so a promotion that took effect by the time the gate was
+/// seen open is reported even when both land between two polls. Sends progress 1 the first
+/// time the class is utility, and `waiting_release` once (after the first sample, so a promote
+/// sent after it needs a later one). Returns the last sample, taken after the gate opened.
+pub(crate) fn hold_until_released(
+    mut open: impl FnMut() -> bool,
+    mut class: impl FnMut() -> fin_jobs::qos::QosClass,
+    mut progress: impl FnMut(fin_jobs::Progress),
+    mut sleep: impl FnMut() -> Result<(), JobError>,
+) -> Result<fin_jobs::qos::QosClass, JobError> {
+    use fin_jobs::{Progress, ProgressUnit};
+    let mut raised = false;
+    let mut waiting = false;
+    loop {
+        let done = open();
+        let now = class();
+        if !raised && now == fin_jobs::qos::QosClass::Utility {
+            progress(Progress::new(1.0, ProgressUnit::Items));
+            raised = true;
+        }
+        if done {
+            return Ok(now);
+        }
+        if !waiting {
+            progress(Progress::new(0.0, ProgressUnit::Items).phase("waiting_release"));
+            waiting = true;
+        }
+        sleep()?;
     }
 }
 
@@ -353,5 +427,81 @@ pub fn hidden_main(args: &[String]) -> Option<i32> {
             Some(0)
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{hold_until_released, released};
+    use fin_jobs::qos::QosClass;
+
+    #[test]
+    fn released_matches_only_regular_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing");
+        assert!(!released(&missing));
+
+        let subdir = dir.path().join("subdir");
+        std::fs::create_dir(&subdir).unwrap();
+        assert!(!released(&subdir));
+
+        let target = dir.path().join("target");
+        std::fs::write(&target, b"").unwrap();
+        assert!(released(&target));
+
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            assert!(!released(&link));
+
+            let dangling = dir.path().join("dangling");
+            std::os::unix::fs::symlink(&missing, &dangling).unwrap();
+            assert!(!released(&dangling));
+        }
+    }
+
+    /// A held `test.qos`'s polls, scripted: each poll's gate state and class, in order.
+    fn hold(polls: &[(bool, QosClass)]) -> (Vec<(f64, Option<String>)>, QosClass) {
+        let (mut gate, mut class) = (polls.iter().map(|p| p.0), polls.iter().map(|p| p.1));
+        let mut sent = Vec::new();
+        let last = hold_until_released(
+            || gate.next().expect("polled past the script"),
+            || class.next().expect("sampled past the script"),
+            |p| sent.push((p.done, p.phase.clone())),
+            || Ok(()),
+        )
+        .unwrap();
+        (sent, last)
+    }
+
+    fn waiting() -> (f64, Option<String>) {
+        (0.0, Some("waiting_release".into()))
+    }
+
+    /// #1027: a promotion and the gate file that both land before the next poll still report
+    /// progress 1, and the result's class is the sample that did.
+    #[test]
+    fn a_promotion_landing_with_the_release_is_reported() {
+        let (sent, last) = hold(&[(false, QosClass::Default), (true, QosClass::Utility)]);
+        assert_eq!(sent, vec![waiting(), (1.0, None)]);
+        assert_eq!(last, QosClass::Utility);
+    }
+
+    /// The first sample precedes `waiting_release`; a later promotion needs a later sample, and
+    /// progress 1 goes out once.
+    #[test]
+    fn a_held_job_reports_promotion_once_after_waiting() {
+        let (sent, last) = hold(&[
+            (false, QosClass::Background),
+            (false, QosClass::Utility),
+            (false, QosClass::Utility),
+            (true, QosClass::Utility),
+        ]);
+        assert_eq!(sent, vec![waiting(), (1.0, None)]);
+        assert_eq!(last, QosClass::Utility);
+        let (sent, last) = hold(&[(false, QosClass::Background), (true, QosClass::Background)]);
+        assert_eq!(sent, vec![waiting()]);
+        assert_eq!(last, QosClass::Background);
     }
 }

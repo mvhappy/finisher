@@ -16,6 +16,8 @@ export const PLUGIN_PAYLOADS: { readonly [T in Extract<FinRpcTag, `plugin.${stri
   "plugin.suggest": { id: "@acme/pack", reason: "captions in the house style", projectId: P },
   "plugin.commands": {},
   "plugin.command.run": { projectId: P, name: "plugin:@acme/tools/trim", args: {} },
+  "plugin.file.list": {},
+  "plugin.file.run": { projectId: P, name: "plugin:@acme/tools/import-srt", from: "subs.srt", args: {} },
   "plugin.project.set": { projectId: P, id: "@acme/pack", enabled: false },
   "plugin.project.list": { projectId: P },
 };

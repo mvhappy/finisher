@@ -51,11 +51,6 @@ pub enum PluginFileCall {
         blake3: String,
     },
     Move(Box<MoveCall>),
-    Sweep {
-        dir: PathBuf,
-        name: String,
-        pid: u32,
-    },
     Remove {
         root: PathBuf,
         root_id: (u64, u64),
@@ -167,23 +162,6 @@ impl Task for PluginFileTask {
                     blake3,
                 } => encode(&out::file_matches(path, *bytes, blake3).map_err(reject)?),
                 PluginFileCall::Move(m) => encode(&id_text(m.run().map_err(reject)?)),
-                PluginFileCall::Sweep { dir, name, pid } => {
-                    let prefix = format!(".{name}.fin-shm-{pid}-");
-                    let temporary = |n: &std::ffi::OsStr| {
-                        n.to_str()
-                            .and_then(|n| n.strip_prefix(prefix.as_str()))
-                            .and_then(|rest| rest.strip_suffix(".tmp"))
-                            .is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()))
-                    };
-                    let removed =
-                        fin_shm::remove_matching_confined(dir, &temporary).map_err(reject)?;
-                    encode(
-                        &removed
-                            .iter()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .collect::<Vec<_>>(),
-                    )
-                }
                 PluginFileCall::Remove {
                     root,
                     root_id,
@@ -332,20 +310,6 @@ pub fn plugin_file_move(
             link_fallback: cfg!(feature = "test-hooks") && options.link_fallback == Some(true),
         }),
     ))))
-}
-
-/// The start-up sweep's removal in one recorded folder (`fin_shm::remove_matching_confined`,
-/// #939 review round 4): the regular files of `dir` (absolute, canonical) named
-/// `.<name>.fin-shm-<pid>-<n>.tmp`, reached from the file system's root without following a link
-/// and removed relative to the folder's handle. Resolves the names removed; rejects
-/// `SHM_REFUSED {reason: escapes}` when a link is on the way (nothing is removed).
-#[napi(catch_unwind)]
-pub fn plugin_file_sweep(dir: String, name: String, pid: u32) -> AsyncTask<PluginFileTask> {
-    AsyncTask::new(PluginFileTask(PluginFileCall::Sweep {
-        dir: dir.into(),
-        name,
-        pid,
-    }))
 }
 
 /// Removes `path` (below `root`, of identity `rootId`) if it is still the file of identity `id`

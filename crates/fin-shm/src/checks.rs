@@ -104,6 +104,9 @@ pub(crate) struct Fail {
     pub reason: Reason,
     pub message: String,
     pub cause: Option<std::io::Error>,
+    /// Something the refused commit made (a folder, a temporary, the moved file) could not be
+    /// removed again and may remain (`SHM_REFUSED.details.cleanup: "failed"`).
+    pub cleanup_failed: bool,
 }
 
 impl Fail {
@@ -112,6 +115,7 @@ impl Fail {
             reason,
             message: message.into(),
             cause: None,
+            cleanup_failed: false,
         }
     }
 
@@ -126,6 +130,16 @@ impl Fail {
             reason,
             message: e.to_string(),
             cause: Some(e),
+            cleanup_failed: false,
+        }
+    }
+
+    /// This refusal with a note that what the commit made could not be removed.
+    pub fn with_cleanup_failed(self, note: impl AsRef<str>) -> Fail {
+        Fail {
+            message: format!("{}{}", self.message, note.as_ref()),
+            cleanup_failed: true,
+            ..self
         }
     }
 }

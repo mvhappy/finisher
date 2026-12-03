@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, watch, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { CacheFault } from "./land-skew-cache.mjs";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import {
@@ -89,10 +89,10 @@ test("checkLibs: a missing library is the machine's (MachineLacks), an unreadabl
 });
 
 test("the run drops any display (as CI: Electron on headless Ozone) and sets CI's REQUIRE variables", () => {
-  const env = runEnv({ DISPLAY: ":0", WAYLAND_DISPLAY: "wayland-0", PATH: "/bin" }, "/c", "/r.json");
+  const env = runEnv({ DISPLAY: ":0", WAYLAND_DISPLAY: "wayland-0", PATH: "/bin" }, "cache", "r.json");
   assert.equal(env.DISPLAY, undefined);
   assert.equal(env.WAYLAND_DISPLAY, undefined);
-  assert.deepEqual([env.PATH, env.PLAYWRIGHT_BROWSERS_PATH, env.PLAYWRIGHT_JSON_OUTPUT_NAME, env.FIN_REQUIRE_BROWSER, env.FIN_REQUIRE_BROWSER_GPU], ["/bin", "/c/ms-playwright", "/r.json", "1", "1"]);
+  assert.deepEqual([env.PATH, env.PLAYWRIGHT_BROWSERS_PATH, env.PLAYWRIGHT_JSON_OUTPUT_NAME, env.FIN_REQUIRE_BROWSER, env.FIN_REQUIRE_BROWSER_GPU], ["/bin", join(resolve("cache"), "ms-playwright"), "r.json", "1", "1"]);
 });
 
 test("freeDisk fails below the skew builds' floor, naming the machine", () => {
@@ -111,10 +111,10 @@ test("a child that exits 75 (build-skew-next's disk floor) is the machine's: Mac
 });
 
 test("the step's builds use their own target dir inside the check's, and LAND_CLIENT_GATES_JOBS of the cores", () => {
-  const env = gatesEnv({ CARGO_TARGET_DIR: "/t", PATH: "/bin" });
-  assert.deepEqual([env.CARGO_TARGET_DIR, env.CARGO_BUILD_JOBS, env.PATH, gatesTarget({ CARGO_TARGET_DIR: "/t" })], ["/t/client-gates", "4", "/bin", "/t/client-gates"]);
-  assert.equal(gatesEnv({ CARGO_TARGET_DIR: "/t", LAND_CLIENT_GATES_JOBS: "6" }).CARGO_BUILD_JOBS, "6");
-  assert.throws(() => gatesEnv({ CARGO_TARGET_DIR: "/t", LAND_CLIENT_GATES_JOBS: "0" }), /positive integer/);
+  const env = gatesEnv({ CARGO_TARGET_DIR: "target", PATH: "/bin" });
+  assert.deepEqual([env.CARGO_TARGET_DIR, env.CARGO_BUILD_JOBS, env.PATH, gatesTarget({ CARGO_TARGET_DIR: "target" })], [join(resolve("target"), "client-gates"), "4", "/bin", join(resolve("target"), "client-gates")]);
+  assert.equal(gatesEnv({ CARGO_TARGET_DIR: "target", LAND_CLIENT_GATES_JOBS: "6" }).CARGO_BUILD_JOBS, "6");
+  assert.throws(() => gatesEnv({ CARGO_TARGET_DIR: "target", LAND_CLIENT_GATES_JOBS: "0" }), /positive integer/);
   assert.throws(() => gatesEnv({}), /CARGO_TARGET_DIR is not set/);
 });
 

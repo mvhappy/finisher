@@ -3098,6 +3098,43 @@
     {
       "argKinds": {},
       "composable": false,
+      "group": "plugin",
+      "id": "plugin.files",
+      "identity": [],
+      "mutates": false,
+      "name": "plugin.files",
+      "rpcs": [
+        {
+          "method": "plugin.file.list"
+        }
+      ],
+      "toolName": "plugin_files",
+      "write": false
+    },
+    {
+      "argKinds": {
+        "from": "path",
+        "out": "path"
+      },
+      "composable": false,
+      "group": "plugin",
+      "id": "plugin.file",
+      "identity": [
+        "name"
+      ],
+      "mutates": true,
+      "name": "plugin.file",
+      "rpcs": [
+        {
+          "method": "plugin.file.run"
+        }
+      ],
+      "toolName": "plugin_file",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
       "group": "registry",
       "id": "registry.ls",
       "identity": [],

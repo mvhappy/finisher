@@ -796,6 +796,7 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
         &["plugin", "suggest", "@acme/fonts", "--reason", "their font"],
     ),
     ("plugin.commands", By::Person, &["plugin", "commands"]),
+    ("plugin.files", By::Person, &["plugin", "files"]),
     ("registry.ls", By::Person, &["registry", "ls"]),
     (
         "registry.status",
@@ -869,6 +870,11 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
 /// Typed outputs no `fin` invocation can produce in a test, and why. Their types mirror the
 /// server's answers to a person (the console).
 const UNRUN: &[(&str, &str)] = &[
+    // 8L Task 7: a file command needs an installed plugin: plugin_file.rs installs one and runs it.
+    (
+        "plugin.file",
+        "needs an installed plugin with a file command: plugin_file.rs installs one and runs it",
+    ),
     // 8C Task 20a: nothing on integration produces a transcript, so these need one seeded
     // into the analysis cache: `cli_transcript.rs` runs each (switch on) on its seeded project.
     (

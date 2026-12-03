@@ -53,10 +53,10 @@ const onOriginal = <T>(path: string, f: () => Promise<T>): Promise<T> =>
     throw forClient(e);
   });
 
-/** How `asset.probe` opens a file for a principal: a catalogued library file, a plain open, or beneath a root. */
-type Route = { readonly via: "library"; readonly row: CataloguedFile } | { readonly via: "plain" } | { readonly via: "beneath"; readonly root: string };
+/** How `asset.probe` opens a file for a principal: a catalogued library file, a plain open, or beneath a root (`plugins/files/input.ts` routes an import's source the same way). */
+export type Route = { readonly via: "library"; readonly row: CataloguedFile } | { readonly via: "plain" } | { readonly via: "beneath"; readonly root: string };
 
-function routeOf(principal: Principal | undefined, deps: ChainProjects, projectId: string | undefined, path: string): Effect.Effect<Route, FinError> {
+export function routeOf(principal: Principal | undefined, deps: ChainProjects, projectId: string | undefined, path: string): Effect.Effect<Route, FinError> {
   return Effect.gen(function* () {
     // 5D Decision 47: a catalogued library file is read through the opener with its row, for
     // every principal that reaches its library; `probe(path)` never opens a library file.
