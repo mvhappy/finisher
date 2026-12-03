@@ -996,10 +996,11 @@ mod windows {
         assert!(f.stage.join("data").exists(), "nothing moved");
     }
 
-    /// `sources` swapped for a junction once the temporary is in it: the place goes through the
-    /// open `sources` handle, never the junction. Windows may refuse to rename a folder with a
-    /// file open beneath it (the temporary is); then there is nothing to redirect and the file
-    /// is placed where it was.
+    /// `sources` cannot be swapped for a junction once the temporary is in it: Windows refuses
+    /// to rename a folder while handles are open beneath it (placement holds `sources` and the
+    /// temporary; measured on Windows 11: `ERROR_ACCESS_DENIED`), so there is nothing to redirect
+    /// and the file is placed in `sources`. The swap before `sources` is opened is
+    /// `ancestor_swapped_for_junction_refused`.
     #[test]
     fn swapped_sources_junction_cannot_redirect() {
         let f = fixture();
@@ -1008,36 +1009,25 @@ mod windows {
         let (sources, moved, v) = (f.sources(), f.root.join("sources.old"), victim.clone());
         let (tx, rx) = std::sync::mpsc::channel();
         hooks::before_place(move || {
-            let swapped = match fs::rename(&sources, &moved) {
-                Ok(()) => {
-                    junction(&sources, &v).unwrap();
-                    Ok(())
-                }
-                Err(e) => Err(e),
-            };
-            tx.send(swapped).unwrap();
+            let renamed = fs::rename(&sources, &moved);
+            if renamed.is_ok() {
+                junction(&sources, &v).unwrap();
+            }
+            tx.send(renamed).unwrap();
         });
         let bytes = media(5000, 42);
         let placed = f.place(&bytes, "a.mp4");
-        let swapped = rx.recv().unwrap();
-        eprintln!("swapped_sources_junction_cannot_redirect: swap {swapped:?}, place {placed:?}");
+        let renamed = rx.recv().unwrap();
         assert_eq!(
             fs::read_dir(&victim).unwrap().count(),
             0,
             "the victim is untouched"
         );
-        let home = if swapped.is_ok() {
-            f.root.join("sources.old")
-        } else {
-            f.sources()
-        };
-        if swapped.is_err() {
-            let p = placed.as_ref().expect("no swap: the place succeeds");
-            assert!(p.created);
-        }
-        if let Ok(p) = placed {
-            assert_eq!(fs::read(home.join(p.name)).unwrap(), bytes);
-        }
+        let e = renamed.expect_err("the held sources folder was renamed");
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied, "{e}");
+        let p = placed.unwrap();
+        assert!(p.created);
+        assert_eq!(fs::read(f.sources().join(p.name)).unwrap(), bytes);
     }
 
     /// The sweep refuses a junction at `sources` and removes nothing where it leads.
