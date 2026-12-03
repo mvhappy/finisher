@@ -183,20 +183,23 @@ describe.skipIf(process.platform === "win32")("a standalone Codex's code-mode ho
     const host = checked();
     expect(host).toMatchObject({ path: hostFile, real: hostFile, trusted: true });
     const guard = codexLaunchGuard({ real: bin, host }, process.platform, { starts: true });
-    // Codex's resolver tests the package's manifest to find the host in `codex-resources`: granted with it.
+    // Codex's resolver tests the package's manifest to find the host in `codex-resources`: granted
+    // with it, as `packageManifest` only, never in `extraRead` (Codex review of fb9170507).
     const manifest = join(dirname(dirname(bin)), "codex-package.json");
-    expect(guard).toEqual({ beforeExec: expect.any(Function), extraRead: [hostFile, manifest], helper: hostFile, packageManifest: manifest });
+    expect(guard).toEqual({ beforeExec: expect.any(Function), extraRead: [hostFile], helper: hostFile, packageManifest: manifest });
     // The probe starts no host: no grant, no helper, no manifest.
     expect(codexLaunchGuard({ real: bin, host }, process.platform, { starts: false })).toEqual({ beforeExec: expect.any(Function), extraRead: [] });
     expect(refusal(input({ toolchains: [...codexInstallRead(bin, process.platform, { dev: false, home }), ...guard.extraRead], helper: guard.helper, packageManifest: guard.packageManifest }))).toBeUndefined();
-    // Without `packageManifest` the manifest is no hole in `~/.codex`: refused.
-    expect(String((refusal(input({ toolchains: [bin, ...guard.extraRead], helper: guard.helper }))?.details as { need?: unknown }).need)).toContain("codex-package.json is inside the denied path");
+    // Without `packageManifest` there is no package, so Codex would not look in `codex-resources`: refused.
+    expect(String((refusal(input({ toolchains: [bin, ...guard.extraRead], helper: guard.helper }))?.details as { need?: unknown }).need)).toContain(`${hostFile} is inside the denied path`);
+    // The manifest as a toolchain too: refused.
+    expect(String((refusal(input({ toolchains: [bin, ...guard.extraRead, manifest], helper: guard.helper, packageManifest: manifest }))?.details as { need?: unknown }).need)).toContain("not a toolchain");
   });
 
   test("another file beside it is still refused: auth.json, as a toolchain or named as the helper", () => {
     const auth = join(home, ".codex", "auth.json");
     const host = checked();
-    for (const i of [input({ toolchains: [bin, host.real, auth], helper: host.real }), input({ toolchains: [bin, auth], helper: auth })]) {
+    for (const i of [input({ toolchains: [bin, host.real, auth], helper: host.real, packageManifest: host.manifest }), input({ toolchains: [bin, auth], helper: auth })]) {
       const e = refusal(i);
       expect(e?.code, JSON.stringify(i.helper)).toBe("SANDBOX_UNAVAILABLE");
       expect(String((e?.details as { need?: unknown }).need), JSON.stringify(i.helper)).toMatch(/auth\.json is inside the denied path|^helper: /);

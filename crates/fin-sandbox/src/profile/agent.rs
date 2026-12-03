@@ -112,6 +112,21 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
         }
     }
 
+    // The manifest is granted as `packageManifest` alone (Codex review of fb9170507).
+    if let Some(m) = i
+        .package_manifest
+        .as_ref()
+        .filter(|m| i.toolchains.contains(m))
+    {
+        return Err(PolicyError::input(
+            "packageManifest",
+            format!(
+                "{} is granted as packageManifest only, not a toolchain",
+                m.display()
+            ),
+        ));
+    }
+
     let workspaces = under(&i.project_dir, "workspace");
     exactly(
         "workspaceDir",
@@ -177,15 +192,6 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
                 "packageManifest",
                 format!(
                     "{} is not the launched program's package manifest",
-                    m.display()
-                ),
-            ));
-        }
-        if i.toolchains.contains(m) {
-            return Err(PolicyError::input(
-                "packageManifest",
-                format!(
-                    "{} is granted as packageManifest only, not a toolchain",
                     m.display()
                 ),
             ));
