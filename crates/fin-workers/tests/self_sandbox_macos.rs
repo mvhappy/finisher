@@ -747,31 +747,41 @@ fn videotoolbox_proxies_under_the_worker_profile_on_hardware_and_is_absent_on_a_
     assert!(confined.fell_back.is_empty(), "{confined:?}");
 }
 
-/// `getconf DARWIN_USER_CACHE_DIR`'s `com.apple.metal`: the user's own Metal shader cache.
-fn users_metal_cache() -> Option<PathBuf> {
-    let out = std::process::Command::new("/usr/bin/getconf")
-        .arg("DARWIN_USER_CACHE_DIR")
-        .output()
-        .ok()?;
-    let dir = PathBuf::from(String::from_utf8(out.stdout).ok()?.trim());
-    std::fs::canonicalize(dir.join("com.apple.metal")).ok()
+/// A file the test puts in the user's own Metal shader cache (`getconf DARWIN_USER_CACHE_DIR`'s
+/// `com.apple.metal`, made if missing), so the cache's refusal is asked of a file it holds even
+/// on a machine whose Metal has never written there (a fresh VM). Removed on drop, with the
+/// cache directory when the test made it.
+struct UsersMetalCacheProbe {
+    file: PathBuf,
+    made_dir: Option<PathBuf>,
 }
 
-/// The first regular file below `dir`, depth first.
-fn a_file_in(dir: &Path) -> Option<PathBuf> {
-    for e in std::fs::read_dir(dir).ok()?.flatten() {
-        let p = e.path();
-        let t = e.file_type().ok()?;
-        if t.is_file() {
-            return Some(p);
-        }
-        if t.is_dir()
-            && let Some(f) = a_file_in(&p)
-        {
-            return Some(f);
+impl UsersMetalCacheProbe {
+    fn new() -> Self {
+        let out = std::process::Command::new("/usr/bin/getconf")
+            .arg("DARWIN_USER_CACHE_DIR")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "getconf DARWIN_USER_CACHE_DIR");
+        let dir =
+            PathBuf::from(String::from_utf8(out.stdout).unwrap().trim()).join("com.apple.metal");
+        let made_dir = (!dir.exists()).then(|| dir.clone());
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = std::fs::canonicalize(&dir).unwrap();
+        let file = dir.join(format!("finisher-sandbox-probe-{}", std::process::id()));
+        std::fs::write(&file, b"probe").unwrap();
+        let made_dir = made_dir.map(|_| dir);
+        Self { file, made_dir }
+    }
+}
+
+impl Drop for UsersMetalCacheProbe {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.file);
+        if let Some(dir) = &self.made_dir {
+            let _ = std::fs::remove_dir(dir);
         }
     }
-    None
 }
 
 /// A cold two-frame look of `fx` in a new job and a new process (confined, or not), with `extra`
@@ -971,16 +981,16 @@ fn confined_look_on_a_vm(server: &Server) {
 }
 
 /// The user's own Metal cache (`com.apple.metal`): refused to a confined worker (read only;
-/// nothing of it is written), readable unconfined. Nothing to ask where it holds no file.
+/// nothing of it is written), readable unconfined. Asked of a file the test puts there.
 fn users_metal_cache_is_refused(server: &Server) {
-    if let Some(file) = users_metal_cache().as_deref().and_then(a_file_in) {
-        let run = run_files(
-            server,
-            &server.job(),
-            vec![grant("x", &file, FileMode::Read)],
-        );
-        assert_denied(&run, "the user's com.apple.metal");
-        let control = run_files_unsandboxed(&server.job(), vec![grant("x", &file, FileMode::Read)]);
-        assert!(control.result()["files"][0]["bytes"].is_u64(), "{file:?}");
-    }
+    let probe = UsersMetalCacheProbe::new();
+    let file = probe.file.clone();
+    let run = run_files(
+        server,
+        &server.job(),
+        vec![grant("x", &file, FileMode::Read)],
+    );
+    assert_denied(&run, "the user's com.apple.metal");
+    let control = run_files_unsandboxed(&server.job(), vec![grant("x", &file, FileMode::Read)]);
+    assert_eq!(control.result()["files"][0]["bytes"], 5, "{file:?}");
 }

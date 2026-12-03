@@ -15,6 +15,9 @@
   import only under testing; AV1 gate asks the VT gate first and, in a VM, runs bounded by the
   same helper (a hang is a kept no); VM proxy input is SVT-AV1-made; VM Metal test runs the
   confined look whatever the unconfined GPU or recording does, and checks the user's cache.
+- Done (Codex re-check 2): one shared gate helper (gate::Kept) serialises the AV1 gate's first
+  ask as the VT gate's (retry policy kept), with a concurrency test; AV1 test keeps the VT gate
+  at yes; user Metal cache denial asked of a probe file the test puts there (always runs).
 
 ## Next step
 - Lane b reviews and lands; then confirm GitHub macos-15 runs the VM branches green.
@@ -24,7 +27,8 @@
 
 ## Last verification
 - macOS (Apple M4): fin-codecs --features testing 376/0, also with FIN_TEST_MAC_VM=1;
-  apple_vt_gate 20/20 and 20/20 under FIN_TEST_MAC_VM=1; self_sandbox_macos 11/11 hardware and
-  11/11 with FIN_TEST_MAC_VM=1 FIN_TEST_SANDBOX_NO_IOKIT=1; clippy -D warnings (fin-codecs no
-  features and testing, fin-workers test-hooks); fmt, check-file-size, check-test-waits clean.
+  apple_vt_gate and apple_av1_gate_kept 20/20 each, both modes (AV1 concurrency check fails
+  4≠1 with the lock removed); self_sandbox_macos 11/11 hardware and 11/11 with
+  FIN_TEST_MAC_VM=1 FIN_TEST_SANDBOX_NO_IOKIT=1; clippy -D warnings (fin-codecs no features and
+  testing, fin-workers test-hooks); fmt, check-file-size, check-test-waits clean.
 - Not run here: the VM Metal test's unrecorded-archive fallback (a real GPU records it).

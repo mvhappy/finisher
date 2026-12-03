@@ -14,7 +14,7 @@ use fin_media::backend::EncodePurpose;
 use fin_media::{ColourTags, Size, VideoCodec};
 use serde_json::json;
 
-use super::{NO, UNKNOWN, YES, encode, sys};
+use super::{encode, sys};
 use crate::config::{EncoderConfig, Gop, RateControl};
 use crate::hung::scale::scaled_hang_deadline;
 
@@ -40,29 +40,71 @@ use crate::hung::scale::scaled_hang_deadline;
 /// own open meets any failure and says so. Either answer is kept for the process, and the first
 /// ask is serialised: concurrent first askers wait for its answer instead of each checking.
 pub fn videotoolbox_available() -> bool {
-    if let Some(yes) = kept() {
-        return yes;
-    }
-    let _first = FIRST.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(yes) = kept() {
-        return yes;
-    }
-    let yes = !in_vm() || vt_gate(bounded_check);
-    VT_GATE.store(if yes { YES } else { NO }, Ordering::Release);
-    yes
+    VT_GATE.ask(|| Some(!in_vm() || vt_gate(bounded_check)))
 }
 
-/// [`videotoolbox_available`]'s kept answer: [`UNKNOWN`] until the first ask.
-pub(super) static VT_GATE: AtomicU8 = AtomicU8::new(UNKNOWN);
+/// [`videotoolbox_available`]'s kept answer: unknown until the first ask.
+pub(super) static VT_GATE: Kept = Kept::new();
 
-/// Held by the first ask while it checks.
-static FIRST: Mutex<()> = Mutex::new(());
+const UNKNOWN: u8 = 0;
+const YES: u8 = 1;
+const NO: u8 = 2;
 
-fn kept() -> Option<bool> {
-    match VT_GATE.load(Ordering::Acquire) {
-        YES => Some(true),
-        NO => Some(false),
-        _ => None,
+/// A gate's answer, kept for the process once definite, and its first ask serialised: shared by
+/// the VideoToolbox gate and the AV1 decoder gate (`av1_decode_available`).
+pub(super) struct Kept {
+    answer: AtomicU8,
+    /// Held by an ask while it checks.
+    first: Mutex<()>,
+}
+
+impl Kept {
+    pub(super) const fn new() -> Self {
+        Self {
+            answer: AtomicU8::new(UNKNOWN),
+            first: Mutex::new(()),
+        }
+    }
+
+    /// The kept answer, or `check`'s (kept when it is `Some`; `None` answers no this time
+    /// only). Concurrent askers wait for the one checking, then take its kept answer, or check
+    /// again in turn where it kept none.
+    pub(super) fn ask(&self, check: impl FnOnce() -> Option<bool>) -> bool {
+        if let Some(yes) = self.kept() {
+            return yes;
+        }
+        let _first = self.first.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(yes) = self.kept() {
+            return yes;
+        }
+        let answer = check();
+        if let Some(yes) = answer {
+            self.answer
+                .store(if yes { YES } else { NO }, Ordering::Release);
+        }
+        answer.unwrap_or(false)
+    }
+
+    /// The kept answer, `None` until a definite one.
+    pub(super) fn kept(&self) -> Option<bool> {
+        match self.answer.load(Ordering::Acquire) {
+            YES => Some(true),
+            NO => Some(false),
+            _ => None,
+        }
+    }
+
+    /// Forgets the kept answer, so the next ask checks again.
+    #[cfg(feature = "testing")]
+    pub(super) fn forget(&self) {
+        self.answer.store(UNKNOWN, Ordering::SeqCst);
+    }
+
+    /// Keeps `yes` as though a check had answered it.
+    #[cfg(feature = "testing")]
+    pub(super) fn keep(&self, yes: bool) {
+        self.answer
+            .store(if yes { YES } else { NO }, Ordering::SeqCst);
     }
 }
 
@@ -216,7 +258,7 @@ pub(super) mod hooks {
     use std::sync::{Mutex, PoisonError};
     use std::time::Duration;
 
-    use super::{UNKNOWN, VT_GATE};
+    use super::VT_GATE;
 
     pub(super) static STATUS: AtomicI32 = AtomicI32::new(0);
     /// A forced session made (not a failure status).
@@ -231,7 +273,7 @@ pub(super) mod hooks {
     /// or check for real again at 0. `false` once an answer is kept.
     pub fn fail_videotoolbox_session_probe(status: i32) -> bool {
         STATUS.store(status, Ordering::SeqCst);
-        VT_GATE.load(Ordering::SeqCst) == UNKNOWN
+        VT_GATE.kept().is_none()
     }
 
     /// Makes the next bounded VM gate check (the VideoToolbox gate's session check, or the AV1

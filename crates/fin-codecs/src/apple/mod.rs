@@ -21,7 +21,8 @@ mod session;
 mod sys;
 mod transfer;
 
-use std::sync::atomic::{AtomicU8, Ordering};
+#[cfg(feature = "testing")]
+use std::sync::atomic::Ordering;
 
 use fin_core::CoreError;
 use fin_media::backend::BackendEntry;
@@ -57,38 +58,20 @@ pub struct VideoToolboxBackend;
 /// It asks [`videotoolbox_available`] first: where VideoToolbox makes no session, no AV1 session
 /// is tried. In a VM the session check runs as the VideoToolbox gate's does
 /// (`gate::bounded`, the same deadline): one that does not answer in time is a definite no.
+/// Asks are serialised as the VideoToolbox gate's are (`gate::Kept`): concurrent first askers
+/// wait for the one checking instead of each keeping its own check's answer.
 pub fn av1_decode_available() -> bool {
-    match AV1_GATE.load(Ordering::Acquire) {
-        YES => return true,
-        NO => return false,
-        _ => {}
-    }
-    let answer = if !videotoolbox_available() || !sys::hardware_decode(AV01) {
-        Some(false)
-    } else if gate::in_vm() {
-        av1_gate(|| {
-            gate::bounded("av1-gate", gate::vm_check_deadline(), av1_session_check).unwrap_or_else(
-                |e| match e {
-                    gate::Unanswered::Hung => Err(AV1_HUNG),
-                    gate::Unanswered::Failed(_) => Err(AV1_NO_ANSWER),
-                },
-            )
-        })
-    } else {
-        av1_gate(av1_session_check)
-    };
-    if let Some(yes) = answer {
-        AV1_GATE.store(if yes { YES } else { NO }, Ordering::Release);
-    }
-    answer.unwrap_or(false)
+    AV1_GATE.ask(|| {
+        if !videotoolbox_available() || !sys::hardware_decode(AV01) {
+            Some(false)
+        } else {
+            av1_gate(av1_check)
+        }
+    })
 }
 
-/// [`av1_decode_available`]'s kept answer: [`UNKNOWN`] until a definite one.
-static AV1_GATE: AtomicU8 = AtomicU8::new(UNKNOWN);
-const UNKNOWN: u8 = 0;
-const YES: u8 = 1;
-const NO: u8 = 2;
-
+/// [`av1_decode_available`]'s kept answer: unknown until a definite one.
+static AV1_GATE: gate::Kept = gate::Kept::new();
 const AV01: u32 = u32::from_be_bytes(*b"av01");
 
 /// An `av1C` record: version 1, Main profile, level 4.0, 8-bit 4:2:0, no config OBUs.
@@ -114,11 +97,26 @@ fn av1_gate(mut check: impl FnMut() -> Result<(), Status>) -> Option<bool> {
     None
 }
 
+/// One AV1 session check, counted (`testing`) before it starts: in a VM bounded as the
+/// VideoToolbox gate's is (`gate::bounded`, the same deadline; past it, [`AV1_HUNG`]).
+fn av1_check() -> Result<(), Status> {
+    #[cfg(feature = "testing")]
+    testing::AV1_SESSION_CHECKS.fetch_add(1, Ordering::SeqCst);
+    if !gate::in_vm() {
+        return av1_session_check();
+    }
+    gate::bounded("av1-gate", gate::vm_check_deadline(), av1_session_check).unwrap_or_else(|e| {
+        match e {
+            gate::Unanswered::Hung => Err(AV1_HUNG),
+            gate::Unanswered::Failed(_) => Err(AV1_NO_ANSWER),
+        }
+    })
+}
+
 /// Makes an AV1 decompression session (dropped at once): the status it failed with, if any.
 fn av1_session_check() -> Result<(), Status> {
     #[cfg(feature = "testing")]
     {
-        testing::AV1_SESSION_CHECKS.fetch_add(1, Ordering::SeqCst);
         match testing::AV1_SESSION_STATUS.load(Ordering::SeqCst) {
             0 => {}
             forced => return Err(forced),
@@ -224,16 +222,18 @@ pub mod testing {
 
     /// The VideoToolbox gate's kept answer, `None` before the first ask.
     pub fn videotoolbox_gate_kept() -> Option<bool> {
-        match VT_GATE.load(Ordering::SeqCst) {
-            YES => Some(true),
-            NO => Some(false),
-            _ => None,
-        }
+        VT_GATE.kept()
     }
 
     /// Forgets the VideoToolbox gate's kept answer, so the next ask checks again.
     pub fn forget_videotoolbox_gate() {
-        VT_GATE.store(UNKNOWN, Ordering::SeqCst);
+        VT_GATE.forget();
+    }
+
+    /// Keeps `yes` as the VideoToolbox gate's answer, as a check would have (the AV1 gate's
+    /// prerequisite, so its own tests do not depend on this machine's VideoToolbox gate).
+    pub fn keep_videotoolbox_gate(yes: bool) {
+        VT_GATE.keep(yes);
     }
 
     pub(super) static AV1_SESSION_STATUS: AtomicI32 = AtomicI32::new(0);
@@ -245,21 +245,17 @@ pub mod testing {
     /// (a thread inside the first ask has not kept its answer yet): `false` when one is kept.
     pub fn fail_av1_session_probe(status: i32) -> bool {
         AV1_SESSION_STATUS.store(status, Ordering::SeqCst);
-        AV1_GATE.load(Ordering::SeqCst) == UNKNOWN
+        AV1_GATE.kept().is_none()
     }
 
     /// The gate's kept answer, `None` before a definite one.
     pub fn av1_gate_kept() -> Option<bool> {
-        match AV1_GATE.load(Ordering::SeqCst) {
-            YES => Some(true),
-            NO => Some(false),
-            _ => None,
-        }
+        AV1_GATE.kept()
     }
 
     /// Forgets the gate's kept answer, so the next ask checks again.
     pub fn forget_av1_gate() {
-        AV1_GATE.store(UNKNOWN, Ordering::SeqCst);
+        AV1_GATE.forget();
     }
 
     /// Session checks the gate has made so far in this process (forced ones included).
