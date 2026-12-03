@@ -10,7 +10,7 @@ Base: home/fu-874-followups (lane c's #874; lands first), merged at 8834d4c5a; h
 - Optional item not done: the simulated-Windows probe test still asserts `spawnEnv` alone.
 
 ## Next step
-- Verify the head (clippy, cargo test -p fin-sandbox incl. linux_landlock, vitest), then a Codex re-review; then merge lane c's final #874 head, full gates, submit after #874 lands.
+- Codex re-review of the head; then merge lane c's final #874 head, full gates, submit after #874 lands.
 - Before O10 lifts: a one-file Windows ACL grant by handle (the manifest is refused under the launcher there until then).
 
 ## Blockers/questions
@@ -18,4 +18,5 @@ Base: home/fu-874-followups (lane c's #874; lands first), merged at 8834d4c5a; h
 - Not runnable on Linux: macOS Seatbelt and Windows ACL tests.
 
 ## Last verification
-- pc-worker, round-2 head: cargo fmt --check, check-file-size, tsc --noEmit clean; clippy, cargo test -p fin-sandbox and vitest NOT run (heavy queue held by the merge runner >4 h); rerun them, and the regression tests against the pre-fix code.
+- pc-worker, 2026-12-03: cargo fmt --check; clippy -D warnings Linux and x86_64-pc-windows-gnu; cargo test -p fin-sandbox (all suites incl. linux_landlock 14/14); vitest (agent-codex-, agent-sandbox, agent-claude-detect, agent-cli-trust, agent-trust, agent-cli-home): 32 files, 665 passed, 5 skipped.
+- Run vitest from the repo root: from apps/finisherd the root vitest.config.ts is not loaded (no test-hooks addon, so the fake harness is HARNESS_UNKNOWN; 5 s default timeout fails the execpolicy differential).
