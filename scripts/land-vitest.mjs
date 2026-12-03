@@ -103,12 +103,34 @@ export function running(progress) {
   return [...open];
 }
 
-/** What a run killed by `signal` after `ms` says, naming the files `progress` shows running. */
-export function diedLine(signal, ms, progress) {
+/** Vitest's main pid from a progress file, or null. */
+export function vitestPid(progress) {
+  const m = /^pid (\d+)$/m.exec(progress ?? "");
+  return m ? Number(m[1]) : null;
+}
+
+/** Whether `pid` is still a live process (`kill(pid, 0)`; EPERM: alive, someone else's now). */
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+
+/**
+ * What a run killed by `signal` after `ms` says, naming the files `progress` shows running and
+ * whether vitest's own main process outlived the command (LAND_VITEST_CMD: pnpm, which passes its
+ * child's death on): gone, it died first (or with it); alive, the signal hit the command above it.
+ */
+export function diedLine(signal, ms, progress, isAlive = alive) {
   const files = running(progress ?? "");
+  const pid = vitestPid(progress);
+  const main = pid === null ? "" : isAlive(pid) ? `; vitest's main process ${pid} is still running: the signal hit the command above it` : `; vitest's main process ${pid} is gone`;
   // Vitest reports progress in batches, after a file is collected: "at the last report".
   const where = progress === null ? "no progress file" : files.length ? `test files running at the last progress report: ${files.join(" ")}` : "no test file running at the last progress report";
-  return `vitest was killed by ${signal} after ${Math.round(ms / 1000)}s (${where})`;
+  return `vitest was killed by ${signal} after ${Math.round(ms / 1000)}s (${where}${main})`;
 }
 
 /** Runs vitest with the JSON report, echoing and keeping its output; resolves its exit status. */
@@ -123,10 +145,16 @@ function vitest(report, args) {
     child.stdout.on("data", (d) => (process.stdout.write(d), log.write(d)));
     child.stderr.on("data", (d) => (process.stderr.write(d), log.write(d)));
     child.on("error", (e) => (log.write(`${e.message}\n`), done(127)));
+    // Read at `exit`, not `close`: a vitest that outlived the command still holds its pipes, and
+    // `close` waits for them.
+    let died = null;
+    child.on("exit", (code, signal) => {
+      if (code === null && signal) died = diedLine(signal, Date.now() - started, existsSync(`${report}.progress`) ? readFileSync(`${report}.progress`, "utf8") : null);
+    });
     child.on("close", (code, signal) => {
       const status = statusOf(code, signal);
-      if (code === null && signal) {
-        const line = `land-vitest: ${diedLine(signal, Date.now() - started, existsSync(`${report}.progress`) ? readFileSync(`${report}.progress`, "utf8") : null)}`;
+      if (died !== null) {
+        const line = `land-vitest: ${died}`;
         console.log(line);
         log.write(`${line}\n`);
         writeFileSync(`${report}.died`, `${line}\n`);
