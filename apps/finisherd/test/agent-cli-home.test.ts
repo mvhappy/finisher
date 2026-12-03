@@ -157,6 +157,46 @@ describe("which home, and how it is resolved (spec §8.6.1)", () => {
     }
     expect(grants).toEqual([]);
   });
+
+  test("windows_never_grants_a_package_manifest", async () => {
+    // Codex review of 3bd3cfb15: Windows' ACL broker grants by name, inherited by a folder's
+    // subtree, so a folder or junction swapped in at the manifest's path after the check would be
+    // granted. A confined Windows process given one is refused before any grant or start.
+    const grants: unknown[] = [];
+    const data = join(tmp, "data");
+    const project = join(tmp, "P");
+    mkdirSync(data, { recursive: true, mode: 0o700 });
+    mkdirSync(project, { recursive: true });
+    mkdirSync(join(tmp, "hosts"));
+    const manifest = join(tmp, "codex-package.json");
+    writeFileSync(manifest, '{"version":"0.167.0"}');
+    const deps: SessionSandboxDeps = {
+      serverData: data,
+      projectDirOf: () => project,
+      finPath: "/bin/sh",
+      localEndpoint: "\\\\.\\pipe\\finisher-test",
+      status: (): SandboxStatus => ({ ...sandboxStatus(), os: "windows", agent: { kind: "enforced", detail: "stub" } }),
+      platform: "win32",
+      parent: { USERPROFILE: join(tmp, "winhome"), Path: "C:\\Windows" },
+      acl: { active: true, grant: async (g) => void grants.push(g), revoke: async () => 0, sweep: async () => 0 },
+      agentGrants: (input, extra) => (grants.push({ input, extra }), []),
+      allowPipe: () => undefined,
+      containerSid: () => "S-1-15-2-1",
+      hostRoot: join(tmp, "hosts"),
+    };
+    const s = { id: "01S0000000000000000000000B", projectId: "P1", harness: "fake", mode: "draft" } as unknown as Session;
+    const scope = await Effect.runPromise(Scope.make());
+    try {
+      const box = await Effect.runPromise(Scope.provide(scope)(openSessionSandbox(s, "fake", deps)));
+      expect(box.mode).toBe("launcher");
+      const before = grants.length;
+      const e = await Effect.runPromise(Effect.flip(box.spawn(["C:\\codex\\bin\\codex.exe"], { cwd: box.workspace, stdio: "pipe", packageManifest: manifest })));
+      expect(e).toMatchObject({ code: "SANDBOX_UNAVAILABLE", details: { os: "windows" } });
+      expect(grants.length).toBe(before);
+    } finally {
+      await Effect.runPromise(Scope.close(scope, Exit.void));
+    }
+  });
 });
 
 describe("the cliHome rule (spec §7.4)", () => {

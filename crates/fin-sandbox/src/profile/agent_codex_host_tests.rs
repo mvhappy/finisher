@@ -311,7 +311,7 @@ fn the_launched_codexs_package_manifest_is_a_hole_and_no_other_file() {
 }
 
 #[test]
-fn a_manifest_outside_the_home_is_one_read_and_never_in_another_denied_path() {
+fn a_manifest_outside_the_home_is_one_file_read_and_never_in_another_denied_path() {
     // Codex review of fb9170507: the manifest is granted only as `packageManifest`, the launched
     // program's own; outside the denied home that one file is read (not a hole), inside another
     // denied path (`~/.ssh`) refused.
@@ -326,7 +326,10 @@ fn a_manifest_outside_the_home_is_one_read_and_never_in_another_denied_path() {
         i.package_manifest = Some(manifest.clone());
         let p = agent_on(os, &i).unwrap_or_else(|e| panic!("{os:?}: {e}"));
         assert!(p.read_roots().contains(&manifest), "{os:?}");
-        assert!(p.files.is_empty(), "{os:?}: {:?}", p.files);
+        // One regular file, never a folder's subtree (Codex review of 3bd3cfb15): a file root,
+        // checked where the grant is made; a package store's hard links are accepted there.
+        assert_eq!(p.files, [manifest.clone()], "{os:?}");
+        assert!(p.one_link.is_empty(), "{os:?}: {:?}", p.one_link);
         // An unrelated file named as it is no manifest of the program: refused.
         i.package_manifest = Some(root.join("etc/notes.json"));
         let e = refusal(agent_on(os, &i));

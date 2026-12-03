@@ -182,10 +182,13 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     let mut files: Vec<PathBuf> = install.into_iter().cloned().collect();
     // The package manifest comes only as `packageManifest`, never as a toolchain (Codex review of
     // fb9170507: finisherd passes it at its own path, a regular file there, never a link's
-    // target), and only as the launched program's own package's: inside the denied home a file
-    // of the hole like the host, elsewhere an ordinary read of that one file, never in a denied
-    // path.
+    // target), and only as the launched program's own package's, never in a denied path. Always a
+    // file root (Seatbelt's `literal`, Landlock's rule from the descriptor checked regular), so a
+    // folder or link swapped in later grants nothing more (Codex review of 3bd3cfb15); one link
+    // inside the denied home, like the host; elsewhere a package store's hard link is accepted
+    // (mise's has two): finisherd holds its content as the `codex`'s release and its identity.
     let mut manifest_read = None;
+    let mut one_link = files.clone();
     if let (Some(m), Some(p)) = (&i.package_manifest, &i.program) {
         if !codex_install::is_manifest_of(p, m) {
             return Err(PolicyError::input(
@@ -198,9 +201,8 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
         }
         let hole = own_home.iter().any(|h| m.starts_with(h) && m != h);
         not_under("packageManifest", [m], if hole { &beside } else { &deny })?;
-        if hole {
-            files.push(m.clone());
-        }
+        one_link.extend(hole.then(|| m.clone()));
+        files.push(m.clone());
         manifest_read = Some(m.clone());
     }
     // Nor above one, or the home: a process's `extraRead` (the CLI's install, plan 7D Task 14)
@@ -283,7 +285,7 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
         profile: Profile::Agent,
         write,
         read: ReadPolicy::Only(read),
-        one_link: files.clone(),
+        one_link,
         files,
         protect,
         deny_read: deny,

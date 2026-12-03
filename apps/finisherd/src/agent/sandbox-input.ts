@@ -72,8 +72,8 @@ export interface SpawnOptions {
    * its resolver tests it to find the package, and so the `helper`. It must be a regular file at
    * this path (no link at it or above it: the spawn refuses one), passed as it is, never
    * resolved. Under the launcher, off Windows, the input's `packageManifest`, which the agent
-   * profile grants only as the program's own package's manifest; on Windows, a read grant of
-   * that one file.
+   * profile grants only as the program's own package's manifest, as one regular file; on
+   * Windows under the launcher refused (`SANDBOX_UNAVAILABLE`: its broker grants by name).
    */
   readonly packageManifest?: string;
 }

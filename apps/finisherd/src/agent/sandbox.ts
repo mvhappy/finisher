@@ -489,13 +489,17 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
               // #831) may be granted inside its harness's own denied home (Codex's standalone install, #874).
               if (launched && platform !== "win32" && isAbsolute(argv[0]!)) input = { ...input, program: await canonical(argv[0]!) };
               if (input.program !== undefined && opts.helper !== undefined) input = { ...input, helper: await canonical(opts.helper) };
+              // Windows has no `packageManifest` (O10): its ACL broker grants by name, inherited by a folder's
+              // subtree, so a confined Windows process is never granted one (Codex review of 3bd3cfb15);
+              // Codex sessions run `direct` there until O10, so none is refused today.
+              if (opts.packageManifest !== undefined && launched && platform === "win32") {
+                throw finError("SANDBOX_UNAVAILABLE", "the agent sandbox cannot grant Codex's package manifest on Windows as one file", { profile: "agent", os: "windows", need: "a one-file grant of the package manifest (owner question O10)" });
+              }
               // The manifest at its own path, a regular file there: a link is never followed to grant its target (#831).
               const manifest = opts.packageManifest === undefined ? undefined : await ownFile(opts.packageManifest);
               if (input.program !== undefined && manifest !== undefined) input = { ...input, packageManifest: manifest };
-              // Windows has no `packageManifest`: that one checked file is the session's read grant.
-              const own = manifest !== undefined && launched && platform === "win32" ? [manifest] : [];
-              if ((opts.extraRead !== undefined && opts.extraRead.length > 0) || own.length > 0) {
-                const extra = [...(await Promise.all((opts.extraRead ?? []).map(canonical))), ...own];
+              if (opts.extraRead !== undefined && opts.extraRead.length > 0) {
+                const extra = await Promise.all(opts.extraRead.map(canonical));
                 input = { ...input, toolchains: [...input.toolchains!, ...extra] };
                 if (launched) {
                   checkInput(input, status.os);
