@@ -15,10 +15,12 @@ Status:
 Next step:
 - Round 2 on pc-worker (typecheck, node script tests, vitest from the repo root, Rust, clippy, fmt,
   regen), then `pnpm gates`; fix what fails.
-- Final commit `feat(agent): bundled @finisher/agents replaces the role, prompt and skill files`.
+- Final commit done: ada3af861; the last round runs on it.
 - After c lands: merge integration, re-verify, land submit, send l4 the entry.
 
-Blockers/questions: Rust failing-first runs not done (t3code OOM; pc-worker queue).
+Blockers/questions: failing-first was not confirmed for any of the 10 tests, TS or Rust: every run came
+after the change (t3code OOM; pc-worker queue). The feat commit (ada3af861) wrongly says the TS suites
+were confirmed; the final report corrects it.
 
 Last verification: round 1 at d58b3c34b. Node script tests 57/57 and the private-door gate pass.
 Typecheck: 1 error, fixed. Vitest: 22 failures:
