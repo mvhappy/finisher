@@ -19,7 +19,8 @@ use crate::manifest::ui::{
 };
 use crate::manifest::{
     AnalyzerContribution, CaptionStyleContribution, CommandContribution, FileCommandContribution,
-    FontCatalogContribution, FormatTemplateContribution, HookContribution, UiOverlays, UiSurfaces,
+    FontCatalogContribution, FormatTemplateContribution, HookContribution, SlotContribution,
+    UiOverlays, UiSurfaces,
 };
 use crate::protocol::HostMethod;
 use crate::protocol::calls::{Log, NetFetch, NetRead, ProjectSnapshot, ProjectView};
@@ -81,7 +82,10 @@ fn kind_schema(k: ContributionKind) -> Option<Value> {
         ContributionKind::Skills => schema_of::<Skill>(),
         // Typed, not served yet (`PENDING_FEATURES`, 8L Task 7): its row is a reserved one.
         ContributionKind::FileCommands => schema_of::<FileCommandContribution>(),
+        // Typed, not served yet (`PENDING_FEATURES`, 8K Task 17).
         ContributionKind::UiPanels => schema_of::<Panel>(),
+        // Typed, not served yet (`PENDING_FEATURES`, 8H Task 13).
+        ContributionKind::Slots => schema_of::<SlotContribution>(),
         _ => return None,
     })
 }

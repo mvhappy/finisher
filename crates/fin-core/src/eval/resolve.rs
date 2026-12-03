@@ -38,19 +38,21 @@ pub(crate) fn shape_of(v: &ParamValue) -> ValueType {
 }
 
 /// A registry default as a stored value (`None`: the param has none, such as a LUT's asset).
-pub(crate) fn default_value(d: DefaultValue) -> Option<ParamValue> {
+pub(crate) fn default_value(d: &DefaultValue) -> Option<ParamValue> {
     match d {
         DefaultValue::None => None,
-        DefaultValue::Bool(b) => Some(ParamValue::Bool(b)),
-        DefaultValue::Number(n) => Some(ParamValue::Number(n)),
-        DefaultValue::Vec2(v) => Some(ParamValue::Vec2(v)),
+        DefaultValue::Bool(b) => Some(ParamValue::Bool(*b)),
+        DefaultValue::Number(n) => Some(ParamValue::Number(*n)),
+        DefaultValue::Vec2(v) => Some(ParamValue::Vec2(*v)),
         DefaultValue::Text(s) => Some(ParamValue::Text(s.to_string())),
     }
 }
 
 /// A registry effect param's name (`exposure` of `colorAdjust.exposure`).
-pub(crate) fn param_name(spec: &ParamSpec) -> &'static str {
-    spec.path.split_once('.').map_or(spec.path, |(_, p)| p)
+pub(crate) fn param_name(spec: &ParamSpec) -> &str {
+    spec.path
+        .split_once('.')
+        .map_or(spec.path.as_ref(), |(_, p)| p)
 }
 
 impl Resolver<'_> {
@@ -214,7 +216,7 @@ impl Resolver<'_> {
                 let spec = specs.iter().find(|s| param_name(s) == name);
                 let base = self
                     .base(&e.params, &name, &path)
-                    .or_else(|| spec.and_then(|s| default_value(s.default)))?;
+                    .or_else(|| spec.and_then(|s| default_value(&s.default)))?;
                 let ty = spec.map_or_else(|| shape_of(&base), |s| ValueType::from(&s.ty));
                 let v = self.value(&path, &base, ty);
                 Some((name, v))

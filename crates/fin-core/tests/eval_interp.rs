@@ -361,9 +361,19 @@ fn value_types_follow_the_registry() {
         ),
         (ParamType::Color, ValueType::Color),
         (ParamType::Bool, ValueType::Step),
-        (ParamType::Enum { values: &["a"] }, ValueType::Step),
+        (
+            ParamType::Enum {
+                values: vec!["a".into()].into(),
+            },
+            ValueType::Step,
+        ),
         (ParamType::Text { max_len: 4 }, ValueType::Step),
-        (ParamType::AssetRef { kinds: &["lut"] }, ValueType::Step),
+        (
+            ParamType::AssetRef {
+                kinds: vec!["lut".into()].into(),
+            },
+            ValueType::Step,
+        ),
     ];
     for (ty, want) in cases {
         assert_eq!(ValueType::from(&ty), want, "{ty:?}");

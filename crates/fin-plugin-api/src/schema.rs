@@ -9,8 +9,8 @@ use crate::licence::LicenceClass;
 use crate::manifest::ui::{Keybinding, Keymap, MenuEntry};
 use crate::manifest::{
     AnalyzerContribution, CommandAudience, CommandContribution, CommandInput,
-    FileCommandContribution, FileDirection, HookContribution, Manifest, ModelFile, UiContributions,
-    UiOverlays, UiSurfaces,
+    FileCommandContribution, FileDirection, HookContribution, Manifest, ModelFile,
+    SlotContribution, SlotOn, UiContributions, UiOverlays, UiSurfaces,
 };
 use crate::permission::{Permission, PermissionDiff};
 use crate::protocol::{self, calls, calls_analysis};
@@ -101,6 +101,9 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     // 8L Task 1: file commands.
     g.subschema_for::<FileCommandContribution>();
     g.subschema_for::<FileDirection>();
+    // 8H Task 11: slots.
+    g.subschema_for::<SlotContribution>();
+    g.subschema_for::<SlotOn>();
     // 8L Task 2: the `plugin.file` v1 params and answer.
     g.subschema_for::<protocol::FileInput>();
     g.subschema_for::<protocol::FileSnapshot>();

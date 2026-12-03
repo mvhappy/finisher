@@ -116,17 +116,17 @@ pub fn parse(
     input: &str,
     rate: Rational,
 ) -> Result<ParamValue, CoreError> {
-    Ok(match spec.ty {
-        ParamType::Number { .. } => ParamValue::Number(number(path, input, spec.unit)?),
+    Ok(match &spec.ty {
+        ParamType::Number { .. } => ParamValue::Number(number(path, input, spec.unit.as_deref())?),
         ParamType::Bool => ParamValue::Bool(boolean(path, input)?),
         ParamType::Enum { values } => {
             let v = input.trim();
-            if !values.contains(&v) {
+            if !values.iter().any(|x| x == v) {
                 return Err(wrong(
                     path,
                     input,
                     &format!("one of {}", values.join(", ")),
-                    values[0],
+                    &values[0],
                 )
                 .with_details(json!({ "path": path, "input": input, "alternatives": values })));
             }
@@ -148,7 +148,7 @@ pub fn parse(
             ParamValue::Text(t.to_string())
         }
         ParamType::Rational { .. } => {
-            let fps = spec.unit == Some("fps");
+            let fps = spec.unit.as_deref() == Some("fps");
             ParamValue::Text(rational(path, input, fps)?.to_string())
         }
         ParamType::Text { .. } => ParamValue::Text(input.to_string()),
