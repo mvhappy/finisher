@@ -8,7 +8,7 @@ pub mod validate;
 use std::path::Path;
 
 use fin_plugin_api::{Manifest, ValidateCtx, host_api};
-use fin_registry::package::DirFiles;
+use fin_registry::package::{LinkFreeDirFiles, named_link};
 use serde_json::json;
 
 use crate::CliError;
@@ -16,7 +16,10 @@ use crate::CliError;
 /// Validates the plugin folder `dir` as the host would at install, short of what only the
 /// server knows (its platform and Node version, the other installed packs unless `plugins_dir` is
 /// passed): the manifest and its bytes. Contributed caption styles and font catalogs get the
-/// host's own checks ([`checks`]).
+/// host's own checks ([`checks`]). The folder is read as the server reads a developer's or an
+/// installed package (fin-node `validate_read`): through no link below it, so a folder that
+/// passes here is not refused by `--plugin-dir` (a named file reached through a link is
+/// `fileMissing` saying to build or copy it into the package; a linked manifest is refused).
 pub fn load_valid(dir: &Path) -> Result<(Manifest, Vec<u8>), CliError> {
     load_valid_with_plugins(dir, None)
 }
@@ -26,6 +29,17 @@ pub fn load_valid_with_plugins(
     plugins_dir: Option<&Path>,
 ) -> Result<(Manifest, Vec<u8>), CliError> {
     let path = dir.join(fin_plugin_api::MANIFEST_FILE);
+    if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+        let mut e = CliError::new(
+            "PLUGIN_MANIFEST_INVALID",
+            format!(
+                "{} is a link; a package is read through no link, so copy it into the package",
+                fin_plugin_api::MANIFEST_FILE
+            ),
+        );
+        e.details.insert("reason".into(), json!("link"));
+        return Err(e);
+    }
     let bytes = std::fs::read(&path).map_err(|e| CliError::io("read", &path, e))?;
     let host_checks = match plugins_dir {
         Some(p) => checks::HostChecks::from_plugins_dir(p),
@@ -39,7 +53,7 @@ pub fn load_valid_with_plugins(
         node: None,
         content_checks: &host_checks,
     };
-    let files = DirFiles(dir);
+    let files = LinkFreeDirFiles(dir);
     let checked = fin_plugin_api::validate(&bytes, &files, &ctx).and_then(|m| {
         match checks::catalog_merge(&m, &files) {
             None => Ok(m),
@@ -49,6 +63,7 @@ pub fn load_valid_with_plugins(
     match checked {
         Ok(m) => Ok((m, bytes)),
         Err(problems) => {
+            let problems: Vec<_> = problems.into_iter().map(|p| named_link(dir, p)).collect();
             let first = problems
                 .first()
                 .map(|p| p.message.clone())
