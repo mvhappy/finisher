@@ -34,7 +34,6 @@ use crate::traits::VideoDecoder;
 use sys::Status;
 
 pub use encode::VideoToolboxEncoderBackend;
-use gate::VT_GATE;
 pub use gate::videotoolbox_available;
 
 /// VideoToolbox as a registry decoder: hardware first, class `os`.
@@ -54,16 +53,29 @@ pub struct VideoToolboxBackend;
 /// not available just now, an XPC hiccup, a GPU change) is tried once more and, failing again,
 /// answers no this time only: host and workers each ask, and a no kept from a passing failure
 /// on one side would plan AV1 for dav1d there and VideoToolbox on the other (`PLAN_MISMATCH`).
+///
+/// It asks [`videotoolbox_available`] first: where VideoToolbox makes no session, no AV1 session
+/// is tried. In a VM the session check runs as the VideoToolbox gate's does
+/// (`gate::bounded`, the same deadline): one that does not answer in time is a definite no.
 pub fn av1_decode_available() -> bool {
     match AV1_GATE.load(Ordering::Acquire) {
         YES => return true,
         NO => return false,
         _ => {}
     }
-    let answer = if sys::hardware_decode(AV01) {
-        av1_gate(av1_session_check)
-    } else {
+    let answer = if !videotoolbox_available() || !sys::hardware_decode(AV01) {
         Some(false)
+    } else if gate::in_vm() {
+        av1_gate(|| {
+            gate::bounded("av1-gate", gate::vm_check_deadline(), av1_session_check).unwrap_or_else(
+                |e| match e {
+                    gate::Unanswered::Hung => Err(AV1_HUNG),
+                    gate::Unanswered::Failed(_) => Err(AV1_NO_ANSWER),
+                },
+            )
+        })
+    } else {
+        av1_gate(av1_session_check)
     };
     if let Some(yes) = answer {
         AV1_GATE.store(if yes { YES } else { NO }, Ordering::Release);
@@ -82,13 +94,20 @@ const AV01: u32 = u32::from_be_bytes(*b"av01");
 /// An `av1C` record: version 1, Main profile, level 4.0, 8-bit 4:2:0, no config OBUs.
 const PROBE_AV1C: [u8; 4] = [0x81, 0x08, 0x0c, 0x00];
 
+/// Not OS statuses: a VM's AV1 session check that did not answer by its deadline (definite),
+/// or whose thread did not start or answer (tried again, as a passing failure is).
+const AV1_HUNG: Status = i32::MIN;
+const AV1_NO_ANSWER: Status = i32::MIN + 1;
+
 /// The session check's answer to keep, `None` when it failed twice with a status that is not a
-/// definite "no decoder".
+/// definite "no decoder" (or a hang, [`AV1_HUNG`]).
 fn av1_gate(mut check: impl FnMut() -> Result<(), Status>) -> Option<bool> {
     for _ in 0..2 {
         match check() {
             Ok(()) => return Some(true),
-            Err(status) if session::NO_DECODER.contains(&status) => return Some(false),
+            Err(status) if status == AV1_HUNG || session::NO_DECODER.contains(&status) => {
+                return Some(false);
+            }
             Err(_) => {}
         }
     }
@@ -182,6 +201,7 @@ impl DecoderBackend for VideoToolboxBackend {
 pub mod testing {
     use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 
+    use super::gate::VT_GATE;
     use super::*;
     pub use gate::hooks::{
         fail_videotoolbox_session_probe, set_videotoolbox_gate_deadline,

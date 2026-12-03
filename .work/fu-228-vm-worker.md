@@ -11,6 +11,10 @@
 - Done (Codex review): VM gate check bounded by the proxy hang deadline on a detached thread
   (apple/gate.rs; a stall is a kept no) and first ask serialised; VM assertions in the look,
   capabilities and proxy tests no longer skip on the unconfined controls.
+- Done (Codex re-check): gate checks counted before their thread starts (no flake); VT_GATE
+  import only under testing; AV1 gate asks the VT gate first and, in a VM, runs bounded by the
+  same helper (a hang is a kept no); VM proxy input is SVT-AV1-made; VM Metal test runs the
+  confined look whatever the unconfined GPU or recording does, and checks the user's cache.
 
 ## Next step
 - Lane b reviews and lands; then confirm GitHub macos-15 runs the VM branches green.
@@ -19,7 +23,8 @@
 - None.
 
 ## Last verification
-- macOS (Apple silicon), 34f328954: fin-codecs --features testing 376/0 (apple_vt_gate also under
-  FIN_TEST_MAC_VM=1); self_sandbox_macos 11/11 hardware and 11/11 with FIN_TEST_MAC_VM=1
-  FIN_TEST_SANDBOX_NO_IOKIT=1; clippy -D warnings (fin-codecs default and testing, fin-workers
-  test-hooks); fmt, check-file-size, check-test-waits clean.
+- macOS (Apple M4): fin-codecs --features testing 376/0, also with FIN_TEST_MAC_VM=1;
+  apple_vt_gate 20/20 and 20/20 under FIN_TEST_MAC_VM=1; self_sandbox_macos 11/11 hardware and
+  11/11 with FIN_TEST_MAC_VM=1 FIN_TEST_SANDBOX_NO_IOKIT=1; clippy -D warnings (fin-codecs no
+  features and testing, fin-workers test-hooks); fmt, check-file-size, check-test-waits clean.
+- Not run here: the VM Metal test's unrecorded-archive fallback (a real GPU records it).

@@ -3,7 +3,8 @@
 //! proxy's encoder is `CODEC_UNAVAILABLE` (not `ENCODE_FAILED`), and the probe lists it nowhere.
 //! Only in a VM is a session opened to find out; a real Mac opens none and answers yes (a check
 //! under load could fail for no lasting reason, #1018). Either answer is kept; a check that
-//! stalls past its deadline is no. Its own test binary: the gate's answer is kept per process,
+//! stalls past its deadline is no; the AV1 decoder gate asks it first and, in a VM, is bounded
+//! the same way. Its own test binary: the gate's answer is kept per process,
 //! and this forces it.
 
 #![cfg(target_os = "macos")]
@@ -12,7 +13,8 @@ use std::thread;
 use std::time::Duration;
 
 use fin_codecs::apple::{
-    VideoToolboxBackend, VideoToolboxEncoderBackend, testing, videotoolbox_available,
+    VideoToolboxBackend, VideoToolboxEncoderBackend, av1_decode_available, testing,
+    videotoolbox_available,
 };
 use fin_codecs::{
     DecoderBackend, EncoderBackend, EncoderConfig, Gop, ProbeResult, RateControl, StreamDesc,
@@ -160,5 +162,28 @@ fn a_videotoolbox_that_makes_no_session_is_no_backend() {
     assert_eq!(ask(), (false, 0));
     assert!(!VideoToolboxEncoderBackend.encodes(VideoCodec::H264, None));
     drop(release);
+
+    // The AV1 decoder gate asks the VideoToolbox gate first: its no tries no AV1 session.
+    testing::forget_av1_gate();
+    let av1_before = testing::av1_session_checks();
+    assert!(!av1_decode_available());
+    assert_eq!(testing::av1_session_checks(), av1_before);
+    assert_eq!(testing::av1_gate_kept(), Some(false));
+
+    // In a VM where VideoToolbox makes sessions, an AV1 session check that stalls is no at the
+    // same deadline, kept (a machine without AV1 hardware decode never checks).
+    testing::forget_videotoolbox_gate();
+    assert!(testing::fail_videotoolbox_session_probe(MADE));
+    testing::set_videotoolbox_gate_deadline(None);
+    assert_eq!(ask(), (true, 1));
+    testing::forget_av1_gate();
+    if testing::av1_hardware_decode() {
+        testing::set_videotoolbox_gate_deadline(Some(Duration::ZERO));
+        let release = testing::stall_videotoolbox_session_probe();
+        assert!(!av1_decode_available());
+        assert_eq!(testing::av1_gate_kept(), Some(false));
+        assert!(!av1_decode_available());
+        drop(release);
+    }
     testing::set_videotoolbox_gate_deadline(None);
 }
