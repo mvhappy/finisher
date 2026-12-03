@@ -2,7 +2,7 @@
 // rules (`media/destination.ts`, shared with looks), free space (`media/space.ts`), the start-up
 // sweep of commit temporaries, the layer verdicts this build can give before 6D, and the facts
 // gathered over a real engine (`media/preflight.ts`) into fin-node's `exportPreflight`.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, watch, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
@@ -544,6 +544,32 @@ function tree(dir: string): string[] {
   return (readdirSync(dir, { recursive: true }) as string[]).sort();
 }
 
+/**
+ * Resolves once the project's lease folder holds this server's beat (`leases/<deviceHash>.beat`,
+ * created by the lease's first beat, then rewritten in place): the beat thread writes it some
+ * time after the engine takes the lease, so a tree snapshot before it can see a file appear that
+ * nothing under test wrote (#1044's race, here in TS). Event-driven: no polling, the test's
+ * timeout the only guard.
+ */
+async function beaten(projectDir: string): Promise<void> {
+  const leases = join(projectDir, ".finisher", "leases");
+  const has = () => readdirSync(leases).some((n) => n.endsWith(".beat"));
+  await new Promise<void>((resolve, reject) => {
+    const w = watch(leases, () => {
+      if (has()) {
+        w.close();
+        resolve();
+      }
+    });
+    w.on("error", reject);
+    // Checked after the watch is armed, so a beat between the two is not missed.
+    if (has()) {
+      w.close();
+      resolve();
+    }
+  });
+}
+
 /** A real engine over a project whose audio track holds a 1 s WAV (ok, decodable). */
 async function setup() {
   const serverData = realpathSync(mkdtempSync(join(work, "sd-")));
@@ -582,6 +608,8 @@ const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
 describe("the facts gathered (Decision 9)", () => {
   test("preflight_touches_no_job_dir_and_submits_nothing", async () => {
     const s = await setup();
+    // The lease's one beat file first: it is the engine's, not the preflight's (#1044).
+    await beaten(s.dir);
     const before = { sd: tree(s.serverData), dir: tree(s.dir) };
     const deps = { serverData: s.serverData, projects: s.projects, caps: s.caps.current, freeBytes: async () => 1e12 };
     const ok = await run(exportPreflightOf(deps, { projectId: s.pid, branch: "main", timeline: "tl1", template: av1Web(), purpose: "export" }));

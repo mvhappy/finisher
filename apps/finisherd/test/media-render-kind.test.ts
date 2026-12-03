@@ -794,13 +794,20 @@ describe("the commit (onSucceeded)", () => {
       expect(leftovers(dirname(c.dest))).toEqual([]);
       expect(c.observed.calls).toEqual([]);
     }
-    // With overwrite, the file there is replaced.
+    // With overwrite, the file there is replaced; on Windows it is refused until plan 6E Batch G (#1057 ruling).
     const c = commitRig(f);
     mkdirSync(dirname(c.dest), { recursive: true });
     writeFileSync(c.dest, "old");
     const s = stage(f.serverData, f.file);
-    expect((await commit(c.k, ctxOf(s, { ...c.params, overwrite: true }, f.report, f.sizeCap))).ok).toBe(true);
-    expect(readFileSync(c.dest).equals(readFileSync(f.file))).toBe(true);
+    const out = await commit(c.k, ctxOf(s, { ...c.params, overwrite: true }, f.report, f.sizeCap));
+    if (process.platform === "win32") {
+      expect(out).toMatchObject({ ok: false, error: { code: "EXPORT_DESTINATION", message: "an export does not replace a file on Windows yet", details: { reason: "exists" } } });
+      expect(readFileSync(c.dest, "utf8")).toBe("old");
+      expect(existsSync(s.out)).toBe(true);
+    } else {
+      expect(out.ok).toBe(true);
+      expect(readFileSync(c.dest).equals(readFileSync(f.file))).toBe(true);
+    }
   });
 
   test.skipIf(process.platform === "win32")("render_commit_confined_refuses_outside_the_project (review B1)", { timeout: 600_000 }, async () => {
