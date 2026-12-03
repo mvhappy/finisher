@@ -70,16 +70,36 @@ impl Proc {
         line
     }
 
+    fn raw_until(&mut self, until: Instant) -> Vec<u8> {
+        let left = until.saturating_duration_since(Instant::now());
+        assert!(!left.is_zero(), "a non-alive message within {WAIT:?}");
+        let line = self
+            .lines
+            .recv_timeout(left)
+            .unwrap_or_else(|e| panic!("a non-alive message within {WAIT:?}: {e}"));
+        self.worker_seq += 1;
+        line
+    }
+
     fn recv_any(&mut self) -> Decoded<WorkerMsg> {
         let line = self.raw();
         codec::decode_worker(&line, self.worker_seq, self.lenient)
             .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&line)))
     }
 
-    /// The next decoded message other than `alive`.
+    fn recv_any_until(&mut self, until: Instant) -> Decoded<WorkerMsg> {
+        let line = self.raw_until(until);
+        codec::decode_worker(&line, self.worker_seq, self.lenient)
+            .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&line)))
+    }
+
+    /// The next decoded message other than `alive`, bounded by one monotonic `WAIT` deadline across
+    /// all heartbeats (#1027).
     fn recv(&mut self) -> WorkerMsg {
+        // wall-clock: single monotonic hang guard across `alive` heartbeats (#1027).
+        let until = Instant::now() + WAIT;
         loop {
-            match self.recv_any() {
+            match self.recv_any_until(until) {
                 Decoded::Msg(WorkerMsg::Alive {}) => continue,
                 Decoded::Msg(m) => return m,
                 Decoded::Unknown { t, .. } => panic!("unknown message {t}"),
@@ -1012,9 +1032,10 @@ fn qos_observes_late_promotion_past_wait_ms_until_release() {
     s.dirs = dirs(dir.path());
     let mut p = run_start(s);
     let WorkerMsg::Progress(pr) = p.recv() else {
-        panic!("expected initial progress 0");
+        panic!("expected waiting_release progress");
     };
     assert_eq!(pr.done, 0.0);
+    assert_eq!(pr.phase.as_deref(), Some("waiting_release"));
     p.send(&HostMsg::Promote {});
     let WorkerMsg::Progress(pr) = p.recv() else {
         panic!("expected raised progress 1 after late promote");
@@ -1075,9 +1096,10 @@ fn release_file_refuses_non_plain_names_and_non_regular_entries() {
     s.dirs = dirs(dir.path());
     let mut p = run_start(s);
     let WorkerMsg::Progress(pr) = p.recv() else {
-        panic!("expected progress 0 while gate is a directory");
+        panic!("expected waiting_release progress while gate is a directory");
     };
     assert_eq!(pr.done, 0.0);
+    assert_eq!(pr.phase.as_deref(), Some("waiting_release"));
     p.send(&HostMsg::Promote {});
     let WorkerMsg::Progress(pr) = p.recv() else {
         panic!("directory must not release the gate before promote");
@@ -1102,9 +1124,10 @@ fn release_file_refuses_non_plain_names_and_non_regular_entries() {
         s.dirs = dirs(dir.path());
         let mut p = run_start(s);
         let WorkerMsg::Progress(pr) = p.recv() else {
-            panic!("expected progress 0 while gate is a symlink");
+            panic!("expected waiting_release progress while gate is a symlink");
         };
         assert_eq!(pr.done, 0.0);
+        assert_eq!(pr.phase.as_deref(), Some("waiting_release"));
         p.send(&HostMsg::Promote {});
         let WorkerMsg::Progress(pr) = p.recv() else {
             panic!("symlink must not release the gate before promote");

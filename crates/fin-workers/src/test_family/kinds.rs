@@ -203,22 +203,29 @@ fn qos(job: &StartJob, ctx: &mut JobCtx<'_>) -> Result<Value, JobError> {
     let p: QosParams = params(job)?;
     let gate = release_gate(ctx, p.release_file.as_deref())?;
     let before = current();
-    ctx.progress(Progress::new(0.0, ProgressUnit::Items));
     if let Some(gate) = gate {
         // Hold until the test creates the regular gate file, observing promotion the whole time
-        // so a late `promote` still reports progress 1 (#1027).
+        // so a late `promote` still reports progress 1 (#1027). Emit `waiting_release` only
+        // after confirming the marker is not already present so tests synchronize on the real
+        // marker wait rather than a pre-gate progress message.
         let mut raised = false;
+        let mut waiting = false;
         loop {
+            if released(&gate) {
+                break;
+            }
+            if !waiting {
+                ctx.progress(Progress::new(0.0, ProgressUnit::Items).phase("waiting_release"));
+                waiting = true;
+            }
             if !raised && current() == QosClass::Utility {
                 ctx.progress(Progress::new(1.0, ProgressUnit::Items));
                 raised = true;
             }
-            if released(&gate) {
-                break;
-            }
             sleep_or_cancel(&ctx.cancel_token(), 10)?;
         }
     } else {
+        ctx.progress(Progress::new(0.0, ProgressUnit::Items));
         let until = Instant::now() + Duration::from_millis(p.wait_ms.unwrap_or(120_000));
         while current() != QosClass::Utility && Instant::now() < until {
             sleep_or_cancel(&ctx.cancel_token(), 10)?;

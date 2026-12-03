@@ -42,7 +42,7 @@ const GATE = "release";
  */
 async function started(t: TestEngine, waitMs?: number): Promise<string> {
   const v = await t.submit("test.qos", waitMs === undefined ? { releaseFile: GATE } : { waitMs, releaseFile: GATE });
-  await until(() => t.events.some((e) => e.type === "progress" && e.job.id === v.id));
+  await until(() => t.events.some((e) => e.type === "progress" && e.job.id === v.id && e.job.progress?.phase === "waiting_release"));
   return v.id;
 }
 
@@ -200,7 +200,7 @@ describe("promotion on join", () => {
 
   test("an_invalid_release_file_is_refused", async () => {
     const t = await testEngine({ cores: 8 });
-    const bads = ["", ".", "..", "/tmp/outside", "../outside", "sub/gate", "sub\\gate"];
+    const bads = ["", ".", "..", join(t.serverData, "outside"), "../outside", "sub/gate", "sub\\gate"];
     const results = await Promise.all(
       bads.map(async (bad) => ({ bad, v: await t.runJob("test.qos", { waitMs: 0, releaseFile: bad }) })),
     );

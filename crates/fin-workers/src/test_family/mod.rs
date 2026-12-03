@@ -397,3 +397,34 @@ pub fn hidden_main(args: &[String]) -> Option<i32> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::released;
+
+    #[test]
+    fn released_matches_only_regular_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing");
+        assert!(!released(&missing));
+
+        let subdir = dir.path().join("subdir");
+        std::fs::create_dir(&subdir).unwrap();
+        assert!(!released(&subdir));
+
+        let target = dir.path().join("target");
+        std::fs::write(&target, b"").unwrap();
+        assert!(released(&target));
+
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            assert!(!released(&link));
+
+            let dangling = dir.path().join("dangling");
+            std::os::unix::fs::symlink(&missing, &dangling).unwrap();
+            assert!(!released(&dangling));
+        }
+    }
+}
