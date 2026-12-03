@@ -31,6 +31,8 @@ mod search_node;
 mod search_requires;
 #[path = "store.rs"]
 mod store;
+#[path = "store_tree.rs"]
+mod store_tree;
 mod support;
 #[path = "tuf_attacks.rs"]
 mod tuf_attacks;

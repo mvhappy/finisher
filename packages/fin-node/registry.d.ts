@@ -37,13 +37,20 @@ export declare class Registry {
    * applies to: `[{ id, version, advisory }]` JSON.
    */
   revocations(id: string, installedJson: string): Promise<string>;
-  /** Deletes a version from the store (and the plugin's data with `purgeData`). */
-  removePlugin(id: string, version: string, purgeData: boolean): Promise<void>;
+  /**
+   * Deletes the tree `treeHash` (the raw full tree hash) of `id` `version` from the store and
+   * nothing else: another tree of the same version stays (8H Task 8). The plugin's data goes
+   * too with `purgeData`. Rejects with `PLUGIN_NOT_INSTALLED` when there is no such tree (and
+   * no data to purge).
+   */
+  removeTree(id: string, version: string, treeHash: string, purgeData: boolean): Promise<void>;
   /** Deletes expired and broken plans; resolves to how many. */
   sweep(): Promise<number>;
   /**
-   * Every version directory in the store, readable or not: `[{ id, version, dir }]` JSON, with
-   * `dir` as `control.db` records it (`store/@<publisher>/<name>/<version>-<hash12>`).
+   * Every version directory in the store, readable or not: `[{ id, version, treeHash, dir }]`
+   * JSON, with `dir` as `control.db` records it (`store/@<publisher>/<name>/<version>-<treeHash>`,
+   * or `-<hash12>` for a tree installed before 8H) and `treeHash` the tree's full hash (`null`
+   * when an old-style directory's files cannot be read).
    */
   installedDirs(): Promise<string>;
   /**

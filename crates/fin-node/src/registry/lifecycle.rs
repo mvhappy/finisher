@@ -50,7 +50,14 @@ impl Registry {
                 .store
                 .installed_dirs()
                 .into_iter()
-                .map(|(id, version, dir)| serde_json::json!({ "id": id, "version": version, "dir": dir }))
+                .map(|t| {
+                    serde_json::json!({
+                        "id": t.id,
+                        "version": t.version,
+                        "treeHash": t.tree_hash,
+                        "dir": t.dir,
+                    })
+                })
                 .collect();
             encode(&out)
         })

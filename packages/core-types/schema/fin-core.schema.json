@@ -12375,6 +12375,11 @@
           },
           "type": "array"
         },
+        "created": {
+          "default": false,
+          "description": "Whether the commit that returned it created its store directory: `false` when a\nverified copy of the same tree was already there (a reinstall, a refill, a tree kept\nfor a pin), which a rollback of that commit must leave. `false` outside a commit.",
+          "type": "boolean"
+        },
         "dir": {
           "description": "The package directory, relative to `<server-data>/plugins` (`/`-separated).",
           "type": "string"

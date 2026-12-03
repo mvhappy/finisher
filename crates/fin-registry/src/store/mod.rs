@@ -1,7 +1,7 @@
 //! The plugin store under `<server-data>/plugins/` (spec §5.1):
 //!
 //! ```text
-//! store/@<publisher>/<name>/<version>-<treeHash12>/   read-only after install
+//! store/@<publisher>/<name>/<version>-<treeHash>/     read-only after install
 //! staging/<planId>/{plan.json, pkg/}                  verified, unpacked, not yet approved
 //! data/@<publisher>/<name>/<projectId|_>/              the plugin's writable data
 //! ```
@@ -13,8 +13,10 @@
 //!
 //! Every change is renames inside `store/@<publisher>/<name>/`, so an installed directory is
 //! always whole: a commit moves its tree in as `.tmp-<planId>` and renames it into place (a
-//! directory already there is re-hashed and, if it differs, moved aside as
-//! `.tmp-old-<rand>`); a removal renames the directory to `.tmp-rm-<rand>` before deleting it.
+//! verified copy of the same tree is kept instead; a damaged one at the tree's own name is
+//! moved aside as `.tmp-old-<rand>`, see `place.rs`); a removal renames the directory to
+//! `.tmp-rm-<rand>` before deleting it. A tree is named and removed by its exact identity,
+//! `(version, full tree hash)` (`tree.rs`): two trees of one version never touch each other.
 //! `.tmp-*` directories are never installed ([`Store::installed_manifests`]) and
 //! [`Store::sweep_store`] deletes those a crash or a failed deletion left behind. Commit,
 //! remove and the sweeps of one `Store` (and its clones) run one at a time; one server owns
@@ -35,6 +37,8 @@ use crate::plan::{Accept, InstallPlan, InstalledPlugin, PLAN_TTL_MS, is_plan_id,
 
 mod place;
 mod tree;
+
+pub use tree::{FoundTree, StoreTree, TreeHashKind};
 
 use tree::{remove_tree, set_read_only, subdirs};
 
@@ -192,8 +196,6 @@ impl Store {
         };
         let root = self.plugin_root(&id);
         mkdirs(&root)?;
-        let name = format!("{version}-{}", &plan.tree_hash[..12]);
-        let dest = root.join(&name);
         let moving = root.join(format!(".tmp-{plan_id}"));
         let pkg = staged.join("pkg");
         fs::rename(&pkg, &moving).map_err(|e| RegistryError::io("rename", &pkg, e))?;
@@ -207,7 +209,8 @@ impl Store {
                 "the staged files changed after the plan was made",
             ));
         }
-        self.place(&moving, &dest, &plan.tree_hash)?;
+        let placed = self.place(&root, &version, &moving, &plan.tree_hash)?;
+        let name = placed.name;
         Ok(InstalledPlugin {
             id: plan.plugin.id.clone(),
             version: plan.plugin.version.clone(),
@@ -223,6 +226,7 @@ impl Store {
             target_sha256: plan.target_sha256.clone(),
             dir: format!("store/@{}/{}/{name}", id.publisher(), id.name()),
             commands: Vec::new(),
+            created: placed.created,
         })
     }
 

@@ -457,6 +457,28 @@ describe("approval", () => {
     expect(await failure(s.life.install({ planId: plan.planId, digest: plan.digest }, CONSOLE))).toMatchObject({ code: "PLAN_EXPIRED", details: { reason: "missing" } });
   });
 
+  test("rollback_removes_only_tree_it_created", async () => {
+    // 8H Task 8: a commit that finds the same tree already in the store (a tree kept with no row,
+    // as one kept for a pin) reuses it; a refused install rolls back only what it created.
+    let refuse = false;
+    const manifestCheck: ManifestCheck = (row) => (refuse ? Effect.fail(finError("PLUGIN_HOST_API", "this host lacks call:job.submit", { wanted: "^1.0.0", host: "1.0.0", missing: ["call:job.submit"], plugin: row.id })) : Effect.void);
+    const s = await setup({ packages: ["@acme/pack@1.0.0"] }, { manifestCheck });
+    const first = (await install(s, "@acme/pack")).plugin;
+    const kept = s.tables.installedFull("@acme/pack")!;
+    s.tables.store.tx(() => s.tables.deletePlugin("@acme/pack"));
+    refuse = true;
+    const plan = (await run(s.life.plan({ id: "@acme/pack" }, CONSOLE))).plan;
+    expect(await codeOf(s.life.install({ planId: plan.planId, digest: plan.digest }, CONSOLE))).toBe("PLUGIN_HOST_API");
+    expect(storeDirs("@acme/pack")).toEqual([kept.dir.split("/").pop()]);
+    expect(existsSync(join(serverData, "plugins", kept.dir, "finisher-plugin.json"))).toBe(true);
+    expect(first.version).toBe("1.0.0");
+    // A tree the refused commit created is removed.
+    rmSync(join(serverData, "plugins", "store"), { recursive: true, force: true });
+    const again = (await run(s.life.plan({ id: "@acme/pack" }, CONSOLE))).plan;
+    expect(await codeOf(s.life.install({ planId: again.planId, digest: again.digest }, CONSOLE))).toBe("PLUGIN_HOST_API");
+    expect(storeDirs("@acme/pack")).toEqual([]);
+  });
+
   test("remove_deletes_the_store_directory_and_refuses_bundled", async () => {
     const s = await setup({ packages: ["@acme/pack@1.0.0"] });
     await install(s, "@acme/pack");

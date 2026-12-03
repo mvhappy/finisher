@@ -39,8 +39,8 @@ export class Registry {
     return call(this.#native.revocations(id, installedJson));
   }
 
-  removePlugin(id, version, purgeData) {
-    return call(this.#native.removePlugin(id, version, purgeData === true));
+  removeTree(id, version, treeHash, purgeData) {
+    return call(this.#native.removeTree(id, version, treeHash, purgeData === true));
   }
 
   sweep() {

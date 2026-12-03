@@ -311,19 +311,21 @@ impl Registry {
         })
     }
 
-    /// Deletes `id` `version` from the store, and its data with `purge_data`.
+    /// Deletes the tree `tree_hash` (raw, full) of `id` `version` from the store and nothing
+    /// else (8H Task 8), and the plugin's data with `purge_data`.
     #[napi(catch_unwind, ts_return_type = "Promise<void>")]
-    pub fn remove_plugin<'e>(
+    pub fn remove_tree<'e>(
         &self,
         env: &'e Env,
         id: String,
         version: String,
+        tree_hash: String,
         purge_data: bool,
     ) -> Result<Object<'e>> {
         let inner = self.inner.clone();
         on_worker(env, &self.worker, move || {
             let started = Instant::now();
-            let out = remove(&inner, &id, &version, purge_data);
+            let out = remove(&inner, &id, &version, &tree_hash, purge_data);
             let about = About {
                 id: Some(&id),
                 source: SourceKind::Registry,
@@ -509,6 +511,7 @@ fn remove(
     inner: &Inner,
     id: &str,
     version: &str,
+    tree_hash: &str,
     purge: bool,
 ) -> std::result::Result<Option<fin_plugin_api::PluginKind>, RegistryError> {
     let not_installed = |reason: &str| {
@@ -526,7 +529,7 @@ fn remove(
         .into_iter()
         .find(|(_, m)| m.id == pid && m.version == v)
         .map(|(_, m)| m.kind);
-    inner.store.remove(&pid, &v, purge)?;
+    inner.store.remove_tree(&pid, &v, tree_hash, purge)?;
     Ok(kind)
 }
 

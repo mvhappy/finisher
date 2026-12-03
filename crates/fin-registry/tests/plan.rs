@@ -469,6 +469,7 @@ fn update_and_downgrade_against_the_installed_version() {
         target_sha256: None,
         dir: "store/@acme/tool/x".into(),
         commands: Vec::new(),
+        created: false,
     };
     let perms = json!([{ "perm": "project:read" }, { "perm": "net", "origins": ["https://a.example.org"] }]);
     let t = fx.target(&code("@acme/tool", "1.1.0", perms), &default_files());
@@ -618,6 +619,7 @@ fn a_plan_warns_of_command_spellings_it_removes() {
         target_sha256: None,
         dir: "store/@acme/tool/x".into(),
         commands: commands.iter().map(|c| c.to_string()).collect(),
+        created: false,
     };
     let plan_against = |manifest: serde_json::Value, from: InstalledPlugin, downgrade: bool| {
         let version = semver::Version::parse(manifest["version"].as_str().unwrap()).unwrap();

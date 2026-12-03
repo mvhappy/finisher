@@ -11926,6 +11926,12 @@ export interface InstalledPlugin {
    */
   commands?: string[];
   /**
+   * Whether the commit that returned it created its store directory: `false` when a
+   * verified copy of the same tree was already there (a reinstall, a refill, a tree kept
+   * for a pin), which a rollback of that commit must leave. `false` outside a commit.
+   */
+  created?: boolean;
+  /**
    * The package directory, relative to `<server-data>/plugins` (`/`-separated).
    */
   dir: string;

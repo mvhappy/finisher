@@ -85,7 +85,7 @@ fn install_rechecks_staging_hash() {
         .unwrap();
     assert_eq!(
         got.dir,
-        format!("store/@acme/pack/1.0.0-{}", &plan.tree_hash[..12])
+        format!("store/@acme/pack/1.0.0-{}", plan.tree_hash)
     );
     assert_eq!(
         (got.source, got.registry_id.as_deref()),
@@ -208,20 +208,23 @@ fn remove_keeps_data_unless_purged() {
             .commit(&plan.plan_id, &plan.digest, &OK, NOW)
             .unwrap()
     };
-    install("1.0.0");
-    install("1.1.0");
+    let a = install("1.0.0");
+    let b = install("1.1.0");
     let data = fx.store.data_dir(&id).join("_");
     fs::create_dir_all(&data).unwrap();
     fs::write(data.join("state.json"), b"{}").unwrap();
 
-    fx.store.remove(&id, &v1, false).unwrap();
+    fx.store.remove_tree(&id, &v1, &a.tree_hash, false).unwrap();
     assert_eq!(fx.store.installed_manifests().len(), 1, "1.1.0 stays");
     assert!(data.join("state.json").exists());
-    let e = fx.store.remove(&id, &v1, false).unwrap_err();
+    let e = fx
+        .store
+        .remove_tree(&id, &v1, &a.tree_hash, false)
+        .unwrap_err();
     assert_eq!(e.code, "PLUGIN_NOT_INSTALLED");
 
     fx.store
-        .remove(&id, &semver::Version::new(1, 1, 0), true)
+        .remove_tree(&id, &semver::Version::new(1, 1, 0), &b.tree_hash, true)
         .unwrap();
     assert!(fx.store.installed_manifests().is_empty());
     assert!(!fx.store.data_dir(&id).exists());
@@ -342,7 +345,7 @@ fn remove_hides_the_directory_before_deleting() {
         fs::write(styles.join("probe"), b"").is_err()
     };
     fx.store
-        .remove(&id, &semver::Version::new(1, 0, 0), false)
+        .remove_tree(&id, &semver::Version::new(1, 0, 0), &got.tree_hash, false)
         .unwrap();
     assert!(
         fx.store.installed_manifests().is_empty(),
@@ -350,7 +353,7 @@ fn remove_hides_the_directory_before_deleting() {
     );
     let e = fx
         .store
-        .remove(&id, &semver::Version::new(1, 0, 0), false)
+        .remove_tree(&id, &semver::Version::new(1, 0, 0), &got.tree_hash, false)
         .unwrap_err();
     assert_eq!(e.code, "PLUGIN_NOT_INSTALLED");
     let left = pack_dirs(&fx);
@@ -430,14 +433,15 @@ fn purge_deletes_data_when_the_store_folder_is_gone() {
     let data = fx.store.data_dir(&id).join("_");
     fs::create_dir_all(&data).unwrap();
     fs::write(data.join("state.json"), b"{}").unwrap();
-    fx.store.remove(&id, &v1, false).unwrap();
+    let h = &plan.tree_hash;
+    fx.store.remove_tree(&id, &v1, h, false).unwrap();
     assert!(data.join("state.json").exists());
     // The folder is gone now: without a purge it is still `PLUGIN_NOT_INSTALLED`.
     assert_eq!(
-        fx.store.remove(&id, &v1, false).unwrap_err().code,
+        fx.store.remove_tree(&id, &v1, h, false).unwrap_err().code,
         "PLUGIN_NOT_INSTALLED"
     );
-    fx.store.remove(&id, &v1, true).unwrap();
+    fx.store.remove_tree(&id, &v1, h, true).unwrap();
     assert!(!fx.store.data_dir(&id).exists());
 }
 
@@ -457,8 +461,11 @@ fn installed_dirs_lists_versions_with_or_without_a_manifest() {
     fs::create_dir_all(&broken).unwrap();
     fs::create_dir_all(fx.plugins().join("store/@acme/pack/.tmp-rm-aaaa")).unwrap();
     let mut dirs = fx.store.installed_dirs();
-    dirs.sort();
-    let versions: Vec<_> = dirs.iter().map(|d| (d.0.as_str(), d.1.as_str())).collect();
+    dirs.sort_by(|a, b| (&a.id, &a.version).cmp(&(&b.id, &b.version)));
+    let versions: Vec<_> = dirs
+        .iter()
+        .map(|d| (d.id.as_str(), d.version.as_str()))
+        .collect();
     assert_eq!(
         versions,
         [
@@ -467,8 +474,8 @@ fn installed_dirs_lists_versions_with_or_without_a_manifest() {
             ("@acme/pack", "2.0.0")
         ]
     );
-    assert!(dirs.iter().all(|d| d.2.starts_with("store/@acme/pack/")));
-    assert!(fx.plugins().join(&dirs[0].2).is_dir());
+    assert!(dirs.iter().all(|d| d.dir.starts_with("store/@acme/pack/")));
+    assert!(fx.plugins().join(&dirs[0].dir).is_dir());
 }
 
 /// #310 (arch D53): a plugin's data is `pdata/@pub/name/<project|_>/<holder>/`; a purge removes
@@ -498,7 +505,9 @@ fn purge_removes_every_holder_and_the_legacy_layout() {
         fs::create_dir_all(d).unwrap();
         fs::write(d.join("state.json"), b"{}").unwrap();
     }
-    fx.store.remove(&id, &v1, true).unwrap();
+    fx.store
+        .remove_tree(&id, &v1, &plan.tree_hash, true)
+        .unwrap();
     for d in &kept {
         assert!(!d.exists(), "{}", d.display());
     }
