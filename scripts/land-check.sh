@@ -65,7 +65,9 @@
 # ffmpeg) are fetched by the setup step "client-gates tools" into LAND_CACHE_DIR and checked; a
 # machine without lavapipe or a library the shells load fails there at once, exit 75. The step runs
 # in the tests group, its cargo work in <target>/client-gates with LAND_CLIENT_GATES_JOBS (default
-# 4) jobs; its skew builds are kept in LAND_CACHE_DIR/skew, keyed by the pins (land-skew-cache.mjs).
+# 4) jobs; its skew builds are kept in LAND_CACHE_DIR/skew3 (land-skew-cache.mjs: the pinned client by
+# its pin, the servers one step ahead one entry per build, a landed one used before rebuilding;
+# only land-runner writes it, other checks read).
 # Needs Node and pnpm, the Rust toolchain, cmake and nasm, cargo-deny and, for the GPU tests,
 # lavapipe (FIN_GPU=software FIN_REQUIRE_GPU=1, as CI's Linux job), and for the client gates the
 # shells' system libraries (preview.yml's apt line). Network on a first run: the submodules, the npm
