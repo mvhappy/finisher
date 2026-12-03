@@ -2,8 +2,11 @@
 // registered once its analyzer's models are ready, versioned by the effective recipe, after
 // `pcm16m`, unregistered on disable (its jobs cancelled on the free path, its rows kept),
 // fetching models for default stages, and the `transcripts` catalog extension kept in step.
-import { rmSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { TRANSCRIPTS_EXTENSION, type TranscriptMatch } from "../src/analysis/catalog-ext.ts";
@@ -778,4 +781,106 @@ describe("the re-check's fixes", () => {
     },
     T,
   );
+});
+
+describe("probe held() gate (#1028)", () => {
+  type HeldFn = (
+    ms: number | undefined,
+    release: string | undefined,
+    opts?: {
+      dir?: URL;
+      watchDir?: (dir: URL, opts: { signal: AbortSignal }, listener: () => void) => EventEmitter & { close?: () => void };
+    },
+  ) => Promise<void>;
+
+  const loadHeld = async (): Promise<HeldFn> => {
+    const mod = (await import(new URL("./fixtures/plugins/probe/main.mjs", import.meta.url).href)) as { held: HeldFn };
+    return mod.held;
+  };
+
+  const withTmpDir = async (f: (dir: string, dirUrl: URL) => Promise<void>) => {
+    const dir = mkdtempSync(join(tmpdir(), "fin-probe-held-"));
+    try {
+      await f(dir, pathToFileURL(`${dir}/`));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  test("returns at once when the release marker already exists without arming fs.watch", async () => {
+    const held = await loadHeld();
+    await withTmpDir(async (dir, dirUrl) => {
+      writeFileSync(join(dir, "released"), "");
+      let watchCalls = 0;
+      await held(undefined, "released", {
+        dir: dirUrl,
+        watchDir: () => {
+          watchCalls++;
+          throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
+        },
+      });
+      expect(watchCalls).toBe(0);
+    });
+  });
+
+  test("catches a release marker written while arming the watcher and closes it", async () => {
+    const held = await loadHeld();
+    await withTmpDir(async (dir, dirUrl) => {
+      let closed = 0;
+      await held(undefined, "released", {
+        dir: dirUrl,
+        watchDir: () => {
+          writeFileSync(join(dir, "released"), "");
+          return Object.assign(new EventEmitter(), { close: () => closed++ });
+        },
+      });
+      expect(closed).toBe(1);
+    });
+  });
+
+  test("falls back and opens when watcher setup throws ENOSPC", async () => {
+    const held = await loadHeld();
+    await withTmpDir(async (dir, dirUrl) => {
+      let opened = false;
+      const gate = held(undefined, "released", {
+        dir: dirUrl,
+        watchDir: () => {
+          throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
+        },
+      }).then(() => {
+        opened = true;
+      });
+      await new Promise<void>((r) => setImmediate(r));
+      expect(opened).toBe(false);
+      writeFileSync(join(dir, "released"), "");
+      await gate;
+      expect(opened).toBe(true);
+    });
+  });
+
+  test("falls back, cleans up, and opens when the watcher emits an error later", async () => {
+    const held = await loadHeld();
+    await withTmpDir(async (dir, dirUrl) => {
+      let closed = 0;
+      let watcher: (EventEmitter & { close: () => void }) | undefined;
+      let opened = false;
+      const gate = held(undefined, "released", {
+        dir: dirUrl,
+        watchDir: () => {
+          watcher = Object.assign(new EventEmitter(), { close: () => closed++ });
+          return watcher;
+        },
+      }).then(() => {
+        opened = true;
+      });
+      expect(watcher).toBeDefined();
+      watcher!.emit("error", Object.assign(new Error("ENOSPC"), { code: "ENOSPC" }));
+      expect(closed).toBe(1);
+      await new Promise<void>((r) => setImmediate(r));
+      expect(opened).toBe(false);
+      writeFileSync(join(dir, "released"), "");
+      await gate;
+      expect(opened).toBe(true);
+    });
+  });
 });

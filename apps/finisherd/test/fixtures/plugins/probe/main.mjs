@@ -16,20 +16,10 @@ import { createInterface } from "node:readline";
 const warm = process.argv.includes("--warm");
 let seq = 0;
 const send = (m) => process.stdout.write(`${JSON.stringify({ v: 1, ...m, seq: ++seq })}\n`);
-let kinds = [
-  { kind: "test.echo", version: 1 },
-  { kind: "plugin.command", version: 1 },
-];
 const HOOKS = new URL("./hooks.json", import.meta.url);
-if (existsSync(HOOKS)) kinds.push({ kind: "plugin.hook", version: 1 });
-try {
-  kinds = JSON.parse(readFileSync(new URL("./kinds.json", import.meta.url), "utf8"));
-} catch {}
-// Plugin protocol 1.0 (arch D46): the host refuses a plugin hello without it.
-send({ t: "hello", minor: 0, role: "worker", family: "plugin", kinds, warm, pid: process.pid, plugin: { protocol: "1.0" } });
 /** The raw `start` line of the job running now (the `startLine` op answers it). */
 let startLine;
-const alive = setInterval(() => send({ t: "alive" }), 500);
+let alive;
 let served = 0;
 /** Open host calls by id (`call` → `reply`). */
 const replies = new Map();
@@ -130,23 +120,67 @@ async function cold(job, v) {
 
 /**
  * Waits `ms` (the run time the caller asked for), or until the test creates the file `release`
- * beside the probe, whichever comes first; with no `ms`, until that file exists. The file is
- * watched for, not polled against a deadline (#1028).
+ * beside the probe, whichever comes first; with no `ms`, until that file exists. Checks for the
+ * file before and after arming `fs.watch`, and on watcher setup failure (e.g. `ENOSPC`) or a
+ * later watcher `error` event falls back to checking the marker and cleans up (#1028).
  */
-async function held(ms, release) {
+export async function held(ms, release, { dir = new URL(".", import.meta.url), watchDir = watch, exists = existsSync } = {}) {
   if (release === undefined) return new Promise((r) => setTimeout(r, ms));
-  const file = new URL(`./${release}`, import.meta.url);
+  const file = new URL(`./${release}`, dir);
+  if (exists(file)) return;
   const stop = new AbortController();
+  let settled = false;
+  let watcher;
+  let poll;
+  const closeWatcher = () => {
+    stop.abort();
+    const w = watcher;
+    watcher = undefined;
+    try {
+      w?.close?.();
+    } catch {}
+  };
+  const cleanup = () => {
+    settled = true;
+    closeWatcher();
+    if (poll !== undefined) {
+      clearInterval(poll);
+      poll = undefined;
+    }
+  };
   const released = new Promise((resolve) => {
-    // Watching first, then looking, so a file made in between is not missed.
-    watch(new URL(".", import.meta.url), { signal: stop.signal }, () => existsSync(file) && resolve()).on("error", () => {});
-    if (existsSync(file)) resolve();
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    const fallback = () => {
+      if (settled) return;
+      if (exists(file)) return done();
+      if (poll !== undefined) return;
+      poll = setInterval(() => {
+        if (exists(file)) done();
+      }, 25);
+    };
+    try {
+      watcher = watchDir(dir, { signal: stop.signal }, () => {
+        if (exists(file)) done();
+      });
+      watcher.on("error", () => {
+        if (settled || stop.signal.aborted) return;
+        closeWatcher();
+        fallback();
+      });
+    } catch {
+      fallback();
+    }
+    if (exists(file)) done();
   });
   let timer;
   const ran = ms ? new Promise((r) => (timer = setTimeout(r, ms))) : new Promise(() => {});
   await Promise.race([released, ran]);
   clearTimeout(timer);
-  stop.abort();
+  cleanup();
 }
 
 /** Marks a cold answer: `value`, then `[AFTER]()` once it is sent. */
@@ -275,29 +309,42 @@ async function run(job) {
   }
 }
 
-const rl = createInterface({ input: process.stdin });
-// Ends once stdout is flushed: no handle is left.
-const stop = () => {
-  clearInterval(alive);
-  rl.close();
-};
-rl.on("line", async (line) => {
-  const m = JSON.parse(line);
-  if (m.t === "shutdown") return stop();
-  if (m.t === "reply") {
-    replies.get(m.id)?.(m);
-    replies.delete(m.id);
-    return;
-  }
-  if (m.t !== "start") return;
-  startLine = line;
-  let value = await run(m.job);
-  let after;
-  if (value !== null && typeof value === "object" && AFTER in value) ({ [AFTER]: after, value } = value);
-  if (value?.[FAIL] !== undefined) send({ t: "error", job: m.job.id, error: value[FAIL] });
-  else send({ t: "result", job: m.job.id, value });
-  after?.();
-  if (warm) send({ t: "ready" });
-  else stop();
-});
-rl.on("close", stop);
+if (import.meta.main) {
+  let kinds = [
+    { kind: "test.echo", version: 1 },
+    { kind: "plugin.command", version: 1 },
+  ];
+  if (existsSync(HOOKS)) kinds.push({ kind: "plugin.hook", version: 1 });
+  try {
+    kinds = JSON.parse(readFileSync(new URL("./kinds.json", import.meta.url), "utf8"));
+  } catch {}
+  // Plugin protocol 1.0 (arch D46): the host refuses a plugin hello without it.
+  send({ t: "hello", minor: 0, role: "worker", family: "plugin", kinds, warm, pid: process.pid, plugin: { protocol: "1.0" } });
+  alive = setInterval(() => send({ t: "alive" }), 500);
+  const rl = createInterface({ input: process.stdin });
+  // Ends once stdout is flushed: no handle is left.
+  const stop = () => {
+    clearInterval(alive);
+    rl.close();
+  };
+  rl.on("line", async (line) => {
+    const m = JSON.parse(line);
+    if (m.t === "shutdown") return stop();
+    if (m.t === "reply") {
+      replies.get(m.id)?.(m);
+      replies.delete(m.id);
+      return;
+    }
+    if (m.t !== "start") return;
+    startLine = line;
+    let value = await run(m.job);
+    let after;
+    if (value !== null && typeof value === "object" && AFTER in value) ({ [AFTER]: after, value } = value);
+    if (value?.[FAIL] !== undefined) send({ t: "error", job: m.job.id, error: value[FAIL] });
+    else send({ t: "result", job: m.job.id, value });
+    after?.();
+    if (warm) send({ t: "ready" });
+    else stop();
+  });
+  rl.on("close", stop);
+}
