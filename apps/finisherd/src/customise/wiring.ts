@@ -12,7 +12,8 @@ import type { FormatTemplate, ValidationReport } from "@finisher/core-types";
 import { Registry, validateManifest } from "@finisher/fin-node";
 import { MANAGED_SETTINGS } from "../agent/trust.ts";
 import type { ProjectTrust } from "../agent/rule-store.ts";
-import type { Role } from "../agent/roles.ts";
+import type { PackContent } from "../agent/definitions/pack-content.ts";
+import type { RoleCatalogue } from "../agent/definitions/roles.ts";
 import { promptNames, SavedPrompts } from "../agent/saved-prompts.ts";
 import { settingsPath } from "../config.ts";
 import { patchSection } from "../settings-write.ts";
@@ -43,8 +44,13 @@ export interface CustomiseWiringDeps {
   readonly control: ControlStore;
   /** The plugin registries' service (`PluginsTag`): its rows and its content packs. */
   readonly plugins: { readonly tables: PluginTables; readonly content: Content };
-  /** The agent runtime's roles and project trust (saved prompts, `agent/saved-prompts.ts`, over this server data). */
-  readonly agent: { readonly roles: ReadonlyMap<string, Role>; readonly ruleStore: { trustOf(projectId: string): ProjectTrust | undefined; moveCustomiseTrust(projectId: string, from: string, to: string): boolean } };
+  /** The agent runtime's roles, packs and project trust (saved prompts, `agent/saved-prompts.ts`). */
+  readonly agent: {
+    readonly rules: { readonly serverData: string };
+    readonly roleCatalogue: Pick<RoleCatalogue, "promptRoleOf">;
+    readonly packContent: PackContent;
+    readonly ruleStore: { trustOf(projectId: string): ProjectTrust | undefined; moveCustomiseTrust(projectId: string, from: string, to: string): boolean };
+  };
   readonly projects: { dirOf(projectId: string): string | undefined; indexedDirOf(projectId: string): string | undefined };
   readonly log: (message: string) => void;
   /** The review store (the project file's recommendations, Task 11a); absent: none are recorded. */
@@ -88,7 +94,7 @@ export function customiseWiring(d: CustomiseWiringDeps): Customise {
     canonical: { style: (b) => JSON.parse(Registry.canonicalStyle(b)) as unknown, template: (b) => JSON.parse(Registry.canonicalTemplate(b)) as FormatTemplate },
     log: d.log,
   });
-  const prompts = new SavedPrompts({ serverData: real, roles: d.agent.roles, dirOf: (id) => d.projects.dirOf(id) ?? d.projects.indexedDirOf(id), trustOf: (id) => d.agent.ruleStore.trustOf(id) });
+  const prompts = new SavedPrompts({ serverData: real, packs: d.agent.packContent, roleOf: (pack, name, viewer) => d.agent.roleCatalogue.promptRoleOf(pack, name, viewer), dirOf: (id) => d.projects.dirOf(id) ?? d.projects.indexedDirOf(id), trustOf: (id) => d.agent.ruleStore.trustOf(id) });
   const { tables } = d.plugins;
   const projectFiles = new ProjectFiles({ dirOf: (id) => d.projects.dirOf(id) ?? d.projects.indexedDirOf(id), trustOf: (id) => d.agent.ruleStore.trustOf(id) });
   const sources = new LayerSources({

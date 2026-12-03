@@ -14,7 +14,6 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { commandsOf } from "../src/agent/command-of.ts";
 import { renderMinutes, renderOutputMs } from "../src/agent/render-minutes.ts";
 import { DEFAULT_RULES } from "../src/agent/default-rules.ts";
-import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
 import { commandRules } from "../src/agent/command-rules.ts";
 import { NOTHING_RESOLVED, type Resolved, type RuleSource, RuleSet } from "../src/agent/rules.ts";
@@ -28,6 +27,7 @@ import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
 import { chainHarness } from "./support/chain-harness.ts";
 import { confirmed, ok } from "./support/ndjson-client.ts";
+import { BUNDLED_ROLES, ROLES_DIR } from "./support/agents-pack.ts";
 
 const SESSION = { id: "01S0000000000000000000000S", projectId: "01P", role: "editor", mode: "draft", provider: "openrouter", rootBranch: "br1" } as unknown as Session;
 const AUTO = { ...SESSION, mode: "auto" } as Session;
@@ -205,7 +205,7 @@ describe("the removed unlicensedDownload (OD2)", () => {
     expect(new RuleSet(EDITOR.rules).decide(["asset.add"], SESSION, said).effect).toBe("allow");
     // The role files themselves, as shipped.
     for (const name of BUNDLED_ROLES.keys()) {
-      const text = readFileSync(join(import.meta.dirname, "..", "src", "agent", "roles", `${name}.json`), "utf8");
+      const text = readFileSync(new URL(`${name}.json`, ROLES_DIR), "utf8");
       expect(text, name).not.toMatch(/unlicensedDownload|default\.asset-add/);
     }
   });

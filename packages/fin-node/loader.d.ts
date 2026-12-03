@@ -12,6 +12,8 @@ export declare function loadNative(opts: {
   exists: (path: string) => boolean;
   load: (path: string) => unknown;
   getReport?: () => DiagnosticReport | undefined;
+  /** Runs once a binary is found, before any loads; throws to refuse `dir`. */
+  verify?: (dir: string) => void;
 }): any;
 /** `fin-workers.exe` on win32, else `fin-workers`. */
 export declare function workersFileName(platform: string): string;

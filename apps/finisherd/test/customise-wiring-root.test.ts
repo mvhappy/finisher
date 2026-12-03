@@ -10,10 +10,14 @@ import type { ValidationReport } from "@finisher/core-types";
 import { validateManifest } from "@finisher/fin-node";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
-import { BUNDLED_ROLES } from "../src/agent/roles.ts";
+import { loadRoles } from "../src/agent/roles.ts";
+import { NO_PACK_CONTENT } from "../src/agent/definitions/pack-content.ts";
 import { serverPackDir } from "../src/customise/paths.ts";
 import { customiseWiring, installedFacts } from "../src/customise/wiring.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
+
+/** The bundled agents pack's roles, which the saved prompt names. */
+const ROLES = loadRoles(new URL("../../../resources/plugins/bundled/agents/roles/", import.meta.url), "@finisher/agents");
 
 let tmp: string;
 let control: ControlStore;
@@ -61,7 +65,8 @@ test("a linked server data folder is resolved once: retargeting it later reads n
     serverData: link,
     control,
     plugins: { tables: new PluginTables(control), content: { useLocal: () => {}, useOffer: () => {} } as never },
-    agent: { roles: BUNDLED_ROLES, ruleStore: { trustOf: () => undefined, moveCustomiseTrust: () => false } },
+    // `rules.serverData` is the link: customisation reads the resolved folder whatever it says.
+    agent: { rules: { serverData: link }, roleCatalogue: { promptRoleOf: (_pack, name) => ROLES.get(name) }, packContent: NO_PACK_CONTENT, ruleStore: { trustOf: () => undefined, moveCustomiseTrust: () => false } },
     projects: { dirOf: () => undefined, indexedDirOf: () => undefined },
     log: () => {},
   });

@@ -18,7 +18,6 @@ import { kindVersion } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import type { ChainProjects } from "../src/chain/resolve.ts";
-import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import { credentialPath, MODE_SCOPES, NEVER_SESSION_SCOPES, openSession, registryBranchOps } from "../src/agent/credentials.ts";
 import { BranchReach } from "../src/agent/reach.ts";
 import { LOCAL } from "../src/principal.ts";
@@ -33,6 +32,7 @@ import { entries } from "./support/agent-journal.ts";
 import { AgentServer, code, rpcBranchOps } from "./support/agent-server.ts";
 import { addAsset, commit, commitAtHead, confirmed, type Exit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 import { debugBin } from "./support/debug-bin.ts";
+import { BUNDLED_ROLES } from "./support/agents-pack.ts";
 
 const FIN = debugBin("fin");
 /** CI (`FIN_REQUIRE_SERVER=1`, as `fin`'s own server tests): a missing `fin` fails instead of skipping. */
