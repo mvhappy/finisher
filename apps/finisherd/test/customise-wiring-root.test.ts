@@ -1,15 +1,17 @@
 // Customisation reads one server data folder (`customise/wiring.ts`): the canonical one the
 // installed store is read from too, resolved once at startup. A person's packs, their staging
 // folder and the layer files are not reached through a link afresh at each read, so retargeting
-// a linked server data folder later changes nothing customisation reads.
+// a linked server data folder later changes nothing customisation reads. An installed pack's
+// facts are read from a store folder with no link in it, checked before the validator runs.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import type { ValidationReport } from "@finisher/core-types";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import { serverPackDir } from "../src/customise/paths.ts";
-import { customiseWiring } from "../src/customise/wiring.ts";
+import { customiseWiring, installedFacts } from "../src/customise/wiring.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
 
 let tmp: string;
@@ -21,6 +23,15 @@ afterEach(async () => {
   await control?.close();
   rmSync(tmp, { recursive: true, force: true });
 });
+
+/** A folder link (a junction on Windows, which needs no privilege). */
+const linkDir = (target: string, path: string) => symlinkSync(target, path, process.platform === "win32" ? "junction" : "dir");
+
+/** `settings.json` in `serverData` with one saved prompt named `name`. */
+function savedPrompt(serverData: string, name: string) {
+  const prompt = { name, title: `Prompt ${name}`, role: "editor", mode: "draft", template: "Tighten the {{scope}} pass", params: [{ name: "scope", type: "enum", values: ["intro", "outro"], default: "intro" }] };
+  writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { savedPrompts: [prompt] } }));
+}
 
 /** `@local/server` in `serverData`: a content pack with the bundled `bold` caption style. */
 function serverPack(serverData: string) {
@@ -40,21 +51,59 @@ test("a linked server data folder is resolved once: retargeting it later reads n
   mkdirSync(real);
   mkdirSync(other);
   serverPack(real);
-  symlinkSync(real, link, "dir");
+  savedPrompt(real, "mine");
+  savedPrompt(other, "theirs");
+  linkDir(real, link);
   control = openControlStore(real, { serverId: "sid", checkpoint: false });
   const c = customiseWiring({
     serverData: link,
     control,
     plugins: { tables: new PluginTables(control), content: { useLocal: () => {}, useOffer: () => {} } as never },
-    agent: { rules: { serverData: real }, roles: BUNDLED_ROLES, ruleStore: { trustOf: () => undefined, moveCustomiseTrust: () => false } },
+    agent: { roles: BUNDLED_ROLES, ruleStore: { trustOf: () => undefined, moveCustomiseTrust: () => false } },
     projects: { dirOf: () => undefined, indexedDirOf: () => undefined },
     log: () => {},
   });
-  // The link now leads to a folder with no pack: what customisation reads does not follow it.
+  // The link now leads to a folder with no pack and another prompt: what customisation reads
+  // (the packs, the layer files, the saved prompts) does not follow it.
   unlinkSync(link);
-  symlinkSync(other, link, "dir");
+  linkDir(other, link);
   const built = await c.sources.build();
   expect(built.problems).toEqual([]);
+  expect(built.snapshot.savedPrompts).toEqual(["mine"]);
   const ids = (await c.packs()).map((p) => p.id);
   expect(ids).toContain("@local/server");
+});
+
+describe("an installed pack's facts", () => {
+  const validated = () => {
+    const calls: string[] = [];
+    return { calls, validate: async (dir: string) => (calls.push(dir), { ok: true, manifest: { contributes: { formatTemplates: ["templates/reel.json"] } } }) as unknown as ValidationReport };
+  };
+
+  test("a linked folder in the store folder is refused before the validator reads it", async () => {
+    const dir = join(tmp, "store");
+    const outside = join(tmp, "outside");
+    mkdirSync(dir);
+    mkdirSync(outside);
+    writeFileSync(join(outside, "reel.json"), JSON.stringify({ name: "planted" }));
+    writeFileSync(join(dir, "finisher-plugin.json"), "{}");
+    linkDir(outside, join(dir, "templates"));
+    const v = validated();
+    await expect(installedFacts(dir, v.validate, "@acme/pack")).rejects.toThrow(/templates is a link/);
+    expect(v.calls).toEqual([]);
+  });
+
+  test("a linked store folder is refused before the validator reads it", async () => {
+    const real = join(tmp, "real-store");
+    mkdirSync(join(real, "templates"), { recursive: true });
+    writeFileSync(join(real, "templates", "reel.json"), JSON.stringify({ name: "reel" }));
+    const dir = join(tmp, "store");
+    linkDir(real, dir);
+    const v = validated();
+    await expect(installedFacts(dir, v.validate, "@acme/pack")).rejects.toThrow(/pack folder is a link/);
+    expect(v.calls).toEqual([]);
+    // The same folder reached without a link: read, the template named.
+    await expect(installedFacts(real, v.validate, "@acme/pack")).resolves.toBeDefined();
+    expect(v.calls).toEqual([real]);
+  });
 });

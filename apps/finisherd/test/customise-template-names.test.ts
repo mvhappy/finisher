@@ -22,6 +22,8 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(tmp, { recursive: true, force: true }));
 
+/** A folder link (a junction on Windows, which needs no privilege). */
+const linkDir = (target: string, path: string) => symlinkSync(target, path, process.platform === "win32" ? "junction" : "dir");
 const listing = (...files: string[]) => ({ contributes: { formatTemplates: files } }) as unknown as Manifest;
 
 test("a template file in the package is read for its name", () => {
@@ -31,14 +33,28 @@ test("a template file in the package is read for its name", () => {
 });
 
 test("a linked folder on the way is refused, not read", () => {
-  symlinkSync(outside, join(pack, "templates"), "dir");
+  linkDir(outside, join(pack, "templates"));
   expect(() => templateNames(pack, listing("templates/reel.json"))).toThrow(/link/);
 });
 
 test("a linked pack folder is refused, not read", () => {
   const linked = join(tmp, "linked");
-  symlinkSync(outside, linked, "dir");
+  linkDir(outside, linked);
   expect(() => templateNames(linked, listing("reel.json"))).toThrow(/link/);
+});
+
+test.skipIf(process.platform === "win32")("a linked template file is refused, not read", () => {
+  mkdirSync(join(pack, "templates"));
+  symlinkSync(join(outside, "reel.json"), join(pack, "templates", "reel.json"));
+  expect(() => templateNames(pack, listing("templates/reel.json"))).toThrow(/link/);
+});
+
+test("a path spelled otherwise than its folder lists it is refused, not read", () => {
+  // On a case-insensitive volume `Templates/Reel.json` opens `templates/reel.json`; it is refused
+  // there as everywhere: each component must be spelled as listed.
+  mkdirSync(join(pack, "templates"));
+  writeFileSync(join(pack, "templates", "reel.json"), JSON.stringify({ name: "reel" }));
+  expect(() => templateNames(pack, listing("Templates/Reel.json"))).toThrow(/no entry/);
 });
 
 test("a path that is not a package path is refused, not read", () => {

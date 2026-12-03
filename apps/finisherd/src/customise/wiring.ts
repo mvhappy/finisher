@@ -29,7 +29,8 @@ import { projectFileSuggestions } from "../reviews/suggestions.ts";
 import { Effect } from "effect";
 import { Enablement, refusal, staleRecommendations } from "./offered.ts";
 import { stagingDir } from "./confined.ts";
-import { factsOf, LocalPacks, type PackRow, templateNames } from "./local-packs.ts";
+import { factsOf, LocalPacks, type PackFacts, type PackRow, templateNames } from "./local-packs.ts";
+import { linkFreeTree } from "./package-files.ts";
 import { layerFiles } from "./paths.ts";
 import { ProjectFiles } from "./project-file.ts";
 import { LayerSources, type PromptNames } from "./sources.ts";
@@ -42,8 +43,8 @@ export interface CustomiseWiringDeps {
   readonly control: ControlStore;
   /** The plugin registries' service (`PluginsTag`): its rows and its content packs. */
   readonly plugins: { readonly tables: PluginTables; readonly content: Content };
-  /** The agent runtime's roles and project trust (saved prompts, `agent/saved-prompts.ts`). */
-  readonly agent: { readonly rules: { readonly serverData: string }; readonly roles: ReadonlyMap<string, Role>; readonly ruleStore: { trustOf(projectId: string): ProjectTrust | undefined; moveCustomiseTrust(projectId: string, from: string, to: string): boolean } };
+  /** The agent runtime's roles and project trust (saved prompts, `agent/saved-prompts.ts`, over this server data). */
+  readonly agent: { readonly roles: ReadonlyMap<string, Role>; readonly ruleStore: { trustOf(projectId: string): ProjectTrust | undefined; moveCustomiseTrust(projectId: string, from: string, to: string): boolean } };
   readonly projects: { dirOf(projectId: string): string | undefined; indexedDirOf(projectId: string): string | undefined };
   readonly log: (message: string) => void;
   /** The review store (the project file's recommendations, Task 11a); absent: none are recorded. */
@@ -53,6 +54,24 @@ export interface CustomiseWiringDeps {
 /** fin-node's validation report of the package in `dir`, for `source`. */
 async function validated(dir: string, source: Parameters<typeof validateManifest>[1]): Promise<ValidationReport> {
   return JSON.parse(await validateManifest(dir, source)) as ValidationReport;
+}
+
+/**
+ * An installed pack's facts from its store folder `dir`: no link anywhere in the folder (the
+ * folder itself included) before the validator reads it, its template names read through no link,
+ * and the folder unchanged after (`package-files.ts`). The native validator opens files by path
+ * and follows a link, so a linked `templates/` or pack folder is refused before it runs.
+ */
+export async function installedFacts(dir: string, validate: (dir: string) => Promise<ValidationReport>, id: string): Promise<PackFacts> {
+  const before = linkFreeTree(dir);
+  const report = await validate(dir);
+  if (!report.ok || report.manifest == null) {
+    const first = (report.errors ?? [])[0];
+    throw Object.assign(new Error(first?.message ?? `${id}'s manifest does not validate`), { code: first?.code ?? "PLUGIN_MANIFEST_INVALID" });
+  }
+  const facts = factsOf(report.manifest, templateNames(dir, report.manifest));
+  if (linkFreeTree(dir) !== before) throw new Error(`${id}'s store folder changed while read`);
+  return facts;
 }
 
 export function customiseWiring(d: CustomiseWiringDeps): Customise {
@@ -71,7 +90,7 @@ export function customiseWiring(d: CustomiseWiringDeps): Customise {
     canonical: { style: (b) => JSON.parse(Registry.canonicalStyle(b)) as unknown, template: (b) => JSON.parse(Registry.canonicalTemplate(b)) as FormatTemplate },
     log: d.log,
   });
-  const prompts = new SavedPrompts({ serverData: d.agent.rules.serverData, roles: d.agent.roles, dirOf: (id) => d.projects.dirOf(id) ?? d.projects.indexedDirOf(id), trustOf: (id) => d.agent.ruleStore.trustOf(id) });
+  const prompts = new SavedPrompts({ serverData: real, roles: d.agent.roles, dirOf: (id) => d.projects.dirOf(id) ?? d.projects.indexedDirOf(id), trustOf: (id) => d.agent.ruleStore.trustOf(id) });
   const { tables } = d.plugins;
   const projectFiles = new ProjectFiles({ dirOf: (id) => d.projects.dirOf(id) ?? d.projects.indexedDirOf(id), trustOf: (id) => d.agent.ruleStore.trustOf(id) });
   const sources = new LayerSources({
@@ -83,15 +102,7 @@ export function customiseWiring(d: CustomiseWiringDeps): Customise {
         const full = tables.installedFull(r.id);
         return full === undefined ? [] : [{ id: full.id, version: full.version, dir: full.dir, kind: full.kind, enabled: full.enabled, state: full.state, source: full.source }];
       }),
-    factsOfRow: async (row) => {
-      const dir = storeDirOf(real, row);
-      const report = await validated(dir, whatItIs.validateClass(row));
-      if (!report.ok || report.manifest == null) {
-        const first = (report.errors ?? [])[0];
-        throw Object.assign(new Error(first?.message ?? `${row.id}'s manifest does not validate`), { code: first?.code ?? "PLUGIN_MANIFEST_INVALID" });
-      }
-      return factsOf(report.manifest, templateNames(dir, report.manifest));
-    },
+    factsOfRow: (row) => installedFacts(storeDirOf(real, row), (dir) => validated(dir, whatItIs.validateClass(row)), row.id),
     prompts: (projectId, dir): PromptNames => promptNames(prompts.list(projectId, undefined, dir)),
     project: (projectId, dir) => projectFiles.layer(projectId, dir),
   });
