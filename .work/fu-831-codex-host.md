@@ -6,10 +6,11 @@ Base: home/fu-874-followups (lane c's #874; lands first), merged at 8834d4c5a; h
 ## Status
 - Launch forces code_mode_host/code_mode_interrupt on for command roles; detection refuses a missing, untrusted or mismatched host (codex/host.ts); spec 7 §4.6 entry.
 - Codex review of 3bd3cfb15 (FIX), four blockers fixed: d91955514 (manifest always a file root; Windows launcher refuses a manifest), c5bd4ebeb (concurrent detections return the flight's host), b68153592 (launch recomputes the host's package), ea6c50f49 (whole-semver manifest version; a Windows manifest Codex rejects is a mismatch). Hard links outside the denied home stay accepted (Opus judge: nlink==1 not required; mise's manifest has 2).
+- Opus re-check of ba7e5b1c6 (Codex out of quota): FIX, one new blocker fixed in the head commit (Landlock accepts a file root inside an emitted folder root, npm's vendor/<triple> manifest).
 - Optional item not done: the simulated-Windows probe test still asserts `spawnEnv` alone.
 
 ## Next step
-- Codex re-review of the new head; then merge lane c's final #874 head, full gates, submit after #874 lands.
+- Verify the head (clippy, cargo test -p fin-sandbox incl. linux_landlock, vitest), then a Codex re-review; then merge lane c's final #874 head, full gates, submit after #874 lands.
 - Before O10 lifts: a one-file Windows ACL grant by handle (the manifest is refused under the launcher there until then).
 
 ## Blockers/questions
