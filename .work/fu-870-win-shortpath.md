@@ -25,3 +25,4 @@ Windows CI `media_sandbox_windows` green (#870): `SHM_REFUSED … jobs\job-…: 
 ## Last verification
 - fin-shm: clippy windows-gnu + linux clean, Linux tests 85 passed (c4b6ff810)
 - pnpm gates @96c532362: 66/66 (pc-worker); fin-workers clippy windows clean on p3b @088ddc6cb
+- PR #2 @96c5323: ci (macos-15) self_sandbox_macos GPU_UNAVAILABLE (no Metal) + VideoToolbox ENCODE_FAILED: GitHub runner limits, not #870 (orch, 21536)
