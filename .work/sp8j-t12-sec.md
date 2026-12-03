@@ -5,10 +5,10 @@
 - Task 15 (#889): `content` conformance profile in `fin-plugin-test`, `examples/plugins/agent-content/`, fork scenario.
 
 ## Status
-- Merged with sp4c-edit-breadth (P0 T10: `@finisher/agents` pack, `agentContent`, `PromptRoleOf`); verification in progress.
+- Merged with sp4c-edit-breadth; Opus and Codex re-check findings fixed.
 
 ## Next step
-- Codex re-check of the review fixes, then land.
+- Land (full `pnpm gates` on the land runner).
 
 ## Last verification
-- Pending on the merged tree.
+- `cargo test -p fin-plugin-test --lib` and `--tests`, clippy `-D warnings`, `cargo fmt --all --check`, typecheck, 31 targeted vitest files (520 tests), `fork-cases.test.mjs` (8), `pnpm regen` (no diff), `check:crate-age` pass. `pnpm gates` not run here.
