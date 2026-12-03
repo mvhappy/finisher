@@ -9,6 +9,8 @@
 //      `CodexCLI.app/Contents/MacOS` (the bundle's sibling `bin`): that `bin` must be a folder and
 //      its parent hold `codex-package.json`, else there is no layout.
 //    The package's `codex-resources` (and `codex-path`) count when they are folders.
+//    `manifestCandidates` names the manifests this step tests: one there (any entry) that gave no
+//    layout is one Codex rejected, which `host.ts` refuses rather than taking the package-less path.
 // 2. **The standalone install** (`standalone_install_method`): the package folder (without a
 //    layout, the binary's folder) under `<CODEX_HOME>/packages/standalone/releases`, both
 //    canonical; its `codex-resources` counts when it is a folder. `CODEX_HOME` is the one the
@@ -19,7 +21,7 @@
 //    else the binary's folder (canonical); else `<binary's folder>/<host>` as Codex names it last
 //    (a bundle's `Contents/MacOS` when its package's `bin` holds none). Not a regular file there:
 //    starting it fails, so Finisher refuses it (`found: false`).
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { posix, win32 } from "node:path";
 
 /** The host's name on `platform`. */
@@ -38,6 +40,11 @@ export interface HostFs {
   readonly read: (p: string) => string | undefined;
   /** The canonical path, `undefined` when it cannot be resolved. */
   readonly realpath: (p: string) => string | undefined;
+  /**
+   * An entry of any kind at `p`, links not followed (`lstat`): a dangling link, a folder or an
+   * unreadable file count. What cannot be told (an error other than "not there") counts too.
+   */
+  readonly exists: (p: string) => boolean;
 }
 
 const stat = (p: string) => {
@@ -64,6 +71,15 @@ export const NODE_HOST_FS: HostFs = {
       return realpathSync.native(p);
     } catch {
       return undefined;
+    }
+  },
+  exists: (p) => {
+    try {
+      lstatSync(p);
+      return true;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      return code !== "ENOENT" && code !== "ENOTDIR";
     }
   },
 };
@@ -95,6 +111,27 @@ function fromBin(bin: string, platform: NodeJS.Platform, fs: HostFs): CodexLayou
   return { packageDir: pkg, binDir: bin, ...(fs.isDir(res) ? { resourcesDir: res } : {}) };
 }
 
+/** A macOS bundle's `CodexCLI.app/Contents/MacOS` folder `dir`: the folder holding the bundle, else `undefined`. */
+function bundleParent(dir: string, platform: NodeJS.Platform): string | undefined {
+  const p = pathOf(platform);
+  const contents = p.dirname(dir);
+  const bundle = p.dirname(contents);
+  return p.basename(dir) === "MacOS" && p.basename(contents) === "Contents" && p.basename(bundle) === "CodexCLI.app" ? p.dirname(bundle) : undefined;
+}
+
+/**
+ * Every `codex-package.json` Codex's resolver tests for the canonical binary `exe` (module docs,
+ * 1): on Windows the one beside it, and the package root's of a `bin`, `codex-resources` or
+ * bundle folder. One present (any entry) that gave no layout is one Codex rejected (`host.ts`).
+ */
+export function manifestCandidates(exe: string, platform: NodeJS.Platform): readonly string[] {
+  const p = pathOf(platform);
+  const dir = p.dirname(exe);
+  const name = p.basename(dir);
+  const root = name === "bin" || name === RESOURCES ? p.dirname(dir) : bundleParent(dir, platform);
+  return [...(platform === "win32" ? [p.join(dir, MANIFEST)] : []), ...(root === undefined ? [] : [p.join(root, MANIFEST)])];
+}
+
 /** `CodexPackageLayout::from_exe` for the canonical binary `exe` (module docs, 1). */
 export function codexLayout(exe: string, platform: NodeJS.Platform, fs: HostFs = NODE_HOST_FS): CodexLayout | undefined {
   const p = pathOf(platform);
@@ -115,13 +152,8 @@ export function codexLayout(exe: string, platform: NodeJS.Platform, fs: HostFs =
   const name = p.basename(dir);
   if (name === "bin") return fromBin(dir, platform, fs);
   if (name === RESOURCES) return fromBin(p.join(p.dirname(dir), "bin"), platform, fs);
-  if (name === "MacOS") {
-    const contents = p.dirname(dir);
-    const bundle = p.dirname(contents);
-    if (p.basename(contents) !== "Contents" || p.basename(bundle) !== "CodexCLI.app") return undefined;
-    return fromBin(p.join(p.dirname(bundle), "bin"), platform, fs);
-  }
-  return undefined;
+  const root = bundleParent(dir, platform);
+  return root === undefined ? undefined : fromBin(p.join(root, "bin"), platform, fs);
 }
 
 /** Whether `child` is `parent` or under it, component by component and case as written (Rust's `Path::starts_with` on canonical paths). */

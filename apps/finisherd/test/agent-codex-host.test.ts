@@ -321,7 +321,7 @@ test("the_repair_per_install_kind", () => {
 
 /** A fake file system: files (with their text) and folders; `realpath` is the identity. */
 function fakeFs(files: Record<string, string>, dirs: readonly string[]): HostFs {
-  return { isFile: (p) => Object.hasOwn(files, p), isDir: (p) => dirs.includes(p), read: (p) => files[p], realpath: (p) => (Object.hasOwn(files, p) || dirs.includes(p) ? p : undefined) };
+  return { isFile: (p) => Object.hasOwn(files, p), isDir: (p) => dirs.includes(p), read: (p) => files[p], realpath: (p) => (Object.hasOwn(files, p) || dirs.includes(p) ? p : undefined), exists: (p) => Object.hasOwn(files, p) || dirs.includes(p) };
 }
 
 describe("which host Codex 0.167 starts (its install-context resolver, every layout)", () => {

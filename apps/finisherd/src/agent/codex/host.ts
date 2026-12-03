@@ -37,9 +37,12 @@
 //   (with `reported` for another release) when the manifest is a link, names no whole semver
 //   release (empty, malformed, no `version`, `0.167.0garbage`) or another core than `codex
 //   --version`'s, or the host lies in another package (a cross-package link) or outside the
-//   `codex`'s; on Windows also when a manifest Codex rejected lies beside a `codex` of no package. That catches a `codex`
-//   replaced by another release in a package, not a host file copied in from another release; an
-//   install without a manifest (and a host in no package) is checked for presence only.
+//   `codex`'s; also when a `codex-package.json` Codex's resolver tests is there (any entry, links not
+//   followed) and gave no package (`manifestRejected`: malformed, another entrypoint, a dangling
+//   link, a folder, unreadable): a present manifest takes the package path and must validate, never
+//   falling back to the package-less one. That catches a `codex` replaced by another release in a
+//   package, not a host file copied in from another release; an install with no manifest entry
+//   where Codex looks (and a host in no package) is checked for presence only.
 //
 // Each refusal's fix names the repair for the install kind the path shows (npm, pnpm, mise,
 // Homebrew, Codex's standalone installer).
@@ -48,7 +51,7 @@ import type { FinError } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
 import { fullyQualified } from "../platform-path.ts";
 import { checkProbed, type CliIdentity, cliIdentity, defaultCheck, defaultIsFile, sameIdentity } from "../cli/locate.ts";
-import { type CodexLayout, type HostFs, NODE_HOST_FS, resolveCodeModeHost, under } from "./host-resolve.ts";
+import { type CodexLayout, type HostFs, manifestCandidates, NODE_HOST_FS, resolveCodeModeHost, under } from "./host-resolve.ts";
 import { deniedGrantHolding } from "./install.ts";
 import { CODEX_SPEC } from "./locate.ts";
 import { isCodexVersion } from "./version.ts";
@@ -81,19 +84,19 @@ export interface CodexHost {
   readonly foreign?: string;
   /** The `codex`'s package manifest is not a regular file at its own path (a link): the install is broken. */
   readonly manifestLinked?: true;
-  /** On Windows, a `codex-package.json` beside a `codex` of no package: one Codex's resolver read and did not accept (malformed, another entrypoint). */
+  /** A `codex-package.json` Codex's resolver tests, present (any entry) beside a `codex` it found no package for: one it did not accept (malformed, another entrypoint, a dangling link, a folder, unreadable). */
   readonly manifestRejected?: string;
 }
 
 /**
- * On Windows, the manifest beside a `codex` of no package (`layout` undefined), which Codex's
- * resolver read as WinGet's and did not accept: a present manifest never falls through to the
- * package-less path (Codex review of 3bd3cfb15: a flat layout in a folder named `bin`).
+ * A manifest Codex's resolver tests for a `codex` it found no package for (`layout` undefined),
+ * present as any entry (`lstat`: a dangling link counts, which `isFile`/`isDir` miss): one it did
+ * not accept. A present manifest never falls through to the package-less path (Codex reviews of
+ * 3bd3cfb15: WinGet's flat layout in a folder named `bin`; of ed5b71bb3: a dangling link, on
+ * Windows' flat layout and beside a POSIX package's `bin`).
  */
 function rejectedManifest(real: string, layout: CodexLayout | undefined, platform: NodeJS.Platform, fs: HostFs): string | undefined {
-  if (platform !== "win32" || layout !== undefined) return undefined;
-  const beside = win32.join(win32.dirname(real), MANIFEST);
-  return fs.isFile(beside) || fs.isDir(beside) ? beside : undefined;
+  return layout === undefined ? manifestCandidates(real, platform).find((m) => fs.exists(m)) : undefined;
 }
 
 /** The repair command for the install `real` lies in (module docs). */
@@ -126,7 +129,8 @@ function hostPlacement(real: string, layout: CodexLayout | undefined, platform: 
   const bundle = p.dirname(p.dirname(dir));
   const pkg =
     name === "bin" || name === "codex-resources" ? p.dirname(dir) : name === "MacOS" && p.basename(p.dirname(dir)) === "Contents" && p.basename(bundle) === "CodexCLI.app" ? p.dirname(bundle) : platform === "win32" ? dir : undefined;
-  const own = pkg !== undefined && fs.isFile(p.join(pkg, MANIFEST)) ? pkg : undefined;
+  // Any entry named `codex-package.json` (a dangling link too) makes the folder a package.
+  const own = pkg !== undefined && fs.exists(p.join(pkg, MANIFEST)) ? pkg : undefined;
   if (own !== undefined && own !== layout?.packageDir) return { foreign: own };
   if (layout === undefined) return {};
   return under(real, layout.packageDir, platform) ? {} : { unplaced: true };
@@ -159,7 +163,7 @@ function resolvedOnly(path: string, fs: HostFs): { real: string; identity?: CliI
  */
 export function checkCodeModeHost(real: string, deps: CodexHostDeps): CodexHost {
   const fake = deps.isFile !== undefined;
-  const fs = deps.fs ?? (fake ? { isFile: deps.isFile!, isDir: () => false, read: () => undefined, realpath: (p: string) => p } : NODE_HOST_FS);
+  const fs = deps.fs ?? (fake ? { isFile: deps.isFile!, isDir: () => false, read: () => undefined, realpath: (p: string) => p, exists: deps.isFile! } : NODE_HOST_FS);
   const r = resolveCodeModeHost(real, deps.platform, deps.codexHome, fs);
   const host = r.path;
   const manifest = r.layout === undefined ? undefined : (deps.platform === "win32" ? win32 : posix).join(r.layout.packageDir, MANIFEST);
@@ -218,7 +222,7 @@ const core = (v: string) => (isCodexVersion(v) ? v.split(/[-+]/, 1)[0] : undefin
 export function checkCodeModeHostVersion(host: Pick<CodexHost, "path" | "codex" | "manifest"> & Partial<Pick<CodexHost, "real" | "unplaced" | "foreign" | "manifestLinked" | "manifestRejected">>, version: string, read: (p: string) => string | undefined = NODE_HOST_FS.read): void {
   const file = host.real !== undefined && host.real !== host.path ? ` (${host.real})` : "";
   if (host.manifestRejected !== undefined) {
-    throw unavailable(`Codex's package manifest ${host.manifestRejected} beside codex ${version} is not one Codex accepts (malformed, or naming another entrypoint), so no release vouches for the code-mode host at ${host.path}${file}`, "codeModeHostMismatch", host.codex, host.path, { version });
+    throw unavailable(`Codex's package manifest ${host.manifestRejected} beside codex ${version} is not one Codex accepts (malformed, naming another entrypoint, or not a readable regular file: a dangling link, a folder), so no release vouches for the code-mode host at ${host.path}${file}`, "codeModeHostMismatch", host.codex, host.path, { version });
   }
   if (host.manifestLinked === true) {
     throw unavailable(`Codex's package manifest ${host.manifest} is a link, not the package's own file, so no release vouches for the code-mode host at ${host.path} beside codex ${version}`, "codeModeHostMismatch", host.codex, host.path, { version });

@@ -271,27 +271,138 @@ describe("the release evidence at launch and in every layout (Codex review of 3b
   });
 
   test("a_flat_windows_layout_in_a_bin_folder_with_a_manifest_codex_rejects_is_a_mismatch", () => {
-    // WinGet's flat layout (the manifest beside codex.exe) in a folder named `bin`: a malformed
-    // manifest gave no layout, so the sibling host was taken as a package-less one.
+    // WinGet's flat layout (the manifest beside codex.exe) in a folder named `bin`: a manifest
+    // Codex's resolver rejects gave no layout, so the sibling host was taken as a package-less one.
     const dir = "C:\\w\\bin";
+    const manifest = `${dir}\\codex-package.json`;
+    const valid = JSON.stringify({ layoutVersion: 1, entrypoint: "codex.exe", version: "1.0.0" });
     const files = new Map<string, string>([
       [`${dir}\\codex.exe`, ""],
       [`${dir}\\codex-code-mode-host.exe`, ""],
-      [`${dir}\\codex-package.json`, '{"layoutVersion":1,"entrypoint":"codex.exe","version":"1.0.0"'],
     ]);
-    const fs: HostFs = { isFile: (p) => files.has(p), isDir: (p) => p === dir, read: (p) => files.get(p), realpath: (p) => (files.has(p) || p === dir ? p : undefined) };
-    const host = checkCodeModeHost(`${dir}\\codex.exe`, { platform: "win32", fs, isFile: fs.isFile });
-    expect(host).toMatchObject({ path: `${dir}\\codex-code-mode-host.exe`, manifestRejected: `${dir}\\codex-package.json` });
-    expect(host.manifest).toBeUndefined();
-    const e = thrown(() => checkCodeModeHostVersion(host, "1.0.0", fs.read));
-    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "codeModeHostMismatch", at: host.path, version: "1.0.0" } });
-    expect(e?.message).toContain("not one Codex accepts");
+    const fs: HostFs = { isFile: (p) => files.has(p), isDir: (p) => p === dir, read: (p) => files.get(p), realpath: (p) => (files.has(p) || p === dir ? p : undefined), exists: (p) => files.has(p) || p === dir };
+    const check = () => checkCodeModeHost(`${dir}\\codex.exe`, { platform: "win32", fs, isFile: fs.isFile });
+    // Each one Codex rejects, none the valid text (Codex review of ed5b71bb3: the fixture must differ).
+    const rejected = {
+      truncated: valid.slice(0, -1),
+      "another entrypoint": JSON.stringify({ layoutVersion: 1, entrypoint: "other.exe", version: "1.0.0" }),
+      "another layout version": JSON.stringify({ layoutVersion: 2, entrypoint: "codex.exe", version: "1.0.0" }),
+    };
+    for (const [why, text] of Object.entries(rejected)) {
+      expect(text, why).not.toBe(valid);
+      files.set(manifest, text);
+      const host = check();
+      expect(host, why).toMatchObject({ path: `${dir}\\codex-code-mode-host.exe`, manifestRejected: manifest });
+      expect(host.manifest, why).toBeUndefined();
+      const e = thrown(() => checkCodeModeHostVersion(host, "1.0.0", fs.read));
+      expect(e, why).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "codeModeHostMismatch", at: host.path, version: "1.0.0" } });
+      expect(e?.message, why).toContain("not one Codex accepts");
+    }
     // Well formed, it is WinGet's package: its release is checked.
-    files.set(`${dir}\\codex-package.json`, '{"layoutVersion":1,"entrypoint":"codex.exe","version":"1.0.0"}');
-    const ok = checkCodeModeHost(`${dir}\\codex.exe`, { platform: "win32", fs, isFile: fs.isFile });
-    expect(ok).toMatchObject({ manifest: `${dir}\\codex-package.json` });
+    files.set(manifest, valid);
+    const ok = check();
+    expect(ok).toMatchObject({ manifest });
     expect(ok.manifestRejected).toBeUndefined();
     expect(() => checkCodeModeHostVersion(ok, "1.0.0", fs.read)).not.toThrow();
+  });
+
+  /** A fake file system of `files` and `dirs`, plus `manifest` as a dangling link or a folder (`isFile`/`isDir`, which follow links, miss the link). */
+  const withEntry = (files: readonly string[], dirs: readonly string[], manifest: string, kind: "link" | "folder"): HostFs => {
+    const dir = (p: string) => dirs.includes(p) || (kind === "folder" && p === manifest);
+    return { isFile: (p) => files.includes(p), isDir: dir, read: () => undefined, realpath: (p) => (files.includes(p) || dir(p) ? p : undefined), exists: (p) => files.includes(p) || dirs.includes(p) || p === manifest };
+  };
+
+  test("a_present_but_unusable_manifest_is_never_package_less_in_any_layout", () => {
+    // Codex review of ed5b71bb3: a dangling `codex-package.json` gave no layout, and the usable
+    // sibling host was accepted as a package-less one, with no release check.
+    const layouts: readonly { name: string; platform: NodeJS.Platform; codex: string; host: string; dirs: string[]; manifest: string }[] = [
+      { name: "WinGet flat", platform: "win32", codex: "C:\\w\\codex.exe", host: "C:\\w\\codex-code-mode-host.exe", dirs: ["C:\\w"], manifest: "C:\\w\\codex-package.json" },
+      { name: "Windows bin", platform: "win32", codex: "C:\\p\\bin\\codex.exe", host: "C:\\p\\bin\\codex-code-mode-host.exe", dirs: ["C:\\p", "C:\\p\\bin"], manifest: "C:\\p\\codex-package.json" },
+      { name: "POSIX bin", platform: "linux", codex: "/p/bin/codex", host: "/p/bin/codex-code-mode-host", dirs: ["/p", "/p/bin"], manifest: "/p/codex-package.json" },
+      { name: "codex-resources", platform: "linux", codex: "/p/codex-resources/codex", host: "/p/codex-resources/codex-code-mode-host", dirs: ["/p", "/p/bin", "/p/codex-resources"], manifest: "/p/codex-package.json" },
+      { name: "macOS bundle", platform: "darwin", codex: "/p/CodexCLI.app/Contents/MacOS/codex", host: "/p/CodexCLI.app/Contents/MacOS/codex-code-mode-host", dirs: ["/p", "/p/bin", "/p/CodexCLI.app/Contents/MacOS"], manifest: "/p/codex-package.json" },
+    ];
+    for (const l of layouts) {
+      for (const kind of ["link", "folder"] as const) {
+        const why = `${l.name}, ${kind}`;
+        const fs = withEntry([l.codex, l.host], l.dirs, l.manifest, kind);
+        const host = checkCodeModeHost(l.codex, { platform: l.platform, fs, isFile: fs.isFile });
+        expect(host, why).toMatchObject({ path: l.host, manifestRejected: l.manifest });
+        expect(host.manifest, why).toBeUndefined();
+        const e = thrown(() => checkCodeModeHostVersion(host, "1.0.0", fs.read));
+        expect(e, why).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "codeModeHostMismatch", at: l.host, version: "1.0.0" } });
+        expect(e?.message, why).toContain("not one Codex accepts");
+      }
+      // No entry there at all: no package, presence only.
+      const none: HostFs = { ...withEntry([l.codex, l.host], l.dirs, l.manifest, "link"), exists: (p) => p === l.codex || p === l.host || l.dirs.includes(p) };
+      const bare = checkCodeModeHost(l.codex, { platform: l.platform, fs: none, isFile: none.isFile });
+      expect(bare.manifestRejected, l.name).toBeUndefined();
+      expect(() => checkCodeModeHostVersion(bare, "1.0.0", none.read), l.name).not.toThrow();
+    }
+  });
+
+  test.skipIf(NO_FAKE || WIN)("a_dangling_or_folder_manifest_beside_a_posix_package_refuses_detection", async () => {
+    const p = pkg("dangling");
+    unlinkSync(p.manifest);
+    symlinkSync(join(tmp, "gone.json"), p.manifest);
+    let e = await failure(detectCodex(searched(p.bin)));
+    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "codex", reason: "codeModeHostMismatch", at: p.host, version: PIN } });
+    expect(e.message).toContain("not one Codex accepts");
+    unlinkSync(p.manifest);
+    mkdirSync(p.manifest);
+    invalidateCodexDetection();
+    e = await failure(detectCodex(searched(p.bin)));
+    expect(e).toMatchObject({ details: { reason: "codeModeHostMismatch", at: p.host } });
+    expect(e.message).toContain("not one Codex accepts");
+  });
+
+  test.skipIf(NO_FAKE || WIN)("a_launch_refuses_a_posix_manifest_turned_into_a_dangling_link", () => {
+    const p = pkg("relink");
+    const checked = checkCodeModeHost(realpathSync(p.bin), { platform: process.platform });
+    expect(recheckCodeModeHost(checked, process.platform)).toBe(p.host);
+    unlinkSync(p.manifest);
+    symlinkSync(join(tmp, "gone.json"), p.manifest);
+    const e = thrown(() => recheckCodeModeHost(checked, process.platform));
+    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "binaryChanged", at: p.host } });
+    expect(e?.message).toContain("does not accept is now at");
+  });
+
+  test("a_windows_launch_refuses_a_sibling_manifest_that_appeared_after_a_package_less_detection", () => {
+    // The host's path maps to a real file, so the recheck can take its identity.
+    const real = join(tmp, "host.exe");
+    writeFileSync(real, "");
+    const dir = "C:\\w";
+    const [codex, host, manifest] = [`${dir}\\codex.exe`, `${dir}\\codex-code-mode-host.exe`, `${dir}\\codex-package.json`];
+    const files = new Map<string, string>([
+      [codex, ""],
+      [host, ""],
+    ]);
+    let dangling = false;
+    const fs: HostFs = {
+      isFile: (p) => files.has(p),
+      isDir: (p) => p === dir,
+      read: (p) => files.get(p),
+      realpath: (p) => (p === host ? real : files.has(p) || p === dir ? p : undefined),
+      exists: (p) => files.has(p) || p === dir || (dangling && p === manifest),
+    };
+    const checked = checkCodeModeHost(codex, { platform: "win32", fs, isFile: fs.isFile });
+    expect(checked.manifest).toBeUndefined();
+    expect(checked.manifestRejected).toBeUndefined();
+    expect(recheckCodeModeHost(checked, "win32", fs)).toBe(real);
+    const refused = (why: string, expected: string) => {
+      const e = thrown(() => recheckCodeModeHost(checked, "win32", fs));
+      expect(e, why).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "binaryChanged", at: host } });
+      expect(e?.message, why).toContain(expected);
+    };
+    dangling = true;
+    refused("a dangling link", `does not accept is now at ${manifest}`);
+    dangling = false;
+    files.set(manifest, '{"layoutVersion":1,"entrypoint":"other.exe","version":"1.0.0"}');
+    refused("another entrypoint", `does not accept is now at ${manifest}`);
+    files.set(manifest, '{"layoutVersion":1,"entrypoint":"codex.exe","version":"1.0.0"}');
+    refused("a valid package", `its codex's package is now ${dir}`);
+    files.delete(manifest);
+    expect(recheckCodeModeHost(checked, "win32", fs)).toBe(real);
   });
 
   test.skipIf(NO_FAKE || WIN)("a_launch_recomputes_the_hosts_package", () => {
