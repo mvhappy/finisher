@@ -26,7 +26,7 @@ import { closeLiveRigs, type LiveRig, liveRig, liveRoots } from "../library/supp
 import { registerTestStageKind, type Seen, type TestStageKnobs, testStage } from "../library/support/stages.ts";
 import { RUN_ANALYZER } from "./analysis-run-rig.ts";
 import { ANALYZER, GRANTS, ID, installProbe, MODEL as COLD_MODEL, probeDir, TRANSCRIPT, VERSION, writes } from "./plugin-cold-rig.ts";
-import { deadline } from "./hang-guard.ts";
+import { deadline, poll } from "./hang-guard.ts";
 
 export const ACTOR = { kind: "local", id: "test" } as const;
 export const WAIT = 60_000;
@@ -223,8 +223,9 @@ export async function closeStageRigs(): Promise<void> {
 
 export async function eventually<A>(f: () => Promise<A | undefined | false> | A | undefined | false, ms = WAIT): Promise<A> {
   const end = deadline(ms);
+  const previous = {};
   for (;;) {
-    const v = await f();
+    const v = await poll(f, previous);
     if (v !== undefined && v !== false) return v;
     if (Date.now() > end) throw new Error("condition not met in time");
     await new Promise((r) => setTimeout(r, 50));

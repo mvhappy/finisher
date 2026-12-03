@@ -20102,7 +20102,7 @@
     },
     "ShmRefused": {
       "additionalProperties": false,
-      "description": "`SHM_REFUSED` (sub-project 6 spec §17): a job's mapped or staged `file` failed `fin-shm`'s\nchecks; `reason`: `link`, `hardLinked`, `notRegular`, `overCap`, `sizeMismatch`, `truncated`,\n`changed`, `exists`, `cancelled`, `io` (with the OS error as `cause`) …. A staged matte chunk\nnames its `producer` (or null), `media.matte.encode` a chunk's `size` and the `cap`. A job's\ncommit names the file relative to the job; a worker adds its `fix`, a frame feed's job the\n`job`.",
+      "description": "`SHM_REFUSED` (sub-project 6 spec §17): a job's mapped or staged `file` failed `fin-shm`'s\nchecks; `reason`: `link`, `hardLinked`, `notRegular`, `overCap`, `sizeMismatch`, `truncated`,\n`changed`, `exists`, `cancelled`, `io` (with the OS error as `cause`) …. A staged matte chunk\nnames its `producer` (or null), `media.matte.encode` a chunk's `size` and the `cap`. A job's\ncommit names the file relative to the job; a worker adds its `fix`, a frame feed's job the\n`job`. `cleanup: \"failed\"` says something the refused commit made could not be removed and\nmay remain (a confined export commit, #1057).",
       "properties": {
         "asset": {
           "type": [
@@ -20119,6 +20119,12 @@
           ]
         },
         "cause": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cleanup": {
           "type": [
             "string",
             "null"
