@@ -1,5 +1,7 @@
 // The evidence for Codex's code-mode host (#831, Codex review of fb9170507; spec 7 §4.6,
-// `codex/host.ts`): the package manifest is granted at its own path only, never a link's target.
+// `codex/host.ts`): the package manifest is granted at its own path only, never a link's target;
+// the release a manifest names is required, the host is the codex's own package's, and both are
+// checked again at launch.
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +10,7 @@ import { sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { type CodexDetectDeps, detectCodex, invalidateCodexDetection } from "../src/agent/codex/detect.ts";
-import { checkCodeModeHost, codeModeHostName, codexLaunchGuard } from "../src/agent/codex/host.ts";
+import { checkCodeModeHost, checkCodeModeHostVersion, codeModeHostName, codexLaunchGuard, recheckCodeModeHost } from "../src/agent/codex/host.ts";
 import { type PinDeps, pinnedCodexVersion } from "../src/agent/codex/pin.ts";
 import { openSessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
@@ -130,3 +132,81 @@ describe("the package manifest: its own file at the package, never a link's targ
   });
 });
 
+/** What `f` throws, else `undefined`. */
+function thrown(f: () => unknown): FinError | undefined {
+  try {
+    f();
+  } catch (e) {
+    return e as FinError;
+  }
+  return undefined;
+}
+
+describe("the release evidence fails closed (blocker 3)", () => {
+  test("an_empty_malformed_or_versionless_manifest_is_a_mismatch", () => {
+    const h = { path: "/a/bin/codex-code-mode-host", codex: "/a/bin/codex", manifest: "/a/codex-package.json" };
+    for (const text of [undefined, "", "{", "null", "[]", "{}", '{"version":""}', '{"version":7}', '{"version":"latest"}']) {
+      const e = thrown(() => checkCodeModeHostVersion(h, "1.0.0", () => text));
+      expect(e, String(text)).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "codeModeHostMismatch", at: h.path, version: "1.0.0" } });
+      expect(e?.message, String(text)).toContain("names no release");
+    }
+    expect(() => checkCodeModeHostVersion(h, "1.0.0", () => '{"version":"1.0.0"}')).not.toThrow();
+    // No package at all: presence only.
+    expect(() => checkCodeModeHostVersion({ path: "/a/codex-code-mode-host", codex: "/a/codex" }, "1.0.0", () => undefined)).not.toThrow();
+  });
+
+  test.skipIf(NO_FAKE || WIN)("an_empty_manifest_refuses_detection", async () => {
+    const p = pkg("empty");
+    writeFileSync(p.manifest, "");
+    const e = await failure(detectCodex(searched(p.bin)));
+    expect(e).toMatchObject({ details: { reason: "codeModeHostMismatch", at: p.host, version: PIN } });
+  });
+
+  test.skipIf(NO_FAKE || WIN)("a_codex_of_no_package_whose_host_links_into_a_package_is_a_mismatch", async () => {
+    // A bare `codex` (no manifest beside its folder); its host a link into an npm package of the same release.
+    const bare = join(tmp, "bare");
+    mkdirSync(bare, { mode: 0o755 });
+    const bin = installFakeCodex(bare, tmp, { observed: join(bare, "observed.json"), version: PIN });
+    const other = pkg("other");
+    unlinkSync(join(bare, HOST));
+    symlinkSync(other.host, join(bare, HOST));
+    const e = await failure(detectCodex(searched(bin)));
+    expect(e).toMatchObject({ details: { reason: "codeModeHostMismatch", at: join(bare, HOST), version: PIN } });
+    expect(e.message).toContain(`another Codex package (${other.pkg})`);
+  });
+
+  test.skipIf(NO_FAKE || WIN)("a_launch_rechecks_the_manifest: its release, its file, a link, its absence", () => {
+    const p = pkg("relaunch");
+    const real = realpathSync(p.bin);
+    const fresh = () => checkCodeModeHost(real, { platform: process.platform });
+    let checked = fresh();
+    expect(checked).toMatchObject({ manifest: p.manifest, manifestVersion: PIN, manifestIdentity: expect.anything() });
+    expect(recheckCodeModeHost(checked, process.platform)).toBe(p.host);
+    const changed = (why: string) => {
+      const e = thrown(() => recheckCodeModeHost(checked, process.platform));
+      expect(e, why).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "binaryChanged", at: p.host } });
+      expect(e?.message, why).toContain(why);
+    };
+    // Another release written in place (same inode, new contents).
+    writeFileSync(p.manifest, JSON.stringify({ layoutVersion: 1, version: "0.1.0" }));
+    changed("is another file now");
+    // The same text, a new file: the identity decides.
+    checked = fresh();
+    const text = JSON.stringify({ layoutVersion: 1, version: PIN });
+    writeFileSync(p.manifest, text);
+    checked = fresh();
+    unlinkSync(p.manifest);
+    writeFileSync(p.manifest, text);
+    changed("is another file now");
+    // A link at the manifest's path, to a file of the same release elsewhere.
+    checked = fresh();
+    const elsewhere = join(tmp, "elsewhere.json");
+    writeFileSync(elsewhere, text);
+    unlinkSync(p.manifest);
+    symlinkSync(elsewhere, p.manifest);
+    changed("no longer a regular file there");
+    // Gone: Codex would see no package.
+    unlinkSync(p.manifest);
+    changed("its codex's package is now none");
+  });
+});

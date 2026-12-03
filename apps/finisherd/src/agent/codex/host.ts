@@ -16,11 +16,12 @@
 // - **Rechecked** (`recheckCodeModeHost`): before the probe and the session spawn, and as each
 //   spawn's last step before the exec (`codexLaunchGuard`): resolved again (the same path), the
 //   path checked again hop by hop (`checkedTarget`: a repointed link is seen), to the same file
-//   with the same identity; else `{reason: binaryChanged}`. At the exec it is resolved with the
-//   child's own `CODEX_HOME` too, which Finisher always sets (`childCodexHome`: none, or one with
-//   which Codex would pick another host, is `codeModeHostHome`). Codex
-//   starts the host lazily, at the first code-mode call, after Finisher's last check: a file
-//   swapped in between is a residual.
+//   with the same identity, and the release evidence (the same package, its manifest the same
+//   regular file, by identity, naming the same release); else `{reason: binaryChanged}`. At the
+//   exec it is resolved with the child's own `CODEX_HOME` too, which Finisher always sets
+//   (`childCodexHome`: none, or one with which Codex would pick another host, is
+//   `codeModeHostHome`). Codex starts the host lazily, at the first code-mode call, after
+//   Finisher's last check: a file swapped in between is a residual.
 // - **Granted** to the session's sandbox (`codexLaunchGuard`), never the probe's (it starts none),
 //   only from the resolver's answer for the detected, trusted `codex` (the trust binding the agent
 //   profile relies on, `profile/codex_install.rs`): as the spawn's `helper`, so a standalone
@@ -30,14 +31,14 @@
 //   profile grants each only where the launched `codex`'s Codex looks for it. One in any other
 //   path the session's profile denies is `{reason: codeModeHostDenied}` (`hostDeniedRefusal`).
 // - **Matching**: the host carries no version (neither a flag nor an embedded string; 0.167.1's
-//   and 0.172.0's were searched), so the release is read from a `codex-package.json`: that of the
-//   package the host's own file (links followed) lies in, else the `codex`'s package's when the
-//   file lies inside it (`hostRelease`); a semver core other than `codex --version`'s is
-//   `PROVIDER_UNAVAILABLE {reason: codeModeHostMismatch, at, version, reported}`. A host linked
-//   into another install is so checked by that install's release, and one linked out of the
-//   `codex`'s package to a file of no package is refused (`codeModeHostMismatch`, no `reported`).
-//   That catches a `codex` replaced by another release in a package, not a host file copied in
-//   from another release; an install without a manifest is checked for presence only.
+//   and 0.172.0's were searched), so the release is the `codex`'s package's `codex-package.json`,
+//   and the host must be that package's: its own file (links followed) inside it and in no other
+//   package (`hostPlacement`). `PROVIDER_UNAVAILABLE {reason: codeModeHostMismatch, at, version}`
+//   (with `reported` for another release) when the manifest is a link, names no semver release
+//   (empty, malformed, no `version`) or another core than `codex --version`'s, or the host lies in
+//   another package (a cross-package link) or outside the `codex`'s. That catches a `codex`
+//   replaced by another release in a package, not a host file copied in from another release; an
+//   install without a manifest (and a host in no package) is checked for presence only.
 //
 // Each refusal's fix names the repair for the install kind the path shows (npm, pnpm, mise,
 // Homebrew, Codex's standalone installer).
@@ -69,10 +70,13 @@ export interface CodexHost {
   readonly codexHome?: string;
   /** The `codex`'s package's manifest (`codex-package.json`), which Codex's resolver tests (granted to a session with the host). */
   readonly manifest?: string;
-  /** The manifest naming the release of the host's own file (`hostRelease`); none: presence only. */
-  readonly release?: string;
+  /** The manifest's identity and its `version` as detection read them (`recheckCodeModeHost` compares both). */
+  readonly manifestIdentity?: CliIdentity;
+  readonly manifestVersion?: string;
   /** The host's file lies outside the `codex`'s package and in no package of its own: no release vouches for it. */
   readonly unplaced?: true;
+  /** The host's file lies in another Codex package than the `codex`'s (a cross-package link): that package. */
+  readonly foreign?: string;
   /** The `codex`'s package manifest is not a regular file at its own path (a link): the install is broken. */
   readonly manifestLinked?: true;
 }
@@ -93,22 +97,24 @@ const unavailable = (message: string, reason: string, real: string, host: string
   finError("PROVIDER_UNAVAILABLE", message, { harness: HARNESS, reason, at: host, ...more }, repair(real, host));
 
 /**
- * The package the canonical host file `real` lies in, by Codex's package shapes (`bin`,
- * `codex-resources`, `CodexCLI.app/Contents/MacOS` beside the package's `codex-package.json`; on
- * Windows also a folder holding one), else the `codex`'s package (`layout`) when `real` lies
- * inside it: `{release}` its manifest; neither: `{unplaced}` when the `codex` has a package, else
- * nothing (presence only).
+ * Where the canonical host file `real` lies against the `codex`'s package (`layout`): its own
+ * package by Codex's package shapes (`bin`, `codex-resources`, `CodexCLI.app/Contents/MacOS`
+ * beside the package's `codex-package.json`; on Windows also a folder holding one) must be the
+ * `codex`'s (else `{foreign}`: a cross-package link, or a package host beside a `codex` of none),
+ * and a `codex` with a package needs the file inside it (else `{unplaced}`). Nothing: the host is
+ * the `codex`'s package's, or neither has one (presence only).
  */
-function hostRelease(real: string, layout: CodexLayout | undefined, platform: NodeJS.Platform, fs: HostFs): { release?: string; unplaced?: true } {
+function hostPlacement(real: string, layout: CodexLayout | undefined, platform: NodeJS.Platform, fs: HostFs): { unplaced?: true; foreign?: string } {
   const p = platform === "win32" ? win32 : posix;
   const dir = p.dirname(real);
   const name = p.basename(dir);
   const bundle = p.dirname(p.dirname(dir));
   const pkg =
     name === "bin" || name === "codex-resources" ? p.dirname(dir) : name === "MacOS" && p.basename(p.dirname(dir)) === "Contents" && p.basename(bundle) === "CodexCLI.app" ? p.dirname(bundle) : platform === "win32" ? dir : undefined;
-  if (pkg !== undefined && fs.isFile(p.join(pkg, MANIFEST))) return { release: p.join(pkg, MANIFEST) };
+  const own = pkg !== undefined && fs.isFile(p.join(pkg, MANIFEST)) ? pkg : undefined;
+  if (own !== undefined && own !== layout?.packageDir) return { foreign: own };
   if (layout === undefined) return {};
-  return under(real, layout.packageDir, platform) ? { release: p.join(layout.packageDir, MANIFEST) } : { unplaced: true };
+  return under(real, layout.packageDir, platform) ? {} : { unplaced: true };
 }
 
 export interface CodexHostDeps {
@@ -144,8 +150,12 @@ export function checkCodeModeHost(real: string, deps: CodexHostDeps): CodexHost 
   const manifest = r.layout === undefined ? undefined : (deps.platform === "win32" ? win32 : posix).join(r.layout.packageDir, MANIFEST);
   // The manifest is read and granted at its own path: a link there (to any file) is a broken install.
   const linked = manifest !== undefined && fs.realpath(manifest) !== manifest;
-  const base = { path: host, codex: real, ...(deps.codexHome === undefined ? {} : { codexHome: deps.codexHome }), ...(manifest === undefined ? {} : { manifest }), ...(linked ? { manifestLinked: true as const } : {}) };
-  const placed = (checked: { real: string }) => ({ ...base, ...hostRelease(checked.real, r.layout, deps.platform, fs), ...checked });
+  // Its identity and release as read now: the launch's recheck wants both unchanged.
+  const mIdentity = manifest === undefined ? undefined : cliIdentity(manifest);
+  const mVersion = versionIn(manifest, fs.read);
+  const evidence = { ...(mIdentity === undefined ? {} : { manifestIdentity: mIdentity }), ...(mVersion === undefined ? {} : { manifestVersion: mVersion }) };
+  const base = { path: host, codex: real, ...(deps.codexHome === undefined ? {} : { codexHome: deps.codexHome }), ...(manifest === undefined ? {} : { manifest }), ...(linked ? { manifestLinked: true as const } : {}), ...evidence };
+  const placed = (checked: { real: string }) => ({ ...base, ...hostPlacement(checked.real, r.layout, deps.platform, fs), ...checked });
   if (!r.found || !(deps.isFile ?? defaultIsFile(deps.platform))(host)) {
     throw unavailable(`Codex's code-mode host is missing from your Codex install (Codex would start ${host}); without it a Codex session has no tools`, "codeModeHostMissing", real, host);
   }
@@ -162,7 +172,7 @@ export function checkCodeModeHost(real: string, deps: CodexHostDeps): CodexHost 
 }
 
 /** `codex-package.json`'s version, else `undefined`. */
-function manifestVersion(path: string | undefined, read: (p: string) => string | undefined): string | undefined {
+function versionIn(path: string | undefined, read: (p: string) => string | undefined): string | undefined {
   const text = path === undefined ? undefined : read(path);
   if (text === undefined) return undefined;
   try {
@@ -173,16 +183,19 @@ function manifestVersion(path: string | undefined, read: (p: string) => string |
   }
 }
 
+const posixOrWin = (p: string) => (/^[a-z]:\\|^\\\\/i.test(p) ? win32 : posix);
+
 /** A version's semver core (`major.minor.patch`), prerelease and build metadata left out. */
 const core = (v: string) => /^v?(\d+)\.(\d+)\.(\d+)/.exec(v.trim())?.slice(1, 4).map(Number).join(".");
 
 /**
- * Throws `PROVIDER_UNAVAILABLE {reason: codeModeHostMismatch}` when the manifest naming the host
- * file's release (`release`, else the `codex`'s package's `manifest`) names another release
- * (semver core) than `codex --version` printed (`version`), or when no release vouches for a host
- * linked out of the `codex`'s package (`unplaced`; module docs).
+ * Throws `PROVIDER_UNAVAILABLE {reason: codeModeHostMismatch}` when the `codex`'s package manifest
+ * (`manifest`) is a link, names no release (empty, malformed, no semver `version`) or another
+ * release (semver core) than `codex --version` printed (`version`), or when the host's file lies
+ * outside that package (`unplaced`) or in another package (`foreign`; module docs). No package:
+ * presence only.
  */
-export function checkCodeModeHostVersion(host: Pick<CodexHost, "path" | "codex" | "manifest"> & Partial<Pick<CodexHost, "real" | "release" | "unplaced" | "manifestLinked">>, version: string, read: (p: string) => string | undefined = NODE_HOST_FS.read): void {
+export function checkCodeModeHostVersion(host: Pick<CodexHost, "path" | "codex" | "manifest"> & Partial<Pick<CodexHost, "real" | "unplaced" | "foreign" | "manifestLinked">>, version: string, read: (p: string) => string | undefined = NODE_HOST_FS.read): void {
   const file = host.real !== undefined && host.real !== host.path ? ` (${host.real})` : "";
   if (host.manifestLinked === true) {
     throw unavailable(`Codex's package manifest ${host.manifest} is a link, not the package's own file, so no release vouches for the code-mode host at ${host.path} beside codex ${version}`, "codeModeHostMismatch", host.codex, host.path, { version });
@@ -190,8 +203,16 @@ export function checkCodeModeHostVersion(host: Pick<CodexHost, "path" | "codex" 
   if (host.unplaced === true) {
     throw unavailable(`Codex's code-mode host at ${host.path}${file} lies outside the codex's package and in no Codex package, so no release vouches for it beside codex ${version}`, "codeModeHostMismatch", host.codex, host.path, { version });
   }
-  const reported = manifestVersion(host.release ?? host.manifest, read);
-  if (reported === undefined || core(reported) === undefined || core(reported) === core(version)) return;
+  if (host.foreign !== undefined) {
+    const own = host.manifest === undefined ? "a codex of no package" : `the codex's package ${posixOrWin(host.manifest).dirname(host.manifest)}`;
+    throw unavailable(`Codex's code-mode host at ${host.path}${file} lies in another Codex package (${host.foreign}) than ${own}, so its release is not the codex's ${version}`, "codeModeHostMismatch", host.codex, host.path, { version });
+  }
+  if (host.manifest === undefined) return;
+  const reported = versionIn(host.manifest, read);
+  if (reported === undefined || core(reported) === undefined) {
+    throw unavailable(`Codex's package manifest ${host.manifest} names no release (no semver version in it), so nothing vouches for the code-mode host at ${host.path}${file} beside codex ${version}`, "codeModeHostMismatch", host.codex, host.path, { version });
+  }
+  if (core(reported) === core(version)) return;
   throw unavailable(`Codex's code-mode host at ${host.path}${file} came with Codex ${reported}, but the codex beside it is ${version}: the install is incomplete or mixed`, "codeModeHostMismatch", host.codex, host.path, { version, reported });
 }
 
@@ -232,7 +253,17 @@ export function recheckCodeModeHost(host: CodexHost | undefined, platform: NodeJ
   }
   const changed = (why: string) =>
     finError("PROVIDER_UNAVAILABLE", `Codex's code-mode host changed since Finisher checked it (${host.path}: ${why})`, { harness: HARNESS, reason: "binaryChanged", at: host.path }, repair(host.codex, host.path));
-  if (resolveCodeModeHost(host.codex, platform, host.codexHome, fs).path !== host.path) throw changed("Codex would now start another file");
+  const again = resolveCodeModeHost(host.codex, platform, host.codexHome, fs);
+  if (again.path !== host.path) throw changed("Codex would now start another file");
+  // The release evidence too: the same package, its manifest the same regular file naming the same release.
+  const manifest = again.layout === undefined ? undefined : (platform === "win32" ? win32 : posix).join(again.layout.packageDir, MANIFEST);
+  if (manifest !== host.manifest) throw changed(`its codex's package is now ${manifest === undefined ? "none" : (platform === "win32" ? win32 : posix).dirname(manifest)}`);
+  if (manifest !== undefined) {
+    if (fs.realpath(manifest) !== manifest || !fs.isFile(manifest)) throw changed(`its package manifest ${manifest} is no longer a regular file there`);
+    if (host.manifestIdentity === undefined || !sameIdentity(host.manifestIdentity, cliIdentity(manifest))) throw changed(`its package manifest ${manifest} is another file now`);
+    const now = versionIn(manifest, fs.read);
+    if (now === undefined || host.manifestVersion === undefined || core(now) === undefined || core(now) !== core(host.manifestVersion)) throw changed(`its package manifest ${manifest} names another release now`);
+  }
   if (child !== undefined) {
     const own = childCodexHome(child, platform, fs);
     if ("problem" in own) {

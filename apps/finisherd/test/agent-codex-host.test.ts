@@ -185,12 +185,12 @@ describe("the code-mode host beside the user's Codex (#831)", () => {
     expect(e.fix).toContain("npm install -g @openai/codex@latest");
     // No account read, so no session either; the line shows the version, unsupported.
     expect(await Effect.runPromise(codexProviderInfo(searched(fake.bin)))).toMatchObject({ detected: true, version: PIN, supported: false, problem: { code: "PROVIDER_UNAVAILABLE" } });
-    // No manifest, or one that does not parse: presence only.
+    // A manifest that does not parse names no release: a mismatch, never a pass (review of fb9170507).
     writeFileSync(join(pkg, "codex-package.json"), "{");
     invalidateCodexDetection();
-    expect(await Effect.runPromise(detectCodex(searched(fake.bin)))).toMatchObject({ version: PIN });
+    expect(await failure(detectCodex(searched(fake.bin)))).toMatchObject({ details: { reason: "codeModeHostMismatch", version: PIN } });
     const h = { path: "/a/bin/codex-code-mode-host", codex: "/a/bin/codex", manifest: "/a/codex-package.json" };
-    expect(() => checkCodeModeHostVersion(h, "1.0.0", () => undefined)).not.toThrow();
+    expect(() => checkCodeModeHostVersion(h, "1.0.0", () => '{"version":"1.0.0"}')).not.toThrow();
     // Not in a package: no manifest, presence only.
     expect(() => checkCodeModeHostVersion({ path: "/a/codex-code-mode-host", codex: "/a/codex" }, "1.0.0", () => '{"version":"0.1.0"}')).not.toThrow();
     // The semver core decides: build metadata and a prerelease tag are not another release.
@@ -198,7 +198,7 @@ describe("the code-mode host beside the user's Codex (#831)", () => {
     expect(() => checkCodeModeHostVersion(h, "1.0.0+build.7", () => '{"version":"1.0.1"}')).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "codeModeHostMismatch" }) }));
   });
 
-  test.skipIf(NO_FAKE || WIN)("a_host_linked_into_another_install_is_checked_by_that_install's_release (Codex review of 2e9457965)", async () => {
+  test.skipIf(NO_FAKE || WIN)("a_host_linked_into_another_install_is_a_mismatch_whatever_its_release (Codex reviews of 2e9457965, fb9170507)", async () => {
     // Install A (this release) and install B (another), each a package with its manifest; A's host is a link to B's.
     const pkg = (name: string, version: string) => {
       const dir = join(tmp, name, "pkg");
@@ -214,14 +214,15 @@ describe("the code-mode host beside the user's Codex (#831)", () => {
     writeFileSync(hostB, "", { mode: 0o755 });
     unlinkSync(hostA);
     symlinkSync(hostB, hostA);
-    // The trust check accepts the chain and the identity is B's file; its release is B's.
+    // The trust check accepts the chain and the identity is B's file: another package than the codex's.
     const e = await failure(detectCodex(searched(fake.bin)));
-    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "codeModeHostMismatch", at: hostA, version: PIN, reported: "0.166.0" } });
+    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "codeModeHostMismatch", at: hostA, version: PIN } });
     expect(e.message).toContain(hostB);
-    // B of the same release: one release's host, accepted.
+    expect(e.message).toContain("another Codex package");
+    // B of the same release: still another package, refused (a cross-package link).
     writeFileSync(join(b, "codex-package.json"), JSON.stringify({ layoutVersion: 1, version: PIN }));
     invalidateCodexDetection();
-    expect(await Effect.runPromise(detectCodex(searched(fake.bin)))).toMatchObject({ host: { path: hostA, real: hostB } });
+    expect(await failure(detectCodex(searched(fake.bin)))).toMatchObject({ details: { reason: "codeModeHostMismatch", at: hostA } });
     // A host linked out of A's package to a file of no package: no release to vouch for it.
     const loose = join(tmp, "loose");
     mkdirSync(loose, { mode: 0o755 });
