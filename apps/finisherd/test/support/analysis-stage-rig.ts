@@ -43,11 +43,11 @@ export const STAGE_ANALYZER = {
 };
 
 /**
- * The analyzer's defaults that make each job sleep `ms` first (a job to catch while it runs). With
- * `release`, the sleep ends early once the test called `rig.release(release)`: the job it caught
- * is over, and the next run need not wait.
+ * The analyzer's defaults that hold each job, running, until the test calls `rig.release(release)`
+ * (a job to catch while it runs; no run time is a window, #1028). Once released, a job caught
+ * earlier ends, and the next run need not wait.
  */
-export const sleeping = (ms: number, release?: string) => ({ n: 1, probe: writes(TRANSCRIPT, { sleepMs: ms, ...(release === undefined ? {} : { release }) }) });
+export const holding = (release: string) => ({ n: 1, probe: writes(TRANSCRIPT, { release }) });
 
 /** A whole `ModelRef` (fin-node's model store refuses one without `purpose`). */
 export const MODEL = { ...COLD_MODEL, purpose: "model.vad" };
@@ -206,7 +206,7 @@ export interface StageRig {
   setEnabled(on: boolean): void;
   /** Closes the stages and starts new ones over the same deps (a server restart, as the stages see it). */
   restart(): Promise<AnalysisStages>;
-  /** Ends the sleep of every `sleeping(ms, name)` job, running or to come. */
+  /** Ends the hold of every `holding(name)` job, running or to come. */
   release(name: string): void;
 }
 
