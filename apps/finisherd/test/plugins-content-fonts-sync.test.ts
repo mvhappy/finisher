@@ -72,6 +72,36 @@ describe("font catalogs sync", () => {
     expect(m.state()).toEqual([]);
   });
 
+  test("the key and the set sent are one reading of the policy (8I review B2)", async () => {
+    const m = manager();
+    // A pack read that waits until released, so the policy can change while it is pending.
+    let reading: Promise<void> | undefined;
+    const slow = { packContent: async () => (await reading, JSON.stringify({ fontCatalogs: ["{}"], captionStyles: [], formatTemplates: [] })) } as never;
+    const content = makeContent({ native: slow, tables, fonts: m.sink });
+    let banned = true;
+    content.useForbidden((kind, id) => banned && kind === "fontCatalogs" && id === PACK);
+    // Banned at the start of the sync; lifted while its read is pending.
+    let release = () => {};
+    reading = new Promise<void>((r) => {
+      release = r;
+    });
+    const sync = Effect.runPromise(content.sync());
+    await Promise.resolve();
+    banned = false;
+    release();
+    await sync;
+    expect(m.state()).toEqual([]);
+    // The ban is back: nothing to change, and the manager holds no catalog of the pack.
+    banned = true;
+    reading = undefined;
+    await Effect.runPromise(content.sync());
+    expect(m.state()).toEqual([]);
+    // Lifted: the next sync sends it.
+    banned = false;
+    await Effect.runPromise(content.sync());
+    expect(m.state()).toEqual([PACK]);
+  });
+
   test("a replacement the manager refuses fails the fonts read, and is tried again", async () => {
     const m = manager();
     const content = makeContent({ native, tables, fonts: m.sink });

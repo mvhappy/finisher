@@ -183,7 +183,10 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
         return full !== undefined && serving(full) ? [full] : [];
       });
       rows.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-      const fontsOf = (id: string): boolean => forbidden?.("fontCatalogs", id) !== true;
+      // One reading of what is forbidden, before the reads: the key and the set sent are both of
+      // it (8I review), so the manager never holds a set under a key that says otherwise.
+      const allowed = new Map(rows.map((r) => [r.id, forbidden?.("fontCatalogs", r.id) !== true] as const));
+      const fontsOf = (id: string): boolean => allowed.get(id) === true;
       const key = JSON.stringify(rows.map((r) => [r.id, r.version, r.dir, fontsOf(r.id)]));
       if (key === applied) return;
       const found: ContentProblem[] = [];
