@@ -191,7 +191,7 @@ fn the_standalone_codex_host_is_granted_as_one_file_beside_the_program() {
     for os in [Os::Macos, Os::Linux] {
         let mut i = input(&root);
         i.cli_home = vec![root.join("codex-home")];
-        i.toolchains = vec![bin.clone(), host.clone(), manifest.clone()];
+        i.toolchains = vec![bin.clone(), host.clone()];
         i.program = Some(bin.clone());
         i.helper = Some(host.clone());
         i.package_manifest = Some(manifest.clone());
@@ -336,7 +336,6 @@ fn with_helper(root: &Path, bin: &Path, helper: &Path, m: Option<&PathBuf>) -> A
     let mut i = input(root);
     i.cli_home = vec![root.join("codex-home")];
     i.toolchains = vec![bin.to_path_buf(), helper.to_path_buf()];
-    i.toolchains.extend(m.cloned());
     i.program = Some(bin.to_path_buf());
     i.helper = Some(helper.to_path_buf());
     i.package_manifest = m.cloned();
@@ -415,7 +414,7 @@ fn the_launched_codexs_package_manifest_is_a_hole_and_no_other_file() {
     for os in [Os::Macos, Os::Linux] {
         let mut i = input(&root);
         i.cli_home = vec![root.join("codex-home")];
-        i.toolchains = vec![bin.clone(), host.clone(), manifest.clone()];
+        i.toolchains = vec![bin.clone(), host.clone()];
         i.program = Some(bin.clone());
         i.helper = Some(host.clone());
         i.package_manifest = Some(manifest.clone());
@@ -434,18 +433,24 @@ fn the_launched_codexs_package_manifest_is_a_hole_and_no_other_file() {
             under(&home, ".codex/auth.json"),
             bin.with_file_name("codex-package.json"),
         ] {
-            i.toolchains = vec![bin.clone(), bad.clone()];
+            i.toolchains = vec![bin.clone()];
             i.helper = None;
             i.package_manifest = Some(bad.clone());
             let e = refusal(agent_on(os, &i));
             assert!(
                 e.contains(&format!(
-                    "toolchains: {} is inside the denied path",
+                    "packageManifest: {} is not the launched program's package manifest",
                     bad.display()
                 )),
                 "{os:?} {bad:?}: {e}"
             );
         }
+        // Never as a toolchain too (blocker 2 of the review of fb9170507).
+        i.toolchains = vec![bin.clone(), manifest.clone()];
+        i.package_manifest = Some(manifest.clone());
+        let e = refusal(agent_on(os, &i));
+        assert!(e.contains("not a toolchain"), "{os:?}: {e}");
+        i.toolchains = vec![bin.clone()];
         // Only with a launched Codex.
         i.toolchains = vec![manifest.clone()];
         i.package_manifest = Some(manifest.clone());
@@ -459,6 +464,43 @@ fn the_launched_codexs_package_manifest_is_a_hole_and_no_other_file() {
         assert!(
             refusal(agent_on(os, &i)).contains("packageManifest"),
             "{os:?}"
+        );
+    }
+}
+
+#[test]
+fn a_manifest_outside_the_home_is_one_read_and_never_in_another_denied_path() {
+    // Codex review of fb9170507: the manifest is granted only as `packageManifest`, the launched
+    // program's own; outside the denied home that one file is read (not a hole), inside another
+    // denied path (`~/.ssh`) refused.
+    let root = PathBuf::from("/r");
+    let home = root.join("home");
+    let bin = root.join("opt/codex/bin/codex");
+    let manifest = root.join("opt/codex/codex-package.json");
+    for os in [Os::Macos, Os::Linux] {
+        let mut i = input(&root);
+        i.toolchains = vec![bin.clone()];
+        i.program = Some(bin.clone());
+        i.package_manifest = Some(manifest.clone());
+        let p = agent_on(os, &i).unwrap_or_else(|e| panic!("{os:?}: {e}"));
+        assert!(p.read_roots().contains(&manifest), "{os:?}");
+        assert!(p.files.is_empty(), "{os:?}: {:?}", p.files);
+        // An unrelated file named as it is no manifest of the program: refused.
+        i.package_manifest = Some(root.join("etc/notes.json"));
+        let e = refusal(agent_on(os, &i));
+        assert!(
+            e.contains("not the launched program's package manifest"),
+            "{os:?}: {e}"
+        );
+        // A program in `~/.ssh`'s shape: its manifest stays denied.
+        let ssh = home.join(".ssh/pkg");
+        i.toolchains = vec![];
+        i.program = Some(ssh.join("bin/codex"));
+        i.package_manifest = Some(ssh.join("codex-package.json"));
+        let e = refusal(agent_on(os, &i));
+        assert!(
+            e.contains("packageManifest: ") && e.contains("is inside the denied path"),
+            "{os:?}: {e}"
         );
     }
 }

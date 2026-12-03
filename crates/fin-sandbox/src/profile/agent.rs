@@ -138,10 +138,10 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     // Seatbelt's `literal`, Landlock's file rule, each refusing a missing, non-regular or
     // hard-linked file), never its folder, and only as the program this launch starts (the
     // launcher holds `argv[0]` to it), the one `helper` it starts itself and its package's
-    // manifest, each only where that program's Codex looks for it (Codex's code-mode host and
-    // `codex-package.json`, #831; `codex_install`): `auth.json` named as a toolchain, or a host
-    // of another install, is refused. Not on Windows, whose layer does not hold a file root to one
-    // file (owner O10).
+    // manifest (below), each only where that program's Codex looks for it (Codex's code-mode host
+    // and `codex-package.json`, #831; `codex_install`): `auth.json` named as a toolchain, or a
+    // host of another install, is refused. Not on Windows, whose layer does not hold a file root
+    // to one file (owner O10).
     let own_home: Vec<PathBuf> = if os == Os::Windows {
         vec![]
     } else {
@@ -154,8 +154,6 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
                 p == *t
                     || i.helper.as_ref() == Some(*t)
                         && codex_install::is_host_of(p, t, manifest, &own_home)
-                    || i.package_manifest.as_ref() == Some(*t)
-                        && codex_install::is_manifest_of(p, t)
             });
             launched && own_home.iter().any(|h| t.starts_with(h) && *t != h)
         });
@@ -166,7 +164,39 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
         .cloned()
         .collect();
     not_under("toolchains", install.iter().copied(), &beside)?;
-    let files: Vec<PathBuf> = install.into_iter().cloned().collect();
+    let mut files: Vec<PathBuf> = install.into_iter().cloned().collect();
+    // The package manifest comes only as `packageManifest`, never as a toolchain (Codex review of
+    // fb9170507: finisherd passes it at its own path, a regular file there, never a link's
+    // target), and only as the launched program's own package's: inside the denied home a file
+    // of the hole like the host, elsewhere an ordinary read of that one file, never in a denied
+    // path.
+    let mut manifest_read = None;
+    if let (Some(m), Some(p)) = (&i.package_manifest, &i.program) {
+        if !codex_install::is_manifest_of(p, m) {
+            return Err(PolicyError::input(
+                "packageManifest",
+                format!(
+                    "{} is not the launched program's package manifest",
+                    m.display()
+                ),
+            ));
+        }
+        if i.toolchains.contains(m) {
+            return Err(PolicyError::input(
+                "packageManifest",
+                format!(
+                    "{} is granted as packageManifest only, not a toolchain",
+                    m.display()
+                ),
+            ));
+        }
+        let hole = own_home.iter().any(|h| m.starts_with(h) && m != h);
+        not_under("packageManifest", [m], if hole { &beside } else { &deny })?;
+        if hole {
+            files.push(m.clone());
+        }
+        manifest_read = Some(m.clone());
+    }
     // Nor above one, or the home: a process's `extraRead` (the CLI's install, plan 7D Task 14)
     // is a toolchain, and `$HOME` or `/` there would grant all of it but `deny_read`. A secret
     // file (`secretFiles`, #189) may lie in one: it is carved out (Seatbelt's deeper deny,
@@ -203,6 +233,7 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     }
 
     let mut read: Vec<PathBuf> = i.toolchains.clone();
+    read.extend(manifest_read);
     read.extend(own);
     read.push(i.project_dir.clone());
     read.extend(i.library_roots.iter().cloned());

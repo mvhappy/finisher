@@ -100,6 +100,7 @@ import { withUserToolchains } from "./sandbox-toolchain.ts";
 import {
   canonical,
   checkInput,
+  ownFile,
   directServer,
   grantsOf,
   LAUNCHER_UNAVAILABLE,
@@ -488,9 +489,13 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
               // #831) may be granted inside its harness's own denied home (Codex's standalone install, #874).
               if (launched && platform !== "win32" && isAbsolute(argv[0]!)) input = { ...input, program: await canonical(argv[0]!) };
               if (input.program !== undefined && opts.helper !== undefined) input = { ...input, helper: await canonical(opts.helper) };
-              if (input.program !== undefined && opts.packageManifest !== undefined) input = { ...input, packageManifest: await canonical(opts.packageManifest) };
-              if (opts.extraRead !== undefined && opts.extraRead.length > 0) {
-                const extra = await Promise.all(opts.extraRead.map(canonical));
+              // The manifest at its own path, a regular file there: a link is never followed to grant its target (#831).
+              const manifest = opts.packageManifest === undefined ? undefined : await ownFile(opts.packageManifest);
+              if (input.program !== undefined && manifest !== undefined) input = { ...input, packageManifest: manifest };
+              // Windows has no `packageManifest`: that one checked file is the session's read grant.
+              const own = manifest !== undefined && launched && platform === "win32" ? [manifest] : [];
+              if ((opts.extraRead !== undefined && opts.extraRead.length > 0) || own.length > 0) {
+                const extra = [...(await Promise.all((opts.extraRead ?? []).map(canonical))), ...own];
                 input = { ...input, toolchains: [...input.toolchains!, ...extra] };
                 if (launched) {
                   checkInput(input, status.os);

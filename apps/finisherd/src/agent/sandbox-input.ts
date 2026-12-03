@@ -2,7 +2,7 @@
 // 7D Task 3b): the mode from the `agent` profile's status, the launcher's endpoint per OS, the
 // profile input's check and the Windows grant counting. `sandbox.ts` starts the processes
 // (through `sandbox/launch.ts`).
-import { realpath } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
 import type { FinError, Harness } from "@finisher/contracts";
 import type { AgentInput, FinEndpoint } from "@finisher/core-types";
@@ -68,10 +68,12 @@ export interface SpawnOptions {
    */
   readonly helper?: string;
   /**
-   * The program's package manifest, also in `extraRead` (Codex's `codex-package.json`, #831): its
-   * resolver tests it to find the package, and so the `helper`. Under the launcher, off Windows,
-   * the input's `packageManifest`, granted inside the harness's own denied CLI home on `helper`'s
-   * terms, only where the program's Codex looks for it.
+   * The program's package manifest (Codex's `codex-package.json`, #831), never in `extraRead`:
+   * its resolver tests it to find the package, and so the `helper`. It must be a regular file at
+   * this path (no link at it or above it: the spawn refuses one), passed as it is, never
+   * resolved. Under the launcher, off Windows, the input's `packageManifest`, which the agent
+   * profile grants only as the program's own package's manifest; on Windows, a read grant of
+   * that one file.
    */
   readonly packageManifest?: string;
 }
@@ -251,6 +253,22 @@ export function sandboxMode(m: SandboxMechanism, os: string, profile: "agent" | 
 }
 
 export const canonical = (p: string) => realpath(p).catch(() => p);
+
+/**
+ * `p` itself when it is a regular file at that very path (`lstat`, and no link above it: its
+ * realpath is `p`), else `PROVIDER_UNAVAILABLE {reason: codeModeHostMismatch}`: a Codex package
+ * manifest is granted as the file it is, never a link's target (#831).
+ */
+export async function ownFile(p: string): Promise<string> {
+  const [st, real] = await Promise.all([lstat(p).catch(() => undefined), realpath(p).catch(() => undefined)]);
+  if (st?.isFile() === true && real === p) return p;
+  throw finError(
+    "PROVIDER_UNAVAILABLE",
+    `Codex's package manifest ${p} is not a regular file at its own path${real !== undefined && real !== p ? ` (it leads to ${real})` : ""}, so the install is broken`,
+    { harness: "codex", reason: "codeModeHostMismatch", at: p },
+    "update or repair your Codex install (`npm install -g @openai/codex@latest`, or Codex's own installer again); then try again",
+  );
+}
 
 /** `p` is `dir` or inside it (both canonical). */
 export function within(p: string, dir: string): boolean {

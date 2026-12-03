@@ -21,12 +21,14 @@
 //   which Codex would pick another host, is `codeModeHostHome`). Codex
 //   starts the host lazily, at the first code-mode call, after Finisher's last check: a file
 //   swapped in between is a residual.
-// - **Granted** to the session's sandbox (`codexLaunchGuard`), never the probe's (it starts none):
-//   as the spawn's `helper`, so a standalone install's host inside the denied `~/.codex` is granted
-//   as that one file, as its `codex` is (#874's hole), with the `codex`'s package manifest
-//   (`packageManifest`), which Codex's resolver tests to find its package; the profile grants each
-//   only where the launched `codex`'s Codex looks for it. One in any other path the session's
-//   profile denies is `{reason: codeModeHostDenied}` (`hostDeniedRefusal`).
+// - **Granted** to the session's sandbox (`codexLaunchGuard`), never the probe's (it starts none),
+//   only from the resolver's answer for the detected, trusted `codex` (the trust binding the agent
+//   profile relies on, `profile/codex_install.rs`): as the spawn's `helper`, so a standalone
+//   install's host inside the denied `~/.codex` is granted as that one file, as its `codex` is
+//   (#874's hole), with the `codex`'s package manifest (`packageManifest`, never `extraRead`),
+//   which Codex's resolver tests to find its package, at its own path, a regular file there; the
+//   profile grants each only where the launched `codex`'s Codex looks for it. One in any other
+//   path the session's profile denies is `{reason: codeModeHostDenied}` (`hostDeniedRefusal`).
 // - **Matching**: the host carries no version (neither a flag nor an embedded string; 0.167.1's
 //   and 0.172.0's were searched), so the release is read from a `codex-package.json`: that of the
 //   package the host's own file (links followed) lies in, else the `codex`'s package's when the
@@ -71,6 +73,8 @@ export interface CodexHost {
   readonly release?: string;
   /** The host's file lies outside the `codex`'s package and in no package of its own: no release vouches for it. */
   readonly unplaced?: true;
+  /** The `codex`'s package manifest is not a regular file at its own path (a link): the install is broken. */
+  readonly manifestLinked?: true;
 }
 
 /** The repair command for the install `real` lies in (module docs). */
@@ -137,7 +141,10 @@ export function checkCodeModeHost(real: string, deps: CodexHostDeps): CodexHost 
   const fs = deps.fs ?? (fake ? { isFile: deps.isFile!, isDir: () => false, read: () => undefined, realpath: (p: string) => p } : NODE_HOST_FS);
   const r = resolveCodeModeHost(real, deps.platform, deps.codexHome, fs);
   const host = r.path;
-  const base = { path: host, codex: real, ...(deps.codexHome === undefined ? {} : { codexHome: deps.codexHome }), ...(r.layout === undefined ? {} : { manifest: (deps.platform === "win32" ? win32 : posix).join(r.layout.packageDir, MANIFEST) }) };
+  const manifest = r.layout === undefined ? undefined : (deps.platform === "win32" ? win32 : posix).join(r.layout.packageDir, MANIFEST);
+  // The manifest is read and granted at its own path: a link there (to any file) is a broken install.
+  const linked = manifest !== undefined && fs.realpath(manifest) !== manifest;
+  const base = { path: host, codex: real, ...(deps.codexHome === undefined ? {} : { codexHome: deps.codexHome }), ...(manifest === undefined ? {} : { manifest }), ...(linked ? { manifestLinked: true as const } : {}) };
   const placed = (checked: { real: string }) => ({ ...base, ...hostRelease(checked.real, r.layout, deps.platform, fs), ...checked });
   if (!r.found || !(deps.isFile ?? defaultIsFile(deps.platform))(host)) {
     throw unavailable(`Codex's code-mode host is missing from your Codex install (Codex would start ${host}); without it a Codex session has no tools`, "codeModeHostMissing", real, host);
@@ -175,8 +182,11 @@ const core = (v: string) => /^v?(\d+)\.(\d+)\.(\d+)/.exec(v.trim())?.slice(1, 4)
  * (semver core) than `codex --version` printed (`version`), or when no release vouches for a host
  * linked out of the `codex`'s package (`unplaced`; module docs).
  */
-export function checkCodeModeHostVersion(host: Pick<CodexHost, "path" | "codex" | "manifest"> & Partial<Pick<CodexHost, "real" | "release" | "unplaced">>, version: string, read: (p: string) => string | undefined = NODE_HOST_FS.read): void {
+export function checkCodeModeHostVersion(host: Pick<CodexHost, "path" | "codex" | "manifest"> & Partial<Pick<CodexHost, "real" | "release" | "unplaced" | "manifestLinked">>, version: string, read: (p: string) => string | undefined = NODE_HOST_FS.read): void {
   const file = host.real !== undefined && host.real !== host.path ? ` (${host.real})` : "";
+  if (host.manifestLinked === true) {
+    throw unavailable(`Codex's package manifest ${host.manifest} is a link, not the package's own file, so no release vouches for the code-mode host at ${host.path} beside codex ${version}`, "codeModeHostMismatch", host.codex, host.path, { version });
+  }
   if (host.unplaced === true) {
     throw unavailable(`Codex's code-mode host at ${host.path}${file} lies outside the codex's package and in no Codex package, so no release vouches for it beside codex ${version}`, "codeModeHostMismatch", host.codex, host.path, { version });
   }
@@ -253,10 +263,11 @@ export interface CodexLaunchGuard {
   /** The host as the spawn's `helper` (`extraRead`'s, with it): one file of a denied `~/.codex` when a standalone install keeps it there. */
   readonly helper?: string;
   /**
-   * The `codex`'s package manifest as the spawn's `packageManifest` (`extraRead`'s, with it):
-   * Codex's resolver tests it to find its package, and so the host in `codex-resources`; without
-   * it a confined Codex would see no package (Seatbelt denies the file's metadata, Linux's
-   * namespace hides it) and start another host, or none.
+   * The `codex`'s package manifest as the spawn's `packageManifest`, never in `extraRead`: Codex's
+   * resolver tests it to find its package, and so the host in `codex-resources`; without it a
+   * confined Codex would see no package (Seatbelt denies the file's metadata, Linux's namespace
+   * hides it) and start another host, or none. The path at the package as it is, a regular file
+   * there (a linked one is `codeModeHostMismatch` at detection, and the spawn refuses it).
    */
   readonly packageManifest?: string;
 }
@@ -274,7 +285,7 @@ export function codexLaunchGuard(d: { readonly real?: string; readonly identity?
       checkProbed(CODEX_SPEC, d.real, d.identity);
       recheckCodeModeHost(d.host, platform, NODE_HOST_FS, env);
     },
-    extraRead: o.starts && d.host !== undefined ? [d.host.real, ...(d.host.manifest === undefined ? [] : [d.host.manifest])] : [],
+    extraRead: o.starts && d.host !== undefined ? [d.host.real] : [],
     ...(o.starts && d.host !== undefined ? { helper: d.host.real } : {}),
     ...(o.starts && d.host?.manifest !== undefined ? { packageManifest: d.host.manifest } : {}),
   };
