@@ -298,13 +298,15 @@ pub(super) fn plan_licence(m: &Manifest, class: LicenceClass) -> PlanLicence {
 
 /// A codec backend held to the copyleft rules comes only from a registry the owner added
 /// (pl §10.1, plan 8H Task 27): `registry_id` must be exactly an added registry's
-/// ([`crate::registry::Registry::added_root`] under `base`, the server's plugins folder), else
-/// [`codec_source_refused`] at the first such backend. Validation already refused every other
-/// source. Returns the registry's pinned root when such a backend is there, for the plan to
-/// record and the commit to check again.
+/// ([`crate::registry::Registry::added_root`] under `base`, the server's plugins folder) and
+/// that registry's pinned root must be `verified_root`, the one whose metadata verified the
+/// package (a registry replaced under the id since is not it), else [`codec_source_refused`] at
+/// the first such backend. Validation already refused every other source. Returns the verifying
+/// root when such a backend is there, for the plan to record and the commit to check again.
 pub(super) fn codec_registry(
     m: &Manifest,
     registry_id: &str,
+    verified_root: &str,
     base: &std::path::Path,
 ) -> Result<Option<String>, RegistryError> {
     let backends: Vec<(&str, &str)> = m
@@ -318,8 +320,10 @@ pub(super) fn codec_registry(
         return Ok(None);
     };
     match crate::registry::Registry::added_root(base, registry_id) {
-        Some(root) => Ok(Some(root)),
-        None => Err(codec_source_refused(i, id, spdx, registry_id)),
+        Some(now) if !verified_root.is_empty() && now.eq_ignore_ascii_case(verified_root) => {
+            Ok(Some(verified_root.to_ascii_lowercase()))
+        }
+        _ => Err(codec_source_refused(i, id, spdx, registry_id)),
     }
 }
 

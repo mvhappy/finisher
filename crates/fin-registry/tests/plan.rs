@@ -873,6 +873,9 @@ fn plan_codec(
 ) -> Result<fin_registry::plan::InstallPlan, fin_registry::RegistryError> {
     let mut t = fx.target(m, &default_files());
     t.registry_id = registry_id.into();
+    // As the TUF client hands it over: the root of the registry that verified it.
+    t.root_sha256 =
+        fin_registry::registry::Registry::added_root(fx.plugins(), registry_id).unwrap_or_default();
     let req = PlanRequest {
         id: t.custom.id.clone(),
         ..Default::default()
@@ -1108,6 +1111,7 @@ fn codec_backend_update_to_gpl_needs_acknowledgement() {
     m["version"] = json!("1.1.0");
     let mut t = fx.target(&m, &default_files());
     t.registry_id = "team".into();
+    t.root_sha256 = fin_registry::registry::Registry::added_root(fx.plugins(), "team").unwrap();
     let req = PlanRequest {
         id: "@acme/codecs".into(),
         update: true,
@@ -1131,4 +1135,48 @@ fn codec_backend_update_to_gpl_needs_acknowledgement() {
     fx.store
         .commit(&v2.plan_id, &v2.digest, &BOTH, NOW)
         .unwrap();
+}
+
+/// Re-review of fe26f356c: the root a copyleft codec plan records is the one that verified the
+/// package. A registry replaced under the same id between verification and planning (root A
+/// verified, B added since) refuses the plan rather than recording B.
+#[test]
+fn copyleft_codec_plan_refused_when_registry_replaced_after_verification() {
+    use fin_registry::registry::Registry;
+    let first = support::tuf::Reg::new(None);
+    let second = support::tuf::Reg::new(None);
+    let fx = Fx::new();
+    add_registry(&fx, &first, "team");
+    let mut t = fx.target(&codec_plugin("GPL-3.0-only"), &default_files());
+    t.registry_id = "team".into();
+    t.root_sha256 = Registry::added_root(fx.plugins(), "team").unwrap();
+    // The replacement lands after the TUF client verified the target under A.
+    Registry::remove(fx.plugins(), "team").unwrap();
+    add_registry(&fx, &second, "team");
+    let req = PlanRequest {
+        id: "@acme/codecs".into(),
+        ..Default::default()
+    };
+    let e = fx
+        .plan_with(
+            PlanInput::Registry(Box::new(t.clone())),
+            &req,
+            &codec_ctx(fin_plugin_api::SourceClass::Registry),
+        )
+        .unwrap_err();
+    assert_eq!(e.reason(), Some("copyleftCodecSource"), "{e:?}");
+    // With the registry that verified it back in place, it plans and records A's root.
+    Registry::remove(fx.plugins(), "team").unwrap();
+    add_registry(&fx, &first, "team");
+    let plan = fx
+        .plan_with(
+            PlanInput::Registry(Box::new(t.clone())),
+            &req,
+            &codec_ctx(fin_plugin_api::SourceClass::Registry),
+        )
+        .unwrap();
+    assert_eq!(
+        plan.source.registry_root_sha256.as_deref(),
+        Some(t.root_sha256.as_str())
+    );
 }

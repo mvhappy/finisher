@@ -218,7 +218,8 @@ fn build(
     };
     checks::catalog_merge(&manifest, &files, id, host)?;
     if let PlanInput::Registry(t) = src {
-        source.registry_root_sha256 = checks::codec_registry(&manifest, &t.registry_id, base)?;
+        source.registry_root_sha256 =
+            checks::codec_registry(&manifest, &t.registry_id, &t.root_sha256, base)?;
     }
     let (action, from, old_perms) = checks::action(&manifest, req)?;
     names::check(&manifest, req, (action, source.kind), base)?;

@@ -3,7 +3,7 @@
 Goal: plan 8H Task 27 (#1088), `codecBackends` admission: typed contribution, `media:file`,
 copyleft acknowledgement + owner registry only, `mux` refused (`muxUnsupported`) and reserved.
 
-Status: feat commit + review fix commit (registry bound at commit, backend named, scoped duplicates).
+Status: feat + two review fix commits (verifying root carried; trust-field duplicates per kind).
 
 Next step: lane merges; then Task 31 moves `kind:codecBackends` from PENDING to HOST_FEATURES.
 

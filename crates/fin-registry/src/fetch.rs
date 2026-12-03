@@ -116,6 +116,7 @@ impl Registry {
             .collect();
         Ok(VerifiedTarget {
             registry_id,
+            root_sha256: self.config().root_sha256.to_ascii_lowercase(),
             archive: out.to_path_buf(),
             length: target.length,
             sha256: target.sha256,

@@ -532,3 +532,103 @@ fn duplicate_keys_refused_where_trust_reads_them() {
         fin_plugin_api::validate(t.as_bytes(), &MemFiles::full(), &ctx(SourceClass::Registry));
     assert!(errs.is_ok(), "{errs:#?}");
 }
+
+/// A manifest with `contributes` set to `c` (raw JSON text, so it may repeat keys).
+fn with_contributes(c: &str) -> String {
+    format!(
+        r#"{{"manifestVersion":1,"id":"@acme/x","version":"1.0.0","kind":"code","hostApi":"^1.0","license":"MIT","publisher":{{"name":"A"}},"contributes":{c}}}"#
+    )
+}
+
+/// Re-review of fe26f356c: a duplicate field a trust or permission decision reads is refused in
+/// every contribution kind (a hook's `onTimeout` decides whether a timeout blocks or allows),
+/// while opaque schemas (`args`, `schema`, `params`) keep the legacy last-value meaning.
+#[test]
+fn duplicate_trust_fields_in_contributions_refused() {
+    for (c, at) in [
+        // Hooks: blocking or advisory on failure, the event gated, the handler, the timeout.
+        (
+            r#"{"hooks":[{"event":"PreCommand","handler":"guard","onTimeout":"block","onTimeout":"allow"}]}"#,
+            "/contributes/hooks/0/onTimeout",
+        ),
+        (
+            r#"{"hooks":[{"event":"PreCommand","event":"PostCommand","handler":"guard"}]}"#,
+            "/contributes/hooks/0/event",
+        ),
+        (
+            r#"{"hooks":[{"event":"PreCommand","handler":"guard","timeoutS":60,"timeoutS":1}]}"#,
+            "/contributes/hooks/0/timeoutS",
+        ),
+        (
+            r#"{"hooks":[],"hooks":[{"event":"PreCommand","handler":"guard"}]}"#,
+            "/contributes/hooks",
+        ),
+        // Commands: `writes` (project:write for the invoker), an alias's state (lifts an allow).
+        (
+            r#"{"commands":[{"name":"a","title":"t","args":{},"writes":false,"writes":true}]}"#,
+            "/contributes/commands/0/writes",
+        ),
+        (
+            r#"{"commands":[{"name":"a","title":"t","args":{},"aliases":[{"name":"b","state":"retired","state":"live"}]}]}"#,
+            "/contributes/commands/0/aliases/0/state",
+        ),
+        // File commands: the direction decides the permissions needed.
+        (
+            r#"{"fileCommands":[{"name":"a","title":"t","direction":"export","direction":"publish","args":{}}]}"#,
+            "/contributes/fileCommands/0/direction",
+        ),
+        // Analyzers: resources, models, inputs.
+        (
+            r#"{"analyzers":[{"id":"a","resources":{"memoryMiB":1,"memoryMiB":16384,"threads":1}}]}"#,
+            "/contributes/analyzers/0/resources/memoryMiB",
+        ),
+        (
+            r#"{"analyzers":[{"id":"a","models":["x"],"models":["y"]}]}"#,
+            "/contributes/analyzers/0/models",
+        ),
+        // Slots: the target and the byte cap.
+        (
+            r#"{"slots":[{"name":"a","on":"item","maxBytes":1,"maxBytes":1048576,"schema":{}}]}"#,
+            "/contributes/slots/0/maxBytes",
+        ),
+        // Settings: what agents may see.
+        (
+            r#"{"settings":[{"key":"a","agentVisible":false,"agentVisible":true}]}"#,
+            "/contributes/settings/0/agentVisible",
+        ),
+        // UI: a binding's chord (reserved chords) and command; a keymap's bindings; a panel's
+        // bridge methods and commands.
+        (
+            r#"{"ui":{"keybindings":[{"chord":"mod+k","chord":"mod+q","command":"a"}]}}"#,
+            "/contributes/ui/keybindings/0/chord",
+        ),
+        (
+            r#"{"ui":{"keymaps":[{"name":"m","title":"t","bindings":[{"chord":"a","command":"x","command":"y"}]}]}}"#,
+            "/contributes/ui/keymaps/0/bindings/0/command",
+        ),
+        (
+            r#"{"ui":{"panels":[{"id":"p","uses":[],"uses":["project.snapshot"]}]}}"#,
+            "/contributes/ui/panels/0/uses",
+        ),
+        (
+            r#"{"ui":{"keybindings":[],"keybindings":[]}}"#,
+            "/contributes/ui/keybindings",
+        ),
+    ] {
+        assert_eq!(
+            duplicate_at(&with_contributes(c)).as_deref(),
+            Some(at),
+            "{c}"
+        );
+    }
+    // Opaque schemas keep the legacy meaning: no duplicate-key refusal inside them.
+    for c in [
+        r#"{"commands":[{"name":"a","title":"t","args":{"type":"string","type":"object"}}]}"#,
+        r#"{"fileCommands":[{"name":"a","title":"t","direction":"export","args":{"type":"string","type":"object"}}]}"#,
+        r#"{"slots":[{"name":"a","on":"item","maxBytes":1,"schema":{"type":"string","type":"object"}}]}"#,
+        r#"{"analyzers":[{"id":"a","params":{"type":"string","type":"object"},"artifactSchema":{"x":1,"x":2},"defaults":{"y":1,"y":2}}]}"#,
+        r#"{"settings":[{"key":"a","default":{"z":1,"z":2}}]}"#,
+    ] {
+        assert_eq!(duplicate_at(&with_contributes(c)), None, "{c}");
+    }
+}

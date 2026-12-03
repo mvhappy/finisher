@@ -2,7 +2,7 @@
 //! keeps the last, others the first), so a manifest could show one reader a permissive licence
 //! and another a copyleft one. A key twice in an object a trust decision reads is refused as
 //! `PLUGIN_MANIFEST_INVALID {path, reason: duplicateKey}`, `path` the second key's pointer: the
-//! objects [`DUPLICATE_KEY_GUARDED`] lists. Everywhere else a v1 manifest keeps the meaning it
+//! objects [`DUPLICATE_KEY_GUARDED`] lists, and a listed key repeated in its parent. Everywhere else a v1 manifest keeps the meaning it
 //! always had (the last value wins), so no manifest accepted before this rule is refused for
 //! a duplicate outside a trust key (a params schema with `type` twice still validates).
 
@@ -26,31 +26,76 @@ pub(super) fn first_duplicate(text: &str) -> Option<String> {
 
 const MARK: &str = "duplicate key at ";
 
-/// The objects whose keys may not repeat, as JSON pointers; each covers every object under it.
-/// A key whose own pointer is listed may not repeat either (`codecBackends` twice in
-/// `contributes`). `""` is the manifest object itself (its `license`, `id`, `kind`, `runtime`, `requires`, …).
-/// `/contributes/codecBackends` is new with 8H Task 27, so refusing there breaks nothing; the
-/// others hold what install trust reads: permissions, models (their licence and digests), the
-/// runtime that runs, the features required and the publisher shown.
-pub const DUPLICATE_KEY_GUARDED: &[&str] = &[
-    "",
-    "/permissions",
-    "/models",
-    "/runtime",
-    "/requires",
-    "/publisher",
-    "/contributes/codecBackends",
+/// Where keys may not repeat, as JSON pointers (`*` is any one segment): a `Tree` covers the
+/// object at its pointer and every object under it; an `Object` covers that object's own keys
+/// only, so the opaque payloads under it (a command's `args`, a slot's `schema`, an analyzer's
+/// `params`, a setting's `default`) keep the legacy meaning (the last value wins). Each entry is
+/// something a trust or permission decision reads (plan 8H Task 27 and its review):
+/// - the manifest itself (`license`, `id`, `kind`, …), `permissions`, `models` (licences,
+///   digests), `runtime` (what runs), `requires`, `publisher`;
+/// - `contributes` and `contributes.ui` (which kinds and surfaces are there at all);
+/// - hooks, whole: the event gated, the handler, the timeout and `onTimeout` (block or allow);
+/// - a command's own keys (`writes` is `project:write` for the invoker, `timeoutS`) and its
+///   aliases (a live alias lifts an allow rule) and audience; a file command's own keys
+///   (`direction` decides its permissions);
+/// - an analyzer's own keys (`models`), `resources`, `inputs`, `stage`, `appliesTo`;
+/// - a slot's own keys (`on`, `maxBytes`); a setting's own keys (`agentVisible`, `scope`);
+/// - a keybinding's or keymap binding's keys (chord, reserved chords, command), a keymap's own
+///   keys, a panel's own keys (`uses`: its bridge methods, `commands`);
+/// - all of `contributes.codecBackends` (new with Task 27, so no compatibility cost).
+pub const DUPLICATE_KEY_GUARDED: &[Guard] = &[
+    Guard::Object(""),
+    Guard::Tree("/permissions"),
+    Guard::Tree("/models"),
+    Guard::Tree("/runtime"),
+    Guard::Tree("/requires"),
+    Guard::Tree("/publisher"),
+    Guard::Object("/contributes"),
+    Guard::Object("/contributes/ui"),
+    Guard::Tree("/contributes/hooks"),
+    Guard::Object("/contributes/commands/*"),
+    Guard::Tree("/contributes/commands/*/aliases"),
+    Guard::Tree("/contributes/commands/*/audience"),
+    Guard::Object("/contributes/fileCommands/*"),
+    Guard::Object("/contributes/analyzers/*"),
+    Guard::Tree("/contributes/analyzers/*/resources"),
+    Guard::Tree("/contributes/analyzers/*/inputs"),
+    Guard::Tree("/contributes/analyzers/*/stage"),
+    Guard::Tree("/contributes/analyzers/*/appliesTo"),
+    Guard::Object("/contributes/slots/*"),
+    Guard::Object("/contributes/settings/*"),
+    Guard::Object("/contributes/ui/keybindings/*"),
+    Guard::Object("/contributes/ui/keymaps/*"),
+    Guard::Object("/contributes/ui/keymaps/*/bindings/*"),
+    Guard::Object("/contributes/ui/panels/*"),
+    Guard::Tree("/contributes/codecBackends"),
 ];
 
-/// Whether the object at `at` is one [`DUPLICATE_KEY_GUARDED`] covers: the manifest object
-/// exactly, or a listed pointer or anything under it.
+/// One entry of [`DUPLICATE_KEY_GUARDED`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Guard {
+    /// The object at the pointer and every object under it.
+    Tree(&'static str),
+    /// The object at the pointer only.
+    Object(&'static str),
+}
+
+/// Whether `at`'s segments start with `pattern`'s (`*` matching any one), and how many of
+/// `at`'s segments are left over.
+fn rest_after(pattern: &str, at: &str) -> Option<usize> {
+    let p: Vec<&str> = pattern.split('/').skip(1).collect();
+    let a: Vec<&str> = at.split('/').skip(1).collect();
+    if a.len() < p.len() || !p.iter().zip(&a).all(|(p, a)| *p == "*" || p == a) {
+        return None;
+    }
+    Some(a.len() - p.len())
+}
+
+/// Whether the object at `at` is one [`DUPLICATE_KEY_GUARDED`] covers.
 fn guarded(at: &str) -> bool {
-    DUPLICATE_KEY_GUARDED.iter().any(|g| {
-        if g.is_empty() {
-            at.is_empty()
-        } else {
-            at == *g || at.strip_prefix(g).is_some_and(|rest| rest.starts_with('/'))
-        }
+    DUPLICATE_KEY_GUARDED.iter().any(|g| match g {
+        Guard::Tree(p) => rest_after(p, at).is_some(),
+        Guard::Object(p) => rest_after(p, at) == Some(0),
     })
 }
 
