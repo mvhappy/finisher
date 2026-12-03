@@ -396,6 +396,17 @@ fn receipt_url_is_an_https_link() {
         "https://a b",
         "https://a\\b",
         "https://a\n",
+        "https://:",
+        "https://:443/p",
+        "https://a:x",
+        "https://a:65536",
+        "https://user@example.com",
+        "https://example.com/\u{FEFF}",
+        "https://example.com/\u{202E}gpj.exe",
+        "https://[::1",
+        "https://[::1]x",
+        "https://a]b",
+        "https://a:1:2",
         "",
     ] {
         assert!(!receipt_url_ok(url), "{url:?}");
@@ -415,5 +426,13 @@ fn receipt_url_is_an_https_link() {
     // An array is not a receipt: the decode refuses it.
     let e = FileResult::decode_checked(r#"{"direction":"publish","receipt":[]}"#, &p, &[])
         .expect_err("array");
+    assert_eq!(e.details["rule"], json!("decode"));
+    // A repeated key is refused, as the derived decoder refuses one.
+    let e = FileResult::decode_checked(
+        r#"{"direction":"publish","receipt":{"id":"first","id":"second"}}"#,
+        &p,
+        &[],
+    )
+    .expect_err("duplicate");
     assert_eq!(e.details["rule"], json!("decode"));
 }

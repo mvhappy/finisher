@@ -11,7 +11,8 @@
 // a `plugin.analyze`, any job `via` a plugin) as a command's `data` is answered to it
 // (`plugins/host/command-data.ts`, 8J Task 3): scrubbed, spilled to its session's workspace when
 // large, so a job's result is never a way around the scrub; and its error as `plugin.command.run`
-// answers one (the plugin's fix dropped, the rest scrubbed).
+// answers one (the plugin's fix dropped, the rest scrubbed). A plugin job's result is shown
+// only once it succeeded (`checkedOnly`): before, it is the plugin's unchecked answer.
 import {
   type FinError,
   IDEM_KEY_MAX,
@@ -125,6 +126,17 @@ function target(req: { readonly job?: string | undefined; readonly all?: boolean
 const pluginJob = (v: JobView): boolean => v.family === "plugin" || v.via?.plugin !== undefined;
 
 /**
+ * A plugin job's `result` only once it succeeded: before (a running job in `phase: hooks`) or
+ * after a refusal (failed) it is the plugin's raw answer, which the kind's hook has not checked
+ * (a receipt's url, a file list), so no client sees it (#940 review).
+ */
+export const checkedOnly = (v: JobView): JobView => {
+  if (v.result === undefined || v.state === "succeeded" || !pluginJob(v)) return v;
+  const { result: _raw, ...rest } = v;
+  return rest as JobView;
+};
+
+/**
  * A plugin-family job's result as an agent caller views it (`forCaller`). A command's data
  * (`{kind: "data", value}`, what `plugin.command.run` answers from) keeps its `kind`: `value`
  * inline, else `spilled` or `truncated` beside it, as the run answers, and the spill is the run's
@@ -150,7 +162,8 @@ function resultForAgent(result: unknown, ctx: DataCtx): Effect.Effect<unknown> {
 function viewsFor(options: object, roots: readonly string[], data: CommandDataDeps): (v: JobView) => Effect.Effect<JobView> {
   let caller: ReturnType<typeof callerOf> | undefined;
   const who = () => (caller ??= callerOf(options));
-  return (v) => {
+  return (answered) => {
+    const v = checkedOnly(answered);
     if (pluginJob(v) && (v.result !== undefined || v.error !== undefined)) {
       if (!who().agent) return Effect.succeed(v);
       const command = (v.params as { readonly command?: unknown } | null)?.command;

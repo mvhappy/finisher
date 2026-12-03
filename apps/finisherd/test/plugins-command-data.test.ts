@@ -372,7 +372,7 @@ describe("plugin.command.run and the job views", () => {
 
   test("agent_jobs_pause_resume_result_scrubbed", async () => {
     const raw = { kind: "data", value: { key: "/srv/fin-sd/auth/local.key" } };
-    const view = { id: "j1", kind: "plugin.command", kindVersion: 1, family: "plugin", params: { command: "look" }, owner: { kind: "agent", id: SID }, via: { plugin: "@test/probe@1.0.0" }, project: "P1", priority: "interactive", state: "queued", attempts: 0, maxAttempts: 1, warm: true, createdAt: 0, result: raw } as unknown as JobView;
+    const view = { id: "j1", kind: "plugin.command", kindVersion: 1, family: "plugin", params: { command: "look" }, owner: { kind: "agent", id: SID }, via: { plugin: "@test/probe@1.0.0" }, project: "P1", priority: "interactive", state: "succeeded", attempts: 1, maxAttempts: 1, warm: true, createdAt: 0, result: raw } as unknown as JobView;
     const engine = { get: () => Effect.succeed(view), pause: () => Effect.void, resume: () => Effect.void, pausedAll: false, kinds: { kind: () => undefined } } as unknown as JobEngine;
     const h = jobHandlers({ engine, guard: (_t, e) => e, commandData: { rootsOf: () => ["/srv/fin-sd"] } }) as unknown as Record<string, (p: unknown, o: unknown) => Effect.Effect<{ jobs: JobView[] }, FinError>>;
     for (const tag of ["jobs.pause", "jobs.resume"]) {

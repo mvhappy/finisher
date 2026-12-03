@@ -35,17 +35,49 @@ pub const MAX_EXPORT_BYTES: u64 = 1 << 30;
 pub const MAX_RECEIPT_TEXT_BYTES: usize = 4096;
 
 /// Whether a publish receipt's `url` is one a host UI may render as a link: `https://` (lower
-/// case), a non-empty authority, and no whitespace, control character or backslash anywhere, so
-/// no `javascript:`, `data:`, `file:` or look-alike reaches a client.
+/// case); an authority that is a non-empty host and at most a numeric port, with no userinfo
+/// (`user@`); and no whitespace, control, invisible or bidi character or backslash anywhere, so
+/// no `javascript:`, `data:`, `file:` or look-alike reaches a client. The plugin SDK's
+/// `receiptUrlOk` is the same rule.
 pub fn receipt_url_ok(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://") else {
         return false;
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    !authority.is_empty()
-        && !url
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+    let (host, port) = if let Some(v6) = authority.strip_prefix('[') {
+        let Some((h, after)) = v6.split_once(']') else {
+            return false;
+        };
+        match (after, after.strip_prefix(':')) {
+            ("", _) => (h, None),
+            (_, Some(p)) => (h, Some(p)),
+            _ => return false,
+        }
+    } else {
+        let (h, p) = match authority.split_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (authority, None),
+        };
+        if h.contains(['[', ']']) {
+            return false;
+        }
+        (h, p)
+    };
+    let port_ok = port.is_none_or(|p| {
+        !p.is_empty()
+            && p.len() <= 5
+            && p.bytes().all(|b| b.is_ascii_digit())
+            && p.parse::<u32>().is_ok_and(|n| n <= 65535)
+    });
+    !host.is_empty() && !authority.contains('@') && port_ok && !url.chars().any(refused_in_url)
+}
+
+/// Whitespace, control characters, the invisible and bidi format characters, and `\\`.
+fn refused_in_url(c: char) -> bool {
+    c.is_whitespace()
+        || c.is_control()
+        || c == '\\'
+        || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
 }
 
 /// The file the host staged in this job's `in/` before the process started.
@@ -195,9 +227,18 @@ impl<'de> Deserialize<'de> for FileReceipt {
             #[serde(default)]
             message: Option<String>,
         }
-        let object = serde_json::Map::<String, serde_json::Value>::deserialize(d)?;
-        let f: Fields = serde_json::from_value(serde_json::Value::Object(object))
-            .map_err(serde::de::Error::custom)?;
+        // A map only (no `visit_seq`), read field by field so a repeated key stays an error.
+        struct Object;
+        impl<'de> serde::de::Visitor<'de> for Object {
+            type Value = Fields;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a receipt object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Fields, A::Error> {
+                Fields::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+            }
+        }
+        let f = d.deserialize_map(Object)?;
         Ok(FileReceipt {
             url: f.url,
             id: f.id,

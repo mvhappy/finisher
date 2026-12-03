@@ -34,6 +34,8 @@ defineFileCommands({
   "long-receipt": () => ({ direction: "publish", receipt: { message: "x".repeat(4097) } }),
   "script-receipt": () => ({ direction: "publish", receipt: { url: "javascript:alert(1)" } }),
   "array-receipt": () => ({ direction: "publish", receipt: [] as never }),
+  "date-receipt": () => ({ direction: "publish", receipt: new Date(0) as never }),
+  "extra-receipt": () => ({ direction: "publish", receipt: { id: "1", token: "t" } as never }),
   "https-receipt": () => ({ direction: "publish", receipt: { url: "https://example.com/v/1", id: "1" } }),
   "empty-export": () => ({ direction: "export", files: [] }),
 });
