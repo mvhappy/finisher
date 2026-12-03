@@ -135,13 +135,24 @@ describe.skipIf(!posix)("fin tool", () => {
 
   test("timeout_kills_tree", async () => {
     const fin = fakeFin();
-    const pidFile = join(tmp, "child.pid");
-    const r = await runFinTool({ callId: CALL, argv: ["spawn", pidFile] }, env(fin, { timeoutMs: 400 }));
-    expect(r).toMatchObject({ ok: false, output: { error: { code: "TOOL_TIMEOUT" } } });
-    const child = Number(readFileSync(pidFile, "utf8"));
-    const t0 = Date.now();
-    while (alive(child) && Date.now() - t0 < 3000) await new Promise((res) => setTimeout(res, 20));
-    expect(alive(child)).toBe(false);
+    // Under load the call can time out before `fin` has started its child (#1108). Such a run
+    // kills no tree, so it tests nothing: the call runs again with twice the time until the child
+    // was there to be killed.
+    for (let timeoutMs = 400; ; timeoutMs *= 2) {
+      const pidFile = join(tmp, `child-${timeoutMs}.pid`);
+      const r = await runFinTool({ callId: CALL, argv: ["spawn", pidFile] }, env(fin, { timeoutMs }));
+      expect(r).toMatchObject({ ok: false, output: { error: { code: "TOOL_TIMEOUT" } } });
+      const written = existsSync(pidFile) ? readFileSync(pidFile, "utf8") : "";
+      if (written === "") {
+        expect(timeoutMs, "fin never started its child before the timeout").toBeLessThan(6_400);
+        continue;
+      }
+      const child = Number(written);
+      const t0 = Date.now();
+      while (alive(child) && Date.now() - t0 < 3000) await new Promise((res) => setTimeout(res, 20));
+      expect(alive(child)).toBe(false);
+      return;
+    }
   });
 
   test("an_abort_stops_the_call_and_its_tree", async () => {
