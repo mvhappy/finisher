@@ -151,7 +151,7 @@ pub use pipe_server::{PipeOptions, PipeServer};
 pub use plugin_files::{
     PluginFileMoveOptions, PluginFileTask, plugin_file_matches, plugin_file_measure,
     plugin_file_move, plugin_file_outputs, plugin_file_remove, plugin_file_result_check,
-    plugin_file_stage, plugin_file_sweep,
+    plugin_file_stage,
 };
 pub use private_dir::{PrivateDirReport, check_private_dir, make_private_dir};
 pub use private_file::{PrivateFile, create_private_file};
