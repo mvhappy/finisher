@@ -138,6 +138,211 @@ Entry fields:
 - `title` (required): The topic's title.
 - `version` (required): The topic's revision, a positive integer.
 
+### `kind:ui.surfaces`
+
+`contributes.ui.surfaces`: status items, badges, toasts and panes (kind `ui.surfaces`), and conversation cards (`cards`, kind `ui.surfaces.cards`).
+
+To rely on it, add `"requires": ["kind:ui.surfaces"]` to the manifest.
+
+Entry fields:
+
+- `badges` (optional)
+- `cards` (optional): Kind `ui.surfaces.cards`.
+- `panes` (optional)
+- `statusItems` (optional)
+- `toasts` (optional)
+
+### `kind:ui.inspectors`
+
+A section of the inspector for a kind of selection: `item:<kind>`, `effect:<kind>` (a kernel kind or a pack's qualified one) or `asset`. It groups, orders and labels params and slots; the client writes them with ordinary ops as the person.
+
+To rely on it, add `"requires": ["kind:ui.inspectors"]` to the manifest.
+
+Entry fields:
+
+- `entries` (required)
+- `for` (required)
+- `id` (required)
+- `title` (optional)
+- `when` (optional)
+
+### `kind:ui.overlays`
+
+`contributes.ui.overlays`: timeline and preview overlays (kind `ui.overlays`), and clip overlays (`clip`, kind `ui.overlays.clip`).
+
+To rely on it, add `"requires": ["kind:ui.overlays"]` to the manifest.
+
+Entry fields:
+
+- `clip` (optional): Kind `ui.overlays.clip`.
+- `preview` (optional)
+- `timeline` (optional)
+
+### `kind:ui.railItems`
+
+A left-rail entry.
+
+To rely on it, add `"requires": ["kind:ui.railItems"]` to the manifest.
+
+Entry fields:
+
+- `icon` (required)
+- `id` (required)
+- `label` (required)
+- `opens` (required)
+- `when` (optional)
+
+### `kind:ui.menus`
+
+One entry in `contributes.ui.menus` (fc §5.5): places one of the pack's own commands or a shell action, with no label, title, or icon override.
+
+To rely on it, add `"requires": ["kind:ui.menus"]` to the manifest.
+
+Entry fields:
+
+- `action` (optional): A shell action id (`timeline.clip.split`, `transport.play`), never a trust action.
+- `args` (optional): Host-context bindings for command arguments, ids only (valid only with `command`).
+- `command` (optional): One of the plugin's own commands (bare name or `plugin:<own-id>/<name>`). Exactly one of `command` and `action`.
+- `group` (optional): Optional visual group name (`[a-z0-9][a-z0-9-]{0,63}`).
+- `order` (optional): Optional sort order within the group.
+- `when` (optional)
+- `where` (required): Where the entry appears: `palette`, `context:<target>`, or `toolbar:<zone>`.
+
+### `kind:ui.keybindings`
+
+One keybinding in `contributes.ui.keybindings` or inside a `Keymap` (fc §5.5): carries no label, title, or icon (`deny_unknown_fields`).
+
+To rely on it, add `"requires": ["kind:ui.keybindings"]` to the manifest.
+
+Entry fields:
+
+- `action` (optional): Shell action id (never a trust action).
+- `chord` (required): Platform-neutral chord (`mod+shift+k`, `space`).
+- `command` (optional): Target command (bare own command or `plugin:<id>/<name>`). Exactly one of `command` and `action`.
+- `when` (optional)
+
+### `kind:ui.keymaps`
+
+A named, complete or partial keymap selectable through `ui.keymap` (fc §5.5).
+
+To rely on it, add `"requires": ["kind:ui.keymaps"]` to the manifest.
+
+Entry fields:
+
+- `bindings` (required): The keymap's bindings (may rebind taken chords, never reserved ones).
+- `extends` (optional): Optional base keymap reference (`default` or `@publisher/pack:name`) for partial keymaps.
+- `name` (required): `[a-z0-9][a-z0-9-]{0,63}`, unique among the pack's keymaps.
+- `title` (required): A message key in the `en` catalogue for the keymap's display name.
+
+### `kind:ui.themes`
+
+One theme entry under `contributes.ui.themes` (fc §5.6).
+
+To rely on it, add `"requires": ["kind:ui.themes"]` to the manifest.
+
+Entry fields:
+
+- `base` (required): Base palette (`light` or `dark`); missing tokens fall back to it.
+- `name` (required): `[a-z0-9][a-z0-9-]{0,63}`, unique in the pack.
+- `title` (optional): Optional message key in the plugin's `en` catalogue.
+- `tokens` (optional): Token overrides over `super::tokens::TOKEN_ROLES`.
+
+### `kind:ui.layouts`
+
+One layout contribution under `contributes.ui.layouts` (fc §5.7).
+
+To rely on it, add `"requires": ["kind:ui.layouts"]` to the manifest.
+
+Entry fields:
+
+- `docks` (required): Dock zone arrangements (each zone at most once).
+- `name` (required): `[a-z0-9][a-z0-9-]{0,63}`, unique in the pack.
+- `title` (optional): Optional message key in the plugin's `en` catalogue.
+
+### `kind:ui.handles`
+
+A handle on the preview or the timeline.
+
+To rely on it, add `"requires": ["kind:ui.handles"]` to the manifest.
+
+Entry fields:
+
+- `binds` (required)
+- `for` (required)
+- `id` (required)
+- `label` (required): A message key (§5.16's lint).
+- `on` (required)
+- `shape` (required)
+- `space` (required): A coordinate space by name (`spaces::SPACES`); an unknown one is `UI_SPACE_UNKNOWN`.
+- `when` (optional)
+
+### `kind:ui.tools`
+
+A tool on the preview or the timeline.
+
+To rely on it, add `"requires": ["kind:ui.tools"]` to the manifest.
+
+Entry fields:
+
+- `commit` (required)
+- `cursor` (required): A name from the host's cursor set (sub-project 9's).
+- `draft` (optional)
+- `gesture` (required)
+- `icon` (required): A name from the host's icon set.
+- `id` (required)
+- `keybinding` (optional): A chord that activates the tool; its grammar and the reserved chords are 8K Task 5's.
+- `label` (required): A message key (§5.16's lint).
+- `on` (required)
+- `options` (optional)
+- `pick` (optional)
+- `space` (required): A coordinate space by name (`spaces::SPACES`); an unknown one is `UI_SPACE_UNKNOWN`.
+- `title` (required): A message key: the tool's name in the toolbar and its tooltip.
+- `when` (optional)
+
+### `kind:ui.overlays.clip`
+
+A clip overlay: a strip, heat map, ticks, keyframe marks or a label on the clip body.
+
+To rely on it, add `"requires": ["kind:ui.overlays.clip"]` to the manifest.
+
+Entry fields:
+
+- `artifact` (optional)
+- `as` (required)
+- `for` (required): `item:<kind>` or `effect:<kind>`.
+- `id` (required)
+- `label` (optional)
+- `marks` (optional)
+- `slot` (optional)
+- `space` (required): Always `itemTime`.
+- `when` (optional)
+
+### `kind:ui.editors`
+
+One editor.
+
+To rely on it, add `"requires": ["kind:ui.editors"]` to the manifest.
+
+Entry fields:
+
+- `for` (required): `slot:<qualified slot>`, `item:<kind>` or `artifact:<kind>`.
+- `id` (required): A surface id, unique among the plugin's surfaces.
+- `surface` (required): The id of one of the plugin's panes or panels.
+- `title` (required): A message key.
+- `zones` (required): The dock zones it may occupy, at least one.
+
+### `kind:ui.surfaces.cards`
+
+One conversation card (`ui.surfaces.cards`).
+
+To rely on it, add `"requires": ["kind:ui.surfaces.cards"]` to the manifest.
+
+Entry fields:
+
+- `for` (required): The plugin's own command whose result the card renders, by name.
+- `state` (required)
+- `tree` (required): The tree, in the closed vocabulary; `{state}` bindings read the command's result.
+
 ## Fields
 
 Keys and values a later step added to a kind's entries.
@@ -445,3 +650,5 @@ Typed but not served yet: a manifest requiring one is refused with `PLUGIN_HOST_
 - `kind:fileCommands`: reserved for batch 8L Task 7 (once served: `"requires": ["kind:fileCommands"]`). One file command, run as `plugin:<id>/<name>` in the namespace of the plugin's `commands`.
 
 - `kind:slots`: reserved for batch 8H Task 13 (once served: `"requires": ["kind:slots"]`). One slot a plugin declares: its own typed value on a project, timeline, track, item or asset, written only by the plugin (`slot.set`) and read by anyone who can read the project.
+
+- `kind:ui.panels`: reserved for batch 8K Task 17 (once served: `"requires": ["kind:ui.panels"]`). One panel.
