@@ -124,6 +124,25 @@ fn open_dir(full: &[u16]) -> Result<(OwnedHandle, (u64, u64)), Fail> {
     }
 }
 
+/// `f`, the failed final-path query of the job directory `full`, saying so. A container can
+/// open a path through an 8.3 alias (`RUNNER~1`: no folder on the way is access-checked) but not
+/// resolve it: the normalised final path expands the alias, which takes a listing of the folder
+/// holding it, one the container is never granted (a hosted runner's `TEMP`, #870). The worker
+/// cannot learn the long name itself, so the host hands it every path in its long form.
+fn unresolved(f: Fail, full: &[u16]) -> Fail {
+    let alias = full.contains(&u16::from(b'~'));
+    let hint = if alias {
+        "; a path through an 8.3 short name cannot be resolved inside an AppContainer: the host \
+         must hand the worker its long form"
+    } else {
+        ""
+    };
+    Fail {
+        message: format!("its final path: {}{hint}", f.message),
+        ..f
+    }
+}
+
 /// The job directory `root`, opened itself (never its parent) and recorded as an anchor:
 /// answers its final path (verbatim, `\\?\…`), as `canonicalize` of the parent would have
 /// resolved the host's own links above it. A reparse point at `root` is refused.
@@ -134,7 +153,7 @@ pub(crate) fn record(root: &Path) -> Result<PathBuf, Fail> {
     }
     let full = segments.iter().fold(volume, |acc, s| join(&acc, s));
     let (h, id) = open_dir(&full)?;
-    let canonical = final_path(&h)?;
+    let canonical = final_path(&h).map_err(|f| unresolved(f, &full))?;
     let k = key(&canonical);
     let mut anchors = ANCHORS.lock().unwrap_or_else(|e| e.into_inner());
     anchors.retain(|a| a.key != k);

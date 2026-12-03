@@ -19,7 +19,9 @@ mod media_support;
 mod support;
 
 use std::ffi::OsString;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use container_support::{FILE_READ_DATA, FILE_WRITE_DATA, Granted, access, container_of, token_of};
@@ -37,6 +39,85 @@ use serde_json::{Value, json};
 use support::{End, Job, no_calls, spawn_with};
 
 static SERIAL: Mutex<()> = Mutex::new(());
+
+/// `TMP` and `TEMP` (what `std::env::temp_dir`, and so `tempfile`, reads) set for one test and
+/// put back on drop.
+struct TempEnv(Vec<(&'static str, Option<OsString>)>);
+
+impl TempEnv {
+    fn set(to: &Path) -> TempEnv {
+        let keys = ["TMP", "TEMP"];
+        let old = keys.iter().map(|k| (*k, std::env::var_os(k))).collect();
+        for k in keys {
+            // SAFETY: the tests of this binary run one at a time (`SERIAL`, held by the caller).
+            unsafe { std::env::set_var(k, to) };
+        }
+        TempEnv(old)
+    }
+}
+
+impl Drop for TempEnv {
+    fn drop(&mut self) {
+        for (k, v) in &self.0 {
+            // SAFETY: as in `set`.
+            unsafe {
+                match v {
+                    Some(v) => std::env::set_var(k, v),
+                    None => std::env::remove_var(k),
+                }
+            }
+        }
+    }
+}
+
+/// `path` through its 8.3 aliases (`GetShortPathNameW`), when its own name has one.
+fn short_path(path: &Path) -> Option<PathBuf> {
+    let w: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut buf = vec![0u16; 1024];
+    // SAFETY: a NUL-terminated input and an output buffer of its length.
+    let n = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetShortPathNameW(
+            w.as_ptr(),
+            buf.as_mut_ptr(),
+            buf.len() as u32,
+        )
+    } as usize;
+    if n == 0 || n >= buf.len() {
+        return None;
+    }
+    let short = PathBuf::from(OsString::from_wide(&buf[..n]));
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+    (name(&short) != name(path)).then_some(short)
+}
+
+/// A folder in the temp folder whose 8.3 alias is not its name, and the path through that alias:
+/// a hosted runner's `TEMP` (`C:\Users\RUNNER~1\…`, #870) on any PC. Where the volume makes no
+/// 8.3 names, the folder is given one (`fsutil file setshortname`, in an elevated shell);
+/// failing both, the test fails saying how to enable them: it never passes untested.
+fn aliased_temp() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::Builder::new()
+        .prefix("fin-8dot3-alias-")
+        .tempdir()
+        .unwrap();
+    if let Some(short) = short_path(dir.path()) {
+        return (dir, short);
+    }
+    let name = format!("F{:05X}~1", std::process::id() & 0xF_FFFF);
+    let set = Command::new("fsutil")
+        .args(["file", "setshortname"])
+        .arg(dir.path())
+        .arg(&name)
+        .output();
+    if let Some(short) = short_path(dir.path()) {
+        return (dir, short);
+    }
+    panic!(
+        "{} has no 8.3 alias: 8.3 names are off on its volume, and `fsutil file setshortname` \
+         failed ({set:?}). Enable them (elevated: `fsutil 8dot3name set <drive>: 0`) or run \
+         the test from an elevated shell.",
+        dir.path().display()
+    );
+}
 
 /// Server data with a protected owner-only DACL (nothing inherited by a container), a key and
 /// another job. Paths in Windows' own form (never `canonicalize`'s `\\?\` one).
@@ -302,4 +383,26 @@ fn look_and_thumbs_run_in_the_media_container_with_identical_bytes() {
             serde_json::to_value(&t).unwrap(),
         );
     }
+}
+
+/// The CI failure of #870 on any PC: the temp folder reached through an 8.3 alias, so server
+/// data, the job and its sources are too. A contained worker cannot resolve that spelling
+/// (`fin-shm` refused its job directory, `SHM_REFUSED`, access denied).
+#[test]
+fn look_runs_in_the_media_container_when_temp_is_an_8dot3_alias() {
+    let test = "look_runs_in_the_media_container_when_temp_is_an_8dot3_alias";
+    if !gpu_or_skip(test) {
+        return;
+    }
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let (_dir, short) = aliased_temp();
+    let _alias = TempEnv::set(&short);
+    assert!(
+        std::env::temp_dir().starts_with(&short),
+        "{}",
+        short.display()
+    );
+    let fx = Fixture::new();
+    let look = serde_json::to_value(fx.params(&[r("0"), r("1")])).unwrap();
+    same_bytes(&fx, None, "media.look", look);
 }
