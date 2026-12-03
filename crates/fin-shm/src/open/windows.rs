@@ -42,9 +42,9 @@ use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateDirectoryW, CreateFileW, DELETE,
     FILE_ATTRIBUTE_DEVICE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TYPE_DISK,
-    GetFileInformationByHandle, GetFileType, GetFinalPathNameByHandleW, MOVEFILE_WRITE_THROUGH,
-    MoveFileExW, OPEN_EXISTING,
+    FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, FILE_TYPE_DISK, GetFileInformationByHandle, GetFileType,
+    GetFinalPathNameByHandleW, MOVEFILE_WRITE_THROUGH, MoveFileExW, OPEN_EXISTING,
 };
 
 use super::{Mode, Opened, Plan, copy_exact, temp_name};
@@ -293,15 +293,24 @@ fn check_final_path(h: &OwnedHandle, walked: &[u16]) -> Result<(), Fail> {
 
 /// The handle's final path (`GetFinalPathNameByHandleW`, normalised, with the DOS volume name).
 fn final_path(h: &impl AsRawHandle) -> Result<Vec<u16>, Fail> {
+    final_path_with(h, FILE_NAME_NORMALIZED)
+}
+
+/// [`final_path`] with `flags` (`FILE_NAME_NORMALIZED` or `FILE_NAME_OPENED`; the DOS volume
+/// name either way).
+fn final_path_with(h: &impl AsRawHandle, flags: u32) -> Result<Vec<u16>, Fail> {
+    if flags == FILE_NAME_NORMALIZED && crate::hooks::denies_normalized_final_path() {
+        return Err(Fail::io(io::Error::from_raw_os_error(5)));
+    }
     let mut buf = vec![0u16; 512];
     loop {
-        // SAFETY: a valid handle and a buffer of `buf.len()` u16s; flags 0 = normalised, DOS volume name.
+        // SAFETY: a valid handle and a buffer of `buf.len()` u16s; VOLUME_NAME_DOS is 0.
         let n = unsafe {
             GetFinalPathNameByHandleW(
                 h.as_raw_handle() as HANDLE,
                 buf.as_mut_ptr(),
                 buf.len() as u32,
-                0,
+                flags,
             )
         };
         if n == 0 {

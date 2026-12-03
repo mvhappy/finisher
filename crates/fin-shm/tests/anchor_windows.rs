@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use fin_core::CoreError;
-use fin_shm::hooks::{last_walk_start, pretend_contained};
+use fin_shm::hooks::{deny_normalized_final_path, last_walk_start, pretend_contained};
 use fin_shm::{JobDir, checked_open, create_output};
 
 const CAP: u64 = 1 << 20;
@@ -74,6 +74,29 @@ fn a_contained_walk_starts_at_the_job_directory() {
     assert_eq!(last_walk_start(), Some(lower(&dir.root)));
     drop(create_output(&dir.output().join("o")).unwrap());
     assert_eq!(last_walk_start(), Some(lower(&dir.root)));
+}
+
+/// On GitHub's Windows runner the container opened its job directory but was refused the
+/// handle's normalised final path (#870, `SHM_REFUSED … its final path: Access is denied`).
+/// The path it was opened by still says where it is: the anchor resolves, a walk below it
+/// reads and writes, and a junction below it is still `link`.
+#[test]
+fn a_refused_normalised_final_path_still_anchors_and_checks() {
+    let (_t, root) = tmp();
+    let j = job(&root);
+    let elsewhere = root.join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    write(&elsewhere.join("g"), b"x");
+    deny_normalized_final_path(true);
+    let dir = contained(&j).unwrap();
+    assert_eq!(lower(&dir.root), lower(&std::fs::canonicalize(&j).unwrap()));
+    let f = checked_open(&dir.input().join("f"), CAP).unwrap();
+    assert_eq!(f.metadata().unwrap().len(), 3);
+    drop(create_output(&dir.output().join("o")).unwrap());
+    junction(&dir.root.join("link"), &elsewhere);
+    let through = dir.root.join("link").join("g");
+    assert_eq!(reason(&checked_open(&through, CAP).unwrap_err()), "link");
+    deny_normalized_final_path(false);
 }
 
 #[test]

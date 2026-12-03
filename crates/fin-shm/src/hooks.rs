@@ -4,7 +4,8 @@
 //! its walk holds a given folder (Windows: to set a mount point in place on it while empty),
 //! force the `link` + `unlink` fallback of a no-replace commit, watch a copy's cancel checks,
 //! throttle copies or fail their writes, and fail the full sync of a file (`F_FULLFSYNC`, Apple)
-//! and count the plain `fsync` that replaces it, and act as in an AppContainer (Windows: the job-directory anchor, #870). Per thread, except the
+//! and count the plain `fsync` that replaces it, and act as in an AppContainer (Windows: the job-directory anchor, #870) and refuse a normalised
+//! final-path query (Windows, as on a hosted runner's container, #870). Per thread, except the
 //! throttle and the write fault (process-wide: a napi commit runs on a libuv pool thread its test
 //! cannot reach). Without the feature every hook is inert.
 
@@ -27,6 +28,7 @@ mod imp {
         full_sync_fault: i32,
         plain_syncs: u64,
         contained: bool,
+        deny_normalized: bool,
         walk_start: Option<String>,
     }
 
@@ -68,6 +70,18 @@ mod imp {
     #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn pretends_contained() -> bool {
         STATE.with(|s| s.borrow().contained)
+    }
+
+    /// From now on, on this thread, a normalised final-path query (`GetFinalPathNameByHandleW`
+    /// with `FILE_NAME_NORMALIZED`) fails with `ERROR_ACCESS_DENIED`, as it did for a contained
+    /// worker on GitHub's Windows runner while the job directory itself opened (#870).
+    pub fn deny_normalized_final_path(on: bool) {
+        STATE.with(|s| s.borrow_mut().deny_normalized = on);
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn denies_normalized_final_path() -> bool {
+        STATE.with(|s| s.borrow().deny_normalized)
     }
 
     /// The first folder the last walk on this thread opened, lower-cased (Windows: the volume
@@ -238,6 +252,11 @@ mod imp {
 
     #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn walk_started(_at: &[u16]) {}
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn denies_normalized_final_path() -> bool {
+        false
+    }
 
     #[cfg_attr(not(target_vendor = "apple"), allow(dead_code))]
     pub(crate) fn full_sync_fault() -> Option<std::io::Error> {
