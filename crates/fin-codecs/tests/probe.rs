@@ -722,10 +722,14 @@ fn a_busy_intra_clip_leaves_the_report_provisional() {
         .honouring_intra()
         .intra_behaving(EncodeBehaviour::BusyOpen)
         .session_limit(3);
-    let r = probe_of(vec![vt.arc()]);
+    let vt = vt.arc();
+    let r = probe_of(vec![vt.clone()]);
     assert!(r.excluded.is_empty(), "{:?}", r.excluded);
+    // The clip, the intra-only clip beside it and once more alone (its retry), then the count:
+    // three sessions and the open that finds the limit.
+    assert_eq!(vt.attempts.load(Ordering::SeqCst), 1 + 2 + 4, "one retry");
     let e = &r.encoders[0];
-    assert!(e.hw && e.session_limit.is_some_and(|n| n >= 1), "{e:?}");
+    assert!(e.hw && e.session_limit == Some(3), "{e:?}");
     assert_eq!((e.intra_only, e.intra_fps), (false, None), "{e:?}");
     assert_eq!(rows(&r, H264)[0].encode, CapLevel::Hw);
     assert!(r.provisional, "{r:?}");
