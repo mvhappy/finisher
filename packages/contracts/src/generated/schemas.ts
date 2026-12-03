@@ -245,6 +245,8 @@ export const CommandAliasSchema = Schema.Struct({
   state: CommandAliasStateSchema,
 });
 export const commandAliasMatches: Same<typeof CommandAliasSchema.Type, T.CommandAlias> = true;
+export const CommandOutcomeSchema = Schema.Union([Schema.Literal("accepted"), Schema.Literal("rebased"), Schema.Literal("conflict"), Schema.Literal("data")], { mode: "oneOf" });
+export const commandOutcomeMatches: Same<typeof CommandOutcomeSchema.Type, T.CommandOutcome> = true;
 export const CommitAnswerSchema = stored<T.CommitAnswer>("CommitAnswer");
 export const commitAnswerMatches: Same<typeof CommitAnswerSchema.Type, T.CommitAnswer> = true;
 export const CompactReportSchema = Schema.Struct({
@@ -530,6 +532,21 @@ export const ExportReportSchema = Schema.Struct({
 export const exportReportMatches: Same<typeof ExportReportSchema.Type, T.ExportReport> = true;
 export const FeatureIdSchema = Schema.String;
 export const featureIdMatches: Same<typeof FeatureIdSchema.Type, T.FeatureId> = true;
+export const FileDirectionSchema = Schema.Union([Schema.Literal("import"), Schema.Literal("export"), Schema.Literal("publish")], { mode: "oneOf" });
+export const fileDirectionMatches: Same<typeof FileDirectionSchema.Type, T.FileDirection> = true;
+export const FilePlacedAtSchema = Schema.Struct({
+  external: Schema.Boolean,
+  name: Schema.optionalKey(Schema.String),
+  path: Schema.optionalKey(Schema.String),
+});
+export const filePlacedAtMatches: Same<typeof FilePlacedAtSchema.Type, T.FilePlacedAt> = true;
+export const FilePlacedSchema = Schema.Struct({
+  bytes: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  mediaType: Schema.String,
+  name: Schema.String,
+  placed: FilePlacedAtSchema,
+});
+export const filePlacedMatches: Same<typeof FilePlacedSchema.Type, T.FilePlaced> = true;
 export const FileStateSchema = Schema.Union([Schema.Struct({
   kind: Schema.Literal("cached"),
 }), Schema.Struct({
@@ -1154,6 +1171,39 @@ export const PluginCommandListSchema = Schema.Struct({
   digest: Schema.String,
 });
 export const pluginCommandListMatches: Same<typeof PluginCommandListSchema.Type, T.PluginCommandList> = true;
+export const PluginFileImportedSchema = Schema.Struct({
+  dryRun: Schema.optionalKey(Schema.Boolean),
+  ops: Schema.optionalKey(Schema.mutable(Schema.Array(OpSchema))),
+  outcome: CommandOutcomeSchema,
+  rev: Schema.optionalKey(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  txId: Schema.optionalKey(Schema.String),
+});
+export const pluginFileImportedMatches: Same<typeof PluginFileImportedSchema.Type, T.PluginFileImported> = true;
+export const PluginFileInfoSchema = Schema.Struct({
+  accepts: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+  args: SchemaSubsetSchema,
+  command: Schema.String,
+  direction: FileDirectionSchema,
+  name: Schema.String,
+  plugin: Schema.String,
+  produces: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+  timeoutS: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(65535)),
+  title: Schema.String,
+});
+export const pluginFileInfoMatches: Same<typeof PluginFileInfoSchema.Type, T.PluginFileInfo> = true;
+export const PluginFileListSchema = Schema.Struct({
+  commands: Schema.mutable(Schema.Array(PluginFileInfoSchema)),
+  digest: Schema.String,
+});
+export const pluginFileListMatches: Same<typeof PluginFileListSchema.Type, T.PluginFileList> = true;
+export const PluginFileRunResultSchema = Schema.Union([Schema.Struct({
+  direction: Schema.Literal("import"),
+  result: PluginFileImportedSchema,
+}), Schema.Struct({
+  direction: Schema.Literal("export"),
+  files: Schema.mutable(Schema.Array(FilePlacedSchema)),
+})], { mode: "oneOf" });
+export const pluginFileRunResultMatches: Same<typeof PluginFileRunResultSchema.Type, T.PluginFileRunResult> = true;
 export const SeveritySchema = Schema.Literals(["low", "medium", "high", "critical"]);
 export const severityMatches: Same<typeof SeveritySchema.Type, T.Severity> = true;
 export const SignedAdvisorySchema = Schema.Struct({

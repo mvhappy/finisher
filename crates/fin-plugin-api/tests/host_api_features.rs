@@ -168,8 +168,9 @@ fn every_consumed_kind_and_served_method_has_one_id() {
 
 #[test]
 fn the_host_announces_the_built_rows() {
-    // Nine kinds (8J Task 9's `roles`, Task 10's `prompts` and Task 11's `skills` among them) and
-    // 8K's fourteen UI kinds, seven fields, nine methods (8C Task 16's four among them) and the model bump 1.5 was taken for (7G Task 9).
+    // Ten kinds (8J Task 9's `roles`, Task 10's `prompts`, Task 11's `skills` and 8L Task 7's
+    // `fileCommands` among them) and 8K's fourteen UI kinds, seven fields, nine methods (8C Task
+    // 16's four among them) and the model bump 1.5 was taken for (7G Task 9).
     assert_eq!(
         host_features(),
         ids(&[
@@ -184,6 +185,8 @@ fn the_host_announces_the_built_rows() {
             "kind:prompts",
             // 8J Task 11: a manifest's `skills`.
             "kind:skills",
+            // 8L Task 7: file commands (the publish direction's field waits for Task 10).
+            "kind:fileCommands",
             // 8K Task 7: every `ui.*` kind but `ui.panels` (Task 17's).
             "kind:ui.surfaces",
             "kind:ui.inspectors",
@@ -295,6 +298,8 @@ fn host_features_equal_the_legacy_baseline() {
         "field:commands[].aliases",
         "field:models[].languages",
         "field:preview",
+        // 8L Task 7: after the freeze, so no legacy row.
+        "kind:fileCommands",
         "field:commands[].audience",
         "field:commands[].category",
         "field:commands[].icon",
@@ -375,8 +380,8 @@ fn consumable_answers_from_the_feature_set() {
         consumable(&legacy_features(1)),
         [K::FontCatalogs, K::CaptionStyles, K::Commands]
     );
-    // The legacy kinds, 8J's agent content and the `ui.*` kinds 8K Task 7 serves (every one but
-    // `ui.panels`), in the kind table's order.
+    // The legacy kinds, 8J's agent content, 8L's file commands and the `ui.*` kinds 8K Task 7
+    // serves (every one but `ui.panels`), in the kind table's order.
     let before_ui = [
         K::FontCatalogs,
         K::CaptionStyles,
@@ -387,12 +392,13 @@ fn consumable_answers_from_the_feature_set() {
         K::Roles,
         K::Analyzers,
         K::FormatTemplates,
+        K::FileCommands,
     ];
     let host: Vec<_> = ContributionKind::ALL
         .into_iter()
         .filter(|k| before_ui.contains(k) || (k.key().starts_with("ui.") && *k != K::UiPanels))
         .collect();
-    assert_eq!(host.len(), 23);
+    assert_eq!(host.len(), 24);
     assert_eq!(consumable(&host_features()), host);
     // Calls, fields and unknown ids consume nothing.
     assert!(consumable(&ids(&["call:log", "field:hooks[].onTimeout", "kind:nope"])).is_empty());
@@ -884,13 +890,17 @@ fn the_legacy_table_matches_consumable() {
     // Every kind the legacy baseline adds after 1.0 is in the table at the minor that adds it,
     // and every kind in the table is consumed from that minor and not before. A kind added after
     // the freeze (8J Task 9's `roles`, Task 10's `prompts`, Task 11's `skills`, 8K Task 7's
-    // `ui.*` kinds but `ui.panels`) has no row: a manifest reaches it only through `requires`.
+    // `ui.*` kinds but `ui.panels`, 8L Task 7's `fileCommands`) has no row: a manifest reaches it
+    // only through `requires`.
     let post_freeze: Vec<_> = ContributionKind::ALL
         .into_iter()
         .filter(|k| {
             matches!(
                 k,
-                ContributionKind::Roles | ContributionKind::Prompts | ContributionKind::Skills
+                ContributionKind::Roles
+                    | ContributionKind::Prompts
+                    | ContributionKind::Skills
+                    | ContributionKind::FileCommands
             ) || (k.key().starts_with("ui.") && *k != ContributionKind::UiPanels)
         })
         .collect();

@@ -3,7 +3,8 @@
 //! it fails with a sharing violation; a reparse point set in place on an empty held folder (which
 //! the hold cannot stop) never takes the file outside, because the move is relative to the held
 //! folder's handle and every handle is verified by its final path; a confined commit never
-//! replaces a file; the root must be the folder of the `confine_id` given.
+//! replaces a file (fail closed until plan 6E Batch G); the root must be the folder of the
+//! `confine_id` given.
 //!
 //! **Needs a Windows run**: built and linted for `x86_64-pc-windows-gnu`, never run here (plan
 //! 6E Batch G runs it on a host).
@@ -313,6 +314,10 @@ fn a_mount_point_set_in_place_on_a_held_folder_never_takes_the_file_outside() {
             "copy {copy}, replace {replace}, mounted {}",
             mounted.borrow()
         );
+        assert!(
+            *mounted.borrow(),
+            "mount point must be installed on cuts ({what})"
+        );
         assert_eq!(names(&t.outside), ["e.mp4"], "{what}");
         assert_eq!(
             std::fs::read(t.outside.join("e.mp4")).unwrap(),
@@ -327,9 +332,7 @@ fn a_mount_point_set_in_place_on_a_held_folder_never_takes_the_file_outside() {
             // Committed: the file is in the held folder itself, under `cuts`, not where the mount
             // point leads.
             Ok(()) => {
-                if *mounted.borrow() {
-                    unmount(&t.root.join("cuts"));
-                }
+                unmount(&t.root.join("cuts"));
                 assert_eq!(
                     std::fs::read(t.root.join("cuts").join("e.mp4")).unwrap(),
                     b"frames",
@@ -341,27 +344,98 @@ fn a_mount_point_set_in_place_on_a_held_folder_never_takes_the_file_outside() {
 }
 
 #[test]
-fn a_confined_commit_never_replaces_on_windows() {
+fn a_mount_point_set_in_place_never_creates_subfolder_or_temp_outside() {
     let t = tree();
     let from = output(&t);
-    std::fs::write(t.root.join("cuts").join("e.mp4"), b"old").unwrap();
-    for copy in [false, true] {
-        let e = commit(
-            &from,
-            &t.root.join("cuts").join("e.mp4"),
-            &t.root,
-            copy,
-            true,
-            None,
-        )
-        .unwrap_err();
-        assert_eq!(reason(&e), "replaceUnsupported", "copy {copy}");
+    let mounted: Rc<RefCell<bool>> = Rc::default();
+    let (cuts, outside, done) = (t.root.join("cuts"), t.outside.clone(), Rc::clone(&mounted));
+    // `cuts` (depth 1) is held and still empty: the mount point goes on it before the walk makes
+    // `newsub` in it, relative to the held handle.
+    hooks::after_confined_hold(1, move || {
+        *done.borrow_mut() = mount_in_place(&cuts, &outside);
+    });
+    let result = commit(
+        &from,
+        &t.root.join("cuts").join("newsub").join("e.mp4"),
+        &t.root,
+        true,
+        false,
+        None,
+    );
+    assert!(
+        *mounted.borrow(),
+        "mount point must be installed on cuts for subfolder test"
+    );
+    assert!(
+        names(&t.outside).is_empty(),
+        "no subfolder or temp created in outside: {:?}",
+        names(&t.outside)
+    );
+    if result.is_ok() {
+        unmount(&t.root.join("cuts"));
         assert_eq!(
-            std::fs::read(t.root.join("cuts").join("e.mp4")).unwrap(),
-            b"old"
+            std::fs::read(t.root.join("cuts").join("newsub").join("e.mp4")).unwrap(),
+            b"frames"
         );
     }
+}
+
+#[test]
+fn ancestor_moved_and_linked_preserving_root_id_is_refused() {
+    let t = tree();
+    let from = output(&t);
+    let deliver = t.root.join("deliver");
+    let sub = deliver.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    let sub_id = id_of(&sub);
+    let moved = t.outside.join("deliver");
+    std::fs::rename(&deliver, &moved).unwrap();
+    std::fs::create_dir(&deliver).unwrap();
+    assert!(
+        mount_in_place(&deliver, &moved),
+        "junction must be installed at deliver"
+    );
+    let e = commit(&from, &sub.join("e.mp4"), &sub, true, false, Some(sub_id)).unwrap_err();
+    assert_eq!(reason(&e), "escapes", "{e:?}");
+    assert!(names(&moved.join("sub")).is_empty());
+    assert!(from.exists());
+    unmount(&deliver);
+}
+
+#[test]
+fn a_confined_commit_never_replaces_on_windows() {
+    for copy in [false, true] {
+        let t = tree();
+        let from = output(&t);
+        std::fs::write(t.root.join("cuts").join("e.mp4"), b"old").unwrap();
+        // Without replace: refused `exists`; asked to replace: refused `replaceUnsupported`
+        // (fail closed until plan 6E Batch G). The existing file and the job's output stay.
+        for (replace, want) in [(false, "exists"), (true, "replaceUnsupported")] {
+            let e = commit(
+                &from,
+                &t.root.join("cuts").join("e.mp4"),
+                &t.root,
+                copy,
+                replace,
+                None,
+            )
+            .unwrap_err();
+            assert_eq!(reason(&e), want, "copy {copy}, replace {replace}");
+            assert_eq!(
+                std::fs::read(t.root.join("cuts").join("e.mp4")).unwrap(),
+                b"old"
+            );
+            assert_eq!(
+                names(&t.root.join("cuts")),
+                ["e.mp4"],
+                "no temporary left (copy {copy}, replace {replace})"
+            );
+            assert!(from.exists(), "copy {copy}, replace {replace}");
+        }
+    }
     // Asked to replace with nothing there: committed.
+    let t = tree();
+    let from = output(&t);
     commit(
         &from,
         &t.root.join("cuts").join("new.mp4"),
@@ -393,17 +467,97 @@ fn the_root_must_be_the_folder_of_the_id_given() {
     .unwrap_err();
     assert_eq!(reason(&e), "escapes");
     assert!(from.exists());
+    // A missing root when `confine_id` was recorded at check time is `escapes`, not `missing`.
+    let gone = t.root.join("gone");
+    let e = commit(
+        &from,
+        &gone.join("e.mp4"),
+        &gone,
+        false,
+        false,
+        Some(id_of(&t.root)),
+    )
+    .unwrap_err();
+    assert_eq!(reason(&e), "escapes");
+    assert!(from.exists());
+    // Node's bigint stat may report 64-bit volume serials: the low 32 bits match Windows'.
+    let (dev, ino) = id_of(&t.root);
+    let dev64 = dev | (0x1234_5678u64 << 32);
     commit(
         &from,
         &t.root.join("cuts").join("e.mp4"),
         &t.root,
         false,
         false,
-        Some(id_of(&t.root)),
+        Some((dev64, ino)),
     )
     .unwrap();
     assert_eq!(
         std::fs::read(t.root.join("cuts").join("e.mp4")).unwrap(),
         b"frames"
+    );
+}
+
+/// A person's export as `media.render` commits it (#1057): a plain file the caller wrote (not one
+/// `create_output` made) committed confined into a plain folder that exists, with the root's
+/// recorded identity; the source and the destination each in the temporary folder or outside it
+/// (the build's own scratch folder, on the checkout's volume), by a move and by a copy, with the
+/// root the destination's folder or its parent. Every case must land; the failures are listed
+/// together, each with its error, so one run shows which combinations a host refuses.
+#[test]
+fn a_plain_file_commits_confined_into_existing_plain_folders() {
+    let temp = tempfile::tempdir().unwrap();
+    let scratch = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let bases = [
+        ("temp", std::fs::canonicalize(temp.path()).unwrap()),
+        ("outside", std::fs::canonicalize(scratch.path()).unwrap()),
+    ];
+    let mut failed: Vec<String> = Vec::new();
+    let mut n = 0;
+    for (src_at, src_base) in &bases {
+        for (dest_at, dest_base) in &bases {
+            for copy in [false, true] {
+                for public_mode in [false, true] {
+                    for root_is_parent in [false, true] {
+                        n += 1;
+                        let case = format!(
+                            "source {src_at}, destination {dest_at}, copy {copy}, public {public_mode}, root {}",
+                            if root_is_parent { "parent" } else { "folder" }
+                        );
+                        let from = src_base.join(format!("src-{n}.bin"));
+                        std::fs::write(&from, b"frames").unwrap();
+                        let parent = dest_base.join(format!("dest-{n}"));
+                        let dir = parent.join("exports");
+                        std::fs::create_dir_all(&dir).unwrap();
+                        let root = if root_is_parent { &parent } else { &dir };
+                        let to = dir.join("a.bin");
+                        let opts = CommitOptions {
+                            copy,
+                            replace: false,
+                            public_mode,
+                            cancel: None,
+                            confine: Some(root),
+                            confine_id: Some(id_of(root)),
+                        };
+                        match commit_output_with(&from, &to, CAP, &opts) {
+                            Ok(()) => match std::fs::read(&to) {
+                                Ok(b) if b == b"frames" => {}
+                                other => failed.push(format!("{case}: landed as {other:?}")),
+                            },
+                            Err(e) => failed.push(format!("{case}: {e:?}")),
+                        }
+                        if names(&dir).len() > 1 {
+                            failed.push(format!("{case}: left {:?}", names(&dir)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "{} of {n} cases failed:\n{}",
+        failed.len(),
+        failed.join("\n")
     );
 }

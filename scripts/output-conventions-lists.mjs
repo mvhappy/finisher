@@ -22,9 +22,9 @@ export const OPEN_OBJECT_KEYS = new Map([
   ["subject", [["kind", "status"]]],
   // A JSON Schema document (#740): any schema, by the meta-schema. A command's input schema in
   // `fin help` (`synopsis`, `summary`) and a plugin command's argument schema (`title`,
-  // `writes`).
+  // `writes`), and a file command's (`title`, `direction`).
   ["inputSchema", [["synopsis", "summary"]]],
-  ["args", [["title", "writes"]]],
+  ["args", [["title", "writes"], ["title", "direction"]]],
 ]);
 
 /**

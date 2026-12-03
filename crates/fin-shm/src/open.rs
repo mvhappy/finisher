@@ -26,10 +26,10 @@ use windows as os;
 
 pub use commit::{
     CommitCancel, CommitOptions, Expect, commit_output, commit_output_copy,
-    commit_output_identified, commit_output_no_replace, commit_output_with, remove_confined,
-    remove_matching_confined,
+    commit_output_identified, commit_output_no_replace, commit_output_with, confined_entry_exists,
+    open_confined_for_read, remove_confined, remove_matching_confined, sweep_export_temporaries,
 };
-pub(crate) use commit::{Plan, copy_exact, temp_name};
+pub(crate) use commit::{Plan, copy_exact, is_temp_name_for, temp_name};
 pub use input::{read_checked, write_input_from};
 
 /// Whether this process runs in an AppContainer (Windows, #870).
@@ -240,6 +240,9 @@ pub(crate) fn io_refusal(path: &Path, e: &std::io::Error) -> CoreError {
 pub(crate) fn to_error(path: &Path, f: Fail) -> CoreError {
     let file = path.display().to_string();
     let mut details = json!({ "file": file, "reason": f.reason.as_str() });
+    if f.cleanup_failed {
+        details["cleanup"] = json!("failed");
+    }
     if let Some(e) = &f.cause {
         details["cause"] = json!(
             e.raw_os_error()

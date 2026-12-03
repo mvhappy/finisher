@@ -78,6 +78,9 @@ const ROOTS = [
   "ModelChoiceEvent",
   "PcmResult",
   "PluginCommandList",
+  // 8L Task 7: `plugin.file.list` and `plugin.file.run` (`contracts/rpc/plugin-files.ts`).
+  "PluginFileList",
+  "PluginFileRunResult",
   "PluginInfo",
   "ProxyResult",
   "ProxyStatus",

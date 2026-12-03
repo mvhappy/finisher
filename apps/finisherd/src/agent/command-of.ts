@@ -237,8 +237,8 @@ function holds(payload: unknown, [path, expect]: Condition): boolean {
 }
 
 /**
- * `plugin.command.run`'s command (sp8b Task 9): the registry name it asks for. The host runs
- * exactly that command or none (`PLUGIN_NOT_FOUND`), so naming it from the payload names what
+ * `plugin.command.run`'s (sp8b Task 9) and `plugin.file.run`'s (8L Task 7) command: the registry
+ * name it asks for. The host runs exactly that command or none (`PLUGIN_NOT_FOUND`), so naming it from the payload names what
  * runs; a name of any other shape is not named.
  */
 function ranCommand(payload: unknown): string | undefined {
@@ -392,7 +392,7 @@ export function commandNaming(registry: Registry, plugins?: PluginNames, analyze
    * the host, not the payload, says about the call.
    */
   const candidatesOf = (method: string, payload: unknown, trusted?: TrustedContext): CommandCandidate[] => {
-    const plugin = method === "tx.commit" ? pluginCommand(trusted) : method === "plugin.command.run" ? ranCommand(payload) : undefined;
+    const plugin = method === "tx.commit" ? pluginCommand(trusted) : method === "plugin.command.run" || method === "plugin.file.run" ? ranCommand(payload) : undefined;
     const analysis = analysisName(method, payload, analyzers);
     const all = [...(BY_METHOD.get(method) ?? []), ...(SERVER_NAMED[method] ?? [])];
     const candidates = all.filter((c) => c.conditions.every((cond) => holds(payload, cond)));

@@ -160,7 +160,8 @@ impl Details for ProxyUnavailable {
 /// `changed`, `exists`, `cancelled`, `io` (with the OS error as `cause`) …. A staged matte chunk
 /// names its `producer` (or null), `media.matte.encode` a chunk's `size` and the `cap`. A job's
 /// commit names the file relative to the job; a worker adds its `fix`, a frame feed's job the
-/// `job`.
+/// `job`. `cleanup: "failed"` says something the refused commit made could not be removed and
+/// may remain (a confined export commit, #1057).
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ShmRefused {
@@ -180,6 +181,8 @@ pub struct ShmRefused {
     pub fix: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleanup: Option<String>,
 }
 
 impl Details for ShmRefused {

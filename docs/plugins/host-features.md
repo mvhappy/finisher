@@ -138,6 +138,22 @@ Entry fields:
 - `title` (required): The topic's title.
 - `version` (required): The topic's revision, a positive integer.
 
+### `kind:fileCommands`
+
+One file command, run as `plugin:<id>/<name>` in the namespace of the plugin's `commands`.
+
+To rely on it, add `"requires": ["kind:fileCommands"]` to the manifest.
+
+Entry fields:
+
+- `accepts` (optional): The input's media types (`import`, `publish`: at least one, at most 16, each once, from the host's table); refused for `export`.
+- `args` (required)
+- `direction` (required)
+- `name` (required): `[a-z0-9][a-z0-9-]{0,63}`, unique in the plugin among file commands and the names and aliases of its `commands`.
+- `produces` (optional): The outputs' media types (`export`: at least one, at most 16, each once, from the host's table); refused for `import` and `publish`.
+- `timeoutS` (optional): Seconds, 1 to 3,600; 600 when absent.
+- `title` (required): A message key in the `en` catalogue.
+
 ### `kind:ui.surfaces`
 
 `contributes.ui.surfaces`: status items, badges, toasts and panes (kind `ui.surfaces`), and conversation cards (`cards`, kind `ui.surfaces.cards`).
@@ -646,8 +662,6 @@ To rely on it, add `"requires": ["wire:tx.minSchemaVersion"]` to the manifest.
 ## Reserved
 
 Typed but not served yet: a manifest requiring one is refused with `PLUGIN_HOST_API`, and a call answers `featureMissing`.
-
-- `kind:fileCommands`: reserved for batch 8L Task 7 (once served: `"requires": ["kind:fileCommands"]`). One file command, run as `plugin:<id>/<name>` in the namespace of the plugin's `commands`.
 
 - `kind:slots`: reserved for batch 8H Task 13 (once served: `"requires": ["kind:slots"]`). One slot a plugin declares: its own typed value on a project, timeline, track, item or asset, written only by the plugin (`slot.set`) and read by anyone who can read the project.
 

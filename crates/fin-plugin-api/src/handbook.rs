@@ -80,7 +80,7 @@ fn kind_schema(k: ContributionKind) -> Option<Value> {
         ContributionKind::Prompts => schema_of::<SavedPrompt>(),
         // A `skills` entry is a package path; what it contributes is the skill file (8J Task 11).
         ContributionKind::Skills => schema_of::<Skill>(),
-        // Typed, not served yet (`PENDING_FEATURES`, 8L Task 7): its row is a reserved one.
+        // 8L Task 7: file commands.
         ContributionKind::FileCommands => schema_of::<FileCommandContribution>(),
         // Typed, not served yet (`PENDING_FEATURES`, 8K Task 17).
         ContributionKind::UiPanels => schema_of::<Panel>(),
