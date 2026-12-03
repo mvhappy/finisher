@@ -24,11 +24,32 @@ mod rule;
 mod saved_prompt;
 mod skill;
 
-use serde::Serialize;
+use fin_core::events::payloads::AgentMode as CoreMode;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
-/// The session mode a role's ceiling and a saved prompt's `mode` name (so a crate that reads
-/// definitions needs no `fin-core` of its own).
-pub use fin_core::events::payloads::AgentMode;
+/// The session mode a role's ceiling and a saved prompt's `mode` name, for a crate that reads
+/// definitions and has no `fin-core` of its own (the SDK makes no `fin_core` type reachable).
+/// A mirror of `fin-core`'s `AgentMode`: the same variants and wire form, kept equal by the
+/// exhaustive [`From`] below (a new variant there does not compile here) and `session_mode_*`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum SessionMode {
+    Plan,
+    Draft,
+    Auto,
+}
+
+impl From<CoreMode> for SessionMode {
+    fn from(m: CoreMode) -> Self {
+        match m {
+            CoreMode::Plan => Self::Plan,
+            CoreMode::Draft => Self::Draft,
+            CoreMode::Auto => Self::Auto,
+        }
+    }
+}
+
 pub use host_gen::{AGENT_TEXT_MAX, NEVER_SESSION_SCOPES};
 pub use role::{
     ROLE_TOOLS, RoleBudget, RoleDefinition, RoleModels, RolePrompt, RoleSpawn, RoleTools,
@@ -90,4 +111,23 @@ fn typed<T: serde::de::DeserializeOwned>(v: serde_json::Value) -> Result<T, Prob
         reason: "type".into(),
         message: e.to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_mode_has_the_wire_form_of_fin_cores_agent_mode() {
+        for m in [CoreMode::Plan, CoreMode::Draft, CoreMode::Auto] {
+            let mirror = SessionMode::from(m);
+            assert_eq!(
+                serde_json::to_value(mirror).unwrap(),
+                serde_json::to_value(m).unwrap()
+            );
+            let back: SessionMode =
+                serde_json::from_value(serde_json::to_value(m).unwrap()).unwrap();
+            assert_eq!(back, mirror);
+        }
+    }
 }

@@ -72,18 +72,6 @@ pub const COMMANDS: &[Command] = &[
         )
     },
     Command {
-        output: output_of::<crate::commands::plugin_plan::PlanOutput>(),
-        sample: "plugin plan @acme/agents --update",
-        ..act(
-            1225,
-            "plugin.plan",
-            "plugin",
-            "<id>[@<v>] [--registry <r>] [--update]",
-            "the install plan line by line: permissions, agent-facing content and its diff, hook policies; approves nothing",
-            || schema_of::<crate::commands::plugin_plan::PlanArgs>("plugin.plan"),
-        )
-    },
-    Command {
         output: output_of::<plugin::out::InstallOutput>(),
         sample: "plugin update @acme/fonts",
         ..act(
@@ -93,6 +81,18 @@ pub const COMMANDS: &[Command] = &[
             "<id>[@<v>] [--registry <r>] [--agents allow|ask]",
             "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
             || schema_of::<plugin::InstallArgs>("plugin.update"),
+        )
+    },
+    Command {
+        output: output_of::<crate::commands::plugin_plan::PlanOutput>(),
+        sample: "plugin plan @acme/agents --update",
+        ..act(
+            1235,
+            "plugin.plan",
+            "plugin",
+            "<id>[@<v>] [--registry <r>] [--update]",
+            "the install plan line by line: permissions, agent-facing content and its diff, hook policies; approves nothing",
+            || schema_of::<crate::commands::plugin_plan::PlanArgs>("plugin.plan"),
         )
     },
     Command {
@@ -185,13 +185,28 @@ pub const ROWS: &[Row] = &[
         &["id", "version", "registry", "planId", "digest"]
     ),
     row!(
-        "plugin.plan",
-        rpc!("plugin.plan"),
-        &["id", "version", "registry"]
-    ),
-    row!(
         "plugin.update",
         rpc_if!("plugin.plan", "update" => Match::Is(true)),
+        &["id", "version", "registry"]
+    ),
+    // The same `plugin.plan` calls as `install` and `update` send: the wire cannot tell `fin plugin
+    // plan` from them, so policy checks every name (`command-of.ts`).
+    row!(
+        "plugin.plan",
+        &[
+            RpcUse {
+                method: "plugin.plan",
+                matches: &[("update", Match::Present(false))]
+            },
+            RpcUse {
+                method: "plugin.plan",
+                matches: &[("update", Match::Is(false))]
+            },
+            RpcUse {
+                method: "plugin.plan",
+                matches: &[("update", Match::Is(true))]
+            },
+        ],
         &["id", "version", "registry"]
     ),
     row!("plugin.rm", rpc!("plugin.remove"), &["id"]),

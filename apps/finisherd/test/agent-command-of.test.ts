@@ -51,12 +51,17 @@ const SHARED: Record<string, string> = {
   "transcript.cut@item.split": "item.split",
   "transcript.keep@item.split": "item.split",
   "transcript.keep@track.closeRange": "transcript.cut",
+  // `fin plugin plan` sends the `plugin.plan` calls of `plugin.install` and `plugin.update`.
+  "plugin.plan": "plugin.install",
+  "plugin.plan@update": "plugin.update",
 };
 
 /** The shared name `SHARED` gives one RPC row of `c`, if any. */
 function sharedName(c: RegistryCommand, rpc: RegistryRpc): string | undefined {
   const op = rpc.match?.["tx.ops.*.op"];
-  return (typeof op === "string" ? SHARED[`${c.name}@${op}`] : undefined) ?? SHARED[c.name];
+  // `plugin.plan` sends the calls `plugin.install` (no `update`) and `plugin.update` send.
+  const update = rpc.match?.update === true ? "update" : undefined;
+  return (typeof op === "string" ? SHARED[`${c.name}@${op}`] : undefined) ?? (update === undefined ? undefined : SHARED[`${c.name}@${update}`]) ?? SHARED[c.name];
 }
 
 /** What a transaction of `item.split` alone is named besides `item.split`: the paper edits. */

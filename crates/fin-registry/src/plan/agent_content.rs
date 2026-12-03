@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use fin_plugin_api::definitions::{
-    AgentMode, PromptBudget, RoleBudget, RoleModels, RoleSpawn, parse_role, parse_saved_prompt,
+    PromptBudget, RoleBudget, RoleModels, RoleSpawn, SessionMode, parse_role, parse_saved_prompt,
     parse_skill,
 };
 use fin_plugin_api::validate::MAX_AGENT_CONTENT_BYTES;
@@ -83,7 +83,7 @@ pub struct PlanRole {
     /// The roles it may start, absent when it may start none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spawn: Option<RoleSpawn>,
-    pub mode_ceiling: AgentMode,
+    pub mode_ceiling: SessionMode,
 }
 
 /// A saved prompt: the role it starts and in which mode.
@@ -94,7 +94,7 @@ pub struct PlanPrompt {
     pub id: String,
     /// The role as the prompt names it (a local name or a qualified id).
     pub role: String,
-    pub mode: AgentMode,
+    pub mode: SessionMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget: Option<PromptBudget>,
 }
@@ -167,7 +167,7 @@ pub(super) fn build(
             models: d.models,
             budget: d.budget,
             spawn: d.spawn,
-            mode_ceiling: d.mode_ceiling,
+            mode_ceiling: d.mode_ceiling.into(),
         });
     }
     for p in prompts {
@@ -178,7 +178,7 @@ pub(super) fn build(
         out.prompts.push(PlanPrompt {
             id: id(&d.name),
             role: d.role,
-            mode: d.mode,
+            mode: d.mode.into(),
             budget: d.budget,
         });
     }

@@ -124,12 +124,15 @@ export type BlobHash = string;
  */
 export type DiffWithheldReason = "notPresent";
 /**
- * The session's mode (§6.1).
+ * The session mode a role's ceiling and a saved prompt's `mode` name, for a crate that reads
+ * definitions and has no `fin-core` of its own (the SDK makes no `fin_core` type reachable).
+ * A mirror of `fin-core`'s `AgentMode`: the same variants and wire form, kept equal by the
+ * exhaustive [`From`] below (a new variant there does not compile here) and `session_mode_*`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "AgentMode".
+ * via the `definition` "SessionMode".
  */
-export type AgentMode = "plan" | "draft" | "auto";
+export type SessionMode = "plan" | "draft" | "auto";
 /**
  * How `fin` inside the sandbox reaches `finisherd` (spec §8.2–8.4).
  *
@@ -155,6 +158,13 @@ export type FinEndpoint =
  * via the `definition` "Harness".
  */
 export type Harness = "builtin" | "claudeCode" | "codex" | "fake" | "plugin";
+/**
+ * The session's mode (§6.1).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AgentMode".
+ */
+export type AgentMode = "plan" | "draft" | "auto";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "SessionPhase".
@@ -4380,7 +4390,7 @@ export interface PlanPrompt {
    * `<plugin id>:<name>`.
    */
   id: string;
-  mode: AgentMode;
+  mode: SessionMode;
   /**
    * The role as the prompt names it (a local name or a qualified id).
    */
@@ -4416,7 +4426,7 @@ export interface PlanRole {
    * `<plugin id>:<name>`, the id the role has once installed.
    */
   id: string;
-  modeCeiling: AgentMode;
+  modeCeiling: SessionMode;
   models: RoleModels;
   /**
    * The roles it may start, absent when it may start none.

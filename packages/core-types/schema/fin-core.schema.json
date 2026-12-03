@@ -22444,7 +22444,7 @@
           "type": "string"
         },
         "mode": {
-          "$ref": "#/$defs/AgentMode"
+          "$ref": "#/$defs/SessionMode"
         },
         "role": {
           "description": "The role as the prompt names it (a local name or a qualified id).",
@@ -22474,7 +22474,7 @@
           "type": "string"
         },
         "modeCeiling": {
-          "$ref": "#/$defs/AgentMode"
+          "$ref": "#/$defs/SessionMode"
         },
         "models": {
           "$ref": "#/$defs/RoleModels"
@@ -29193,6 +29193,15 @@
         "uptimeS"
       ],
       "type": "object"
+    },
+    "SessionMode": {
+      "description": "The session mode a role's ceiling and a saved prompt's `mode` name, for a crate that reads\ndefinitions and has no `fin-core` of its own (the SDK makes no `fin_core` type reachable).\nA mirror of `fin-core`'s `AgentMode`: the same variants and wire form, kept equal by the\nexhaustive [`From`] below (a new variant there does not compile here) and `session_mode_*`.",
+      "enum": [
+        "plan",
+        "draft",
+        "auto"
+      ],
+      "type": "string"
     },
     "SessionPhase": {
       "enum": [

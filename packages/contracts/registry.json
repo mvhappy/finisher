@@ -2951,26 +2951,6 @@
       "argKinds": {},
       "composable": false,
       "group": "plugin",
-      "id": "plugin.plan",
-      "identity": [
-        "id",
-        "version",
-        "registry"
-      ],
-      "mutates": true,
-      "name": "plugin.plan",
-      "rpcs": [
-        {
-          "method": "plugin.plan"
-        }
-      ],
-      "toolName": "plugin_plan",
-      "write": false
-    },
-    {
-      "argKinds": {},
-      "composable": false,
-      "group": "plugin",
       "id": "plugin.update",
       "identity": [
         "id",
@@ -2988,6 +2968,43 @@
         }
       ],
       "toolName": "plugin_update",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "plugin",
+      "id": "plugin.plan",
+      "identity": [
+        "id",
+        "version",
+        "registry"
+      ],
+      "mutates": true,
+      "name": "plugin.plan",
+      "rpcs": [
+        {
+          "match": {
+            "update": {
+              "present": false
+            }
+          },
+          "method": "plugin.plan"
+        },
+        {
+          "match": {
+            "update": false
+          },
+          "method": "plugin.plan"
+        },
+        {
+          "match": {
+            "update": true
+          },
+          "method": "plugin.plan"
+        }
+      ],
+      "toolName": "plugin_plan",
       "write": false
     },
     {

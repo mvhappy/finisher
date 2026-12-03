@@ -784,6 +784,12 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
     ("plugin.ls", By::Person, &["plugin", "ls"]),
     ("plugin.search", By::Person, &["plugin", "search"]),
     ("plugin.info", By::Person, &["plugin", "info", "@acme/pack"]),
+    // The plan of the update the registry offers (1.1.0), read only: nothing is approved.
+    (
+        "plugin.plan",
+        By::Person,
+        &["plugin", "plan", "@acme/pack", "--update"],
+    ),
     (
         "plugin.suggest",
         By::Person,
