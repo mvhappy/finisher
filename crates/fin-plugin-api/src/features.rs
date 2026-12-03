@@ -427,6 +427,8 @@ pub const HOST_FEATURES: &[Feature] = &[
 pub const PENDING_FEATURES: &[(Feature, &str)] = &[
     // File commands (8L Task 1 types them; Task 7 serves `plugin.file.run` and consumes them).
     (Feature::Kind(ContributionKind::FileCommands), "8L Task 7"),
+    // Slots (8H Task 11 types them; Task 13 serves `slot.set` and `slot.remove` and consumes them).
+    (Feature::Kind(ContributionKind::Slots), "8H Task 13"),
 ];
 
 /// Whether `m` is a typed method the host does not serve yet ([`PENDING_FEATURES`]).
