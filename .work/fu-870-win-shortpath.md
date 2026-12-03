@@ -14,8 +14,10 @@ dir when `TEMP` is the 8.3 `C:\Users\RUNNER~1\…`.
 - Merged origin/sp4c-edit-breadth (7c7842916).
 
 ## Next step
-- Windows CI run of this branch to confirm (lead's call: integration/GitHub).
-- `pnpm gates` on pc-worker (fresh clone, submodules), then clean up.
+- Windows CI run of the head to confirm CI's mode (lead's call); repro can't place an alias at
+  the profile level (RUNNER~1) without admin on p3b's PC.
+- `pnpm gates` on pc-worker: two delegate runs hit the claudeAgent rate limit; lead to pick
+  provider or retry. Then clean up.
 
 ## Blockers/questions
 - none
