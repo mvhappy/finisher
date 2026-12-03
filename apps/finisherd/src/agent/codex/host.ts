@@ -284,6 +284,12 @@ export function recheckCodeModeHost(host: CodexHost | undefined, platform: NodeJ
   if ("problem" in now) throw changed(now.problem);
   if (now.real !== host.real) throw changed(`it now leads to ${now.real}`);
   if (host.identity === undefined || !sameIdentity(host.identity, now.identity)) throw changed("it is another file now");
+  // Its placement afresh (Codex review of 3bd3cfb15): a package that appeared around the same file
+  // since detection (`other/codex-package.json` beside a linked host's `bin`) makes it another
+  // package's, which no release check vouched for.
+  const placed = hostPlacement(now.real, again.layout, platform, fs);
+  if (placed.foreign !== undefined) throw changed(`it now lies in another Codex package (${placed.foreign})`);
+  if (placed.unplaced === true) throw changed("it now lies outside the codex's package");
   return host.real;
 }
 

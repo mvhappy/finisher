@@ -258,3 +258,27 @@ describe("concurrent detection returns the evidence its verdict checked (Codex r
     expect(e).toMatchObject({ details: { reason: "codeModeHostMismatch", at: p.host } });
   });
 });
+
+describe("the release evidence at launch and in every layout (Codex review of 3bd3cfb15)", () => {
+  test.skipIf(NO_FAKE || WIN)("a_launch_recomputes_the_hosts_package", () => {
+    // A codex of no package whose host links to `other/bin`'s, `other` no package at detection.
+    const bare = join(tmp, "bare");
+    mkdirSync(bare, { mode: 0o755 });
+    const bin = installFakeCodex(bare, tmp, { observed: join(bare, "observed.json"), version: PIN });
+    const other = join(tmp, "other");
+    mkdirSync(join(other, "bin"), { recursive: true, mode: 0o755 });
+    installFakeCodex(join(other, "bin"), tmp, { observed: join(other, "observed.json"), version: PIN });
+    unlinkSync(join(bare, HOST));
+    symlinkSync(join(other, "bin", HOST), join(bare, HOST));
+    const checked = checkCodeModeHost(realpathSync(bin), { platform: process.platform });
+    expect(checked.foreign).toBeUndefined();
+    expect(() => checkCodeModeHostVersion(checked, PIN)).not.toThrow();
+    expect(recheckCodeModeHost(checked, process.platform)).toBe(join(other, "bin", HOST));
+    // `other` becomes a package: its host is another package's, at launch as at detection.
+    writeFileSync(join(other, "codex-package.json"), JSON.stringify({ layoutVersion: 1, version: PIN }));
+    const e = thrown(() => recheckCodeModeHost(checked, process.platform));
+    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "binaryChanged", at: join(bare, HOST) } });
+    expect(e?.message).toContain(`another Codex package (${other})`);
+    expect(checkCodeModeHost(realpathSync(bin), { platform: process.platform }).foreign).toBe(other);
+  });
+});
