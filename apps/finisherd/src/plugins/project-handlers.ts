@@ -1,0 +1,81 @@
+// `plugin.project.set` and `plugin.project.list` (8I Task 11a; plugins-first-class §4.6, §4.8),
+// over the enablement (`customise/offered.ts`) and the person's records (`project-store.ts`);
+// `project-rpc.ts` wires them to the server's handler context.
+//
+// - **`set` is a person's.** The chain refuses `plugin.admin` to anyone else (human-only, confirmed
+//   with the challenge code); the handler refuses a caller with no person present again
+//   (`SCOPE_DENIED {reason: humanOnly}`) before it writes. The plugin must be installed
+//   (`PLUGIN_NOT_INSTALLED`). The record narrows only what the project is offered: pins are not
+//   read or written, and hooks keep running (a person's per-project hook stop is Task 11b's).
+//   Audited `plugin.disable` or `plugin.enable` with the project and `rpc: plugin.project.set`.
+//   Once written and audited it answers success: the plugin's entry read again, or, when that
+//   read fails (or the plugin was removed meanwhile), the record as written (logged).
+// - **`list`** answers every installed plugin with `offered` and every term that narrowed it, in
+//   the order they are checked, and the person's own record.
+// - **The project file** is read from the folder the chain captured (`projectReach`); none
+//   captured, none read (it narrows nothing then).
+
+import type { FinError, Principal } from "@finisher/contracts";
+import { Effect } from "effect";
+import type { AuditInput } from "../control/audit.ts";
+import { finError, toFinError } from "../errors.ts";
+import type { Offer } from "../customise/enablement.ts";
+import type { Enablement } from "../customise/offered.ts";
+import type { PluginProjects } from "./project-store.ts";
+
+type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
+
+export interface ProjectHandlerDeps {
+  readonly guard: Guard;
+  readonly enablement: Pick<Enablement, "offer">;
+  readonly people: Pick<PluginProjects, "set">;
+  /** Whether a plugin is installed (any switch). */
+  readonly installed: (id: string) => boolean;
+  readonly principalOf: (options: object) => Principal;
+  /** Whether a person is present on the call (`principal.ts` `personPresent`; fails closed). */
+  readonly presentOf: (options: object) => boolean;
+  /** The project's folder as the chain captured it (`RuleFacts.projectDirs`). */
+  readonly authorizedDir: (options: object, projectId: string) => string | undefined;
+  readonly audit: { append(input: AuditInput): void };
+  /** Where a failure after the write goes (the answer is the record as written). */
+  readonly log?: (message: string) => void;
+}
+
+const entryOf = (o: Offer) => ({
+  id: o.id,
+  offered: o.offered,
+  narrowedBy: o.narrowedBy.map((n) => ({ by: n.by, ...(n.profileId === undefined ? {} : { profileId: n.profileId }) })),
+  ...(o.person === undefined ? {} : { person: { ...o.person } }),
+});
+
+export function projectHandlers(d: ProjectHandlerDeps) {
+  return {
+    "plugin.project.list": ({ projectId }: { readonly projectId: string }, options: object) =>
+      d.guard(
+        "plugin.project.list",
+        Effect.map(d.enablement.offer(projectId, { captured: d.authorizedDir(options, projectId) }), (o) => ({ projectId, plugins: o.all().map(entryOf) })),
+      ),
+
+    "plugin.project.set": ({ projectId, id, enabled }: { readonly projectId: string; readonly id: string; readonly enabled: boolean }, options: object) =>
+      d.guard(
+        "plugin.project.set",
+        Effect.gen(function* () {
+          const p = d.principalOf(options);
+          if (!d.presentOf(options)) {
+            return yield* Effect.fail(finError("SCOPE_DENIED", "only a person switches a plugin for a project", { tag: "plugin.project.set", scopes: ["plugin.admin"], principal: p.kind, reason: "humanOnly" }, "ask a person to switch it (`finisherd plugin project`)"));
+          }
+          if (!d.installed(id)) return yield* Effect.fail(finError("PLUGIN_NOT_INSTALLED", `${id} is not installed`, { id }, "install it first, or name an installed plugin"));
+          const written = yield* Effect.try({ try: () => d.people.set(projectId, id, enabled, `${p.kind}:${p.id}`), catch: toFinError });
+          d.audit.append({ kind: enabled ? "plugin.enable" : "plugin.disable", principal: { kind: p.kind, id: p.id }, outcome: "ok", details: { rpc: "plugin.project.set", pluginId: id, projectId } });
+          // Written and audited: the answer is a success from here. The whole intersection when it
+          // reads; else (it failed, or the plugin went meanwhile) the record as written, logged.
+          const person = { enabled: written.enabled, setBy: written.by, setAt: written.at };
+          const asWritten = { id, offered: enabled, narrowedBy: enabled ? [] : [{ by: "person" as const }], person };
+          const read = yield* Effect.result(d.enablement.offer(projectId, { captured: d.authorizedDir(options, projectId) }));
+          const entry = read._tag === "Success" ? read.success.get(id) : undefined;
+          if (entry === undefined) d.log?.(`finisherd: plugin.project.set ${id} in ${projectId} was recorded; its offer could not be read again${read._tag === "Failure" ? `: ${read.failure.message}` : ""}`);
+          return { projectId, pluginProject: entry === undefined ? asWritten : entryOf(entry) };
+        }),
+      ),
+  };
+}
