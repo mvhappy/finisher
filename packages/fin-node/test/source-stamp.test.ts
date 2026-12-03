@@ -168,3 +168,36 @@ describe("loadNative's verify", () => {
     expect(() => loadNative({ ...base, exists: () => false, load: () => ({}), verify })).toThrow(/no native binary/);
   });
 });
+
+describe("review fixes", () => {
+  test("an untracked Rust input whose name holds a newline is hashed by itself, and its edit is seen", () => {
+    if (process.platform === "win32") return; // NTFS refuses a newline in a name
+    const r = repo();
+    const odd = join(r.root, "crates", "a", "src", "odd\nname.rs");
+    writeFileSync(odd, "// one\n");
+    writeFileSync(join(r.root, "crates", "a", "src", "plain.rs"), "// plain\n");
+    stamp(r);
+    expect(check(r)).toBe("fresh");
+    writeFileSync(odd, "// two\n");
+    expect(() => check(r)).toThrow(/FIN_NODE_ALLOW_STALE/);
+  });
+
+  test("build's capture is taken before the build: an edit made while it builds leaves the binary stale", async () => {
+    const r = repo();
+    const { capturePending, commitPending, PENDING } = await import("../scripts/sources-stamp.mjs");
+    capturePending(r.bin, (await import("../scripts/sources-stamp.mjs")).sourcesNow(r.root, r.git));
+    expect(existsSync(r.bin + PENDING)).toBe(true);
+    // The edit lands while napi builds.
+    writeFileSync(join(r.root, "crates", "a", "src", "lib.rs"), "pub fn a() { let _ = 1; }\n");
+    commitPending(r.bin);
+    expect(existsSync(r.bin + PENDING)).toBe(false);
+    expect(() => check(r)).toThrow(/FIN_NODE_ALLOW_STALE/);
+  });
+
+  test("commit without a capture writes no stamp", async () => {
+    const r = repo();
+    const { commitPending } = await import("../scripts/sources-stamp.mjs");
+    expect(commitPending(r.bin)).toBeNull();
+    expect(existsSync(r.bin + SOURCES_STAMP)).toBe(false);
+  });
+});

@@ -28,7 +28,7 @@
     "node": ">=26.13.1 <27"
   },
   "scripts": {
-    "build": "napi build --platform --release --manifest-path ../../crates/fin-node/Cargo.toml --output-dir . --no-js && node scripts/copy-workers.mjs && node scripts/sources-stamp.mjs .",
+    "build": "node scripts/sources-stamp.mjs capture . && napi build --platform --release --manifest-path ../../crates/fin-node/Cargo.toml --output-dir . --no-js && node scripts/copy-workers.mjs && node scripts/sources-stamp.mjs commit .",
     "build:test": "node scripts/build-test.mjs"
   },
   "devDependencies": {

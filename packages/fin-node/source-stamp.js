@@ -56,13 +56,20 @@ export function sourceFingerprint(git) {
     .sort();
   let untracked = "";
   if (paths.length) {
-    const ids = git(["hash-object", "--stdin-paths"], `${paths.join("\n")}\n`);
+    // `--stdin-paths` reads one path per line: a name holding a newline is hashed by itself.
+    const batch = paths.filter((p) => !p.includes("\n"));
+    const ids = batch.length ? git(["hash-object", "--stdin-paths"], `${batch.join("\n")}\n`) : "";
     if (ids === null) return null;
-    const blobs = ids.trim().split("\n");
-    untracked = paths.map((p, i) => `${blobs[i]} ${p}`).join("\n");
+    const blobs = new Map(ids.trim().split("\n").map((id, i) => [batch[i], id]));
+    for (const p of paths.filter((q) => q.includes("\n"))) {
+      const id = git(["hash-object", "--", p]);
+      if (id === null) return null;
+      blobs.set(p, id.trim());
+    }
+    untracked = paths.map((p) => `${blobs.get(p)} ${p}`).join("\0");
   }
   const fingerprint = createHash("sha256")
-    .update("fin-node sources 1\0", "latin1")
+    .update("fin-node sources 2\0", "latin1")
     .update(tree, "latin1")
     .update("\0", "latin1")
     .update(diff, "latin1")
