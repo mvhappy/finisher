@@ -3,7 +3,7 @@
 //! without one), a queued job with dispatch paused (listed, timed out, cancelled, waited on), an
 //! agent credential that sees none of `local`'s jobs, and the usage errors.
 
-mod support;
+use crate::support;
 
 use std::ffi::OsString;
 

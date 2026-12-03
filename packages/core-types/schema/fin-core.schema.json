@@ -5214,6 +5214,30 @@
             "$ref": "#/$defs/HookContribution"
           },
           "type": "array"
+        },
+        "prompts": {
+          "default": [],
+          "description": "Saved-prompt files (package paths), once the host announces `kind:prompts` (8J Task 10).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "roles": {
+          "default": [],
+          "description": "Role files (package paths), once the host announces `kind:roles` (8J Task 9).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "skills": {
+          "default": [],
+          "description": "Skill files (package paths, `<slug>.md`), once the host announces `kind:skills` (8J Task 11).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "type": "object"
@@ -28780,6 +28804,7 @@
     },
     "SavedPrompt": {
       "additionalProperties": false,
+      "description": "A saved prompt: a role and a mode, and a template whose `{{name}}` slots are typed parameters.\nA person starts one by its name, or a pack's by its qualified id; an agent never does.",
       "properties": {
         "budget": {
           "$ref": "#/$defs/PromptBudget"
@@ -29700,6 +29725,41 @@
           "type": "object"
         }
       ]
+    },
+    "Skill": {
+      "description": "A pack's skill, a `fin guide` topic its roles and `fin guide` name by `@publisher/pack:slug`:\na Markdown file whose front matter holds exactly `slug`, `title`, `summary` and `version`, the\nwhole file at most 1,200 tokens. Agent-facing content: medium risk, never auto-updated.",
+      "properties": {
+        "slug": {
+          "description": "The local name, a lower-case slug; the file is named `<slug>.md`.",
+          "type": "string"
+        },
+        "summary": {
+          "description": "One line, at most 120 characters: what `fin guide` lists and a role's prompt names.",
+          "type": "string"
+        },
+        "text": {
+          "description": "The Markdown after the front matter, trimmed.",
+          "type": "string"
+        },
+        "title": {
+          "description": "The topic's title.",
+          "type": "string"
+        },
+        "version": {
+          "description": "The topic's revision, a positive integer.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "slug",
+        "title",
+        "summary",
+        "version",
+        "text"
+      ],
+      "type": "object"
     },
     "SkippedFile": {
       "additionalProperties": false,

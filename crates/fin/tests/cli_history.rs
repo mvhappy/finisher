@@ -1,8 +1,8 @@
 //! Branch and history commands against a real `finisherd` (plan 4B Task 19). Tests that need
 //! the server print `SKIPPED <test>: <reason>` and pass when Node or fin-node is missing.
 
-mod minted;
-mod support;
+use crate::minted;
+use crate::support;
 
 use std::ffi::OsStr;
 use std::path::PathBuf;

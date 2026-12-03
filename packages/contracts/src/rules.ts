@@ -230,6 +230,41 @@ export const AgentRulesListPayload = Schema.Struct({
 /** The hash a person trusts: `sha256:<hex>` of the project file's bytes, `none` for no file. */
 export const RulesHash = Schema.String.check(Schema.isPattern(/^(?:sha256:[0-9a-f]{64}|none)$/));
 
+/**
+ * The project's `finisher.customise.json` as the trust screen shows it (8I Task 8, plugins-first-class
+ * §4.6): its state against `project_trust.customiseHash` (`unreadable`: a link, a FIFO, past the cap,
+ * or not the file's shape, with `reason`; such a file has no hash and cannot be trusted), the hash
+ * `agent.project.trust`'s `expectedCustomiseHash` binds (covering the profile it names), the file as
+ * written (`fileText`), the profile expanded (`namedProfile`), the plugin settings it sets, every entry that would not apply
+ * (`ignored`: not project-settable, a path, an unknown key or alias kind) and, while it applies, its
+ * `recommend` as suggestions labelled `projectFile` (never a plan). Listed to people only.
+ */
+export const ProjectCustomiseListing = Schema.Struct({
+  status: Schema.Literals(["none", "untrusted", "trusted", "changed", "unreadable"]),
+  customiseHash: Schema.optionalKey(RulesHash),
+  reason: Schema.optionalKey(Schema.String),
+  /** The file as written (its UTF-8 text). */
+  fileText: Schema.optionalKey(Schema.String),
+  /** The profile its `profile` key names: its content hash and definition (two-space JSON) when installed here. */
+  namedProfile: Schema.optionalKey(Schema.Struct({ id: Schema.String, sha256: Schema.optionalKey(Schema.String), definitionJson: Schema.optionalKey(Schema.String) })),
+  /** The plugin settings (`@pub/name:<key>`) it sets that apply, each value as JSON. */
+  pluginSettings: Schema.optionalKey(Schema.Array(Schema.Struct({ key: Schema.String, valueJson: Schema.String }))),
+  ignored: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        key: Schema.optionalKey(Schema.String),
+        kind: Schema.optionalKey(Schema.String),
+        name: Schema.optionalKey(Schema.String),
+        /** The profile the entry comes from (the one the file names). */
+        fromProfile: Schema.optionalKey(Schema.String),
+        reason: Schema.String,
+      }),
+    ),
+  ),
+  suggestions: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String, projectId: Schema.String, reason: Schema.String, from: Schema.Literal("projectFile") }))),
+});
+export type ProjectCustomiseListing = typeof ProjectCustomiseListing.Type;
+
 export const AgentRulesListSuccess = Schema.Struct({
   rules: Schema.Array(ListedRule),
   /** The project's file, when a project is named (by `projectId` or the session's). */
@@ -266,6 +301,8 @@ export const AgentRulesListSuccess = Schema.Struct({
    * `expectedRootsHash` binds.
    */
   rootsHash: Schema.optionalKey(RulesHash),
+  /** The project's `finisher.customise.json` (8I Task 8), to a person, when a project is named. */
+  projectCustomise: Schema.optionalKey(ProjectCustomiseListing),
 });
 
 /** `agent.rules.add`: a `local` rule for every agent call, one project's or one session's. */
@@ -364,6 +401,13 @@ export const AgentProjectTrustPayload = Schema.Struct({
    * {field: expectedRootsHash, reason: changed}` and nothing changes. Absent (an older client): no root line is adopted.
    */
   expectedRootsHash: Schema.optionalKey(RulesHash),
+  /**
+   * Also trust `finisher.customise.json` as the person saw it (`agent.rules.list`'s
+   * `projectCustomise.customiseHash`, which covers the profile it names; 8I Task 8): a file or
+   * profile changed since is `INVALID_REQUEST {field: expectedCustomiseHash, reason: changed}` and
+   * nothing changes. Absent: its trust stays as it was.
+   */
+  expectedCustomiseHash: Schema.optionalKey(RulesHash),
   challenge: ChallengeField,
 });
 export const AgentProjectTrustSuccess = Schema.Struct({
@@ -379,5 +423,7 @@ export const AgentProjectTrustSuccess = Schema.Struct({
   adoptedTotal: Schema.optionalKey(Count),
   /** `finisher.remembered.json`'s hash as read by the trust (`none`: no file); absent when it cannot be read, or from an older server. */
   rememberedHash: Schema.optionalKey(RulesHash),
+  /** The project file's hash, when `expectedCustomiseHash` trusted it. */
+  customiseHash: Schema.optionalKey(Schema.String),
   trustedAt: Count,
 });

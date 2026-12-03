@@ -8970,6 +8970,18 @@ export interface Contributes {
    */
   formatTemplates?: string[];
   hooks?: HookContribution[];
+  /**
+   * Saved-prompt files (package paths), once the host announces `kind:prompts` (8J Task 10).
+   */
+  prompts?: string[];
+  /**
+   * Role files (package paths), once the host announces `kind:roles` (8J Task 9).
+   */
+  roles?: string[];
+  /**
+   * Skill files (package paths, `<slug>.md`), once the host announces `kind:skills` (8J Task 11).
+   */
+  skills?: string[];
 }
 /**
  * One file command, run as `plugin:<id>/<name>` in the namespace of the plugin's `commands`.
@@ -16458,6 +16470,9 @@ export interface SandboxStatus {
   worker: SandboxMechanism;
 }
 /**
+ * A saved prompt: a role and a mode, and a template whose `{{name}}` slots are typed parameters.
+ * A person starts one by its name, or a pack's by its qualified id; an agent never does.
+ *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "SavedPrompt".
  */
@@ -16664,6 +16679,36 @@ export interface ShaderCacheResult {
    * The `fin-workers` crate's version.
    */
   workerVersion: string;
+}
+/**
+ * A pack's skill, a `fin guide` topic its roles and `fin guide` name by `@publisher/pack:slug`:
+ * a Markdown file whose front matter holds exactly `slug`, `title`, `summary` and `version`, the
+ * whole file at most 1,200 tokens. Agent-facing content: medium risk, never auto-updated.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Skill".
+ */
+export interface Skill {
+  /**
+   * The local name, a lower-case slug; the file is named `<slug>.md`.
+   */
+  slug: string;
+  /**
+   * One line, at most 120 characters: what `fin guide` lists and a role's prompt names.
+   */
+  summary: string;
+  /**
+   * The Markdown after the front matter, trimmed.
+   */
+  text: string;
+  /**
+   * The topic's title.
+   */
+  title: string;
+  /**
+   * The topic's revision, a positive integer.
+   */
+  version: number;
 }
 /**
  * A stack's undo and redo stacks on a branch, bottom first (the top is the last entry).

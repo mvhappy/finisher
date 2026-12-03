@@ -520,3 +520,29 @@ fn remove_placed_never_follows_a_swapped_sources_link() {
     assert_eq!(e.details["reason"], "symlink");
     assert!(victim.join(&placed.name).exists());
 }
+
+/// A staged file moved into `sources/` keeps its mtime; an old one would look like a stale
+/// temporary to the sweep (10 minutes) between the move and the place. It is touched first.
+#[test]
+fn moved_staging_is_fresh_when_it_appears() {
+    let f = fixture();
+    let bytes = media(5000);
+    f.upload("s1", &bytes);
+    let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_577_836_800); // 2020
+    fs::OpenOptions::new()
+        .write(true)
+        .open(f.data("s1"))
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    let placed = f.finish("s1", &hash_of(&bytes), TEMP).unwrap();
+    assert!(placed.moved);
+    let mtime = fs::metadata(f.root.join("sources").join(&placed.name))
+        .unwrap()
+        .modified()
+        .unwrap();
+    let age = std::time::SystemTime::now()
+        .duration_since(mtime)
+        .unwrap_or_default();
+    assert!(age < std::time::Duration::from_secs(600), "{age:?}");
+}

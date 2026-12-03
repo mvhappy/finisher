@@ -3,7 +3,7 @@
 //! their exit codes and fixes, and `eval` needing a server. The captions and fonts commands are
 //! in `cli_captions.rs` and `cli_fonts.rs`; live commits of these in `cli_settings_online.rs`.
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use support::settings::snapshot;

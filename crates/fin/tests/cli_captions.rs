@@ -3,8 +3,8 @@
 //! finisherd whose catalog is served by a loopback font server: pins planned once per tx, and
 //! a block that does not fit refused (`CAPTION_OVERFLOW`) once its font is cached.
 
-mod support;
-mod tagged;
+use crate::support;
+use crate::tagged;
 
 use std::path::Path;
 

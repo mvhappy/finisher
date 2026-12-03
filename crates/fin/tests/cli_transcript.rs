@@ -6,7 +6,7 @@
 //! added through `fin asset add` (the server probed it: its evidence that the project holds the
 //! file, Gitea #684's fingerprint trust), then restarts the server so the cache adopts it.
 
-mod support;
+use crate::support;
 
 use std::path::PathBuf;
 

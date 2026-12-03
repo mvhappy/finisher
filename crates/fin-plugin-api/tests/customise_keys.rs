@@ -348,12 +348,27 @@ fn ref_value_refuses_paths() {
         ValueProblem::Duplicate
     );
 
-    // A provider: a ref, and for generation a `{provider, model}` pair.
+    // A provider: its qualified contribution id, never a bare name, and for generation a
+    // `{provider, model}` pair whose provider is one too.
     ok(
         "defaults.provider.transcribe:en",
         json!("@finisher/whisper:whisper"),
     );
-    ok("defaults.provider.matte", json!("matte-basic"));
+    ok(
+        "defaults.provider.matte",
+        json!("@finisher/matte:matte-basic"),
+    );
+    assert_eq!(
+        err("defaults.provider.matte", json!("matte-basic")),
+        ValueProblem::NotQualified
+    );
+    assert_eq!(
+        err(
+            "defaults.provider.generate:image",
+            json!({"provider": "openrouter", "model": "openai/gpt-image-1"})
+        ),
+        ValueProblem::NotQualified
+    );
     ok(
         "defaults.provider.generate:image",
         json!({"provider": "@finisher/openrouter:openrouter", "model": "openai/gpt-image-1"}),

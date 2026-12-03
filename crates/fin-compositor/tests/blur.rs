@@ -4,7 +4,7 @@
 //! is sampled back by the layer pass. `radius = 0` is a pass-through, bit-exact. The GPU runs
 //! the same taps (uniforms), within T1 of the reference.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

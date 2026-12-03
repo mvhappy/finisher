@@ -2,7 +2,7 @@
 //! documents (the op's mask as given, its changes), the matte the core judges (`INVALID_OP`
 //! with a fix for an asset of another kind, `NOT_FOUND` for none) and usage errors.
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use support::settings::snapshot;

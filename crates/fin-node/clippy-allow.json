@@ -36,6 +36,10 @@
     "reason": "Opens the server lock file in the server data directory."
   },
   {
+    "path": "src/registry/manifest_read.rs",
+    "reason": "Reads a plugin source directory's manifest in validateManifest; plugin sources are never library paths."
+  },
+  {
     "path": "tests/registry_host.rs",
     "reason": "Builds temporary plugin store trees to test StoreChecks and validate_dir; never reads a library path."
   },

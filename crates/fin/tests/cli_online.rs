@@ -1,8 +1,8 @@
 //! `fin` against a real `finisherd` (spawned per test in a temp `FIN_SERVER_DATA`). Tests that
 //! need the server print `SKIPPED <test>: <reason>` and pass when Node or fin-node is missing.
 
-mod support;
-mod tagged;
+use crate::support;
+use crate::tagged;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

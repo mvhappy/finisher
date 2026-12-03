@@ -1,6 +1,6 @@
 //! The strict package reader and the reproducible packer (spec §6.4, 8A Decision 7).
 
-mod support;
+use crate::support;
 
 use std::path::Path;
 
