@@ -5,7 +5,7 @@
 //! bit, 4,096² each and 64 MiB decoded per entry (`stageTextures`); an effect's pad at most 512
 //! timeline px per side (`stageBounds`).
 
-use super::prelude::{Bound, Picture};
+use super::prelude::Bound;
 use super::validate::StageProblem;
 use crate::manifest::media::{EffectBounds, PackParam, PassSize};
 
@@ -39,9 +39,7 @@ pub struct PassDecl {
 /// The level below the stage's input a picture is at: the host's at 0, a pass's its own.
 fn level_of(b: Bound, passes: &[PassDecl]) -> Option<u32> {
     match b {
-        Bound::Picture(Picture::Input | Picture::Chain | Picture::SideA | Picture::SideB) => {
-            Some(0)
-        }
+        Bound::Picture(_) => Some(0),
         Bound::Pass(j) => passes.get(j).map(|p| p.size.level()),
         Bound::Block | Bound::Texture(_) | Bound::Asset(_) => None,
     }

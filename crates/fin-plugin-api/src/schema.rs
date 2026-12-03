@@ -175,6 +175,12 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<crate::manifest::media::TransitionContribution>();
     g.subschema_for::<crate::manifest::media::GeneratorContribution>();
     g.subschema_for::<crate::manifest::media::LutContribution>();
+    // 8H Task 4: the `view` budget as a type (`ViewPassesPerWindow = 8`), for sub-project 9's
+    // drawer and 8K's console, and the budget rule's shapes.
+    g.subschema_for::<crate::stage_abi::view::ViewPassesPerWindow>();
+    g.subschema_for::<crate::stage_abi::view::ViewSource>();
+    g.subschema_for::<crate::stage_abi::view::ViewPane>();
+    g.subschema_for::<crate::stage_abi::view::ViewBudget>();
     // 8K Task 6: editors, cards and panels (panels typed, still unconsumed).
     g.subschema_for::<crate::manifest::ui::Editor>();
     g.subschema_for::<crate::manifest::ui::Card>();

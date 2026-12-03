@@ -4115,6 +4115,20 @@ export type TokenKind = "color" | "fontFamily" | "dimension" | "ratio" | "durati
  */
 export type WordTiming = "aligned" | "interpolated" | "asr";
 /**
+ * Single-pass views one window draws per frame (fc §5.13, plan 8H ruling 14): a pass count, not a cost bound.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ViewPassesPerWindow".
+ */
+export type ViewPassesPerWindow = 8;
+/**
+ * What a view runs over.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ViewSource".
+ */
+export type ViewSource = "preview" | "item";
+/**
  * Where the peaks were made from.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -18315,6 +18329,39 @@ export interface ValidationReport {
   errors?: Invalid[];
   manifest?: Manifest;
   ok: boolean;
+}
+/**
+ * What a window draws: the visible views within the budget, in pane order, and the rest.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ViewBudget".
+ */
+export interface ViewBudget {
+  drawn: string[];
+  skipped: ViewSkipped[];
+}
+/**
+ * A view the budget skipped this frame, with the notice its pane shows.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ViewSkipped".
+ */
+export interface ViewSkipped {
+  notice: string;
+  pane: string;
+}
+/**
+ * A view pane of one window, in pane order.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ViewPane".
+ */
+export interface ViewPane {
+  id: string;
+  /**
+   * A hidden pane draws nothing and does not count.
+   */
+  visible: boolean;
 }
 /**
  * `media.waveform` v1: the peaks of the asset whose content is `fingerprint`, which the cache

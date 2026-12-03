@@ -22,6 +22,8 @@ pub enum StageRole {
     Transition,
     /// No picture input.
     Generator,
+    /// `source`: the frame a pane's view runs over (fc §5.13; one `same` pass).
+    View,
 }
 
 /// A host input picture: level 0 of the stage (an effect's input, a frame-sized side).
@@ -31,6 +33,7 @@ pub enum Picture {
     Chain,
     SideA,
     SideB,
+    Source,
 }
 
 impl Picture {
@@ -40,6 +43,7 @@ impl Picture {
             Picture::Chain => "chain",
             Picture::SideA => "side_a",
             Picture::SideB => "side_b",
+            Picture::Source => "source",
         }
     }
 }
@@ -51,6 +55,7 @@ impl StageRole {
             StageRole::Effect => &[Picture::Input, Picture::Chain],
             StageRole::Transition => &[Picture::SideA, Picture::SideB],
             StageRole::Generator => &[],
+            StageRole::View => &[Picture::Source],
         }
     }
 }

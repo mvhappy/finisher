@@ -1,7 +1,8 @@
 //! Stage ABI 1, published (arch D48, #315; plugins spec §10.4; plan 8H Task 3): the header
 //! ([`header`]), the frozen prelude `stage_abi_1.wgsl` and the bindings the host declares after
 //! it ([`prelude`]), `naga` validation of a pack's source ([`validate`]) and the pass, uniform,
-//! texture and pad limits ([`passes`]). [`check_entry`] runs them all for one manifest entry.
+//! texture and pad limits ([`passes`]), and the `view` check with its per-window budget
+//! ([`view`]). [`check_entry`] runs them all for one manifest entry.
 //!
 //! Offsets 36 `progress`, 40 `duration` (judge ruling 1) and 44 `sourceTime` (ruling 9) are
 //! confirmed; bytes 48…63 stay reserved and zero. Header additions take reserved bytes only;
@@ -11,6 +12,7 @@ pub mod header;
 pub mod passes;
 pub mod prelude;
 pub mod validate;
+pub mod view;
 
 pub use header::{HEADER_BYTES, Header, PARAMS_OFFSET, encode_header, offset};
 pub use passes::{MAX_PASSES, MAX_STAGE_PARAMS, PassDecl};

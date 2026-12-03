@@ -34800,6 +34800,81 @@
       ],
       "type": "object"
     },
+    "ViewBudget": {
+      "description": "What a window draws: the visible views within the budget, in pane order, and the rest.",
+      "properties": {
+        "drawn": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "skipped": {
+          "items": {
+            "$ref": "#/$defs/ViewSkipped"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "drawn",
+        "skipped"
+      ],
+      "type": "object"
+    },
+    "ViewPane": {
+      "description": "A view pane of one window, in pane order.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "visible": {
+          "description": "A hidden pane draws nothing and does not count.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "visible"
+      ],
+      "type": "object"
+    },
+    "ViewPassesPerWindow": {
+      "const": 8,
+      "description": "Single-pass views one window draws per frame (fc §5.13, plan 8H ruling 14): a pass count, not a cost bound.",
+      "type": "integer"
+    },
+    "ViewSkipped": {
+      "description": "A view the budget skipped this frame, with the notice its pane shows.",
+      "properties": {
+        "notice": {
+          "type": "string"
+        },
+        "pane": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pane",
+        "notice"
+      ],
+      "type": "object"
+    },
+    "ViewSource": {
+      "description": "What a view runs over.",
+      "oneOf": [
+        {
+          "const": "preview",
+          "description": "The current preview frame.",
+          "type": "string"
+        },
+        {
+          "const": "item",
+          "description": "The selected item's own picture.",
+          "type": "string"
+        }
+      ]
+    },
     "VolumeIdentity": {
       "additionalProperties": false,
       "description": "A root's volume (Decision 15), measured at add and refreshed at each full scan.\n\n- `key`: BLAKE3-16 (hex) of the OS's identity fields ([`crate::volume::key`]); the raw\n  fields are never stored;\n- `kind`: the filesystem type (`apfs`, `smbfs`, `ext4`, `nfs4`, `NTFS`, …);\n- `dev_id`: the device id, informational only (never compared alone);\n- `mount_root`: the root is a mount root (Decision 17's unmount rule);\n- `enumeration`: how directories are read (`getdents64`, `getattrlistbulk`, a Windows\n  information class, `fake`);\n- `root_file_id`, `sample`: the root's file id and up to 16 top-level entries, to confirm a\n  key change.",
