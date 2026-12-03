@@ -20,3 +20,17 @@ export function guardMs(ms: number): number {
 export function deadline(ms: number): number {
   return Date.now() + guardMs(ms);
 }
+
+/**
+ * One poll of a wait (`until`, `eventually`): calls `f` and fails when it returns the very promise the previous poll
+ * got. A stored promise is one value: awaiting it again can't see a change, so the wait would only spin until its
+ * deadline (#1045). Await such a promise in the test itself, or poll a condition that a fresh call recomputes.
+ */
+export function poll<A>(f: () => A, previous: { value?: unknown }): A {
+  const v = f();
+  if (v === previous.value && typeof (v as { then?: unknown } | null)?.then === "function") {
+    throw new Error("f returns the same promise on every poll; await it instead");
+  }
+  previous.value = v;
+  return v;
+}

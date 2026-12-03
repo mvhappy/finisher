@@ -138,8 +138,15 @@ export function catalogPin(f: CatalogFile): { key: string; fonts: string } {
 /** Polls `f` until it returns a value (not `undefined`) or `ms` pass. */
 export async function waitFor<T>(f: () => Promise<T | undefined> | T | undefined, ms = 10_000, what = "condition"): Promise<T> {
   const deadline = Date.now() + ms;
+  let previous: unknown;
   for (;;) {
-    const v = await f();
+    const p = f();
+    // A stored promise is one value: awaiting it again can't see a change, so the wait would only spin (#1045).
+    if (p === previous && typeof (p as { then?: unknown } | null)?.then === "function") {
+      throw new Error("f returns the same promise on every poll; await it instead");
+    }
+    previous = p;
+    const v = await p;
     if (v !== undefined) return v;
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
     await new Promise((r) => setTimeout(r, 25));
