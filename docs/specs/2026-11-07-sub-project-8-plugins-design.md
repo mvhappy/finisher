@@ -39,7 +39,7 @@ Sub-project 8 makes Finisher extensible without trusting what extends it, and sh
 | WebSocket brokering | brokered egress is HTTPS request/response and streamed responses only | §9.3 |
 | Agent installs (`agentInstall`) | every install, update and enable is a person's | §5.3 |
 | Validating contributions with no consumer | a manifest naming a contribution kind the running host cannot consume is refused (`PLUGIN_CONTRIBUTION_UNSUPPORTED`); each kind is unlocked by the batch that consumes it | §4.2 |
-| `slots`, `importers`, `embedders` contributions | no extension slots, no import plugins, no cloud embedders (D29's cloud indexing waits, §22 item 19) | §4.2, §8.6 |
+| `slots`, `embedders` contributions | no extension slots, no cloud embedders (D29's cloud indexing waits, §22 item 19); import plugins are `fileCommands` (first-class §3.11, built in 8L) | §4.2, §8.6 |
 | Opt-in diarization, TransNetV2, Beat This! | v1 has no speaker labels, no learned dissolve detection, DSP beats only | §8.3–8.5 |
 | The LanceDB evaluation | 8E starts with an exact scan and adds `usearch` only after its licence and dependency check | §8.6 |
 | TUF for the bundled plugins | bundled plugins are covered by the app's signature and a compiled-in hash list | §5.2 |
@@ -353,7 +353,8 @@ A contribution kind is accepted only once a batch consumes it; until then a mani
 | `formatTemplates` | `fin render --template @pub/pack:<name>` (6E; copied into the job's params) | low | 6E Task 2b (host API 1.3.0) |
 | `lottieTemplates`, `exportPresets`, `qaProfiles`, `duckingRules`, `editPresets` | sub-projects 6, 10, 11 | low | when consumed |
 | `ui` (an object keyed by surface, each a kind `ui.<surface>`: first-class §3.13, as built in Batch W part 2), `agentProviders` | sub-project 9; after v1 | — | — |
-| `slots`, `importers` (now `fileCommands`, first-class §3.11), `embedders` | — | — | cut from v1 |
+| `slots`, `embedders` | — | — | cut from v1 |
+| `fileCommands` (replaces the cut `importers`: first-class §3.11; import and export built, publish after 8G) | first-class §3.11 | per permissions | 8L (feature `kind:fileCommands`) |
 
 **As built (8A).** `fin_plugin_api::consumable(hostApi)` is the table: for host API 1.x it lists `fontCatalogs` and `captionStyles` and nothing else; any other key in `contributes` is kept by name and refused as `PLUGIN_CONTRIBUTION_UNSUPPORTED`, so no unconsumed kind is half-validated. Code plugins with an empty `contributes` install (8A cannot run them; the lifecycle is tested with them).
 - *Superseded (owner decision 2026-11-19, arch D39):* whether a host consumes a kind is a check of the manifest's required features against the features the host announces, not `consumable(hostApi)`'s per-minor table (§3.4). Until it is built, the table is what is built.
