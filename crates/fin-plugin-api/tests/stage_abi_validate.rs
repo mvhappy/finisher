@@ -7,6 +7,7 @@ use fin_plugin_api::stage_abi::{self, Header, offset};
 use naga::{Module, ScalarKind, TypeInner, VectorSize};
 use serde_json::{Value, json};
 
+use crate::media_files::{assemble, chunks, header_only, real_png, rgba8};
 use crate::media_manifest::{EFFECT_WGSL, TRANSITION_WGSL, errors, files, media_ctx, pack, run};
 use crate::support::{MemFiles, check_with, set};
 use fin_plugin_api::StructuralChecks;
@@ -371,15 +372,6 @@ fn pass_graph_cycle_refused() {
     );
 }
 
-/// A PNG header of `w`×`h` RGBA at `depth` bits (the IHDR is all validation reads).
-fn png(w: u32, h: u32, depth: u8) -> Vec<u8> {
-    let mut b = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
-    b.extend(w.to_be_bytes());
-    b.extend(h.to_be_bytes());
-    b.extend([depth, 6, 0, 0, 0, 0, 0, 0, 0]);
-    b
-}
-
 fn with_textures(list: &[(&str, Vec<u8>)]) -> Vec<(String, String)> {
     let mut f: MemFiles = files();
     let mut entries = Vec::new();
@@ -394,10 +386,10 @@ fn with_textures(list: &[(&str, Vec<u8>)]) -> Vec<(String, String)> {
 
 #[test]
 fn static_textures_over_four_or_64mib_refused() {
-    let small = || png(256, 256, 8);
-    let four: Vec<(&str, Vec<u8>)> = (0..4).map(|_| ("noise", small())).collect();
+    let small = rgba8(256, 256);
+    let four: Vec<(&str, Vec<u8>)> = (0..4).map(|_| ("noise", small.clone())).collect();
     assert_eq!(with_textures(&four), []);
-    let five: Vec<(&str, Vec<u8>)> = (0..5).map(|_| ("noise", small())).collect();
+    let five: Vec<(&str, Vec<u8>)> = (0..5).map(|_| ("noise", small.clone())).collect();
     assert_eq!(
         with_textures(&five),
         [(
@@ -405,17 +397,20 @@ fn static_textures_over_four_or_64mib_refused() {
             "stageTextures".into()
         )]
     );
-    // 4,096² at 16 bits is 128 MiB decoded: over the entry's 64 MiB.
+    // 4,096² at 16 bits is 128 MiB decoded: over the entry's 64 MiB, refused from its header.
     assert_eq!(
-        with_textures(&[("big", png(4096, 4096, 16))]),
+        with_textures(&[("big", header_only(4096, 4096, 16))]),
         [(
             "/contributes/effects/0/textures".into(),
             "stageTextures".into()
         )]
     );
-    // 4,096² at 8 bits is exactly 64 MiB: allowed.
-    assert_eq!(with_textures(&[("big", png(4096, 4096, 8))]), []);
-    for bad in [png(4097, 16, 8), png(16, 16, 4), b"GIF89a".to_vec()] {
+    // Four 2,048² at 8 bits are exactly 64 MiB decoded: allowed.
+    let quarter = rgba8(2048, 2048);
+    let full: Vec<(&str, Vec<u8>)> = (0..4).map(|_| ("q", quarter.clone())).collect();
+    assert_eq!(with_textures(&full), []);
+    let four_bit = real_png(16, 16, png::BitDepth::Four, png::ColorType::Grayscale);
+    for bad in [header_only(4097, 16, 8), four_bit, b"GIF89a".to_vec()] {
         assert_eq!(
             with_textures(&[("bad", bad)]),
             [(
@@ -423,6 +418,149 @@ fn static_textures_over_four_or_64mib_refused() {
                 "stageTextures".into()
             )]
         );
+    }
+}
+
+#[test]
+fn real_pngs_accepted() {
+    use png::{BitDepth, ColorType};
+    for (depth, colour) in [
+        (BitDepth::Eight, ColorType::Rgba),
+        (BitDepth::Eight, ColorType::Rgb),
+        (BitDepth::Eight, ColorType::Grayscale),
+        (BitDepth::Eight, ColorType::GrayscaleAlpha),
+        (BitDepth::Sixteen, ColorType::Rgba),
+        (BitDepth::Sixteen, ColorType::Rgb),
+    ] {
+        let one = real_png(3, 5, depth, colour);
+        assert_eq!(with_textures(&[("t", one)]), [], "{depth:?} {colour:?}");
+    }
+}
+
+#[test]
+fn malformed_pngs_refused() {
+    let good = rgba8(4, 4);
+    let c = chunks(&good);
+    let at_file = || {
+        vec![(
+            "/contributes/effects/0/textures/0/file".to_string(),
+            "stageTextures".to_string(),
+        )]
+    };
+    let mut bad_crc = good.clone();
+    let n = bad_crc.len();
+    bad_crc[n - 13] ^= 1; // the last byte of the IDAT's CRC, before IEND's 12 bytes
+    let no_iend = assemble(&c[..c.len() - 1]);
+    let mut short_ihdr = c.clone();
+    short_ihdr[0].1.truncate(12);
+    let mut long_ihdr = c.clone();
+    long_ihdr[0].1.push(0);
+    let mut bad_filter = c.clone();
+    bad_filter[0].1[11] = 1;
+    let mut bad_colour = c.clone();
+    bad_colour[0].1[9] = 5;
+    let mut cut_idat = c.clone();
+    let idat = cut_idat.iter().position(|(t, _)| t == b"IDAT").unwrap();
+    let len = cut_idat[idat].1.len();
+    cut_idat[idat].1.truncate(len / 2);
+    let truncated = good[..good.len() - 20].to_vec();
+    for (what, bytes) in [
+        ("a bad CRC", bad_crc),
+        ("no IEND", no_iend),
+        ("a 12-byte IHDR", assemble(&short_ihdr)),
+        ("a 14-byte IHDR", assemble(&long_ihdr)),
+        ("filter method 1", assemble(&bad_filter)),
+        ("colour type 5", assemble(&bad_colour)),
+        ("a cut IDAT", assemble(&cut_idat)),
+        ("a truncated file", truncated),
+        ("zero height", header_only(16, 0, 8)),
+        ("zero width", header_only(0, 16, 8)),
+    ] {
+        assert_eq!(with_textures(&[("t", bytes)]), at_file(), "{what}");
+    }
+}
+
+#[test]
+fn decoded_bytes_checked() {
+    use fin_plugin_api::stage_abi::PngInfo;
+    let huge = PngInfo {
+        width: u32::MAX,
+        height: u32::MAX,
+        bit_depth: 16,
+    };
+    assert_eq!(huge.decoded_bytes(), None);
+    let small = PngInfo {
+        width: 2048,
+        height: 2048,
+        bit_depth: 8,
+    };
+    assert_eq!(small.decoded_bytes(), Some(16 << 20));
+}
+
+/// The pack with its effect's `main` declared as `signature` (its body returns `ret`).
+fn with_main(signature: &str, ret: &str) -> Vec<(String, String)> {
+    with_effect_wgsl(&format!(
+        "{signature} {{\n    let c = textureLoad(input, vec2i(0, 0), 0);\n    return {ret};\n}}\n"
+    ))
+}
+
+#[test]
+fn fragment_interface_matches_host_vertex_stage() {
+    let at_wgsl = || {
+        vec![(
+            "/contributes/effects/0/wgsl".to_string(),
+            "stageSource".to_string(),
+        )]
+    };
+    // The host's vertex stage gives position only: no @location input.
+    for signature in [
+        "@fragment\nfn main(@location(0) uv: vec2f) -> @location(0) vec4f",
+        "struct In { @builtin(position) p: vec4f, @location(1) uv: vec2f }\n@fragment\nfn main(i: In) -> @location(0) vec4f",
+    ] {
+        assert_eq!(with_main(signature, "c"), at_wgsl(), "{signature}");
+    }
+    // One colour target, rgba16float: a vec4<f32> at @location(0) and nothing else.
+    for (signature, ret) in [
+        ("@fragment\nfn main() -> @location(1) vec4f", "c"),
+        ("@fragment\nfn main() -> @location(0) vec4i", "vec4i(c)"),
+        ("@fragment\nfn main() -> @location(0) vec4u", "vec4u(c)"),
+        ("@fragment\nfn main() -> @location(0) f32", "c.r"),
+        ("@fragment\nfn main() -> @location(0) vec3f", "c.rgb"),
+        (
+            "struct Out { @location(0) c: vec4f, @location(1) d: vec4f }\n@fragment\nfn main() -> Out",
+            "Out(c, c)",
+        ),
+        (
+            "struct Out { @location(0) c: vec4f, @builtin(frag_depth) z: f32 }\n@fragment\nfn main() -> Out",
+            "Out(c, 0.5)",
+        ),
+        ("@fragment\nfn main()", ""),
+    ] {
+        let src = if ret.is_empty() {
+            format!("{signature} {{\n    _ = textureLoad(input, vec2i(0, 0), 0);\n}}\n")
+        } else {
+            String::new()
+        };
+        let errs = if src.is_empty() {
+            with_main(signature, ret)
+        } else {
+            with_effect_wgsl(&src)
+        };
+        assert_eq!(errs, at_wgsl(), "{signature}");
+    }
+    // What the pipeline itself supplies, and a struct output of the one target, are fine.
+    for (signature, ret) in [
+        (
+            "@fragment\nfn main(@builtin(position) p: vec4f, @builtin(front_facing) f: bool) -> @location(0) vec4f",
+            "c",
+        ),
+        ("@fragment\nfn main() -> @location(0) vec4f", "c"),
+        (
+            "struct Out { @location(0) c: vec4f }\n@fragment\nfn main() -> Out",
+            "Out(c)",
+        ),
+    ] {
+        assert_eq!(with_main(signature, ret), [], "{signature}");
     }
 }
 

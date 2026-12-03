@@ -154,7 +154,7 @@ pub fn check_bounds(bounds: Option<&EffectBounds>, params: &[PackParam]) -> Vec<
     }
 }
 
-/// A PNG's size, bit depth and channels, from its IHDR chunk.
+/// A PNG's size and bit depth, from its IHDR chunk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PngInfo {
     pub width: u32,
@@ -163,70 +163,139 @@ pub struct PngInfo {
 }
 
 impl PngInfo {
-    /// Its bytes decoded to RGBA at its bit depth.
-    pub fn decoded_bytes(&self) -> u64 {
-        u64::from(self.width) * u64::from(self.height) * 4 * u64::from(self.bit_depth / 8)
+    /// Its bytes decoded to RGBA at its bit depth (`None`: more than a `u64` holds).
+    pub fn decoded_bytes(&self) -> Option<u64> {
+        u64::from(self.width)
+            .checked_mul(u64::from(self.height))?
+            .checked_mul(4)?
+            .checked_mul(u64::from(self.bit_depth / 8))
     }
 }
 
-/// Reads `bytes`' IHDR: a PNG of 8 or 16 bits per channel.
-pub fn png_info(bytes: &[u8]) -> Result<PngInfo, String> {
-    const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
-    if bytes.len() < 33 || !bytes.starts_with(SIGNATURE) || &bytes[12..16] != b"IHDR" {
-        return Err("not a PNG".into());
-    }
-    let be =
-        |at: usize| u32::from_be_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+/// What reading a package file gave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileRead {
+    /// Not in the package: the files rule reports it.
+    Missing,
+    /// In the package, but its bytes could not be read (`fileUnreadable`).
+    Unreadable,
+    Bytes(Vec<u8>),
+}
+
+/// Why a static texture is refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PngProblem {
+    /// Not a well-formed 8- or 16-bit, non-indexed, still PNG of at most 4,096² texels.
+    Invalid(String),
+    /// Well-formed, but it decodes to this many bytes, over what the entry has left.
+    OverBudget(u64),
+}
+
+/// The decoder's own allowance for chunks before the image data (ICC profiles, text).
+const PNG_METADATA_BYTES: u64 = 1 << 20;
+
+/// Reads `bytes` as a PNG whole, within `budget` decoded bytes: its IHDR as the PNG spec has
+/// it (length 13, sizes 1 to 2³¹−1, a legal colour type and depth, methods 0), every chunk's
+/// CRC and the image data's Adler-32 through IEND, and the image decoded once its decoded size
+/// is known to fit. 8 or 16 bits per channel, not indexed, not animated.
+pub fn read_png(bytes: &[u8], budget: u64) -> Result<PngInfo, PngProblem> {
+    let bad = |e: png::DecodingError| PngProblem::Invalid(format!("not a valid PNG: {e}"));
+    let mut d = png::Decoder::new(std::io::Cursor::new(bytes));
+    d.ignore_checksums(false);
+    d.set_transformations(png::Transformations::IDENTITY);
+    d.set_limits(png::Limits {
+        bytes: usize::try_from(budget.saturating_add(PNG_METADATA_BYTES)).unwrap_or(usize::MAX),
+    });
+    let mut r = d.read_info().map_err(bad)?;
+    let i = r.info();
     let info = PngInfo {
-        width: be(16),
-        height: be(20),
-        bit_depth: bytes[24],
+        width: i.width,
+        height: i.height,
+        bit_depth: i.bit_depth as u8,
     };
-    if !matches!(info.bit_depth, 8 | 16) || bytes[25] == 3 {
-        return Err(format!(
-            "{}-bit or indexed: a texture is 8 or 16 bits per channel",
-            info.bit_depth
+    if i.animation_control.is_some() {
+        return Err(PngProblem::Invalid(
+            "an animated PNG: a texture is one image".into(),
         ));
     }
+    if !matches!(info.bit_depth, 8 | 16) || i.color_type == png::ColorType::Indexed {
+        return Err(PngProblem::Invalid(format!(
+            "{}-bit or indexed: a texture is 8 or 16 bits per channel",
+            info.bit_depth
+        )));
+    }
+    if info.width.max(info.height) > MAX_TEXTURE_SIDE || info.width.min(info.height) == 0 {
+        return Err(PngProblem::Invalid(format!(
+            "{}×{}: a texture is 1 to {MAX_TEXTURE_SIDE} texels a side",
+            info.width, info.height
+        )));
+    }
+    let decoded = info.decoded_bytes().unwrap_or(u64::MAX);
+    if decoded > budget {
+        return Err(PngProblem::OverBudget(decoded));
+    }
+    let size = r
+        .output_buffer_size()
+        .ok_or_else(|| PngProblem::Invalid("not a valid PNG: its size overflows".into()))?;
+    let mut buf = vec![0; size];
+    r.next_frame(&mut buf).map_err(bad)?;
+    r.finish().map_err(bad)?;
     Ok(info)
 }
 
-/// The static textures (`files[i]`: the package's bytes, `None` when missing, which the files
-/// rule reports).
-pub fn check_textures(files: &[Option<Vec<u8>>]) -> Vec<StageProblem> {
-    if files.len() > MAX_TEXTURES {
+/// The static textures' count, checked before any is read.
+pub fn check_texture_count(count: usize) -> Vec<StageProblem> {
+    if count > MAX_TEXTURES {
         return vec![StageProblem::new(
             "stageTextures",
             "/textures",
-            format!("{} textures; at most {MAX_TEXTURES}", files.len()),
+            format!("{count} textures; at most {MAX_TEXTURES}"),
         )];
     }
-    let mut out = Vec::new();
+    Vec::new()
+}
+
+/// The static textures `files`, read with `read` one at a time and each checked and dropped
+/// before the next is read; together they decode to at most [`MAX_TEXTURE_BYTES`]. A missing
+/// file is the files rule's.
+pub fn check_textures(files: &[&str], read: &dyn Fn(&str) -> FileRead) -> Vec<StageProblem> {
+    let mut out = check_texture_count(files.len());
+    if !out.is_empty() {
+        return out;
+    }
     let mut total = 0u64;
-    for (i, bytes) in files.iter().enumerate() {
-        let Some(bytes) = bytes else { continue };
+    for (i, file) in files.iter().enumerate() {
         let pointer = format!("/textures/{i}/file");
-        match png_info(bytes) {
-            Err(why) => out.push(StageProblem::new("stageTextures", pointer, why)),
-            Ok(info) if info.width.max(info.height) > MAX_TEXTURE_SIDE || info.width == 0 => {
+        let bytes = match read(file) {
+            FileRead::Missing => continue,
+            FileRead::Unreadable => {
+                out.push(StageProblem::new(
+                    "fileUnreadable",
+                    pointer,
+                    format!("{file} is in the package but cannot be read"),
+                ));
+                continue;
+            }
+            FileRead::Bytes(b) => b,
+        };
+        match read_png(&bytes, MAX_TEXTURE_BYTES - total) {
+            Ok(info) => total += info.decoded_bytes().unwrap_or(0),
+            Err(PngProblem::Invalid(why)) => {
+                out.push(StageProblem::new("stageTextures", pointer, why));
+            }
+            Err(PngProblem::OverBudget(n)) => {
                 out.push(StageProblem::new(
                     "stageTextures",
-                    pointer,
+                    "/textures",
                     format!(
-                        "{}×{}: a texture is at most {MAX_TEXTURE_SIDE}² texels",
-                        info.width, info.height
+                        "{} bytes decoded or more; an entry's textures take at most \
+                         {MAX_TEXTURE_BYTES}",
+                        total.saturating_add(n)
                     ),
                 ));
+                break;
             }
-            Ok(info) => total += info.decoded_bytes(),
         }
-    }
-    if total > MAX_TEXTURE_BYTES {
-        out.push(StageProblem::new(
-            "stageTextures",
-            "/textures",
-            format!("{total} bytes decoded; an entry's textures take at most {MAX_TEXTURE_BYTES}"),
-        ));
     }
     out
 }

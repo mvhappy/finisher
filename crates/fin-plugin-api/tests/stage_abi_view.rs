@@ -149,3 +149,24 @@ fn view_budget_exported_to_ts() {
         "run `pnpm regen`"
     );
 }
+
+#[test]
+fn view_interface_matches_host_vertex_stage() {
+    // A view's fragment entry gets position only and writes one vec4<f32> at @location(0).
+    for bad in [
+        FALSE_COLOUR.replace(
+            "@builtin(position) p: vec4f",
+            "@builtin(position) p: vec4f, @location(0) uv: vec2f",
+        ),
+        FALSE_COLOUR.replace("-> @location(0) vec4f", "-> @location(2) vec4f"),
+    ] {
+        let errs = validate_view(&bad, &one("main"), 1).unwrap_err();
+        assert_eq!(
+            errs.iter().map(|e| e.reason).collect::<Vec<_>>(),
+            ["stageSource"],
+            "{bad}"
+        );
+        assert_eq!(errs[0].entry.as_deref(), Some("main"));
+        assert_eq!(errs[0].line, Some(2));
+    }
+}

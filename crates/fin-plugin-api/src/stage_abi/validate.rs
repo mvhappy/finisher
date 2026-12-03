@@ -2,7 +2,8 @@
 //! the host's bindings and the pack's source ([`super::prelude::module_source`]), parsed and
 //! validated whole; the pack declares no resource (`stageBinding`: any binding, storage buffer
 //! or workgroup variable), uses no atomic or derivative and parses and validates
-//! (`stageSource`); each pass's entry is a fragment entry (`stagePasses`), and what each reads
+//! (`stageSource`); each pass's entry is a fragment entry (`stagePasses`) whose interface fits
+//! the host's pipeline ([`super::interface`], `stageSource`), and what each reads
 //! is read off `naga`'s analysis for the pass rules ([`super::passes`]).
 //!
 //! A problem in the pack's source carries its 1-based line and column in that file.
@@ -116,7 +117,7 @@ pub fn validate_source(
                 e.as_inner().to_string(),
             )]
         })?;
-    let reads = entries(&module, &info, shape, passes, &mut out);
+    let reads = entries(&module, &info, shape, passes, source, &mut out);
     out.extend(check_reads(passes, &reads));
     if out.is_empty() {
         Ok(StageModule { reads })
@@ -147,6 +148,26 @@ fn resources(m: &Module, shape: &StageShape, source: &str, at: usize, out: &mut 
             format!("{name} declares {what}: a pack declares no resource (stage ABI 1)"),
         ));
     }
+}
+
+/// A problem with entry `entry`'s signature, at its `fn` in the pack's source.
+fn entry_problem(source: &str, entry: &str, what: String) -> StageProblem {
+    let mut p = StageProblem::new("stageSource", "/wgsl", format!("{entry}: {what}")).entry(entry);
+    let found = source.match_indices("fn").find(|(i, _)| {
+        let before = source[..*i].chars().next_back();
+        let rest = source[i + 2..].trim_start();
+        before.is_none_or(|c| !c.is_alphanumeric() && c != '_')
+            && rest.len() < source.len() - i - 2
+            && rest
+                .strip_prefix(entry)
+                .is_some_and(|r| r.starts_with(|c: char| c == '(' || c.is_whitespace()))
+    });
+    if let Some((line, column)) = found.and_then(|(i, _)| locate(source, 0, i)) {
+        p.message = format!("{line}:{column}: {}", p.message);
+        p.line = Some(line);
+        p.column = Some(column);
+    }
+    p
 }
 
 /// Atomics and derivatives anywhere in the module.
@@ -191,6 +212,7 @@ fn entries(
     info: &ModuleInfo,
     shape: &StageShape,
     passes: &[PassDecl],
+    source: &str,
     out: &mut Vec<StageProblem>,
 ) -> Vec<Vec<Bound>> {
     let host = bindings(shape);
@@ -213,6 +235,9 @@ fn entries(
                 );
                 return Vec::new();
             };
+            if let Some(why) = super::interface::check(m, &m.entry_points[index].function) {
+                out.push(entry_problem(source, &p.entry, why));
+            }
             let uses = info.get_entry_point(index);
             m.global_variables
                 .iter()

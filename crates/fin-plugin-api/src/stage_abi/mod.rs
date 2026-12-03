@@ -9,13 +9,14 @@
 //! anything more, or a change of meaning, is `stageAbi: 2`.
 
 pub mod header;
+mod interface;
 pub mod passes;
 pub mod prelude;
 pub mod validate;
 pub mod view;
 
 pub use header::{HEADER_BYTES, Header, PARAMS_OFFSET, encode_header, offset};
-pub use passes::{MAX_PASSES, MAX_STAGE_PARAMS, PassDecl};
+pub use passes::{FileRead, MAX_PASSES, MAX_STAGE_PARAMS, PassDecl, PngInfo};
 pub use prelude::{Binding, Bound, PRELUDE, Picture, StageRole, StageShape};
 pub use validate::{StageModule, StageProblem, validate_source};
 
@@ -44,14 +45,14 @@ pub fn seed(id: &str) -> u32 {
     u32::from_le_bytes([b[0], b[1], b[2], b[3]])
 }
 
-/// Every stage rule for one manifest entry of `role`: its counts, an effect's `bounds`, its
-/// static textures (`textures[i]`: the file's bytes, `None` when missing) and its WGSL
-/// `source`. Problems carry JSON pointers below the entry.
+/// Every stage rule for one manifest entry of `role`: its counts (the textures' before any is
+/// read), an effect's `bounds`, its static textures (each read with `read`, checked and
+/// dropped in turn) and its WGSL `source`. Problems carry JSON pointers below the entry.
 pub fn check_entry(
     role: StageRole,
     entry: &dyn ShaderEntry,
     bounds: Option<&EffectBounds>,
-    textures: &[Option<Vec<u8>>],
+    read: &dyn Fn(&str) -> FileRead,
     source: &str,
 ) -> Result<StageModule, Vec<StageProblem>> {
     let passes: Vec<PassDecl> = entry
@@ -64,7 +65,12 @@ pub fn check_entry(
         .collect();
     let mut out = passes::check_counts(passes.len(), entry.params().len());
     out.extend(passes::check_bounds(bounds, entry.params()));
-    out.extend(passes::check_textures(textures));
+    out.extend(passes::check_texture_count(entry.textures().len()));
+    if !out.is_empty() {
+        return Err(out);
+    }
+    let files: Vec<&str> = entry.textures().iter().map(|t| t.file.as_str()).collect();
+    out.extend(passes::check_textures(&files, read));
     if !out.is_empty() {
         return Err(out);
     }
@@ -72,7 +78,7 @@ pub fn check_entry(
         role,
         params: entry.params().len(),
         passes: passes.len(),
-        textures: textures.len(),
+        textures: files.len(),
         inputs: entry.inputs().len(),
     };
     validate_source(&shape, &passes, source)

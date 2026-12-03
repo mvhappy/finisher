@@ -30,7 +30,8 @@ pub struct ManifestProblem {
 
 /// `PLUGIN_MANIFEST_INVALID` (8A Tasks 2–3): a manifest or package that breaks a rule, at JSON
 /// pointer `path` for `reason` (8H's pack shaders add `stageAbi`, `stageSource`,
-/// `stageBinding`, `stagePasses`, `stageTextures`, `stageUniform` and `stageBounds`); the rest name what the rule is about. Every key is optional: the
+/// `stageBinding`, `stagePasses`, `stageTextures`, `stageUniform` and `stageBounds`, and its
+/// media files `fileUnreadable`); the rest name what the rule is about. Every key is optional: the
 /// host's own refusals (a command's args schema that does not compile, a store folder's manifest
 /// gone) carry only some, `fin-node`'s args compile carries none when the schema is not JSON.
 #[derive(Serialize, Deserialize, JsonSchema)]

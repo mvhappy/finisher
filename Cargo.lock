@@ -1559,6 +1559,7 @@ dependencies = [
  "fin-core",
  "fin-schema-subset",
  "naga",
+ "png",
  "schemars",
  "semver",
  "serde",

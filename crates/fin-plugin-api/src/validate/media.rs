@@ -13,7 +13,8 @@
 //! - `luts`: a content name once per pack (`lutName`, `duplicateLut`) and the `.cube` file through
 //!   [`ContentChecks::lut_cube`](super::ContentChecks::lut_cube) (`lut`).
 //!
-//! A missing or unsafe file is the `files` rule's.
+//! A missing or unsafe file is the `files` rule's; one that is in the package but cannot be read
+//! is `fileUnreadable` here (a WGSL file, a texture, a LUT), never a silent pass.
 
 use std::collections::BTreeSet;
 
@@ -24,7 +25,7 @@ use crate::contribution::{ContributionKind, consumable};
 use crate::effect_kinds::{reserved_by, transition_reserved_by};
 use crate::manifest::Manifest;
 use crate::manifest::media::{PassSize, ShaderEntry, qualified_kind};
-use crate::stage_abi::{STAGE_ABI, StageProblem, StageRole, check_entry};
+use crate::stage_abi::{FileRead, STAGE_ABI, StageProblem, StageRole, check_entry};
 
 /// The most asset inputs a shader entry declares (pl §10.4 point 3).
 pub const MAX_ASSET_INPUTS: usize = 4;
@@ -140,10 +141,15 @@ fn stage(
         ContributionKind::Transitions => (StageRole::Transition, None),
         _ => (StageRole::Generator, None),
     };
-    let Some(bytes) = files.read(e.wgsl()) else {
-        return;
-    };
     let file = e.wgsl().to_string();
+    let bytes = match read(files, &file) {
+        FileRead::Missing => return,
+        FileRead::Unreadable => {
+            out.push(unreadable(&format!("{at}/wgsl"), &file));
+            return;
+        }
+        FileRead::Bytes(b) => b,
+    };
     let Ok(source) = String::from_utf8(bytes) else {
         out.push(
             Invalid::manifest(
@@ -155,17 +161,35 @@ fn stage(
         );
         return;
     };
-    let textures: Vec<Option<Vec<u8>>> = e.textures().iter().map(|t| files.read(&t.file)).collect();
-    if let Err(problems) = check_entry(role, e, bounds, &textures, &source) {
+    if let Err(problems) = check_entry(role, e, bounds, &|path| read(files, path), &source) {
         out.extend(
             problems
                 .into_iter()
-                .map(|p| stage_invalid(&at, &file, e.kind(), p)),
+                .map(|p| stage_invalid(&at, &file, e, p)),
         );
     }
 }
 
-fn stage_invalid(at: &str, file: &str, kind: &str, p: StageProblem) -> Invalid {
+/// `files`' bytes of `path`, telling a missing file from one that cannot be read.
+fn read(files: &dyn PackageFiles, path: &str) -> FileRead {
+    match files.read(path) {
+        Some(b) => FileRead::Bytes(b),
+        None if files.exists(path) => FileRead::Unreadable,
+        None => FileRead::Missing,
+    }
+}
+
+/// `fileUnreadable`: `file` is in the package, but its bytes could not be read.
+fn unreadable(path: &str, file: &str) -> Invalid {
+    Invalid::manifest(
+        path,
+        "fileUnreadable",
+        format!("{file} is in the package but cannot be read"),
+    )
+    .with("file", file)
+}
+
+fn stage_invalid(at: &str, file: &str, e: &dyn ShaderEntry, p: StageProblem) -> Invalid {
     let path = format!("{at}{}", p.pointer);
     let message = if p.pointer == "/wgsl" {
         format!(
@@ -179,9 +203,17 @@ fn stage_invalid(at: &str, file: &str, kind: &str, p: StageProblem) -> Invalid {
     } else {
         p.message.clone()
     };
-    let mut inv = Invalid::manifest(&path, p.reason, message).with("kind", kind);
+    let mut inv = Invalid::manifest(&path, p.reason, message).with("kind", e.kind());
+    let texture = p
+        .pointer
+        .strip_prefix("/textures/")
+        .and_then(|r| r.strip_suffix("/file"))
+        .and_then(|i| i.parse::<usize>().ok())
+        .and_then(|i| e.textures().get(i));
     if p.pointer == "/wgsl" {
         inv = inv.with("file", file);
+    } else if let Some(t) = texture {
+        inv = inv.with("file", t.file.clone());
     }
     if let (Some(line), Some(column)) = (p.line, p.column) {
         inv = inv.with("line", line).with("column", column);
@@ -276,8 +308,13 @@ fn luts(m: &Manifest, files: &dyn PackageFiles, ctx: &ValidateCtx, out: &mut Vec
                 .with("name", l.name.clone()),
             );
         }
-        let Some(bytes) = files.read(&l.file) else {
-            continue;
+        let bytes = match read(files, &l.file) {
+            FileRead::Missing => continue,
+            FileRead::Unreadable => {
+                out.push(unreadable(&format!("{at}/file"), &l.file));
+                continue;
+            }
+            FileRead::Bytes(b) => b,
         };
         if let Err(why) = ctx.content_checks.lut_cube(&bytes) {
             out.push(
