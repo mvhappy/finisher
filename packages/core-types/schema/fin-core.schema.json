@@ -5186,6 +5186,14 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "slots": {
+          "default": [],
+          "description": "The plugin's own slots, once the host announces `kind:slots`.",
+          "items": {
+            "$ref": "#/$defs/SlotContribution"
+          },
+          "type": "array"
         }
       },
       "type": "object"
@@ -29605,6 +29613,53 @@
         }
       },
       "type": "object"
+    },
+    "SlotContribution": {
+      "additionalProperties": false,
+      "description": "One slot a plugin declares: its own typed value on a project, timeline, track, item or asset,\nwritten only by the plugin (`slot.set`) and read by anyone who can read the project.",
+      "properties": {
+        "maxBytes": {
+          "description": "The most bytes of the serialised value, 1 to 16384.",
+          "format": "uint32",
+          "maximum": 16384,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "name": {
+          "description": "`[a-z][A-Za-z0-9]{0,63}`, unique in the plugin; its identity is `@<publisher>/<name>:<slot>`.",
+          "pattern": "^[a-z][A-Za-z0-9]{0,63}$",
+          "type": "string"
+        },
+        "on": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/SlotOn"
+            }
+          ],
+          "description": "The kind of target the value hangs on."
+        },
+        "schema": {
+          "$ref": "#/$defs/SchemaSubset"
+        }
+      },
+      "required": [
+        "name",
+        "on",
+        "schema",
+        "maxBytes"
+      ],
+      "type": "object"
+    },
+    "SlotOn": {
+      "description": "What a slot's value hangs on.",
+      "enum": [
+        "project",
+        "timeline",
+        "track",
+        "item",
+        "asset"
+      ],
+      "type": "string"
     },
     "SlotSpec": {
       "description": "One replaceable slot of a template: its id and value kind (as the template declares it).",

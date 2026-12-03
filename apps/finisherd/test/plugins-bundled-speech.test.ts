@@ -22,6 +22,8 @@ const SPEECH = "@finisher/speech";
 const CAPTIONS = "@finisher/captions-basic";
 /** P0 Task 8: the formats pack ships beside them. */
 const FORMATS_OK = { id: "@finisher/formats", version: "1.0.0", ok: true };
+/** P0 Task 10: and the agents pack, which sorts first. */
+const AGENTS_OK = { id: "@finisher/agents", version: "1.0.0", ok: true };
 const PLATFORM = platformOf()!;
 
 /** The bundled folder assembled for this platform with a stand-in executable. */
@@ -55,14 +57,14 @@ describe("the package in this (unverified) build", () => {
     expect(s.native.bundledExecutables()).toBe("unverified");
     const status = await run(s.plugins.syncBundled());
     expect(status.executables).toBe("unverified");
-    expect(status.plugins).toEqual([{ id: CAPTIONS, version: "1.0.0", ok: true }, FORMATS_OK]);
+    expect(status.plugins).toEqual([AGENTS_OK, { id: CAPTIONS, version: "1.0.0", ok: true }, FORMATS_OK]);
     expect(s.tables.installedOne(SPEECH)).toBeUndefined();
     // The compiled-in entry has the platform-free hash only; `plugin.list` shows what it did.
     const entry = (JSON.parse(s.native.bundledList()) as Array<Record<string, unknown>>).find((e) => e.id === SPEECH);
     expect(entry).toMatchObject({ id: SPEECH, version: "0.1.0" });
     expect([typeof entry?.restHash, entry?.treeHash]).toEqual(["string", undefined]);
     const list = await run(s.h["plugin.list"]());
-    expect(list.bundled).toEqual({ integrity: "hashesOnly", plugins: [{ id: CAPTIONS, version: "1.0.0", ok: true }, FORMATS_OK] });
+    expect(list.bundled).toEqual({ integrity: "hashesOnly", plugins: [AGENTS_OK, { id: CAPTIONS, version: "1.0.0", ok: true }, FORMATS_OK] });
   });
 
   test("an assembled folder installs speech as a bundled code plugin, off until enabled", async () => {
@@ -70,6 +72,7 @@ describe("the package in this (unverified) build", () => {
     const s = f.service({ bundledRoot: root });
     const status = await run(s.plugins.syncBundled());
     expect(status.plugins).toEqual([
+      AGENTS_OK,
       { id: CAPTIONS, version: "1.0.0", ok: true },
       FORMATS_OK,
       { id: SPEECH, version: "0.1.0", ok: true },

@@ -44,7 +44,6 @@ import { budgetError, harnessUnknown, pricingUnknown, type StartRequest } from "
 import { call, closeLive, type Live } from "./runtime-live.ts";
 import { LiveLimits } from "./live-limits.ts";
 import { RoleCatalogue } from "./definitions/roles.ts";
-import { BUNDLED_ROLES } from "./roles.ts";
 import { DEFAULT_LIMITS } from "./settings.ts";
 import type { Appended, Applied, NewNode, PromptRecord, Recovery } from "./store-rows.ts";
 import { type ChildOpen, Subagents } from "./subagents.ts";
@@ -92,7 +91,7 @@ export class Runtime extends RuntimeEngine {
     this.bindings = new SessionBindings(bind === undefined ? undefined : { bind });
     deps.hooks?.bind(this.#contexts.port());
     const limits = () => ({ ...DEFAULT_LIMITS, ...deps.limits });
-    this.#roles = RoleCatalogue.of(deps.roles ?? BUNDLED_ROLES);
+    this.#roles = RoleCatalogue.of(deps.roles ?? new Map());
     this.#limits = new LiveLimits({
       max: () => ({ builtin: limits().maxLiveBuiltin, provider: limits().maxLiveProviders }),
       active: () => this.store.tree.active(),
@@ -111,7 +110,7 @@ export class Runtime extends RuntimeEngine {
         rehold: (id, nodeId, item) => this.#contexts.rehold(id, nodeId, item),
       },
     });
-    const sub = { store: this.store, roles: deps.roles ?? BUNDLED_ROLES, limits, live: this.#limits, clock: this.clock, graceMs: deps.stopGraceMs ?? STOP_GRACE_MS };
+    const sub = { store: this.store, roles: deps.roles ?? new Map(), limits, live: this.#limits, clock: this.clock, graceMs: deps.stopGraceMs ?? STOP_GRACE_MS };
     this.subagents = new Subagents({ ...sub, ...(deps.afterChildOpened === undefined ? {} : { afterOpened: deps.afterChildOpened }) });
     this.subagents.bind({
       background: (id, what, f) => this.background(id, what, f),

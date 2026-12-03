@@ -13,7 +13,6 @@ import { builtinTools } from "../src/agent/builtin/tools.ts";
 import { commandNaming, commandsOf } from "../src/agent/command-of.ts";
 import { globMatch } from "../src/agent/glob.ts";
 import { DEFAULT_RULES } from "../src/agent/default-rules.ts";
-import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import { commandRules } from "../src/agent/command-rules.ts";
 import { harnessLift, NOTHING_RESOLVED, type Resolved, type RuleSource, RuleSet } from "../src/agent/rules.ts";
 import { settingsRules } from "../src/agent/trust.ts";
@@ -24,6 +23,7 @@ import { AgentServer, code, open } from "./support/agent-server.ts";
 import { addAsset, commit, confirmed, type Exit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 import { ALIAS_REGISTRY, aliasTx } from "./support/alias-registry.ts";
 import { debugBin } from "./support/debug-bin.ts";
+import { BUNDLED_ROLES } from "./support/agents-pack.ts";
 
 // --- Units --------------------------------------------------------------------------------
 

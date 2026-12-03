@@ -20,10 +20,10 @@ import { sessionEnvironment } from "../src/agent/session-environment.ts";
 import { ChainRegistry, CONTROL_CHAINS } from "../src/control/migrations.ts";
 import { controlDbPath, openControlStore } from "../src/control/db.ts";
 import { settingsPath } from "../src/config.ts";
+import { agentsPack, ROLES_DIR } from "./support/agents-pack.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { type Exit, ok } from "./support/ndjson-client.ts";
 
-const BUNDLED_ROLES_DIR = new URL("../src/agent/roles/", import.meta.url);
 const PACK = "@third/clips";
 const ROLE = `${PACK}:cutter`;
 
@@ -59,7 +59,7 @@ afterEach(async () => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-const bundledRole = (name: string) => JSON.parse(readFileSync(new URL(`${name}.json`, BUNDLED_ROLES_DIR), "utf8")) as Record<string, unknown> & { prompt: { text: string; skills: string[] } };
+const bundledRole = (name: string) => JSON.parse(readFileSync(new URL(`${name}.json`, ROLES_DIR), "utf8")) as Record<string, unknown> & { prompt: { text: string; skills: string[] } };
 const roleDef = (name: string, more: Record<string, unknown> = {}) => {
   const { spawn: _spawn, ...editor } = bundledRole("editor");
   return { ...editor, name, title: name, ...more };
@@ -67,11 +67,11 @@ const roleDef = (name: string, more: Record<string, unknown> = {}) => {
 const promptOf = (text: string) => ({ ...bundledRole("editor").prompt, text });
 
 function mutablePacks(initial: readonly InMemoryPack[]): { content: PackContent; set: (next: readonly InMemoryPack[]) => void } {
-  let cur = inMemoryPackContent(initial);
+  let cur = inMemoryPackContent([agentsPack(), ...initial]);
   return {
     content: { prompts: () => cur.prompts(), roles: () => cur.roles(), skills: () => cur.skills() },
     set: (next) => {
-      cur = inMemoryPackContent(next);
+      cur = inMemoryPackContent([agentsPack(), ...next]);
     },
   };
 }

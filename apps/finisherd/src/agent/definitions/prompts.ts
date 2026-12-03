@@ -15,7 +15,6 @@
 import type { ListedSavedPrompt } from "@finisher/contracts";
 import type { SavedPrompt } from "@finisher/core-types";
 import { finError } from "../../errors.ts";
-import { bundledAgentsPack } from "../../plugins/bundled-packs.ts";
 import { MODE_RANK, type Role } from "../roles.ts";
 import { agentVisible } from "../../plugins/provenance.ts";
 import { duplicateBundleName } from "./bundle-names.ts";
@@ -73,13 +72,12 @@ export function packPromptEntries(content: PackContent, roleOf: PromptRoleOf, vi
 }
 
 /**
- * The bundle's build check (fc §4.4 step 5): no two prompts that come with the app, the host's
- * files (`host`, their local names) and the bundled packs' (`shortName`), share a local name.
- * Throws at the server's start; the list's own guard stays for a pack that is enabled later.
+ * The bundle's build check (fc §4.4 step 5): no two prompts that come with the app (the bundled
+ * packs', `shortName`) share a local name. Throws at the server's start; the list's own guard
+ * stays for a pack that is enabled later.
  */
-export function checkBundleNames(host: Iterable<string>, content: PackContent): void {
-  const names = [...host].map((name) => ({ name, id: `${bundledAgentsPack()}:${name}` }));
-  for (const d of content.prompts()) if (d.shortName) names.push({ name: d.local, id: d.id });
+export function checkBundleNames(content: PackContent): void {
+  const names = content.prompts().filter((d) => d.shortName).map((d) => ({ name: d.local, id: d.id }));
   const twice = duplicateBundleName(names);
   if (twice !== undefined) throw finError("INTERNAL", `saved prompt ${twice.name} is defined more than once by what comes with the app (${twice.ids.join(", ")}): a build error`, { kind: "savedPrompt", name: twice.name, ids: [...twice.ids] });
 }

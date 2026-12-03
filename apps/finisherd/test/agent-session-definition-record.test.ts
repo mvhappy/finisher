@@ -23,18 +23,16 @@ import { sessionLine } from "../src/agent/console.ts";
 import { credentialPath } from "../src/agent/credentials.ts";
 import { inMemoryPackContent, type InMemoryPack, type PackContent } from "../src/agent/definitions/pack-content.ts";
 import type { FakeScript } from "../src/agent/fake.ts";
-import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import { AgentStore } from "../src/agent/store.ts";
 import { settingsPath } from "../src/config.ts";
 import { controlDbPath, openControlStore } from "../src/control/db.ts";
 import { CONTROL_CHAINS } from "../src/control/migrations.ts";
 import { AGENT_MIGRATIONS } from "../src/control/migrations/agent/index.ts";
 import { agentEntries } from "./support/agent-journal.ts";
+import { agentsPack, BUNDLED_ROLES, PROMPTS_DIR, ROLES_DIR } from "./support/agents-pack.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { addAsset, commit, type Exit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
-const BUNDLED_ROLES_DIR = new URL("../src/agent/roles/", import.meta.url);
-const BUNDLED_PROMPTS_DIR = new URL("../src/agent/prompts/", import.meta.url);
 const PACK = "@third/clips";
 
 let tmp: string;
@@ -69,7 +67,7 @@ afterEach(async () => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-const bundledRole = (name: string) => JSON.parse(readFileSync(new URL(`${name}.json`, BUNDLED_ROLES_DIR), "utf8")) as Record<string, unknown>;
+const bundledRole = (name: string) => JSON.parse(readFileSync(new URL(`${name}.json`, ROLES_DIR), "utf8")) as Record<string, unknown>;
 const roleDef = (name: string, more: Record<string, unknown> = {}) => {
   const { spawn: _spawn, ...editor } = bundledRole("editor");
   return { ...editor, name, title: name, ...more };
@@ -86,7 +84,7 @@ const promptDef = (name: string, more: Record<string, unknown> = {}) => ({
 
 /** Mutable pack content so a test can swap a pack's role definition or disable it mid-session. */
 function mutablePacks(initial: readonly InMemoryPack[]): { content: PackContent; set: (next: readonly InMemoryPack[]) => void } {
-  let cur = inMemoryPackContent(initial);
+  let cur = inMemoryPackContent([agentsPack(), ...initial]);
   return {
     content: {
       prompts: () => cur.prompts(),
@@ -94,7 +92,7 @@ function mutablePacks(initial: readonly InMemoryPack[]): { content: PackContent;
       skills: () => cur.skills(),
     },
     set: (next) => {
-      cur = inMemoryPackContent(next);
+      cur = inMemoryPackContent([agentsPack(), ...next]);
     },
   };
 }
@@ -164,7 +162,7 @@ describe("session record of role and prompt id and hash", () => {
     });
 
     // 2. Bundled host saved prompt (`make-shorts`, whose role is `clip-finder`)
-    const makeShortsRaw = readFileSync(new URL("make-shorts.json", BUNDLED_PROMPTS_DIR), "utf8");
+    const makeShortsRaw = readFileSync(new URL("make-shorts.json", PROMPTS_DIR), "utf8");
     const makeShortsHash = canonicalSha256(makeShortsRaw);
     const fromBundle = ok<{ sessionInfo: Session }>(
       await local.call("agent.savedPrompt.run", { projectId, name: "make-shorts", harness: "fake" }),

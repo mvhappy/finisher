@@ -30,6 +30,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, realpathSync, renameSyn
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { locateWasmBindgen, lockedVersion, verifyWasmBindgen } from "./build-wasm.mjs";
+import { sourcesNow, writeSourcesStamp } from "../packages/fin-node/scripts/sources-stamp.mjs";
 import { rootArg } from "./walk.mjs";
 
 export const CLASSES = ["additive", "breaking"];
@@ -140,13 +141,17 @@ function freeDisk(dir, env) {
 }
 
 /** Builds the class `argv` names; returns (and prints last) the addon directory. `run` is the
- * step runner and `bindgen` finds the wasm-bindgen CLI (tests pass stubs). */
-export async function buildSkewNext({ root, argv, env = process.env, run = spawnStep, bindgen = findBindgen, log = console.log }) {
+ * step runner, `bindgen` finds the wasm-bindgen CLI and `sources` fingerprints `root`'s Rust
+ * sources (tests pass stubs). The addon is built from this checkout, so it carries this
+ * checkout's source stamp (#1103), taken before the build: the loader refuses it once the
+ * sources move on, and the build is rerun. */
+export async function buildSkewNext({ root, argv, env = process.env, run = spawnStep, bindgen = findBindgen, sources = sourcesNow, log = console.log }) {
   const cls = parseClass(argv);
   const out = join(skewNextDir(root, env), cls);
   freeDisk(out, env);
   const tool = bindgen(root, env);
   const addon = join(out, "addon");
+  const stamp = sources(root);
   try {
     for (const s of steps(root, cls, out, tool)) run(s.cwd, { ...env, CARGO_TARGET_DIR: s.target }, s.cmd, s.args);
     const exe = process.platform === "win32" ? ".exe" : "";
@@ -158,6 +163,7 @@ export async function buildSkewNext({ root, argv, env = process.env, run = spawn
       if (process.platform !== "win32") chmodSync(tmp, 0o755);
       renameSync(tmp, join(addon, `${name}${exe}`));
     }
+    writeSourcesStamp(addon, stamp);
   } catch (e) {
     rmSync(out, { recursive: true, force: true });
     throw e;

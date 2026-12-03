@@ -28,6 +28,10 @@ __pycache__/
 /packages/fin-node/**/.fin-node*.tmp
 /packages/fin-node/**/..fin-node.stamp.*.tmp
 /packages/fin-node/test/native/.fin-node.stamp
+# The source stamp every fin-node build writes beside its binary (source-stamp.js, #1103), and its temp files.
+/packages/fin-node/**/.fin-node.sources.json
+/packages/fin-node/**/.fin-node.sources.json.pending
+/packages/fin-node/**/..fin-node.sources.json.*.tmp
 # napi-rs's filesystem-transaction leftovers when a `napi build` is interrupted (#420); the test
 # build's global setup removes stale ones (packages/fin-node/test/build.ts).
 /packages/**/.napi-rs-filesystem-*
