@@ -65,8 +65,7 @@ test("a linked server data folder is resolved once: retargeting it later reads n
     serverData: link,
     control,
     plugins: { tables: new PluginTables(control), content: { useLocal: () => {}, useOffer: () => {} } as never },
-    // `rules.serverData` is the link: customisation reads the resolved folder whatever it says.
-    agent: { rules: { serverData: link }, roleCatalogue: { promptRoleOf: (_pack, name) => ROLES.get(name) }, packContent: NO_PACK_CONTENT, ruleStore: { trustOf: () => undefined, moveCustomiseTrust: () => false } },
+    agent: { roleCatalogue: { promptRoleOf: (_pack, name) => ROLES.get(name) }, packContent: NO_PACK_CONTENT, ruleStore: { trustOf: () => undefined, moveCustomiseTrust: () => false } },
     projects: { dirOf: () => undefined, indexedDirOf: () => undefined },
     log: () => {},
   });

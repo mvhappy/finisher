@@ -46,7 +46,6 @@ export interface CustomiseWiringDeps {
   readonly plugins: { readonly tables: PluginTables; readonly content: Content };
   /** The agent runtime's roles, packs and project trust (saved prompts, `agent/saved-prompts.ts`). */
   readonly agent: {
-    readonly rules: { readonly serverData: string };
     readonly roleCatalogue: Pick<RoleCatalogue, "promptRoleOf">;
     readonly packContent: PackContent;
     readonly ruleStore: { trustOf(projectId: string): ProjectTrust | undefined; moveCustomiseTrust(projectId: string, from: string, to: string): boolean };

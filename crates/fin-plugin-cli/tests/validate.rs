@@ -560,4 +560,14 @@ fn validate_reads_no_link_below_the_folder() {
     let (code, doc) = validate(&dir);
     assert_eq!(code, 3, "{doc}");
     assert_eq!(doc["details"]["reason"], "link", "{doc}");
+
+    // Another spelling of the manifest: where the volume folds case (APFS, NTFS) it would resolve,
+    // and the server calls it missing, so `validate` does too.
+    std::fs::remove_file(&manifest).unwrap();
+    std::fs::rename(&moved, dir.join("Finisher-Plugin.json")).unwrap();
+    if manifest.exists() {
+        let (code, doc) = validate(&dir);
+        assert_eq!(code, 3, "{doc}");
+        assert_eq!(doc["details"]["reason"], "missing", "{doc}");
+    }
 }

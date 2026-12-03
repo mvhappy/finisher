@@ -7,6 +7,7 @@ pub mod validate;
 
 use std::path::Path;
 
+use fin_plugin_api::PackageFiles;
 use fin_plugin_api::{Manifest, ValidateCtx, host_api};
 use fin_registry::package::{LinkFreeDirFiles, named_link};
 use serde_json::json;
@@ -40,7 +41,22 @@ pub fn load_valid_with_plugins(
         e.details.insert("reason".into(), json!("link"));
         return Err(e);
     }
-    let bytes = std::fs::read(&path).map_err(|e| CliError::io("read", &path, e))?;
+    // Read as the server reads it (fin-node `manifest_file`): a file spelt exactly, never a FIFO;
+    // a case alias that resolves on APFS or NTFS is missing there, so it is here too.
+    let Some(bytes) = LinkFreeDirFiles(dir).read(fin_plugin_api::MANIFEST_FILE) else {
+        if let Err(e) = std::fs::symlink_metadata(&path) {
+            return Err(CliError::io("read", &path, e));
+        }
+        let mut e = CliError::new(
+            "PLUGIN_MANIFEST_INVALID",
+            format!(
+                "no file named exactly {} in the folder (another spelling, or not a file)",
+                fin_plugin_api::MANIFEST_FILE
+            ),
+        );
+        e.details.insert("reason".into(), json!("missing"));
+        return Err(e);
+    };
     let host_checks = match plugins_dir {
         Some(p) => checks::HostChecks::from_plugins_dir(p),
         None => checks::HostChecks::builtin(),
