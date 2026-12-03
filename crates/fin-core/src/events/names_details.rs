@@ -99,6 +99,7 @@ const A_L: &[&str] = &[
     "causeReason",
     "ceiling",
     "chains",
+    "changed",
     "changes",
     "channelConfiguration",
     "channels",

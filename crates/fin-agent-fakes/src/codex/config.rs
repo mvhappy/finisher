@@ -19,9 +19,15 @@ use super::{toml_doc, toml_value};
 pub const PIN: &str = "0.167.0";
 const FEATURES_TXT: &str = include_str!("../../../../vendor/codex/0.167.0/features.txt");
 const BASE_CONFIG: &str = include_str!("data/config.json");
+/// What `app-server generate-json-schema` writes (#874): the pin's experimental bundle.
+pub const SCHEMA_BUNDLE: &str = include_str!(
+    "../../../../vendor/codex/0.167.0/schema-experimental/codex_app_server_protocol.schemas.json"
+);
 
-/// `<directory of the executable>/fake-codex.json`: `{"script", "observed", "version", "root"}`
-/// (`root`: the fixture root, `fixture.rs`; relative to that directory).
+/// `<directory of the executable>/fake-codex.json`: `{"script", "observed", "version", "root",
+/// "schema"}` (`root`: the fixture root, `fixture.rs`; relative to that directory; `schema`: the
+/// bundle file `generate-json-schema` writes, relative to it, or `"none"` for a CLI without the
+/// command).
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Sidecar {
@@ -29,6 +35,7 @@ pub struct Sidecar {
     pub observed: Option<String>,
     pub version: Option<String>,
     pub root: Option<String>,
+    pub schema: Option<String>,
 }
 
 pub struct Setup {
@@ -37,6 +44,8 @@ pub struct Setup {
     pub version: Option<String>,
     /// The fixture root (`FAKE_CODEX_ROOT`, or the sidecar's `root`).
     pub root: Option<PathBuf>,
+    /// `None`: the pin's bundle; `Some(None)`: no such command; `Some(Some(f))`: `f`'s bundle.
+    pub schema: Option<Option<PathBuf>>,
 }
 
 /// Sidecar first, the `FAKE_CODEX_*` variables win over it. A relative script or root is
@@ -61,6 +70,13 @@ pub fn setup() -> Result<Setup, String> {
         observed: var("FAKE_CODEX_OBSERVED").or(s.observed),
         version: var("FAKE_CODEX_VERSION").or(s.version),
         root: var("FAKE_CODEX_ROOT").or(s.root).map(|p| base.join(p)),
+        schema: s.schema.map(|p| {
+            if p == "none" {
+                None
+            } else {
+                Some(base.join(p))
+            }
+        }),
     })
 }
 

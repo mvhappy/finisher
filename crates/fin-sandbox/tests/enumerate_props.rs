@@ -115,6 +115,7 @@ proptest! {
             write,
             read: ReadPolicy::Only(read),
             files: vec![],
+            one_link: vec![],
             protect,
             deny_read: deny,
             unix_sockets: vec![],

@@ -48,6 +48,7 @@ fn session(harness: Harness, mode: AgentMode) -> AgentInput {
         cli_home: vec![],
         secret_files: vec![],
         cli_tmp: None,
+        program: None,
         toolchains: vec![abs("usr/bin"), abs("usr/lib")],
         server_data: abs("data"),
         home: abs("home/u"),
@@ -179,6 +180,7 @@ fn agent_claude_denies_claude_md() {
             cli_home: vec![abs(CLAUDE_DIR), abs(CLAUDE_JSON)],
             secret_files: vec![],
             cli_tmp: None,
+            program: None,
             ..i
         })
         .unwrap();
@@ -825,6 +827,7 @@ fn host(harness: Harness, cli_home: &[&str]) -> AgentInput {
         cli_home: cli_home.iter().map(|r| abs(r)).collect(),
         secret_files: vec![],
         cli_tmp: None,
+        program: None,
         toolchains: vec![abs("usr/bin")],
         server_data: abs("data"),
         home: abs("home/u"),
@@ -841,6 +844,7 @@ fn cli(harness: Harness, mode: AgentMode, roots: &[&str]) -> AgentInput {
         cli_home: roots.iter().map(|r| abs(r)).collect(),
         secret_files: vec![],
         cli_tmp: None,
+        program: None,
         ..session(harness, mode)
     }
 }
@@ -984,8 +988,11 @@ fn codex_etc_codex_reach_per_os() {
     use fin_sandbox::Os;
     use fin_sandbox::data::toolchain_base;
     use fin_sandbox::profile::for_os;
+    // The home off any host link: on a Mac `/home` links to `/System/Volumes/Data/home`, so a
+    // deny there is denied under `/System` too, which the base toolchain grants (refused).
     let with_base = |os: Os| AgentInput {
         toolchains: toolchain_base(os).into_iter().map(PathBuf::from).collect(),
+        home: abs("Users/u"),
         ..session(Harness::Codex, AgentMode::Draft)
     };
     let linux = for_os::agent(Os::Linux, &with_base(Os::Linux)).unwrap();

@@ -1,6 +1,6 @@
 // Codex's detection, its `agent.providers` line and the sign-in commands (plan 7E Task 6,
 // Decisions 1, 8, 11, 20, 21; Owner Q7(a)). Everything runs `fake-codex` (no real CLI, no sign-in).
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, statSync, truncateSync, utimesSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { AgentProvidersSuccess, type FinError, type ProviderInfo } from "@finisher/contracts";
@@ -10,7 +10,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { AgentAdmin } from "../src/agent/admin.ts";
 import { ALLOWED_METHODS } from "../src/agent/codex/rpc.ts";
 import { accountKey, accountsOf } from "../src/agent/cli/account.ts";
-import { AUTH_TTL_MS, accountAnswer, CODEX_CAPABILITIES, compareCodexVersions, type CodexDetectDeps, codexProviderInfo, codexSigninCommands, codexSigninLines, detectCodex, invalidateCodexDetection, parseCodexVersion } from "../src/agent/codex/detect.ts";
+import { cliIdentity } from "../src/agent/cli/locate.ts";
+import { AUTH_TTL_MS, accountAnswer, CODEX_CAPABILITIES, codexDetectionKept, compareCodexVersions, type CodexDetectDeps, codexProviderInfo, codexSigninCommands, codexSigninLines, detectCodex, invalidateCodexDetection, parseCodexVersion } from "../src/agent/codex/detect.ts";
 import { providerLine } from "../src/agent/console.ts";
 import { DETECT_FEATURES, disabledFeatures, pinnedFeatures } from "../src/agent/codex/launch.ts";
 import { type PinDeps, pinnedCodexVersion } from "../src/agent/codex/pin.ts";
@@ -20,8 +21,10 @@ import { readAgentSettings } from "../src/agent/settings.ts";
 import { runConsole } from "../src/console/main.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
 import { FAKE_CODEX, installFakeCodex } from "./support/fake-codex.ts";
+import { until } from "./support/jobs.ts";
 import { detectionRefusal } from "../src/agent/codex/adapter.ts";
 import { checkInitialize } from "../src/agent/codex/probe-check.ts";
+import type { DeadlineTimer } from "../src/agent/codex/drift.ts";
 
 const WIN = process.platform === "win32";
 const FAKE = FAKE_CODEX;
@@ -94,6 +97,17 @@ async function failure(e: Effect.Effect<unknown, FinError>): Promise<FinError> {
   return err;
 }
 
+/** The detection steps' deadlines held: each fires only when the test calls its `fire`. */
+function heldDeadlines(): { after: DeadlineTimer; live: () => { ms: number; fire: () => void }[] } {
+  const armed: { ms: number; fire: () => void; live: boolean }[] = [];
+  const after: DeadlineTimer = (ms, fire) => {
+    const d = { ms, fire, live: true };
+    armed.push(d);
+    return () => void (d.live = false);
+  };
+  return { after, live: () => armed.filter((d) => d.live) };
+}
+
 const received = (observed: string): { method: string; params?: Record<string, unknown> }[] =>
   (JSON.parse(readFileSync(observed, "utf8")) as { received: { method: string; params?: Record<string, unknown> }[] }[]).flatMap((p) => p.received ?? []);
 
@@ -106,31 +120,60 @@ describe("detection", () => {
     expect(info).toMatchObject({ harness: "codex", detected: false, enabled: true, problem: { code: "PROVIDER_UNAVAILABLE", fix: expect.stringContaining("install Codex") } });
   });
 
-  test.skipIf(NO_FAKE)("drift_policy: the pin runs quietly, a newer one with a warning, an older one is refused naming both (#874)", async () => {
+  test.skipIf(NO_FAKE)("drift_policy: the schema decides, not the version: identical runs quietly whatever version it reports (#874, 2026-11-30)", async () => {
     expect(parseCodexVersion("codex-cli 0.167.0\n")).toBe("0.167.0");
-    const ok = await Effect.runPromise(detectCodex(deps(installFake("ok").bin)));
-    expect(ok).toMatchObject({ version: PIN, pinned: PIN });
-    expect(ok.untested).toBeUndefined();
-    expect((await Effect.runPromise(codexProviderInfo(deps(installFake("ok2").bin)))).warnings).toBeUndefined();
     const [maj, min, pat] = PIN.split(".").map(Number) as [number, number, number];
-    for (const v of [`${maj}.${min + 1}.0`, `${maj}.${min}.${pat + 1}`, `${maj + 1}.0.0`]) {
+    // The fake writes the pin's own bundle (its `generate-json-schema`, run in the detect sandbox).
+    for (const v of [PIN, `${maj}.${min + 1}.0`, `${maj}.${min}.${pat + 1}`, `${maj + 1}.0.0`, `${maj}.${min - 1}.0`, "0.0.1"]) {
       invalidateCodexDetection();
       const bin = installFake(`v${v}`, { version: v }).bin;
       const d = await Effect.runPromise(detectCodex(deps(bin)));
-      expect(d, v).toMatchObject({ version: v, pinned: PIN, untested: true });
+      expect(d, v).toMatchObject({ version: v, pinned: PIN });
+      expect(d.untested, v).toBeUndefined();
       const info = await Effect.runPromise(codexProviderInfo(deps(bin)));
-      expect(info, v).toMatchObject({ detected: true, version: v, supported: true, warnings: [{ code: "untestedVersion", message: `untested Codex version ${v}, tested with ${PIN}` }] });
-      expect(info.problem?.code, v).not.toBe("PROVIDER_VERSION");
+      expect(info, v).toMatchObject({ detected: true, version: v, supported: true });
+      expect(info.warnings, v).toBeUndefined();
     }
-    for (const v of [`${maj}.${min - 1}.0`, ...(pat > 0 ? [`${maj}.${min}.${pat - 1}`] : []), "0.0.1"]) {
+  });
+
+  test.skipIf(NO_FAKE)("drift_policy: additive runs with the warning naming what was added; approval, sandbox, removed and no schema are refused (#874)", async () => {
+    const reference = JSON.parse(readFileSync(join(import.meta.dirname, "../../../vendor/codex", PIN, "schema-experimental/codex_app_server_protocol.schemas.json"), "utf8")) as { definitions: Record<string, Record<string, unknown>> };
+    const v2 = reference.definitions.v2 as unknown as Record<string, { enum?: string[]; properties?: Record<string, unknown> }>;
+    const variant = (change: (b: typeof reference) => void) => {
+      const b = structuredClone(reference);
+      change(b);
+      return b;
+    };
+    // Additive only as the allowlist says (review of 8f5231eb5): a new definition.
+    const additive = variant((b) => ((b.definitions.v2 as unknown as Record<string, unknown>).BrandNewThing = { type: "string" }));
+    const v = "0.168.0";
+    // Through the fake's own `generate-json-schema` (the production source): the additive bundle as a file.
+    writeFileSync(join(tmp, "additive.json"), JSON.stringify(additive));
+    const fake = installFake("additive", { version: v });
+    writeFileSync(join(fake.bin, "..", "fake-codex.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(fake.bin, "..", "fake-codex.json"), "utf8")), schema: "../additive.json" }));
+    const d = await Effect.runPromise(detectCodex(deps(fake.bin)));
+    expect(d).toMatchObject({ version: v, untested: true, added: ["v2/BrandNewThing"] });
+    const info = await Effect.runPromise(codexProviderInfo(deps(fake.bin)));
+    expect(info).toMatchObject({ supported: true, warnings: [{ code: "untestedVersion", message: `untested Codex version ${v}, tested with ${PIN}: its protocol adds v2/BrandNewThing`, details: { added: ["v2/BrandNewThing"] } }] });
+    // A CLI without the command: refused, naming why.
+    invalidateCodexDetection();
+    const none = installFake("none", { version: v });
+    writeFileSync(join(none.bin, "..", "fake-codex.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(none.bin, "..", "fake-codex.json"), "utf8")), schema: "none" }));
+    expect(await failure(detectCodex(deps(none.bin)))).toMatchObject({ code: "PROVIDER_VERSION", details: { reason: "noSchema", version: v, pinned: PIN } });
+    expect(await Effect.runPromise(codexProviderInfo(deps(none.bin)))).toMatchObject({ detected: true, version: v, supported: false, problem: { code: "PROVIDER_VERSION", message: expect.stringMatching(/protocol schema/) } });
+    // The injected source: approval, sandbox and removed are refused before the account read.
+    for (const [name, schema, reason, changed] of [
+      ["approval", variant((b) => (b.definitions.ReviewDecision as unknown as { oneOf: unknown[] }).oneOf.push({ type: "string", enum: ["maybe"] })), "approvalOrSandbox", ["ReviewDecision"]],
+      ["sandbox", variant((b) => (b.definitions.v2 as unknown as typeof v2).SandboxMode!.enum!.push("anything")), "approvalOrSandbox", ["v2/SandboxMode"]],
+      ["removed", variant((b) => delete (b.definitions.v2 as unknown as Record<string, unknown>).Turn), "incompatible", ["v2/Turn"]],
+      ["no schema", undefined, "noSchema", undefined],
+    ] as const) {
       invalidateCodexDetection();
-      const bin = installFake(`old${v}`, { version: v }).bin;
-      const e = await failure(detectCodex(deps(bin)));
-      expect(e, v).toMatchObject({ code: "PROVIDER_VERSION", details: { version: v, pinned: PIN, reason: "older" } });
-      expect(e.message).toContain(v);
-      expect(e.message).toContain(PIN);
-      const info = await Effect.runPromise(codexProviderInfo(deps(bin)));
-      expect(info).toMatchObject({ detected: true, version: v, supported: false, problem: { code: "PROVIDER_VERSION" } });
+      const f = installFake(`inj-${name.replace(" ", "-")}`, { version: v });
+      const e = await failure(detectCodex(deps(f.bin, { schema: async () => schema })));
+      expect(e, name).toMatchObject({ code: "PROVIDER_VERSION", details: { reason, version: v, pinned: PIN, ...(changed === undefined ? {} : { changed }) } });
+      // Refused before the account read: no app server ran.
+      expect(existsSync(f.observed) ? received(f.observed).map((m) => m.method) : [], name).not.toContain("account/read");
     }
   });
 
@@ -157,13 +200,17 @@ describe("detection", () => {
     expect(init("codex_cli_rs/0.168.00 (Linux)")).toMatchObject({ code: "PROVIDER_VERSION" });
   });
 
-  test.skipIf(NO_FAKE)("drift_policy: a newer Codex whose handshake fails is refused naming both versions (#874)", async () => {
+  test.skipIf(NO_FAKE)("drift_policy: a Codex whose protocol adds to the pin's and whose handshake fails is refused naming both versions (#874)", async () => {
     const [maj, min] = PIN.split(".").map(Number) as [number, number];
     const v = `${maj}.${min + 1}.0`;
+    // A protocol that adds to the pin's: the handshake decides (an identical one is the pin's case below).
+    const reference = JSON.parse(readFileSync(join(import.meta.dirname, "../../../vendor/codex", PIN, "schema-experimental/codex_app_server_protocol.schemas.json"), "utf8")) as { definitions: Record<string, unknown> };
+    const additive = structuredClone(reference);
+    (additive.definitions.v2 as Record<string, unknown>).BrandNewThing = { type: "string" };
     for (const [name, script, ms] of [["hang", { accountRead: "hang" }, 500], ["crash", { accountRead: "crash" }, undefined]] as const) {
       invalidateCodexDetection();
       const fake = installFake(name, { version: v, script });
-      const d = deps(fake.bin, ms === undefined ? {} : { timeoutMs: ms });
+      const d = deps(fake.bin, { schema: async () => additive, ...(ms === undefined ? {} : { timeoutMs: ms }) });
       signIn(d.sandbox, { type: "chatgpt", email: "a@example.invalid", planType: "plus" });
       // Reported as the pin's failed read is (review of e1c555581): `signedIn: null` and the problem, drift here.
       const got = await Effect.runPromise(detectCodex(d));
@@ -176,6 +223,57 @@ describe("detection", () => {
     invalidateCodexDetection();
     const same = installFake("same-crash", { script: { accountRead: "crash" } });
     expect(await Effect.runPromise(detectCodex(deps(same.bin)))).toMatchObject({ version: PIN, signedIn: null, problem: { code: "PROVIDER_EXITED" } });
+  });
+
+  test.skipIf(NO_FAKE)("binary_changed: a file replaced between two detect steps is refused and nothing is kept under its old identity (#874, review of f8ae69812)", async () => {
+    const reference = JSON.parse(readFileSync(join(import.meta.dirname, "../../../vendor/codex", PIN, "schema-experimental/codex_app_server_protocol.schemas.json"), "utf8")) as unknown;
+    // Replaced (a new file renamed over it) as the detect sandbox opens, before `--version`; and
+    // while its schema is asked, after `--version`, before `account/read`.
+    const swap = (bin: string) => {
+      const next = `${bin}.next`;
+      copyFileSync(bin, next);
+      appendFileSync(next, "\n");
+      renameSync(next, bin);
+    };
+    // And changed in place with its mtime put back (review of ec8451e37): its ctime tells.
+    const inPlace = (bin: string) => {
+      const st = statSync(bin);
+      appendFileSync(bin, "x");
+      truncateSync(bin, st.size);
+      utimesSync(bin, st.atime, st.mtime);
+    };
+    for (const step of ["version", "schema", "inPlace"] as const) {
+      invalidateCodexDetection();
+      const fake = installFake(`swap-${step}`);
+      const real = realpathSync(fake.bin);
+      const before = cliIdentity(real);
+      let asked = 0;
+      let swapped = false;
+      const once = () => {
+        if (!swapped) (step === "inPlace" ? inPlace : swap)(real);
+        swapped = true;
+      };
+      const sandbox = sandboxDeps();
+      const d = deps(fake.bin, {
+        sandbox: step === "version" ? { ...sandbox, status: () => (once(), NOT_READY()) } : sandbox,
+        schema: async () => {
+          asked++;
+          if (step !== "version") once();
+          return reference;
+        },
+      });
+      signIn(d.sandbox, { type: "chatgpt", email: "a@example.invalid", planType: "plus" });
+      const e = await failure(detectCodex(d));
+      expect(e, step).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "codex", reason: "binaryChanged" } });
+      expect(swapped, step).toBe(true);
+      expect(asked, step).toBe(step === "version" ? 0 : 1);
+      expect(codexDetectionKept(real, before), step).toBe(false);
+      // The new file is checked afresh: detected, and kept under its own identity alone.
+      const again = await Effect.runPromise(detectCodex(deps(fake.bin, { schema: async () => reference })));
+      expect(again.identity, step).not.toEqual(before);
+      expect(codexDetectionKept(real, again.identity), step).toBe(true);
+      expect(codexDetectionKept(real, before), step).toBe(false);
+    }
   });
 
   test.skipIf(NO_FAKE || WIN)("the_user's_codex_on_the_login_path, in_a_fallback_folder, by_the_setting (#874)", async () => {
@@ -214,10 +312,13 @@ describe("detection", () => {
     const slow = join(tmp, "slow");
     mkdirSync(slow);
     writeFileSync(join(slow, "codex"), "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
-    const started = Date.now();
-    const t = await failure(detectCodex(deps(join(slow, "codex"), { timeoutMs: 300 })));
-    expect(t).toMatchObject({ code: "PROVIDER_PROTOCOL", details: { reason: "timeout", step: "--version" } });
-    expect(Date.now() - started).toBeLessThan(10_000);
+    // Its deadline held (`heldDeadlines`): fired once armed, so the sandbox's open is never timed.
+    const deadlines = heldDeadlines();
+    const pending = failure(detectCodex(deps(join(slow, "codex"), { timeoutMs: 300, after: deadlines.after })));
+    await until(() => deadlines.live().length > 0);
+    expect(deadlines.live().map((d) => d.ms)).toEqual([300]);
+    deadlines.live()[0]!.fire();
+    expect(await pending).toMatchObject({ code: "PROVIDER_PROTOCOL", details: { reason: "timeout", step: "--version" } });
   });
 
   test.skipIf(NO_FAKE)("signed_in_from_account_read", async () => {
@@ -325,13 +426,28 @@ describe("detection", () => {
     expect(info).toMatchObject({ detected: true, signedIn: null, problem: { code: "PROVIDER_EXITED" } });
     expect(existsSync(join(d.sandbox.serverData, "agents", "codex-account.json"))).toBe(false);
     invalidateCodexDetection();
-    // `accountRead: "hang"` never answers: the timeout kills the process.
+    // `accountRead: "hang"` never answers: the deadline kills the process. Held (`heldDeadlines`),
+    // it fires once `account/read` is asked and unanswered, never by wall time: the sandbox's open
+    // (the user's toolchains, the CLI home) takes seconds under load.
     const hang = installFake("hang", { script: { accountRead: "hang" } });
-    const h = deps(hang.bin, { timeoutMs: 500 });
+    const deadlines = heldDeadlines();
+    const h = deps(hang.bin, { timeoutMs: 500, after: deadlines.after });
     signIn(h.sandbox, { type: "chatgpt", email: "a@example.invalid", planType: "plus" });
-    const started = Date.now();
-    const hung = await Effect.runPromise(detectCodex(h));
-    expect(Date.now() - started).toBeLessThan(5_000);
+    let done = false;
+    const running = Effect.runPromise(detectCodex(h)).finally(() => (done = true));
+    const asked = () => {
+      try {
+        return existsSync(hang.observed) && received(hang.observed).some((r) => r.method === "account/read");
+      } catch {
+        return false; // The fake may be mid-write.
+      }
+    };
+    await until(() => asked() && deadlines.live().length > 0);
+    // Asked, unanswered, and nothing but its deadline (the configured 500 ms) ends it.
+    expect(done).toBe(false);
+    expect(deadlines.live().map((d) => d.ms)).toEqual([500]);
+    deadlines.live()[0]!.fire();
+    const hung = await running;
     expect(hung).toMatchObject({ signedIn: null, problem: { code: "PROVIDER_PROTOCOL", details: { reason: "timeout", step: "account/read" } } });
     const runs = JSON.parse(readFileSync(hang.observed, "utf8")) as { pid: number; argv: string[]; exit?: unknown }[];
     const server = runs.find((r) => r.argv.includes("app-server"))!;
@@ -354,8 +470,7 @@ describe("detection", () => {
         return false;
       }
     };
-    for (let i = 0; i < 400 && !reading(); i++) await new Promise((r) => setTimeout(r, 20));
-    expect(reading()).toBe(true);
+    await until(reading);
     // The app-server runs on the user's own Codex home (plan 7D Task 19: `finisherd`'s
     // `CODEX_HOME`), and nothing is linked into the host sandbox's directory.
     const homes: string[] = [];

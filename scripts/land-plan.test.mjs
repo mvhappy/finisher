@@ -90,7 +90,7 @@ test("a fin-core change selects its reverse dependencies over every edge kind, a
   assert.equal(cmd(p, "rust fin-node"), NFF(SEPARATE_LINES["fin-node"]));
   assert.deepEqual(names(p), [
     "golden-schema", "gates", "clippy", "fin-node build", "fin-node build:test", "font cache", "rust build",
-    "wasm build", "wasm checks", "codex pin", "client gates", "rust tests", "vitest", "doc tests", "rust fin-node",
+    "wasm build", "wasm checks", "client gates", "rust tests", "vitest", "doc tests", "rust fin-node",
   ]);
   // The tests run side by side, after every build they need.
   assert.deepEqual(p.steps.filter((s) => s.group).map((s) => [s.name, s.group]), [["client gates", "tests"], ["rust tests", "tests"], ["vitest", "tests"]]);
@@ -198,7 +198,9 @@ test("a TS-only change: the package and its dependents, fin for finisherd, and c
   const p = run(["apps/finisherd/src/media/preflight.ts"]);
   assert.deepEqual(p.crates, ["fin", "fin-wasm"]);
   assert.ok(p.packages.includes("finisherd"));
-  assert.ok(names(p).includes("codex pin"));
+  // The pinned Codex is a dev/CI tool (#874): no landing downloads it.
+  assert.ok(!names(p).includes("codex pin"));
+  assert.ok(!p.steps.some((s) => s.run.includes("codex:pin")));
   assert.ok(!names(p).includes("clippy"), "no Rust source changed: nothing new to lint");
   const q = run(["packages/eval/src/index.ts"]);
   assert.deepEqual(q.crates, []);

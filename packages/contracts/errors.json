@@ -17664,7 +17664,7 @@
     },
     "ProviderVersion": {
       "additionalProperties": false,
-      "description": "`PROVIDER_VERSION`: the CLI (`harness`) below its `floor`, not the `pinned` one, or lacking\nwhat Finisher needs (`missing`, the `item`, the `version` it reports): an isolation gap (a\nlayer's `kind`, `path`, `name`), a thread's sandbox plan (`reason`, `mode`, `sandbox`,\n`approvalPolicy`, `approvalsReviewer`), a refused thread start (`rpcError`, its message), a\nprobe that did not answer in `timeoutMs`, an MCP server's `status`, a version it `got`.",
+      "description": "`PROVIDER_VERSION`: the CLI (`harness`) below its `floor`, not the `pinned` one, or lacking\nwhat Finisher needs (`missing`, the `item`, the `version` it reports): an isolation gap (a\nlayer's `kind`, `path`, `name`), a thread's sandbox plan (`reason`, `mode`, `sandbox`,\n`approvalPolicy`, `approvalsReviewer`), a refused thread start (`rpcError`, its message), a\nprobe that did not answer in `timeoutMs`, an MCP server's `status`, a version it `got`, the\nprotocol types or paths a Codex schema `changed` against the pinned one (#874).",
       "properties": {
         "approvalPolicy": {
           "type": [
@@ -17675,6 +17675,15 @@
         "approvalsReviewer": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "changed": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
             "null"
           ]
         },

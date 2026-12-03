@@ -4400,6 +4400,13 @@ export interface AgentInput {
    */
   libraryRoots?: string[];
   mode: AgentMode;
+  /**
+   * The program this launch starts, resolved (links followed; Linux and macOS): the launcher
+   * refuses an `argv[0]` that resolves to anything else, and execs this path. Only this file,
+   * a regular file with one link, may be granted inside its harness's own denied CLI home
+   * (`toolchains`; Codex's standalone install in `~/.codex`, #874).
+   */
+  program?: string;
   projectDir: string;
   /**
    * Secret files the user's environment names, denied like the sensitive home paths (#189:
