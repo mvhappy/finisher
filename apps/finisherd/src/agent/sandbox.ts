@@ -73,7 +73,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { PassThrough, type Readable } from "node:stream";
 import type { FinError, Harness, Session } from "@finisher/contracts";
 import type { AgentInput } from "@finisher/core-types";
@@ -371,7 +371,7 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       const { workspace, input: prepared } = p;
       // Claude Code's CLI temporary directory, outside server data (#189, `cli-tmp.ts`): refused
       // where it would lie in a folder the session is denied reading; the profile grants it.
-      const held = b.harness === "claudeCode" ? await acquireCliTmp(deps.serverData, b.id, await denyRootsOf(prepared, status.os, platform, deps.agentDenyRead)) : undefined;
+      const held = b.harness === "claudeCode" ? await acquireCliTmp(deps.serverData, b.id, await denyRootsOf(prepared, status.os, platform, deps.agentDenyEntries)) : undefined;
       tmpHold.v = held?.release;
       const cliTmp = held?.dir;
       const base: AgentInput = cliTmp === undefined ? prepared : { ...prepared, cliTmp };
@@ -403,7 +403,7 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       const warning = unconfinable !== undefined && status.agent.kind === "enforced" ? cliHomeWarning(status.os, unconfinable) : profileWarning("agent", status.os, status.agent);
       // Refused besides while the session is unconfined (O5, direct, Windows): the profile's own
       // deny-read list, resolved, less the session's own folders (`cli-unconfined.ts`).
-      const built = home === undefined ? undefined : cliHomeRule(home, workspace, platform, await unconfinedGuard(base, status.os, home, platform, deps.agentDenyRead, cliTmp));
+      const built = home === undefined ? undefined : cliHomeRule(home, workspace, platform, await unconfinedGuard(base, status.os, home, platform, deps.agentDenyEntries, cliTmp));
       // No inventory source may lie where a session can write (reviews 7D codexo-12 C, codexo-13):
       // this session's own roots and the server-wide ones (`cli-overlap.ts`), at the start (a clear
       // refusal) and at every check (`CliHomeRule.writable`). A host sandbox runs no agent: no check.
@@ -463,6 +463,9 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
                 input = { ...input, cliHome: [...home.grant] };
                 checkInput(input, status.os);
               }
+              // The program, resolved: the launcher starts it, and only it may be granted inside
+              // its harness's own denied home (Codex's standalone install, #874).
+              if (launched && platform !== "win32" && isAbsolute(argv[0]!)) input = { ...input, program: await canonical(argv[0]!) };
               if (opts.extraRead !== undefined && opts.extraRead.length > 0) {
                 const extra = await Promise.all(opts.extraRead.map(canonical));
                 input = { ...input, toolchains: [...input.toolchains!, ...extra] };
@@ -475,6 +478,8 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
               if (closed.v) throw finError("SESSION_INTERRUPTED", "the session's sandbox is closed", { sessionId: b.id });
               // Any process of the session not in the container (per spawn, #189 review).
               const run = !launched && restricted ? [launcher, "--restricted", "--", ...argv] : argv;
+              // Nothing is awaited from here to the exec.
+              opts.beforeExec?.();
               const child = await startProcess(launched ? { launcher, request: { profile: "agent", input } } : undefined, run, cwd, childEnv, platform, (exit, launcherFailed) => {
                 if (launcherFailed && exit.code === LAUNCHER_UNAVAILABLE) deps.onViolation?.({ sessionId: b.id, op: "apply", profile: "agent", rootKind: "none" });
               });

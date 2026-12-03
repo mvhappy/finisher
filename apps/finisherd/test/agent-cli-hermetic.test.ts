@@ -2,7 +2,7 @@
 // sets `FIN_TEST_HERMETIC_CLIS=1`, so a real-looking `claude` or `codex` on the test's `PATH` (as
 // on a queue machine with both installed) is never what a default test server detects or runs;
 // only `agents.<cli>.path`, a test's fake, is.
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -83,6 +83,7 @@ describe("test servers find no CLI of the machine's", () => {
     writeFileSync(join(data, "settings.json"), JSON.stringify({ agents: { codex: { path: fake } } }));
     invalidateCodexDetection();
     const codex = (await lines()).find((l) => l.harness === "codex");
-    expect(codex).toMatchObject({ detected: true, path: fake });
+    // The line names the file detection checked, resolved (macOS's temp folder is a link).
+    expect(codex).toMatchObject({ detected: true, path: realpathSync(fake) });
   });
 });

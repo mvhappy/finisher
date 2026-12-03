@@ -1,4 +1,9 @@
-// The pinned Codex binary (sub-project 7E, Task 2; plan Decision 1).
+// The pinned Codex binary (sub-project 7E, Task 2; plan Decision 1), a dev/CI tool only (#874,
+// judge decisions of 2026-11-30): Finisher runs the user's own Codex, and no install, build,
+// package or landing runs this script. CI runs `--check` (the schema snapshot) and the real-binary
+// tests on what it fetches (`FIN_REQUIRE_CODEX_PIN=1`); a developer runs it to regenerate the
+// snapshot after a pin bump. `--check` names its drift by the shared schema diff
+// (`apps/finisherd/src/agent/codex/schema-diff.ts`), as detection classifies a user's Codex.
 //
 //   node scripts/codex-pin.mjs [--check] [--target <t>] [--all]
 //
@@ -35,6 +40,7 @@ import { basename, dirname, join, relative, sep } from "node:path";
 import { createGunzip } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { cmdLine } from "./run-pnpm.mjs";
+import { diffCodexSchema } from "../apps/finisherd/src/agent/codex/schema-diff.ts";
 
 export const TARGETS = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64", "win32-arm64"];
 export const EXPERIMENTAL_FILES = ["codex_app_server_protocol.schemas.json", "codex_app_server_protocol.v2.schemas.json"];
@@ -312,7 +318,18 @@ function filesUnder(dir) {
 }
 const text = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
 
-/** Differences between a fresh generation and the committed snapshot (empty = identical). */
+/** A differing bundle's changes, by the shared diff (detection's classes), as `<file>: <class> <path>` lines. */
+function bundleDrift(name, committed, fresh) {
+  let d;
+  try {
+    d = diffCodexSchema(JSON.parse(committed), JSON.parse(fresh));
+  } catch {
+    return [];
+  }
+  return [...d.added.map((p) => `${name}: added ${p}`), ...d.sensitive.map((p) => `${name}: approval or sandbox ${p}`), ...d.incompatible.map((p) => `${name}: incompatible ${p}`)];
+}
+
+/** Differences between a fresh generation and the committed snapshot (empty = identical); a bundle's are named too. */
 export function checkSnapshot({ bin, snapshotDir, workDir, run = defaultRun, platform = process.platform }) {
   const fresh = join(workDir, "fresh");
   generateArtifacts({ bin, outDir: fresh, workDir, run, platform });
@@ -322,7 +339,13 @@ export function checkSnapshot({ bin, snapshotDir, workDir, run = defaultRun, pla
     const b = new Set(filesUnder(join(fresh, dir)));
     for (const f of a) if (!b.has(f)) diffs.push(`${dir}/${f}: committed, not generated`);
     for (const f of b) if (!a.has(f)) diffs.push(`${dir}/${f}: generated, not committed`);
-    for (const f of a) if (b.has(f) && text(join(snapshotDir, dir, f)) !== text(join(fresh, dir, f))) diffs.push(`${dir}/${f}: differs`);
+    for (const f of a) {
+      if (!b.has(f)) continue;
+      const [old, now] = [text(join(snapshotDir, dir, f)), text(join(fresh, dir, f))];
+      if (old === now) continue;
+      diffs.push(`${dir}/${f}: differs`);
+      if (EXPERIMENTAL_FILES.includes(f)) diffs.push(...bundleDrift(`${dir}/${f}`, old, now));
+    }
   }
   // The host's section: Linux and macOS compare `features.txt` alone, Windows its overrides on top.
   const committed = committedFeatures(snapshotDir, platform);

@@ -14,6 +14,8 @@ export interface FakeCodexSidecar {
   readonly version?: string;
   /** Relative to `dir`. */
   readonly script?: string;
+  /** The bundle `generate-json-schema` writes (relative to `dir`), or `"none"` (no such command); default the pin's. */
+  readonly schema?: string;
 }
 
 /** Copies the fake to `<dir>/codex[.exe]` with its sidecar; `root` holds everything the test plants. */

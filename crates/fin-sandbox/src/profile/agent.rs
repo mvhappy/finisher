@@ -16,6 +16,7 @@ use std::path::PathBuf;
 
 use fin_core::events::payloads::agent::{AgentMode, Harness};
 
+use super::deny::{self, Deny, DenySource};
 use super::{component, exactly, finish, not_over, not_under, path, paths, sensitive_home};
 use crate::error::PolicyError;
 use crate::inputs::{AgentInput, FinEndpoint};
@@ -94,6 +95,7 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     paths("secretFiles", &i.secret_files)?;
     paths("cliTmp", &i.cli_tmp)?;
     paths("libraryRoots", &i.library_roots)?;
+    paths("program", &i.program)?;
 
     let workspaces = under(&i.project_dir, "workspace");
     exactly(
@@ -109,10 +111,36 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
         &i.session_dir,
         &under(&i.server_data, "agents").join(&i.session_id),
     )?;
-    let deny = cli_home(i, agent_deny_read(os, i))?;
+    // Each deny path keeps the entry it comes from: one folder reached from two entries (`~/.codex`
+    // a link to `~/.ssh`) is only as liftable as its strictest entry.
+    let denies = cli_home(i, deny_entries(os, i)?)?;
+    let deny = deny::paths_of(&denies);
     // Only the session's own files (and a CLI process's home) are holes in the denied paths.
     not_under("projectDir", [&i.project_dir], &deny)?;
-    not_under("toolchains", &i.toolchains, &deny)?;
+    // A CLI installed inside its own home while that home stays denied (Codex's standalone
+    // installer: `~/.codex/packages/standalone/releases/<release>/bin/codex`, for the probe or a
+    // session on another `CODEX_HOME`; #874) is granted as that one regular file (`files`:
+    // Seatbelt's `literal`, Landlock's file rule, each refusing a missing, non-regular or
+    // hard-linked file), never its folder, and only as the program this launch starts (the
+    // launcher holds `argv[0]` to it): `auth.json` named as a toolchain is refused. Not on
+    // Windows, whose layer does not hold a file root to one file (owner O10).
+    let own_home: Vec<PathBuf> = if os == Os::Windows {
+        vec![]
+    } else {
+        deny::cli_home_only(&denies)
+    };
+    let (install, toolchains): (Vec<&PathBuf>, Vec<&PathBuf>) =
+        i.toolchains.iter().partition(|t| {
+            i.program.as_ref() == Some(*t) && own_home.iter().any(|h| t.starts_with(h) && *t != h)
+        });
+    not_under("toolchains", toolchains, &deny)?;
+    let beside: Vec<PathBuf> = deny
+        .iter()
+        .filter(|d| !own_home.contains(d))
+        .cloned()
+        .collect();
+    not_under("toolchains", install.iter().copied(), &beside)?;
+    let files: Vec<PathBuf> = install.into_iter().cloned().collect();
     // Nor above one, or the home: a process's `extraRead` (the CLI's install, plan 7D Task 14)
     // is a toolchain, and `$HOME` or `/` there would grant all of it but `deny_read`. A secret
     // file (`secretFiles`, #189) may lie in one: it is carved out (Seatbelt's deeper deny,
@@ -192,7 +220,8 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
         profile: Profile::Agent,
         write,
         read: ReadPolicy::Only(read),
-        files: vec![],
+        one_link: files.clone(),
+        files,
         protect,
         deny_read: deny,
         unix_sockets,
@@ -208,16 +237,74 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
 /// the sensitive home paths of `os` and, for Claude Code, the project's `CLAUDE.md`,
 /// `CLAUDE.local.md` and `.claude/`. Finisher's file-tool guard refuses exactly this list while a
 /// session is unconfined (napi `sandboxAgentDenyRead`, owner decision 2026-11-15): one source.
-pub fn agent_deny_read(os: Os, i: &AgentInput) -> Vec<PathBuf> {
-    let mut deny = vec![i.server_data.clone()];
-    deny.extend(sensitive_home(os, &i.home));
+pub fn agent_deny_read(os: Os, i: &AgentInput) -> Result<Vec<PathBuf>, PolicyError> {
+    Ok(deny::paths_of(&deny_entries(os, i)?))
+}
+
+/// [`agent_deny_read`] with each path's kind of entry, each `(path, kind)` once (napi
+/// `sandboxAgentDenyEntries`): the unconfined guard leaves the CLI-home rule only `CliHome`
+/// entries, never a secret file or a sensitive path that lies in the CLI's home.
+pub fn agent_deny_entries(
+    os: Os,
+    i: &AgentInput,
+) -> Result<Vec<(PathBuf, DenySource)>, PolicyError> {
+    let mut out: Vec<(PathBuf, DenySource)> = Vec::new();
+    for d in deny_entries(os, i)? {
+        let e = (d.path, d.source);
+        if !out.contains(&e) {
+            out.push(e);
+        }
+    }
+    Ok(out)
+}
+
+/// The deny entries of `os` as written, nothing checked against this host nor resolved: a test
+/// seam for another OS's list (a Windows list on a POSIX host), never a policy's.
+#[cfg(feature = "test-hooks")]
+pub fn agent_deny_entries_as_written(os: Os, i: &AgentInput) -> Vec<(PathBuf, DenySource)> {
+    let mut out: Vec<(PathBuf, DenySource)> = Vec::new();
+    for e in deny_sources(os, i) {
+        if !out.contains(&e) {
+            out.push(e);
+        }
+    }
+    out
+}
+
+/// The deny entries of [`agent_deny_read`], each with its kind, as written and resolved: a
+/// denied path that is a link (`~/.codex` to dotfiles elsewhere) is denied as its target too
+/// (grants arrive resolved, and Landlock's enumeration and the containment checks compare paths
+/// as written), and one whose end cannot be known refuses ([`deny::resolve`]).
+fn deny_entries(os: Os, i: &AgentInput) -> Result<Vec<Deny>, PolicyError> {
+    deny::expand(deny_sources(os, i))
+}
+
+/// The deny entries of `os` as written, each with its kind.
+fn deny_sources(os: Os, i: &AgentInput) -> Vec<(PathBuf, DenySource)> {
+    let own: Vec<PathBuf> = cli_homes(i.harness)
+        .iter()
+        .map(|f| under(&i.home, f))
+        .collect();
+    let mut deny = vec![(i.server_data.clone(), DenySource::ServerData)];
+    deny.extend(sensitive_home(os, &i.home).into_iter().map(|p| {
+        let kind = if own.contains(&p) {
+            DenySource::CliHome
+        } else {
+            DenySource::Sensitive
+        };
+        (p, kind)
+    }));
     // The secret files the user's environment names (`SOPS_AGE_KEY_FILE`, #189).
-    deny.extend(i.secret_files.iter().cloned());
+    deny.extend(
+        i.secret_files
+            .iter()
+            .map(|p| (p.clone(), DenySource::SecretFile)),
+    );
     if i.harness == Harness::ClaudeCode {
         deny.extend(
             CLAUDE_PROJECT_FILES
                 .iter()
-                .map(|f| under(&i.project_dir, f)),
+                .map(|f| (under(&i.project_dir, f), DenySource::ClaudeProject)),
         );
     }
     deny
@@ -243,34 +330,41 @@ fn harness_reads(os: Os, h: Harness) -> Vec<PathBuf> {
 /// a library root or a denied path it does not lift, and may not be or hold the home, server
 /// data, the project folder or a denied path it keeps: `deny_read` takes out only the listed
 /// paths, so `~` or `~/.config` would hand the process everything beside them.
-fn cli_home(i: &AgentInput, deny: Vec<PathBuf>) -> Result<Vec<PathBuf>, PolicyError> {
+fn cli_home(i: &AgentInput, deny: Vec<Deny>) -> Result<Vec<Deny>, PolicyError> {
     if i.cli_home.is_empty() {
         return Ok(deny);
     }
     // A secret file is never lifted: inside the CLI's home it stays denied, carved out of it.
-    let (lifted, kept): (Vec<PathBuf>, Vec<PathBuf>) = deny
-        .into_iter()
-        .partition(|d| !i.secret_files.contains(d) && i.cli_home.iter().any(|r| d.starts_with(r)));
+    // A denied path is lifted in both forms (a linked `~/.codex` and its target) or neither, and
+    // a root is compared in both forms too.
+    let mut roots: Vec<PathBuf> = i.cli_home.clone();
+    for r in &i.cli_home {
+        roots.push(deny::resolve(r).map_err(|e| PolicyError::input("cliHome", e.to_string()))?);
+    }
+    let (lifted, kept): (Vec<Deny>, Vec<Deny>) = deny.into_iter().partition(|d| {
+        d.source != DenySource::SecretFile
+            && !i.secret_files.contains(&d.path)
+            && !i.secret_files.contains(&d.real)
+            && roots
+                .iter()
+                .any(|r| d.path.starts_with(r) || d.real.starts_with(r))
+    });
     // Only a CLI's own home is lifted, and only as a root itself: a root above a denied path,
-    // or one naming another denied path (`~/.ssh`), is refused.
-    let own: Vec<PathBuf> = cli_homes(i.harness)
-        .iter()
-        .map(|f| under(&i.home, f))
-        .collect();
-    if let Some(d) = lifted
-        .iter()
-        .find(|d| !i.cli_home.contains(d) || !own.contains(d))
-    {
+    // or one reaching another entry's path (`~/.ssh`, or `~/.codex` linked to it), is refused.
+    if let Some(d) = lifted.iter().find(|d| {
+        !(roots.contains(&d.path) || roots.contains(&d.real)) || d.source != DenySource::CliHome
+    }) {
         return Err(PolicyError::input(
             "cliHome",
-            format!("a root holds the denied path {}", d.display()),
+            format!("a root holds the denied path {}", d.path.display()),
         ));
     }
-    let mut inside: Vec<PathBuf> = kept.clone();
+    let kept_paths = deny::paths_of(&kept);
+    let mut inside: Vec<PathBuf> = kept_paths.clone();
     inside.push(i.project_dir.clone());
     inside.extend(i.library_roots.iter().cloned());
     not_under("cliHome", &i.cli_home, &inside)?;
-    let mut guarded: Vec<PathBuf> = kept
+    let mut guarded: Vec<PathBuf> = kept_paths
         .iter()
         .filter(|d| !i.secret_files.contains(d))
         .cloned()
@@ -301,6 +395,7 @@ mod tests {
             cli_home: vec![],
             secret_files: vec![],
             cli_tmp: None,
+            program: None,
             toolchains: vec![],
             server_data: data,
             home: root.join("home"),
@@ -375,7 +470,7 @@ mod tests {
                     v.dedup();
                     v
                 };
-                let list = agent_deny_read(os, &i);
+                let list = agent_deny_read(os, &i).unwrap();
                 assert_eq!(
                     sorted(agent_on(os, &i).unwrap().deny_read),
                     sorted(list.clone()),
@@ -463,3 +558,7 @@ mod tests {
         assert!(!other.read_roots().contains(&PathBuf::from("/proc/stat")));
     }
 }
+
+#[cfg(test)]
+#[path = "agent_install_tests.rs"]
+mod install_tests;

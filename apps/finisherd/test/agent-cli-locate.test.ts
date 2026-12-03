@@ -3,7 +3,7 @@
 // checked target and its identity out, and a launch refuses an absent or changed one.
 import { describe, expect, test } from "vitest";
 import { accountDb, exclusiveGroup, readDsclList, readGroups, readPrimaries } from "../src/sandbox/account-db.ts";
-import { checkedTarget, checkProbed, resolveCli, trustedGroups } from "../src/agent/cli/locate.ts";
+import { checkedTarget, checkProbed, identityKey, resolveCli, trustedGroups } from "../src/agent/cli/locate.ts";
 import { CLAUDE_SPEC } from "../src/agent/claude/locate.ts";
 
 const db = (members: Record<number, string[] | undefined>, primaries: Record<number, string[]> | undefined) => ({
@@ -61,7 +61,7 @@ const fsOf = (entries: Record<string, Entry>) => ({
   lstat: (p: string) => {
     const e = entries[p];
     if (e === undefined) throw new Error(`ENOENT ${p}`);
-    return { uid: e[0], mode: e[1], dev: 1, ino: p.length, size: 10, mtimeMs: 5, isDirectory: () => e[2] === "d", isSymbolicLink: () => e[2] === "l" };
+    return { uid: e[0], mode: e[1], dev: 1, ino: p.length, size: 10, mtimeMs: 5, ctimeMs: 6, isDirectory: () => e[2] === "d", isSymbolicLink: () => e[2] === "l" };
   },
   readlink: (p: string) => entries[p]?.[3] ?? "",
   uid: 1000,
@@ -81,7 +81,7 @@ describe("every hop of the traversal is checked (review of e1c555581)", () => {
   test("every_link_hop_and_its_folder_is_checked", () => {
     // `bin/claude` → `/srv/hop/claude` → `../../home/u/real/claude`: the middle hop's folder too.
     const chain = { ...BASE, "/home/u/bin/claude": [1000, 0o777, "l", "/srv/hop/claude"] as Entry, "/srv/hop/claude": [1000, 0o777, "l", "../../home/u/real/claude"] as Entry };
-    expect(checkedTarget("/home/u/bin/claude", fsOf(chain))).toEqual({ real: "/home/u/real/claude", identity: { dev: 1, ino: "/home/u/real/claude".length, size: 10, mtimeMs: 5 } });
+    expect(checkedTarget("/home/u/bin/claude", fsOf(chain))).toEqual({ real: "/home/u/real/claude", identity: { dev: 1, ino: "/home/u/real/claude".length, size: 10, mtimeMs: 5, ctimeMs: 6 } });
     // A writable folder holding a middle hop, off both the found and the canonical chains.
     expect(checkedTarget("/home/u/bin/claude", fsOf({ ...chain, "/srv/hop": [1000, 0o777, "d"] }))).toEqual({ problem: "/srv/hop is writable by other users" });
     // A link another user owns (its own mode means nothing; its owner does).
@@ -97,7 +97,7 @@ describe("every hop of the traversal is checked (review of e1c555581)", () => {
   });
 
   test("the_search_hands_out_the_checked_target_and_identity", () => {
-    const id = { dev: 7, ino: 8, size: 9, mtimeMs: 10 };
+    const id = { dev: 7, ino: 8, size: 9, mtimeMs: 10, ctimeMs: 11 };
     const r = resolveCli(CLAUDE_SPEC, { pathEnv: "/a", platform: "linux", isFile: (p) => p === "/a/claude", realpath: () => "/b/claude", identity: () => id });
     expect(r).toMatchObject({ path: "/a/claude", real: "/b/claude", identity: id });
   });
@@ -111,7 +111,14 @@ describe("every hop of the traversal is checked (review of e1c555581)", () => {
       }
     })();
     expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "claudeCode", reason: "binaryChanged" } });
-    expect(() => checkProbed(CLAUDE_SPEC, undefined, { dev: 1, ino: 1, size: 1, mtimeMs: 1 })).toThrow();
+    expect(() => checkProbed(CLAUDE_SPEC, undefined, { dev: 1, ino: 1, size: 1, mtimeMs: 1, ctimeMs: 1 })).toThrow();
+  });
+
+  test("a_change_in_place_with_its_mtime_put_back_is_another_file (review of ec8451e37)", () => {
+    const id = { dev: 1, ino: 2, size: 3, mtimeMs: 4, ctimeMs: 5 };
+    expect(checkProbed(CLAUDE_SPEC, "/b/claude", id, () => id)).toBe("/b/claude");
+    expect(() => checkProbed(CLAUDE_SPEC, "/b/claude", id, () => ({ ...id, ctimeMs: 6 }))).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "binaryChanged" }) }));
+    expect(identityKey("/b/claude", id)).not.toBe(identityKey("/b/claude", { ...id, ctimeMs: 6 }));
   });
 });
 

@@ -97,7 +97,11 @@ pub fn user_toolchains_in(
         out.dedup();
         out
     };
-    let deny = both(agent_deny_read(os, i));
+    // A deny path that cannot be resolved refuses the session's policy: grant nothing here.
+    let Ok(deny) = agent_deny_read(os, i) else {
+        return Vec::new();
+    };
+    let deny = both(deny);
     // A secret file (`secret_files`, #189) is carved out of a root that holds it (Seatbelt's
     // deeper deny, Landlock's `enumerate`), so it guards nothing above it: only what lies in it.
     let secrets = both(i.secret_files.clone());

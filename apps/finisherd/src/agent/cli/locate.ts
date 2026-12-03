@@ -17,18 +17,16 @@
 //   (`CliSpec.shimNative`), else it, a `.com` or a Node script is passed over and the search goes
 //   on, ending `npmShim` ("install the native build") only when nothing native is found anywhere.
 //   On POSIX a harness may map a Node launcher to its package's native build (`posixNative`).
-// - **Trust (reviews of 014e68664 and e1c555581, POSIX).** A candidate is run only when the path
-//   it is reached by, resolved one component at a time as the kernel does (`checkedTarget`), has
-//   every folder passed through, every link followed (by its owner) and the file reached owned by
-//   the server's user or root and, but for the link, writable by neither group nor other. So every
-//   hop of a link chain is checked, not only the canonical path. One exception: a folder with the
-//   sticky bit (`/tmp`), where no one but an entry's owner can rename or remove it, so a file of
-//   ours in it cannot be swapped; and group write when the group is the user's own private group
-//   (a umask of 002 with user private groups makes every folder the user creates group-writable):
-//   its gid is the user's primary one, its member list names no one else and no other account has
-//   it as its primary group (`sandbox/account-db.ts`), else group write is refused. A rejected candidate is
-//   skipped with its reason and the search goes on; a setting is checked too (its file can be
-//   swapped all the same), and refused. Not on Windows (ACLs, not modes).
+// - **Trust (reviews of 014e68664 and e1c555581, judge decisions of 2026-11-30; POSIX;
+//   `trust.ts`).** A candidate is run only when the path it is reached by, resolved one component
+//   at a time as the kernel does (`checkedTarget`), has `/`, every folder passed through, every
+//   link followed and the file reached owned by the server's user, root or (macOS) an admin,
+//   writable by no other user, by its group only when the group is trusted (the user's own private
+//   group, a umask of 002 with user private groups; on macOS gid 80 while the server's user is an
+//   admin), with no extended ACL entry letting anyone else write, and a sticky folder (the system temp folder)
+//   exempt from the mode rules. A rejected candidate is skipped with its reason and the search goes
+//   on; a setting is checked too (its file can be swapped all the same), and refused. Not on
+//   Windows (ACLs, not modes).
 // - **Identity.** The search hands out what it checked (`Located`): the file reached (`real`,
 //   canonical) and its identity (device, inode, size, mtime) as checked. Detection probes `real`,
 //   never the found path resolved afresh, and a launch runs exactly it, refused when its identity
@@ -42,6 +40,9 @@ import { INTERACTIVE_TIMEOUT_MS, mergePath } from "../../sandbox/login-path.ts";
 import { readRegistryPath } from "../../sandbox/registry-path.ts";
 import { expandHome } from "../settings.ts";
 import { type AccountDb, accountDb, exclusiveGroup } from "../../sandbox/account-db.ts";
+import { type Checked, checkedTarget, hostTrust, type TrustFs } from "./trust.ts";
+
+export { type AclEntry, ADMIN_GID, type Checked, checkedTarget, type TrustFs, type TrustStat, trustProblem } from "./trust.ts";
 
 /** How long the search waits for the login `PATH` (the resolver's own limits are shorter). */
 export const LOGIN_WAIT_MS = INTERACTIVE_TIMEOUT_MS + 5_000;
@@ -57,8 +58,8 @@ export interface CliSpec {
   readonly installFix: string;
   /** Windows: the native build an npm shim `shim` stands for (its own package's), else `undefined`. */
   readonly shimNative?: (shim: string, isFile: (p: string) => boolean) => string | undefined;
-  /** POSIX: the native build `real` (a found file, resolved) stands for; `undefined` is not native. Default: itself. */
-  readonly posixNative?: (real: string, isFile: (p: string) => boolean) => string | undefined;
+  /** POSIX (`platform`, the search's): the native build `real` (a found file, resolved) stands for; `undefined` is not native. Default: itself. */
+  readonly posixNative?: (real: string, isFile: (p: string) => boolean, platform: NodeJS.Platform) => string | undefined;
 }
 
 export interface CliResolveInput {
@@ -120,118 +121,9 @@ export function defaultIsFile(platform: NodeJS.Platform): (p: string) => boolean
   };
 }
 
-/** A path's own status, links not followed (`lstatSync`'s fields the check reads). */
-export interface TrustStat {
-  readonly uid: number;
-  readonly gid?: number;
-  readonly mode: number;
-  readonly dev?: number;
-  readonly ino?: number;
-  readonly size?: number;
-  readonly mtimeMs?: number;
-  isDirectory(): boolean;
-  isSymbolicLink(): boolean;
-}
-
-/** What `trustProblem` reads of a path (tests: a fake file system with owners). */
-export interface TrustFs {
-  readonly lstat: (p: string) => TrustStat;
-  readonly readlink: (p: string) => string;
-  /** The server's user (`process.getuid()`). */
-  readonly uid: number;
-  /** Whether group write by `gid` is trusted (`trustedGroups`); absent: none is. */
-  readonly privateGroup?: (gid: number) => boolean;
-}
-
-const STICKY = 0o1000;
-/** Links followed before a path is refused as a loop (Linux's `MAXSYMLINKS`). */
-const MAX_LINKS = 40;
-
-/** A candidate checked (`checkedTarget`): the file it resolves to, and that file's identity then. */
-export interface Checked {
-  readonly real: string;
-  readonly identity?: CliIdentity;
-}
-
 /**
- * The file `p` names, resolved one component at a time as the kernel does (review of
- * e1c555581): every folder passed through, every link followed (its owner: a link's own mode
- * means nothing) and the file reached are checked (module docs), so no hop of the traversal is
- * left out. The file's identity is its status as checked.
- */
-export function checkedTarget(p: string, fs: TrustFs): Checked | { readonly problem: string } {
-  const node = (x: string, st: TrustStat): string | undefined => {
-    if (st.uid !== fs.uid && st.uid !== 0) return `${x} is owned by another user (uid ${st.uid})`;
-    if (st.isSymbolicLink()) return undefined;
-    const sticky = st.isDirectory() && (st.mode & STICKY) !== 0;
-    if ((st.mode & 0o002) !== 0 && !sticky) return `${x} is writable by other users`;
-    const ownGroup = st.gid !== undefined && fs.privateGroup?.(st.gid) === true;
-    if ((st.mode & 0o020) !== 0 && !sticky && !ownGroup) return `${x} is writable by its group`;
-    return undefined;
-  };
-  const stat = (x: string): TrustStat | { problem: string } => {
-    try {
-      return fs.lstat(x);
-    } catch {
-      return { problem: `${x} cannot be read` };
-    }
-  };
-  if (!posix.isAbsolute(p)) return { problem: `${p} cannot be resolved` };
-  const root = stat("/");
-  if ("problem" in root) return root;
-  const top = node("/", root);
-  if (top !== undefined) return { problem: top };
-  let cur = "/";
-  let last: TrustStat = root;
-  let links = 0;
-  const todo = p.split("/");
-  while (todo.length > 0) {
-    const name = todo.shift()!;
-    if (name === "" || name === ".") continue;
-    if (name === "..") {
-      // The parent of a folder passed through (checked on the way down, or `/`).
-      if (!last.isDirectory()) return { problem: `${p} cannot be resolved` };
-      cur = posix.dirname(cur);
-      continue;
-    }
-    // Only a folder holds a next component.
-    if (!last.isDirectory()) return { problem: `${p} cannot be resolved` };
-    const next = posix.join(cur, name);
-    const st = stat(next);
-    if ("problem" in st) return st;
-    const why = node(next, st);
-    if (why !== undefined) return { problem: why };
-    if (st.isSymbolicLink()) {
-      if (++links > MAX_LINKS) return { problem: `${p} cannot be resolved (too many links)` };
-      let target: string;
-      try {
-        target = fs.readlink(next);
-      } catch {
-        return { problem: `${next} cannot be read` };
-      }
-      todo.unshift(...target.split("/"));
-      // `cur` stays: a relative target is read from the link's folder, an absolute one from `/`.
-      if (target.startsWith("/")) [cur, last] = ["/", root];
-      continue;
-    }
-    cur = next;
-    last = st;
-  }
-  if (last.isDirectory()) return { problem: `${p} cannot be resolved` };
-  const id = last.dev !== undefined && last.ino !== undefined && last.size !== undefined && last.mtimeMs !== undefined ? { dev: last.dev, ino: last.ino, size: last.size, mtimeMs: last.mtimeMs } : undefined;
-  return { real: cur, ...(id === undefined ? {} : { identity: id }) };
-}
-
-/** Why the file at `p` (or a path on its way) is not to be trusted (module docs), else `undefined`. */
-export function trustProblem(p: string, fs: TrustFs): string | undefined {
-  const c = checkedTarget(p, fs);
-  return "problem" in c ? c.problem : undefined;
-}
-
-/**
- * The groups whose write does not make a path untrusted (module docs): the user's own private
- * group (`exclusiveGroup`). The owner's open question on macOS's `admin` group would be one more
- * entry here; none is added until it is decided.
+ * The private groups whose write does not make a path untrusted (module docs): the user's own
+ * (`exclusiveGroup`). macOS's admin group is `trust.ts`'s `admin` seam (gid 80, membership).
  */
 export function trustedGroups(gid: number | undefined, user: string | undefined, db: AccountDb): (g: number) => boolean {
   return (g) => g === gid && user !== undefined && exclusiveGroup(g, user, db);
@@ -270,29 +162,38 @@ export function defaultCheck(platform: NodeJS.Platform, db: AccountDb = accountD
     if (a === undefined) answers.set(g, (a = trusted(g)));
     return a;
   };
-  const fs: TrustFs = { lstat: lstatSync, readlink: readlinkSync, uid, privateGroup };
+  const fs: TrustFs = { lstat: lstatSync, readlink: readlinkSync, uid, privateGroup, ...hostTrust(platform, uid) };
   return (p) => checkedTarget(p, fs);
 }
 
-/** A file's identity: what a launch compares with what detection probed. */
+/**
+ * A file's identity: what a launch compares with what detection probed. `ctimeMs` catches a change
+ * in place whose `mtime` was put back (review of ec8451e37).
+ */
 export interface CliIdentity {
   readonly dev: number;
   readonly ino: number;
   readonly size: number;
   readonly mtimeMs: number;
+  readonly ctimeMs: number;
 }
 
 /** `real`'s identity, or `undefined` when it cannot be read (a fake path in a test). */
 export function cliIdentity(real: string, stat: (p: string) => CliIdentity = statSync): CliIdentity | undefined {
   try {
     const st = stat(real);
-    return { dev: st.dev, ino: st.ino, size: st.size, mtimeMs: st.mtimeMs };
+    return { dev: st.dev, ino: st.ino, size: st.size, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs };
   } catch {
     return undefined;
   }
 }
 
-export const sameIdentity = (a: CliIdentity, b: CliIdentity | undefined): boolean => b !== undefined && a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs;
+export const sameIdentity = (a: CliIdentity, b: CliIdentity | undefined): boolean =>
+  b !== undefined && a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
+
+/** What detection keeps of the file `real` with `identity` (`undefined`: unreadable, nothing is kept). */
+export const identityKey = (real: string, identity: CliIdentity | undefined): string | undefined =>
+  identity === undefined ? undefined : `${real}\0${identity.dev}\0${identity.ino}\0${identity.size}\0${identity.mtimeMs}\0${identity.ctimeMs}`;
 
 /**
  * Before a launch (reviews of 014e68664 and e1c555581), and again just before the spawn: the file
@@ -359,7 +260,7 @@ function posixHit(c: Ctx, found: string): Hit {
     } catch {
       return undefined;
     }
-    const n = c.spec.posixNative(real, c.isFile);
+    const n = c.spec.posixNative(real, c.isFile, c.platform);
     if (n === undefined) return "notNative";
     native = n === real ? found : n;
   }

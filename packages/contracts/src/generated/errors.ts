@@ -7031,7 +7031,8 @@ export interface ExecPolicyFile {
  * what Finisher needs (`missing`, the `item`, the `version` it reports): an isolation gap (a
  * layer's `kind`, `path`, `name`), a thread's sandbox plan (`reason`, `mode`, `sandbox`,
  * `approvalPolicy`, `approvalsReviewer`), a refused thread start (`rpcError`, its message), a
- * probe that did not answer in `timeoutMs`, an MCP server's `status`, a version it `got`.
+ * probe that did not answer in `timeoutMs`, an MCP server's `status`, a version it `got`, the
+ * protocol types or paths a Codex schema `changed` against the pinned one (#874).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "ProviderVersion".
@@ -7039,6 +7040,7 @@ export interface ExecPolicyFile {
 export interface ProviderVersion {
   approvalPolicy?: string | null;
   approvalsReviewer?: string | null;
+  changed?: string[] | null;
   /**
    * The probe's exit (`code`, `signal`) before its answer, init or result; the probe turn's
    * `cost` (USD).
@@ -12561,6 +12563,7 @@ export const providerUnavailableMatches: Same<typeof ProviderUnavailableSchema.T
 export const ProviderVersionSchema = Schema.Struct({
   approvalPolicy: Schema.optionalKey(Schema.NullOr(Schema.String)),
   approvalsReviewer: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  changed: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
   code: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
   cost: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   floor: Schema.optionalKey(Schema.NullOr(Schema.String)),

@@ -49,14 +49,28 @@ const ENFORCED_STUB = withAgent({ kind: "enforced", detail: "stub" });
 const SESSION_ID = "01S0000000000000000000000A";
 /** The CLI's own home `finisherd` names in these tests (`CLAUDE_CONFIG_DIR`, plan 7D Task 19). */
 const cliHome = () => join(tmp, "claude-home");
-// The grant's paths as the code resolves them (`resolveNearest`): on macOS `/home` is a firmlink, so
-// `/home/u/...` comes back as `/System/Volumes/Data/home/u/...` (Mac run at f5d0799d).
+/**
+ * The fake user's home: a link (`<tmp>/u`) to a folder of its own (`<tmp>/real`), so every path
+ * under it has a resolved spelling that differs, as `/home` on a Mac (#265), and nothing under a
+ * system link: on macOS `/home` links to `/System/Volumes/Data/home`, whose denies the base
+ * toolchain's `/System` would hold (refused, #874). Windows: a plain path (no link privilege).
+ */
+const U_BASE = WIN ? "" : realpathSync(mkdtempSync(join(tmpdir(), "agent-seams-home-")));
+if (!WIN) {
+  mkdirSync(join(U_BASE, "real"));
+  symlinkSync(join(U_BASE, "real"), join(U_BASE, "u"));
+}
+const U = WIN ? "/home/u" : join(U_BASE, "u");
+afterAll(() => {
+  if (!WIN) rmSync(U_BASE, { recursive: true, force: true });
+});
+// The grant's paths as the code resolves them (`resolveNearest`).
 const STATE = process.platform === "darwin" ? ["Library/Caches/claude-cli-nodejs", "Library/Logs/claude-cli-nodejs", ".local/state/claude"] : [".cache/claude-cli-nodejs", ".local/state/claude"];
-const grantedPaths = () => Promise.all([...STATE, ".config/anthropic"].map((p) => resolveNearest(join("/home/u", p))));
+const grantedPaths = () => Promise.all([...STATE, ".config/anthropic"].map((p) => resolveNearest(join(U, p))));
 const parent = () =>
   WIN
     ? { Path: process.env.Path ?? process.env.PATH ?? "", SystemRoot: process.env.SystemRoot ?? "C:\\Windows", CLAUDE_CONFIG_DIR: cliHome() }
-    : { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: "/home/u", LANG: "C.UTF-8", CLAUDE_CONFIG_DIR: cliHome() };
+    : { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: U, LANG: "C.UTF-8", CLAUDE_CONFIG_DIR: cliHome() };
 
 function deps(over: Partial<SessionSandboxDeps> = {}): SessionSandboxDeps {
   const data = join(tmp, "data");
@@ -142,7 +156,7 @@ describe("a process's own environment (SpawnOptions.env)", () => {
         [{ CLAUDE_CODE_GIT_BASH_PATH: "C:\\git\\bash.exe" }, "a wrong value"],
         [{ CLAUDE_CODE_ENTRYPOINT: "sdk-ts" }, "a variable outside the harness's"],
         // The CLI's home and the removed switches (plan 7D Task 19): never a process's own name.
-        [{ CLAUDE_CONFIG_DIR: "/home/u/.claude" }, "a variable outside the harness's"],
+        [{ CLAUDE_CONFIG_DIR: `${U}/.claude` }, "a variable outside the harness's"],
         [{ CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" }, "a variable outside the harness's"],
         [{ BASH_DEFAULT_TIMEOUT_MS: "120000" }, "a variable outside the harness's"],
         [{ CLAUDE_SECURESTORAGE_CONFIG_DIR: "/x" }, "a variable that never passes"],
@@ -342,11 +356,11 @@ describe("the host sandbox (detection and the probe)", () => {
       expect(lines((await run(box, printEnv("HOME"))).stdout)).toEqual({ HOME: home });
       const host = { id: id!, harness: "claudeCode" as const };
       expect(() => assertSessionEnv(box.env, host, { host: true, expect: box.env })).not.toThrow();
-      expect(() => assertSessionEnv({ ...box.env, HOME: "/home/u" }, host, { host: true })).toThrow(/not the session's own path/);
+      expect(() => assertSessionEnv({ ...box.env, HOME: U }, host, { host: true })).toThrow(/not the session's own path/);
       const { HOME: _, ...homeless } = box.env;
       expect(() => assertSessionEnv(homeless, host, { host: true })).toThrow(/a missing variable/);
       // A process cannot be handed another.
-      expect((await refusal(box, ["/bin/true"], { HOME: "/home/u" })).code).toBe("SANDBOX_ENV");
+      expect((await refusal(box, ["/bin/true"], { HOME: U })).code).toBe("SANDBOX_ENV");
     });
     await within(openHostSandbox("detect", "claudeCode", d), async (box) => {
       expect(box.env.HOME).toMatch(/[\\/]tmp[\\/]home$/);
@@ -365,7 +379,7 @@ describe("the host sandbox (detection and the probe)", () => {
         expect(box.env.SHELL).toMatch(/^\/bin\/(ba)?sh$/);
       });
       await within(openSessionSandbox(session("fake"), "fake", d), async (box) => {
-        expect(box.env.HOME).toBe("/home/u");
+        expect(box.env.HOME).toBe(U);
         expect(box.env.SHELL).toBeUndefined();
       });
     }
@@ -516,7 +530,7 @@ describe("the host sandbox (detection and the probe)", () => {
       expect(box.mode).toBe("launcher");
       expect(box.cliHome?.roots).toContain(cliHome());
       const cli = await collect(await Effect.runPromise(box.spawn(printEnv("HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"), { cwd: box.workspace, stdio: "pipe", cliHome: true })));
-      expect(lines(cli.stdout)).toEqual({ HOME: "/home/u", CLAUDE_CONFIG_DIR: cliHome(), CLAUDE_SECURESTORAGE_CONFIG_DIR: "-" });
+      expect(lines(cli.stdout)).toEqual({ HOME: U, CLAUDE_CONFIG_DIR: cliHome(), CLAUDE_SECURESTORAGE_CONFIG_DIR: "-" });
       const req = JSON.parse(readFileSync(request, "utf8")) as { input: Record<string, unknown> };
       expect(req.input.cliHome).toEqual([cliHome(), ...(await grantedPaths())]);
       expect(req.input.fin).toBeUndefined();
@@ -542,18 +556,18 @@ describe("the host sandbox (detection and the probe)", () => {
       expect(box.warning?.fix).not.toMatch(/CLAUDE_CONFIG_DIR for finisherd and sign/);
       // The rule guards every known CLI home and state path, the session's own first (review 7D-3 S1).
       // The Anthropic stores and Claude's state paths as the union of every OS's (review 7D opus-r3 B2, PC run at 3963230d).
-      // As written, each with its resolved spelling where that differs (#265: on a Mac `/home`
-      // resolves to `/System/Volumes/Data/home`).
-      const own = ["/home/u/.claude", "/home/u/.claude.json", "/home/u/.codex"];
+      // As written, each with its resolved spelling, which differs: the home is a link (#265).
+      const own = [`${U}/.claude`, `${U}/.claude.json`, `${U}/.codex`];
       const resolved = await Promise.all(own.map((p) => resolveNearest(p)));
       const aliases = resolved.filter((r, i) => r !== own[i]);
+      if (!WIN) expect(resolved).toEqual(own.map((p) => p.replace(join(U_BASE, "u"), join(U_BASE, "real"))));
       expect(box.cliHome?.roots.filter((r) => !aliases.includes(r)).slice(0, 3)).toEqual(own);
       expect(box.cliHome?.roots).toEqual(expect.arrayContaining(resolved));
-      expect(box.cliHome?.roots).toEqual(expect.arrayContaining(["/home/u/.config/anthropic", "/home/u/.config/anthropic/credentials/federation", "/home/u/AppData/Roaming/Anthropic", "/home/u/.cache/claude-cli-nodejs", "/home/u/.local/state/claude", "/home/u/Library/Caches/claude-cli-nodejs", "/home/u/AppData/Local/claude-cli-nodejs/Log"]));
-      expect([...(box.cliHome?.prefixes ?? [])].sort()).toEqual([...new Set(["/home/u/.claude.json", resolved[1]])].sort());
+      expect(box.cliHome?.roots).toEqual(expect.arrayContaining([`${U}/.config/anthropic`, `${U}/.config/anthropic/credentials/federation`, `${U}/AppData/Roaming/Anthropic`, `${U}/.cache/claude-cli-nodejs`, `${U}/.local/state/claude`, `${U}/Library/Caches/claude-cli-nodejs`, `${U}/AppData/Local/claude-cli-nodejs/Log`]));
+      expect([...(box.cliHome?.prefixes ?? [])].sort()).toEqual([...new Set([`${U}/.claude.json`, resolved[1]])].sort());
       rmSync(request, { force: true });
       const cli = await collect(await Effect.runPromise(box.spawn(printEnv("HOME", "CLAUDE_CONFIG_DIR"), { cwd: box.workspace, stdio: "pipe", cliHome: true })));
-      expect(lines(cli.stdout)).toEqual({ HOME: "/home/u", CLAUDE_CONFIG_DIR: "-" });
+      expect(lines(cli.stdout)).toEqual({ HOME: U, CLAUDE_CONFIG_DIR: "-" });
       // Started without the launcher: no policy request was written for it.
       expect(existsSync(request)).toBe(false);
       const other = await run(box, printEnv("HOME"));
@@ -566,8 +580,8 @@ describe("the host sandbox (detection and the probe)", () => {
       expect(box.mode).toBe("launcher");
       await collect(await Effect.runPromise(box.spawn(["/bin/sh", "-c", "true"], { cwd: box.workspace, stdio: "pipe", cliHome: true })));
       const req = JSON.parse(readFileSync(request, "utf8")) as { input: Record<string, unknown> };
-      // Resolved, as the grant's paths (`/System/Volumes/Data/home/u/.codex` on a Mac, #265).
-      expect(req.input.cliHome).toEqual([await resolveNearest("/home/u/.codex")]);
+      // Resolved, as the grant's paths (#265).
+      expect(req.input.cliHome).toEqual([await resolveNearest(`${U}/.codex`)]);
     });
     expect(existsSync(join(d.serverData, "providers"))).toBe(false);
     // Under the real launcher: the CLI process reads and writes its home, another process not.
