@@ -8,7 +8,7 @@ import { Deferred, Effect } from "effect";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { Engine, JobEngine } from "../../src/jobs/engine.ts";
 import { openControlStore } from "../../src/control/db.ts";
-import { HOOK_END_REMIND_EVERY, HOOK_END_RETRY_MS } from "../../src/jobs/hooks.ts";
+import { DEFAULT_HOOK_TIMEOUT_S, HOOK_END_REMIND_EVERY, HOOK_END_RETRY_MS, hookTimeoutOf } from "../../src/jobs/hooks.ts";
 import { JobStore, type JobRow } from "../../src/jobs/store.ts";
 import { FakeHost } from "../support/fake-host.ts";
 import { closeTestEngines, processGone, run, testEngine, until, testClock, type TestClockHandle, waitThroughBackoff } from "../support/jobs.ts";
@@ -168,6 +168,68 @@ describe("kind hooks", () => {
     const t = await testEngine({ testKinds: { overrides: { "test.echo": { hookTimeoutS: 0.2, onSucceeded: () => Effect.never } } } });
     const v = await t.runJob("test.echo", { value: 1 });
     expect(v).toMatchObject({ state: "failed", error: { code: "JOB_TIMEOUT", details: { hook: "onSucceeded" } } });
+  });
+
+  // 8L #938: `hookTimeoutS: Infinity` is no bound (a file import's commit, which no timer may
+  // interrupt): far past the default on the engine's clock, the hook still runs, then ends it.
+  test("unbounded_hook_never_times_out", async () => {
+    const tc = await testClock();
+    const gate = Effect.runSync(Deferred.make<void>());
+    let entered = false;
+    const t = await testEngine({
+      clock: tc.clock,
+      testKinds: { overrides: { "test.echo": { hookTimeoutS: Infinity, onSucceeded: () => Effect.sync(() => void (entered = true)).pipe(Effect.andThen(Deferred.await(gate))) } } },
+    });
+    const v = await t.submit("test.echo", { value: 1 });
+    await until(() => entered);
+    await tc.adjust(DEFAULT_HOOK_TIMEOUT_S * 1000 * 1000);
+    expect((await run(t.engine.get(v.id))).state).toBe("running");
+    Effect.runSync(Deferred.succeed(gate, undefined));
+    expect(await t.wait(v.id)).toMatchObject({ state: "succeeded" });
+    await tc.close();
+  });
+
+  // #938 round 5: bounds per hook. A file job's `prepare` (staging its input) stays bounded while
+  // its `onSucceeded` (its commit) has none.
+  test("per_hook_bounds_prepare_times_out_onsucceeded_does_not", async () => {
+    const tc = await testClock();
+    const gate = Effect.runSync(Deferred.make<void>());
+    let preparing = false;
+    let entered = false;
+    const stalls = (params: unknown) => (params as { value?: { stall?: boolean } }).value?.stall === true;
+    const t = await testEngine({
+      clock: tc.clock,
+      testKinds: {
+        overrides: {
+          "test.echo": {
+            hookTimeoutS: { prepare: 1, onSucceeded: Infinity },
+            prepare: (ctx) => (stalls(ctx.job.params) ? Effect.sync(() => void (preparing = true)).pipe(Effect.andThen(Effect.never)) : Effect.void),
+            onSucceeded: () => Effect.sync(() => void (entered = true)).pipe(Effect.andThen(Deferred.await(gate))),
+          },
+        },
+      },
+    });
+    const stuck = await t.submit("test.echo", { value: { stall: true } });
+    await until(() => preparing);
+    await tc.adjust(1000);
+    await until(() => t.jobs.get(stuck.id)?.finishedAt !== undefined);
+    expect(t.jobs.get(stuck.id)).toMatchObject({ state: "failed", error: { code: "JOB_TIMEOUT", details: { hook: "prepare" } } });
+    const v = await t.submit("test.echo", { value: 2 });
+    await until(() => entered);
+    await tc.adjust(DEFAULT_HOOK_TIMEOUT_S * 1000 * 1000);
+    expect((await run(t.engine.get(v.id))).state).toBe("running");
+    Effect.runSync(Deferred.succeed(gate, undefined));
+    expect(await t.wait(v.id)).toMatchObject({ state: "succeeded" });
+    await tc.close();
+  });
+
+  // #938 round 6: an object bound routes each hook: `resourceHealthy` takes `prepare`'s.
+  test("object_bounds_route_each_hook", () => {
+    const kind = { hookTimeoutS: { prepare: 3, onSucceeded: 9 } };
+    expect(hookTimeoutOf(kind, {}, "prepare")).toBe(3);
+    expect(hookTimeoutOf(kind, {}, "resourceHealthy")).toBe(3);
+    expect(hookTimeoutOf(kind, {}, "onSucceeded")).toBe(9);
+    expect(hookTimeoutOf({ hookTimeoutS: () => ({ prepare: 4, onSucceeded: Infinity }) }, {}, "onSucceeded")).toBe(Infinity);
   });
 
   test("cancel_during_hook_ends_succeeded", async () => {

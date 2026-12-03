@@ -500,6 +500,10 @@ export class Engine implements JobEngine {
     return promise(() => cancelJob(this, id));
   }
 
+  cancelRequested(id: string): boolean {
+    return this.runs.get(id)?.requested === "cancel";
+  }
+
   failQueued(id: string, error: FinError): Effect.Effect<JobView, FinError> {
     return promise(() => failQueuedJob(this, id, error));
   }

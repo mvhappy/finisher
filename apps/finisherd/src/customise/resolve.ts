@@ -11,9 +11,16 @@
 // A plugin's own `settings` key (`@publisher/name:key`, §3.12) resolves from its default (at
 // `bundled` or `plugin`) through the layers its `scope` lists (`server`, `user`, `project`;
 // `local` with `project`); no profile sets one (validation refuses it in every pack's profiles).
+//
+// Values are checked against what their key takes (`values.ts`): a plugin setting against its
+// declaration at every layer, a project-layer value against its kernel shape and for a path (§4.3:
+// a project-layer value is never a path); one that does not fit is listed `invalidValue` or
+// `pathValue` and the next weaker layer answers.
 
 import { CAPABILITY_PATTERN } from "@finisher/contracts/customise-keys";
-import type { CustomiseDoc, KernelKey, ProfileContribution, SettingContribution } from "@finisher/core-types";
+import type { CustomiseDoc, KernelKey, SettingContribution } from "@finisher/core-types";
+import { findProfile } from "./packs.ts";
+import { kernelValueProblem, settingProjectProblem, settingValueOk } from "./values.ts";
 import type { CustomiseLayer, Ignored, Overridden, Resolved, ResolveAsk, ResolvedValues, Snapshot } from "./types.ts";
 
 /** The value layers, weakest first (`folder` is in the order and never read). */
@@ -152,6 +159,8 @@ class Resolution {
   private readonly providerRow: KernelKey | undefined;
   private readonly settings = new Map<string, { plugin: string; setting: SettingContribution; home: CustomiseLayer }>();
   private readonly ignored: Ignored[] = [];
+  /** `managed` locks whose value does not fit their key: they lock at the key's default. */
+  private readonly badLocks = new Set<string>();
   /** Every layer's candidates per key, in application order within the layer (weakest first). */
   private readonly candidates = new Map<string, Candidate[]>();
 
@@ -186,12 +195,25 @@ class Resolution {
     return { values, ignored: this.human ? this.ignored : EMPTY };
   }
 
-  /** The keys `managed` locks that the resolver knows; an unknown one is listed `ignored`. */
+  /**
+   * The keys `managed` locks that the resolver knows; an unknown one is listed `ignored`. A lock
+   * whose value is not what its key takes still locks (`managed` never fails open), at the key's
+   * default, and is listed `invalidValue`.
+   */
   private managedKeys(): string[] {
     const known: string[] = [];
-    for (const key of Object.keys(this.s.managed.values ?? {})) {
-      if (this.spec(key) === undefined) this.ignored.push({ layer: "managed", key, reason: "unknownKey" });
-      else known.push(key);
+    for (const [key, value] of Object.entries(this.s.managed.values ?? {})) {
+      const spec = this.spec(key);
+      if (spec === undefined) {
+        this.ignored.push({ layer: "managed", key, reason: "unknownKey" });
+        continue;
+      }
+      known.push(key);
+      const fits = spec.kind === "kernel" ? kernelValueProblem(spec.row, key, value) === undefined : settingValueOk(spec.setting, value);
+      if (!fits) {
+        this.badLocks.add(key);
+        this.ignored.push({ layer: "managed", key, reason: "invalidValue" });
+      }
     }
     return known;
   }
@@ -229,69 +251,58 @@ class Resolution {
     else list.push(c);
   }
 
-  /** Whether `key` may be set at `layer`, recording why not. */
-  private admits(key: string, layer: CustomiseLayer, profile: Applied | undefined): boolean {
+  /** Whether `key` may be set to `value` at `layer`, recording why not. */
+  private admits(key: string, layer: CustomiseLayer, profile: Applied | undefined, value: unknown): boolean {
     const spec = this.spec(key);
     const at = profile?.id === undefined ? {} : { profile: profile.id };
-    if (spec === undefined) {
-      this.ignored.push({ layer, key, ...at, reason: "unknownKey" });
+    const refuse = (reason: Ignored["reason"]) => {
+      this.ignored.push({ layer, key, ...at, reason });
       return false;
-    }
+    };
+    if (spec === undefined) return refuse("unknownKey");
     if (spec.kind === "kernel") {
-      if (layer === "project" && !spec.row.projectSettable) {
-        this.ignored.push({ layer, key, ...at, reason: "notProjectSettable" });
-        return false;
-      }
-      return true;
+      if (layer === "project" && !spec.row.projectSettable) return refuse("notProjectSettable");
+      const problem = kernelValueProblem(spec.row, key, value);
+      return problem === undefined ? true : refuse(problem);
     }
     // A plugin's own setting is set by its default and the layers, never by a profile (fc §4.7;
     // validation refuses one in every pack's profiles, a person's own too).
-    if (profile !== undefined) {
-      this.ignored.push({ layer, key, ...at, reason: "pluginKeyFromProfile" });
-      return false;
-    }
+    if (profile !== undefined) return refuse("pluginKeyFromProfile");
     const scope = spec.setting.scope;
     const inScope = layer === "local" ? scope.includes("project") : scope.includes(layer as "server" | "user" | "project");
-    if (!inScope) this.ignored.push({ layer, key, ...at, reason: "notInScope" });
-    return inScope;
+    if (!inScope) return refuse("notInScope");
+    if (!settingValueOk(spec.setting, value)) return refuse("invalidValue");
+    const problem = layer === "project" ? settingProjectProblem(spec.setting, value) : undefined;
+    return problem === undefined ? true : refuse(problem);
   }
 
   private docLayer(layer: CustomiseLayer, doc: CustomiseDoc | undefined): void {
     // `profiles.active` is a kernel value stored beside the others (Decided here 4).
-    if (doc?.profiles !== undefined && this.admits(PROFILES_ACTIVE, layer, undefined)) {
+    if (doc?.profiles !== undefined && this.admits(PROFILES_ACTIVE, layer, undefined, doc.profiles.active)) {
       this.offer(PROFILES_ACTIVE, { layer, value: doc.profiles.active });
     }
     for (const [key, value] of Object.entries(doc?.values ?? {})) {
-      if (this.admits(key, layer, undefined)) this.offer(key, { layer, value });
+      // `profiles.active` lives only in a layer's `profiles` key (Decided here 4), the one source
+      // the snapshot's `activeProfiles` reads too; under `values` it is ignored `misplacedKey`.
+      if (key === PROFILES_ACTIVE) {
+        this.ignored.push({ layer, key, reason: "misplacedKey" });
+        continue;
+      }
+      if (this.admits(key, layer, undefined, value)) this.offer(key, { layer, value });
     }
   }
 
   private profileLayer(p: Applied): void {
     for (const [key, value] of Object.entries(p.values)) {
-      if (this.admits(key, p.layer, p)) this.offer(key, { layer: p.layer, value, profile: p.id });
+      if (this.admits(key, p.layer, p, value)) this.offer(key, { layer: p.layer, value, profile: p.id });
     }
-  }
-
-  /** The definition of profile `id` and the layer it applies at, if any pack or `@local` pack has it. */
-  private definition(id: string): { def: ProfileContribution; layer: CustomiseLayer } | undefined {
-    const colon = id.lastIndexOf(":");
-    if (colon < 0) return undefined;
-    const owner = id.slice(0, colon);
-    const name = id.slice(colon + 1);
-    for (const p of this.s.packs) {
-      if (p.id !== owner) continue;
-      const def = p.profiles.find((x) => x.name === name);
-      // A pack's profile applies at `plugin`, a person's own at its pack's layer (§4.7).
-      if (def !== undefined) return { def, layer: p.person === true ? p.home : "plugin" };
-    }
-    return undefined;
   }
 
   /** The profiles that apply, in application order (the person's `profiles.active` order, then the project's). */
   private applied(): Applied[] {
     const out: Applied[] = [];
     for (const a of this.s.activeProfiles) {
-      const found = this.definition(a.id);
+      const found = findProfile(this.s.packs, a.id);
       if (found === undefined) {
         this.ignored.push({ layer: a.layer, profile: a.id, reason: "profileUnknown" });
       } else if (!a.current) {
@@ -302,7 +313,7 @@ class Resolution {
     }
     const named = this.s.project?.trusted?.profile;
     if (named !== undefined) {
-      const found = this.definition(named);
+      const found = findProfile(this.s.packs, named);
       if (found === undefined) this.ignored.push({ layer: "project", profile: named, reason: "profileUnknown" });
       else out.push({ id: named, layer: "project", values: found.def.values ?? {} });
     }
@@ -321,7 +332,8 @@ class Resolution {
     const kernelDefault: Candidate[] = kernelValue !== null ? [{ layer: "kernel", value: kernelValue }] : [];
     const chain = [...kernelDefault, ...ranked];
     const locked = this.s.managed.values !== undefined && Object.hasOwn(this.s.managed.values, key);
-    const winner: Candidate | undefined = locked ? { layer: "managed", value: this.s.managed.values?.[key] } : chain.at(-1);
+    const lockedValue = !this.badLocks.has(key) ? this.s.managed.values?.[key] : spec.kind === "setting" ? spec.setting.default : kernelValue;
+    const winner: Candidate | undefined = locked ? { layer: "managed", value: lockedValue } : chain.at(-1);
     if (winner === undefined) return this.view({ value: kernelValue, layer: "kernel", ...plugin, overrides: NO_OVERRIDES });
     const rest = locked ? chain : chain.slice(0, -1);
     const overrides: Overridden[] = rest.reverse().map((c) => ({ layer: c.layer, value: c.value }));

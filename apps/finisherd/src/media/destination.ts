@@ -16,13 +16,13 @@
 //   the recorded pid, whose process is gone is removed (a `finisherd` killed mid-copy leaves one).
 //   Nothing else is: on a shared folder another host's temporary has another host's pid.
 import { constants } from "node:fs";
-import { access, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { FinError, type JobView, type Scope, TERMINAL_JOB_STATES } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { DestinationProblem, ExportFile, RenderPurpose } from "@finisher/core-types";
-import { testHooks } from "@finisher/fin-node";
+import { pluginFileSweep, testHooks } from "@finisher/fin-node";
 import { finError } from "../errors.ts";
 import { resolveThroughLinks } from "../fs-links.ts";
 import { forClient, isBusy, ORIGINAL_FS } from "./original-fs.ts";
@@ -53,7 +53,8 @@ const fold = (p: string): string => (FOLD ? p.toLowerCase() : p);
 /** Whether `path` is `dir` or below it (both absolute, the same spelling of the volume). */
 export function inside(path: string, dir: string): boolean {
   const rel = relative(fold(dir), fold(path));
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  // `..drop` is a name below `dir`, not its parent (#939 review round 8).
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 const errno = (e: unknown): unknown => (e as { code?: unknown }).code;
@@ -294,6 +295,79 @@ export async function exportDestination(
   return found;
 }
 
+/** A folder of a file command's exports (8L Decision 6) as its run and its placement see it. */
+export interface ExportFolder {
+  /** The folder, resolved through links. */
+  readonly dir: string;
+  /** How a refusal names it: project-relative inside the project, its name outside it. */
+  readonly file: ExportFile;
+  readonly problem?: DestinationProblem;
+  /** The project's real root (what placed files are named relative to) and its identity as checked. */
+  readonly root?: string;
+  readonly rootId?: string;
+  /**
+   * Where a placement starts (8L Task 6 review): the nearest existing folder of `dir` (itself when
+   * it exists) and its identity (`"<dev>:<ino>"`) as these checks saw it. The placement walks from
+   * it to `dir` without following a link, making what is missing (fin-shm's confined commit), so
+   * nothing swapped in after the checks redirects it.
+   */
+  readonly boundary?: { readonly root: string; readonly rootId: string };
+  /** Whether `dir` is the project's own folder, where its state files' names are protected. */
+  readonly atRoot?: boolean;
+}
+
+/**
+ * Where a file command's export goes (8L Decision 6) under `exportDestination`'s rules for its
+ * folder: `out` (absolute, or relative to the project folder; a trailing separator is the
+ * folder's own), else `fallback` (absolute). The problems, the first that applies: `name` (`out`'s
+ * folders not spelled alike on every OS), `protected` (inside `.finisher`, `assets/` or one of
+ * `protect`; `confine`d, not inside the project's real folder), `notWritable`. Nothing is made:
+ * the placement makes the folder from `boundary`. The files' names are the caller's (`exists`
+ * and the state files' names are the placement's).
+ */
+export async function exportFolder(
+  projectDir: string,
+  out: string | null | undefined,
+  fallback: string,
+  protect: ReadonlyArray<string> = [],
+  opts: { readonly confine?: boolean } = {},
+): Promise<ExportFolder> {
+  const spelled = out == null ? undefined : out.replace(/(?<=.)[/\\]+$/u, "");
+  const asked = spelled === undefined ? fallback : resolve(projectDir, spelled);
+  const lexical = reported(asked, projectDir);
+  if (spelled !== undefined && !outSpellingOk(spelled)) return { dir: asked, file: lexical, problem: "name" };
+  try {
+    const g = await guard(projectDir, asked, protect);
+    if ("why" in g) return { dir: asked, file: lexical, problem: "protected" };
+    if (opts.confine === true && (await withinByIdentity(g.real, g.root)) === undefined) return { dir: asked, file: lexical, problem: "protected" };
+    let boundary: ExportFolder["boundary"];
+    for (const a of ancestors(g.real)) {
+      const id = await identity(a);
+      if (id === undefined) continue;
+      boundary = { root: a, rootId: id };
+      break;
+    }
+    if (boundary === undefined) return { dir: asked, file: lexical, problem: "notWritable" };
+    const rootId = await identity(g.root);
+    if (rootId === undefined) return { dir: asked, file: lexical, problem: "notWritable" };
+    const atRoot = boundary.root === g.real && boundary.rootId === rootId;
+    const found: ExportFolder = { dir: g.real, file: reported(g.real, g.root), root: g.root, rootId, boundary, atRoot };
+    return (await writable(g.real)) ? found : { ...found, problem: "notWritable" };
+  } catch (e) {
+    // A stalled volume (#218): retryable `MEDIA_BUSY`, naming no host path.
+    if (isBusy(e)) throw forClient(e);
+    return { dir: asked, file: lexical, problem: "notWritable" };
+  }
+}
+
+/** Whether `name` is the name of a project state file or folder (`PROJECT_STATE`), compared case-folded on every OS. */
+export function isStateName(name: string): boolean {
+  return PROTECTED_DIRS.some((n) => n.toLowerCase() === name.toLowerCase());
+}
+
+/** Decision 17's name of `path` (an export's placed file): project-relative under `root`, else its file name. */
+export const reportedFile = (path: string, root: string): ExportFile => reported(path, root);
+
 /** Whether the nearest existing ancestor of `dir` (resolved) is a folder this process may write into. */
 async function writable(dir: string): Promise<boolean> {
   for (let cur = dir; ; cur = dirname(cur)) {
@@ -438,7 +512,10 @@ function pidAlive(pid: number): boolean {
   }
 }
 
-const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+/** Test seams of the sweep: `removing` runs before the removals in a recorded folder. */
+export interface SweepSeams {
+  removing?(dir: string): void | Promise<void>;
+}
 
 /**
  * Removes the commit temporaries of this host's recorded copies whose process no longer runs:
@@ -446,8 +523,13 @@ const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"
  * `.<name>.fin-shm-<recorded pid>-<n>.tmp` (`fin_shm`'s form), and answers the paths removed. A
  * temporary with another pid (another host copying into a shared folder, or another process) is
  * never touched. Run once at start, before any export commits; a folder that is gone is skipped.
+ * Recorded destinations are canonical (their folders resolved through links when recorded), so
+ * each folder is reached from the file system's root without following a link and its temporaries
+ * are listed and removed relative to the folder's handle (`pluginFileSweep`, #939 review round 4):
+ * a link on the way since (an agent's swap in its own workspace) removes nothing, and no removal is
+ * by path.
  */
-export async function sweepExportTemporaries(serverData: string, alive: (pid: number) => boolean = pidAlive): Promise<string[]> {
+export async function sweepExportTemporaries(serverData: string, alive: (pid: number) => boolean = pidAlive, seams: SweepSeams = {}): Promise<string[]> {
   const removed: string[] = [];
   const seen = new Set<string>();
   const here = hostname();
@@ -455,25 +537,17 @@ export async function sweepExportTemporaries(serverData: string, alive: (pid: nu
     const key = `${pid}:${path}`;
     if (host !== here || seen.has(key) || alive(pid)) continue;
     seen.add(key);
-    const temp = new RegExp(`^\\.${escapeRe(basename(path))}\\.fin-shm-${pid}-\\d+\\.tmp$`, "u");
     const dir = dirname(path);
-    let names: string[];
     try {
-      // The destination's folder is the user's (a share, a NAS): under the shared limiter (#218).
-      names = await ORIGINAL_FS.call(dir, () => readdir(dir));
+      await seams.removing?.(dir);
+      // Reached from the file system's root one component at a time without following a link
+      // (recorded folders are canonical), listed and removed relative to the folder's handle
+      // (fin-shm): a link anywhere on the way removes nothing. The destination's folder is the
+      // user's (a share, a NAS): under the shared limiter (#218).
+      const names = await ORIGINAL_FS.call(dir, () => pluginFileSweep(dir, basename(path), pid));
+      for (const n of names.sort()) removed.push(join(dir, n));
     } catch {
-      continue;
-    }
-    for (const n of names.sort()) {
-      if (!temp.test(n)) continue;
-      const p = join(dir, n);
-      try {
-        if (!(await ORIGINAL_FS.lstat(p)).isFile()) continue;
-        await ORIGINAL_FS.call(p, () => unlink(p));
-        removed.push(p);
-      } catch {
-        // Gone meanwhile, or not ours to remove: left, and listed by Task 23's residual.
-      }
+      // Gone, refused (a link on the way), or not ours to remove: left, and listed by Task 23's residual.
     }
   }
   return removed;

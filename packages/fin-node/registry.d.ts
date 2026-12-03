@@ -84,11 +84,31 @@ export declare class Registry {
    */
   static parseContentRef(text: string): string;
   /**
+   * A caption style file's bytes (a person's own pack's, 8I Task 7) as an installed pack's style
+   * is served: parsed and validated by fin-core, the `CaptionStyle` JSON without `id`; throws
+   * `PLUGIN_MANIFEST_INVALID {reason: contentInvalid}` when it does not parse.
+   */
+  static canonicalStyle(bytes: Uint8Array): string;
+  /** A format template file's bytes as an installed pack's template is served: the `FormatTemplate` JSON; throws as `canonicalStyle`. */
+  static canonicalTemplate(bytes: Uint8Array): string;
+  /**
    * The bundled plugins compiled into this binary: `[{ id, version, treeHash?, restHash? }]`
    * JSON (a native package has `restHash`, its platform-free hash, and `treeHash` only when the
    * build covered its executables; 8C Decision 18).
    */
   bundledList(): string;
+  /**
+   * What `newJson` asks for beyond `oldJson` (each a JSON list of permissions): fin-plugin-api's
+   * `PermissionDiff` JSON. For a bundled rebuild of the installed version, whose plan diffs
+   * against nothing (#877).
+   */
+  permissionDiff(oldJson: string, newJson: string): string;
+  /**
+   * The digest a registry signs for a version's permissions (`permissionsDigest` of a
+   * `VersionInfo`), of `permsJson`, a JSON list of permissions: a refresh compares an update's
+   * digest with the installed grants' (#877).
+   */
+  permissionsDigest(permsJson: string): string;
   /** `verified` when the compiled-in hashes cover the bundled executables, else `unverified` (a dev or test build). */
   bundledExecutables(): "verified" | "unverified";
   /**
@@ -138,7 +158,9 @@ export declare class Registry {
 /**
  * Validates the unpacked plugin in `dir` offline (`source`: `registry`, the default,
  * `bundled`, `dev` or `local`, a person's own pack; optional `serverData` to include installed
- * packs' font catalogs, matching `Registry.plan`); resolves to the `ValidationReport` JSON.
+ * packs' font catalogs, matching `Registry.plan`); resolves to the `ValidationReport` JSON (no
+ * manifest file: a report `{reason: missing}`). Rejects with `IO_ERROR` when the manifest is there
+ * but cannot be read, so a transient error is never reported as a missing manifest.
  */
 export declare function validateManifest(
   dir: string,

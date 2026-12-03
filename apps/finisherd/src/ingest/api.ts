@@ -2,7 +2,8 @@
 // `ingest.begin|resume|status|list|cancel` do, over the session store (`store.ts`), the staging
 // file (fin-node `ingestOpen`/`ingestDiscard`) and the session's capability token (`tokens.ts`).
 // The chunk route (Task 6), the finish (Task 7) and the sweeper and revoke path (Task 8) end
-// sessions through `end` and check tokens through `check`.
+// sessions through `end` and check tokens through `check`; `asset.probe` takes a placed file's
+// hash through `placedHash` (Task 7).
 //
 // - **Who.** Only a paired device that is still live (Decision 5): the chain refuses any other
 //   principal (`only: "pairedDevices"`), and every call here refuses it again.
@@ -21,6 +22,7 @@
 import type { FinError, IngestBeginRequest, IngestResultValue, Principal } from "@finisher/contracts";
 import { isDevice } from "@finisher/contracts";
 import { Effect } from "effect";
+import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Audit } from "../control/audit.ts";
 import type { ControlStore } from "../control/db.ts";
@@ -30,7 +32,8 @@ import { credentialRevoked } from "../auth/revoke.ts";
 import { finError, toFinError } from "../errors.ts";
 import { ulid } from "../diagnostics.ts";
 import { countRefusal, headroomRefusal, type IngestLimits, type Volume } from "./quota.ts";
-import type { IngestEnd, IngestRowError, IngestSessionRow, IngestStore } from "./store.ts";
+import { sameStat } from "../media/hash-marks.ts";
+import type { IngestEnd, IngestRowError, IngestSessionRow, IngestStore, PlacedFile } from "./store.ts";
 import type { IngestTokens } from "./tokens.ts";
 
 const HOUR_MS = 3_600_000;
@@ -98,20 +101,24 @@ const STATUS_OF_END: Record<Exclude<IngestEnd, "done">, IngestRowError> = {
 };
 
 /**
- * The folder of `projectId` for a device's `ingest.begin`: canonical, and inside the device's
- * allowed roots (cp §5.7, as `project.open`'s `dir` check; the chain checked a reopened
- * project's recorded folder already). The project is then opened if it is not (`ensure`).
+ * The folder of `projectId` while `principal` reaches it: canonical, and inside the device's
+ * allowed roots (cp §5.7, as `project.open`'s `dir` check; the chain checked a reopened project's
+ * recorded folder already). The finish asks again (Task 7): the device may have lost reach.
  */
-export function projectFolder(principal: Principal, projectId: string, projects: ChainProjects & { readonly ensure: (id: string) => Effect.Effect<void, FinError> }): Effect.Effect<string, FinError> {
+export function reachableFolder(principal: Principal, projectId: string, projects: ChainProjects, tag: string): Effect.Effect<string, FinError> {
   return Effect.gen(function* () {
     const open = projects.dirOf(projectId);
     const recorded = open === undefined ? yield* indexedProjectDir(projects, projectId) : yield* Effect.promise(() => realPathUtf8(open).catch(() => undefined));
     if (recorded === undefined) return yield* Effect.fail(projectIdUnknown(projectId));
     const roots = (yield* rootsOf(principal, projects)) ?? [];
-    if (!roots.some((r) => inside(recorded, r))) return yield* Effect.fail(pathNotAllowed("ingest.begin", recorded));
-    yield* projects.ensure(projectId);
+    if (!roots.some((r) => inside(recorded, r))) return yield* Effect.fail(pathNotAllowed(tag, recorded));
     return recorded;
   });
+}
+
+/** The folder of `projectId` for a device's `ingest.begin` (`reachableFolder`), the project then opened if it is not (`ensure`). */
+export function projectFolder(principal: Principal, projectId: string, projects: ChainProjects & { readonly ensure: (id: string) => Effect.Effect<void, FinError> }): Effect.Effect<string, FinError> {
+  return Effect.tap(reachableFolder(principal, projectId, projects, "ingest.begin"), () => projects.ensure(projectId));
 }
 
 const tryAsync = <A>(f: () => Promise<A>): Effect.Effect<A, FinError> => Effect.tryPromise({ try: f, catch: toFinError });
@@ -119,6 +126,8 @@ const tryAsync = <A>(f: () => Promise<A>): Effect.Effect<A, FinError> => Effect.
 export class IngestApi {
   readonly #d: IngestApiDeps;
   readonly #newId: () => string;
+  /** Sessions whose row is written and whose staging is being made (a `begin` in flight). */
+  readonly #opening = new Set<string>();
 
   constructor(deps: IngestApiDeps) {
     this.#d = deps;
@@ -225,7 +234,8 @@ export class IngestApi {
       });
       if (decided !== undefined && "resumed" in decided) return self.#sessionAnswer(decided.resumed, d.tokens.mint(p, decided.resumed.id), storage);
       if (decided !== undefined) return yield* Effect.fail(decided.refused);
-      const opened = yield* Effect.exit(tryAsync(() => d.staging.open(d.stagingDir, id, req.bytes)));
+      self.#opening.add(id);
+      const opened = yield* Effect.exit(tryAsync(() => d.staging.open(d.stagingDir, id, req.bytes)).pipe(Effect.ensuring(Effect.sync(() => self.#opening.delete(id)))));
       if (opened._tag === "Failure") {
         d.store.end(id, "failed", { error: { code: "IO_ERROR", message: "the staging file could not be made" } });
         return yield* Effect.failCause(opened.cause);
@@ -285,16 +295,18 @@ export class IngestApi {
 
   /**
    * Ends an open or placing session (Tasks 6–8 and `cancel`): the row (guarded: an ended one
-   * never changes), its token, its staging (but `done`'s, which its placement removed) and the
-   * audit row. False when it had ended already. A staging removal that fails is logged and
+   * never changes; `done` records the placed file with it), its token, its staging (but
+   * `done`'s, which its placement removed) and the audit row. False when it had ended already. A staging removal that fails is logged and
    * left to the start sweep.
    */
-  async end(session: string, state: "done", extra: { readonly result: IngestResultValue }): Promise<boolean>;
+  async end(session: string, state: "done", extra: { readonly result: IngestResultValue; readonly placed?: PlacedFile }): Promise<boolean>;
   async end(session: string, state: "failed", extra: { readonly error: IngestRowError }): Promise<boolean>;
   async end(session: string, state: "cancelled" | "expired", extra?: { readonly error?: IngestRowError }): Promise<boolean>;
-  async end(session: string, state: IngestEnd, extra: { readonly result?: IngestResultValue; readonly error?: IngestRowError } = {}): Promise<boolean> {
+  async end(session: string, state: IngestEnd, extra: { readonly result?: IngestResultValue; readonly placed?: PlacedFile; readonly error?: IngestRowError } = {}): Promise<boolean> {
     const d = this.#d;
-    const ended = state === "done" ? d.store.end(session, "done", { result: extra.result! }) : state === "failed" ? d.store.end(session, "failed", { error: extra.error! }) : d.store.end(session, state, extra.error === undefined ? {} : { error: extra.error });
+    // `done` and the placed file's record in one transaction: an ended row records nothing.
+    const done = () => d.control.tx(() => d.store.end(session, "done", { result: extra.result! }) && (extra.placed === undefined || d.store.putPlaced(extra.placed), true));
+    const ended = state === "done" ? done() : state === "failed" ? d.store.end(session, "failed", { error: extra.error! }) : d.store.end(session, state, extra.error === undefined ? {} : { error: extra.error });
     d.tokens.dropSession(session);
     if (!ended) return false;
     const row = d.store.get(session)!;
@@ -315,6 +327,11 @@ export class IngestApi {
     const state = this.#d.store.get(session)?.state;
     if (state === undefined || state === "open" || state === "placing" || state === "done") return;
     await this.#d.staging.discard(this.#d.stagingDir, session).catch((e: unknown) => this.#d.log?.(`ingest: the staging of an ended session was not removed (${toFinError(e).code})`));
+  }
+
+  /** Whether `begin` is making this session's staging now (its row is written, its file not yet): the start sweep leaves it. */
+  opening(session: string): boolean {
+    return this.#opening.has(session);
   }
 
   /** The open or placing session a chunk request's token is good for (Task 6); `undefined` for any other. */
@@ -348,6 +365,39 @@ export class IngestApi {
       if (row === undefined || to < row.bytes) return "open" as const;
       return d.store.toPlacing(session) ? ("placing" as const) : undefined;
     });
+  }
+
+  /**
+   * The upload's hash of the file at `path` (`asset.probe`'s seam, Task 7): a file a session placed
+   * in `projectId` whose `fp2` is `fingerprint` and whose stat is still the one recorded at its
+   * placement (`sameStat`: size, mtime, device and inode; read without following a link). Any
+   * change, or no record: `undefined`, and the probe hashes as for any file.
+   */
+  async placedHash(projectId: string, path: string, fingerprint: string): Promise<string | undefined> {
+    const rows = this.#d.store.placedByFingerprint(projectId, fingerprint);
+    if (rows.length === 0) return undefined;
+    const s = await lstat(path, { bigint: true }).catch(() => undefined);
+    if (s === undefined || !s.isFile()) return undefined;
+    // Windows: only the volume serial's low 32 bits count (fin-probe's `FolderId::same`): Node may report it 64 bits wide.
+    const dev = (d: string | bigint) => String(process.platform === "win32" ? BigInt(d) & 0xffff_ffffn : BigInt(d));
+    const now = { size: Number(s.size), mtimeNs: String(s.mtimeNs), dev: dev(s.dev), ino: String(s.ino) };
+    return rows.find((r) => sameStat({ size: r.bytes, mtimeNs: r.mtimeNs, dev: dev(r.dev), ino: r.ino }, now))?.contentHash;
+  }
+
+  /**
+   * Ends every open and placing session of a revoked device (Task 8, inside `revokeDevice`,
+   * synchronously): the rows `failed {DEVICE_REVOKED}`, their tokens dropped, audited. Answers
+   * the ids, whose requests and staging the caller ends (an ended row never advances again).
+   */
+  endDevice(device: string): string[] {
+    const error = { code: "DEVICE_REVOKED", message: "the device was unpaired" };
+    const ids = this.#d.store.endDevice(device, "failed", error);
+    for (const id of ids) {
+      this.#d.tokens.dropSession(id);
+      const row = this.#d.store.get(id);
+      if (row !== undefined) this.#audit("ingest.failed", row, error);
+    }
+    return ids;
   }
 
   /** Drops the tokens of revoked principals (`Tickets.onDrop`); their sessions end in the revoke path (Task 8). */
