@@ -145,7 +145,7 @@ test("a vitest file that fails beside the group and passes alone: the check pass
   const [step, env] = fakeVitest(s, [failedA, { report: [[A, [[BIND, "passed"], ["other", "passed"]]]], exit: 0 }]);
   const r = check(s, [step], env);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(calls(s)[1], new RegExp(`^vitest run --reporter=default --reporter=json --outputFile\\.json=\\S+ --passWithNoTests ${A}$`), "only the failed file ran again");
+  assert.match(calls(s)[1], new RegExp(`^vitest run --reporter=default --reporter=\\S+land-vitest-progress\\.mjs --reporter=json --outputFile\\.json=\\S+ --passWithNoTests ${A}$`), "only the failed file ran again");
   assert.match(summary(r), new RegExp(`vitest +ok \\(1 failed then passed on rerun: ${A} > ${BIND}\\)`));
   assert.match(r.stdout, new RegExp(`\\nFLAKY: ${A}\\n.*\\n {2}- ${BIND}`));
   assert.match(r.stdout, new RegExp(`FLAKY: ${A} > ${BIND}\\n$`));
@@ -195,6 +195,25 @@ test("no vitest report means no rerun", { skip: SKIP }, () => {
   const n = check(t, [["vitest", "tests", "exit 1", 'node scripts/land-vitest.mjs rerun "$LAND_VITEST_JSON"']]);
   assert.equal(n.status, 1);
   assert.match(n.stdout, /no report at .*: nothing to rerun/);
+});
+
+test("a vitest killed by a signal exits 128+n and names the signal and the files running (#1107)", { skip: SKIP }, () => {
+  const s = setup();
+  const dir = fixtureRoot({});
+  const fake = join(dir, "vitest");
+  // As pnpm passes on its child's death: two files started, one ended, then SIGKILL.
+  writeFileSync(fake, `#!/bin/sh
+printf 'start ${A}\\nstart ${B}\\nend ${A}\\n' >> "$LAND_VITEST_PROGRESS"
+echo " ✓ ${A} (1 test)"
+kill -KILL $$
+`);
+  chmodSync(fake, 0o755);
+  const step = ["vitest", "tests", 'node scripts/land-vitest.mjs run "$LAND_VITEST_JSON" --passWithNoTests', 'node scripts/land-vitest.mjs rerun "$LAND_VITEST_JSON"'];
+  const r = check(s, [step], { LAND_VITEST_CMD: fake });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, new RegExp(`land-vitest: vitest was killed by SIGKILL after \\d+s \\(test files running: ${B}\\)`));
+  assert.match(r.stdout, new RegExp(`no report at .* \\(vitest ended before writing it; vitest was killed by SIGKILL after \\d+s \\(test files running: ${B}\\)\\): nothing to rerun`));
+  assert.match(summary(r), /vitest +FAILED \(exit 137\), and again on its rerun/);
 });
 
 test("an earlier landing's list of failed binaries is never rerun (a run that dies early writes none)", { skip: SKIP }, () => {

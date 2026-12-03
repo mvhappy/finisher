@@ -5,7 +5,10 @@
 //
 // `run` is `vitest run <args>` (`pnpm exec vitest`; LAND_VITEST_CMD overrides it) with the default
 // reporter and a JSON report at <report.json>; it keeps the output in <report.json>.log and the
-// exit status in <report.json>.exit, and exits with vitest's status.
+// exit status in <report.json>.exit, and exits with vitest's status. A run killed by a signal
+// (#1107: pnpm passes its child's on) exits 128+n and says so: the signal, how long it ran and the
+// test files that had started and not ended (scripts/land-vitest-progress.mjs, in
+// <report.json>.progress), also written to <report.json>.died for the rerun's refusal.
 // `rerun` runs the files the report lists as failed once more, alone, and passes only when that
 // run exits 0 with each of them passing. It refuses (fails, saying why) when the first run did not
 // pin every failure on a file: no report, no failed file, or an error vitest reports beside the
@@ -17,6 +20,7 @@
 // few more files than failed; the verdict reads only the failed ones.
 import { spawn } from "node:child_process";
 import { appendFileSync, createWriteStream, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { constants } from "node:os";
 import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -76,18 +80,54 @@ const readJson = (file) => {
   }
 };
 
+/** The progress reporter (`start`/`end` lines per test file). */
+const PROGRESS = fileURLToPath(new URL("./land-vitest-progress.mjs", import.meta.url));
+
+/** The exit status of a run that ended with `code` or by `signal` (a shell's 128+n). */
+export function statusOf(code, signal) {
+  if (code !== null) return code;
+  return signal ? 128 + (constants.signals[signal] ?? 0) : 1;
+}
+
+/** The test files a progress file shows started and not ended, in start order. */
+export function running(progress) {
+  const open = new Set();
+  for (const line of progress.split("\n")) {
+    const [kind, ...rest] = line.split(" ");
+    const file = rest.join(" ");
+    if (kind === "start") open.add(file);
+    else if (kind === "end") open.delete(file);
+  }
+  return [...open];
+}
+
+/** What a run killed by `signal` after `ms` says, naming the files `progress` shows running. */
+export function diedLine(signal, ms, progress) {
+  const files = running(progress ?? "");
+  const where = progress === null ? "no progress file" : files.length ? `test files running: ${files.join(" ")}` : "no test file running";
+  return `vitest was killed by ${signal} after ${Math.round(ms / 1000)}s (${where})`;
+}
+
 /** Runs vitest with the JSON report, echoing and keeping its output; resolves its exit status. */
 function vitest(report, args) {
   return new Promise((done) => {
-    for (const f of [report, `${report}.log`, `${report}.exit`]) rmSync(f, { force: true });
+    for (const f of [report, `${report}.log`, `${report}.exit`, `${report}.progress`, `${report}.died`]) rmSync(f, { force: true });
     const [cmd, ...pre] = (process.env.LAND_VITEST_CMD ?? "pnpm exec vitest").split(" ");
     const log = createWriteStream(`${report}.log`);
-    const child = spawn(cmd, [...pre, "run", "--reporter=default", "--reporter=json", `--outputFile.json=${report}`, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+    const started = Date.now();
+    const env = { ...process.env, LAND_VITEST_PROGRESS: `${report}.progress` };
+    const child = spawn(cmd, [...pre, "run", "--reporter=default", `--reporter=${PROGRESS}`, "--reporter=json", `--outputFile.json=${report}`, ...args], { stdio: ["ignore", "pipe", "pipe"], env });
     child.stdout.on("data", (d) => (process.stdout.write(d), log.write(d)));
     child.stderr.on("data", (d) => (process.stderr.write(d), log.write(d)));
     child.on("error", (e) => (log.write(`${e.message}\n`), done(127)));
     child.on("close", (code, signal) => {
-      const status = code ?? (signal ? 128 : 1);
+      const status = statusOf(code, signal);
+      if (code === null && signal) {
+        const line = `land-vitest: ${diedLine(signal, Date.now() - started, existsSync(`${report}.progress`) ? readFileSync(`${report}.progress`, "utf8") : null)}`;
+        console.log(line);
+        log.write(`${line}\n`);
+        writeFileSync(`${report}.died`, `${line}\n`);
+      }
       log.end(() => {
         writeFileSync(`${report}.exit`, `${status}\n`);
         const r = readJson(report);
@@ -101,7 +141,8 @@ function vitest(report, args) {
 async function rerun(report) {
   const first = readJson(report);
   if (first === null) {
-    console.log(`land-vitest: no report at ${report} (vitest ended before writing it): nothing to rerun`);
+    const died = existsSync(`${report}.died`) ? `; ${readFileSync(`${report}.died`, "utf8").trim().replace(/^land-vitest: /, "")}` : "";
+    console.log(`land-vitest: no report at ${report} (vitest ended before writing it${died}): nothing to rerun`);
     return 1;
   }
   const log = existsSync(`${report}.log`) ? readFileSync(`${report}.log`, "utf8") : null;

@@ -1,0 +1,20 @@
+// A vitest reporter for the land check's vitest step (scripts/land-vitest.mjs, #1107): appends
+// `start <file>` and `end <file>` to $LAND_VITEST_PROGRESS as each test file starts and ends, so a
+// run that dies before writing its JSON report still says which files were running then.
+import { appendFileSync } from "node:fs";
+
+export default class LandVitestProgress {
+  #file = process.env.LAND_VITEST_PROGRESS;
+
+  #line(kind, m) {
+    if (this.#file) appendFileSync(this.#file, `${kind} ${m.relativeModuleId ?? m.moduleId}\n`);
+  }
+
+  onTestModuleStart(m) {
+    this.#line("start", m);
+  }
+
+  onTestModuleEnd(m) {
+    this.#line("end", m);
+  }
+}
