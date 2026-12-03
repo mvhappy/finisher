@@ -4,7 +4,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{AssetInput, PackParam, ShaderEntry, StagePassContribution, StaticTexture};
+use super::{AssetInput, PackParam, PinnedRole, ShaderEntry, StagePassContribution, StaticTexture};
 
 /// A `generators` entry.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -31,6 +31,9 @@ pub struct GeneratorContribution {
 }
 
 impl ShaderEntry for GeneratorContribution {
+    fn role(&self) -> PinnedRole {
+        PinnedRole::Generator
+    }
     fn kind(&self) -> &str {
         &self.kind
     }

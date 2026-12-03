@@ -1937,6 +1937,13 @@ export type HookEvent =
  */
 export type HookOnTimeout = "allow" | "block";
 /**
+ * What a slot's value hangs on.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SlotOn".
+ */
+export type SlotOn = "project" | "timeline" | "track" | "item" | "asset";
+/**
  * Every key of spec §4.2, consumed or not. The UI kinds sit under `contributes.ui`, one key
  * per surface (first-class spec §3.13, §5.3), and are named `ui.<surface>`; two are sub-kinds
  * inside their parent's key (8K Decision 1): `ui.overlays.clip` is `contributes.ui.overlays.clip`
@@ -8872,6 +8879,10 @@ export interface Contributes {
    * Skill files (package paths, `<slug>.md`), once the host announces `kind:skills` (8J Task 11).
    */
   skills?: string[];
+  /**
+   * The plugin's own slots, once the host announces `kind:slots`.
+   */
+  slots?: SlotContribution[];
 }
 /**
  * One file command, run as `plugin:<id>/<name>` in the namespace of the plugin's `commands`.
@@ -8946,6 +8957,28 @@ export interface HookContribution {
    * Seconds, 1 to 60; 10 when absent.
    */
   timeoutS?: number;
+}
+/**
+ * One slot a plugin declares: its own typed value on a project, timeline, track, item or asset,
+ * written only by the plugin (`slot.set`) and read by anyone who can read the project.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SlotContribution".
+ */
+export interface SlotContribution {
+  /**
+   * The most bytes of the serialised value, 1 to 16384.
+   */
+  maxBytes: number;
+  /**
+   * `[a-z][A-Za-z0-9]{0,63}`, unique in the plugin; its identity is `@<publisher>/<name>:<slot>`.
+   */
+  name: string;
+  /**
+   * The kind of target the value hangs on.
+   */
+  on: SlotOn;
+  schema: SchemaSubset;
 }
 /**
  * A structured, machine-readable error. `code` is a stable `SCREAMING_SNAKE` string.
@@ -9468,7 +9501,7 @@ export interface PackParam {
    */
   min?: PackParamBound;
   /**
-   * 1 to 64 bytes, no `.`, `#` or control character, not `enabled`; unique in the entry.
+   * 1 to 64 bytes, no `.`, `#` or control character, not `enabled` in an effect; unique in the entry.
    */
   name: string;
   /**

@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 
+use fin_core::params::lookup::PinnedRole;
 use fin_core::params::{ParamType, Scope};
 use fin_plugin_api::manifest::media::PackParam;
 use fin_plugin_api::{
@@ -271,6 +272,13 @@ fn params_outside_subset_refused() {
             "{name:?}"
         );
     }
+    // Only an effect's `enabled` is reserved: a transition or generator may declare one.
+    let v = set(
+        pack(),
+        "/contributes/generators/0/params/0",
+        json!({ "name": "enabled", "type": "bool", "default": true }),
+    );
+    assert_eq!(errors(run(&v)), Vec::<(String, String)>::new());
     let v = set(
         pack(),
         "/contributes/effects/0/params/4/name",
@@ -480,7 +488,7 @@ fn pack_params_become_owned_specs() {
     let specs: Vec<_> = effect
         .params
         .iter()
-        .map(|p: &PackParam| p.to_spec("@acme/looks:glow").unwrap())
+        .map(|p: &PackParam| p.to_spec("@acme/looks:glow", PinnedRole::Effect).unwrap())
         .collect();
     assert_eq!(specs[0].path, "@acme/looks:glow.amount");
     assert_eq!(

@@ -5,7 +5,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{AssetInput, PackParam, ShaderEntry, StagePassContribution, StaticTexture};
+use super::{AssetInput, PackParam, PinnedRole, ShaderEntry, StagePassContribution, StaticTexture};
 
 /// A `transitions` entry.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -32,6 +32,9 @@ pub struct TransitionContribution {
 }
 
 impl ShaderEntry for TransitionContribution {
+    fn role(&self) -> PinnedRole {
+        PinnedRole::Transition
+    }
     fn kind(&self) -> &str {
         &self.kind
     }

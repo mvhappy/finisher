@@ -8,6 +8,7 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use fin_core::model::ParamValue;
+use fin_core::params::lookup::PinnedRole;
 use fin_core::params::{DefaultValue, ParamSpec, ParamType, Scope};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -15,7 +16,7 @@ use serde::{Deserialize, Serialize};
 /// The longest parameter name, in bytes (`fin-core`'s structural limit for kind parameters).
 pub const MAX_PACK_PARAM_NAME_BYTES: usize = 64;
 
-/// The name no pack parameter may take: `fin-core`'s switch of every effect.
+/// The name no pack effect parameter may take: `fin-core`'s switch of every effect.
 pub const RESERVED_PARAM: &str = "enabled";
 
 /// A bound: a number's, or a `vec2`'s per component.
@@ -30,7 +31,7 @@ pub enum PackParamBound {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PackParam {
-    /// 1 to 64 bytes, no `.`, `#` or control character, not `enabled`; unique in the entry.
+    /// 1 to 64 bytes, no `.`, `#` or control character, not `enabled` in an effect; unique in the entry.
     pub name: String,
     /// `number`, `bool`, `enum`, `color`, `vec2` or `assetRef` (the pack subset).
     #[serde(rename = "type")]
@@ -73,24 +74,25 @@ fn err(reason: &'static str, message: impl Into<String>) -> PackParamError {
     }
 }
 
-/// Whether `name` is a pack parameter's name (`fin-core`'s parameter name rule, less `enabled`).
-pub fn pack_param_name_ok(name: &str) -> bool {
+/// Whether `name` is a parameter name for a pack kind of `role` (`fin-core`'s parameter name
+/// rule, less an effect's `enabled`).
+pub fn pack_param_name_ok(name: &str, role: PinnedRole) -> bool {
     (1..=MAX_PACK_PARAM_NAME_BYTES).contains(&name.len())
         && !name.contains(['.', '#'])
         && !name.chars().any(char::is_control)
-        && name != RESERVED_PARAM
+        && !(role == PinnedRole::Effect && name == RESERVED_PARAM)
 }
 
 impl PackParam {
     /// The spec a pin stores for qualified pack kind `kind` (`<kind>.<name>`, scoped to it),
     /// after the name, type, bounds and default checks; `fin-core`'s `check_pack_spec` last.
-    pub fn to_spec(&self, kind: &str) -> Result<ParamSpec, PackParamError> {
-        if !pack_param_name_ok(&self.name) {
+    pub fn to_spec(&self, kind: &str, role: PinnedRole) -> Result<ParamSpec, PackParamError> {
+        if !pack_param_name_ok(&self.name, role) {
             return Err(err(
                 "paramName",
                 format!(
                     "{:?} is not a parameter name: 1 to {MAX_PACK_PARAM_NAME_BYTES} bytes, no \
-                     '.', '#' or control character, not {RESERVED_PARAM:?}",
+                     '.', '#' or control character, and an effect's not {RESERVED_PARAM:?}",
                     self.name
                 ),
             ));
@@ -115,10 +117,10 @@ impl PackParam {
             default: self.default_value(&spec)?,
             ..spec
         };
-        fin_core::params::lookup::check_pack_spec(kind, &spec).map_err(|e| {
+        fin_core::params::lookup::check_pack_spec(kind, role, &spec).map_err(|e| {
             let reason = match e.details.get("reason").and_then(|r| r.as_str()) {
                 Some("paramScope") => "paramScope",
-                Some("paramName") => "paramName",
+                Some("paramName" | "paramReserved") => "paramName",
                 _ => "paramType",
             };
             err(reason, e.message)

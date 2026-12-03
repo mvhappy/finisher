@@ -20,6 +20,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use fin_core::params::lookup::PinnedRole;
+
 pub use effects::{EffectBounds, EffectContribution};
 pub use generators::GeneratorContribution;
 pub use luts::LutContribution;
@@ -95,6 +97,8 @@ pub struct AssetInput {
 /// The parts every shader entry has, whatever its kind.
 pub trait ShaderEntry {
     fn kind(&self) -> &str;
+    /// Its role among pinned pack kinds (`enabled` is reserved for effects only).
+    fn role(&self) -> PinnedRole;
     fn wgsl(&self) -> &str;
     fn stage_abi(&self) -> u32;
     fn params(&self) -> &[PackParam];

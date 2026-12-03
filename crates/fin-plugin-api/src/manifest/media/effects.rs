@@ -4,7 +4,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{AssetInput, PackParam, ShaderEntry, StagePassContribution, StaticTexture};
+use super::{AssetInput, PackParam, PinnedRole, ShaderEntry, StagePassContribution, StaticTexture};
 
 /// An `effects` entry.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -34,6 +34,9 @@ pub struct EffectContribution {
 }
 
 impl ShaderEntry for EffectContribution {
+    fn role(&self) -> PinnedRole {
+        PinnedRole::Effect
+    }
     fn kind(&self) -> &str {
         &self.kind
     }

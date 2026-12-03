@@ -197,7 +197,7 @@ fn params(m: &Manifest, at: &str, e: &dyn ShaderEntry, out: &mut Vec<Invalid>) {
     let mut names = BTreeSet::new();
     for (j, p) in e.params().iter().enumerate() {
         let path = format!("{at}/params/{j}");
-        if let Err(why) = p.to_spec(&qualified) {
+        if let Err(why) = p.to_spec(&qualified, e.role()) {
             out.push(
                 Invalid::manifest(&path, why.reason, why.message).with("param", p.name.clone()),
             );
