@@ -766,8 +766,8 @@ describe("the sign-in commands", () => {
       expect(lines.join("\n")).toContain(`${q(path)} auth logout`);
       expect(existsSync(marker)).toBe(false);
     }
-    // No host or user name beyond the CLI's own path.
-    const rest = text.replaceAll(path, "").replaceAll(tmp, "");
+    // No host or user name beyond the CLI's own path and the home the test run itself names.
+    const rest = text.replaceAll(path, "").replaceAll(tmp, "").replaceAll(process.env.CLAUDE_CONFIG_DIR || path, "");
     for (const name of [hostname(), userInfo().username]) if (name.length > 2) expect(rest, name).not.toContain(name);
     // Windows: the PowerShell form, quoted for it.
     const ps = signinCommands("login", { path: "C:\\Users\\O'Neil\\.local\\bin\\claude.exe", platform: "win32" });
