@@ -10,10 +10,12 @@ import { pathToFileURL } from "node:url";
 import { canonicalSha256, parseRole, parseSavedPrompt } from "@finisher/fin-node";
 import { describe, expect, it } from "vitest";
 import { PROMPT_STRING_MAX } from "@finisher/contracts";
-import { BUNDLED_ROLES, KNOWN_TOOLS, loadRoles } from "../src/agent/roles.ts";
-import { BUNDLED_DIR, loadPrompt } from "../src/agent/saved-prompts.ts";
+import { KNOWN_TOOLS, loadRoles } from "../src/agent/roles.ts";
+import { loadPrompt } from "../src/agent/saved-prompts.ts";
+import { AGENTS_PACK, BUNDLED_ROLES, PROMPTS_DIR as BUNDLED_DIR, ROLES_DIR } from "./support/agents-pack.ts";
 
-const ROLES_DIR = new URL("../src/agent/roles/", import.meta.url);
+const roleOf = (_pack: string | undefined, name: string) => BUNDLED_ROLES.get(name);
+
 const CORPUS = new URL("../../../crates/fin-plugin-api/tests/fixtures/definitions-refused.json", import.meta.url);
 
 type Doc = Record<string, unknown>;
@@ -92,7 +94,7 @@ describe("role and saved-prompt schemas in Rust", () => {
       if (c.kind === "role") {
         const dir = mkdtempSync(join(tmpdir(), "fin-roles-rust-"));
         writeFileSync(join(dir, "editor.json"), text);
-        const e = errorOf(() => loadRoles(pathToFileURL(`${dir}/`)));
+        const e = errorOf(() => loadRoles(pathToFileURL(`${dir}/`), AGENTS_PACK));
         expect(e.code, label).toBe("ROLE_INVALID");
         expect(e.details, label).toMatchObject({ file: "editor.json", field: c.field, reason: c.reason });
       } else {
@@ -102,7 +104,7 @@ describe("role and saved-prompt schemas in Rust", () => {
         } catch {
           continue; // A file that is not JSON never reaches `loadPrompt` (the file reader says so).
         }
-        const e = errorOf(() => loadPrompt(raw, "corpus", BUNDLED_ROLES));
+        const e = errorOf(() => loadPrompt(raw, "corpus", roleOf));
         expect(e.code, label).toBe("INVALID_REQUEST");
         expect(e.details, label).toMatchObject({ source: "corpus", field: c.field, problem: c.reason });
       }
@@ -130,13 +132,13 @@ describe("role and saved-prompt schemas in Rust", () => {
     const text = textOf({ kind: "role", patch: { rules: [{ id: "default.plugin-egress", effect: "ask", command: "plugin:*/x" }] }, field: "", reason: "" });
     const dir = mkdtempSync(join(tmpdir(), "fin-roles-rust-"));
     writeFileSync(join(dir, "editor.json"), text);
-    const e = errorOf(() => loadRoles(pathToFileURL(`${dir}/`)));
+    const e = errorOf(() => loadRoles(pathToFileURL(`${dir}/`), AGENTS_PACK));
     expect(e).toMatchObject({ code: "ROLE_INVALID", details: { file: "editor.json", field: "rules[0].id", reason: "reservedId" } });
   });
 
   it("prompt_template_unknown_slot_refused", () => {
     const raw = { ...table.base.prompt, template: "Cut {{count}} clips of {{length}}." };
-    const e = errorOf(() => loadPrompt(raw, "test", BUNDLED_ROLES));
+    const e = errorOf(() => loadPrompt(raw, "test", roleOf));
     expect(e).toMatchObject({ code: "INVALID_REQUEST", details: { field: "template", problem: "unknownSlot" } });
     expect(String(e.details?.reason)).toContain("{{length}}");
   });
@@ -151,6 +153,6 @@ describe("role and saved-prompt schemas in Rust", () => {
   });
 
   it("the bundled roles still load from the directory", () => {
-    expect([...loadRoles(ROLES_DIR).keys()]).toEqual([...BUNDLED_ROLES.keys()]);
+    expect([...loadRoles(ROLES_DIR, AGENTS_PACK).keys()]).toEqual([...BUNDLED_ROLES.keys()]);
   });
 });

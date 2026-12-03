@@ -185,6 +185,8 @@ mod paper_edit;
 mod paper_left_behind;
 #[path = "params.rs"]
 mod params;
+#[path = "params_owned.rs"]
+mod params_owned;
 #[path = "patch.rs"]
 mod patch;
 #[path = "pick.rs"]

@@ -106,7 +106,7 @@ fn eq_band_params_flat_and_typed() {
     let eq = ScopeOf::Effect { kind: "eq" };
     let freq = params::find(&eq, "band3Freq").unwrap();
     assert_eq!(freq.path, "eq.band3Freq");
-    assert_eq!(freq.scope, Scope::Effect { kind: "eq" });
+    assert_eq!(freq.scope, Scope::Effect { kind: "eq".into() });
     assert_eq!(
         freq.ty,
         ParamType::Number {
@@ -114,24 +114,18 @@ fn eq_band_params_flat_and_typed() {
             max: 20_000.0
         }
     );
-    assert_eq!(freq.unit, Some("Hz"));
+    assert_eq!(freq.unit.as_deref(), Some("Hz"));
     assert!(freq.animatable);
     let ty = params::find(&eq, "band3Type").unwrap();
     assert_eq!(
-        ty.ty,
-        ParamType::Enum {
-            values: &[
-                "off",
-                "lowShelf",
-                "highShelf",
-                "peak",
-                "lowPass",
-                "highPass"
-            ]
-        }
+        serde_json::to_value(&ty.ty).unwrap(),
+        serde_json::json!({
+            "type": "enum",
+            "values": ["off", "lowShelf", "highShelf", "peak", "lowPass", "highPass"]
+        })
     );
     assert!(!ty.animatable);
-    assert_eq!(ty.default, DefaultValue::Text("off"));
+    assert_eq!(ty.default, DefaultValue::text("off"));
     // No dotted band names: the registry's one-level rule.
     assert!(
         params::specs()
@@ -211,14 +205,14 @@ fn defaults_match_decision_13() {
     let audio: Vec<_> = params::specs()
         .iter()
         .filter(|s| {
-            matches!(s.scope, Scope::Effect { kind }
+            matches!(&s.scope, Scope::Effect { kind }
                 if params::effect_domain(kind) == Some(EffectDomain::Audio))
         })
         .collect();
     let enabled: Vec<&str> = audio
         .iter()
         .filter(|s| s.path.ends_with(".enabled"))
-        .map(|s| s.path)
+        .map(|s| s.path.as_ref())
         .collect();
     assert_eq!(
         enabled,
@@ -231,15 +225,15 @@ fn defaults_match_decision_13() {
     );
     for s in audio.iter().filter(|s| s.path.ends_with(".enabled")) {
         assert_eq!(
-            (s.ty, s.default, s.animatable),
-            (ParamType::Bool, DefaultValue::Bool(true), false)
+            (&s.ty, &s.default, s.animatable),
+            (&ParamType::Bool, &DefaultValue::Bool(true), false)
         );
     }
     assert_eq!(audio.len(), 4 + numbers.len() + enums.len());
     for (path, min, max, default, unit) in &numbers {
         let s = audio
             .iter()
-            .find(|s| s.path == path)
+            .find(|s| s.path == path.as_str())
             .unwrap_or_else(|| panic!("no {path}"));
         assert_eq!(
             s.ty,
@@ -250,20 +244,21 @@ fn defaults_match_decision_13() {
             "{path}"
         );
         assert_eq!(s.default, DefaultValue::Number(*default), "{path}");
-        assert_eq!(s.unit, *unit, "{path}");
+        assert_eq!(s.unit.as_deref(), *unit, "{path}");
         assert!(s.animatable, "{path}");
         assert!(!s.fix.is_empty(), "{path}");
     }
     for (path, values, default) in &enums {
         let s = audio
             .iter()
-            .find(|s| s.path == path)
+            .find(|s| s.path == path.as_str())
             .unwrap_or_else(|| panic!("no {path}"));
-        let ParamType::Enum { values: got } = s.ty else {
+        let ParamType::Enum { values: got } = &s.ty else {
             panic!("{path} is not an enum: {:?}", s.ty)
         };
+        let got: Vec<&str> = got.iter().map(AsRef::as_ref).collect();
         assert_eq!(got, values.as_slice(), "{path}");
-        assert_eq!(s.default, DefaultValue::Text(default), "{path}");
+        assert_eq!(s.default, DefaultValue::text(default), "{path}");
         assert!(!s.animatable, "{path}");
     }
 }

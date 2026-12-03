@@ -15,10 +15,10 @@ import { manifestPackContent } from "../src/agent/definitions/pack-content.ts";
 import type { FakeScript } from "../src/agent/fake.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { confirmed, type NdjsonClient, ok } from "./support/ndjson-client.ts";
+import { ROLES_DIR } from "./support/agents-pack.ts";
 
 const PACK = "@test/pack";
 const DIR = `store/${PACK}/1.0.0-t`;
-const ROLES_DIR = new URL("../src/agent/roles/", import.meta.url);
 
 let tmp: string;
 let serverData: string;

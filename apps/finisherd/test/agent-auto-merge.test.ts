@@ -17,7 +17,6 @@ import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { type AutoMergeOutcome, type AutoMergeTriggerOptions } from "../src/agent/auto-merge.ts";
 import { DEFAULT_BUDGET } from "../src/agent/budget.ts";
-import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import { credentialPath } from "../src/agent/credentials.ts";
 import { utcDay } from "../src/agent/ledger.ts";
 import type { FakeScript } from "../src/agent/fake.ts";
@@ -30,6 +29,7 @@ import { entries } from "./support/agent-journal.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { addAsset, commit, commitAtHead, confirmed, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 import { type FinRpcTag, SAMPLE_PAYLOADS } from "./support/payloads.ts";
+import { BUNDLED_ROLES } from "./support/agents-pack.ts";
 
 // The spies: every trigger the server builds counts its calls; `tryAutoMerge` is counted too.
 const triggered = vi.hoisted(() => [] as unknown[]);

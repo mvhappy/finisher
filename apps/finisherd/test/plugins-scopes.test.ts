@@ -141,18 +141,20 @@ describe("on a server", () => {
     // `local` reads, and cannot add.
     expect(await local.call("registry.list", {})).toEqual({ ok: true, value: { registries: [], problems: [] } });
     expect(await local.call("registry.add", add)).toMatchObject({ ok: false, error: { code: "HUMAN_ONLY" } });
-    // The plugins that come with the app are installed at start (8A Task 10; P0 Task 8 adds the
-    // formats pack), nothing else.
+    // The plugins that come with the app are installed at start (8A Task 10; P0 Tasks 8 and 10
+    // add the formats and agents packs), nothing else.
     expect(await local.call("plugin.list", {})).toMatchObject({
       ok: true,
       value: {
         plugins: [
+          { id: "@finisher/agents", source: "bundled", enabled: true },
           { id: "@finisher/captions-basic", source: "bundled", enabled: true },
           { id: "@finisher/formats", source: "bundled", enabled: true },
         ],
         bundled: {
           integrity: "hashesOnly",
           plugins: [
+            { id: "@finisher/agents", ok: true },
             { id: "@finisher/captions-basic", ok: true },
             { id: "@finisher/formats", ok: true },
           ],
