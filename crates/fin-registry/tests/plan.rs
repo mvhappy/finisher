@@ -297,10 +297,12 @@ fn plan_refuses_incompatible_host_api_platform_and_node() {
 fn plan_refuses_unconsumable_kind() {
     let fx = Fx::new();
     let mut m = content("@acme/pack", "1.0.0");
-    m["contributes"]["skills"] = json!([{ "file": "styles/bold.json" }]);
+    // `rubrics` stays unconsumable until sub-project 10 (fc §8.1); `skills`, `roles` and
+    // `prompts` are typed manifest fields since 8J Task 8.
+    m["contributes"]["rubrics"] = json!([{ "file": "styles/bold.json" }]);
     let e = fx.plan_target(fx.target(&m, &default_files())).unwrap_err();
     assert_eq!(e.code, "PLUGIN_CONTRIBUTION_UNSUPPORTED");
-    assert_eq!(e.details["kind"], json!("skills"));
+    assert_eq!(e.details["kind"], json!("rubrics"));
 }
 
 #[test]
@@ -793,4 +795,35 @@ fn plan_warns_low_contrast() {
         .plan_with(PlanInput::Registry(Box::new(t)), &req, &c)
         .unwrap();
     assert_eq!(codes(&plan), ["previewApi"]);
+}
+
+#[test]
+fn plan_warns_ui_only_sole() {
+    // Plan 8K Decision 5 / fc §5.15: a read-only no-net `ui`-only command emits `uiOnlySole
+    // {command}` in the install plan when no analyzer or slot exposes its data.
+    let fx = Fx::new();
+    let mut m = code("@acme/tool", "1.0.0", json!([]));
+    m["contributes"] = json!({
+        "commands": [{
+            "name": "inspect-ui",
+            "title": "cmd.title",
+            "args": { "type": "object", "additionalProperties": false },
+            "writes": false,
+            "audience": ["ui"]
+        }]
+    });
+    m["hostApi"] = json!("^1.6");
+    m["requires"] = json!(["kind:commands", "field:commands[].audience"]);
+    m["messages"] = json!("i18n");
+    m["locales"] = json!(["en"]);
+    let mut files = default_files();
+    files.push(("i18n/en.json", br#"{"cmd.title": "Inspect"}"#.to_vec()));
+    let t = fx.target(&m, &files);
+    let plan = fx.plan_target(t).unwrap();
+    let sole = plan
+        .warnings
+        .iter()
+        .find(|w| w.code == "uiOnlySole")
+        .expect("uiOnlySole warning");
+    assert_eq!(sole.details["command"], json!("inspect-ui"));
 }

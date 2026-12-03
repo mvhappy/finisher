@@ -325,6 +325,10 @@ pub fn commands_of_manifest(bytes: &[u8]) -> Option<(Version, Vec<CommandContrib
             writes: false,
             timeout_s: None,
             aliases: Vec::new(),
+            audience: None,
+            category: None,
+            icon: None,
+            input: None,
         }));
     }
     Some((version, commands))

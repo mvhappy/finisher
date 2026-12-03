@@ -9,6 +9,7 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { type Principal, type Rule, ruleOf, type Session } from "@finisher/contracts";
 import type { AnalyzerContribution } from "@finisher/core-types";
 import { Effect } from "effect";
@@ -203,7 +204,7 @@ describe("the rule's names and patterns", () => {
       // The file-command kind (8L): `plugin.file.run` submits it, and is listed.
       "jobs/kinds/plugin.file.ts": ["plugin.file.run"],
     };
-    const src = new URL("../src/", import.meta.url).pathname;
+    const src = fileURLToPath(new URL("../src/", import.meta.url));
     const files = (d: string): string[] => readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirectory() ? files(join(d, f)) : f.endsWith(".ts") ? [join(d, f)] : []));
     const found = files(src).filter((f) => /via: \{ ?plugin/.test(readFileSync(f, "utf8"))).map((f) => relative(src, f).split("\\").join("/"));
     expect(found.sort()).toEqual(Object.keys(SITES).sort());

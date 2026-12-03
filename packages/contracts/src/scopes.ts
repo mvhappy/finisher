@@ -10,7 +10,7 @@ import type { Scope } from "./scope-names.ts";
 import type { FinRpcs } from "./rpc.ts";
 import { FEATURE_RULES } from "./generated/rpc-index.ts";
 
-export { HUMAN_ONLY, SCOPES, ScopeSchema } from "./scope-names.ts";
+export { HUMAN_ONLY, NEVER_SESSION_SCOPES, SCOPES, ScopeSchema } from "./scope-names.ts";
 export type { Scope } from "./scope-names.ts";
 export type { BranchField, ResolverName, RuleFacts, RuleFor, RulesFor } from "./rpc/rule.ts";
 

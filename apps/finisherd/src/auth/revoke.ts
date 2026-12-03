@@ -203,6 +203,8 @@ export interface DeviceRevokeDeps {
   };
   /** The device's access tokens (Task 9). */
   readonly tokens?: { dropDevice(id: string): number };
+  /** Remote ingest (plan 2026-11-28 Task 8): the device's upload sessions end, synchronously. */
+  readonly ingest?: { endDevice(id: string): unknown };
 }
 
 export interface DeviceRevokeOptions {
@@ -228,6 +230,13 @@ export function revokeDevice(deps: DeviceRevokeDeps, id: string, opts: DeviceRev
   const ref = { kind: "device", id };
   deps.connections.revoke(ref);
   deps.tokens?.dropDevice(id);
+  try {
+    deps.ingest?.endDevice(id);
+  } catch (e) {
+    // The revoke completes whatever an upload store's failure (its sessions' tokens are dropped
+    // with the tickets below; the sweeper ends what is left).
+    process.stderr.write(`finisherd: warning: cannot end a revoked device's uploads: ${String(e)}\n`);
+  }
   const mine = (p: Principal) => isDevice(p) && p.id === id;
   const tickets = deps.tickets.dropWhere(mine);
   const except = opts.except;

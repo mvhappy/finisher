@@ -43,6 +43,13 @@ pub const CODES: &[Entry] = &[
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct IngestNotFound {
     pub session: String,
+    /// The job relays' keys (`job_codes.rs`): fin-probe, which a worker links, names this code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for IngestNotFound {
@@ -89,6 +96,13 @@ impl Details for IngestOffset {
 pub struct IngestHashMismatch {
     pub expected: String,
     pub actual: String,
+    /// The job relays' keys (`job_codes.rs`): fin-probe, which a worker links, names this code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for IngestHashMismatch {

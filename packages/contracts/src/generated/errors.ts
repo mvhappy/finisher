@@ -759,6 +759,8 @@ export interface ErrorDetails {
   TUF_THRESHOLD: TufThreshold;
   TX_SET_ASIDE: TxSetAside;
   TX_TOO_LARGE: TxTooLarge;
+  UI_AGENT_PARITY: UiAgentParity;
+  UI_LABEL_MISSING: UiLabelMissing;
   UI_SPACE_UNKNOWN: UiSpaceUnknown;
   UI_TOOL_GESTURE_UNSUPPORTED: UiToolGestureUnsupported;
   UNAUTHENTICATED: Unauthenticated;
@@ -3696,7 +3698,13 @@ export interface IngestExpired {
  */
 export interface IngestHashMismatch {
   actual: string;
+  asset?: string | null;
   expected: string;
+  fix?: string | null;
+  /**
+   * The job relays' keys (`job_codes.rs`): fin-probe, which a worker links, names this code.
+   */
+  job?: string | null;
 }
 /**
  * `INGEST_NOT_FOUND`: the session the caller named (as sent, whatever the reason).
@@ -3705,6 +3713,12 @@ export interface IngestHashMismatch {
  * via the `definition` "IngestNotFound".
  */
 export interface IngestNotFound {
+  asset?: string | null;
+  fix?: string | null;
+  /**
+   * The job relays' keys (`job_codes.rs`): fin-probe, which a worker links, names this code.
+   */
+  job?: string | null;
   session: string;
 }
 /**
@@ -6254,6 +6268,11 @@ export interface PluginManifestInvalid {
    * twice (`duplicateMediaType`).
    */
   mediaType?: string | null;
+  /**
+   * 8K Task 6: a panel's bridge method (`panelMethod`, `panelDoc`), an editor's target
+   * (`editorTarget`) and a panel's or pane's dock zone (`panelPlacement`, `duplicateZone`).
+   */
+  method?: string | null;
   model?: string | null;
   /**
    * A template, alias, command or file command name.
@@ -6290,11 +6309,13 @@ export interface PluginManifestInvalid {
   slot?: string | null;
   source?: unknown;
   surface?: string | null;
+  target?: string | null;
   value?: string | null;
   /**
    * `versionMismatch`: the version asked for; the host's refusal: the plugin's version.
    */
   version?: string | null;
+  zone?: string | null;
 }
 /**
  * `PLUGIN_NODE_VERSION` (#535): the plugin's Node range (`wanted`) does not admit the `node`
@@ -8676,6 +8697,40 @@ export interface TxTooLarge {
   txId: string;
 }
 /**
+ * `UI_AGENT_PARITY` (fc §5.1 U7; 8K Task 6, Decision 4): a surface, tool, menu entry, card,
+ * panel or keybinding (`surface`: its id, or its pointer under `contributes.ui` when it has
+ * none) reaches `command`, which writes and which an agent cannot call; `path` is the JSON
+ * pointer of the command's name. Refused at validation, for every source.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UiAgentParity".
+ */
+export interface UiAgentParity {
+  command: string;
+  dir?: string | null;
+  errors?: ManifestProblem[] | null;
+  path?: string | null;
+  plugin?: string | null;
+  problems?: ManifestProblem[] | null;
+  surface: string;
+}
+/**
+ * `UI_LABEL_MISSING` (fc §5.16; 8K Task 6): a button, tool, handle or rail item without a
+ * `label` message key, at JSON pointer `path`; `surface` is the control's id, or the pane's or
+ * card's that holds the button. Refused at validation (the accessibility lint).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UiLabelMissing".
+ */
+export interface UiLabelMissing {
+  dir?: string | null;
+  errors?: ManifestProblem[] | null;
+  path?: string | null;
+  plugin?: string | null;
+  problems?: ManifestProblem[] | null;
+  surface: string;
+}
+/**
  * `UI_SPACE_UNKNOWN` (fc §5.12; 8K Task 3): a handle, tool or overlay names a coordinate space
  * outside the closed table (`canvas item source time itemTime track`), at JSON pointer `path`.
  *
@@ -10682,10 +10737,16 @@ export const IngestExpiredSchema = Schema.Struct({
 export const ingestExpiredMatches: Same<typeof IngestExpiredSchema.Type, IngestExpired> = true;
 export const IngestHashMismatchSchema = Schema.Struct({
   actual: Schema.String,
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   expected: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const ingestHashMismatchMatches: Same<typeof IngestHashMismatchSchema.Type, IngestHashMismatch> = true;
 export const IngestNotFoundSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   session: Schema.String,
 });
 export const ingestNotFoundMatches: Same<typeof IngestNotFoundSchema.Type, IngestNotFound> = true;
@@ -12085,6 +12146,7 @@ export const PluginManifestInvalidSchema = Schema.Struct({
   license: Schema.optionalKey(Schema.NullOr(Schema.String)),
   max: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   mediaType: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  method: Schema.optionalKey(Schema.NullOr(Schema.String)),
   model: Schema.optionalKey(Schema.NullOr(Schema.String)),
   name: Schema.optionalKey(Schema.NullOr(Schema.String)),
   needs: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -12103,8 +12165,10 @@ export const PluginManifestInvalidSchema = Schema.Struct({
   slot: Schema.optionalKey(Schema.NullOr(Schema.String)),
   source: Schema.optionalKey(Schema.Unknown),
   surface: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  target: Schema.optionalKey(Schema.NullOr(Schema.String)),
   value: Schema.optionalKey(Schema.NullOr(Schema.String)),
   version: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  zone: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const pluginManifestInvalidMatches: Same<typeof PluginManifestInvalidSchema.Type, PluginManifestInvalid> = true;
 export const PluginNodeVersionSchema = Schema.Struct({
@@ -13407,6 +13471,25 @@ export const TxTooLargeSchema = Schema.Struct({
   txId: Schema.String,
 });
 export const txTooLargeMatches: Same<typeof TxTooLargeSchema.Type, TxTooLarge> = true;
+export const UiAgentParitySchema = Schema.Struct({
+  command: Schema.String,
+  dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  errors: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  problems: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
+  surface: Schema.String,
+});
+export const uiAgentParityMatches: Same<typeof UiAgentParitySchema.Type, UiAgentParity> = true;
+export const UiLabelMissingSchema = Schema.Struct({
+  dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  errors: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  problems: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
+  surface: Schema.String,
+});
+export const uiLabelMissingMatches: Same<typeof UiLabelMissingSchema.Type, UiLabelMissing> = true;
 export const UiSpaceUnknownSchema = Schema.Struct({
   dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
   errors: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
@@ -14035,6 +14118,8 @@ export const ERROR_DETAILS_SCHEMA = {
   TUF_THRESHOLD: TufThresholdSchema,
   TX_SET_ASIDE: TxSetAsideSchema,
   TX_TOO_LARGE: TxTooLargeSchema,
+  UI_AGENT_PARITY: UiAgentParitySchema,
+  UI_LABEL_MISSING: UiLabelMissingSchema,
   UI_SPACE_UNKNOWN: UiSpaceUnknownSchema,
   UI_TOOL_GESTURE_UNSUPPORTED: UiToolGestureUnsupportedSchema,
   UNAUTHENTICATED: UnauthenticatedSchema,

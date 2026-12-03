@@ -523,7 +523,7 @@ fn cross_volume_copy_tmpfs() {
 }
 
 /// Whether two folders lie on one device.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn same_device(a: &Path, b: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     fs::metadata(a).unwrap().dev() == fs::metadata(b).unwrap().dev()

@@ -74,7 +74,7 @@ const count = (table: string, where = "1 = 1", ...args: string[]): number =>
 
 describe("agent store", () => {
   test("agent_chain_is_registered", () => {
-    expect(control.db.prepare("SELECT value FROM meta WHERE key = 'formatVersion.agent'").get()).toEqual({ value: "23" });
+    expect(control.db.prepare("SELECT value FROM meta WHERE key = 'formatVersion.agent'").get()).toEqual({ value: "24" });
     for (const t of ["sessions", "runs", "nodes", "session_txs", "session_state", "approvals", "budgets", "budget_days", "session_outbox", "asset_placements", "read_cursors", "workspace_tombstones", "run_provider_turns"]) {
       expect(count(t)).toBe(0);
     }

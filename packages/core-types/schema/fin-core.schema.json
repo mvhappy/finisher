@@ -4437,6 +4437,14 @@
       ],
       "type": "string"
     },
+    "CommandAudience": {
+      "description": "Where a command is listed (fc §5.15): listing only, never authority.",
+      "enum": [
+        "agent",
+        "ui"
+      ],
+      "type": "string"
+    },
     "CommandCall": {
       "additionalProperties": false,
       "description": "One of the plugin's own commands, with arguments bound by name.",
@@ -4469,6 +4477,29 @@
         },
         "args": {
           "$ref": "#/$defs/SchemaSubset"
+        },
+        "audience": {
+          "description": "Where the command is listed (`[agent, ui]`, default both; fc §5.15). Listing only, never\nauthority. Host feature `field:commands[].audience`.",
+          "items": {
+            "$ref": "#/$defs/CommandAudience"
+          },
+          "type": "array"
+        },
+        "category": {
+          "description": "Palette and menu category from the host's closed command categories table (fc §3.8). Host\nfeature `field:commands[].category`.",
+          "type": "string"
+        },
+        "icon": {
+          "description": "Icon name from the host's closed icon table (fc §3.8). Host feature\n`field:commands[].icon`.",
+          "type": "string"
+        },
+        "input": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/CommandInput"
+            }
+          ],
+          "description": "Selection context a client may bind to arguments by name (`none` or `selection`; fc §3.8).\nDefaults to `none`. Host feature `field:commands[].input`."
         },
         "name": {
           "description": "`[a-z0-9][a-z0-9-]{0,63}`, unique in the plugin.",
@@ -4516,6 +4547,14 @@
         "use"
       ],
       "type": "object"
+    },
+    "CommandInput": {
+      "description": "What selection context a client may bind into a command's arguments by name (fc §3.8).",
+      "enum": [
+        "none",
+        "selection"
+      ],
+      "type": "string"
     },
     "CommandOut": {
       "description": "What a command returns, at most one envelope line (1 MiB). `tx` is committed by the host\nunder the invoker with `baseRev = rev` and `via` set by the host only; plugins propose,\nfin-core decides (spec §2.5).",
@@ -9345,6 +9384,35 @@
       },
       "type": "object"
     },
+    "FilterCase": {
+      "description": "A partition filter case, as exported.",
+      "properties": {
+        "allowed": {
+          "type": "boolean"
+        },
+        "filterSees": {
+          "description": "`false` for a navigation that makes no request (`data:`, `blob:`): the filter never sees\nit, so the navigation guard must refuse it.",
+          "type": "boolean"
+        },
+        "instancePackage": {
+          "$ref": "#/$defs/InstancePackage"
+        },
+        "requestUrl": {
+          "type": "string"
+        },
+        "resourceType": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "instancePackage",
+        "requestUrl",
+        "resourceType",
+        "allowed",
+        "filterSees"
+      ],
+      "type": "object"
+    },
     "FinEndpoint": {
       "description": "How `fin` inside the sandbox reaches `finisherd` (spec §8.2–8.4).",
       "oneOf": [
@@ -11076,6 +11144,22 @@
       ],
       "type": "object"
     },
+    "HeaderRow": {
+      "description": "One response header.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "type": "object"
+    },
     "Hello": {
       "description": "`hello` (Decisions 3, 8). A worker names its `family`, `kinds` and `warm`; a helper its\nhelper `kind` and `id`. `envelope` is [`crate::envelope_id`] (bundled processes must send\nit; plugin processes may omit it); `selfSandbox` the profile applied (Decision 9a).",
       "properties": {
@@ -11638,6 +11722,30 @@
       ],
       "type": "object"
     },
+    "HostFilterCase": {
+      "description": "A host-session filter case, as exported.",
+      "properties": {
+        "allowed": {
+          "type": "boolean"
+        },
+        "finisherdOrigin": {
+          "type": "string"
+        },
+        "requestUrl": {
+          "type": "string"
+        },
+        "resourceType": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "finisherdOrigin",
+        "requestUrl",
+        "resourceType",
+        "allowed"
+      ],
+      "type": "object"
+    },
     "HostMethod": {
       "description": "The host methods: host API 1.1's and 8C's.",
       "oneOf": [
@@ -11802,6 +11910,22 @@
           "type": "object"
         }
       ]
+    },
+    "HostOriginCase": {
+      "description": "An origin case, as exported.",
+      "properties": {
+        "accepted": {
+          "type": "boolean"
+        },
+        "finisherdOrigin": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "finisherdOrigin",
+        "accepted"
+      ],
+      "type": "object"
     },
     "HttpMethod": {
       "enum": [
@@ -12292,6 +12416,22 @@
         "source",
         "treeHash",
         "dir"
+      ],
+      "type": "object"
+    },
+    "InstancePackage": {
+      "description": "An instance's package: its id and tree hash (hex, as fin-registry stores it).",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "treeHash": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "treeHash"
       ],
       "type": "object"
     },
@@ -14592,6 +14732,31 @@
         }
       ]
     },
+    "Keybinding": {
+      "additionalProperties": false,
+      "description": "One keybinding in `contributes.ui.keybindings` or inside a `Keymap` (fc §5.5): carries no\nlabel, title, or icon (`deny_unknown_fields`).",
+      "properties": {
+        "action": {
+          "description": "Shell action id (never a trust action).",
+          "type": "string"
+        },
+        "chord": {
+          "description": "Platform-neutral chord (`mod+shift+k`, `space`).",
+          "type": "string"
+        },
+        "command": {
+          "description": "Target command (bare own command or `plugin:<id>/<name>`). Exactly one of `command` and\n`action`.",
+          "type": "string"
+        },
+        "when": {
+          "$ref": "#/$defs/UiExpr"
+        }
+      },
+      "required": [
+        "chord"
+      ],
+      "type": "object"
+    },
     "Keyframe": {
       "description": "A keyframe; `at` is relative to the item's start (plan 4C Decision 13). `id` (`kf<n>`) is\nstable (spec §5.12): unique within the item, kept by trims, moves and splits.",
       "properties": {
@@ -14698,6 +14863,37 @@
         "path",
         "value",
         "interp"
+      ],
+      "type": "object"
+    },
+    "Keymap": {
+      "additionalProperties": false,
+      "description": "A named, complete or partial keymap selectable through `ui.keymap` (fc §5.5).",
+      "properties": {
+        "bindings": {
+          "description": "The keymap's bindings (may rebind taken chords, never reserved ones).",
+          "items": {
+            "$ref": "#/$defs/Keybinding"
+          },
+          "type": "array"
+        },
+        "extends": {
+          "description": "Optional base keymap reference (`default` or `@publisher/pack:name`) for partial keymaps.",
+          "type": "string"
+        },
+        "name": {
+          "description": "`[a-z0-9][a-z0-9-]{0,63}`, unique among the pack's keymaps.",
+          "type": "string"
+        },
+        "title": {
+          "description": "A message key in the `en` catalogue for the keymap's display name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "title",
+        "bindings"
       ],
       "type": "object"
     },
@@ -18194,6 +18390,63 @@
       ],
       "type": "object"
     },
+    "MediaTypeRow": {
+      "description": "One served extension.",
+      "properties": {
+        "contentType": {
+          "type": "string"
+        },
+        "ext": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ext",
+        "contentType"
+      ],
+      "type": "object"
+    },
+    "MenuEntry": {
+      "additionalProperties": false,
+      "description": "One entry in `contributes.ui.menus` (fc §5.5): places one of the pack's own commands or a\nshell action, with no label, title, or icon override.",
+      "properties": {
+        "action": {
+          "description": "A shell action id (`timeline.clip.split`, `transport.play`), never a trust action.",
+          "type": "string"
+        },
+        "args": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Bind"
+          },
+          "description": "Host-context bindings for command arguments, ids only (valid only with `command`).",
+          "type": "object"
+        },
+        "command": {
+          "description": "One of the plugin's own commands (bare name or `plugin:<own-id>/<name>`). Exactly one of\n`command` and `action`.",
+          "type": "string"
+        },
+        "group": {
+          "description": "Optional visual group name (`[a-z0-9][a-z0-9-]{0,63}`).",
+          "type": "string"
+        },
+        "order": {
+          "description": "Optional sort order within the group.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "when": {
+          "$ref": "#/$defs/UiExpr"
+        },
+        "where": {
+          "description": "Where the entry appears: `palette`, `context:<target>`, or `toolbar:<zone>`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "where"
+      ],
+      "type": "object"
+    },
     "MergeReport": {
       "additionalProperties": false,
       "description": "The answer of [`Store::merge`](crate::Store::merge): merge group `merge_id`'s records on\nthe target, in order (or planned and rolled back, `dry_run`); `merged`: the source txIds\nthey copy; `skipped`: the candidates that conflict and were left on the source (with\n`skipConflicting`; they are offered again by the next merge); `excluded`: source records\nnever offered (`DROPPED`, `UNDOES_TARGET_RECORDS`); `not_included`: the origin roots of the\ncandidates the merge's `include` and `sourceUpTo` left on the source, oldest first (plan 5E\nDecision 6; omitted when empty); `present`: the source txIds left out as already present\nbecause the target's assets hold the values their `asset.hash` and `asset.update` ops set\n(arch D40, #639; omitted when empty); `source_state`: the source branch's state after\nthe merge; `origins`: `merged` with the records their `origin` chains lead to (a copy of a\ncopy), first seen first (7A Decision 27). A retry of a committed merge answers from the\nlog: its records and their origins, `skipped`, `excluded`, `not_included` and `present` empty,\n`dry_run` false.\nNothing left to merge is an empty answer, not an error.",
@@ -20489,6 +20742,10 @@
           ],
           "description": "Preferred size in the host's density units (fc §5.16)."
         },
+        "revealable": {
+          "description": "Whether an agent or command may ask clients to show this pane via `ui.reveal` (fc §5.15).\nAbsent defaults to `false`. Host feature `field:ui.surfaces[].revealable`.",
+          "type": "boolean"
+        },
         "state": {
           "$ref": "#/$defs/SchemaSubset"
         },
@@ -20516,6 +20773,108 @@
         "id",
         "title",
         "tree"
+      ],
+      "type": "object"
+    },
+    "PanelTables": {
+      "description": "The panel tables as data (the schema export's `x-panel`).",
+      "properties": {
+        "filterCases": {
+          "items": {
+            "$ref": "#/$defs/FilterCase"
+          },
+          "type": "array"
+        },
+        "frameHeaders": {
+          "items": {
+            "$ref": "#/$defs/HeaderRow"
+          },
+          "type": "array"
+        },
+        "frameOrigin": {
+          "type": "string"
+        },
+        "framePanelOriginToken": {
+          "type": "string"
+        },
+        "frameScheme": {
+          "type": "string"
+        },
+        "hostAppOrigin": {
+          "type": "string"
+        },
+        "hostFilterCases": {
+          "items": {
+            "$ref": "#/$defs/HostFilterCase"
+          },
+          "type": "array"
+        },
+        "hostOriginCases": {
+          "items": {
+            "$ref": "#/$defs/HostOriginCase"
+          },
+          "type": "array"
+        },
+        "hostReservedPrefix": {
+          "type": "string"
+        },
+        "hostStylesheetPath": {
+          "type": "string"
+        },
+        "mediaTypes": {
+          "items": {
+            "$ref": "#/$defs/MediaTypeRow"
+          },
+          "type": "array"
+        },
+        "panelHeaders": {
+          "items": {
+            "$ref": "#/$defs/HeaderRow"
+          },
+          "type": "array"
+        },
+        "panelScheme": {
+          "type": "string"
+        },
+        "resolverExcludes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "resolverRules": {
+          "type": "string"
+        },
+        "resourceTypes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "panelScheme",
+        "frameScheme",
+        "frameOrigin",
+        "hostAppOrigin",
+        "hostReservedPrefix",
+        "hostStylesheetPath",
+        "resolverRules",
+        "resolverExcludes",
+        "panelHeaders",
+        "frameHeaders",
+        "framePanelOriginToken",
+        "mediaTypes",
+        "resourceTypes",
+        "filterCases",
+        "hostOriginCases",
+        "hostFilterCases"
       ],
       "type": "object"
     },
@@ -22077,7 +22436,7 @@
     },
     "PlanWarning": {
       "additionalProperties": false,
-      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running), `previewApi\n{kinds}` (the preview contribution kinds it contributes, which the host may change in a\nminor, fc §3.14), `lowContrast {theme, roles, pairs}` (a theme whose resolved tokens fall\nbelow WCAG AA, fc §5.6; `pairs` lists each failing `{role, against, ratio, required}`).",
+      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running), `previewApi\n{kinds}` (the preview contribution kinds it contributes, which the host may change in a\nminor, fc §3.14), `lowContrast {theme, roles, pairs}` (a theme whose resolved tokens fall\nbelow WCAG AA, fc §5.6; `pairs` lists each failing `{role, against, ratio, required}`),\n`uiOnlySole {command}` (a `ui`-only command when the manifest exposes no\nanalyzer, slot or agent-callable read command, fc §5.15).",
       "properties": {
         "code": {
           "type": "string"
@@ -22929,6 +23288,14 @@
         }
       },
       "type": "object"
+    },
+    "PluginHold": {
+      "description": "A permission that lets a plugin send data out (`where.pluginHolds`, 8J Task 4).",
+      "enum": [
+        "net",
+        "secrets"
+      ],
+      "type": "string"
     },
     "PluginHookProject": {
       "description": "The project an event belongs to, as a plugin handler reads it: its id, never its folder\n(#439). An older host's `dir` is ignored.",
@@ -24782,6 +25149,51 @@
         "text"
       ],
       "type": "object"
+    },
+    "PromptBudget": {
+      "additionalProperties": false,
+      "description": "A saved prompt's budget: the session's limits (`0` allowed, as `agent.session.start`'s).",
+      "properties": {
+        "modelCallsPerRun": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "moneyMicros": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "toolCallsPerRun": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "wallMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "PromptDefault": {
+      "anyOf": [
+        {
+          "format": "int64",
+          "type": "integer"
+        },
+        {
+          "maxLength": 2000,
+          "type": "string"
+        }
+      ],
+      "description": "A parameter's default: an integer, or text (an `int`'s digits, an enum's value)."
     },
     "Provenance": {
       "description": "A session's provenance, as the agent-trace store stamps it on every content entry that is\nnot a session or a turn (those carry the same fields flat).",
@@ -27523,6 +27935,215 @@
         }
       ]
     },
+    "RoleBudget": {
+      "additionalProperties": false,
+      "description": "The role's budget: lower than the server's defaults, never higher.",
+      "properties": {
+        "modelCallsPerRun": {
+          "format": "uint64",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "moneyMicros": {
+          "format": "uint64",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "tokens": {
+          "format": "uint64",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "toolCallsPerRun": {
+          "format": "uint64",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "wallMs": {
+          "format": "uint64",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "RoleDefinition": {
+      "additionalProperties": false,
+      "description": "A role definition as its file writes it.",
+      "properties": {
+        "budget": {
+          "$ref": "#/$defs/RoleBudget"
+        },
+        "critic": {
+          "const": true,
+          "description": "Declares the critic (8J Task 5): only ever `true`.",
+          "type": "boolean"
+        },
+        "defaultMode": {
+          "$ref": "#/$defs/AgentMode"
+        },
+        "modeCeiling": {
+          "$ref": "#/$defs/AgentMode"
+        },
+        "models": {
+          "$ref": "#/$defs/RoleModels"
+        },
+        "name": {
+          "description": "The local name (`<pack>:<name>` is its qualified id).",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+          "type": "string"
+        },
+        "prompt": {
+          "$ref": "#/$defs/RolePrompt"
+        },
+        "rules": {
+          "items": {
+            "$ref": "#/$defs/RoleRule"
+          },
+          "type": "array"
+        },
+        "spawn": {
+          "$ref": "#/$defs/RoleSpawn"
+        },
+        "title": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "tools": {
+          "$ref": "#/$defs/RoleTools"
+        }
+      },
+      "required": [
+        "name",
+        "title",
+        "prompt",
+        "modeCeiling",
+        "defaultMode",
+        "models",
+        "rules",
+        "tools",
+        "budget"
+      ],
+      "type": "object"
+    },
+    "RoleModels": {
+      "additionalProperties": false,
+      "description": "The model a session of the role uses when the starter names none, per harness (and preset).",
+      "properties": {
+        "builtin": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "claudeCode": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "codex": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "local": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "RolePrompt": {
+      "additionalProperties": false,
+      "properties": {
+        "skills": {
+          "description": "`fin guide` topics.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "text": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "skills"
+      ],
+      "type": "object"
+    },
+    "RoleRule": {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "description": "A command glob (`render`, `asset.*`, `plugin:@acme/*`, `tool:Bash(curl *)`).",
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9_.:@/*() -]+$",
+          "type": "string"
+        },
+        "effect": {
+          "$ref": "#/$defs/RuleEffect"
+        },
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "where": {
+          "$ref": "#/$defs/RuleWhere"
+        }
+      },
+      "required": [
+        "id",
+        "effect",
+        "command"
+      ],
+      "type": "object"
+    },
+    "RoleSpawn": {
+      "additionalProperties": false,
+      "description": "The roles a session of this one may start as children.",
+      "properties": {
+        "maxChildren": {
+          "format": "uint8",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "roles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "roles"
+      ],
+      "type": "object"
+    },
+    "RoleTools": {
+      "additionalProperties": false,
+      "properties": {
+        "allow": {
+          "description": "Names of [`ROLE_TOOLS`], at least one (checked).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "allow"
+      ],
+      "type": "object"
+    },
     "RootState": {
       "description": "A root's state (Decision 17): `online` carries the identity measured now (its key may\ndiffer from the stored one when the change was confirmed harmless); every other state\nputs the library offline with its catalog intact (Decision 18).",
       "oneOf": [
@@ -27677,6 +28298,57 @@
         "key",
         "histogram"
       ],
+      "type": "object"
+    },
+    "RuleEffect": {
+      "enum": [
+        "allow",
+        "ask",
+        "deny"
+      ],
+      "type": "string"
+    },
+    "RuleWhere": {
+      "additionalProperties": false,
+      "description": "The conditions a rule applies under; all that are present must hold.",
+      "properties": {
+        "branch": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "bytesOver": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "costOver": {
+          "description": "Never in a role (`notSupported`, #185: no per-call cost estimate yet); kept in the type\nbecause the other layers read it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "minutesOver": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mode": {
+          "$ref": "#/$defs/AgentMode"
+        },
+        "pluginHolds": {
+          "description": "At least one, each once (checked).",
+          "items": {
+            "$ref": "#/$defs/PluginHold"
+          },
+          "type": "array"
+        },
+        "preset": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
       "type": "object"
     },
     "Runtime": {
@@ -28121,6 +28793,100 @@
         "reason"
       ],
       "type": "object"
+    },
+    "SavedPrompt": {
+      "additionalProperties": false,
+      "properties": {
+        "budget": {
+          "$ref": "#/$defs/PromptBudget"
+        },
+        "mode": {
+          "$ref": "#/$defs/AgentMode"
+        },
+        "name": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+          "type": "string"
+        },
+        "params": {
+          "description": "At most [`PROMPT_PARAMS_MAX`] (checked, not in the schema: an array bound would type it\nas tuples).",
+          "items": {
+            "$ref": "#/$defs/SavedPromptParam"
+          },
+          "type": "array"
+        },
+        "role": {
+          "description": "The role's local name.",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+          "type": "string"
+        },
+        "template": {
+          "maxLength": 20000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "title",
+        "role",
+        "mode",
+        "template",
+        "params"
+      ],
+      "type": "object"
+    },
+    "SavedPromptParam": {
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "$ref": "#/$defs/PromptDefault"
+        },
+        "max": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "min": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "name": {
+          "pattern": "^[a-z][A-Za-z0-9]{0,31}$",
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/SavedPromptParamType"
+        },
+        "values": {
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ],
+      "type": "object"
+    },
+    "SavedPromptParamType": {
+      "enum": [
+        "int",
+        "string",
+        "enum"
+      ],
+      "type": "string"
     },
     "ScanBatch": {
       "additionalProperties": false,
@@ -30724,7 +31490,7 @@
     },
     "TestQosParams": {
       "additionalProperties": false,
-      "description": "`test.qos`: reports its QoS class at the start (`before`), sends one progress, then\nwaits (checking cancel) until a `promote` raised it to utility or `waitMs` passed.",
+      "description": "`test.qos`: reports its QoS class at the start (`before`), sends one progress, then\nwaits (checking cancel) until a `promote` raised it to utility or `waitMs` passed\n(without it, 120 s: a hang backstop for a test that waits for its `promote`).",
       "properties": {
         "waitMs": {
           "format": "uint64",
@@ -30732,9 +31498,6 @@
           "type": "integer"
         }
       },
-      "required": [
-        "waitMs"
-      ],
       "type": "object"
     },
     "TestQosResult": {
@@ -32419,13 +33182,41 @@
     "UiAction": {
       "type": "object"
     },
+    "UiCard": {
+      "additionalProperties": false,
+      "description": "One conversation card (`ui.surfaces.cards`).",
+      "properties": {
+        "for": {
+          "description": "The plugin's own command whose result the card renders, by name.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/SchemaSubset"
+        },
+        "tree": {
+          "description": "The tree, in the closed vocabulary; `{state}` bindings read the command's result.",
+          "items": {
+            "$ref": "#/$defs/Element"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "for",
+        "tree",
+        "state"
+      ],
+      "type": "object"
+    },
     "UiContributions": {
       "additionalProperties": false,
       "description": "`contributes.ui`: the UI contributions by surface.",
       "properties": {
         "editors": {
           "description": "Kind `ui.editors`.",
-          "items": true,
+          "items": {
+            "$ref": "#/$defs/UiEditor"
+          },
           "type": "array"
         },
         "handles": {
@@ -32444,12 +33235,16 @@
         },
         "keybindings": {
           "description": "Kind `ui.keybindings`.",
-          "items": true,
+          "items": {
+            "$ref": "#/$defs/Keybinding"
+          },
           "type": "array"
         },
         "keymaps": {
           "description": "Kind `ui.keymaps`.",
-          "items": true,
+          "items": {
+            "$ref": "#/$defs/Keymap"
+          },
           "type": "array"
         },
         "layouts": {
@@ -32461,7 +33256,9 @@
         },
         "menus": {
           "description": "Kind `ui.menus`.",
-          "items": true,
+          "items": {
+            "$ref": "#/$defs/MenuEntry"
+          },
           "type": "array"
         },
         "overlays": {
@@ -32474,7 +33271,9 @@
         },
         "panels": {
           "description": "Kind `ui.panels`.",
-          "items": true,
+          "items": {
+            "$ref": "#/$defs/UiPanel"
+          },
           "type": "array"
         },
         "railItems": {
@@ -32507,6 +33306,43 @@
           "type": "array"
         }
       },
+      "type": "object"
+    },
+    "UiEditor": {
+      "additionalProperties": false,
+      "description": "One editor.",
+      "properties": {
+        "for": {
+          "description": "`slot:<qualified slot>`, `item:<kind>` or `artifact:<kind>`.",
+          "type": "string"
+        },
+        "id": {
+          "description": "A surface id, unique among the plugin's surfaces.",
+          "type": "string"
+        },
+        "surface": {
+          "description": "The id of one of the plugin's panes or panels.",
+          "type": "string"
+        },
+        "title": {
+          "description": "A message key.",
+          "type": "string"
+        },
+        "zones": {
+          "description": "The dock zones it may occupy, at least one.",
+          "items": {
+            "$ref": "#/$defs/DockZone"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "for",
+        "surface",
+        "zones"
+      ],
       "type": "object"
     },
     "UiExpr": {
@@ -32610,6 +33446,66 @@
       },
       "type": "object"
     },
+    "UiPanel": {
+      "additionalProperties": false,
+      "description": "One panel.",
+      "properties": {
+        "commands": {
+          "description": "The plugin's own commands it may run (`command.run`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "entry": {
+          "description": "The panel document: a relative path to an `.html` file of the package.",
+          "type": "string"
+        },
+        "id": {
+          "description": "A surface id, unique among the plugin's surfaces.",
+          "type": "string"
+        },
+        "keepAlive": {
+          "description": "Whether the instance outlives its hidden view (default `false`).",
+          "type": "boolean"
+        },
+        "minSize": {
+          "$ref": "#/$defs/DensitySize"
+        },
+        "preferredSize": {
+          "$ref": "#/$defs/DensitySize"
+        },
+        "revealable": {
+          "description": "Whether `ui.reveal` may ask clients to show it (fc §5.15; default `false`). Host feature\n`field:ui.surfaces[].revealable`.",
+          "type": "boolean"
+        },
+        "title": {
+          "description": "A message key.",
+          "type": "string"
+        },
+        "uses": {
+          "description": "The bridge methods it calls ([`BRIDGE_METHODS`]); the server refuses any other.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "zones": {
+          "description": "The dock zones it may occupy, at least one ([`DockZone`] names; anything else, a layer\nover the preview among them, is refused).",
+          "items": {
+            "$ref": "#/$defs/DockZone"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "entry",
+        "zones"
+      ],
+      "type": "object"
+    },
     "UiSelection": {
       "additionalProperties": false,
       "description": "fin-node's answer: each half names the contribution it selected, or why it fell back.",
@@ -32695,7 +33591,9 @@
         },
         "cards": {
           "description": "Kind `ui.surfaces.cards`.",
-          "items": true,
+          "items": {
+            "$ref": "#/$defs/UiCard"
+          },
           "type": "array"
         },
         "panes": {
@@ -32720,10 +33618,22 @@
       "type": "object"
     },
     "UiTables": {
-      "description": "The closed tables of declarative surfaces, themes and dock zones.",
+      "description": "The closed tables of declarative surfaces, themes, dock zones, gestures, overlays, menus,\nchords, and icons.",
       "properties": {
         "baseThemes": {
           "$ref": "#/$defs/BaseThemesTable"
+        },
+        "chordKeys": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "chordModifiers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "clipAs": {
           "items": {
@@ -32735,6 +33645,18 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "commandCategories": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "contextIdPaths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "contextPaths": {
           "items": {
@@ -32781,6 +33703,12 @@
           },
           "type": "array"
         },
+        "icons": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "laneMarksMax": {
           "format": "uint32",
           "minimum": 0,
@@ -32810,6 +33738,21 @@
           },
           "type": "array"
         },
+        "menuLocations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "panelEscapeChord": {
+          "type": "string"
+        },
+        "reservedChords": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "reservedElements": {
           "items": {
             "type": "string"
@@ -32828,6 +33771,18 @@
           },
           "type": "array"
         },
+        "toolbarZones": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "trustActions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "version": {
           "format": "uint32",
           "minimum": 0,
@@ -32838,6 +33793,7 @@
         "version",
         "expr",
         "contextPaths",
+        "contextIdPaths",
         "liveSources",
         "elements",
         "reservedElements",
@@ -32847,6 +33803,15 @@
         "lockedTokens",
         "dockZones",
         "baseThemes",
+        "commandCategories",
+        "icons",
+        "menuLocations",
+        "toolbarZones",
+        "chordModifiers",
+        "chordKeys",
+        "reservedChords",
+        "panelEscapeChord",
+        "trustActions",
         "spaces",
         "gestures",
         "gestureOptions",
@@ -34708,6 +35673,937 @@
     "version": 1
   },
   "x-minReaderSchema": 14,
+  "x-panel": {
+    "filterCases": [
+      {
+        "allowed": true,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": true,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/app.js",
+        "resourceType": "script"
+      },
+      {
+        "allowed": true,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/style.css",
+        "resourceType": "stylesheet"
+      },
+      {
+        "allowed": true,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/img/logo.png",
+        "resourceType": "image"
+      },
+      {
+        "allowed": true,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/fonts/a.woff2",
+        "resourceType": "font"
+      },
+      {
+        "allowed": true,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/other.html?tab=2#top",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": true,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/_finisher/base/v1.css",
+        "resourceType": "stylesheet"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/panel.html",
+        "resourceType": "mainFrame"
+      },
+      {
+        "allowed": true,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-frame://shell/frame.html",
+        "resourceType": "mainFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-frame://shell/frame.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-frame://shell/frame.css",
+        "resourceType": "stylesheet"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-frame://shell/frame.html",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-frame://other/frame.html",
+        "resourceType": "mainFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://x@h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://@acme/storyboard/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme:8443/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel:///ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "FIN-PANEL://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://yd764aareizuivlgo6ejtkv3zto657yacerdgrcvmz3yrgnkxpga.tool.other/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://yd764aareizuivlgo6ejtkv3zto657yacerdgrcvmz3yrgnkxpga.storyboard.acme/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme.evil/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://evil.h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@other/tool",
+          "treeHash": "c0ffee00112233445566778899aabbccddeeff00112233445566778899aabbcc"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": true,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@other/tool",
+          "treeHash": "c0ffee00112233445566778899aabbccddeeff00112233445566778899aabbcc"
+        },
+        "requestUrl": "fin-panel://yd764aareizuivlgo6ejtkv3zto657yacerdgrcvmz3yrgnkxpga.tool.other/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/../../yd764aareizuivlgo6ejtkv3zto657yacerdgrcvmz3yrgnkxpga.tool.other/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/%2e%2e/%2E%2E/secret.js",
+        "resourceType": "script"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui%2fpanel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui\\..\\x.js",
+        "resourceType": "script"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/./panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "http://127.0.0.1:7777/rpc",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "ws://127.0.0.1:7777/rpc",
+        "resourceType": "webSocket"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "http://localhost:7777/panel/x.js",
+        "resourceType": "script"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "https://example.com/beacon",
+        "resourceType": "ping"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "https://example.com/",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "https://example.com/x.png",
+        "resourceType": "image"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "fin-app://shell/index.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "file:///etc/passwd",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "javascript:alert(1)",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": true,
+        "filterSees": true,
+        "instancePackage": {
+          "id": "@puuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuub/naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaae",
+          "treeHash": "0000000000000000000000000000000000000000000000000000000000000001"
+        },
+        "requestUrl": "fin-panel://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaq.naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaae.puuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuub/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": false,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "data:text/html,<p>out</p>",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "filterSees": false,
+        "instancePackage": {
+          "id": "@acme/storyboard",
+          "treeHash": "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef"
+        },
+        "requestUrl": "blob:fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/2f0b6c1e-3a1d-4e57-9d8a-1c2b3d4e5f60",
+        "resourceType": "subFrame"
+      }
+    ],
+    "frameHeaders": [
+      {
+        "name": "Content-Security-Policy",
+        "value": "default-src 'none'; style-src 'self'; frame-src {panelOrigin}; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+      },
+      {
+        "name": "X-Content-Type-Options",
+        "value": "nosniff"
+      },
+      {
+        "name": "X-DNS-Prefetch-Control",
+        "value": "off"
+      },
+      {
+        "name": "Permissions-Policy",
+        "value": "accelerometer=(), ambient-light-sensor=(), autoplay=(), bluetooth=(), camera=(), clipboard-read=(), clipboard-write=(), compute-pressure=(), display-capture=(), encrypted-media=(), fullscreen=(), gamepad=(), geolocation=(), gyroscope=(), hid=(), identity-credentials-get=(), idle-detection=(), local-fonts=(), magnetometer=(), microphone=(), midi=(), otp-credentials=(), payment=(), picture-in-picture=(), publickey-credentials-create=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), speaker-selection=(), storage-access=(), usb=(), web-share=(), window-management=(), xr-spatial-tracking=()"
+      },
+      {
+        "name": "Referrer-Policy",
+        "value": "no-referrer"
+      },
+      {
+        "name": "Cache-Control",
+        "value": "no-store"
+      }
+    ],
+    "frameOrigin": "fin-frame://shell",
+    "framePanelOriginToken": "{panelOrigin}",
+    "frameScheme": "fin-frame",
+    "hostAppOrigin": "fin-app://shell",
+    "hostFilterCases": [
+      {
+        "allowed": true,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "fin-app://shell/index.html",
+        "resourceType": "mainFrame"
+      },
+      {
+        "allowed": true,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "fin-app://shell/assets/app.js",
+        "resourceType": "script"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "fin-app://other/index.html",
+        "resourceType": "mainFrame"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "fin-app://shell/../x",
+        "resourceType": "mainFrame"
+      },
+      {
+        "allowed": true,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "http://127.0.0.1:7777/auth/token",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": true,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "ws://127.0.0.1:7777/rpc",
+        "resourceType": "webSocket"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "https://127.0.0.1:7777/auth/token",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "wss://127.0.0.1:7777/rpc",
+        "resourceType": "webSocket"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "http://127.0.0.1:7778/auth/token",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "ws://127.0.0.1:7778/rpc",
+        "resourceType": "webSocket"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "http://127.0.0.1/",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "http://localhost:7777/rpc",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "http://[::1]:7777/rpc",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "http://u@127.0.0.1:7777/rpc",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "http://127.0.0.1:7777/a/../b",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "http://192.168.1.5:7777/",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "https://example.com/",
+        "resourceType": "mainFrame"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "https://example.com/x.js",
+        "resourceType": "script"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "file:///etc/hosts",
+        "resourceType": "mainFrame"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "ftp://127.0.0.1:7777/",
+        "resourceType": "other"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "javascript:alert(1)",
+        "resourceType": "mainFrame"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "fin-panel://h6nayhjojnngs6ehs2s3jq6s4hyacerdgrcvmz3yrgnkxpgn33xq.storyboard.acme/ui/panel.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:7777",
+        "requestUrl": "fin-frame://shell/frame.html",
+        "resourceType": "subFrame"
+      },
+      {
+        "allowed": true,
+        "finisherdOrigin": "http://[::1]:7777",
+        "requestUrl": "http://[::1]:7777/rpc",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": true,
+        "finisherdOrigin": "http://[::1]:7777",
+        "requestUrl": "ws://[::1]:7777/rpc",
+        "resourceType": "webSocket"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://[::1]:7777",
+        "requestUrl": "http://127.0.0.1:7777/rpc",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": true,
+        "finisherdOrigin": "http://localhost:7777",
+        "requestUrl": "http://localhost:7777/rpc",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": true,
+        "finisherdOrigin": "http://localhost:7777",
+        "requestUrl": "ws://localhost:7777/rpc",
+        "resourceType": "webSocket"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://localhost:7777",
+        "requestUrl": "http://127.0.0.1:7777/rpc",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": true,
+        "finisherdOrigin": "https://192.168.1.20:7443",
+        "requestUrl": "https://192.168.1.20:7443/auth/token",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": true,
+        "finisherdOrigin": "https://192.168.1.20:7443",
+        "requestUrl": "wss://192.168.1.20:7443/rpc",
+        "resourceType": "webSocket"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "https://192.168.1.20:7443",
+        "requestUrl": "http://192.168.1.20:7443/auth/token",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "https://192.168.1.20:7443",
+        "requestUrl": "https://192.168.1.20:7444/auth/token",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "https://192.168.1.20:7443",
+        "requestUrl": "https://192.168.1.20/auth/token",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "https://192.168.1.20:7443",
+        "requestUrl": "http://127.0.0.1:7777/rpc",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": true,
+        "finisherdOrigin": "https://[2001:db8::5]:7443",
+        "requestUrl": "wss://[2001:db8::5]:7443/rpc",
+        "resourceType": "webSocket"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "https://[2001:db8::5]:7443",
+        "requestUrl": "wss://[2001:db8::6]:7443/rpc",
+        "resourceType": "webSocket"
+      },
+      {
+        "allowed": true,
+        "finisherdOrigin": "http://127.0.0.1:53111",
+        "requestUrl": "ws://127.0.0.1:53111/rpc",
+        "resourceType": "webSocket"
+      },
+      {
+        "allowed": true,
+        "finisherdOrigin": "http://[0:0:0:0:0:0:0:1]:1234",
+        "requestUrl": "http://[::1]:1234/rpc",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": true,
+        "finisherdOrigin": "http://[::1]:7777",
+        "requestUrl": "ws://[0:0:0:0:0:0:0:1]:7777/rpc",
+        "resourceType": "webSocket"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://localhost:7777",
+        "requestUrl": "http://LOCALHOST:7777/rpc",
+        "resourceType": "xhr"
+      },
+      {
+        "allowed": false,
+        "finisherdOrigin": "http://127.0.0.1:53111",
+        "requestUrl": "ws://127.0.0.1:7777/rpc",
+        "resourceType": "webSocket"
+      }
+    ],
+    "hostOriginCases": [
+      {
+        "accepted": true,
+        "finisherdOrigin": "http://127.0.0.1:7777"
+      },
+      {
+        "accepted": true,
+        "finisherdOrigin": "http://[::1]:7777"
+      },
+      {
+        "accepted": true,
+        "finisherdOrigin": "http://localhost:7777"
+      },
+      {
+        "accepted": true,
+        "finisherdOrigin": "http://127.0.0.1"
+      },
+      {
+        "accepted": true,
+        "finisherdOrigin": "https://192.168.1.20:7443"
+      },
+      {
+        "accepted": true,
+        "finisherdOrigin": "https://[2001:db8::5]:7443"
+      },
+      {
+        "accepted": true,
+        "finisherdOrigin": "http://127.0.0.1:53111"
+      },
+      {
+        "accepted": true,
+        "finisherdOrigin": "http://[0:0:0:0:0:0:0:1]:1234"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://[192.0.2.1::]:1"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://[::1:7777"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://finisherd.lan:7777"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "https://example.com"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://my-mac.local:7777"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://LOCALHOST:7777"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://0.0.0.0:7777"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://[::]:7777"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://127.1:7777"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://127.0.0.01:7777"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://127.0.0.1:7777/"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://127.0.0.1:7777/rpc"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://u@127.0.0.1:7777"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://127.0.0.1:0"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "http://127.0.0.1:70000"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "ws://127.0.0.1:7777"
+      },
+      {
+        "accepted": false,
+        "finisherdOrigin": "fin-app://shell"
+      }
+    ],
+    "hostReservedPrefix": "/_finisher/",
+    "hostStylesheetPath": "/_finisher/base/v1.css",
+    "mediaTypes": [
+      {
+        "contentType": "text/html; charset=utf-8",
+        "ext": "html"
+      },
+      {
+        "contentType": "text/javascript; charset=utf-8",
+        "ext": "js"
+      },
+      {
+        "contentType": "text/javascript; charset=utf-8",
+        "ext": "mjs"
+      },
+      {
+        "contentType": "text/css; charset=utf-8",
+        "ext": "css"
+      },
+      {
+        "contentType": "application/json",
+        "ext": "json"
+      },
+      {
+        "contentType": "text/plain; charset=utf-8",
+        "ext": "txt"
+      },
+      {
+        "contentType": "image/svg+xml",
+        "ext": "svg"
+      },
+      {
+        "contentType": "image/png",
+        "ext": "png"
+      },
+      {
+        "contentType": "image/jpeg",
+        "ext": "jpg"
+      },
+      {
+        "contentType": "image/jpeg",
+        "ext": "jpeg"
+      },
+      {
+        "contentType": "image/gif",
+        "ext": "gif"
+      },
+      {
+        "contentType": "image/webp",
+        "ext": "webp"
+      },
+      {
+        "contentType": "image/avif",
+        "ext": "avif"
+      },
+      {
+        "contentType": "font/woff",
+        "ext": "woff"
+      },
+      {
+        "contentType": "font/woff2",
+        "ext": "woff2"
+      },
+      {
+        "contentType": "font/ttf",
+        "ext": "ttf"
+      },
+      {
+        "contentType": "font/otf",
+        "ext": "otf"
+      }
+    ],
+    "panelHeaders": [
+      {
+        "name": "Content-Security-Policy",
+        "value": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; sandbox allow-scripts allow-forms; frame-ancestors fin-frame://shell"
+      },
+      {
+        "name": "X-Content-Type-Options",
+        "value": "nosniff"
+      },
+      {
+        "name": "X-DNS-Prefetch-Control",
+        "value": "off"
+      },
+      {
+        "name": "Permissions-Policy",
+        "value": "accelerometer=(), ambient-light-sensor=(), autoplay=(), bluetooth=(), camera=(), clipboard-read=(), clipboard-write=(), compute-pressure=(), display-capture=(), encrypted-media=(), fullscreen=(), gamepad=(), geolocation=(), gyroscope=(), hid=(), identity-credentials-get=(), idle-detection=(), local-fonts=(), magnetometer=(), microphone=(), midi=(), otp-credentials=(), payment=(), picture-in-picture=(), publickey-credentials-create=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), speaker-selection=(), storage-access=(), usb=(), web-share=(), window-management=(), xr-spatial-tracking=()"
+      },
+      {
+        "name": "Referrer-Policy",
+        "value": "no-referrer"
+      },
+      {
+        "name": "Cache-Control",
+        "value": "no-store"
+      }
+    ],
+    "panelScheme": "fin-panel",
+    "resolverExcludes": [
+      "127.0.0.1",
+      "::1",
+      "localhost"
+    ],
+    "resolverRules": "MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE ::1, EXCLUDE localhost",
+    "resourceTypes": [
+      "mainFrame",
+      "subFrame",
+      "stylesheet",
+      "script",
+      "image",
+      "font",
+      "object",
+      "xhr",
+      "ping",
+      "cspReport",
+      "media",
+      "webSocket",
+      "other"
+    ],
+    "version": 1
+  },
   "x-schemaVersion": 14,
   "x-ui": {
     "baseThemes": {
@@ -34796,6 +36692,87 @@
         "timeline-playhead": "#c92a2a"
       }
     },
+    "chordKeys": [
+      "a",
+      "b",
+      "c",
+      "d",
+      "e",
+      "f",
+      "g",
+      "h",
+      "i",
+      "j",
+      "k",
+      "l",
+      "m",
+      "n",
+      "o",
+      "p",
+      "q",
+      "r",
+      "s",
+      "t",
+      "u",
+      "v",
+      "w",
+      "x",
+      "y",
+      "z",
+      "0",
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+      "9",
+      "f1",
+      "f2",
+      "f3",
+      "f4",
+      "f5",
+      "f6",
+      "f7",
+      "f8",
+      "f9",
+      "f10",
+      "f11",
+      "f12",
+      "escape",
+      "enter",
+      "tab",
+      "space",
+      "backspace",
+      "delete",
+      "insert",
+      "up",
+      "down",
+      "left",
+      "right",
+      "home",
+      "end",
+      "pageup",
+      "pagedown",
+      "minus",
+      "equal",
+      "bracketleft",
+      "bracketright",
+      "backslash",
+      "semicolon",
+      "quote",
+      "backquote",
+      "comma",
+      "period",
+      "slash"
+    ],
+    "chordModifiers": [
+      "mod",
+      "shift",
+      "alt"
+    ],
     "clipAs": [
       "strip",
       "heat",
@@ -34804,6 +36781,28 @@
       "label"
     ],
     "clipMarksMax": 200,
+    "commandCategories": [
+      "analysis",
+      "audio",
+      "captions",
+      "color",
+      "edit",
+      "effects",
+      "export",
+      "import",
+      "media",
+      "navigation",
+      "project",
+      "text",
+      "timeline",
+      "view",
+      "workspace"
+    ],
+    "contextIdPaths": [
+      "selection.ids",
+      "project.id",
+      "branch.id"
+    ],
     "contextPaths": [
       "selection.kinds",
       "selection.count",
@@ -34880,6 +36879,79 @@
       "angle",
       "range"
     ],
+    "icons": [
+      "alert",
+      "bookmark",
+      "bot",
+      "camera",
+      "captions",
+      "check",
+      "clock",
+      "code",
+      "contrast",
+      "copy",
+      "crop",
+      "cut",
+      "download",
+      "external-link",
+      "eye",
+      "eye-off",
+      "file",
+      "film",
+      "filter",
+      "flag",
+      "folder",
+      "image",
+      "import",
+      "info",
+      "layers",
+      "layout",
+      "link",
+      "lock",
+      "mic",
+      "minus",
+      "move",
+      "music",
+      "palette",
+      "panel-bottom",
+      "panel-left",
+      "panel-right",
+      "paste",
+      "pause",
+      "pin",
+      "play",
+      "plug",
+      "plus",
+      "redo",
+      "refresh",
+      "save",
+      "scissors",
+      "search",
+      "settings",
+      "share",
+      "skip-back",
+      "skip-forward",
+      "sliders",
+      "sparkles",
+      "split",
+      "star",
+      "stop",
+      "tag",
+      "terminal",
+      "text",
+      "trash",
+      "trim",
+      "type",
+      "undo",
+      "unlock",
+      "upload",
+      "video",
+      "volume",
+      "volume-off",
+      "wand",
+      "waveform",
+      "x"
+    ],
     "laneMarksMax": 2000,
     "liveElements": [
       "text",
@@ -34949,6 +37021,39 @@
       "polygon",
       "label",
       "thumb"
+    ],
+    "menuLocations": [
+      "palette",
+      "context:item",
+      "context:asset",
+      "context:track",
+      "context:timeline",
+      "context:branch"
+    ],
+    "panelEscapeChord": "escape",
+    "reservedChords": [
+      "escape",
+      "mod+shift+p",
+      "mod+comma",
+      "mod+q",
+      "mod+w",
+      "mod+shift+i",
+      "mod+alt+i",
+      "mod+tab",
+      "mod+shift+tab",
+      "alt+tab",
+      "shift+alt+tab",
+      "alt+f4",
+      "alt+space",
+      "mod+space",
+      "mod+escape",
+      "mod+shift+escape",
+      "alt+escape",
+      "mod+alt+escape",
+      "mod+alt+delete",
+      "mod+shift+3",
+      "mod+shift+4",
+      "mod+shift+5"
     ],
     "reservedElements": [
       "view"
@@ -35180,6 +37285,26 @@
         "kind": "bool",
         "name": "motion-reduced"
       }
+    ],
+    "toolbarZones": [
+      "main",
+      "timeline",
+      "preview",
+      "inspector",
+      "transport"
+    ],
+    "trustActions": [
+      "trust.approve",
+      "trust.allow",
+      "trust.deny",
+      "trust.trust",
+      "trust.install",
+      "trust.permission.grant",
+      "trust.project.trust",
+      "trust.surface.edit",
+      "trust.confirm",
+      "trust.signin",
+      "trust.pair"
     ],
     "version": 2
   }
