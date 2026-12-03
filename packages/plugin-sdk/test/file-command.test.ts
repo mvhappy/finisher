@@ -190,7 +190,7 @@ describe("a file command plugin", () => {
     expect([end.error?.code, end.error?.details]).toEqual(["PLUGIN_OUTPUT_INVALID", { reason: "schema", rule: "receipt" }]);
     end = await runOne(d, runOf("https-receipt", "publish"));
     expect(end.value).toEqual({ direction: "publish", receipt: { url: "https://example.com/v/1", id: "1" } });
-    for (const url of ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,x", "http://example.com", "HTTPS://example.com", "https://", "https:///p", "https://a b", "https://a\\b", "https://a\n", "https://:", "https://:443/p", "https://a:x", "https://a:65536", "https://user@example.com", "https://example.com/\uFEFF", "https://example.com/\u202Egpj.exe", "https://[::1", "https://[::1]x", "https://a]b", "https://example.com/\u061Cx", "https://exam\u00ADple.com", "https://example.com/\u{E0041}", "https://a:1:2", ""]) {
+    for (const url of ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,x", "http://example.com", "HTTPS://example.com", "https://", "https:///p", "https://a b", "https://a\\b", "https://a\n", "https://:", "https://:443/p", "https://a:x", "https://a:65536", "https://user@example.com", "https://example.com/\uFEFF", "https://example.com/\u202Egpj.exe", "https://[::1", "https://[::1]x", "https://a]b", "https://[not-ip]/", "https://%/", "https://[]/", "https://example.com/\u061Cx", "https://exam\u00ADple.com", "https://example.com/\u{E0041}", "https://a:1:2", ""]) {
       expect(receiptUrlOk(url), url).toBe(false);
     }
     for (const url of ["https://example.com", "https://example.com/v/1?x=1#y", "https://例え.jp/動画", "https://example.com:8443/v", "https://[::1]:443/v"]) expect(receiptUrlOk(url), url).toBe(true);

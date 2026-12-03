@@ -69,7 +69,16 @@ pub fn receipt_url_ok(url: &str) -> bool {
             && p.bytes().all(|b| b.is_ascii_digit())
             && p.parse::<u32>().is_ok_and(|n| n <= 65535)
     });
-    !host.is_empty() && !authority.contains('@') && port_ok && !url.chars().any(refused_in_url)
+    // An IPv6 literal is hex digits, colons and dots; a name has no percent escape.
+    let host_ok = if authority.starts_with('[') {
+        host.contains(':')
+            && host
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.')
+    } else {
+        !host.is_empty() && !host.contains('%')
+    };
+    host_ok && !authority.contains('@') && port_ok && !url.chars().any(refused_in_url)
 }
 
 /// Whitespace, control characters, the invisible and bidi format characters, and `\\`.
@@ -228,7 +237,8 @@ impl<'de> Deserialize<'de> for FileReceipt {
             message: Option<String>,
         }
         // A map only (no `visit_seq`), read field by field so a repeated key stays an error for a
-        // raw-JSON reader (the host's own path re-serializes a parsed object, one value a key).
+        // raw-JSON reader. The worker wire and the host parse to a value first (the last of a
+        // repeated key wins), so there the value checked is the one used.
         struct Object;
         impl<'de> serde::de::Visitor<'de> for Object {
             type Value = Fields;

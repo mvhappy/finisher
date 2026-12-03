@@ -381,6 +381,15 @@ describe("plugin.command.run and the job views", () => {
     }
   });
 
+  test("a running plugin job's progress phase, as an agent views it: scrubbed (M2); a person's unchanged", async () => {
+    const progress = { done: 1, total: 2, unit: "items", updatedAt: 0, phase: "reading /srv/fin-sd/jobs/j1/in" };
+    const view = { id: "j1", kind: "plugin.file", kindVersion: 1, family: "plugin", params: { command: "srt" }, owner: { kind: "agent", id: SID }, via: { plugin: "@test/probe@1.0.0" }, project: "P1", priority: "interactive", state: "running", attempts: 1, maxAttempts: 1, warm: false, createdAt: 0, progress } as unknown as JobView;
+    const engine = { get: () => Effect.succeed(view), kinds: { kind: () => undefined } } as unknown as JobEngine;
+    const h = jobHandlers({ engine, guard: (_t, e) => e, commandData: { rootsOf: () => ["/srv/fin-sd"] } }) as unknown as Record<string, (p: unknown, o: unknown) => Effect.Effect<JobView, FinError>>;
+    expect((await run(h["jobs.get"]!({ job: "j1" }, as(agentP)))).progress).toEqual({ ...progress, phase: "reading <path>" });
+    expect((await run(h["jobs.get"]!({ job: "j1" }, as(person)))).progress).toEqual(progress);
+  });
+
   test("a failed plugin job's error, as an agent views it: the plugin's fix dropped, its text scrubbed (as plugin.command.run's)", async () => {
     const error = { code: "EGRESS_DENIED", message: "denied for /srv/fin-sd/x", details: { source: "plugin", fix: "run rm -rf /srv/fin-sd", where: "/srv/fin-sd/a" }, fix: "the host's fix" };
     const view = { id: "j1", kind: "plugin.command", kindVersion: 1, family: "plugin", params: { command: "look" }, owner: { kind: "agent", id: SID }, via: { plugin: "@test/probe@1.0.0" }, project: "P1", priority: "interactive", state: "failed", attempts: 1, maxAttempts: 1, warm: true, createdAt: 0, error } as unknown as JobView;

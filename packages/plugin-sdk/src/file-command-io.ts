@@ -51,7 +51,9 @@ export function receiptUrlOk(url: string): boolean {
   const authority = /^[^/?#]*/.exec(url.slice(8))![0];
   if (authority.includes("@")) return false;
   const m = /^(?:\[([^\]]*)\]|([^:[\]]*))(?::(\d{1,5}))?$/.exec(authority);
-  if (m === null || (m[1] ?? m[2] ?? "") === "") return false;
+  if (m === null) return false;
+  // An IPv6 literal is hex digits, colons and dots; a name has no percent escape.
+  if (m[1] !== undefined ? !/^[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*$/.test(m[1]) : m[2] === undefined || m[2] === "" || m[2].includes("%")) return false;
   return m[3] === undefined || Number(m[3]) <= 65535;
 }
 

@@ -11,7 +11,7 @@
 // a `plugin.analyze`, any job `via` a plugin) as a command's `data` is answered to it
 // (`plugins/host/command-data.ts`, 8J Task 3): scrubbed, spilled to its session's workspace when
 // large, so a job's result is never a way around the scrub; and its error as `plugin.command.run`
-// answers one (the plugin's fix dropped, the rest scrubbed). A plugin job's result is shown
+// answers one (the plugin's fix dropped, the rest scrubbed), and its progress phase scrubbed. A plugin job's result is shown
 // only once it succeeded (`checkedOnly`): before, it is the plugin's unchecked answer.
 import {
   type FinError,
@@ -164,12 +164,15 @@ function viewsFor(options: object, roots: readonly string[], data: CommandDataDe
   const who = () => (caller ??= callerOf(options));
   return (answered) => {
     const v = checkedOnly(answered);
-    if (pluginJob(v) && (v.result !== undefined || v.error !== undefined)) {
+    if (pluginJob(v) && (v.result !== undefined || v.error !== undefined || v.progress?.phase !== undefined)) {
       if (!who().agent) return Effect.succeed(v);
       const command = (v.params as { readonly command?: unknown } | null)?.command;
       // The run's own spill name (`command-run.ts`): a view of a command's data reuses its file.
       const ctx = dataCtx(data, who(), v.project, `${typeof command === "string" ? command : v.kind}-${v.id}`);
-      const failed = v.error === undefined ? v : { ...v, error: errorForAgent(v.error, ctx.scrub()) };
+      const scrub = ctx.scrub();
+      // The plugin's progress phase is its text too (M2).
+      const phased = v.progress?.phase === undefined ? v : { ...v, progress: { ...v.progress, phase: scrub(v.progress.phase) } };
+      const failed = phased.error === undefined ? phased : { ...phased, error: errorForAgent(phased.error, scrub) };
       if (v.result === undefined) return Effect.succeed(failed);
       return Effect.map(resultForAgent(v.result, ctx), (result) => ({ ...failed, result: result as JobView["result"] & {} }));
     }
