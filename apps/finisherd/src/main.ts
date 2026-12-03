@@ -60,6 +60,7 @@ import { CatalogsTag, layerCatalogs } from "./library/catalog/client.ts";
 import { LibraryServiceTag, libraryWiring } from "./library/layer.ts";
 import { makeMediaCache, MediaCacheTag, releaseAll } from "./media/cache.ts";
 import { AnalysesTag, makeAnalyses } from "./analysis/api.ts";
+import { awaitAnalyzerOffer } from "./analysis/choose.ts";
 import { locateOrt } from "./analysis/ort.ts";
 import { type AnalysisStages, makeAnalysisStages } from "./analysis/stage.ts";
 import { lazyModels, ModelsTag } from "./analysis/wiring.ts";
@@ -403,6 +404,9 @@ export const serve = ({
         Effect.sync(() => lazyModels({ serverData: realPathNative(serverData), db: controlStore.db, log: (m) => logSink("warning", m), stageOf: (sha) => analysisStages?.stageOf(sha) })),
         (m) => Effect.sync(() => m.close()),
       );
+      // The offer (`customise/wiring.ts`, below) is installed after the stages start: until then
+      // they, and a queued analysis's prepare, wait for it rather than run a forbidden analyzer.
+      awaitAnalyzerOffer();
       analysisStages = yield* Effect.acquireRelease(
         Effect.sync(() =>
           makeAnalysisStages({ libraries: library, indexer: catalogs.indexer, reader: catalogs.reader, analyses, rightsOf: (i, g) => plugins.host.rightsOf(i, g), entriesFor: (fp) => mediaCache.cache?.entriesFor({ fingerprint: fp }) ?? Promise.resolve([]), ort: () => locateOrt(), models, plugins: plugins.tables, log: (m) => logSink("warning", m) }),

@@ -20,7 +20,9 @@
 //   named analyzer of a plugin the project does not offer answers `PLUGIN_NOT_ENABLED_FOR_PROJECT
 //   {by}`; an unnamed choice passes it over. Without a project (a library file's analysis, Task
 //   11b) the offer is the server-wide one: `managed`'s `forbid.plugins` alone. `analyzersFor`
-//   itself stays the server's list.
+//   itself stays the server's list. A server that will install an offer says so first
+//   (`awaitAnalyzerOffer`, `main.ts`): until it is installed, `analyzerRefusal` (the library stage,
+//   a queued analysis's prepare, a plugin's submit) waits for it instead of refusing nothing.
 // - **`analyzerOfCall(rpc, params)`** names the analyzer and plugin an `analysis.run` /
 //   `analysis.runLibrary` call would run, by the same choice, synchronously (8J Task 4: `commandsOf`
 //   names the call `plugin:<id>/analyze:<analyzer>` for M5's `default.plugin-egress`): nothing for
@@ -77,11 +79,25 @@ export function analyzersFor(projectId: string | undefined): ReadonlyArray<Analy
 export type AnalyzerOffer = (projectId: string | undefined) => Effect.Effect<(pluginId: string) => FinError | undefined, FinError>;
 
 let offer: AnalyzerOffer | undefined;
+/** Set while an offer is announced and not installed yet (`awaitAnalyzerOffer`). */
+let announced: { readonly installed: Promise<void>; readonly resolve: () => void } | undefined;
+
+/** The server installs an offer later (`main.ts`, before its stages start): `analyzerRefusal` waits for it. */
+export function awaitAnalyzerOffer(): void {
+  if (offer !== undefined || announced !== undefined) return;
+  let resolve = () => {};
+  const installed = new Promise<void>((r) => {
+    resolve = r;
+  });
+  announced = { installed, resolve };
+}
 
 /** Installs the server's offer (8I Task 11a); the previous one is restored by the answer. */
 export function setAnalyzerOffer(next: AnalyzerOffer): () => void {
   const prev = offer;
   offer = next;
+  announced?.resolve();
+  announced = undefined;
   return () => {
     if (offer === next) offer = prev;
   };
@@ -155,7 +171,11 @@ export function offeredFor(projectId: string | undefined): Effect.Effect<{ reado
  * nothing is refused). The library stage (no project) and a plugin's own `job.submit` ask it.
  */
 export function analyzerRefusal(projectId: string | undefined): Effect.Effect<(pluginId: string) => FinError | undefined, FinError> {
-  return Effect.suspend(() => (offer === undefined ? Effect.succeed(() => undefined) : offer(projectId)));
+  return Effect.suspend(() => {
+    if (offer !== undefined) return offer(projectId);
+    const pending = announced;
+    return pending === undefined ? Effect.succeed(() => undefined) : Effect.andThen(Effect.promise(() => pending.installed), analyzerRefusal(projectId));
+  });
 }
 
 /** Decision 19's choice for `projectId`'s analyzers (frozen interface; `named`: the request's `analyzer`). */

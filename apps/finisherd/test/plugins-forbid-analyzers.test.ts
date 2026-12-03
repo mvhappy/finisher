@@ -6,7 +6,7 @@ import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { JobRights } from "@finisher/core-types";
 import { Effect, Exit } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
-import { setAnalyzerOffer } from "../src/analysis/choose.ts";
+import { analyzerRefusal, awaitAnalyzerOffer, setAnalyzerOffer } from "../src/analysis/choose.ts";
 import { kindRefused } from "../src/customise/offered.ts";
 import { ANALYZE_KIND } from "../src/jobs/kinds/analyze.ts";
 import { type JobSubmitDeps, makeJobSubmits } from "../src/plugins/host/job-submit.ts";
@@ -53,6 +53,22 @@ describe("job.submit of a plugin's own analyzer", () => {
     forbidden.clear();
     expect(Exit.isSuccess(await act(deps({ refused })))).toBe(true);
     expect(submitted).toHaveLength(1);
+  });
+
+  test("forbidden_at_start: an announced offer is waited for, never skipped (8I Task 11c review B2)", async () => {
+    // `main.ts` announces the offer before the stages start and installs it after: meanwhile a
+    // submit (and the stage's sync, a queued analysis's prepare: the same `analyzerRefusal`) waits.
+    awaitAnalyzerOffer();
+    let settled = false;
+    const pending = act(deps()).then((exit) => ((settled = true), exit));
+    const stage = Effect.runPromise(analyzerRefusal(undefined));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(settled).toBe(false);
+    expect(submitted).toEqual([]);
+    undo = setAnalyzerOffer((projectId) => Effect.succeed((id: string) => kindRefused(projectId, id, "analyzers")));
+    expect(failure(await pending).details).toMatchObject({ plugin: "@acme/speech", by: "managed", kind: "analyzers" });
+    expect((await stage)("@acme/speech")?.code).toBe("PLUGIN_NOT_ENABLED_FOR_PROJECT");
+    expect(submitted).toEqual([]);
   });
 
   test("an offer that cannot be read refuses the submit with its own error", async () => {
