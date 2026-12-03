@@ -44,8 +44,8 @@ pub(crate) fn rebuild(
         .iter()
         .filter(|s| s.scope == Scope::Style && s.path != "name")
     {
-        let v = get_style(style, spec.path)?;
-        if v != get_style(&base, spec.path)?
+        let v = get_style(style, &spec.path)?;
+        if v != get_style(&base, &spec.path)?
             && let Some(v) = v
         {
             set.insert(spec.path.to_string(), v);

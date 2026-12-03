@@ -68,11 +68,26 @@ export function countWaits(text, lang) {
 
 const git = (root, args) => spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 });
 
+/** This gate, by its path in the repository: waits added before it existed are not a change's. */
+export const GATE = "scripts/check-test-waits.mjs";
+
+/**
+ * `from`, or, when the gate did not exist there yet, the commit that brought it into HEAD's
+ * first-parent line (CI's base can be an older push: #228 summed every lane's waits since 30 Nov,
+ * all added before the gate landed on 1 Dec). A tree that never had the gate keeps `from`.
+ */
+export function sinceTheRule(root, from) {
+  if (git(root, ["cat-file", "-e", `${from}:${GATE}`]).status === 0) return from;
+  const added = git(root, ["log", "--first-parent", "--diff-filter=A", "--format=%H", "HEAD", "--", GATE]).stdout.trim().split("\n").filter(Boolean);
+  const start = added.at(-1); // the oldest: the gate's first arrival on this line
+  return start && git(root, ["merge-base", "--is-ancestor", from, start]).status === 0 ? start : from;
+}
+
 /** The violations of the change from `base` (a commit) to the working tree, or `{ error }`. */
 export function violationsSince(root, base) {
   const mb = git(root, ["merge-base", base, "HEAD"]);
   if (mb.status !== 0) return { error: `check-test-waits: no merge base of ${base} and HEAD (a shallow clone? fetch the whole history)` };
-  const from = mb.stdout.trim();
+  const from = sinceTheRule(root, mb.stdout.trim());
   const changed = git(root, ["diff", "--name-only", "--no-renames", from, "--"]);
   const added = git(root, ["ls-files", "--others", "--exclude-standard"]);
   if (changed.status !== 0 || added.status !== 0) return { error: `check-test-waits: git diff failed: ${changed.stderr}${added.stderr}` };

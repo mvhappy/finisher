@@ -30,8 +30,8 @@ pub(crate) fn not_spec_only(mut e: CoreError) -> CoreError {
 
 /// [`check_shape`] then [`check_range`], at the spec's own path.
 pub fn validate(spec: &ParamSpec, value: &ParamValue) -> Result<(), CoreError> {
-    check_shape(spec, spec.path, value)?;
-    check_range(spec, spec.path, value)
+    check_shape(spec, &spec.path, value)?;
+    check_range(spec, &spec.path, value)
 }
 
 /// The value's shape (structural): its variant, an enum name, a colour's form, a canonical
@@ -44,7 +44,7 @@ pub fn check_shape(spec: &ParamSpec, path: &str, value: &ParamValue) -> Result<(
         | (ParamType::Vec2 { .. }, ParamValue::Vec2(_))
         | (ParamType::Text { .. }, ParamValue::Text(_))
         | (ParamType::AssetRef { .. }, ParamValue::Asset { .. }) => true,
-        (ParamType::Enum { values }, ParamValue::Text(s)) => values.contains(&s.as_str()),
+        (ParamType::Enum { values }, ParamValue::Text(s)) => values.iter().any(|v| v == s),
         (ParamType::Color, ParamValue::Text(s)) => is_colour(s),
         (ParamType::Time { .. } | ParamType::Rational { .. }, ParamValue::Text(s)) => {
             s.parse::<Rational>().is_ok()
@@ -83,7 +83,10 @@ pub fn check_shape(spec: &ParamSpec, path: &str, value: &ParamValue) -> Result<(
 /// `{path, value, min, max, unit}` with the spec's fix text, [`SPEC_ONLY`]. Assumes
 /// [`check_shape`] passed.
 pub fn check_range(spec: &ParamSpec, path: &str, value: &ParamValue) -> Result<(), CoreError> {
-    let unit = spec.unit.map_or(String::new(), |u| format!(" {u}"));
+    let unit = spec
+        .unit
+        .as_ref()
+        .map_or(String::new(), |u| format!(" {u}"));
     let out = |shown: String, v: Value, min: Value, max: Value, bounds: String| {
         spec_only(
             CoreError::new("INVALID_RANGE", format!("{path} {shown} is {bounds}{unit}"))
@@ -229,8 +232,8 @@ pub(crate) fn fill(spec: &ParamSpec, path: &str) -> String {
     let (min, max) = match &spec.ty {
         ParamType::Number { min, max } => (min.to_string(), max.to_string()),
         ParamType::Vec2 { min, max } => (vec2(*min), vec2(*max)),
-        ParamType::Time { min } => (min.unwrap_or("").to_string(), String::new()),
-        ParamType::Rational { min, max } => ((*min).to_string(), (*max).to_string()),
+        ParamType::Time { min } => (min.as_deref().unwrap_or("").to_string(), String::new()),
+        ParamType::Rational { min, max } => (min.to_string(), max.to_string()),
         ParamType::Size { min, max } => (min.to_string(), max.to_string()),
         ParamType::Text { max_len } => ("0".into(), max_len.to_string()),
         _ => (String::new(), String::new()),
@@ -238,7 +241,7 @@ pub(crate) fn fill(spec: &ParamSpec, path: &str) -> String {
     spec.fix
         .replace("{min}", &min)
         .replace("{max}", &max)
-        .replace("{unit}", spec.unit.unwrap_or(""))
+        .replace("{unit}", spec.unit.as_deref().unwrap_or(""))
         .replace("{path}", path)
 }
 
