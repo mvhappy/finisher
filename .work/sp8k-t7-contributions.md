@@ -8,7 +8,8 @@ Status:
 - Rejected (in the land entry): by-path swap-and-restore races (need write access to the user's own package folder, an ancestor or the file; fc §5.8, pl §24.4); transient read_dir I/O mapped to "no manifest" (pre-existing class: read errors already were).
 
 Next step:
-- `land submit --lane a --task 917 --skip-check`, report the entry id and SHA to lane a.
+- Rejected by the land runner: conflicts with lane d's sp8l-t7-file-rpc (#940) in fin-plugin-api tests/handbook.rs, tests/host_api_features.rs, docs/plugins/host-features.md. Wait for it: landed -> merge integration keeping both sides, rerun gates, land-plan, cargo fin-errors + fin-plugin-api, T7/customise/agent vitest on t3code, resubmit; rejected -> resubmit as is.
+- On that re-merge, if a-189-sandbox-ready has landed: a `docs(sandbox):` commit recording the owner decision (2026-12-03, #189: macOS hook profile stays on by default; hook row 22 denied / 0 uncontrolled, e2e hooks PASS, launcher p95 55.5 ms vs 100 ms) in spec 7 §25.3 and READY's doc in fin-sandbox status.rs. Not landed -> skip, tell lane a.
 
 Blockers/questions:
 - None.
