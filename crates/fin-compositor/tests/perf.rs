@@ -10,7 +10,7 @@
 // Timings only: `Instant` is native here (clippy.toml keeps it out of the library, 6F Task 8).
 #![allow(clippy::disallowed_methods)]
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::time::Instant;

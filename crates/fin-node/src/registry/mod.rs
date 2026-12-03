@@ -18,6 +18,7 @@ mod content;
 mod host;
 mod lifecycle;
 mod log;
+mod manifest_read;
 mod provenance;
 mod registries;
 mod ui;
@@ -27,7 +28,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use fin_core::CoreError;
-use fin_plugin_api::PluginId;
+use fin_plugin_api::{MANIFEST_FILE, PluginId};
 use fin_registry::plan::{Accept, InstalledPlugin, PlanInput, PlanRequest, SourceKind, make_plan};
 use fin_registry::{RegistryError, Store, SystemClock};
 use napi::bindgen_prelude::*;
@@ -38,6 +39,7 @@ use serde_json::json;
 use crate::worker::Worker;
 use crate::{encode, guarded, reject};
 use log::{About, action_name, lifecycle};
+use manifest_read::manifest_bytes;
 
 fn core(e: RegistryError) -> CoreError {
     CoreError {
@@ -530,7 +532,9 @@ fn remove(
 
 /// Validates the unpacked plugin in `dir` (`source`: `registry`, the default, `bundled`, `dev`
 /// or `local`, a person's own pack; optional `server_data` for installed font catalogs); resolves
-/// to the `ValidationReport` JSON. Offline: nothing is fetched or run.
+/// to the `ValidationReport` JSON, or rejects with `IO_ERROR` when the manifest is there but cannot
+/// be read (a transient error is never reported as a missing manifest). Offline: nothing is
+/// fetched or run.
 #[napi(catch_unwind, ts_return_type = "Promise<string>")]
 pub fn validate_manifest<'e>(
     env: &'e Env,
@@ -554,6 +558,14 @@ pub fn validate_manifest<'e>(
             }
         };
         let root = PathBuf::from(&dir);
+        // A manifest that is there but cannot be read rejects (8I Task 7): a person's packs keep
+        // reports, and a transient error must not be kept as "missing".
+        if let Err(e) = manifest_bytes(&root) {
+            return Err(reject(
+                CoreError::new("IO_ERROR", format!("{dir}: {MANIFEST_FILE}: {e}"))
+                    .with_details(json!({ "path": MANIFEST_FILE, "reason": "read" })),
+            ));
+        }
         let report = host::validate_dir(&root, source, node, server_data.as_deref());
         encode(&report)
     })

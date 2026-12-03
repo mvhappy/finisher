@@ -2,7 +2,7 @@
 //! compositors: straight display-encoded colour mapped from the domain to `[0, size − 1]`,
 //! trilinear over the 8 corners, mixed with the input by `intensity`, alpha kept.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;

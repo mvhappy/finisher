@@ -6,6 +6,8 @@
 //!  tools: {allow: [tool…]}, budget, spawn?: {roles: [name…], maxChildren?}, critic?: true}
 //! ```
 //!
+//! `spawn.roles` names local roles (slugs) or other packs' by qualified id.
+//!
 //! A role narrows, never widens: `defaultMode` sits at or below `modeCeiling`; `tools.allow`
 //! names tools of [`ROLE_TOOLS`] only; a rule may not take a `default.` id, `allow` a scope no
 //! session may hold, or name `where.costOver` (#185); the budget's limits are at least 1.
@@ -168,6 +170,20 @@ pub fn parse_role(json: &str) -> Result<Parsed<RoleDefinition>, Problem> {
     })
 }
 
+/// A name another definition gives (`spawn.roles`, `prompt.skills`): a local name (a slug: the
+/// role's own pack's role, or a topic that comes with the app) or a qualified id
+/// (`@<publisher>/<pack>:<name>`, another pack's, checked at use, fc §3.2).
+fn name_ref(v: &Value, at: &str) -> Check<()> {
+    if v.as_str().is_some_and(|s| s.starts_with('@')) {
+        let s = string(v, at, 1, 200)?;
+        return match crate::content_ref::ContentRef::parse(s) {
+            Ok(_) => Ok(()),
+            Err(e) => fail(at, "pattern", format!("{s:?}: {e}")),
+        };
+    }
+    slug(v, at).map(|_| ())
+}
+
 fn check_role(v: &Value) -> Check<()> {
     let m = object(v, "", ROLE_KEYS, ROLE_REQUIRED)?;
     slug(&m["name"], "name")?;
@@ -183,7 +199,7 @@ fn check_role(v: &Value) -> Check<()> {
         .iter()
         .enumerate()
     {
-        slug(s, &index("prompt.skills", i))?;
+        name_ref(s, &index("prompt.skills", i))?;
     }
     let ceiling = one_of(&m["modeCeiling"], "modeCeiling", MODES)?;
     let default = one_of(&m["defaultMode"], "defaultMode", MODES)?;
@@ -235,7 +251,7 @@ fn check_role(v: &Value) -> Check<()> {
             .iter()
             .enumerate()
         {
-            slug(r, &index("spawn.roles", i))?;
+            name_ref(r, &index("spawn.roles", i))?;
         }
         if let Some(n) = s.get("maxChildren") {
             int(n, "spawn.maxChildren", 1, 8)?;

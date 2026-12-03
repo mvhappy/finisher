@@ -16,7 +16,9 @@
 // workspace file into `assets/` (`agent/workspace/place.ts`) instead of linking it. Arch D40: the
 // answer names the file's `location` (the root the server chose, `media/vetted.ts` `noteProbe`)
 // and echoes its canonical `path` for display; a file name no location can hold fails the probe
-// (`INVALID_REQUEST {field: "path"}`: rename the file).
+// (`INVALID_REQUEST {field: "path"}`: rename the file). Remote ingest (plan 2026-11-28 Task 7): a
+// linked file an upload placed, unchanged since (`ingestHash`), answers the upload's hash at any
+// size, so its add needs no `media.hash` job.
 import { join } from "node:path";
 import type { AssetProbeAnswer, FinError, Principal, Probe } from "@finisher/contracts";
 import type { LimitUse } from "@finisher/contracts/limits";
@@ -53,6 +55,8 @@ export interface AssetProbeDeps {
   readonly mediaProbes?: MediaProbeWorker;
   /** The deadline of a probe that may hand off (tests); default [`MEDIA_PROBE_WAIT_MS`]. */
   readonly mediaProbeWaitMs?: number;
+  /** Remote ingest's hash of a file it placed in the project, while its stat and `fp2` are the placement's (`IngestApi.placedHash`). */
+  readonly ingestHash?: (projectId: string, path: string, fingerprint: string) => Promise<string | undefined>;
 }
 
 const noChecks = (fingerprint: string): FinError =>
@@ -132,6 +136,12 @@ export function assetProbe(
     const run = Effect.flatMap(Effect.flatMap(probe(who, deps.projects, projectId, file, as, stage, worker), (p) => checked(p, stage, file, use)), pinned);
     return stage === undefined || stager === undefined ? run : Effect.ensuring(run, Effect.promise(() => stager.discard(stage)));
   };
+  // A file an upload placed takes its hash (the probe reads whole only files of at most 256 MiB).
+  const ingestHash = deps.ingestHash;
+  const uploaded = (probed: Probe, p: string): Effect.Effect<Probe> =>
+    ingestHash === undefined || probed.contentHash !== undefined
+      ? Effect.succeed(probed)
+      : Effect.map(Effect.promise(() => ingestHash(projectId, p, probed.fingerprint).catch(() => undefined)), (h) => (h === undefined ? probed : { ...probed, contentHash: h }));
   // The probe joins the ledger, and its answer names where the file is (arch D40).
   const located = <A extends AssetProbeAnswer>(probed: A, p: string): Effect.Effect<AssetProbeAnswer, FinError> =>
     Effect.map(deps.vetted?.noteProbe(principal, projectId, p, probed.fingerprint) ?? Effect.succeed<ProbedFile | undefined>(undefined), (f) =>
@@ -151,7 +161,7 @@ export function assetProbe(
         }
         // Suspended: no stage is made and nothing probes the file until the limits pass.
         const linked = Effect.andThen(assetLimits(principal, deps.projects, projectId, p), Effect.suspend(() => probedWithStage(principal, p, "linked")));
-        return Effect.flatMap(linked, (probed) => located(probed, p));
+        return Effect.flatMap(Effect.flatMap(linked, (probed) => uploaded(probed, p)), (probed) => located(probed, p));
       }),
     ),
   );

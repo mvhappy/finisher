@@ -1,7 +1,7 @@
 //! `fin schema --registry` (plan 7B Task 1, spec §7.2): the exported command registry the
 //! server reads to name an incoming RPC back to its command, and the committed copy of it.
 
-mod support;
+use crate::support;
 
 use serde_json::Value;
 use support::{fin, real_tempdir, repo_root};

@@ -8819,6 +8819,18 @@ export interface Contributes {
    */
   formatTemplates?: string[];
   hooks?: HookContribution[];
+  /**
+   * Saved-prompt files (package paths), once the host announces `kind:prompts` (8J Task 10).
+   */
+  prompts?: string[];
+  /**
+   * Role files (package paths), once the host announces `kind:roles` (8J Task 9).
+   */
+  roles?: string[];
+  /**
+   * Skill files (package paths, `<slug>.md`), once the host announces `kind:skills` (8J Task 11).
+   */
+  skills?: string[];
 }
 /**
  * One file command, run as `plugin:<id>/<name>` in the namespace of the plugin's `commands`.
@@ -10354,6 +10366,52 @@ export interface FeedMeta {
   width: number;
 }
 /**
+ * The host's answer to an export (Decision 6): its files as placed, in the plugin's order.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FileExported".
+ */
+export interface FileExported {
+  files: FilePlaced[];
+}
+/**
+ * One file of an export, as placed.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FilePlaced".
+ */
+export interface FilePlaced {
+  bytes: number;
+  mediaType: string;
+  /**
+   * Its name in `out/`, as the plugin declared it.
+   */
+  name: string;
+  /**
+   * Where it lies now: `<name>`, or `<stem>-<n>.<ext>` when that name was taken.
+   */
+  placed: FilePlacedAt;
+}
+/**
+ * Where the host placed an export's file (Decision 6), as `fin_media::jobs::ExportFile` names
+ * an export's: inside the project folder by its project-relative `path` (`/`-separated),
+ * outside it (a person's `--out`) by its file `name` only, never a path.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FilePlacedAt".
+ */
+export interface FilePlacedAt {
+  external: boolean;
+  /**
+   * The file name, when `external`.
+   */
+  name?: string;
+  /**
+   * The project-relative path, when not `external`.
+   */
+  path?: string;
+}
+/**
  * The file the host staged in this job's `in/` before the process started.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -10505,6 +10563,33 @@ export interface Filter {
    * Entries with `ts` < this.
    */
   until?: number;
+}
+/**
+ * A partition filter case, as exported.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FilterCase".
+ */
+export interface FilterCase {
+  allowed: boolean;
+  /**
+   * `false` for a navigation that makes no request (`data:`, `blob:`): the filter never sees
+   * it, so the navigation guard must refuse it.
+   */
+  filterSees: boolean;
+  instancePackage: InstancePackage;
+  requestUrl: string;
+  resourceType: string;
+}
+/**
+ * An instance's package: its id and tree hash (hex, as fin-registry stores it).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "InstancePackage".
+ */
+export interface InstancePackage {
+  id: string;
+  treeHash: string;
 }
 /**
  * The first decoded picture.
@@ -11170,6 +11255,16 @@ export interface Header {
   value: string;
 }
 /**
+ * One response header.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HeaderRow".
+ */
+export interface HeaderRow {
+  name: string;
+  value: string;
+}
+/**
  * `hello` (Decisions 3, 8). A worker names its `family`, `kinds` and `warm`; a helper its
  * helper `kind` and `id`. `envelope` is [`crate::envelope_id`] (bundled processes must send
  * it; plugin processes may omit it); `selfSandbox` the profile applied (Decision 9a).
@@ -11463,6 +11558,18 @@ export interface PluginHookProject {
   id: string;
 }
 /**
+ * A host-session filter case, as exported.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HostFilterCase".
+ */
+export interface HostFilterCase {
+  allowed: boolean;
+  finisherdOrigin: string;
+  requestUrl: string;
+  resourceType: string;
+}
+/**
  * `start`: the job, its limits, its mapped files, its helpers and directories.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -11535,6 +11642,16 @@ export interface JobError {
   details?: unknown;
   message: string;
   retry?: Retry;
+}
+/**
+ * An origin case, as exported.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HostOriginCase".
+ */
+export interface HostOriginCase {
+  accepted: boolean;
+  finisherdOrigin: string;
 }
 /**
  * An HTTPS request to one of the plugin's approved `net` origins.
@@ -13556,6 +13673,16 @@ export interface ProxyLibraryFile {
   root?: string;
 }
 /**
+ * One served extension.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MediaTypeRow".
+ */
+export interface MediaTypeRow {
+  contentType: string;
+  ext: string;
+}
+/**
  * One entry in `contributes.ui.menus` (fc §5.5): places one of the pack's own commands or a
  * shell action, with no label, title, or icon override.
  *
@@ -13874,6 +14001,31 @@ export interface Pane {
    * Dock zones this pane supports (fc §5.7).
    */
   zones?: DockZone[];
+}
+/**
+ * The panel tables as data (the schema export's `x-panel`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PanelTables".
+ */
+export interface PanelTables {
+  filterCases: FilterCase[];
+  frameHeaders: HeaderRow[];
+  frameOrigin: string;
+  framePanelOriginToken: string;
+  frameScheme: string;
+  hostAppOrigin: string;
+  hostFilterCases: HostFilterCase[];
+  hostOriginCases: HostOriginCase[];
+  hostReservedPrefix: string;
+  hostStylesheetPath: string;
+  mediaTypes: MediaTypeRow[];
+  panelHeaders: HeaderRow[];
+  panelScheme: string;
+  resolverExcludes: string[];
+  resolverRules: string;
+  resourceTypes: string[];
+  version: number;
 }
 /**
  * One parameter: its path in its scope, type, whether keyframes may animate it, default, unit
@@ -16206,6 +16358,9 @@ export interface SandboxStatus {
   worker: SandboxMechanism;
 }
 /**
+ * A saved prompt: a role and a mode, and a template whose `{{name}}` slots are typed parameters.
+ * A person starts one by its name, or a pack's by its qualified id; an agent never does.
+ *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "SavedPrompt".
  */
@@ -16412,6 +16567,36 @@ export interface ShaderCacheResult {
    * The `fin-workers` crate's version.
    */
   workerVersion: string;
+}
+/**
+ * A pack's skill, a `fin guide` topic its roles and `fin guide` name by `@publisher/pack:slug`:
+ * a Markdown file whose front matter holds exactly `slug`, `title`, `summary` and `version`, the
+ * whole file at most 1,200 tokens. Agent-facing content: medium risk, never auto-updated.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Skill".
+ */
+export interface Skill {
+  /**
+   * The local name, a lower-case slug; the file is named `<slug>.md`.
+   */
+  slug: string;
+  /**
+   * One line, at most 120 characters: what `fin guide` lists and a role's prompt names.
+   */
+  summary: string;
+  /**
+   * The Markdown after the front matter, trimmed.
+   */
+  text: string;
+  /**
+   * The topic's title.
+   */
+  title: string;
+  /**
+   * The topic's revision, a positive integer.
+   */
+  version: number;
 }
 /**
  * A stack's undo and redo stacks on a branch, bottom first (the top is the last entry).

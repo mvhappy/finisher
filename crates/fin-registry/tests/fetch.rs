@@ -1,7 +1,7 @@
 //! A registry's package as a plan's source (8A Task 9b): the verified target, the advisories
 //! that become plan warnings, the revocations a refresh applies, and a plan from it end to end.
 
-mod support;
+use crate::support;
 
 use fin_plugin_api::{PluginId, SourceClass, StructuralChecks, ValidateCtx, host_api};
 use fin_registry::Store;

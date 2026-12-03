@@ -22,6 +22,8 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     // 8J Task 7: the role and saved-prompt definitions (`definitions`).
     g.subschema_for::<crate::definitions::RoleDefinition>();
     g.subschema_for::<crate::definitions::SavedPrompt>();
+    // 8J Task 11: a pack's skill (`definitions::skill`).
+    g.subschema_for::<crate::definitions::Skill>();
     g.subschema_for::<Manifest>();
     g.subschema_for::<Permission>();
     g.subschema_for::<PermissionDiff>();
@@ -107,6 +109,10 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<protocol::FileOutput>();
     g.subschema_for::<protocol::FileReceipt>();
     g.subschema_for::<protocol::FileResult>();
+    // 8L Task 6: an export's answer, as placed.
+    g.subschema_for::<protocol::FileExported>();
+    g.subschema_for::<protocol::FilePlaced>();
+    g.subschema_for::<protocol::FilePlacedAt>();
     // 8I Task 1: the kernel key table and the alias kinds (the table's rows ride in the export's
     // root `x-customise`, fin-store's `export_schema`).
     g.subschema_for::<customise::CustomiseExport>();
@@ -134,6 +140,8 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<UiOverlays>();
     // 8K Task 2: the closed UI tables (the schema export's `x-ui`) and the expression form.
     g.subschema_for::<crate::manifest::ui::tables::UiTables>();
+    // 8K Task 16: the panel tables (the schema export's `x-panel`).
+    g.subschema_for::<crate::panel::PanelTables>();
     g.subschema_for::<crate::manifest::ui::expr::ExprOp>();
     g.subschema_for::<crate::manifest::ui::expr::ExprProblem>();
     // 8K Task 4: theme tokens, locked tokens, dock zones, density sizes, layouts, contrast lint.

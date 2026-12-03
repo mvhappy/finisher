@@ -10,6 +10,8 @@ import { actorFor, type CallMeta } from "../diagnostics.ts";
 import { toFinError } from "../errors.ts";
 import type { HookConfig } from "../hooks/config.ts";
 import type { Runtime } from "./runtime.ts";
+import { isAgentCaller } from "../plugins/host/command-data.ts";
+import type { Viewer } from "./definitions/prompts.ts";
 import { expand, SavedPrompts } from "./saved-prompts.ts";
 import type { HandlerCtx } from "../handler-ctx.ts";
 
@@ -25,11 +27,14 @@ export interface SavedPromptRpcDeps {
   readonly hooks?: HookConfig;
 }
 
+/** An agent caller: an agent or MCP principal, or a call from an agent's process (`viewsFor`'s test, `isAgentCaller`). */
+const viewerOf = (options: object): Viewer => ({ agent: isAgentCaller(options) });
+
 export function savedPromptHandlers(deps: SavedPromptRpcDeps) {
   const { guard, prompts, runtime } = deps;
   return {
-    "agent.savedPrompt.list": ({ projectId }: { projectId?: string }) =>
-      guard("agent.savedPrompt.list", Effect.try({ try: () => prompts.list(projectId), catch: toFinError })),
+    "agent.savedPrompt.list": ({ projectId }: { projectId?: string }, options: Options) =>
+      guard("agent.savedPrompt.list", Effect.try({ try: () => prompts.list(projectId, viewerOf(options)), catch: toFinError })),
     "agent.savedPrompt.run": (
       req: typeof AgentSavedPromptRunPayload.Type,
       options: Options,
@@ -41,16 +46,17 @@ export function savedPromptHandlers(deps: SavedPromptRpcDeps) {
         return Effect.flatMap(
           Effect.try({
             try: () => {
-              const prompt = prompts.find(req.projectId, req.name);
-              return { prompt, text: expand(prompt, req.params ?? {}) };
+              const viewer = viewerOf(options);
+              const prompt = prompts.find(req.projectId, req.name, viewer);
+              return { prompt, role: prompts.roleRefOf(prompt, viewer), text: expand(prompt, req.params ?? {}) };
             },
             catch: toFinError,
           }),
-          ({ prompt, text }) => {
+          ({ prompt, role, text }) => {
             const started = runtime.start(
               {
                 projectId: req.projectId,
-                role: prompt.role,
+                role,
                 mode: prompt.mode,
                 prompt: text,
                 title: req.title ?? prompt.title,
@@ -63,6 +69,9 @@ export function savedPromptHandlers(deps: SavedPromptRpcDeps) {
               meta,
               undefined,
               "savedPrompt",
+              undefined,
+              // The start resolves the role in the caller's view, as the prompt was found (fc §2.3).
+              isAgentCaller(options),
             );
             return deps.hooks === undefined ? started : deps.hooks.withWarnings(req.projectId, started);
           },
@@ -74,5 +83,5 @@ export function savedPromptHandlers(deps: SavedPromptRpcDeps) {
 /** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
 export const rpcHandlers = (ctx: HandlerCtx) => {
   const { agentRuntime, registry } = ctx;
-  return savedPromptHandlers({ guard: ctx.guard, runtime: agentRuntime.runtime, principalOf: ctx.principalOf, hooks: agentRuntime.hooks, prompts: new SavedPrompts({ serverData: agentRuntime.rules.serverData, roles: agentRuntime.roles, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), trustOf: (id) => agentRuntime.ruleStore.trustOf(id) }) });
+  return savedPromptHandlers({ guard: ctx.guard, runtime: agentRuntime.runtime, principalOf: ctx.principalOf, hooks: agentRuntime.hooks, prompts: new SavedPrompts({ serverData: agentRuntime.rules.serverData, roles: agentRuntime.roles, packs: agentRuntime.packContent, roleOf: (pack, name, viewer) => agentRuntime.roleCatalogue.promptRoleOf(pack, name, viewer), dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), trustOf: (id) => agentRuntime.ruleStore.trustOf(id) }) });
 };

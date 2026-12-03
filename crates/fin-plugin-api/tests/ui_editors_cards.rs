@@ -1,7 +1,7 @@
 //! `ui.editors`, `ui.surfaces.cards` and the `ui.panels` schema (plan 8K Task 6; first-class spec
 //! §5.8, §5.9, §5.14, §5.15, §5.17). Panels are typed and checked here, still unconsumed.
 
-mod support;
+use crate::support;
 
 use fin_plugin_api::manifest::ui::panels::{BRIDGE_METHODS, RESERVED_BRIDGE_METHODS};
 use serde_json::{Value, json};
@@ -380,4 +380,18 @@ fn panels_typed_but_unconsumed() {
                 && e.details["kind"] == json!("ui.panels")),
         "{errs:#?}"
     );
+}
+
+#[test]
+fn panel_entry_never_under_the_host_reserved_prefix() {
+    // `/_finisher/` on a panel origin is the host's (plan 8K Task 16): an entry there, in any
+    // case, is refused even when the file exists, since it would never be served.
+    for entry in ["_finisher/panel.html", "_FINISHER/panel.html"] {
+        let f = files(KEYS)
+            .with("ui/panel.html", b"<!doctype html>")
+            .with(entry, b"<!doctype html>");
+        let errs = check_with(&with("/panels/0/entry", json!(entry)), &f, &host()).unwrap_err();
+        assert_eq!(errs.len(), 1, "{errs:#?}");
+        assert_eq!(errs[0].reason(), Some("panelEntry"), "{errs:#?}");
+    }
 }

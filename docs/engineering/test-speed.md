@@ -234,7 +234,7 @@ whole run, with as many dirs as build slots (each a full warm build, tens of GB)
 **Limit.** Since 2026-12-01 the limit starts when the slot is granted, and the wait has its own
 4 h cap, so a busy machine no longer fails a check that never ran.
 
-### 2026-12-01: fin-core's integration tests as one binary (#1047, f-1047-fincore-tests)
+### 2026-12-01: fin-core's integration tests as one binary (#1047, f-1047-fincore-tests, 0d711ed0d)
 
 **Problem.** A change to `fin-core` rebuilt its 149 integration-test binaries in release. Linking
 was not the cost (the smallest binaries took 0.4-1.5 s in all): each binary recompiled the same
@@ -264,8 +264,33 @@ fin-workers (58 binaries; its tests run the worker binary, so they rebuild when 
 changes, measured after `touch crates/fin-core/src/lib.rs`): 167 s wall and 592 CPU-s before,
 104 s and 49 CPU-s after; the same 644 names, nextest 644/644, plain `cargo test` 5 of 5. Own
 binaries: the host tests that run themselves again, install a global allocator or set the
-environment (the gate refuses all three in a shared binary). Next: the other crates with many
-binaries.
+environment (the gate refuses all three in a shared binary).
+
+The whole workspace (`cargo test --release --no-run` after `touch crates/fin-core/src/lib.rs`,
+what the land check builds): 1249 s wall and 9693 CPU-s on integration before the change, 882 s
+and 6626 CPU-s with fin-core, fin-store and fin-workers merged; no merged binary is on the tail.
+Next, by CPU in that build: fin, fin-node, fin-compositor, fin-wasm, fin-registry.
+
+Four more crates landed together in `0d711ed0d`:
+
+- `fin-plugin-api` (33 binaries; own binary: `manifest_freeze`, which the gates run by name): 59 ->
+  28 s wall, 249 -> 19 CPU-s; the same 295 names, plain `cargo test` 5 of 5.
+- `fin` (68 binaries, measured after a fin-core change, as its tests run the fin binary): 246 ->
+  201 s wall, 453 -> 170 CPU-s; the same 967 names; with `FIN_REQUIRE_SERVER=1`, nextest 967/967
+  and plain `cargo test` (every file's servers in one process) 5 of 5.
+- `fin-registry` (19 binaries): 40 -> 17 s wall, 197 -> 12 CPU-s; the same 156 names, plain
+  `cargo test` 5 of 5.
+- `fin-compositor` (27 binaries; 19 as one binary; own binaries: `gpu`, which runs itself again,
+  and the eight tests CI builds for wasm32-wasip1 by name): 38 -> 27 s wall, 245 -> 125 CPU-s;
+  the same 355 names with and without the `reference` feature.
+
+Not converted: `fin-node`, deliberately left as separate binaries because its tests compile `src/`
+files via `#[path = "../src/..."]` and use `crate::<name>`, which one shared binary cannot give
+each file.
+
+**Decision.** Test files stay listed with explicit `mod` lines in `tests/all.rs`, guarded by the
+`check-test-binaries` gate. A `build.rs`-generated list was rejected because it would hide the
+test files from `cargo fmt` and `rust-analyzer`.
 
 ### 2026-12-02: feature unification between per-crate and workspace builds (#1048, not adopted)
 
@@ -363,7 +388,7 @@ seen.
 
 - The land check: a persistent tree for the check before queueing (2026-12-01 entry); the
   build-slot wait.
-- Rust: mold against rust-lld; one test binary for fin-store and the other crates (#1047);
+- Rust: mold against rust-lld; one test binary for the remaining crates (#1047);
   `rust fin-codecs` rerunning what `rust tests` ran (2026-12-02 entry).
 - TypeScript: the vitest pool (threads vs forks, isolation), sharding the slow analysis and media
   files (plan Task 9), caching the addon by source hash.
