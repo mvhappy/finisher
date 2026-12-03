@@ -15,7 +15,7 @@ use fin_plugin_api::{
     ValidateCtx, host_api, validate,
 };
 use fin_registry::Store;
-use fin_registry::package::LinkFreeDirFiles;
+use fin_registry::package::{Limits, LinkFreeDirFiles, check_path};
 
 use super::manifest_read::{ManifestFile, manifest_file};
 use fin_registry::plan::{CatalogClash, DirFiles, PlanHost, ValidationReport};
@@ -210,15 +210,26 @@ pub(crate) fn validate_read(root: &Path, ctx: &ValidateCtx) -> std::io::Result<V
 /// A `fileMissing` (or a `panelEntry`) whose file is there through a link: the linked part
 /// named (above), the error otherwise as it was.
 fn through_link(root: &Path, mut e: fin_plugin_api::Invalid) -> fin_plugin_api::Invalid {
-    let key = match e.reason() {
-        Some("fileMissing") => "file",
-        Some("panelEntry") => "entry",
-        _ => return e,
-    };
-    // Only a package path is walked: nothing outside the package (a `C:` prefix) is probed.
-    let file = match e.details.get(key).and_then(|f| f.as_str()) {
-        Some(f) if fin_plugin_api::validate::is_package_path(f) => f.to_owned(),
-        _ => return e,
+    // Only a path the package reader would look up (its name rules, so nothing outside the
+    // package is probed), and a panel entry only when its lookup alone failed (an `.html` file
+    // outside the host's reserved prefix): another failure keeps its own message.
+    let file = match e.reason() {
+        Some("fileMissing") => e.details.get("file"),
+        Some("panelEntry") => e.details.get("entry"),
+        _ => None,
+    }
+    .and_then(|f| f.as_str())
+    .filter(|f| check_path(f, &Limits::default()).is_ok())
+    .filter(|f| {
+        e.reason() != Some("panelEntry")
+            || (f.ends_with(".html")
+                && !format!("/{f}")
+                    .to_ascii_lowercase()
+                    .starts_with(fin_plugin_api::panel::HOST_RESERVED_PREFIX))
+    })
+    .map(str::to_owned);
+    let Some(file) = file else {
+        return e;
     };
     let mut at = root.to_path_buf();
     let mut parts = Vec::new();

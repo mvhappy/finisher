@@ -429,9 +429,14 @@ impl Store {
             for name in level(&publisher) {
                 for dir in level(&name) {
                     // A manifest that is a link, or anything but a file (a FIFO would block the
-                    // scan), is never read: a store package holds no link (8K Task 7).
+                    // scan), is never read: a store package holds no link (8K Task 7); nor one
+                    // spelt otherwise (a case alias on APFS or NTFS), as validation reads it.
                     let path = dir.join(MANIFEST_FILE);
-                    if !fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file()) {
+                    if !fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file())
+                        || !fs::read_dir(&dir).is_ok_and(|mut entries| {
+                            entries.any(|e| e.is_ok_and(|e| e.file_name() == MANIFEST_FILE))
+                        })
+                    {
                         continue;
                     }
                     let m = fs::read(&path)
