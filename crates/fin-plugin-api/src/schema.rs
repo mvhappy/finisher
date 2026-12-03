@@ -9,8 +9,8 @@ use crate::licence::LicenceClass;
 use crate::manifest::ui::{Keybinding, Keymap, MenuEntry};
 use crate::manifest::{
     AnalyzerContribution, CommandAudience, CommandContribution, CommandInput,
-    FileCommandContribution, FileDirection, HookContribution, Manifest, ModelFile, UiContributions,
-    UiOverlays, UiSurfaces,
+    FileCommandContribution, FileDirection, HookContribution, Manifest, ModelFile,
+    SlotContribution, SlotOn, UiContributions, UiOverlays, UiSurfaces,
 };
 use crate::permission::{Permission, PermissionDiff};
 use crate::protocol::{self, calls, calls_analysis};
@@ -22,6 +22,8 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     // 8J Task 7: the role and saved-prompt definitions (`definitions`).
     g.subschema_for::<crate::definitions::RoleDefinition>();
     g.subschema_for::<crate::definitions::SavedPrompt>();
+    // 8J Task 11: a pack's skill (`definitions::skill`).
+    g.subschema_for::<crate::definitions::Skill>();
     g.subschema_for::<Manifest>();
     g.subschema_for::<Permission>();
     g.subschema_for::<PermissionDiff>();
@@ -99,6 +101,9 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     // 8L Task 1: file commands.
     g.subschema_for::<FileCommandContribution>();
     g.subschema_for::<FileDirection>();
+    // 8H Task 11: slots.
+    g.subschema_for::<SlotContribution>();
+    g.subschema_for::<SlotOn>();
     // 8L Task 2: the `plugin.file` v1 params and answer.
     g.subschema_for::<protocol::FileInput>();
     g.subschema_for::<protocol::FileSnapshot>();

@@ -7,6 +7,7 @@ mod customise;
 mod file_commands;
 mod id;
 mod runtime;
+mod slots;
 pub mod ui;
 
 use schemars::JsonSchema;
@@ -35,6 +36,7 @@ pub use id::{
     RESERVED_DEVICE_NAMES, RESERVED_PUBLISHERS,
 };
 pub use runtime::{Platform, Runtime};
+pub use slots::{MAX_SLOT_BYTES, SlotContribution, SlotOn};
 pub use ui::{UiContributions, UiOverlays, UiSurfaces};
 
 use crate::contribution::ContributionKind;

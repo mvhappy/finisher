@@ -6,8 +6,9 @@
 //! - `UI_SPACE_UNKNOWN {space}`: a space outside the closed table; `spaceTarget`: a known space
 //!   not drawn where the contribution is (the picture's spaces on the preview, time and tracks
 //!   on the timeline);
-//! - `slotPath`; `slotUndeclared {slot}`: the plugin's own slot without its `slots`
-//!   contribution (refused itself as `PLUGIN_CONTRIBUTION_UNSUPPORTED {kind: slots}` until 8H);
+//! - `slotPath`; `slotUndeclared {slot}`: the plugin's own slot that its `slots`
+//!   contribution does not declare by name (the kind itself is refused as
+//!   `PLUGIN_CONTRIBUTION_UNSUPPORTED {kind: slots}` until the host serves it, 8H Task 13);
 //!   `foreignSlot {slot}`: another plugin's slot where only the plugin's own may be written.
 //!
 //! A pack effect's params are checked by name only until its ParamSpecs exist (8H; plan 8K
@@ -38,9 +39,9 @@ pub(super) fn target<'a>(m: &Manifest, t: &'a str) -> Option<Target<'a>> {
         return Some(Target::Asset);
     }
     if let Some(k) = t.strip_prefix("item:") {
-        let known = specs()
-            .iter()
-            .any(|s| matches!(s.scope, ParamScope::Item { kinds } if kinds.contains(&k)));
+        let known = specs().iter().any(
+            |s| matches!(&s.scope, ParamScope::Item { kinds } if kinds.iter().any(|x| x == k)),
+        );
         return known.then_some(Target::Item(k));
     }
     if let Some(s) = t.strip_prefix("slot:") {
@@ -67,7 +68,7 @@ pub(super) fn kernel_spec(t: &Target, p: &str) -> Option<&'static ParamSpec> {
     match *t {
         Target::Item(k) => find(
             p.to_string(),
-            &|s| matches!(s, ParamScope::Item { kinds } if kinds.contains(&k)),
+            &|s| matches!(s, ParamScope::Item { kinds } if kinds.iter().any(|x| x == k)),
         ),
         Target::KernelEffect(k) => find(
             format!("{k}.{p}"),
@@ -82,9 +83,13 @@ pub(super) fn kernel_param(t: &Target, p: &str) -> Option<String> {
     kernel_spec(t, p).map(|s| s.path.to_string())
 }
 
-/// Whether the manifest contributes `slots` (untyped until 8H, so read by key).
-fn slots_declared(m: &Manifest) -> bool {
-    m.contributes.unsupported().iter().any(|k| k == "slots")
+/// Whether the manifest's `slots` declares the slot `slot` (`@<publisher>/<name>:<slot><pointer>`)
+/// names: the part after the `:` up to the pointer is one of its slot names.
+fn slot_declared(m: &Manifest, slot: &str) -> bool {
+    let name = slot
+        .split_once(':')
+        .map(|(_, rest)| rest.split('/').next().unwrap_or(rest));
+    name.is_some_and(|n| m.contributes.slots.iter().flatten().any(|s| s.name == n))
 }
 
 /// A slot path `slot` (`@<publisher>/<name>:<slot><pointer>`) a contribution writes or reads:
@@ -110,10 +115,10 @@ pub(super) fn slot(
             "foreignSlot",
             format!("{slot} is another plugin's slot: a plugin writes only its own"),
         )
-    } else if !slots_declared(m) {
+    } else if !slot_declared(m, slot) {
         (
             "slotUndeclared",
-            format!("{slot} is the plugin's slot, which needs its `slots` contribution"),
+            format!("{slot} is the plugin's slot, which its `slots` contribution does not declare"),
         )
     } else {
         return true;

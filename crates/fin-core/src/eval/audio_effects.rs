@@ -100,7 +100,7 @@ fn effect_plan(
         let path = format!("{prefix}{name}");
         let kfs: &[Keyframe] = item.common.keyframes.get(&path).map_or(&[], Vec::as_slice);
         let spec = specs.iter().find(|s| param_name(s) == name);
-        let default = spec.and_then(|s| default_value(s.default));
+        let default = spec.and_then(|s| default_value(&s.default));
         let Some(base) = e
             .params
             .get(name)

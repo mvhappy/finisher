@@ -60,6 +60,8 @@ mod platform_excluded;
 mod protocol;
 #[path = "provenance.rs"]
 mod provenance;
+#[path = "slots_manifest.rs"]
+mod slots_manifest;
 #[path = "stage_abi.rs"]
 mod stage_abi;
 mod support;
@@ -83,6 +85,8 @@ mod ui_overlays;
 mod ui_parity;
 #[path = "ui_selection.rs"]
 mod ui_selection;
+#[path = "ui_slot_own.rs"]
+mod ui_slot_own;
 #[path = "ui_themes.rs"]
 mod ui_themes;
 #[path = "ui_vocab.rs"]
