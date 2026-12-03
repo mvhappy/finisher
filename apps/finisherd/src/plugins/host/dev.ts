@@ -174,7 +174,7 @@ export function installDevPlugin(tables: PluginTables, dev: DevPlugin, at: numbe
     tables.setGrants(id, manifest.version, (manifest.permissions ?? []).map(canonical), DEV_GRANTED_BY, at);
   });
   // Its command names are its manifest's own, never recorded (#550).
-  commandNamesOf(tables.store).useDev(id, manifest.contributes?.commands ?? []);
+  commandNamesOf(tables.store).useDev(id, [...(manifest.contributes?.commands ?? []), ...(manifest.contributes?.fileCommands ?? []).map((c) => ({ name: c.name }))]);
 }
 
 /**

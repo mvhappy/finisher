@@ -1,12 +1,15 @@
-// The bundled agent roles (sub-project 7 §6.2; plan 7B Decision 14, role schema v1): data, not
-// code, one file per role in `roles/`, named `<name>.json`; plugins contribute more later.
+// Agent roles (sub-project 7 §6.2; plan 7B Decision 14, role schema v1): data, not code, one
+// file per role, named `<name>.json`. The app's own seven ship in the bundled pack
+// `@finisher/agents` (`resources/plugins/bundled/agents/roles`, P0 Task 10) and reach a session
+// through the pack consumer (`definitions/roles.ts`) like any pack's; this module holds the
+// role's type and the reader of a folder of role files (`loadRoles`, given the pack's folder).
 //
 //   {name, title, prompt: {text, skills: [topic…]}, modeCeiling, defaultMode,
 //    models: {builtin?, claudeCode?, codex?, local?}, rules: [{id, effect, command, where?}…],
 //    tools: {allow: [tool…]}, budget, spawn?: {roles: [name…], maxChildren?}, critic?: true}
 //
 // - **Identity** (8J Task 5, plugins-first-class §3.2, §4.1): a role is its qualified id,
-//   `<pack>:<name>` (the bundled files take `@finisher/agents`'s, Decision 7), and the SHA-256
+//   `<pack>:<name>`, and the SHA-256
 //   of its file's RFC 8785 canonical JSON (fin-plugin-api's, through `parseRole`). A session records both.
 // - **Critic** is what a role declares (`critic: true`), never its name: it brings the critic's
 //   branch rule and the `by: critic` attribution; which critics the `auto` merge gate accepts is
@@ -38,14 +41,14 @@
 //   what refuses it here, with the same field and reason. The scopes a role may not allow are
 //   the contracts' `NEVER_SESSION_SCOPES`, which the crate mirrors. Here stay only the checks
 //   that need the directory: the file is named for its role, and `spawn.roles` name roles in it.
-// - **A bad file** fails the server's start: `ROLE_INVALID {file, field, reason}`, `reason` the
-//   crate's stable word (`reservedId`, `neverSessionScope`, `notSupported`, ...) or this
-//   reader's (`nameMismatch`, `unknownRole`, `notPack`).
+// - **A bad file** is `ROLE_INVALID {file, field, reason}`, `reason` the crate's stable word
+//   (`reservedId`, `neverSessionScope`, `notSupported`, ...) or this reader's (`nameMismatch`,
+//   `unknownRole`, `notPack`). A pack's files are refused at install validation for the same
+//   (fin-plugin-api `validate::agent_content`), so a bad bundled role fails its pack's install.
 import { readdirSync, readFileSync } from "node:fs";
 import { type Harness, type Mode, ROLE_ID_PATTERN, type Rule, type BudgetSpec } from "@finisher/contracts";
 import { parseRole } from "@finisher/fin-node";
 import { finError } from "../errors.ts";
-import { bundledAgentsPack } from "../plugins/bundled-packs.ts";
 
 export interface Role {
   /** The qualified id, `<pack>:<name>` (§4.4). */
@@ -92,8 +95,8 @@ function decodeRole(text: string, file: string, pack: string): Role {
   return { ...r, id: `${pack}:${r.name}`, sha256: parsed.sha256, rules } as Role;
 }
 
-/** The roles in `dir` (the bundled `roles/` by default), by name; their ids are `<pack>:<name>`. */
-export function loadRoles(dir: URL = new URL("./roles/", import.meta.url), pack: string = bundledAgentsPack()): ReadonlyMap<string, Role> {
+/** The roles in `dir` (a pack's role folder), by name; their ids are `<pack>:<name>`. */
+export function loadRoles(dir: URL, pack: string): ReadonlyMap<string, Role> {
   // A qualified id is `@publisher/name:<local>` (§4.4); any local name fits after a valid pack.
   if (!ROLE_ID_PATTERN.test(`${pack}:x`) || !pack.startsWith("@")) invalid("", "pack", "notPack", `${JSON.stringify(pack)} is not a pack id (@publisher/name)`);
   const roles = new Map<string, Role>();
@@ -114,8 +117,6 @@ export function loadRoles(dir: URL = new URL("./roles/", import.meta.url), pack:
   }
   return roles;
 }
-
-export const BUNDLED_ROLES: ReadonlyMap<string, Role> = loadRoles();
 
 export function roleUnknown(name: string, roles: ReadonlyMap<string, Role>): never {
   throw finError("ROLE_UNKNOWN", `no agent role named ${name}`, { role: name, roles: [...roles.keys()] }, `use one of: ${[...roles.keys()].join(", ")}`);

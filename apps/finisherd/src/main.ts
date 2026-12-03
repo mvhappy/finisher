@@ -219,7 +219,7 @@ export const serve = ({
       // The code plugins' processes (sp8b Tasks 4, 5): the `plugin` family is registered with
       // the engine's other families (a restart reconciles jobs against them), then bound to it;
       // plugin commands (Task 9) are the enabled plugins' `commands`, run as `plugin.command` jobs.
-      const plugins = yield* pluginWiring({ serverData: realPathNative(serverData), control: controlStore, credentials, audit: Context.get(control, AuditTag), journal: diagnostics.journal, log: logSink, projects, analyses, rootDirs: media.rootDirs, rootsChanged: pluginRootsChanged, dev, egress: pluginOptions?.egress });
+      const plugins = yield* pluginWiring({ serverData: realPathNative(serverData), control: controlStore, credentials, audit: Context.get(control, AuditTag), journal: diagnostics.journal, log: logSink, projects, analyses, rootDirs: media.rootDirs, rootsChanged: pluginRootsChanged, swept: media.exportsSwept, dev, egress: pluginOptions?.egress });
       // #365: a look's frames go to the server-only held folder while `agents.frames` withholds them.
       const mediaKinds = { serverData, projects, credentials, libraryRoots: () => libraryRoots(), looked, framesHeld: (id: string) => framesHeld(serverData, id) };
       const register = serverKinds({ plugins, media, mediaKinds, extra: jobOptions?.register, libraries });
@@ -523,7 +523,7 @@ export const serve = ({
         ),
       );
       // 8I Tasks 7, 8: layer sources, the person's packs served, the project file's trust (`CustomiseTag`).
-      const served = Context.add(built, CustomiseTag, customiseWiring({ serverData, control: controlStore, plugins: Context.get(built, PluginsTag), agent: agentRuntime, projects, log: (m) => logSink("warning", m) }));
+      const served = Context.add(built, CustomiseTag, customiseWiring({ serverData, control: controlStore, plugins: Context.get(built, PluginsTag), agent: agentRuntime, projects, reviews: started.reviews, log: (m) => logSink("warning", m) }));
       // The plugins are settled (bundled ones synced in `served`): the agents' pack content is read
       // and checked now, before any transport serves; two bundled definitions of one name stop the start.
       yield* Effect.try({ try: () => agentRuntime.checkPackContent(), catch: startFailure });

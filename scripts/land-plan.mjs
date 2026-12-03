@@ -86,6 +86,8 @@ export const CLIENT_GATES_GROUP = "tests";
  */
 export const CLIENT_GATE_FILES = new Set([
   "third_party/skew-client.json", "third_party/preview-tools.json", ".github/workflows/preview.yml", "THIRD_PARTY_NOTICES.md", "scripts/land-check.sh",
+  // build-skew-next.mjs stamps the addon it builds with fin-node's source stamp (#1103).
+  "packages/fin-node/scripts/sources-stamp.mjs", "packages/fin-node/scripts/addon-copy.mjs", "packages/fin-node/source-stamp.js",
   ...["land-plan", "land-refs", "land-client-gates", "check-client-gates", "build-skew-client", "build-skew-next", "check-skew-pin", "fetch-electron-ffmpeg",
     "land-skew-cache", "build-preview", "check-vendored-notices", "build-wasm", "cache-root", "run-pnpm", "walk"].map((n) => `scripts/${n}.mjs`),
 ]);

@@ -8,6 +8,8 @@
 // static tables. Only the encoders are asked: a template's size and H.264 level depend on a
 // timeline, which `fin render --check` checks. An unsupported template says why (`note`: for H.264
 // and HEVC "needs the codec plugin; try av1-web", the refusal's offer) and carries the refusal.
+// With `projectId` (8I Task 11a), only the packs that project offers, its project file read from
+// the folder the chain captured (`projectReach`).
 import type { FinError } from "@finisher/contracts";
 import type { CoreError, FormatTemplate, MediaCapabilities, RenderPurpose } from "@finisher/core-types";
 import { exportTemplateSupport } from "@finisher/fin-node";
@@ -32,6 +34,8 @@ export interface TemplatesDeps {
   readonly packs?: () => Effect.Effect<ReadonlyArray<ListedPackTemplate>>;
   /** The bundled-name step's aliases; absent: none. */
   readonly names?: Pick<TemplateNames, "aliases">;
+  /** Whether a project offers a pack (8I Task 11a, `customise/offered.ts`); absent: every pack. */
+  readonly offered?: (projectId: string) => Effect.Effect<(packId: string) => boolean, FinError>;
 }
 
 export interface ListedTemplate {
@@ -75,13 +79,15 @@ function listed(t: FormatTemplate, purpose: RenderPurpose, caps: MediaCapabiliti
 }
 
 /** `media.templates`. */
-export function templates(deps: TemplatesDeps, req: { readonly purpose?: RenderPurpose | undefined }): Effect.Effect<{ templates: ListedTemplate[] }, FinError> {
+export function templates(deps: TemplatesDeps, req: { readonly purpose?: RenderPurpose | undefined; readonly projectId?: string }): Effect.Effect<{ templates: ListedTemplate[] }, FinError> {
   return Effect.gen(function* () {
     const purpose = req.purpose ?? "export";
     const caps = deps.caps?.();
     const aliases = deps.names === undefined ? new Map<string, string>() : yield* deps.names.aliases();
+    const offered = req.projectId === undefined || deps.offered === undefined ? () => true : yield* deps.offered(req.projectId);
     const out: ListedTemplate[] = [];
     for (const p of deps.packs === undefined ? [] : yield* deps.packs()) {
+      if (!offered(p.id)) continue;
       out.push(yield* sync(() => listed(p.template, purpose, caps, p.ref, { id: p.id, version: p.version }, aliases.get(p.ref))));
     }
     return { templates: out };

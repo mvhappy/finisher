@@ -32,11 +32,6 @@ export async function pluginFileRemove(root, rootId, path, id) {
   return JSON.parse(await call(sync(() => native.pluginFileRemove(root, rootId, path, id))));
 }
 
-/** The sweep's removal of `.<name>.fin-shm-<pid>-<n>.tmp` in `dir`, walked without links; see `plugin-files.d.ts`. */
-export async function pluginFileSweep(dir, name, pid) {
-  return JSON.parse(await call(native.pluginFileSweep(dir, name, pid)));
-}
-
 /** A `plugin.file` job's answer decoded and checked against its run; see `plugin-files.d.ts`. */
 export function pluginFileResultCheck(result, run, produces) {
   return JSON.parse(sync(() => native.pluginFileResultCheck(JSON.stringify(result ?? null), JSON.stringify(run), [...produces])));

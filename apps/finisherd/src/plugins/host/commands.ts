@@ -13,7 +13,7 @@
 // by a **retired** alias answers `COMMAND_RETIRED {command, use}` before anything runs. The
 // runtime reads only the installed manifest's state, as the rules do (`command-names.ts`).
 import { actsForAgent, type FinError, type Principal } from "@finisher/contracts";
-import type { CommandContribution, Permission, PluginCommandInfo, PluginCommandList, ValidationReport } from "@finisher/core-types";
+import type { CommandContribution, FileCommandContribution, Permission, PluginCommandInfo, PluginCommandList, ValidationReport } from "@finisher/core-types";
 import { blake3Hex, PluginCommandArgs, validateManifest } from "@finisher/fin-node";
 import { agentVisible, whatItIs } from "../provenance.ts";
 import { Effect } from "effect";
@@ -76,7 +76,13 @@ export interface CommandRegistryDeps {
 interface Version {
   readonly commands: ReadonlyArray<CommandContribution>;
   readonly args: Map<string, PluginCommandArgs>;
+  /** The plugin's file commands (8L Task 7: they share the namespace; `plugins/files/registry.ts` lists and runs them). */
+  readonly fileCommands: ReadonlyArray<FileCommandContribution>;
+  readonly fileArgs: Map<string, PluginCommandArgs>;
 }
+
+/** A command list's digest: BLAKE3 of its canonical JSON (a project's filtered list has its own, 8I Task 11a). */
+export const commandsDigest = (commands: ReadonlyArray<PluginCommandInfo>): string => blake3Hex(Buffer.from(canonicalJson(commands), "utf8"));
 
 export function makeCommandRegistry(d: CommandRegistryDeps) {
   /** Each installed version's commands, read once (`<id>@<version>`). */
@@ -95,7 +101,8 @@ export function makeCommandRegistry(d: CommandRegistryDeps) {
             throw finError("PLUGIN_MANIFEST_INVALID", `${row.id}@${row.version}'s manifest no longer validates`, { plugin: row.id, version: row.version });
           }
           const commands = report.manifest.contributes?.commands ?? [];
-          const v: Version = { commands, args: new Map(commands.map((c) => [c.name, new PluginCommandArgs(c.args)])) };
+          const fileCommands = report.manifest.contributes?.fileCommands ?? [];
+          const v: Version = { commands, args: new Map(commands.map((c) => [c.name, new PluginCommandArgs(c.args)])), fileCommands, fileArgs: new Map(fileCommands.map((c) => [c.name, new PluginCommandArgs(c.args)])) };
           read.set(key, v);
           return v;
         })();
@@ -164,11 +171,15 @@ export function makeCommandRegistry(d: CommandRegistryDeps) {
   return {
     entries,
     resolve,
+    /** The enabled, active code plugins' rows `principal` may see, and one row's file commands (8L Task 7: `plugins/files/registry.ts`). */
+    rows,
+    fileCommandsOf: (row: InstalledFull): Effect.Effect<{ readonly commands: ReadonlyArray<FileCommandContribution>; readonly args: ReadonlyMap<string, PluginCommandArgs> }, FinError> =>
+      Effect.map(versionOf(row), (v) => ({ commands: v.fileCommands, args: v.fileArgs })),
     /** `plugin.commands`: the list `principal` may run and its digest. */
     list: (principal: Pick<Principal, "kind">): Effect.Effect<PluginCommandList> =>
       Effect.map(entries(principal), (es) => {
         const commands = es.map((e) => e.info);
-        return { digest: blake3Hex(Buffer.from(canonicalJson(commands), "utf8")), commands };
+        return { digest: commandsDigest(commands), commands };
       }),
     /** The chain's `pluginCommand` resolver: whether `name` writes, for a command `principal` may run. */
     writes: (principal: Principal, name: string): Effect.Effect<boolean | undefined> =>

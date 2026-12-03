@@ -12,7 +12,6 @@ import type { ProviderInfo } from "@finisher/contracts";
 import { ClaudeModelCache, claudeHarnessAvailable, claudeModelOffered, withClaudePricing } from "../src/agent/claude/models.ts";
 import { probeCachePath, probeFlagsHash } from "../src/agent/claude/probe.ts";
 import { sessionPlanner } from "../src/agent/planner.ts";
-import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import { cataloguePricing, type StartRequest } from "../src/agent/runtime-deps.ts";
 import { claudeWiring, codexWiring } from "../src/agent/wiring.ts";
 import { Effect } from "effect";
@@ -21,6 +20,7 @@ import { codexProviderInfo } from "../src/agent/codex/detect.ts";
 import type { SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { PEOPLE } from "./support/runtime-doubles.ts";
 import { agentEntries, agentJournal, flush, openStores, P1, session, usage } from "./support/agent-journal.ts";
+import { BUNDLED_ROLES } from "./support/agents-pack.ts";
 
 const INIT = {
   type: "control_response",

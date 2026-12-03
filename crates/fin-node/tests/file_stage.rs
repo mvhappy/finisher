@@ -15,7 +15,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use fin_plugin_api::protocol::{FileInput, MAX_FILE_INPUT_BYTES};
-use stage::{after_copy_for_test, after_open_for_test, input_name, measure_input, stage_input};
+#[cfg(unix)]
+use stage::after_copy_for_test;
+use stage::{after_open_for_test, input_name, measure_input, stage_input};
 
 const SRT: &str = "1\n00:00:00,000 --> 00:00:01,000\nhello\n";
 

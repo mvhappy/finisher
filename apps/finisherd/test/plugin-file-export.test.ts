@@ -21,7 +21,8 @@ import { authorOf } from "../src/chain/policy.ts";
 import type { KindSpec } from "../src/jobs/kinds.ts";
 import { FILE_KIND, type FileOutputCtx, fileKind } from "../src/jobs/kinds/plugin.file.ts";
 import { testHooks } from "@finisher/fin-node";
-import { readExportRecord, recordExport, sweepExportTemporaries } from "../src/media/destination.ts";
+import { readExportRecord, recordExport } from "../src/media/destination.ts";
+import { sweepExportTemporaries } from "../src/media/export-sweep.ts";
 import { type ExportHooks, type ExportTarget, exportTarget, isShortName, PLACED, type PlacedEntry, shortNameIn } from "../src/plugins/files/export.ts";
 import { makeFileRun } from "../src/plugins/files/run.ts";
 import type { RunDecision } from "../src/plugins/host/command-run.ts";
@@ -474,7 +475,8 @@ describe("plugin.file export", () => {
       // entries settle.
       r.hooks.linkFallback = true;
       r.hooks.moving = (step) => {
-        if (step === "place") testHooks!.commitFail(28);
+        // ENOSPC; Windows' ERROR_DISK_FULL.
+        if (step === "place") testHooks!.commitFail(process.platform === "win32" ? 112 : 28);
       };
       cleanups.push(() => testHooks!.commitFail(0));
       const e = errorOf(await d.call(false));

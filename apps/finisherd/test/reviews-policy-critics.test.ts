@@ -9,7 +9,6 @@ import { join } from "node:path";
 import { auditDetailsValid, type FinError, ReviewPolicyPayload } from "@finisher/contracts";
 import { Effect, Exit, Schema } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { ChainRegistry, CONTROL_CHAINS } from "../src/control/migrations.ts";
@@ -18,6 +17,7 @@ import { policyHandler } from "../src/reviews/policy.ts";
 import { makeReviews } from "../src/reviews/service.ts";
 import { ReviewStore } from "../src/reviews/store.ts";
 import { chainHarness, codeOf, errorOf } from "./support/chain-harness.ts";
+import { BUNDLED_ROLES } from "./support/agents-pack.ts";
 
 const A = "01aaaaaaaaaaaaaaaaaaaaaaaa";
 const projects: ChainProjects = {

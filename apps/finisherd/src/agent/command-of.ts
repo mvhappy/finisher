@@ -79,6 +79,10 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   "fonts.plan",
   "plugin.content.get",
   "plugin.discard",
+  // A person's per-project switch (8I Task 11a): the console's `finisherd plugin project` and the
+  // app; `fin` has no command for them.
+  "plugin.project.list",
+  "plugin.project.set",
   "ops.subscribe",
   // Arch D50 (#320): for clients without the core; `fin` replays ops.
   "patches.subscribe",
@@ -117,6 +121,11 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   "library.watch",
   "training.closedTargets.get",
   "training.closedTargets.set",
+  // Customisation (8I Task 10): read by the console (`finisherd customise`, Task 17) and the app;
+  // `fin` has no command for them.
+  "customise.get",
+  "customise.names",
+  "customise.set",
   // The agent runtime (plan 7A), reached through the console; `fin agent spawn|wait|ls|send|stop`
   // name start, wait, list, steer and end (7B Task 6), `fin agent resume|interrupt` resume and
   // interrupt.
@@ -225,8 +234,8 @@ function holds(payload: unknown, [path, expect]: Condition): boolean {
 }
 
 /**
- * `plugin.command.run`'s command (sp8b Task 9): the registry name it asks for. The host runs
- * exactly that command or none (`PLUGIN_NOT_FOUND`), so naming it from the payload names what
+ * `plugin.command.run`'s (sp8b Task 9) and `plugin.file.run`'s (8L Task 7) command: the registry
+ * name it asks for. The host runs exactly that command or none (`PLUGIN_NOT_FOUND`), so naming it from the payload names what
  * runs; a name of any other shape is not named.
  */
 function ranCommand(payload: unknown): string | undefined {
@@ -380,7 +389,7 @@ export function commandNaming(registry: Registry, plugins?: PluginNames, analyze
    * the host, not the payload, says about the call.
    */
   const candidatesOf = (method: string, payload: unknown, trusted?: TrustedContext): CommandCandidate[] => {
-    const plugin = method === "tx.commit" ? pluginCommand(trusted) : method === "plugin.command.run" ? ranCommand(payload) : undefined;
+    const plugin = method === "tx.commit" ? pluginCommand(trusted) : method === "plugin.command.run" || method === "plugin.file.run" ? ranCommand(payload) : undefined;
     const analysis = analysisName(method, payload, analyzers);
     const all = [...(BY_METHOD.get(method) ?? []), ...(SERVER_NAMED[method] ?? [])];
     const candidates = all.filter((c) => c.conditions.every((cond) => holds(payload, cond)));

@@ -20,7 +20,7 @@ export { CAPABILITIES, RPC_TAGS } from "./server-rpc.ts";
 export const HandlersLive = FinRpcs.toLayer(
   Effect.gen(function* () {
     const ctx = yield* makeHandlerCtx;
-    const { connections, projects, jobEngine, reviews, audit, guard, credentials, hooks, policies, agentAsk, environment, agents, registry, pluginCommands } = ctx;
+    const { connections, projects, jobEngine, reviews, audit, guard, credentials, hooks, policies, agentAsk, environment, agents, registry, pluginCommands, pluginFiles } = ctx;
     const served = withChain(FinRpcs.of(assembleHandlers(HANDLER_MODULES, ctx)), {
       connections,
       projects,
@@ -36,7 +36,8 @@ export const HandlersLive = FinRpcs.toLayer(
       // Copied or moved server data refuses devices until its owner decides (5B Decision 31).
       refuse: (p) => (isDevice(p) && environment.state() === "moved" ? envMoved() : undefined),
       seen: { cursorOf: (a, p, b) => agents.store.cursors.get(a, p, b), resolveBranch: registry.resolveBranch }, // arch D41: an agent write's `seenRev`
-      pluginCommands: { writes: (p, name) => (pluginCommands === undefined ? Effect.succeed(undefined) : pluginCommands.registry.writes(p, name)) },
+      // A file command (8L Task 7) shares the namespace: an import writes, as a command that does.
+      pluginCommands: { writes: (p, name) => (pluginCommands === undefined ? Effect.succeed(undefined) : Effect.flatMap(pluginCommands.registry.writes(p, name), (w) => (w !== undefined || pluginFiles === undefined ? Effect.succeed(w) : pluginFiles.registry.writes(p, name)))) },
     });
     ctx.chained.current = served as unknown as typeof ctx.chained.current;
     return served;

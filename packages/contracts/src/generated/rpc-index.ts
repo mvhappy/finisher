@@ -3,6 +3,7 @@
 import * as m_agent from "../rpc/agent.ts";
 import * as m_analysis from "../rpc/analysis.ts";
 import * as m_auth from "../rpc/auth.ts";
+import * as m_customise from "../rpc/customise.ts";
 import * as m_device from "../rpc/device.ts";
 import * as m_diagnostics from "../rpc/diagnostics.ts";
 import * as m_history from "../rpc/history.ts";
@@ -11,6 +12,7 @@ import * as m_jobs from "../rpc/jobs.ts";
 import * as m_library from "../rpc/library.ts";
 import * as m_media from "../rpc/media.ts";
 import * as m_models from "../rpc/models.ts";
+import * as m_plugin_files from "../rpc/plugin-files.ts";
 import * as m_plugins from "../rpc/plugins.ts";
 import * as m_presence from "../rpc/presence.ts";
 import * as m_project from "../rpc/project.ts";
@@ -24,6 +26,7 @@ export const FEATURE_RPCS = [
   ...m_agent.RPCS,
   ...m_analysis.RPCS,
   ...m_auth.RPCS,
+  ...m_customise.RPCS,
   ...m_device.RPCS,
   ...m_diagnostics.RPCS,
   ...m_history.RPCS,
@@ -32,6 +35,7 @@ export const FEATURE_RPCS = [
   ...m_library.RPCS,
   ...m_media.RPCS,
   ...m_models.RPCS,
+  ...m_plugin_files.RPCS,
   ...m_plugins.RPCS,
   ...m_presence.RPCS,
   ...m_project.RPCS,
@@ -46,6 +50,7 @@ export const FEATURE_RULES = {
   ...m_agent.RULES,
   ...m_analysis.RULES,
   ...m_auth.RULES,
+  ...m_customise.RULES,
   ...m_device.RULES,
   ...m_diagnostics.RULES,
   ...m_history.RULES,
@@ -54,6 +59,7 @@ export const FEATURE_RULES = {
   ...m_library.RULES,
   ...m_media.RULES,
   ...m_models.RULES,
+  ...m_plugin_files.RULES,
   ...m_plugins.RULES,
   ...m_presence.RULES,
   ...m_project.RULES,
@@ -68,6 +74,7 @@ export const FEATURE_STREAMS: ReadonlyArray<string> = [
   ...m_agent.STREAMS,
   ...m_analysis.STREAMS,
   ...m_auth.STREAMS,
+  ...m_customise.STREAMS,
   ...m_device.STREAMS,
   ...m_diagnostics.STREAMS,
   ...m_history.STREAMS,
@@ -76,6 +83,7 @@ export const FEATURE_STREAMS: ReadonlyArray<string> = [
   ...m_library.STREAMS,
   ...m_media.STREAMS,
   ...m_models.STREAMS,
+  ...m_plugin_files.STREAMS,
   ...m_plugins.STREAMS,
   ...m_presence.STREAMS,
   ...m_project.STREAMS,
