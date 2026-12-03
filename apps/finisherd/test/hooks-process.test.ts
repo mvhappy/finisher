@@ -757,12 +757,13 @@ describe("Windows grants (Decision 12)", () => {
     expect(existsSync(elsewhere) || existsSync(planted)).toBe(false);
   });
 
-  test.skipIf(!WIN)("windows_timeout_kills_tree_in_appcontainer", { timeout: 30_000 }, async () => {
+  test.skipIf(!WIN)("windows_timeout_kills_tree_in_appcontainer", { timeout: 60_000 }, async () => {
     if (!enforced("windows_timeout_kills_tree_in_appcontainer")) return;
     const f = fixture();
     const marker = `hook-sleeper-${process.pid}-${Math.random().toString(36).slice(2)}`;
-    // A deadline long enough to see the sleeper alive first (PowerShell takes a second a look).
-    const h = userHook(f, ["--fork-sleeper", marker, "--sleep", "60000"], { timeoutS: 6 });
+    // A deadline well past the alive check below (the pid file within 10 s, a PowerShell look of a
+    // second or two), so a slow container start cannot let the deadline kill the sleeper first.
+    const h = userHook(f, ["--fork-sleeper", marker, "--sleep", "60000"], { timeoutS: 20 });
     const pending = run(h, request(f), await contained(f));
     // Processes whose command line holds the marker (`pid`: only that one), PowerShell aside.
     const count = (pid?: number) =>
