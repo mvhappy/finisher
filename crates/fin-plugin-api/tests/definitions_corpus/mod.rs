@@ -77,10 +77,10 @@ pub fn cases(kind: Kind) -> Vec<Case> {
         .collect()
 }
 
-/// The bundled `apps/finisherd/src/agent/<dir>/*.json`, by file name.
+/// The bundled pack `@finisher/agents`' `resources/plugins/bundled/agents/<dir>/*.json`, by file name.
 pub fn bundled(dir: &str) -> BTreeMap<String, String> {
     let root = format!(
-        "{}/../../apps/finisherd/src/agent/{dir}",
+        "{}/../../resources/plugins/bundled/agents/{dir}",
         env!("CARGO_MANIFEST_DIR")
     );
     std::fs::read_dir(root)

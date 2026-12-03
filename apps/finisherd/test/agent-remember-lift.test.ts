@@ -12,7 +12,6 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import { manualClock } from "../src/agent/clock.ts";
 import { commandNaming } from "../src/agent/command-of.ts";
 import { ruleLine } from "../src/agent/console-rules.ts";
-import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import { rememberNow, removeRemembered } from "../src/agent/remember.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
 import { LayeredRules, NOTHING_RESOLVED, RuleSet } from "../src/agent/rules.ts";
@@ -26,6 +25,7 @@ import { DatabaseSync } from "node:sqlite";
 import { ALIAS_REGISTRY, aliasTx } from "./support/alias-registry.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
 import { addAsset, commit, confirmed, type Exit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { BUNDLED_ROLES } from "./support/agents-pack.ts";
 
 // One server for the file (#1059: a server per test crossed vitest's 5 s under load). Every test
 // makes its own projects and sessions, so local rules, approvals and remembered records are its

@@ -1,14 +1,18 @@
-// The role catalogue (8J Task 9; plugins-first-class §3.2, §4.4): the host's role files and every
-// enabled pack's roles (`pack-content.ts`), each under its qualified id.
+// The role catalogue (8J Task 9; plugins-first-class §3.2, §4.4): every enabled pack's roles
+// (`pack-content.ts`), each under its qualified id. The app's own seven are the bundled pack
+// `@finisher/agents`'s (P0 Task 10): with it disabled, `editor` does not resolve (fc §2.5).
 //
 // - **Starting a session** names a role by its qualified id (`@pub/pack:name`), or by a short
-//   name that §4.4's steps 5 and 6 resolve (`names.ts`): the host's or the one bundled
+//   name that §4.4's steps 5 and 6 resolve (`names.ts`): the one bundled
 //   definition (`PackDefinition.shortName`), else `NAME_UNQUALIFIED {kind: role, name,
 //   candidates}`. A registry or developer pack's role is reached by its id only. A disabled
-//   pack's roles are not listed, so its role is `ROLE_UNKNOWN`, and its `fix` names the pack.
+//   pack's roles are not listed, so its role is `ROLE_UNKNOWN`, and its `fix` names the pack; a
+//   short name only a disabled bundled pack defines is `NAME_UNQUALIFIED` whose fix names that
+//   pack, read from the installed rows (`PackContent.heldOff`, P0 Decision 8). A session start
+//   resolves its role in the planner, before any provider is spawned (P0 Task 10's design point).
 // - **A session's role** is the one it recorded (agent 0022: `roleRecords`), by id, never the
 //   bundled role of its local name: a session of `@a/pack:editor` is never the bundled editor.
-//   A session recorded before 0022 knew only the host's roles: its local name is the host's.
+//   A session recorded before 0022 knew only the app's roles: its local name is the short name's.
 // - **A child** (7B Decision 17) is one its parent role's `spawn.roles` names: a local name is
 //   the parent's own pack's, a qualified id another's. The reference is checked when the child
 //   starts (§3.2 "references between packs are checked at use"): a missing target makes that
@@ -18,8 +22,8 @@
 // - **Visibility** (fc §2.3 "Visible to `agent` and `mcp` principals", `provenance.ts`
 //   `agentVisible`): a developer pack's roles do not exist for an agent caller (`{agent: true}`):
 //   it cannot start, spawn, list or be offered one as a candidate; a person can.
-// - **Short names**: the host's files (which take `@finisher/agents`'s ids, plan Decision 7) and
-//   the roles of packs whose provenance gives them one; two of one local name are a build error
+// - **Short names**: the roles of packs whose provenance gives them one (and a test's fixed
+//   `host` roles); two of one local name are a build error
 //   (`ROLE_INVALID {field: name, reason: bundledClash}`), thrown when the catalogue is built.
 import type { RoleDefinition } from "@finisher/core-types";
 import type { Rule, Session } from "@finisher/contracts";
@@ -37,13 +41,13 @@ interface Entry extends Named {
 export interface SessionRole {
   readonly id: string;
   readonly role?: Role;
-  /** Whether the session recorded its role's id (agent 0022); one that did not knew only the host's. */
+  /** Whether the session recorded its role's id (agent 0022); one that did not knew only the app's. */
   readonly recorded: boolean;
 }
 
 export interface RoleCatalogueDeps {
-  /** The host's role files by local name (`loadRoles`). */
-  readonly host: ReadonlyMap<string, Role>;
+  /** Tests: fixed roles by local name (`loadRoles`), reached by short name like a bundled pack's; the server passes none. */
+  readonly host?: ReadonlyMap<string, Role>;
   readonly packs?: PackContent;
   /** The role id a session recorded (agent 0022), or none for one recorded before. */
   readonly recordOf?: (sessionId: string) => string | undefined;
@@ -75,23 +79,27 @@ export class RoleCatalogue {
     shortIndex(this.#entries(), clash);
   }
 
-  /** A catalogue of `roles`, given as one or as the host's files alone. */
+  /** A catalogue of `roles`, given as one or as fixed roles alone (tests). */
   static of(roles: RoleCatalogue | ReadonlyMap<string, Role>): RoleCatalogue {
     return roles instanceof RoleCatalogue ? roles : new RoleCatalogue({ host: roles });
   }
 
-  /** The host's files (short names), then every enabled pack's roles `v` may see. */
+  /** The fixed roles (short names), then every enabled pack's roles `v` may see. */
   #entries(v: Viewer = {}): Entry[] {
-    const host = [...this.#d.host.values()].map((role) => ({ id: role.id, local: role.name, shortName: true, role }));
-    const seen = this.#packs.roles().filter((p) => v.agent !== true || agentVisible.toAgents(p));
-    const packs = seen.map((p) => ({ id: p.id, local: p.local, shortName: p.shortName, role: fromPack(p) }));
+    const host = [...(this.#d.host ?? new Map<string, Role>()).values()].map((role) => ({ id: role.id, local: role.name, shortName: true, role }));
+    // A fixed role replaces a pack's of the same id (a test's edited copy of a bundled role) and
+    // takes its short name from any pack's (a test's own role set beside `@finisher/agents`).
+    const fixed = new Set(host.map((h) => h.id));
+    const shorts = new Set(host.map((h) => h.local));
+    const seen = this.#packs.roles().filter((p) => !fixed.has(p.id) && (v.agent !== true || agentVisible.toAgents(p)));
+    const packs = seen.map((p) => ({ id: p.id, local: p.local, shortName: p.shortName && !shorts.has(p.local), role: fromPack(p) }));
     return [...host, ...packs];
   }
 
   /** The role a starter named: a qualified id, else §4.4 steps 5 and 6 (module docs). */
   resolve(ref: string, v: Viewer = {}): Role {
     const entries = this.#entries(v);
-    if (!isQualified(ref)) return resolveShort("role", ref, shortIndex(entries, clash), entries).role;
+    if (!isQualified(ref)) return resolveShort("role", ref, shortIndex(entries, clash), entries, (name) => this.#packs.heldOff?.("roles", name) ?? []).role;
     return entries.find((e) => e.id === ref)?.role ?? this.#unknown(ref, entries);
   }
 
@@ -100,15 +108,25 @@ export class RoleCatalogue {
     return this.#entries(v).find((x) => x.id === id)?.role;
   }
 
-  /** The role `s` runs (module docs): by its recorded id; one recorded before agent 0022, the host's of its name. */
+  /** The role a bare `name` reaches now (§4.4 step 5), if any: never an error. */
+  short(name: string): Role | undefined {
+    return shortIndex(this.#entries(), clash).get(name)?.role;
+  }
+
+  /** Every role `v` may see, as loaded: the catalogue's listing (`review.policy` checks names against it). */
+  all(v: Viewer = {}): readonly Role[] {
+    return this.#entries(v).map((e) => e.role);
+  }
+
+  /** The role `s` runs (module docs): by its recorded id; one recorded before agent 0022, the short name's. */
   ofSession(s: Pick<Session, "id" | "role">): SessionRole {
     const id = this.#d.recordOf?.(s.id);
     if (id !== undefined) {
       const role = this.byId(id);
       return role === undefined ? { id, recorded: true } : { id, role, recorded: true };
     }
-    const host = this.#d.host.get(s.role);
-    return host === undefined ? { id: s.role, recorded: false } : { id: host.id, role: host, recorded: false };
+    const role = this.short(s.role);
+    return role === undefined ? { id: s.role, recorded: false } : { id: role.id, role, recorded: false };
   }
 
   /**
@@ -138,8 +156,8 @@ export class RoleCatalogue {
   }
 
   /**
-   * Task 10's `PromptRoleOf` (`prompts.ts`): the role a prompt of `pack` (none: the host's files
-   * and a person's) names. A qualified name is that id; a local one is the prompt's own pack's
+   * Task 10's `PromptRoleOf` (`prompts.ts`): the role a prompt of `pack` (none: a person's
+   * or a project's) names. A qualified name is that id; a local one is the prompt's own pack's
    * role, else the role its short name reaches; none when nothing is here (the prompt is then
    * unavailable with its problem).
    */

@@ -1,0 +1,40 @@
+// What a project offers, applied to each surface (8I Task 11a; plugins-first-class §4.6): the
+// command list (`plugin.commands {projectId}`), a content read (`plugin.content.get {projectId}`)
+// and the analyzers a project's analysis chooses from. Pure: the offer is asked of
+// `customise/offered.ts` by the caller. Hooks have no filter here, by design: a profile or a
+// project file never stops a hook (Task 11b adds a person's own per-project hook stop).
+import type { FinError } from "@finisher/contracts";
+import type { PluginCommandInfo, PluginCommandList } from "@finisher/core-types";
+import { Effect } from "effect";
+import type { AnalyzerRow } from "../analysis/choose.ts";
+
+/** Whether a plugin (`@pub/name`) is offered in the project asked about. */
+export type Offered = (pluginId: string) => boolean;
+
+/** A plugin id without its version (`@pub/name@1.0.0` → `@pub/name`). */
+export const bareId = (plugin: string): string => {
+  const at = plugin.lastIndexOf("@");
+  return at > 0 ? plugin.slice(0, at) : plugin;
+};
+
+/** The commands of offered plugins, with the digest of that list (`digest`: the registry's hash of a command list). */
+export function offeredCommands(list: PluginCommandList, offered: Offered, digest: (commands: ReadonlyArray<PluginCommandInfo>) => string): PluginCommandList {
+  const commands = list.commands.filter((c) => offered(bareId(c.plugin)));
+  return commands.length === list.commands.length ? list : { digest: digest(commands), commands };
+}
+
+/** The analyzers of offered plugins. */
+export function offeredAnalyzers(rows: ReadonlyArray<AnalyzerRow>, offered: Offered): ReadonlyArray<AnalyzerRow> {
+  return rows.filter((r) => offered(r.plugin.id));
+}
+
+/**
+ * A content read that names a project first asks whether the pack is offered there (`check`
+ * fails `PLUGIN_NOT_ENABLED_FOR_PROJECT`); without a project it reads as before.
+ */
+export function offeredContent<R extends { readonly id: string; readonly projectId?: string | undefined }, A>(
+  get: (req: R) => Effect.Effect<A, FinError>,
+  check: (projectId: string, pluginId: string) => Effect.Effect<void, FinError>,
+): (req: R) => Effect.Effect<A, FinError> {
+  return (req) => (req.projectId === undefined ? get(req) : Effect.andThen(check(req.projectId, req.id), get(req)));
+}
