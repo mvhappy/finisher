@@ -1,6 +1,6 @@
-// The shipped bundle's prompt names (8J Task 10; plugins-first-class §4.4 step 5): the host's
-// bundled prompts and every prompt a bundled pack under `resources/plugins/bundled` contributes
-// share no local name. This is the build-time half of `checkBundleNames` (the server's start and
+// The shipped bundle's prompt names (8J Task 10; plugins-first-class §4.4 step 5): every prompt a
+// bundled pack under `resources/plugins/bundled` contributes (`make-shorts` is `@finisher/agents`'s,
+// P0 Task 10) has a local name no other bundled pack's has. This is the build-time half of `checkBundleNames` (the server's start and
 // the list keep their own guards): a duplicate fails CI before it ships.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -11,13 +11,10 @@ import { afterEach, describe, expect, test } from "vitest";
 import { bundledPackContent } from "../src/agent/definitions/bundled-content.ts";
 import { bundledPacks, refuseBundledLinks } from "../src/agent/definitions/bundled-files.ts";
 import { checkBundleNames } from "../src/agent/definitions/prompts.ts";
-import { BUNDLED_ROLES } from "../src/agent/roles.ts";
-import { loadBundled } from "../src/agent/saved-prompts.ts";
 
 /** The repository's bundle, whatever `FIN_BUNDLED_PLUGINS_DIR` says. */
 const REPO_BUNDLE = fileURLToPath(new URL("../../../resources/plugins/bundled", import.meta.url));
 
-const host = () => loadBundled(BUNDLED_ROLES).keys();
 const prompt = (name: string) => ({ name, title: name, role: "editor", mode: "draft", template: "Do it", params: [] });
 
 let tmp: string | undefined;
@@ -39,7 +36,7 @@ function root(packs: Record<string, readonly string[]>): string {
 }
 
 describe("the shipped bundle's prompt names", () => {
-  test("shipped_bundle_prompt_names_are_unique: the host's files and every bundled pack tracked in the repo", () => {
+  test("shipped_bundle_prompt_names_are_unique: every bundled pack tracked in the repo", () => {
     // The tracked manifests are what discovery must find, none missed and none invented.
     const tracked = execFileSync("git", ["ls-files", "--", "resources/plugins/bundled/*/finisher-plugin.json"], { cwd: fileURLToPath(new URL("../../..", import.meta.url)), encoding: "utf8" })
       .split("\n")
@@ -48,7 +45,9 @@ describe("the shipped bundle's prompt names", () => {
       .sort();
     expect(tracked.length).toBeGreaterThan(0);
     expect(bundledPacks(REPO_BUNDLE)).toEqual(tracked);
-    expect(() => checkBundleNames(host(), bundledPackContent(REPO_BUNDLE))).not.toThrow();
+    const shipped = bundledPackContent(REPO_BUNDLE);
+    expect(shipped.prompts().map((p) => p.id)).toContain("@finisher/agents:make-shorts");
+    expect(() => checkBundleNames(shipped)).not.toThrow();
   });
 
   test("the repository's bundle holds no symbolic link: none tracked, none on disk", () => {
@@ -59,11 +58,10 @@ describe("the shipped bundle's prompt names", () => {
     expect(() => refuseBundledLinks(REPO_BUNDLE)).not.toThrow();
   });
 
-  test("a bundled pack that repeats a name fails the build: against the host's, or against another bundled pack's", () => {
-    const [own] = [...host()];
-    expect(() => checkBundleNames(host(), bundledPackContent(root({ "@a/one": [own!] })))).toThrow(new RegExp(own!));
-    expect(() => checkBundleNames(host(), bundledPackContent(root({ "@a/one": ["outro"], "@a/two": ["outro"] })))).toThrow(/outro.*@a\/one:outro.*@a\/two:outro/s);
-    expect(() => checkBundleNames(host(), bundledPackContent(root({ "@a/one": ["outro"], "@a/two": ["intro"] })))).not.toThrow();
+  test("a bundled pack that repeats a name fails the build: against another bundled pack's", () => {
+    expect(() => checkBundleNames(bundledPackContent(root({ "@a/one": ["make-shorts"], "@finisher/agents": ["make-shorts"] })))).toThrow(/make-shorts.*@a\/one:make-shorts.*@finisher\/agents:make-shorts/s);
+    expect(() => checkBundleNames(bundledPackContent(root({ "@a/one": ["outro"], "@a/two": ["outro"] })))).toThrow(/outro.*@a\/one:outro.*@a\/two:outro/s);
+    expect(() => checkBundleNames(bundledPackContent(root({ "@a/one": ["outro"], "@a/two": ["intro"] })))).not.toThrow();
   });
 
   test("a bundled pack's prompt that does not parse is a build error naming the file", () => {

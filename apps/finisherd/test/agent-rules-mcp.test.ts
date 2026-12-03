@@ -12,7 +12,6 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { manualClock } from "../src/agent/clock.ts";
 import { commandRules, type RuleSessions } from "../src/agent/command-rules.ts";
 import { rememberNow } from "../src/agent/remember.ts";
-import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
 import { LayeredRules } from "../src/agent/rules.ts";
 import "../src/agent/store.ts";
@@ -25,6 +24,7 @@ import { egressRefusal } from "../src/plugins/host/program.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
 import { approvalRequired } from "../src/chain/fixes.ts";
 import { chainHarness } from "./support/chain-harness.ts";
+import { BUNDLED_ROLES } from "./support/agents-pack.ts";
 
 const P = "01P";
 const Q = "01Q";

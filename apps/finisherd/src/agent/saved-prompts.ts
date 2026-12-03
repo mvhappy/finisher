@@ -2,13 +2,13 @@
 // agent. `{name, title, role, mode, template, params, budget?}`; the server expands one into
 // `agent.session.start` plus a first prompt.
 //
-// - **Sources and clashes.** The bundle (`prompts/*.json`), the owner's `agents.savedPrompts`
-//   in `<server-data>/settings.json` and a project's `prompts/*.json` beside
+// - **Sources and clashes.** The bundle (the bundled packs' prompts: `make-shorts` is
+//   `@finisher/agents`'s, P0 Task 10), the owner's `agents.savedPrompts` in
+//   `<server-data>/settings.json` and a project's `prompts/*.json` beside
 //   `finisher.project.json`. A name in two sources resolves owner settings over project over
 //   bundle, so a project folder (which an agent could edit) can never shadow what the owner
-//   wrote. A bundled prompt that does not load fails the server's start (as a role does); a
-//   settings or project prompt that does not load is left out and reported (`invalid`), never
-//   silently, and never the whole list.
+//   wrote. A pack's prompt is validated at its install; a settings or project prompt that does
+//   not load is left out and reported (`invalid`), never silently, and never the whole list.
 // - **Where the schema lives** (8J Task 7): in Rust, `fin_plugin_api::definitions`
 //   (`SavedPrompt`, generated into `@finisher/core-types` and the contracts), reached through
 //   fin-node's `parseSavedPrompt`: the shape, the parameters and the template's slots are checked
@@ -31,16 +31,13 @@
 //   alone, which must never trust prompt files.
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { AGENT_TEXT_MAX, type ErrorDetails, type ListedSavedPrompt, type ProjectRulesStatus, PROMPT_STRING_MAX, type SavedPrompt, type SavedPromptParam, type SavedPromptSource } from "@finisher/contracts";
 import { parseSavedPrompt } from "@finisher/fin-node";
 import { finError } from "../errors.ts";
-import { bundledAgentsPack } from "../plugins/bundled-packs.ts";
 import { NO_PACK_CONTENT, type PackContent } from "./definitions/pack-content.ts";
 import { packOf } from "./definitions/names.ts";
 import { isQualified, packPromptEntries, type PromptProblem, promptRefusal, type PromptRoleOf, roleProblem, type Viewer } from "./definitions/prompts.ts";
 import { readAgentSettings } from "./settings.ts";
-import type { Role } from "./roles.ts";
 import type { ProjectTrust } from "./rule-store.ts";
 import { hashOf, NO_FILE } from "./trust.ts";
 
@@ -59,11 +56,11 @@ function invalid(source: string, field: string, reason: string, problem?: string
 }
 
 /** A prompt decoded and checked (shape, parameters and template slots in Rust; its role and mode here); `INVALID_REQUEST` otherwise. */
-export function loadPrompt(raw: unknown, source: string, roles: ReadonlyMap<string, Role>): SavedPrompt {
+export function loadPrompt(raw: unknown, source: string, roleOf: PromptRoleOf): SavedPrompt {
   const parsed = parseSavedPrompt(JSON.stringify(raw) ?? "null");
   if (!parsed.ok) return invalid(source, parsed.field, parsed.message, parsed.reason);
   const p = parsed.definition as SavedPrompt;
-  const bad = roleProblem(p, source, roles.get(p.role));
+  const bad = roleProblem(p, source, roleOf(undefined, p.role));
   if (bad !== undefined) throw promptRefusal(bad);
   return p;
 }
@@ -153,24 +150,11 @@ function readJsonDir(dir: string): { readonly files: readonly FileRead[]; readon
 const manifestHash = (files: readonly FileRead[]) => (files.length === 0 ? NO_FILE : hashOf(Buffer.from(files.map((f) => `${f.file}\0${f.hash}`).join("\n"))));
 
 /** A file's prompt: it must read, load, and be named for its file. */
-function loadFile(f: FileRead, source: string, roles: ReadonlyMap<string, Role>): SavedPrompt {
+function loadFile(f: FileRead, source: string, roleOf: PromptRoleOf): SavedPrompt {
   if (f.json === undefined) invalid(source, "", f.invalid ?? "unreadable");
-  const p = loadPrompt(f.json, source, roles);
+  const p = loadPrompt(f.json, source, roleOf);
   if (f.file !== `${p.name}.json`) invalid(source, "name", `must match the file name (${p.name}.json)`, "nameMismatch");
   return p;
-}
-
-export const BUNDLED_DIR = new URL("./prompts/", import.meta.url);
-
-/** The bundled prompts, by name; a bad one fails the start (a build error, as a role file). */
-export function loadBundled(roles: ReadonlyMap<string, Role>, dir: URL = BUNDLED_DIR): ReadonlyMap<string, SavedPrompt> {
-  const out = new Map<string, SavedPrompt>();
-  const read = readJsonDir(fileURLToPath(dir));
-  for (const f of read === "absent" ? [] : read.files) {
-    const p = loadFile(f, `bundle ${f.file}`, roles);
-    out.set(p.name, p);
-  }
-  return out;
 }
 
 // The layered view -----------------------------------------------------------------------------
@@ -191,11 +175,10 @@ export const PROMPT_KIND = "savedPrompt";
 
 export interface SavedPromptsDeps {
   readonly serverData: string;
-  readonly roles: ReadonlyMap<string, Role>;
   /** The enabled packs' content (8J Task 10): none until a manifest-backed one is handed over. */
   readonly packs?: PackContent;
-  /** The role a prompt names (default: the bundled `roles` by name; the server's is `RoleCatalogue.promptRoleOf`). */
-  readonly roleOf?: PromptRoleOf;
+  /** The role a prompt names (the server's is `RoleCatalogue.promptRoleOf`). */
+  readonly roleOf: PromptRoleOf;
   /** The folder of a project (open, else indexed). */
   readonly dirOf: (projectId: string) => string | undefined;
   readonly trustOf: (projectId: string) => ProjectTrust | undefined;
@@ -243,15 +226,13 @@ export function promptNames(listed: PromptListing): { readonly settings: string[
 
 export class SavedPrompts {
   readonly #d: SavedPromptsDeps;
-  readonly #bundled: ReadonlyMap<string, SavedPrompt>;
   readonly #packs: PackContent;
   readonly #roleOf: PromptRoleOf;
 
   constructor(d: SavedPromptsDeps) {
     this.#d = d;
-    this.#bundled = loadBundled(d.roles);
     this.#packs = d.packs ?? NO_PACK_CONTENT;
-    this.#roleOf = d.roleOf ?? ((_pack, name) => d.roles.get(name));
+    this.#roleOf = d.roleOf;
   }
 
   /**
@@ -278,7 +259,7 @@ export class SavedPrompts {
     (settings.savedPrompts ?? []).forEach((raw, i) => {
       const name = typeof raw === "object" && raw !== null && typeof (raw as { name?: unknown }).name === "string" ? (raw as { name: string }).name.slice(0, 64) : undefined;
       try {
-        add(loadPrompt(raw, `settings.json agents.savedPrompts[${i}]`, this.#d.roles), "settings");
+        add(loadPrompt(raw, `settings.json agents.savedPrompts[${i}]`, this.#roleOf), "settings");
       } catch (e) {
         bad.push({ source: `settings.json agents.savedPrompts[${i}]`, ...(name === undefined ? {} : { name }), reason: firstLine((e as { details?: { reason?: string } }).details?.reason ?? e) });
       }
@@ -288,24 +269,19 @@ export class SavedPrompts {
     for (const f of project?.files ?? []) {
       const source = `${PROMPTS_DIR}/${f.file}`;
       try {
-        const p = loadFile(f, source, this.#d.roles);
+        const p = loadFile(f, source, this.#roleOf);
         if (project?.status === "trusted") add(p, "project");
         else ignored.push({ ...p, id: p.name, source: "project" });
       } catch (e) {
         bad.push({ source, reason: firstLine((e as { details?: { reason?: string } }).details?.reason ?? e) });
       }
     }
-    // The bundle: the host's files and the bundled packs' prompts (§4.4 step 5). Two of them with
-    // one local name reach no short name (a build error that never silently picks one).
+    // The bundle: the bundled packs' prompts (§4.4 step 5). Two of them with one local name reach
+    // no short name (a build error that never silently picks one).
     const packs = packPromptEntries(this.#packs, this.#roleOf, viewer);
     const bundle = new Map<string, Array<{ listed: ListedSavedPrompt; problem?: PromptProblem }>>();
     const inBundle = (name: string, e: { listed: ListedSavedPrompt; problem?: PromptProblem }) => bundle.set(name, [...(bundle.get(name) ?? []), e]);
     const ids = new Map<string, Hit>();
-    for (const p of this.#bundled.values()) {
-      const listed: ListedSavedPrompt = { ...p, id: `${bundledAgentsPack()}:${p.name}`, source: "bundle" };
-      inBundle(p.name, { listed });
-      ids.set(listed.id, listed);
-    }
     for (const e of packs) {
       ids.set(e.listed.id, e.problem === undefined ? e.listed : { problem: e.problem });
       if (e.short) inBundle(e.listed.name, e);
@@ -376,7 +352,10 @@ export class SavedPrompts {
       throw finError("NAME_UNQUALIFIED", `no saved prompt is named ${name} without its pack`, { kind: PROMPT_KIND, name, candidates }, `name the prompt by its id: ${candidates.join(", ")}`);
     }
     const known = r.listing.prompts.map((x) => (x.source === "pack" ? x.id : x.name));
-    throw finError("SAVED_PROMPT_UNKNOWN", `no saved prompt named ${name}`, { name, prompts: known }, "list them with `finisherd agent prompts`; a project's own load once a person trusts the project");
+    // No kernel fallback hides a disabled pack (fc §2.5): a bare name a disabled bundled pack holds names that pack.
+    const off = isQualified(name) ? [] : (this.#packs.heldOff?.("prompts", name) ?? []);
+    const fix = off.length > 0 ? `an owner can enable ${off.join(" or ")} (fin plugin enable ${off[0]})` : "list them with `finisherd agent prompts`; a project's own load once a person trusts the project";
+    throw finError("SAVED_PROMPT_UNKNOWN", `no saved prompt named ${name}`, { name, prompts: known }, fix);
   }
 }
 
@@ -385,7 +364,7 @@ export class SavedPrompts {
  * `expectedPromptsHash`: the folder's combined hash must be what the person saw, and every file
  * must load. Answers the hash to record.
  */
-export function checkTrustedPrompts(dir: string, projectId: string, expected: string, roles: ReadonlyMap<string, Role>): string {
+export function checkTrustedPrompts(dir: string, projectId: string, expected: string, roleOf: PromptRoleOf): string {
   const now = projectPrompts(dir, undefined);
   if (now.promptsHash === undefined) {
     throw finError("INVALID_REQUEST", `${PROMPTS_DIR}/ cannot be read`, { projectId, reason: "unreadable" }, `fix or remove ${PROMPTS_DIR}/, then trust the project again`);
@@ -395,7 +374,7 @@ export function checkTrustedPrompts(dir: string, projectId: string, expected: st
   }
   for (const f of now.files) {
     if (f.json === undefined) throw finError("INVALID_REQUEST", `${PROMPTS_DIR}/${f.file}: ${f.invalid ?? "unreadable"}`, { projectId, reason: "invalidPrompt", file: f.file }, "fix or remove the file, then trust the project again");
-    loadFile(f, `${PROMPTS_DIR}/${f.file}`, roles);
+    loadFile(f, `${PROMPTS_DIR}/${f.file}`, roleOf);
   }
   return now.promptsHash;
 }

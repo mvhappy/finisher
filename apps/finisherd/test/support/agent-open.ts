@@ -9,12 +9,12 @@ import { Effect } from "effect";
 import type { AgentCore } from "../../src/agent/core.ts";
 import { type BranchRegistry, openSession, registryBranchOps, type SessionBranchOps } from "../../src/agent/credentials.ts";
 import type { RuntimeDeps } from "../../src/agent/runtime-deps.ts";
-import { BUNDLED_ROLES } from "../../src/agent/roles.ts";
 import type { AgentRuntimeParts } from "../../src/agent/wiring.ts";
 import { actorFor } from "../../src/diagnostics.ts";
 import { toFinError } from "../../src/errors.ts";
 import { LOCAL } from "../../src/principal.ts";
 import type { NdjsonClient } from "./ndjson-client.ts";
+import { BUNDLED_ROLES } from "./agents-pack.ts";
 
 const REGISTRIES = new WeakMap<AgentCore, BranchRegistry>();
 
