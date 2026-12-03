@@ -224,6 +224,13 @@ export const serve = ({
       // #365: a look's frames go to the server-only held folder while `agents.frames` withholds them.
       const mediaKinds = { serverData, projects, credentials, libraryRoots: () => libraryRoots(), looked, framesHeld: (id: string) => framesHeld(serverData, id) };
       const register = serverKinds({ plugins, media, mediaKinds, extra: jobOptions?.register, libraries });
+      // The analyzer offer and the hook stops (`customise/wiring.ts`, below) are installed after the
+      // engine recovers queued work: announced now, a recovered job's prepare waits for them and
+      // its hook spawn is refused, never let through; a failed start or a close aborts the wait.
+      const policyAborts = yield* Effect.acquireRelease(
+        Effect.sync(() => [awaitAnalyzerOffer(), plugins.host.pluginHooks.awaitStops()]),
+        (aborts) => Effect.sync(() => aborts.forEach((abort) => abort())),
+      );
       const jobsContext = yield* Layer.build(
         // Windows: each job process's grants go through the broker (plan 7C Decision 18).
         layerJobEngine(serverData, { diagnostics: () => diagnostics.enabled(), acl, ...jobOptions, register }).pipe(
@@ -231,6 +238,8 @@ export const serve = ({
         ),
       );
       const engine = Context.get(jobsContext, JobEngineTag);
+      // Aborted again before the engine closes (finalizers run in reverse): no prepare waits on it then.
+      yield* Effect.addFinalizer(() => Effect.sync(() => policyAborts.forEach((abort) => abort())));
       retireWarm = (id) => retireClosedLooks(engine, looked, id, (m) => logSink("warning", m));
       plugins.bind(engine);
       const caps = engine.workers().caps;
@@ -404,9 +413,6 @@ export const serve = ({
         Effect.sync(() => lazyModels({ serverData: realPathNative(serverData), db: controlStore.db, log: (m) => logSink("warning", m), stageOf: (sha) => analysisStages?.stageOf(sha) })),
         (m) => Effect.sync(() => m.close()),
       );
-      // The offer (`customise/wiring.ts`, below) is installed after the stages start: until then
-      // they, and a queued analysis's prepare, wait for it rather than run a forbidden analyzer.
-      awaitAnalyzerOffer();
       analysisStages = yield* Effect.acquireRelease(
         Effect.sync(() =>
           makeAnalysisStages({ libraries: library, indexer: catalogs.indexer, reader: catalogs.reader, analyses, rightsOf: (i, g) => plugins.host.rightsOf(i, g), entriesFor: (fp) => mediaCache.cache?.entriesFor({ fingerprint: fp }) ?? Promise.resolve([]), ort: () => locateOrt(), models, plugins: plugins.tables, log: (m) => logSink("warning", m) }),

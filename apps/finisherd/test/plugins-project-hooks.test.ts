@@ -30,6 +30,7 @@ import type { ConfiguredHook } from "../src/hooks/config.ts";
 import type { HookAt } from "../src/hooks/engine.ts";
 import { makePluginHooks } from "../src/plugins/host/hooks.ts";
 import { pluginHookKind } from "../src/jobs/kinds/plugin.hook.ts";
+import { pluginFamily } from "../src/plugins/host/family.ts";
 import { MANIFEST_FILE } from "../src/plugins/host/program.ts";
 import { rpcHandlers as mediaHandlers } from "../src/media/rpc.ts";
 import { projectHandlers } from "../src/plugins/project-handlers.ts";
@@ -183,6 +184,62 @@ describe("a person's per-project hook stop", () => {
     const plain = layer([devPlugin(GATE, [{ event: "PreMerge", handler: "guard" }])], () => ({ state: "succeeded", result: { reply: "block", reason: "no" } }));
     plain.hooks.useStops(hookStops({ managed: () => ({}), person: () => undefined }));
     expect(await plain.hooks.run(hookRow(GATE, "guard", "PreMerge"), { ...REQ, event: "PreMerge" }, at(P))).toMatchObject({ reply: "block" });
+  });
+
+  test("recovered_hook_job_at_start: prepare waits for the stops, a managed forbid present at start refuses it (8I review B1)", async () => {
+    const { hooks } = layer([devPlugin(GATE, [{ event: "PreMerge", handler: "guard" }])]);
+    // `main.ts` announces the stops before the engine recovers queued work; the wiring installs them later.
+    const abort = hooks.awaitStops();
+    const kind = pluginHookKind({ contextOf: () => ({}) as never, source: hooks });
+    const job = { kind: "plugin.hook", via: { plugin: `${GATE}@1.0.0` }, project: P, params: { handler: "guard", request: { ...REQ, event: "PreMerge" } } };
+    let settled = false;
+    const prepared = Effect.runPromiseExit(kind.prepare!({ job } as never) as Effect.Effect<unknown, FinError>).then((exit) => ((settled = true), exit));
+    // Its spawn is refused meanwhile, never let through (the family's check before a process starts).
+    expect(hooks.refusedNow(GATE, P)).toMatchObject({ code: "WORKER_UNAVAILABLE", details: { family: "plugin", reason: "policyPending" } });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    hooks.useStops(stopsOf({ forbid: { plugins: [GATE] } }));
+    const exit = await prepared;
+    expect(Exit.isFailure(exit) && (exit.cause.reasons.find((r) => r._tag === "Fail") as unknown as { error: FinError }).error.details).toEqual({ plugin: GATE, projectId: P, by: "managed" });
+    expect(hooks.refusedNow(GATE, P)?.code).toBe("PLUGIN_NOT_ENABLED_FOR_PROJECT");
+    expect(hooks.refusedNow(NOTE, P)).toBeUndefined();
+    abort();
+  });
+
+  test("a stopped plugin's hook job starts no process: the family refuses its spawn (8I review S3)", () => {
+    const gate = devPlugin(GATE, [{ event: "PreMerge", handler: "guard" }]);
+    const { hooks } = layer([gate]);
+    hooks.useStops(stopsOf({ forbid: { kinds: ["hooks"] } }));
+    // As the host wires the family (`processes.ts`): a hook job asks the stops before any process.
+    const family = pluginFamily({ serverData: tmp, installed: (id) => (id === GATE ? (gate.row as never) : undefined), held: (row, job) => (job.kind === "plugin.hook" ? hooks.refusedNow(row.id, job.project) : undefined) });
+    const job = { id: "j1", kind: "plugin.hook", via: { plugin: `${GATE}@1.0.0` }, project: P, owner: { kind: "console", id: "owner" }, params: { handler: "guard", request: REQ } } as never;
+    expect(family.usable?.(job)).toMatchObject({ code: "PLUGIN_NOT_ENABLED_FOR_PROJECT", details: { plugin: GATE, projectId: P, by: "managed", kind: "hooks" } });
+    expect(() => (family.program as (j: unknown, k: string) => unknown)(job, "none")).toThrow(/does not run/);
+  });
+
+  test("an aborted start fails a waiting prepare, never lets it through (8I review S5)", async () => {
+    const { hooks } = layer([devPlugin(GATE, [{ event: "PreMerge", handler: "guard" }])]);
+    const abort = hooks.awaitStops();
+    const kind = pluginHookKind({ contextOf: () => ({}) as never, source: hooks });
+    const job = { kind: "plugin.hook", via: { plugin: `${GATE}@1.0.0` }, project: P, params: { handler: "guard", request: { ...REQ, event: "PreMerge" } } };
+    const prepared = Effect.runPromiseExit(kind.prepare!({ job } as never) as Effect.Effect<unknown, FinError>);
+    abort();
+    const exit = await prepared;
+    expect(Exit.isFailure(exit) && (exit.cause.reasons.find((r) => r._tag === "Fail") as unknown as { error: FinError }).error.code).toBe("SERVER_SHUTTING_DOWN");
+  });
+
+  test("a stop's refusal stays not received after the stop is lifted (8I review S4)", async () => {
+    let managed: ManagedDoc = { forbid: { plugins: [GATE] } };
+    // The prepare refused for the stop; the ban is lifted before the outcome is read.
+    const { hooks } = layer([devPlugin(GATE, [{ event: "PreMerge", handler: "guard" }])], () => {
+      managed = {};
+      return { state: "failed", error: { code: "PLUGIN_NOT_ENABLED_FOR_PROJECT", message: "stopped", details: { plugin: GATE, projectId: P, by: "managed" } } };
+    });
+    hooks.useStops(hookStops({ managed: () => managed, person: () => undefined }));
+    // Allowed at the run's own check, so the job is submitted; the stop lands, refuses it, and lifts.
+    managed = {};
+    const ran = await hooks.run(hookRow(GATE, "guard", "PreMerge"), { ...REQ, event: "PreMerge" }, at(P));
+    expect(ran).toEqual({ notRun: "notReceived", detail: "stopped" });
   });
 
   test("a stop that cannot be read keeps the guard", async () => {

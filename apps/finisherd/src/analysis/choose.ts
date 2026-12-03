@@ -38,6 +38,7 @@ import { finError } from "../errors.ts";
 import { offeredAnalyzers } from "../plugins/offer-filter.ts";
 import { fallback, shortName } from "../plugins/provenance.ts";
 import { rangeMatches } from "./model-choice.ts";
+import { type PolicyLatch, policyLatch } from "../policy-latch.ts";
 
 /** An enabled analyzer as the host chooses and runs it. */
 export interface AnalyzerRow {
@@ -80,23 +81,28 @@ export type AnalyzerOffer = (projectId: string | undefined) => Effect.Effect<(pl
 
 let offer: AnalyzerOffer | undefined;
 /** Set while an offer is announced and not installed yet (`awaitAnalyzerOffer`). */
-let announced: { readonly installed: Promise<void>; readonly resolve: () => void } | undefined;
+let announced: PolicyLatch | undefined;
 
-/** The server installs an offer later (`main.ts`, before its stages start): `analyzerRefusal` waits for it. */
-export function awaitAnalyzerOffer(): void {
-  if (offer !== undefined || announced !== undefined) return;
-  let resolve = () => {};
-  const installed = new Promise<void>((r) => {
-    resolve = r;
-  });
-  announced = { installed, resolve };
+/**
+ * The server installs an offer later (`main.ts`, before its job engine starts): until then
+ * `analyzerRefusal` waits for it. The answer aborts the wait (a failed start, a close): waiters
+ * fail `SERVER_SHUTTING_DOWN`, and a later server announces its own.
+ */
+export function awaitAnalyzerOffer(): () => void {
+  if (offer !== undefined) return () => {};
+  const mine = policyLatch("the analyzer offer");
+  announced = mine;
+  return () => {
+    mine.abort();
+    if (announced === mine) announced = undefined;
+  };
 }
 
 /** Installs the server's offer (8I Task 11a); the previous one is restored by the answer. */
 export function setAnalyzerOffer(next: AnalyzerOffer): () => void {
   const prev = offer;
   offer = next;
-  announced?.resolve();
+  announced?.open();
   announced = undefined;
   return () => {
     if (offer === next) offer = prev;
@@ -174,7 +180,7 @@ export function analyzerRefusal(projectId: string | undefined): Effect.Effect<(p
   return Effect.suspend(() => {
     if (offer !== undefined) return offer(projectId);
     const pending = announced;
-    return pending === undefined ? Effect.succeed(() => undefined) : Effect.andThen(Effect.promise(() => pending.installed), analyzerRefusal(projectId));
+    return pending === undefined ? Effect.succeed(() => undefined) : Effect.andThen(pending.wait(), analyzerRefusal(projectId));
   });
 }
 

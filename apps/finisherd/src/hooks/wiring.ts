@@ -16,6 +16,7 @@ import type { CommandNaming } from "../agent/command-of.ts";
 import type { ChainHooks } from "../chain/hooks.ts";
 import type { PolicyRule } from "../chain/policy.ts";
 import type { FinError, Session } from "@finisher/contracts";
+import type { Effect } from "effect";
 import { chainHooks, type ReviewItems } from "./chain.ts";
 import type { PluginHookRequest } from "@finisher/core-types";
 import type { ConfiguredHook, HookConfig, PluginHookRow } from "./config.ts";
@@ -34,7 +35,7 @@ export interface PluginHookSource extends PluginHookPort {
    * Why a queued hook job of `via` (`<id>@<version>`) for `projectId` may not start now: its
    * handler was stopped since it was queued (8I Task 11b review); absent or `undefined`: it may.
    */
-  stopped?(via: string, projectId: string | undefined): FinError | undefined;
+  stopped?(via: string, projectId: string | undefined): Effect.Effect<FinError | undefined, FinError>;
 }
 
 const notBound: HookRun = { notRun: "notReceived", detail: "no plugin host serves hooks" };

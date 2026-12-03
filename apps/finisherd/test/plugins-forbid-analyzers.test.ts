@@ -72,6 +72,20 @@ describe("job.submit of a plugin's own analyzer", () => {
     expect(submitted).toEqual([]);
   });
 
+  test("an aborted start fails the waiters, and a later announce is its own (8I review S5)", async () => {
+    const abort = awaitAnalyzerOffer();
+    const waiting = Effect.runPromiseExit(analyzerRefusal(undefined));
+    abort();
+    const exit = await waiting;
+    expect(Exit.isFailure(exit) && failure(exit).code).toBe("SERVER_SHUTTING_DOWN");
+    // The aborted latch is gone: a later server's announce waits for its own offer.
+    const later = awaitAnalyzerOffer();
+    const next = Effect.runPromise(analyzerRefusal(P));
+    undo = setAnalyzerOffer(() => Effect.succeed(() => undefined));
+    expect((await next)("@acme/speech")).toBeUndefined();
+    later();
+  });
+
   test("an offer that cannot be read refuses the submit with its own error", async () => {
     const refused = () => Effect.fail({ code: "CUSTOMISE_UNREADABLE" } as unknown as FinError);
     expect(failure(await act(deps({ refused }))).code).toBe("CUSTOMISE_UNREADABLE");

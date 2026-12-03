@@ -83,6 +83,7 @@ import { agentVisible, installedBy, whatItIs } from "../provenance.ts";
 import { hostRoots } from "./log.ts";
 import { grantsOf } from "../store-sync.ts";
 import { finError } from "../../errors.ts";
+import { type PolicyLatch, policyLatch } from "../../policy-latch.ts";
 import { MANIFEST_FILE, storeDirOf } from "./program.ts";
 import { type Invoker, reaches, type SessionReach, sessionReach } from "./rights.ts";
 
@@ -140,6 +141,13 @@ export interface PluginHooks extends PluginHookSource {
   bind(engine: Pick<JobEngine, "submit" | "wait" | "cancel">): void;
   /** Stops a plugin's handlers from now on as `stop` says (`customise/wiring.ts`). */
   useStops(stop: HookStop): void;
+  /**
+   * The stops are installed later (`main.ts`, before the job engine starts): until `useStops`, a
+   * hook job's prepare waits and its spawn is refused (`refusedNow`). The answer aborts the wait.
+   */
+  awaitStops(): () => void;
+  /** Why plugin `id`'s hook job for `projectId` may not start a process now (the family's check before a spawn). */
+  refusedNow(id: string, projectId: string | undefined): FinError | undefined;
   /**
    * Whether `id`'s installed manifest declares a handler on a blocking-before event (a manifest
    * that cannot be read counts: it stands on every blocking event); a plugin not installed, or
@@ -229,6 +237,12 @@ export function forHandler(req: PluginHookRequest, memo: RedactionMemo, roots: r
 export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
   let engine: Pick<JobEngine, "submit" | "wait" | "cancel"> | undefined;
   let stops: HookStop | undefined;
+  /** Set while the stops are announced and not installed (`awaitStops`). */
+  let stopsLatch: PolicyLatch | undefined;
+  const stopNow = (id: string, projectId: string | undefined): FinError | undefined => {
+    const why = stoppedFor(id, projectId);
+    return why === undefined ? undefined : stoppedError(why, id, projectId);
+  };
   /**
    * Why `id`'s handlers do not run for an event of `projectId`: a person's per-project off,
    * `managed` (`useStops`). A stop that cannot be read stops nothing: a guard is never lifted
@@ -388,6 +402,9 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
         const r = checkReply(done.result);
         return "kind" in r ? { ...r, started: true } : r;
       }
+      // The host's own stop refused or ended it (its prepare, its spawn, a person's off): not received,
+      // whatever the stop says by the time this is read (8I review).
+      if (done?.error?.code === "PLUGIN_NOT_ENABLED_FOR_PROJECT") return notReceived(done.error.message);
       if (done?.error !== undefined) return jobFailure(done.error);
       return failure("unavailable", signal?.aborted === true ? "the server is stopping" : `the job ended ${done?.state ?? "unknown"}`);
     } finally {
@@ -401,11 +418,26 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
     },
     useStops(stop) {
       stops = stop;
+      stopsLatch?.open();
+      stopsLatch = undefined;
     },
+    awaitStops() {
+      if (stops !== undefined) return () => {};
+      const mine = policyLatch("the hook stops");
+      stopsLatch = mine;
+      return () => {
+        mine.abort();
+        if (stopsLatch === mine) stopsLatch = undefined;
+      };
+    },
+    refusedNow: (id, projectId) =>
+      stops === undefined && stopsLatch !== undefined
+        ? finError("WORKER_UNAVAILABLE", "a plugin's hook job waits for the server's hook stops", { family: "plugin", reason: "policyPending" }, "it starts once the server has started")
+        : stopNow(id, projectId),
     stopped: (via, projectId) => {
       const id = via.lastIndexOf("@") > 0 ? via.slice(0, via.lastIndexOf("@")) : via;
-      const why = stoppedFor(id, projectId);
-      return why === undefined ? undefined : stoppedError(why, id, projectId);
+      const pending = stops === undefined ? stopsLatch : undefined;
+      return pending === undefined ? Effect.sync(() => stopNow(id, projectId)) : Effect.andThen(pending.wait(), Effect.sync(() => stopNow(id, projectId)));
     },
     guards(id) {
       const row = d.tables.installedFull(id);

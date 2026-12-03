@@ -52,12 +52,13 @@ export function pluginHookKind(d: HookKindDeps): PluginHookKind {
     // A handler stopped since the job was queued (8I Task 11b review: `managed`, a person's off) never starts.
     prepare: (ctx) => {
       if (hasProjectDir(ctx.job.params)) return Effect.fail(finError("PLUGIN_PROTOCOL", "a hook request names the project's folder, which a plugin never receives", { reason: "hookRequestDir" }));
-      const stopped = d.source.stopped?.(ctx.job.via?.plugin ?? "", ctx.job.project);
-      if (stopped !== undefined) return Effect.fail(stopped);
-      return Effect.try({
+      const context = Effect.try({
         try: () => ({ extra: d.contextOf(ctx.job, { timeoutS: d.source.timeoutOf(ctx.job.via?.plugin ?? "", ctx.job.params.request.event, ctx.job.params.handler) }) }),
         catch: toFinError,
       });
+      // Before the server installed its stops (a recovered job at start), this waits for them.
+      const stopped = d.source.stopped?.(ctx.job.via?.plugin ?? "", ctx.job.project);
+      return stopped === undefined ? context : Effect.flatMap(stopped, (e) => (e === undefined ? context : Effect.fail(e)));
     },
     source: d.source,
   };
