@@ -213,7 +213,7 @@ pub(super) fn find<'s>(
     param: &str,
     show: impl Fn(&str) -> String,
 ) -> Result<&'s ParamSpec, CoreError> {
-    let Some(specs) = src.kind_specs(kind) else {
+    if !src.has_kind(kind) {
         // Every effect has its switch; an unpinned pack kind's other params have no spec
         // (`reason: notYet`, which a copy of a newer record maps to `NEWER_FORMAT`).
         if param == "enabled" {
@@ -225,18 +225,19 @@ pub(super) fn find<'s>(
                                       "alternatives": KINDS }))
                 .with_fix(format!("use an effect kind: {}", KINDS.join(", "))),
         ));
-    };
+    }
     let name = param
         .strip_prefix(kind)
         .and_then(|p| p.strip_prefix('.'))
         .unwrap_or(param);
-    if let Some(s) = specs.iter().find(|s| param_of(s) == name) {
-        return Ok(s);
-    }
-    if name == "enabled" {
-        // A pinned kind that declares no switch still has one.
+    if name == "enabled" && !is_kind(kind) {
+        // A pinned kind's switch is the kernel's, never a spec its pack declares.
         return Ok(&PACK_ENABLED);
     }
+    if let Some(s) = src.find_spec(kind, name) {
+        return Ok(s);
+    }
+    let specs = src.kind_specs(kind).unwrap_or_default();
     let candidates: Vec<String> = specs.iter().map(|s| show(param_of(s))).collect();
     Err(spec_only(unknown(
         format!("a {kind} effect has no parameter {name}"),

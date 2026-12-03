@@ -16,11 +16,23 @@ use serde_json::json;
 
 use crate::error::CoreError;
 use crate::model::{KindNameParts, parse_kind_name};
-use crate::params::effects::{is_kind, of};
+use crate::ops::util::kind_params::param_name_ok;
+use crate::params::effects::{is_kind, of, param_of};
 use crate::params::{ParamSpec, ParamType, Scope};
 
-/// A source of kind-scoped specs.
+/// Every effect's switch: a param name no pack declares.
+const ENABLED: &str = "enabled";
+
+/// A source of kind-scoped specs. `enabled` is never a pinned kind's: it is every effect's
+/// own switch, the kernel's ([`super::find_in`] answers it), so a pinned source neither finds
+/// nor lists one.
 pub trait SpecSource {
+    /// Whether this source has kind `kind`.
+    fn has_kind(&self, kind: &str) -> bool;
+
+    /// The spec of `param` (a bare name, `radius`) of kind `kind`, without listing the kind's.
+    fn find_spec(&self, kind: &str, param: &str) -> Option<&ParamSpec>;
+
     /// The specs of kind `kind` (an effect's, a pack transition's or generator's), in
     /// declaration order; `None` for a kind this source does not have.
     fn kind_specs(&self, kind: &str) -> Option<Vec<&ParamSpec>>;
@@ -31,6 +43,14 @@ pub trait SpecSource {
 pub struct BuiltinSpecs;
 
 impl SpecSource for BuiltinSpecs {
+    fn has_kind(&self, kind: &str) -> bool {
+        is_kind(kind)
+    }
+
+    fn find_spec(&self, kind: &str, param: &str) -> Option<&ParamSpec> {
+        of(kind).find(|s| param_of(s) == param)
+    }
+
     fn kind_specs(&self, kind: &str) -> Option<Vec<&ParamSpec>> {
         is_kind(kind).then(|| of(kind).collect())
     }
@@ -50,15 +70,28 @@ impl<'a> PinnedSpecs<'a> {
             kinds: kinds.into_iter().collect(),
         }
     }
-}
 
-impl SpecSource for PinnedSpecs<'_> {
-    fn kind_specs(&self, kind: &str) -> Option<Vec<&ParamSpec>> {
+    /// The specs of qualified kind `kind` but its (refused) `enabled`.
+    fn of(&self, kind: &str) -> Option<impl Iterator<Item = &ParamSpec>> {
         if !matches!(parse_kind_name(kind), Ok(KindNameParts::Qualified { .. })) {
             return None;
         }
         let (_, specs) = self.kinds.iter().find(|(k, _)| *k == kind)?;
-        Some(specs.iter().collect())
+        Some(specs.iter().filter(|s| param_of(s) != ENABLED))
+    }
+}
+
+impl SpecSource for PinnedSpecs<'_> {
+    fn has_kind(&self, kind: &str) -> bool {
+        self.of(kind).is_some()
+    }
+
+    fn find_spec(&self, kind: &str, param: &str) -> Option<&ParamSpec> {
+        self.of(kind)?.find(|s| param_of(s) == param)
+    }
+
+    fn kind_specs(&self, kind: &str) -> Option<Vec<&ParamSpec>> {
+        Some(self.of(kind)?.collect())
     }
 }
 
@@ -76,6 +109,18 @@ impl<'a> Lookup<'a> {
 }
 
 impl SpecSource for Lookup<'_> {
+    fn has_kind(&self, kind: &str) -> bool {
+        BuiltinSpecs.has_kind(kind) || self.pinned.has_kind(kind)
+    }
+
+    fn find_spec(&self, kind: &str, param: &str) -> Option<&ParamSpec> {
+        if BuiltinSpecs.has_kind(kind) {
+            BuiltinSpecs.find_spec(kind, param)
+        } else {
+            self.pinned.find_spec(kind, param)
+        }
+    }
+
     fn kind_specs(&self, kind: &str) -> Option<Vec<&ParamSpec>> {
         BuiltinSpecs
             .kind_specs(kind)
@@ -96,16 +141,16 @@ pub fn pack_param_type_ok(ty: &ParamType) -> bool {
     )
 }
 
-/// `INVALID_OP {reason: paramType, kind, path}` when `spec`, declared by pack kind `kind`,
-/// has a type outside the pack subset (Decision 2); `INVALID_OP {reason: paramScope, kind,
-/// path}` when it is not scoped to `kind` at a path `<kind>.<param>`.
+/// `INVALID_OP {kind, path}` for a spec pack kind `kind` may not declare: `reason:
+/// paramScope` when it is not scoped to `kind` at a path `<kind>.<param>` whose `<param>` is a
+/// kind-param name (1 to 64 bytes, no `.`, `#` or control character:
+/// `ops::util::kind_params`); `reason: paramReserved` for `enabled`, every effect's own
+/// switch; `reason: paramType` for a type outside the pack subset (Decision 2).
 pub fn check_pack_spec(kind: &str, spec: &ParamSpec) -> Result<(), CoreError> {
     let path = spec.path.as_ref();
+    let param = path.strip_prefix(kind).and_then(|p| p.strip_prefix('.'));
     let scoped = matches!(&spec.scope, Scope::Effect { kind: k } if k == kind)
-        && path
-            .strip_prefix(kind)
-            .and_then(|p| p.strip_prefix('.'))
-            .is_some_and(|p| !p.is_empty() && !p.contains('.'));
+        && param.is_some_and(param_name_ok);
     if !scoped {
         return Err(
             CoreError::new("INVALID_OP", format!("{path} is not a parameter of {kind}"))
@@ -114,6 +159,14 @@ pub fn check_pack_spec(kind: &str, spec: &ParamSpec) -> Result<(), CoreError> {
                     "scope the parameter to effect {kind} at the path {kind}.<param>"
                 )),
         );
+    }
+    if param == Some(ENABLED) {
+        return Err(CoreError::new(
+            "INVALID_OP",
+            format!("{path}: enabled is every effect's own switch"),
+        )
+        .with_details(json!({ "reason": "paramReserved", "kind": kind, "path": path }))
+        .with_fix("drop the enabled parameter: every effect has its switch"));
     }
     if !pack_param_type_ok(&spec.ty) {
         return Err(CoreError::new(
