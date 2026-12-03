@@ -195,7 +195,10 @@ describe("a person's per-project hook stop", () => {
     let settled = false;
     const prepared = Effect.runPromiseExit(kind.prepare!({ job } as never) as Effect.Effect<unknown, FinError>).then((exit) => ((settled = true), exit));
     // Its spawn is refused meanwhile, never let through (the family's check before a process starts).
-    expect(hooks.refusedNow(GATE, P)).toMatchObject({ code: "WORKER_UNAVAILABLE", details: { family: "plugin", reason: "policyPending" } });
+    const pending = hooks.refusedNow(GATE, P);
+    expect(pending).toMatchObject({ code: "WORKER_UNAVAILABLE", details: { family: "plugin", reason: "policyPending" } });
+    // A hook job has one attempt: it fails closed, never starts later (8I review wording).
+    expect(pending?.fix).toBe("this event's hook does not run; the next event's runs once the server has started");
     await Promise.resolve();
     expect(settled).toBe(false);
     hooks.useStops(stopsOf({ forbid: { plugins: [GATE] } }));

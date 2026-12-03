@@ -432,7 +432,12 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
     },
     refusedNow: (id, projectId) =>
       stops === undefined && stopsLatch !== undefined
-        ? finError("WORKER_UNAVAILABLE", "a plugin's hook job waits for the server's hook stops", { family: "plugin", reason: "policyPending" }, "it starts once the server has started")
+        ? finError(
+            "WORKER_UNAVAILABLE",
+            "a plugin's hook job is refused until the server has installed its hook stops",
+            { family: "plugin", reason: "policyPending" },
+            "this event's hook does not run; the next event's runs once the server has started",
+          )
         : stopNow(id, projectId),
     stopped: (via, projectId) => {
       const id = via.lastIndexOf("@") > 0 ? via.slice(0, via.lastIndexOf("@")) : via;
