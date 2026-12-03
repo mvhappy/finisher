@@ -31,8 +31,8 @@ pub use agents::{AgentAccess, AgentsBase, holds_egress, widens};
 pub use checks::lookalike;
 pub use fin_plugin_api::command_history::NameSet;
 pub use types::{
-    Accept, InstallPlan, InstalledPlugin, PlanAction, PlanLicence, PlanModel, PlanPlugin,
-    PlanSource, PlanWarning, PlannedPermission, SourceKind, ValidationReport,
+    Accept, InstallPlan, InstalledPlugin, PlanAction, PlanBackendLicence, PlanLicence, PlanModel,
+    PlanPlugin, PlanSource, PlanWarning, PlannedPermission, SourceKind, ValidationReport,
 };
 
 /// How long a plan can be approved.
@@ -215,6 +215,9 @@ fn build(
         }
     };
     checks::catalog_merge(&manifest, &files, id, host)?;
+    if let PlanInput::Registry(t) = src {
+        checks::codec_registry(&manifest, &t.registry_id, base)?;
+    }
     let (action, from, old_perms) = checks::action(&manifest, req)?;
     names::check(&manifest, req, (action, source.kind), base)?;
 
@@ -224,10 +227,7 @@ fn build(
     if third_party_code {
         risk = Risk::High;
     }
-    let licence = PlanLicence {
-        spdx: manifest.license.clone(),
-        class: classify(&manifest.license),
-    };
+    let licence = checks::plan_licence(&manifest, classify(&manifest.license));
     let mut warnings = Vec::new();
     if third_party_code {
         // Whether the `plugin` profile confines it on this host (plan 7C Task 7; spec §3.1).

@@ -15,6 +15,7 @@ use super::analyzers::AnalyzerContribution;
 use super::customise::{ProfileContribution, SettingContribution, SuggestionContribution};
 use super::file_commands::FileCommandContribution;
 use super::id::PluginId;
+use super::media::CodecBackendContribution;
 use super::slots::SlotContribution;
 use super::ui::UiContributions;
 use crate::contribution::ContributionKind;
@@ -266,6 +267,9 @@ pub struct Contributes {
     /// The plugin's own slots (fc §3.7, plan 8H Task 11): `Some` whenever the key is present, as
     /// `hooks`; refused until the host announces `kind:slots` (8H Task 13).
     pub slots: Option<Vec<SlotContribution>>,
+    /// Codec backends (pl §10.1, plan 8H Task 27): `Some` whenever the key is present, as
+    /// `hooks`; refused until the host announces `kind:codecBackends` (8H Task 31).
+    pub codec_backends: Option<Vec<CodecBackendContribution>>,
     unsupported: Vec<String>,
 }
 
@@ -329,6 +333,9 @@ impl Contributes {
         if self.slots.is_some() {
             v.push(ContributionKind::Slots);
         }
+        if self.codec_backends.is_some() {
+            v.push(ContributionKind::CodecBackends);
+        }
         if let Some(ui) = &self.ui {
             v.extend(ui.kinds());
         }
@@ -385,6 +392,9 @@ impl Serialize for Contributes {
         if let Some(x) = &self.slots {
             m.serialize_entry(ContributionKind::Slots.key(), x)?;
         }
+        if let Some(x) = &self.codec_backends {
+            m.serialize_entry(ContributionKind::CodecBackends.key(), x)?;
+        }
         if let Some(ui) = &self.ui {
             m.serialize_entry("ui", ui)?;
         }
@@ -397,85 +407,25 @@ impl<'de> Deserialize<'de> for Contributes {
         let map = BTreeMap::<String, Value>::deserialize(d)?;
         let mut c = Contributes::default();
         for (key, value) in map {
-            let typed = |what: &str| format!("contributes.{what}: ");
             match key.as_str() {
-                "fontCatalogs" => {
-                    c.font_catalogs = serde_json::from_value(value)
-                        .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?;
-                }
-                "captionStyles" => {
-                    c.caption_styles = serde_json::from_value(value)
-                        .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?;
-                }
-                "commands" => {
-                    c.commands = serde_json::from_value(value)
-                        .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?;
-                }
-                "hooks" => {
-                    c.hooks = Some(
-                        serde_json::from_value(value)
-                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
-                    );
-                }
-                "skills" => {
-                    c.skills = Some(
-                        serde_json::from_value(value)
-                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
-                    );
-                }
-                "prompts" => {
-                    c.prompts = Some(
-                        serde_json::from_value(value)
-                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
-                    );
-                }
-                "roles" => {
-                    c.roles = Some(
-                        serde_json::from_value(value)
-                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
-                    );
-                }
+                "fontCatalogs" => c.font_catalogs = typed(&key, value)?,
+                "captionStyles" => c.caption_styles = typed(&key, value)?,
+                "commands" => c.commands = typed(&key, value)?,
+                "hooks" => c.hooks = Some(typed(&key, value)?),
+                "skills" => c.skills = Some(typed(&key, value)?),
+                "prompts" => c.prompts = Some(typed(&key, value)?),
+                "roles" => c.roles = Some(typed(&key, value)?),
                 "analyzers" => {
-                    c.analyzers = serde_json::from_value(value)
-                        .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?;
+                    c.analyzers = typed(&key, value)?;
                     c.analyzers_present = true;
                 }
-                "formatTemplates" => {
-                    c.format_templates = Some(
-                        serde_json::from_value(value)
-                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
-                    );
-                }
-                "settings" => {
-                    c.settings = Some(
-                        serde_json::from_value(value)
-                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
-                    );
-                }
-                "fileCommands" => {
-                    c.file_commands = Some(
-                        serde_json::from_value(value)
-                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
-                    );
-                }
-                "slots" => {
-                    c.slots = Some(
-                        serde_json::from_value(value)
-                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
-                    );
-                }
-                "profiles" => {
-                    c.profiles = Some(
-                        serde_json::from_value(value)
-                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
-                    );
-                }
-                "suggestions" => {
-                    c.suggestions = Some(
-                        serde_json::from_value(value)
-                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
-                    );
-                }
+                "formatTemplates" => c.format_templates = Some(typed(&key, value)?),
+                "settings" => c.settings = Some(typed(&key, value)?),
+                "fileCommands" => c.file_commands = Some(typed(&key, value)?),
+                "slots" => c.slots = Some(typed(&key, value)?),
+                "codecBackends" => c.codec_backends = Some(typed(&key, value)?),
+                "profiles" => c.profiles = Some(typed(&key, value)?),
+                "suggestions" => c.suggestions = Some(typed(&key, value)?),
                 // One key per UI surface (first-class spec §3.13, §5.3; plan 8K Decision 1), each
                 // its own kind; an unknown key is a schema error (its pointer from
                 // `manifest::ui::unknown_key`).
@@ -485,16 +435,21 @@ impl<'de> Deserialize<'de> for Contributes {
                             "contributes.ui: an object of UI surfaces (`panels`, `themes`, …)",
                         ));
                     }
-                    c.ui = Some(
-                        serde_json::from_value(value)
-                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
-                    );
+                    c.ui = Some(typed(&key, value)?);
                 }
                 _ => c.unsupported.push(key),
             }
         }
         Ok(c)
     }
+}
+
+/// `value` as the type of `contributes.<key>`, its error prefixed with the key.
+fn typed<T: serde::de::DeserializeOwned, E: serde::de::Error>(
+    key: &str,
+    value: Value,
+) -> Result<T, E> {
+    serde_json::from_value(value).map_err(|e| E::custom(format!("contributes.{key}: {e}")))
 }
 
 /// Contributions by kind (spec §4.2): the kinds this host consumes. Validation refuses any
@@ -532,6 +487,9 @@ struct ContributesSchema {
     /// The plugin's own slots, once the host announces `kind:slots`.
     #[serde(default)]
     slots: Vec<SlotContribution>,
+    /// Codec backends, once the host announces `kind:codecBackends` (8H Task 31).
+    #[serde(default)]
+    codec_backends: Vec<CodecBackendContribution>,
     /// Role files (package paths), once the host announces `kind:roles` (8J Task 9).
     #[serde(default)]
     roles: Vec<String>,

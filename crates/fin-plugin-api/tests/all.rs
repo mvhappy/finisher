@@ -9,6 +9,8 @@ mod analyzers;
 mod approval;
 #[path = "artifact_kinds.rs"]
 mod artifact_kinds;
+#[path = "codec_manifest.rs"]
+mod codec_manifest;
 #[path = "command_aliases.rs"]
 mod command_aliases;
 #[path = "command_fields.rs"]

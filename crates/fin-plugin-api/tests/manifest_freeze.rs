@@ -386,3 +386,45 @@ fn slots_are_after_the_freeze_and_covered_by_their_kind_id() {
             .any(|e| e == "contributes.slots")
     );
 }
+
+#[test]
+fn codec_backends_are_after_the_freeze_and_mux_is_reserved() {
+    // `codecBackends` (plan 8H Task 27) is typed ahead of the host serving it: its fields are not
+    // in the first release, and `kind:codecBackends` (a `PENDING_FEATURES` row until Task 31)
+    // covers them. `mux` is reserved (judge ruling 15): never in the schema, so nothing covers or
+    // advertises it, and its id is in no table a manifest could be admitted by.
+    let entries = manifest_entries();
+    let frozen = frozen();
+    let codecs: Vec<&String> = entries
+        .iter()
+        .filter(|e| e.starts_with("contributes.codecBackends"))
+        .collect();
+    for want in [
+        "contributes.codecBackends[].decode[].bitDepths",
+        "contributes.codecBackends[].seekCost",
+        "contributes.codecBackends[].licence",
+        "contributes.codecBackends[].seekCost=keyframe",
+    ] {
+        assert!(
+            codecs.iter().any(|e| e.as_str() == want),
+            "{want}: {codecs:?}"
+        );
+    }
+    assert!(codecs.iter().all(|e| !frozen.contains(*e)), "{codecs:?}");
+    assert!(
+        !entries.iter().any(|e| e.contains(".mux")),
+        "mux is in the manifest schema"
+    );
+    let roots = covered_roots(DERIVED_FIELDS, &all_features());
+    assert!(roots.contains("contributes.codecBackends"));
+    assert!(unlisted(&entries, &frozen, &roots).is_empty());
+    let mux = fin_plugin_api::features::CODEC_MUX;
+    assert!(!all_features().contains(&mux) && !DERIVED_FIELDS.contains(&mux));
+    // Without the kind id, they would be unlisted.
+    let none = covered_roots(DERIVED_FIELDS, &[]);
+    assert!(
+        unlisted(&entries, &frozen, &none)
+            .iter()
+            .any(|e| e == "contributes.codecBackends")
+    );
+}

@@ -1761,6 +1761,21 @@ export type ChromaSiting = "unknown" | "left" | "center" | "topLeft";
  */
 export type ClipAs = "strip" | "heat" | "ticks" | "keys" | "label";
 /**
+ * Chroma subsampling, as the capability report names it (`fin-media` `Chroma`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CodecChroma".
+ */
+export type CodecChroma = "mono" | "yuv420" | "yuv422" | "yuv444";
+/**
+ * How far a seek may have to decode, which the `codec` conformance profile holds the backend
+ * to (media §13.5).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SeekCost".
+ */
+export type SeekCost = "frame" | "keyframe" | "stream";
+/**
  * A codec profile a capability row is about (absent: the codec as a whole).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -8468,6 +8483,67 @@ export interface ClipOverlay {
   when?: UiExpr;
 }
 /**
+ * What one codec a backend decodes or encodes covers.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CodecBackendCaps".
+ */
+export interface CodecBackendCaps {
+  /**
+   * Bits per sample, 1 to 16, at least one.
+   */
+  bitDepths: number[];
+  /**
+   * At least one.
+   */
+  chroma: CodecChroma[];
+  /**
+   * The codec, `[a-z][A-Za-z0-9]{0,31}` (`h264`, `vp9`, `proRes`, `opus`).
+   */
+  codec: string;
+  /**
+   * The codec's profiles it covers, as the codec names them; empty: every profile.
+   */
+  profiles?: string[];
+}
+/**
+ * A codec backend: what it decodes, encodes and demuxes, how it ranks among backends that
+ * can do the same, and its own licence. Templates ask for capabilities, never backends
+ * (media §9.2).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CodecBackendContribution".
+ */
+export interface CodecBackendContribution {
+  /**
+   * Whether its decoded frames are bit-exact (the conformance profile checks it at T3).
+   */
+  bitExact?: boolean;
+  decode?: CodecBackendCaps[];
+  /**
+   * Containers it demuxes (`mp4`, `webm`), each `[a-z][a-z0-9]{0,15}`; needs `media:file`.
+   */
+  demux?: string[];
+  encode?: CodecBackendCaps[];
+  /**
+   * `[a-z][a-z0-9-]{0,31}`, unique in the plugin.
+   */
+  id: string;
+  /**
+   * The backend's own SPDX expression, classed by its worst term: a copyleft or unknown one
+   * needs the copyleft acknowledgement and a registry the owner added.
+   */
+  licence: string;
+  /**
+   * Higher first among backends with the same capability.
+   */
+  priority?: number;
+  /**
+   * Required when it decodes or demuxes.
+   */
+  seekCost?: SeekCost;
+}
+/**
  * One codec (and profile and bit depth, when the row is about one) on this machine.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -8830,6 +8906,10 @@ export interface ContrastIssue {
 export interface Contributes {
   analyzers?: AnalyzerContribution[];
   captionStyles?: CaptionStyleContribution[];
+  /**
+   * Codec backends, once the host announces `kind:codecBackends` (8H Task 31).
+   */
+  codecBackends?: CodecBackendContribution[];
   commands?: CommandContribution[];
   /**
    * File commands, once the host announces `kind:fileCommands`.
@@ -11902,11 +11982,31 @@ export interface Widening {
   to: Permission;
 }
 /**
+ * The manifest's licence, and its codec backends' own (plan 8H Task 27). `class` is the
+ * manifest's, raised to `copyleft` when a backend's licence is held to the copyleft rules
+ * (`fin_plugin_api::licence::codec_needs_copyleft_rules`), so approving needs the copyleft
+ * acknowledgement.
+ *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "PlanLicence".
  */
 export interface PlanLicence {
+  /**
+   * Each codec backend's licence, in manifest order; absent when there is none.
+   */
+  backends?: PlanBackendLicence[];
   class: LicenceClass;
+  spdx: string;
+}
+/**
+ * A codec backend's licence, classed by its worst term (`classify_worst`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PlanBackendLicence".
+ */
+export interface PlanBackendLicence {
+  class: LicenceClass;
+  id: string;
   spdx: string;
 }
 /**
@@ -11957,7 +12057,8 @@ export interface PlanSource {
 }
 /**
  * A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the
- * registry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,
+ * registry), `lookalikeId {similar}`, `copyleft {spdx, class, backends?}` (`backends`: the codec
+ * backends held to the copyleft rules, each `{id, spdx, class}`, 8H Task 27), `licenceUnknown {spdx}`,
  * `modelLicence {model, license}` (a model off pl §18.2's list),
  * `registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version
  * runs that the planned one neither names nor lists as an alias, #550), `commandsRetired

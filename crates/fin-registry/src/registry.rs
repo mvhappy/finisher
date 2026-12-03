@@ -320,6 +320,14 @@ impl Registry {
         Registry::with_repo(cfg, freshness, repo)
     }
 
+    /// Whether `id` names a registry the owner added (plan 8H Task 27: a copyleft codec backend
+    /// comes only from one): exactly that id, in the id grammar, whose config names the same id
+    /// and whose pinned trust opens. A spelling that only a case-insensitive file system or a
+    /// path would map to the folder, or a config copied under another name, is not.
+    pub fn is_added(base: &Path, id: &str) -> bool {
+        id_ok(id) && Registry::open(base, id).is_ok_and(|r| r.cfg.id == id)
+    }
+
     /// The ids of the added registries.
     pub fn list(base: &Path) -> Vec<String> {
         let mut out: Vec<String> = std::fs::read_dir(base.join("registries"))

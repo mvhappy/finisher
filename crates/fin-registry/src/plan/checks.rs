@@ -1,12 +1,15 @@
 //! The plan's checks beyond manifest validation: the signed custom metadata, catalog ids, the
 //! action against the installed version, licence warnings and look-alike ids.
 
-use fin_plugin_api::{Invalid, LicenceClass, Manifest, PackageFiles, Permission, PluginId};
+use fin_plugin_api::{
+    Invalid, LicenceClass, Manifest, PackageFiles, Permission, PluginId, classify_worst,
+    codec_needs_copyleft_rules,
+};
 use semver::{Version, VersionReq};
 use serde_json::{Value, json};
 use sha2::Digest;
 
-use super::types::{PlanAction, PlanLicence, PlanWarning};
+use super::types::{PlanAction, PlanBackendLicence, PlanLicence, PlanWarning};
 use super::{PlanHost, PlanRequest};
 use crate::error::RegistryError;
 use crate::target::{TargetCustom, node_range, permissions_digest, signed_requires};
@@ -266,6 +269,73 @@ pub(super) fn contrast_warnings(m: &Manifest) -> Vec<PlanWarning> {
         .collect()
 }
 
+/// The plan's licence (plan 8H Task 27): the manifest's `class`, raised to `copyleft` when a
+/// codec backend's licence is held to the copyleft rules, with every backend's licence.
+pub(super) fn plan_licence(m: &Manifest, class: LicenceClass) -> PlanLicence {
+    let backends: Vec<PlanBackendLicence> = m
+        .contributes
+        .codec_backends
+        .iter()
+        .flatten()
+        .map(|b| PlanBackendLicence {
+            id: b.id.clone(),
+            spdx: b.licence.clone(),
+            class: classify_worst(&b.licence),
+        })
+        .collect();
+    let copyleft = backends.iter().any(|b| codec_needs_copyleft_rules(&b.spdx));
+    let class = match class {
+        LicenceClass::NonCommercial => class,
+        _ if copyleft => LicenceClass::Copyleft,
+        _ => class,
+    };
+    PlanLicence {
+        spdx: m.license.clone(),
+        class,
+        backends,
+    }
+}
+
+/// A codec backend held to the copyleft rules comes only from a registry the owner added
+/// (pl §10.1, plan 8H Task 27): `registry_id` must be exactly an added registry's
+/// ([`crate::registry::Registry::is_added`] under `base`, the server's plugins folder), else
+/// `PLUGIN_MANIFEST_INVALID {path, reason: copyleftCodecSource, license, class, source}` at the
+/// first such backend. Validation already refused every other source.
+pub(super) fn codec_registry(
+    m: &Manifest,
+    registry_id: &str,
+    base: &std::path::Path,
+) -> Result<(), RegistryError> {
+    let Some((i, b)) = m
+        .contributes
+        .codec_backends
+        .iter()
+        .flatten()
+        .enumerate()
+        .find(|(_, b)| codec_needs_copyleft_rules(&b.licence))
+    else {
+        return Ok(());
+    };
+    if crate::registry::Registry::is_added(base, registry_id) {
+        return Ok(());
+    }
+    let class = serde_json::to_value(classify_worst(&b.licence)).unwrap_or(Value::Null);
+    let mut e = mismatch(
+        &format!("/contributes/codecBackends/{i}/licence"),
+        "copyleftCodecSource",
+        format!(
+            "codec backend {} is licensed {:?}: it comes only from a registry the owner added, \
+             and {registry_id:?} is not one",
+            b.id, b.licence
+        ),
+    );
+    e.details.insert("license".into(), json!(b.licence));
+    e.details.insert("class".into(), class);
+    e.details
+        .insert("source".into(), json!({ "registryId": registry_id }));
+    Err(e.with_fix("install it from a registry you added (`fin registry add`)"))
+}
+
 pub(super) fn licence_warning(l: &PlanLicence) -> Option<PlanWarning> {
     let code = match l.class {
         LicenceClass::Copyleft | LicenceClass::WeakCopyleft => "copyleft",
@@ -273,10 +343,18 @@ pub(super) fn licence_warning(l: &PlanLicence) -> Option<PlanWarning> {
         _ => return None,
     };
     let class = serde_json::to_value(l.class).unwrap_or(Value::Null);
-    Some(PlanWarning::new(
-        code,
-        json!({ "spdx": l.spdx, "class": class }),
-    ))
+    let mut details = json!({ "spdx": l.spdx, "class": class });
+    // The codec backends that made the plan copyleft (plan 8H Task 27), named with their own
+    // licences, so the warning never reads as the manifest's licence alone.
+    let backends: Vec<&PlanBackendLicence> = l
+        .backends
+        .iter()
+        .filter(|b| codec_needs_copyleft_rules(&b.spdx))
+        .collect();
+    if !backends.is_empty() {
+        details["backends"] = serde_json::to_value(backends).unwrap_or(Value::Null);
+    }
+    Some(PlanWarning::new(code, details))
 }
 
 /// The first of `known` that `id` could be mistaken for: the same after folding look-alike

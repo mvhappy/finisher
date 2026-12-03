@@ -827,3 +827,186 @@ fn plan_warns_ui_only_sole() {
         .expect("uiOnlySole warning");
     assert_eq!(sole.details["command"], json!("inspect-ui"));
 }
+
+/// A native code plugin from a registry with one codec backend licensed `licence` (the
+/// manifest's own `license` stays MIT): plan 8H Task 27.
+fn codec_plugin(licence: &str) -> serde_json::Value {
+    let mut m = code("@acme/codecs", "1.0.0", json!([{ "perm": "media:file" }]));
+    m["requires"] = json!(["kind:codecBackends"]);
+    m["contributes"] = json!({ "codecBackends": [{
+        "id": "av",
+        "decode": [{ "codec": "h264", "profiles": ["high"], "bitDepths": [8], "chroma": ["yuv420"] }],
+        "demux": ["mp4"],
+        "priority": 0,
+        "bitExact": false,
+        "seekCost": "keyframe",
+        "licence": licence,
+    }]});
+    m
+}
+
+/// The plan context with `kind:codecBackends` (Task 31 announces it).
+fn codec_ctx(source: fin_plugin_api::SourceClass) -> fin_plugin_api::ValidateCtx<'static> {
+    let mut c = ctx(source);
+    c.features
+        .insert(fin_plugin_api::FeatureId::parse("kind:codecBackends").unwrap());
+    c
+}
+
+/// Adds a TUF registry as `id` to the store's server data, as `fin plugin registry add` does.
+fn add_registry(fx: &Fx, reg: &support::tuf::Reg, id: &str) {
+    use fin_registry::registry::{Registry, RegistryConfig, RootSource};
+    let sha = fin_registry::tuf::sha256_hex(&reg.b.first_root_bytes().unwrap());
+    let cfg = RegistryConfig {
+        id: id.into(),
+        path: reg.repo.clone(),
+        root_sha256: sha.clone(),
+    };
+    Registry::add(fx.plugins(), cfg, RootSource::Sha256(sha)).unwrap();
+}
+
+/// Plans `m` from registry `registry_id`.
+fn plan_codec(
+    fx: &Fx,
+    m: &serde_json::Value,
+    registry_id: &str,
+) -> Result<fin_registry::plan::InstallPlan, fin_registry::RegistryError> {
+    let mut t = fx.target(m, &default_files());
+    t.registry_id = registry_id.into();
+    let req = PlanRequest {
+        id: t.custom.id.clone(),
+        ..Default::default()
+    };
+    fx.plan_with(
+        PlanInput::Registry(Box::new(t)),
+        &req,
+        &codec_ctx(fin_plugin_api::SourceClass::Registry),
+    )
+}
+
+/// Every way a copyleft codec backend could hide: a copyleft id in any form, under `OR` or
+/// `AND`, a case variant or an unknown id (classed by its worst term), behind a permissive
+/// manifest `license`.
+const COPYLEFT_TRICKS: &[&str] = &[
+    "GPL-3.0-only",
+    "GPL-2.0-or-later",
+    "LGPL-2.1+",
+    "AGPL-3.0-only",
+    "MIT OR GPL-3.0-only",
+    "(MIT AND GPL-2.0-only)",
+    "(MIT OR Apache-2.0) AND LGPL-2.1-only",
+    "gpl-3.0-only",
+    "LicenseRef-ffmpeg",
+    "",
+];
+
+#[test]
+fn copyleft_backend_needs_acknowledgement() {
+    use fin_registry::plan::Accept;
+    let reg = support::tuf::Reg::new(None);
+    for spdx in COPYLEFT_TRICKS {
+        let fx = Fx::new();
+        add_registry(&fx, &reg, "team");
+        let plan = plan_codec(&fx, &codec_plugin(spdx), "team").unwrap();
+        // The manifest's licence is MIT; the plan is copyleft because of its backend, and shows it.
+        assert_eq!(plan.licence.spdx, "MIT", "{spdx}");
+        assert_eq!(plan.licence.class, LicenceClass::Copyleft, "{spdx}");
+        let v = serde_json::to_value(&plan).unwrap();
+        assert_eq!(
+            v["licence"]["backends"][0]["id"],
+            json!("av"),
+            "{spdx}: {v:#}"
+        );
+        assert_eq!(v["licence"]["backends"][0]["spdx"], json!(spdx), "{spdx}");
+        assert!(
+            codes(&plan).contains(&"copyleft"),
+            "{spdx}: {:?}",
+            codes(&plan)
+        );
+        // Approving without the copyleft acknowledgement is refused.
+        let no = Accept {
+            copyleft: false,
+            third_party_code: true,
+        };
+        let e = fx
+            .store
+            .commit(&plan.plan_id, &plan.digest, &no, NOW)
+            .unwrap_err();
+        assert_eq!(e.code, "COPYLEFT_NOT_ACCEPTED", "{spdx}: {e:?}");
+        let yes = Accept {
+            copyleft: true,
+            third_party_code: true,
+        };
+        fx.store
+            .commit(&plan.plan_id, &plan.digest, &yes, NOW)
+            .unwrap();
+    }
+    // A permissive backend under a permissive manifest needs no acknowledgement, from any
+    // registry; its licence is still shown.
+    let fx = Fx::new();
+    let plan = plan_codec(&fx, &codec_plugin("BSD-3-Clause OR MIT"), "elsewhere").unwrap();
+    assert_eq!(plan.licence.class, LicenceClass::Permissive);
+    let v = serde_json::to_value(&plan).unwrap();
+    assert_eq!(v["licence"]["backends"][0]["class"], json!("permissive"));
+    assert!(!codes(&plan).contains(&"copyleft"));
+}
+
+#[test]
+fn copyleft_backend_only_from_owner_registry() {
+    let reg = support::tuf::Reg::new(None);
+    let fx = Fx::new();
+    add_registry(&fx, &reg, "team");
+    let m = codec_plugin("GPL-2.0-or-later");
+    assert!(plan_codec(&fx, &m, "team").is_ok());
+    // A registry id the owner never added, spoofed spellings of the added one, and a config
+    // whose own id is not its folder's.
+    std::fs::create_dir_all(fx.plugins().join("registries/forged")).unwrap();
+    std::fs::write(
+        fx.plugins().join("registries/forged/registry.json"),
+        serde_json::to_vec(&json!({
+            "id": "team", "kind": "local", "path": reg.repo,
+            "trust": { "rootSha256": "00".repeat(32) },
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    for id in [
+        "other",
+        "Team",
+        "TEAM",
+        "team ",
+        " team",
+        "team/",
+        "../team",
+        "registries/team",
+        "",
+        "forged",
+    ] {
+        let e = plan_codec(&fx, &m, id).unwrap_err();
+        assert_eq!(e.code, "PLUGIN_MANIFEST_INVALID", "{id:?}: {e:?}");
+        assert_eq!(e.reason(), Some("copyleftCodecSource"), "{id:?}: {e:?}");
+        assert_eq!(
+            e.details["path"],
+            json!("/contributes/codecBackends/0/licence"),
+            "{id:?}"
+        );
+    }
+    // Every trick is held to the same rule.
+    for spdx in COPYLEFT_TRICKS {
+        let e = plan_codec(&fx, &codec_plugin(spdx), "other").unwrap_err();
+        assert_eq!(e.reason(), Some("copyleftCodecSource"), "{spdx}: {e:?}");
+    }
+    // A bundled copy is refused at validation: no registry, and no one to acknowledge it.
+    let src = fx.bundled(&m, &default_files());
+    let req = PlanRequest {
+        id: "@acme/codecs".into(),
+        ..Default::default()
+    };
+    let e = fx
+        .plan_with(src, &req, &codec_ctx(fin_plugin_api::SourceClass::Bundled))
+        .unwrap_err();
+    let all = serde_json::to_string(&e.details).unwrap();
+    assert!(all.contains("copyleftCodecSource"), "{e:?}");
+    // A permissive backend comes from any registry.
+    assert!(plan_codec(&fx, &codec_plugin("MIT"), "other").is_ok());
+}

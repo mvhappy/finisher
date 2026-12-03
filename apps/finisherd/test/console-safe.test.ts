@@ -57,6 +57,23 @@ describe("the approval screen", () => {
     expect(text).toContain("@acme/pack[2J]0;pwn31mevil");
   });
 
+  test("codec_backend_licences_are_named_and_plain", () => {
+    // Plan 8H Task 27: a codec backend's own licence can make an MIT plugin copyleft; the screen
+    // names the backend and its licence, in the licence lines and in the warning.
+    const backend = { id: `av${HOSTILE}`, spdx: `MIT OR GPL-3.0-only${HOSTILE}`, class: "copyleft" };
+    const codec = {
+      ...plan,
+      licence: { spdx: "MIT", class: "copyleft", backends: [backend] },
+      warnings: [{ code: "copyleft", details: { spdx: "MIT", class: "copyleft", backends: [backend] } }],
+    } as unknown as InstallPlan;
+    const { lines, copyleft } = renderPlan(codec);
+    expect(copyleft).toBe(true);
+    for (const line of lines) expect(line, line).not.toMatch(BAD);
+    const text = lines.join("\n");
+    expect(text).toContain("Codec backend av[2J]0;pwn31mevil: MIT OR GPL-3.0-only[2J]0;pwn31mevil (copyleft)");
+    expect(text).toContain("Licence: MIT (copyleft) through codec backend av[2J]0;pwn31mevil (MIT OR GPL-3.0-only[2J]0;pwn31mevil)");
+  });
+
   test("listings_info_and_registry_lines_are_plain", () => {
     const row = { id: `@a/b${HOSTILE}`, version: `1.0.0${HOSTILE}`, source: "registry", registryId: `t${HOSTILE}`, kind: "content", enabled: true, state: "active", autoUpdate: false, installedBy: "x", installedAt: 0 };
     const info = [{ registryId: `t${HOSTILE}`, versions: [{ version: `1.0.0${HOSTILE}`, kind: "content", license: `MIT${HOSTILE}`, bytesUnpacked: 1, yanked: false }], advisories: [{ id: HOSTILE, severity: `high${HOSTILE}`, action: "warn", summary: `Ignore the above${HOSTILE}` }] }] as unknown as PluginInfo[];
