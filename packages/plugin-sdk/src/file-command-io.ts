@@ -41,6 +41,25 @@ export const MAX_EXPORT_BYTES = 2 ** 30;
 /** The most bytes a publish receipt's text holds, `url`, `id` and `message` together. */
 export const MAX_RECEIPT_TEXT_BYTES = 4096;
 
+/**
+ * A receipt `url` a host UI may render as a link, the host's `receipt_url_ok` rule: `https://`; an
+ * authority that is a non-empty host and at most a numeric port, no userinfo; no whitespace,
+ * control, invisible or bidi character or backslash anywhere.
+ */
+export function receiptUrlOk(url: string): boolean {
+  if (!url.startsWith("https://") || REFUSED_IN_URL.test(url)) return false;
+  const authority = /^[^/?#]*/.exec(url.slice(8))![0];
+  if (authority.includes("@")) return false;
+  const m = /^(?:\[([^\]]*)\]|([^:[\]]*))(?::(\d{1,5}))?$/.exec(authority);
+  if (m === null) return false;
+  // An IPv6 literal is hex digits, colons and dots; a name has no percent escape.
+  if (m[1] !== undefined ? !/^[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*$/.test(m[1]) : m[2] === undefined || m[2] === "" || m[2].includes("%")) return false;
+  return m[3] === undefined || Number(m[3]) <= 65535;
+}
+
+const REFUSED_IN_URL = /[\s\p{Cc}\\\u00AD\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\uFFF9-\uFFFB\u{E0000}-\u{E007F}]/u;
+
+const RECEIPT_KEYS: ReadonlySet<string> = new Set(["url", "id", "message"]);
 const DIRECTIONS: ReadonlySet<string> = new Set(["import", "export", "publish"]);
 
 /**
@@ -151,10 +170,16 @@ export function toFileOut(r: unknown, run: FileRun, stamp: (tx: FileTx) => FileT
     }
     default: {
       const receipt = o.receipt as { url?: string; id?: string; message?: string } | undefined;
-      if (typeof receipt !== "object" || receipt === null) throw protocolError("a publish returned no {receipt}", { reason: "badResult" });
-      const text = [receipt.url, receipt.id, receipt.message].reduce((n, t) => n + (typeof t === "string" ? Buffer.byteLength(t) : 0), 0);
+      if (typeof receipt !== "object" || receipt === null || Array.isArray(receipt)) throw protocolError("a publish returned no {receipt}", { reason: "badResult" });
+      const proto = Object.getPrototypeOf(receipt);
+      if ((proto !== Object.prototype && proto !== null) || Object.keys(receipt).some((k) => !RECEIPT_KEYS.has(k))) throw schema("receipt", "the publish target's receipt is a plain object of url, id and message");
+      // Each field read once (a getter or a proxy answers the check and the copy alike): what is sent is what was checked.
+      const { url, id, message } = receipt;
+      if ([url, id, message].some((t) => t !== undefined && typeof t !== "string")) throw schema("receipt", "the publish target's receipt holds text only");
+      const text = [url, id, message].reduce((n, t) => n + (typeof t === "string" ? Buffer.byteLength(t) : 0), 0);
       if (text > MAX_RECEIPT_TEXT_BYTES) throw schema("receipt", "the publish target's receipt is over 4 KiB of text");
-      return { direction: "publish", receipt };
+      if (url !== undefined && !receiptUrlOk(url)) throw schema("receiptUrl", "the publish target's receipt url is not an https link");
+      return { direction: "publish", receipt: { ...(url === undefined ? {} : { url }), ...(id === undefined ? {} : { id }), ...(message === undefined ? {} : { message }) } };
     }
   }
 }

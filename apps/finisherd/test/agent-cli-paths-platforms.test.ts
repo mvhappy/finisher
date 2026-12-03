@@ -5,7 +5,7 @@ import { describe, expect, test } from "vitest";
 // The fin-node-free modules (review 7D-4: the Windows PC loads this file without fin-node).
 import { resolveCliHome } from "../src/agent/cli-home-core.ts";
 import { cliHomeRule, ruleFor } from "../src/agent/cli-home-rule.ts";
-import { cliHomeVerdict, foldsOddly, insideAsOpened, type PathEnv, traversal, within, windowsRefused } from "../src/agent/cli-paths.ts";
+import { cliHomeVerdict, foldsOddly, insideAsOpened, type PathEnv, spell, traversal, within, windowsRefused } from "../src/agent/cli-paths.ts";
 import { virtualFs } from "./support/virtual-fs.ts";
 
 const async = (env: PathEnv) => (p: string) =>
@@ -360,5 +360,40 @@ describe("win32: a link target's `..` is resolved textually, as Windows does (PC
       for (const tool of ["Read", "Write"]) expect(cliHomeVerdict(r, ws, tool, { file_path: "alias", content: "x" }, env), tool).not.toBe(false);
       expect(cliHomeVerdict(r, ws, "Read", { file_path: "a.txt" }, env)).toBe(false);
     }
+  });
+});
+
+describe("win32: a rooted path with no drive is walked on the CLI's drive or share, not finisherd's", () => {
+  /** `env` as finisherd started from `drive` sees it: a rooted path with no drive opens there. */
+  const onDrive = (env: PathEnv, drive: string): PathEnv => {
+    const at = (p: string) => (/^[\\/](?![\\/])/.test(p) ? drive + p : p);
+    return { ...env, realpath: (p) => env.realpath(at(p)), lstat: (p) => env.lstat(at(p)), readlink: (p) => env.readlink(at(p)), readdir: (p) => env.readdir(at(p)) };
+  };
+  const home = "C:\\Users\\u";
+  const rule = async (env: PathEnv, ws: string) => ruleFor(cliHomeRule((await resolveCliHome("claudeCode", "win32", { USERPROFILE: home }, async(env)))!, ws, "win32"), false);
+
+  test("`\\docs\\..\\x` from a cwd on C: walks C:\\docs, with finisherd on D: (Codex review blocker)", async () => {
+    const ws = "C:\\w";
+    const env = onDrive(virtualFs("win32", { [`${ws}\\a.txt`]: "file", "C:\\docs": "dir", "C:\\notes.txt": "file", "D:\\elsewhere": "dir" }), "D:");
+    expect(spell("\\docs\\..\\notes.txt", ws, home, env)).toEqual({ cli: "C:\\notes.txt", real: "C:\\notes.txt", walked: "C:\\notes.txt" });
+    // `q7`'s `/x/` is on its own drive, its `..` kept for the walk too.
+    expect(spell("/c/docs/../notes.txt", "E:\\w", home, env)).toEqual({ cli: "C:\\notes.txt", real: "C:\\notes.txt", walked: "C:\\notes.txt" });
+    expect(cliHomeVerdict(await rule(env, ws), ws, "Read", { file_path: "\\docs\\..\\notes.txt" }, env)).toBe(false);
+  });
+
+  test("`/`-rooted `..` from a cwd on a UNC share walks that share", () => {
+    const ws = "\\\\srv\\share\\w";
+    const env = onDrive(virtualFs("win32", { [`${ws}\\a.txt`]: "file", "\\\\srv\\share\\docs": "dir", "\\\\srv\\share\\a\\b.txt": "file" }), "D:");
+    expect(spell("/docs/../a/b.txt", ws, home, env)).toEqual({ cli: "\\\\srv\\share\\a\\b.txt", real: "\\\\srv\\share\\a\\b.txt", walked: "\\\\srv\\share\\a\\b.txt" });
+  });
+
+  test("a path that exists only on finisherd's drive is not judged by it", async () => {
+    const ws = "C:\\w";
+    const env = onDrive(virtualFs("win32", { [`${ws}\\a.txt`]: "file", "C:\\notes.txt": "file", "D:\\docs": "dir", "D:\\notes.txt": "file" }), "D:");
+    // On C: `docs` is missing, so `..` past it cannot be walked: denied, never walked as `D:\docs\..`.
+    expect(spell("\\docs\\..\\notes.txt", ws, home, env)).toBeNull();
+    expect(cliHomeVerdict(await rule(env, ws), ws, "Read", { file_path: "\\docs\\..\\notes.txt" }, env)).toBe("unresolvable");
+    // Explicit UNC, device and drive-relative spellings stay refused.
+    for (const file_path of ["\\\\srv\\share\\docs\\..\\notes.txt", "\\\\?\\C:\\docs\\..\\notes.txt", "C:docs\\..\\notes.txt"]) expect(spell(file_path, ws, home, env), file_path).toBeNull();
   });
 });

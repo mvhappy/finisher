@@ -74,16 +74,17 @@ export declare class Journal {
   /** `record`, written and flushed before it returns (at most `timeoutMs`); true when on disk. */
   recordSync(kind: string, kv: number, ctxJson: string | null | undefined, payloadJson: string, source: string, timeoutMs: number): boolean;
   /**
-   * Queues a plugin runtime entry (sp8b Task 15) whose plugin is named by its raw id
+   * Queues a plugin runtime entry (sp8b Task 15; 8L Task 8) whose plugin is named by its raw id
    * (`@publisher/name`, no version): `worker.exit` kv 2 (and the `plugin.exit` of the same
-   * exit), `plugin.exit`, `plugin.stats` or `plugin.command` kv 1, `payloadJson` without
-   * `plugin`. fin-node names the plugin (a bundled name or the journal's keyed hash); for
-   * `plugin.command`, `command` is the raw name, `txId` a raw id and `args` the raw arguments
-   * (kept only with training on). Source `finisherd`. Throws `EVENT_INVALID`; builds nothing
-   * while off. `exitCause: "sandbox"`: the sandbox refused to start the process, so the
-   * `plugin.exit` built from a `worker.exit` says `reason: sandbox` (sp8b Task 16).
+   * exit), `plugin.exit`, `plugin.stats`, `plugin.command` or `plugin.file` kv 1, `payloadJson`
+   * without `plugin`. fin-node names the plugin (a bundled name or the journal's keyed hash); for
+   * `plugin.command` and `plugin.file`, `command` is the raw name and `txId` a raw id (and for
+   * `plugin.command`, `args` is kept only with training on). Source `finisherd`. Throws
+   * `EVENT_INVALID`; builds nothing while off. `exitCause: "sandbox"`: the sandbox refused to
+   * start the process, so the `plugin.exit` built from a `worker.exit` says `reason: sandbox`
+   * (sp8b Task 16).
    */
-  recordPlugin(kind: "worker.exit" | "plugin.exit" | "plugin.stats" | "plugin.command", kv: number, pluginId: string, payloadJson: string, exitCause?: "sandbox"): void;
+  recordPlugin(kind: "worker.exit" | "plugin.exit" | "plugin.stats" | "plugin.command" | "plugin.file", kv: number, pluginId: string, payloadJson: string, exitCause?: "sandbox"): void;
   /**
    * Queues an analysis entry (8C Decision 26) of plugin `pluginId` (`@publisher/name`):
    * `analysis.run` kv 1 (source `finisherd`) with `analyzer` (the qualified id
