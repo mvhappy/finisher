@@ -33,6 +33,8 @@ export const UNPINNED = [
   /Worker exited unexpectedly/,
   /Vitest caught \d+ unhandled errors?/,
   /⎯+ Unhandled Source Errors? ⎯+/,
+  // This wrapper's own line for a run killed by a signal (#1107): no file is to blame.
+  /land-vitest: vitest was killed by SIG[A-Z0-9]+/,
 ];
 const ANSI = /\u001b\[[0-9;]*m/g;
 
@@ -104,7 +106,8 @@ export function running(progress) {
 /** What a run killed by `signal` after `ms` says, naming the files `progress` shows running. */
 export function diedLine(signal, ms, progress) {
   const files = running(progress ?? "");
-  const where = progress === null ? "no progress file" : files.length ? `test files running: ${files.join(" ")}` : "no test file running";
+  // Vitest reports progress in batches, after a file is collected: "at the last report".
+  const where = progress === null ? "no progress file" : files.length ? `test files running at the last progress report: ${files.join(" ")}` : "no test file running at the last progress report";
   return `vitest was killed by ${signal} after ${Math.round(ms / 1000)}s (${where})`;
 }
 

@@ -211,8 +211,8 @@ kill -KILL $$
   const step = ["vitest", "tests", 'node scripts/land-vitest.mjs run "$LAND_VITEST_JSON" --passWithNoTests', 'node scripts/land-vitest.mjs rerun "$LAND_VITEST_JSON"'];
   const r = check(s, [step], { LAND_VITEST_CMD: fake });
   assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.match(r.stdout, new RegExp(`land-vitest: vitest was killed by SIGKILL after \\d+s \\(test files running: ${B}\\)`));
-  assert.match(r.stdout, new RegExp(`no report at .* \\(vitest ended before writing it; vitest was killed by SIGKILL after \\d+s \\(test files running: ${B}\\)\\): nothing to rerun`));
+  assert.match(r.stdout, new RegExp(`land-vitest: vitest was killed by SIGKILL after \\d+s \\(test files running at the last progress report: ${B}\\)`));
+  assert.match(r.stdout, new RegExp(`no report at .* \\(vitest ended before writing it; vitest was killed by SIGKILL after \\d+s \\(test files running at the last progress report: ${B}\\)\\): nothing to rerun`));
   assert.match(summary(r), /vitest +FAILED \(exit 137\), and again on its rerun/);
 });
 
@@ -242,6 +242,8 @@ test("land-vitest's pure parts: failed files, unpinned-error markers, the rerun'
   assert.deepEqual(failedFiles(r, "/r"), [{ file: "a.test.ts", tests: ["x"] }]);
   assert.equal(unpinned("\u001b[31m⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯\u001b[39m\n"), "⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯");
   assert.equal(unpinned(" Test Files  1 failed | 3 passed\n      Tests  1 failed\n"), null);
+  // A killed run (a rerun's included) blames no file: land-blame falls back to every entry (#1107).
+  assert.equal(unpinned("land-vitest: vitest was killed by SIGKILL after 3s (no test file running at the last progress report)\n"), "land-vitest: vitest was killed by SIGKILL");
   const first = [{ file: "a.test.ts", tests: ["x"] }];
   const cwd = process.cwd();
   const passed = { testResults: [{ name: join(cwd, "a.test.ts"), status: "passed" }] };
