@@ -16,7 +16,7 @@ import { sessionControlLine } from "../src/agent/console.ts";
 import { credentialPath } from "../src/agent/credentials.ts";
 import { inMemoryPackContent, type InMemoryPack, type PackContent } from "../src/agent/definitions/pack-content.ts";
 import type { FakeScript } from "../src/agent/fake.ts";
-import { sessionEnvironment } from "../src/agent/session-environment.ts";
+import { ROLE_UNAVAILABLE_PROMPT, sessionEnvironment } from "../src/agent/session-environment.ts";
 import { ChainRegistry, CONTROL_CHAINS } from "../src/control/migrations.ts";
 import { controlDbPath, openControlStore } from "../src/control/db.ts";
 import { settingsPath } from "../src/config.ts";
@@ -66,12 +66,13 @@ const roleDef = (name: string, more: Record<string, unknown> = {}) => {
 };
 const promptOf = (text: string) => ({ ...bundledRole("editor").prompt, text });
 
-function mutablePacks(initial: readonly InMemoryPack[]): { content: PackContent; set: (next: readonly InMemoryPack[]) => void } {
+/** `@finisher/agents` (unless `bundled: false`, as when an owner disables it) and `packs`, swappable mid-session. */
+function mutablePacks(initial: readonly InMemoryPack[]): { content: PackContent; set: (next: readonly InMemoryPack[], o?: { bundled?: boolean }) => void } {
   let cur = inMemoryPackContent([agentsPack(), ...initial]);
   return {
     content: { prompts: () => cur.prompts(), roles: () => cur.roles(), skills: () => cur.skills() },
-    set: (next) => {
-      cur = inMemoryPackContent([agentsPack(), ...next]);
+    set: (next, o = {}) => {
+      cur = inMemoryPackContent([...(o.bundled === false ? [] : [agentsPack()]), ...next]);
     },
   };
 }
@@ -240,6 +241,49 @@ describe("an unreadable pin", () => {
     expect(line).not.toMatch(/keeps the definition/);
     await expect.poll(() => server!.core.store.get(session.id)?.status, { timeout: 8000 }).toBe("running");
     expect(roleNotices(session.id)).toEqual([{ roleChanged: { roleId: ROLE, recordedSha256: canonicalSha256(JSON.stringify(v1)), pinned: true } }]);
+  });
+});
+
+describe("the bundled pack disabled", () => {
+  test("bundled_role_gone_fails_closed_on_resume: a bundled editor session resumes, reports its role unavailable and is denied every call", async () => {
+    const packs = mutablePacks([]);
+    const { local, projectId } = await boot(packs.content);
+    const { session, client } = await startRunning(local, projectId, "editor");
+    expect(session.roleId).toBe("@finisher/agents:editor");
+    await interrupt(local, session.id);
+    packs.set([], { bundled: false });
+    // Its system text is the fixed one: never a throw (`NAME_UNQUALIFIED` for the default's short name).
+    expect(await systemOf(session)).toBe(ROLE_UNAVAILABLE_PROMPT);
+    const resumed = ok<{ sessionInfo: Session; notice?: string; roleChange?: unknown }>(await local.call("agent.session.resume", { sessionId: session.id, prompt: "continue" }));
+    expect(resumed.notice).toBe("roleChanged");
+    expect(resumed.roleChange).toEqual({ pinned: true, available: false });
+    // The resumed run opens and keeps running (it is not interrupted again by a failed open).
+    await expect.poll(() => server!.core.store.get(session.id)?.status, { timeout: 8000 }).toBe("running");
+    await expect.poll(() => roleNotices(session.id).length, { timeout: 8000 }).toBe(1);
+    expect(server!.core.store.get(session.id)?.status).toBe("running");
+    expect(errOf(await checkpoint(client, projectId, session.rootBranch!, 1))).toMatchObject(UNREADABLE);
+  });
+});
+
+describe("a pin whose rules do not validate", () => {
+  test("invalid_rule_in_snapshot_fails_closed: a stored rule without command or effect makes the pin unreadable", async () => {
+    const v1 = roleDef("cutter", { rules: [] });
+    const packs = mutablePacks([{ pack: PACK, source: "registry", roles: [v1] }]);
+    const { local, projectId } = await boot(packs.content);
+    const { session, client } = await startRunning(local, projectId, ROLE);
+    ok(await checkpoint(client, projectId, session.rootBranch!, 1));
+    const db = new DatabaseSync(controlDbPath(serverData));
+    try {
+      const row = db.prepare("SELECT roleSnapshot FROM sessions WHERE id = ?").get(session.id) as { roleSnapshot: string };
+      const snap = JSON.parse(row.roleSnapshot) as { rules: unknown[] };
+      for (const bad of [{}, { id: "x", effect: "deny" }, { id: "x", effect: "maybe", command: "checkpoint", layer: "role", source: "role:x", createdAt: 0 }]) {
+        db.prepare("UPDATE sessions SET roleSnapshot = ? WHERE id = ?").run(JSON.stringify({ ...snap, rules: [bad] }), session.id);
+        expect(server!.core.store.roleRecords.snapshotOf(session.id), JSON.stringify(bad)).toBe("corrupt");
+      }
+    } finally {
+      db.close();
+    }
+    expect(errOf(await checkpoint(client, projectId, session.rootBranch!, 2))).toMatchObject(UNREADABLE);
   });
 });
 

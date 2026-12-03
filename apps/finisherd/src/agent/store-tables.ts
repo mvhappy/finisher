@@ -5,7 +5,8 @@ import type { StatementSync } from "node:sqlite";
 import type { Attribution } from "@finisher/core-types";
 import type { ControlStore } from "../control/db.ts";
 import { finError } from "../errors.ts";
-import type { FinError } from "@finisher/contracts";
+import { type FinError, Rule } from "@finisher/contracts";
+import { Schema } from "effect";
 import { type Carve, type CarvedKind, carveIn, type CarveRecords, type CarveRow, type Raise, raiseIn, raiseRefused, settleIn } from "./carve.ts";
 import type { BudgetKind, Daily, Ledger, LedgerStore } from "./ledger.ts";
 import type { Role } from "./roles.ts";
@@ -470,9 +471,12 @@ export class SessionRoleRecords {
   }
 }
 
+/** A stored rule as the evaluator takes it (the contracts' `Rule`): one that is not leaves the pin unreadable. */
+const isRule = Schema.is(Rule);
+
 const strings = (x: unknown): boolean => Array.isArray(x) && x.every((e) => typeof e === "string");
 
-/** Whether `x` has the shape of a stored `Role` in every field a session reads from it. */
+/** Whether `x` has the shape of a stored `Role` in every field a session reads from it, its rules valid `role` rules. */
 function isRole(x: unknown): x is Role {
   if (typeof x !== "object" || x === null) return false;
   const r = x as Record<string, unknown>;
@@ -482,7 +486,7 @@ function isRole(x: unknown): x is Role {
   return (
     typeof r.id === "string" && typeof r.sha256 === "string" && typeof r.name === "string" &&
     typeof prompt === "object" && prompt !== null && typeof prompt.text === "string" && strings(prompt.skills) &&
-    Array.isArray(r.rules) && r.rules.every((e) => typeof e === "object" && e !== null) &&
+    Array.isArray(r.rules) && r.rules.every((e) => isRule(e) && e.layer === "role") &&
     typeof tools === "object" && tools !== null && strings(tools.allow) &&
     (spawn === undefined || (typeof spawn === "object" && spawn !== null && strings(spawn.roles)))
   );

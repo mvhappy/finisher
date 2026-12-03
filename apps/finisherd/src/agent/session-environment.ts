@@ -26,10 +26,21 @@ export interface SessionEnvironmentDeps {
   readonly projectDirOf: (projectId: string) => string | undefined;
 }
 
+/** The system text of a session whose role is not available now (module docs). */
+export const ROLE_UNAVAILABLE_PROMPT = "This session's role is not available on this server (its pack was removed, disabled or revoked), so every call it makes is denied. Do not try to work around it: say so and stop.";
+
 export function sessionEnvironment(d: SessionEnvironmentDeps): SessionEnvironment {
   const roles = RoleCatalogue.of(d.roles);
   // The session's role by the id it recorded (8J Task 9): a pack's prompt, never the bundled role of its local name.
-  const rolePrompt = (s: Pick<Session, "id" | "role">) => rolePromptOf(roles.ofSession(s).role ?? roles.resolve(BUNDLED_DEFAULT_ROLE), typeof d.topics === "function" ? d.topics() : d.topics);
+  // A recorded role that is not here (its pack removed, disabled or revoked, or its pin unreadable)
+  // gets a fixed text, never another role's and never a throw: its calls are all denied
+  // (`role.unreadable`) and resume reports it (8J Task 12). One from before agent 0022 falls back
+  // to the default role while a short name reaches it.
+  const rolePrompt = (s: Pick<Session, "id" | "role">) => {
+    const { role, recorded } = roles.ofSession(s);
+    const used = role ?? (recorded ? undefined : roles.short(BUNDLED_DEFAULT_ROLE));
+    return used === undefined ? ROLE_UNAVAILABLE_PROMPT : rolePromptOf(used, typeof d.topics === "function" ? d.topics() : d.topics);
+  };
   const builtin = builtinEnvironment({ finPath: d.finPath, server: d.server, projectDirOf: d.projectDirOf, rolePrompt });
   return {
     async prepare(s: Session): Promise<OpenEnvironment> {
