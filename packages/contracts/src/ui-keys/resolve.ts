@@ -29,6 +29,8 @@ import type {
 export type * from "./types.ts";
 export { lookupBinding, matchKey, resolveContextBinding } from "./dispatch.ts";
 
+/** The person's own pack (fc §4.2), the only one whose bindings may rebind a reserved chord. */
+const LOCAL_USER_PACK = "@local/user";
 const CONTENT_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 function canonicalJson(v: ExprJson): string {
   if (v === null || typeof v !== "object") return JSON.stringify(v);
@@ -276,7 +278,7 @@ export function resolveUiKeys(input: ResolveUiKeysInput = {}): ResolvedUiKeys {
 
   // Stage 3: Base slots (`kernel` reserved always; non-reserved kernel if default inherited), then
   // plugin proposals (fc §4.5). A proposal is refused (`chordTaken`) only where the default keymap,
-  // the selected keymap or an accepted bundled proposal holds the same chord unconditionally or
+  // the selected keymap or (for an installed plugin) an accepted bundled proposal holds the same chord unconditionally or
   // under the same condition, since it could then never dispatch. Every other proposal is kept as a
   // candidate, including two packs' identical ones (`contested`): which one dispatches, or whether
   // overlapping proposals conflict, is decided per context (`resolveContextBinding`).
@@ -307,6 +309,7 @@ export function resolveUiKeys(input: ResolveUiKeysInput = {}): ResolvedUiKeys {
         else list.push(b);
       }
     }
+    const accepted: Array<[string, ResolvedKeybinding]> = [];
     for (const sk of [...bySlot.keys()].sort(cmpStr)) {
       const list = bySlot.get(sk)!.sort(cmpBinding);
       const sample = list[0]!;
@@ -334,8 +337,11 @@ export function resolveUiKeys(input: ResolveUiKeysInput = {}): ResolvedUiKeys {
         continue;
       }
       proposals.push(sample);
-      if (targetLayer === "bundled") bundledBase.set(sk, sample);
+      accepted.push([sk, sample]);
     }
+    // Bundled proposals become the base for installed plugins only once every bundled pack is
+    // staged: among themselves they contend per context (per-pack precedence, cross-pack conflict).
+    if (targetLayer === "bundled") for (const [sk, b] of accepted) bundledBase.set(sk, b);
   }
 
   applyPluginProposals("bundled");
@@ -367,9 +373,11 @@ export function resolveUiKeys(input: ResolveUiKeysInput = {}): ResolvedUiKeys {
   const applyPersonPackBindings = (layer: "server" | "user"): void => {
     for (const p of plugins) {
       if (p.layer !== layer || (p.keybindings?.length ?? 0) === 0) continue;
-      // A person's pack names its own commands or shell actions (fc §5.5); only `@local/user` may
-      // rebind a reserved chord, never `@local/server` (the workspace pack, fc §2.3).
-      const perPack = collectScopeBindings(p.keybindings!, layer, p.pluginId, p.pluginId, false, layer === "user");
+      // A person's pack names its own commands or shell actions (fc §5.5); only `@local/user` in the
+      // `user` layer may rebind a reserved chord, never `@local/server` (the workspace pack) nor any
+      // other id (fc §2.3; as `fin-plugin-api` `provenance::binds_reserved_chords`).
+      const ownBindings = layer === "user" && p.pluginId === LOCAL_USER_PACK;
+      const perPack = collectScopeBindings(p.keybindings!, layer, p.pluginId, p.pluginId, false, ownBindings);
       for (const [sk, b] of perPack) slots.set(sk, b);
     }
   };

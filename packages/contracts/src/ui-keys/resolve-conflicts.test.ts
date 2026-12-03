@@ -119,6 +119,51 @@ describe("keybinding conflicts decided in the active context", () => {
     expect(lookupBinding(keymap, "mod+shift+p")?.target).toEqual({ kind: "action", action: "shell.palette" });
   });
 
+  test("bundled_proposals_contend_per_context_before_they_take_chords", () => {
+    // One bundled pack: its conditional binding wins over its own unconditional one where it holds.
+    const one = resolveUiKeys({
+      plugins: [
+        plugin("@finisher/keys", [
+          { chord: "j", action: "transport.play" },
+          { chord: "j", action: "edit.undo", when: COUNT("eq", 1) },
+        ], "bundled"),
+      ],
+    });
+    expect(one.conflicts).toEqual([]);
+    expect(lookupBinding(one, "j", { "selection.count": 1 })?.target).toEqual({ kind: "action", action: "edit.undo" });
+    expect(lookupBinding(one, "j", { "selection.count": 0 })?.target).toEqual({ kind: "action", action: "transport.play" });
+
+    // Two bundled packs: both apply at count 1, so neither dispatches there.
+    for (const order of [0, 1]) {
+      const packs = [
+        plugin("@finisher/play", [{ chord: "j", action: "transport.play" }], "bundled"),
+        plugin("@finisher/undo", [{ chord: "j", action: "edit.undo", when: COUNT("eq", 1) }], "bundled"),
+      ];
+      const two = resolveUiKeys({ plugins: order === 0 ? packs : packs.reverse() });
+      expect(two.conflicts).toEqual([]);
+      expect(lookupBinding(two, "j", { "selection.count": 1 })).toBeUndefined();
+      expect(sources(two, "j", { "selection.count": 1 })).toEqual(["@finisher/play", "@finisher/undo"]);
+      expect(lookupBinding(two, "j", { "selection.count": 0 })?.source).toBe("@finisher/play");
+    }
+
+    // Accepted bundled proposals are still the base an installed plugin's proposal is refused on.
+    const taken = resolveUiKeys({
+      plugins: [
+        plugin("@finisher/play", [{ chord: "j", action: "transport.play" }], "bundled"),
+        plugin("@acme/alpha", [{ chord: "j", action: "transport.stop", when: COUNT("eq", 1) }]),
+      ],
+    });
+    expect(taken.conflicts.map((c) => `${c.reason}:${c.source}:${c.winner?.source}`)).toEqual(["chordTaken:@acme/alpha:@finisher/play"]);
+  });
+
+  test("only_the_local_user_pack_rebinds_reserved_chords_in_the_user_layer", () => {
+    const r = resolveUiKeys({
+      plugins: [plugin("@acme/keys", [{ chord: "mod+shift+p", action: "transport.stop" }], "user")],
+    });
+    expect(r.conflicts.map((c) => `${c.reason}:${c.source}`)).toEqual(["reservedChord:@acme/keys"]);
+    expect(lookupBinding(r, "mod+shift+p")?.target).toEqual({ kind: "action", action: "shell.palette" });
+  });
+
   test("a_failed_lookup_of_default_is_not_the_built_in_keymap", () => {
     const r = resolveUiKeys({ keymapSelection: { value: "default", layer: "user" }, resolveKeymapName: () => null });
     expect(r.keymap).toEqual({ requested: "default", layer: "user", fallback: "unknownRef" });
