@@ -167,8 +167,11 @@ export class LayeredRules implements RuleSource {
     return egress === undefined ? {} : { egress };
   }
 
-  /** The `role` layer of `s` (module docs). */
+  /** The `role` layer of `s` (module docs): keeps the stored rules from start (agent 0025) when recorded, falling back to `ofSession` for older sessions. */
   #roleRules(s: Session): readonly Rule[] {
+    const stored = this.#roles.storedRules(s.id);
+    if (stored === "corrupt") return [unreadable("role", `role:${s.roleId ?? s.role}`)];
+    if (stored !== undefined) return stored;
     const { id, role, recorded } = this.#roles.ofSession(s);
     if (role !== undefined) return role.rules;
     return recorded ? [unreadable("role", `role:${id}`)] : [];

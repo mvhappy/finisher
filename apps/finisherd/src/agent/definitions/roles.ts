@@ -47,6 +47,8 @@ export interface RoleCatalogueDeps {
   readonly packs?: PackContent;
   /** The role id a session recorded (agent 0022), or none for one recorded before. */
   readonly recordOf?: (sessionId: string) => string | undefined;
+  /** The role's rules a session recorded at start (agent 0025), or none for one recorded before. */
+  readonly storedRulesOf?: (sessionId: string) => readonly Rule[] | "corrupt" | undefined;
 }
 
 /** A pack's role as a session uses it: its rules the `role` layer, sourced by its id. */
@@ -109,6 +111,11 @@ export class RoleCatalogue {
     }
     const host = this.#d.host.get(s.role);
     return host === undefined ? { id: s.role, recorded: false } : { id: host.id, role: host, recorded: false };
+  }
+
+  /** The role's rules recorded at the session's start (agent 0025), if any (`"corrupt"` when unreadable). */
+  storedRules(sessionId: string): readonly Rule[] | "corrupt" | undefined {
+    return this.#d.storedRulesOf?.(sessionId);
   }
 
   /**

@@ -702,7 +702,7 @@ describe("agent migration 0017 (#678 review)", () => {
       { ruleId: "old", file: "rules" },
     ]);
     // Readers from 23 since agent 0023 (8J Task 4 review); 0024 (8I Task 8) is additive.
-    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 24, minReaderVersion: 23 });
+    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 25, minReaderVersion: 23 });
     db.close();
   });
 });
@@ -711,7 +711,7 @@ describe("agent migration 0023 (8J Task 4 review, rollback)", () => {
   test("a_reader_at_22_is_refused: a server without M5 never opens a database whose agent jobs and remembered egress need it", async () => {
     const agent = CONTROL_CHAINS.get("agent")!;
     const core = CONTROL_CHAINS.get("core")!;
-    expect(agent).toMatchObject({ formatVersion: 24, minReaderVersion: 23 });
+    expect(agent).toMatchObject({ formatVersion: 25, minReaderVersion: 23 });
     const dir = mkdtempSync(join(tmpdir(), "agent-0023-"));
     try {
       await openControlStore(dir, { serverId: "sid-1", checkpoint: false }).close();

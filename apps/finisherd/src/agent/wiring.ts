@@ -279,7 +279,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     // The enabled plugins' validated `contributes.roles`, `prompts` and `skills` (8J Tasks 9 to 11), read once the plugins are settled (`checkPackContent`).
     const live = d.options?.packContent === undefined ? pluginPackContent(d.control, serverData, log) : undefined;
     const packContent = d.options?.packContent ?? live!;
-    const roleCatalogue = new RoleCatalogue({ host: roles, packs: packContent, recordOf: (id) => core.store.roleRecords.of(id)?.id });
+    const roleCatalogue = new RoleCatalogue({ host: roles, packs: packContent, recordOf: (id) => core.store.roleRecords.of(id)?.id, storedRulesOf: (id) => core.store.roleRecords.rulesOf(id) });
     const read = readAgentSettings(serverData);
     if (read.error !== undefined) log(`settings.json agents: ${read.error} (defaults used)`);
     const settings = read.settings;

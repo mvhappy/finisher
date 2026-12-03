@@ -96,7 +96,12 @@ export const AgentSessionControlSuccess = Schema.Struct({ session: Session }).pi
  * An agent resumes only its own child, and only after its own interrupt (7B Decision 16 amended).
  */
 export const AgentSessionResumePayload = Schema.Struct({ sessionId: Id, prompt: Schema.optionalKey(Text), resendReturned: Schema.optionalKey(Schema.Boolean), context: Schema.optionalKey(ClientContext) });
-export const AgentSessionResumeSuccess = Schema.Struct({ session: Session, run: Schema.optionalKey(Run) }).pipe(Schema.encodeKeys({ session: "sessionInfo", run: "runInfo" }));
+export const AgentSessionResumeSuccess = Schema.Struct({
+  session: Session,
+  run: Schema.optionalKey(Run),
+  /** `roleChanged` when the session's recorded role hash differs from the role loaded now (8J Task 12). */
+  notice: Schema.optionalKey(Schema.String),
+}).pipe(Schema.encodeKeys({ session: "sessionInfo", run: "runInfo" }));
 
 /** `agent.session.list`: newest first; `cursor` is a page's `next`; `limit` 1–200 (default 50). */
 export const AgentSessionListPayload = Schema.Struct({

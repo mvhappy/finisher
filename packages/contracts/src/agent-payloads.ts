@@ -118,6 +118,7 @@ const NoticePayload = tolerant({
   review: opt(tolerant({ itemId: opt(Str), branch: Str, headSeq: Count })),
   sandboxViolation: opt(tolerant({ op: Str, rootKind: Str, profile: opt(storedKey("NodeSandboxProfile", Str)) })),
   budget: opt(storedKey("NodeNoticeBudget", Str)),
+  roleChanged: opt(tolerant({ roleId: Str, recordedSha256: Str, currentSha256: opt(Str) })),
 });
 const ErrorPayload = tolerant({ code: Str, message: Str, details: opt(Schema.Record(Schema.String, Schema.Unknown)), fix: opt(Str) });
 const SummaryPayload = tolerant({ prompt: Str, text: Str });

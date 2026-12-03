@@ -91,7 +91,7 @@ function warn(ctx: CommandContext, warnings: ReadonlyArray<{ code: string; messa
 }
 
 export function sessionLine(s: Session): string {
-  const parts = [s.id, s.status, s.role, s.mode, `${s.provider}/${s.model}`, `project ${s.projectId}`];
+  const parts = [s.id, s.status, s.roleId ?? s.role, s.mode, `${s.provider}/${s.model}`, `project ${s.projectId}`];
   if (s.rootBranch !== undefined) parts.push(`branch ${s.rootBranch}`);
   if (s.title !== undefined) parts.push(JSON.stringify(safe(s.title)));
   return parts.join("  ");
@@ -255,6 +255,8 @@ async function show(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<n
   }
   const s = r.sessionInfo;
   ctx.output.out(sessionLine(s));
+  if (s.roleId !== undefined) ctx.output.out(`role: ${safe(s.roleId)}${s.roleSha256 === undefined ? "" : `@${s.roleSha256.slice(0, 12)}`}`);
+  if (s.promptId !== undefined) ctx.output.out(`prompt: ${safe(s.promptId)}${s.promptSha256 === undefined ? "" : `@${s.promptSha256.slice(0, 12)}`}`);
   if (s.statusReason !== undefined) ctx.output.out(`reason: ${safe(s.statusReason)}`);
   ctx.output.out(`usage: ${s.usage.input} in, ${s.usage.output} out, ${(s.usage.moneyMicros / 1_000_000).toFixed(4)} USD${s.usage.costBasis === undefined ? "" : ` (${s.usage.costBasis})`}`);
   for (const run of r.runs) ctx.output.out(`run ${run.id}  ${run.status}  ${run.trigger}${run.stopReason === undefined ? "" : `  ${safe(run.stopReason)}`}`);
@@ -283,9 +285,12 @@ async function control(ctx: CommandContext, verb: "interrupt" | "resume" | "end"
   const prompt = verb === "resume" ? rest.slice(1).join("\n\n") : "";
   const resend = verb === "resume" && has(ctx.args, "resend-returned") ? { resendReturned: true } : {};
   const id = idOf(verb, prompt === "" ? rest : rest.slice(0, 1));
-  const r = await withConnection(ctx, (c) => call<{ sessionInfo: Session; runInfo?: Run }>(c, `agent.session.${verb}`, { sessionId: id, ...(prompt.trim() === "" ? {} : { prompt }), ...resend }));
-  if (has(ctx.args, "json")) ctx.output.out(JSON.stringify(r.runInfo === undefined ? { sessionInfo: r.sessionInfo } : r));
-  else ctx.output.out(`${sessionLine(r.sessionInfo)}${verb === "end" && r.sessionInfo.rootBranch !== undefined ? "  (its branch stays)" : ""}${r.runInfo === undefined ? "" : `\nRun ${r.runInfo.id} started. Follow it with: finisherd agent watch ${id}`}`);
+  const r = await withConnection(ctx, (c) => call<{ sessionInfo: Session; runInfo?: Run; notice?: string }>(c, `agent.session.${verb}`, { sessionId: id, ...(prompt.trim() === "" ? {} : { prompt }), ...resend }));
+  if (has(ctx.args, "json")) ctx.output.out(JSON.stringify(r.runInfo === undefined && r.notice === undefined ? { sessionInfo: r.sessionInfo } : r));
+  else {
+    if (r.notice === "roleChanged") ctx.output.err("finisherd: notice: roleChanged: the session's role definition changed since it started; keeping its recorded tools and rules");
+    ctx.output.out(`${sessionLine(r.sessionInfo)}${verb === "end" && r.sessionInfo.rootBranch !== undefined ? "  (its branch stays)" : ""}${r.runInfo === undefined ? "" : `\nRun ${r.runInfo.id} started. Follow it with: finisherd agent watch ${id}`}`);
+  }
   return 0;
 }
 

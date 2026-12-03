@@ -5,7 +5,7 @@ import type { StatementSync } from "node:sqlite";
 import type { Attribution } from "@finisher/core-types";
 import type { ControlStore } from "../control/db.ts";
 import { finError } from "../errors.ts";
-import type { FinError } from "@finisher/contracts";
+import type { FinError, Rule } from "@finisher/contracts";
 import { type Carve, type CarvedKind, carveIn, type CarveRecords, type CarveRow, type Raise, raiseIn, raiseRefused, settleIn } from "./carve.ts";
 import type { BudgetKind, Daily, Ledger, LedgerStore } from "./ledger.ts";
 
@@ -440,14 +440,28 @@ export class SessionTree {
  */
 export class SessionRoleRecords {
   readonly #of: StatementSync;
+  readonly #rules: StatementSync;
 
   constructor(store: ControlStore) {
     this.#of = store.db.prepare("SELECT roleId, roleSha256, roleCritic FROM sessions WHERE id = ?");
+    this.#rules = store.db.prepare("SELECT roleRules FROM sessions WHERE id = ?");
   }
 
   of(sessionId: string): { readonly id: string; readonly sha256: string; readonly critic: boolean } | undefined {
     const r = this.#of.get(sessionId) as { roleId: string | null; roleSha256: string | null; roleCritic: number | null } | undefined;
     if (r === undefined || r.roleId === null || r.roleSha256 === null) return undefined;
     return { id: r.roleId, sha256: r.roleSha256, critic: r.roleCritic === 1 };
+  }
+
+  /** The role's rules recorded at the session's start (agent 0025); undefined when none recorded, `"corrupt"` when unreadable. */
+  rulesOf(sessionId: string): readonly Rule[] | "corrupt" | undefined {
+    const r = this.#rules.get(sessionId) as { roleRules: string | null } | undefined;
+    if (r === undefined || r.roleRules === null) return undefined;
+    try {
+      const parsed: unknown = JSON.parse(r.roleRules);
+      return Array.isArray(parsed) ? (parsed as Rule[]) : "corrupt";
+    } catch {
+      return "corrupt";
+    }
   }
 }

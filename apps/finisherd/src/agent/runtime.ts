@@ -38,14 +38,15 @@ import { CommandOrder, HookContexts, type HookContextItem, type Prompted } from 
 import { AgentCoreTag } from "./core.ts";
 import { openSession, registryBranchOps } from "./credentials.ts";
 import { attempt, type BudgetRaise, exitOf, principalRef } from "./runtime-util.ts";
-import { approvalNode, deliverSteer, reviewNotice, sandboxNotices, sandboxViolationNotice, userMessageNode } from "./runtime-nodes.ts";
+import { approvalNode, deliverSteer, reviewNotice, roleChangedNotices, roleChangeOf, sandboxNotices, sandboxViolationNotice, userMessageNode } from "./runtime-nodes.ts";
 import { type RuntimeDeps, RuntimeEngine, STOP_GRACE_MS } from "./runtime-engine.ts";
 import { budgetError, harnessUnknown, pricingUnknown, type StartRequest } from "./runtime-deps.ts";
 import { call, closeLive, type Live } from "./runtime-live.ts";
 import { LiveLimits } from "./live-limits.ts";
+import { RoleCatalogue } from "./definitions/roles.ts";
 import { BUNDLED_ROLES } from "./roles.ts";
 import { DEFAULT_LIMITS } from "./settings.ts";
-import type { Appended, Applied, NewNode, Recovery } from "./store.ts";
+import type { Appended, Applied, NewNode, PromptRecord, Recovery } from "./store-rows.ts";
 import { type ChildOpen, Subagents } from "./subagents.ts";
 import { conversationOps, type RollbackResult, type Rollbacks } from "./rollback.ts";
 import { sweepDone, sweepScopeMarkers } from "./scope-marker.ts";
@@ -75,6 +76,7 @@ export class Runtime extends RuntimeEngine {
   #booted = false;
   #closed = false;
   readonly #limits: LiveLimits;
+  readonly #roles: RoleCatalogue;
   readonly subagents: Subagents;
   readonly #rollbacks: Rollbacks | undefined;
   readonly #contexts = new HookContexts({ session: (id) => this.store.get(id), activeRun: (id) => this.store.activeRun(id), live: (id) => this.lives.get(id), append: (n) => this.append(n), queued: (id, t, p, item) => this.#limits.hold(id, { text: t }, p, item), background: (id, what, f) => this.background(id, what, f), log: (m, d) => this.log(m, d) });
@@ -90,6 +92,7 @@ export class Runtime extends RuntimeEngine {
     this.bindings = new SessionBindings(bind === undefined ? undefined : { bind });
     deps.hooks?.bind(this.#contexts.port());
     const limits = () => ({ ...DEFAULT_LIMITS, ...deps.limits });
+    this.#roles = RoleCatalogue.of(deps.roles ?? BUNDLED_ROLES);
     this.#limits = new LiveLimits({
       max: () => ({ builtin: limits().maxLiveBuiltin, provider: limits().maxLiveProviders }),
       active: () => this.store.tree.active(),
@@ -97,7 +100,10 @@ export class Runtime extends RuntimeEngine {
       turns: {
         session: (id) => this.session(id),
         open: (s) => this.ensureLive(s),
-        started: (live, runId) => sandboxNotices(live, runId, (n) => this.append(n)),
+        started: async (live, runId) => {
+          await sandboxNotices(live, runId, (n) => this.append(n));
+          await roleChangedNotices(live, runId, this.store, this.#roles, (n) => this.append(n));
+        },
         startClock: (s) => this.budget(s).startRun(),
         facts: (s) => this.facts(s),
         append: async (n) => (await this.append(n)).node,
@@ -230,7 +236,7 @@ export class Runtime extends RuntimeEngine {
    * 2–5 in Task 7's `openSession` (the root branch `agent.<role>-<n>` created as the starter,
    * whose actor and guard `meta` carries; the record; the credential; `idle`), then the first run.
    */
-  start(req: StartRequest, by: Principal, meta: CallMeta, parent?: Session, trigger?: "savedPrompt", reads?: ReadAt, agentCaller?: boolean): Effect.Effect<{ session: Session; run?: Run; warnings: AgentWarning[] }, FinError> {
+  start(req: StartRequest, by: Principal, meta: CallMeta, parent?: Session, trigger?: "savedPrompt", reads?: ReadAt, agentCaller?: boolean, promptRecord?: PromptRecord): Effect.Effect<{ session: Session; run?: Run; warnings: AgentWarning[] }, FinError> {
     return attempt(async () => {
       this.#guard();
       const plan = await this.deps.planner.plan(req, by, parent, agentCaller === true ? { agentCaller } : undefined);
@@ -259,7 +265,7 @@ export class Runtime extends RuntimeEngine {
         reviewedHead: (p, b) => link.reviewedHead(p, b),
       });
       const opened = await exitOf(
-        openSession({ creds: this.core.credentials, store: this.store, ops, ids: this.ids, bindings: this.bindings }, openRequest({ req, plan, by, parent, child, carved, under, trigger }), by),
+        openSession({ creds: this.core.credentials, store: this.store, ops, ids: this.ids, bindings: this.bindings }, openRequest({ req, plan, by, parent, child, carved, under, trigger, promptRecord }), by),
       ).catch(async (e: unknown) => {
         // A failed open ended what it recorded: its journal phases are owed all the same.
         await this.drain();
@@ -413,7 +419,7 @@ export class Runtime extends RuntimeEngine {
    * (`resendReturned`: the texts the last run handed back, with their newest context unless `client` is given). An agent resumes only a child it
    * interrupted itself (`child-resume.ts`, checked again here under the lock); none past an open budget card (`budget-card.ts`).
    */
-  resume(sessionId: string, by: Principal, given?: string, resendReturned = false, client?: ClientContext, reads?: ReadAt): Effect.Effect<{ session: Session; run?: Run }, FinError> {
+  resume(sessionId: string, by: Principal, given?: string, resendReturned = false, client?: ClientContext, reads?: ReadAt): Effect.Effect<{ session: Session; run?: Run; notice?: string }, FinError> {
     return attempt(() => {
       this.#guard();
       let prompt = given === undefined ? undefined : said(given, client);
@@ -428,8 +434,9 @@ export class Runtime extends RuntimeEngine {
         if (denied !== null) throw denied;
         await this.#refresh(this.session(sessionId));
         await this.apply(sessionId, { kind: "resumed" });
+        const changed = roleChangeOf(sessionId, this.store, this.#roles);
         const run = prompt === undefined ? undefined : await this.promptIn(sessionId, await this.#stamp(prompt, sessionId, reads), "prompt", undefined, context);
-        return { session: this.session(sessionId), ...(run === undefined ? {} : { run }) };
+        return { session: this.session(sessionId), ...(run === undefined ? {} : { run }), ...(changed === undefined ? {} : { notice: "roleChanged" }) };
       }, given === undefined && !resendReturned ? undefined : prompted);
     });
   }

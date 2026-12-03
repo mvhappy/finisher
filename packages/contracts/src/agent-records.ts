@@ -84,6 +84,12 @@ const sessionFields = {
   model: Schema.String,
   weights: Weights,
   role: Schema.String,
+  /** The role's qualified id (`@publisher/name:<local>`) and RFC 8785 hash as started (agent 0022, 8J Task 12); absent on pre-0022 sessions. */
+  roleId: Schema.optionalKey(Schema.String),
+  roleSha256: Schema.optionalKey(Schema.String),
+  /** The saved prompt's id and RFC 8785 hash when started from one (agent 0025, 8J Task 12). */
+  promptId: Schema.optionalKey(Schema.String),
+  promptSha256: Schema.optionalKey(Schema.String),
   mode: Mode,
   /**
    * The id of the branch the session writes (named `agent.<role>-<n>`; 7A Task 7); absent in
