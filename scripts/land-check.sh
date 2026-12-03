@@ -32,6 +32,10 @@
 # LAND_CACHE_DIR (default ~/.cache/fin-land: the warmed font cache, one per font catalog, unused
 # ones pruned after 30 days, and the wasm-bindgen CLI of the locked version), LAND_MIN_FREE_GB
 # (default 25: below it the check fails at once, a problem of the machine, not of the landing),
+# LAND_BUILD_GROWTH_GB (default 20: what the check's own builds add to the target dir's disk before
+# the client gates run; a plan with client gates needs FIN_SKEW_MIN_FREE_GB, the skew builds' floor
+# (default 25), plus this much free there up front, so a short disk requeues in seconds instead of
+# failing the skew builds 40 minutes in; the summary logs the free disk at the end, to tune it),
 # LAND_RELEASE_INCREMENTAL=1 (incremental release builds for the check only; off by default: on a
 # fin-core change the default members' test build took 26m06s with it and 26m09s without, and its
 # caches cost disk), LAND_RUST_JOBS (test binaries run at once, default 1),
@@ -199,6 +203,7 @@ group_logs=() # the running group's step logs, until it prints them
 # vitest's JSON report (the failed files its rerun runs); flaky tests of every rerun, in order.
 export LAND_VITEST_JSON="$results/vitest-report.json"
 t0=$(date +%s)
+free_gb() { df -Pk "$1" | awk 'NR == 2 { print int($4 / 1048576) }'; }
 finish() {
   local rc=$? f unfinished=""
   ! declare -F exclusive_off >/dev/null || exclusive_off
@@ -222,6 +227,11 @@ finish() {
     if [ -f "${f%.name}.line" ]; then echo "  $(cat "${f%.name}.line")"
     else printf '  %-22s FAILED: killed before it finished\n' "$(cat "$f")"; fi
   done
+  # The disk the check left, beside the disk step's "free:" line at its start: the build growth that
+  # LAND_BUILD_GROWTH_GB estimates.
+  local left=""
+  [ ! -d "${CARGO_TARGET_DIR:-}" ] || left=$(free_gb "$CARGO_TARGET_DIR" 2>/dev/null) || left=""
+  [ -z "$left" ] || echo "land-check: free at the end: $left GB at the target dir"
   if [ "$rc" = 0 ]; then echo "land-check: passed in $(fmt $(( $(date +%s) - t0 )))"
   else echo "land-check: FAILED (exit $rc) after $(fmt $(( $(date +%s) - t0 )))"; fi
   if [ "$rc" = 75 ]; then
@@ -249,7 +259,7 @@ finish() {
   # Each started step is one summary line: count the files.
   set -- "$results"/*.name
   [ -e "$1" ] || set --
-  budget=$(( 60 - $# - 3 ))
+  budget=$(( 60 - $# - 4 ))   # the summary header, the free-at-end and verdict lines, one spare
   fcap=$(( flaky_n > 10 ? 10 : flaky_n ))
   nfail=$(grep -c . "$failed_list" || true)
   cap=$(( budget - (flaky_n > 0 ? fcap + 2 + qn : 0) - 2 ))
@@ -328,7 +338,6 @@ group() { # name<TAB>command lines
   return "$rc"
 }
 
-free_gb() { df -Pk "$1" | awk 'NR == 2 { print int($4 / 1048576) }'; }
 disk() {
   local need=${LAND_MIN_FREE_GB:-25} max=${LAND_TARGET_MAX_GB:-60} dir=$CARGO_TARGET_DIR gb size
   mkdir -p "$dir" "$cache"
@@ -347,7 +356,19 @@ disk() {
     gb=$(free_gb "$d")
     [ "$gb" -ge "$need" ] || machine "the machine has only ${gb} GB free where $d is (need $need): free space on it (old target dirs, archive/ scratch); the landing itself is not at fault"
   done
-  echo "free: $(free_gb .) GB here, $(free_gb "$dir") GB at the target dir; target dir ${size:-0} GB"
+  # The skew builds run in <target>/client-gates after the check's other builds have grown the
+  # target dir: their floor plus that growth, now, or a requeue (land-runner backs off and retries).
+  if grep -q $'^client gates\t' <<< "$plan"; then
+    # Unset: the skew builds' default; empty: 0, as their own Number() reads it. Decimal, never octal.
+    local floor=${FIN_SKEW_MIN_FREE_GB-25} growth=${LAND_BUILD_GROWTH_GB:-20} cg
+    floor=${floor:-0}
+    [[ $floor =~ ^[0-9]{1,6}$ && $growth =~ ^[0-9]{1,6}$ ]] || machine "FIN_SKEW_MIN_FREE_GB ($floor) and LAND_BUILD_GROWTH_GB ($growth) must be whole GB (at most 6 digits): fix the host's settings"
+    floor=$((10#$floor)) growth=$((10#$growth))
+    cg=$(( floor + growth )) gb=$(free_gb "$dir")
+    [ "$gb" -ge "$cg" ] || machine "the machine has only ${gb} GB free at the target dir, needed ${cg} for a check with client gates (the skew builds' ${floor} after the check's builds grow it by about ${growth}, LAND_BUILD_GROWTH_GB): free space on it (old target dirs, archive/ scratch); the landing itself is not at fault"
+    [ "$cg" -le "$need" ] || need=$cg
+  fi
+  echo "free: $(free_gb .) GB here, $(free_gb "$dir") GB at the target dir (need $need); target dir ${size:-0} GB"
 }
 if [ "${LAND_CHECK_SKIP_SETUP:-0}" != 1 ]; then
   step "disk" disk
