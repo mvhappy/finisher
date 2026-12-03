@@ -15,7 +15,7 @@ import { Effect, Exit } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { AuditInput } from "../src/control/audit.ts";
 import { customise0001 } from "../src/control/migrations/customise/0001.ts";
-import { plugins0013 } from "../src/control/migrations/plugins/0013.ts";
+import { plugins0014 } from "../src/control/migrations/plugins/0014.ts";
 import { reviews0001 } from "../src/control/migrations/reviews/0001.ts";
 import { reviews0002 } from "../src/control/migrations/reviews/0002.ts";
 import { reviews0003 } from "../src/control/migrations/reviews/0003.ts";
@@ -49,7 +49,7 @@ beforeEach(() => {
   audit = [];
   logged = [];
   db = new DatabaseSync(":memory:");
-  for (const m of [plugins0013, customise0001, reviews0001, reviews0002, reviews0003, reviews0004, reviews0005]) m.up(db);
+  for (const m of [plugins0014, customise0001, reviews0001, reviews0002, reviews0003, reviews0004, reviews0005]) m.up(db);
 });
 afterEach(() => {
   db.close();

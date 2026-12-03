@@ -14,7 +14,7 @@ import { realCache } from "./e2e/reel-real.mjs";
 import { createServer } from "node:net";
 import { createServer as createHttpServer } from "node:http";
 import { statSync } from "node:fs";
-import { errorCode, handshakeMac, rawConnect } from "./e2e/lib.mjs";
+import { errorCode, handshakeMac, rawConnect, startBound } from "./e2e/lib.mjs";
 import { secretHits, wsUpgrade, writePrivate } from "./e2e/auth-lib.mjs";
 
 test("parseFrames splits one message carrying several NDJSON frames", () => {
@@ -376,4 +376,11 @@ test("the review scenario is registered and an unknown name lists it", () => {
   });
   assert.equal(r.status, 1, r.stderr);
   assert.match(r.stderr, /unknown scenario no-such-scenario; known: .*\breview\b/);
+});
+
+test("E2E_START_TIMEOUT_MS: unset is no limit, a positive number is one, anything else is refused (#1051)", () => {
+  assert.equal(startBound(undefined), Number.POSITIVE_INFINITY);
+  assert.equal(startBound(""), Number.POSITIVE_INFINITY);
+  assert.equal(startBound("1500"), 1500);
+  for (const bad of ["0", "-1", "abc", "1s"]) assert.throws(() => startBound(bad), /E2E_START_TIMEOUT_MS must be a positive number/);
 });

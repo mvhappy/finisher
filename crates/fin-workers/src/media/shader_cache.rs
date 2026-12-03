@@ -9,7 +9,8 @@
 //! written to `<file>`, and the job's answer printed on stdout. `finisherd` runs it unconfined,
 //! not as a job: Metal builds an archive in the user's `com.apple.gpuarchiver`, found through
 //! `com.apple.bsd.dirhelper`, neither of which the `worker` profile grants. It reads no input
-//! and takes no other argument, so only Finisher's own pipelines reach the archive.
+//! and takes no other argument, so only Finisher's own pipelines reach the archive. It fails,
+//! keeping no file, when the device cannot open what it wrote as a library (a paravirtual GPU).
 
 use std::path::Path;
 
@@ -40,6 +41,18 @@ fn warm_up(record: Option<&Path>) -> Result<ShaderCacheResult, JobError> {
     let pipelines = compositor.warm(&gpu).map_err(job_error)?;
     if let Some(path) = record {
         gpu.save_metal_archive(path).map_err(archive)?;
+        // A worker opens the file as a library and as a binary archive; not every Metal device
+        // writes one it can read back as a library (a virtual machine's paravirtual GPU answers
+        // "Invalid library file"). Such a file is removed and the recording fails, so nothing is
+        // published and workers compile from source, as without an archive (#876, #228).
+        if let Err(e) = gpu.use_metal_archive(path) {
+            #[allow(clippy::disallowed_methods)]
+            // `clippy-allow.json`: finisherd's file, not a library path.
+            let _ = std::fs::remove_file(path);
+            return Err(archive(format!(
+                "this Metal device cannot read back the archive it wrote ({e}); none is kept"
+            )));
+        }
     }
     let info = gpu.info();
     let result = ShaderCacheResult {

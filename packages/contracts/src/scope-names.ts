@@ -58,3 +58,18 @@ export const HUMAN_ONLY: ReadonlySet<Scope> = new Set<Scope>([
   "agent.approve",
   "agent.admin",
 ]);
+
+/**
+ * Scopes no agent session's mode may hold, beside every human-only one (spec §6.1): a role may
+ * not `allow` one either. `fin-plugin-api` mirrors this set (`scripts/registries/role-scopes.mjs`),
+ * so install validation refuses a pack's role for what the server refuses (8J Task 7).
+ */
+export const NEVER_SESSION_SCOPES: ReadonlySet<Scope> = new Set<Scope>([
+  ...HUMAN_ONLY,
+  "project.create",
+  "project.admin",
+  "branch.protected",
+  "review.decide",
+  "jobs.control",
+  "fonts.fetch",
+]);

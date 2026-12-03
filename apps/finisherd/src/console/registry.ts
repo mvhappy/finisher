@@ -15,7 +15,7 @@ import { confirmed, proceed, requireTty, typeName } from "./confirm.ts";
 import type { CommandContext } from "./commands/context.ts";
 import { withConnection } from "./commands/context.ts";
 import { has, one, onlyFlags, printFailure, usage } from "./format.ts";
-import { registryLines } from "./plugin-render.ts";
+import { pendingText, registryLines } from "./plugin-render.ts";
 import { safe } from "./safe.ts";
 
 const SHA256 = /^[0-9a-fA-F]{64}$/;
@@ -184,6 +184,7 @@ async function refresh(ctx: CommandContext, rest: ReadonlyArray<string>): Promis
     for (const x of r.results) ctx.output.out(refreshLine(x));
     for (const v of r.applied.revocations) ctx.output.out(`Revoked ${safe(v.id)} ${safe(v.version)}: advisory ${safe(v.advisory)} says to disable it.`);
     for (const u of r.applied.updates) ctx.output.out(`Updated ${safe(u.id)} ${safe(u.from)} → ${safe(u.to)} automatically (it widens nothing).`);
+    for (const u of r.applied.pending ?? []) ctx.output.out(`${pendingText(u)}.`);
   }
   // A refresh that failed for a registry exits as its error would.
   const failed = r.results.find((x): x is Extract<RefreshResult, { kind: "failed" }> => x.kind === "failed");

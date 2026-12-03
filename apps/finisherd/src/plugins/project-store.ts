@@ -1,5 +1,5 @@
 // A person's own per-project switch of a plugin (8I Task 11a, fc §4.6): the only module that
-// touches `plugin_project` (plugins 0013, registered by `tables.ts`). Read by the enablement
+// touches `plugin_project` (plugins 0014, registered by `tables.ts`). Read by the enablement
 // (`customise/offered.ts`) and written by `plugin.project.set` (`project-handlers.ts`).
 import type { ControlStore } from "../control/db.ts";
 

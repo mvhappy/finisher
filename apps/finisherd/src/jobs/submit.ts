@@ -18,7 +18,7 @@ export function submitJob(e: Engine, owner: JobOwner, spec: SubmitSpec): JobView
   const kind = e.kinds.kind(spec.kind);
   if (kind === undefined) throw finError("JOB_KIND_UNKNOWN", `no job kind ${spec.kind}`, { kind: spec.kind });
   // The one admission every job meets, `jobs.submit`'s and every typed RPC's (7G Task 13).
-  const forbidden = e.admission?.(owner, { kind: kind.kind, ...(spec.via === undefined ? {} : { via: spec.via }) });
+  const forbidden = e.admission?.(owner, { kind: kind.kind, ...(spec.via === undefined ? {} : { via: spec.via }), ...(spec.host === undefined ? {} : { host: spec.host }) });
   if (forbidden !== undefined) throw forbidden;
   const checked = validateJobParams(kind.kind, kind.version, spec.params);
   if (!checked.ok) throw finError("JOB_PARAMS_INVALID", `the params of ${kind.kind} are invalid: ${checked.errors.join("; ")}`, { errors: checked.errors });
@@ -156,6 +156,9 @@ export function waitJobs(e: Engine, ids: ReadonlyArray<string>, opts: { readonly
         );
       });
       for (const id of ids) e.addWaiter(id, onDone);
+      // A job that ended between the first check and the registration notified no one: check
+      // again now that the waiters are in (#938 round 5; an unbounded wait would hang).
+      onDone();
       return Effect.sync(cleanup);
     });
   });

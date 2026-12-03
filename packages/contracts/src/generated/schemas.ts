@@ -629,6 +629,10 @@ export const FontsSummarySchema = Schema.Struct({
 export const fontsSummaryMatches: Same<typeof FontsSummarySchema.Type, T.FontsSummary> = true;
 export const FramePlanSchema = stored<T.FramePlan>("FramePlan");
 export const framePlanMatches: Same<typeof FramePlanSchema.Type, T.FramePlan> = true;
+export const FsAccessSchema = Schema.Literals(["read", "readWrite"]);
+export const fsAccessMatches: Same<typeof FsAccessSchema.Type, T.FsAccess> = true;
+export const FsScopeSchema = Schema.Literal("pluginData");
+export const fsScopeMatches: Same<typeof FsScopeSchema.Type, T.FsScope> = true;
 export const GenerationSchema = Schema.Struct({
   incarnation: Schema.String,
   n: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
@@ -1070,6 +1074,8 @@ export const ModelEventSchema = Schema.Struct({
   verified: Schema.optionalKey(Schema.String),
 });
 export const modelEventMatches: Same<typeof ModelEventSchema.Type, T.ModelEvent> = true;
+export const OriginSchema = Schema.String;
+export const originMatches: Same<typeof OriginSchema.Type, T.Origin> = true;
 export const PatchRecordSchema = stored<T.PatchRecord>("PatchRecord");
 export const patchRecordMatches: Same<typeof PatchRecordSchema.Type, T.PatchRecord> = true;
 export const PcmDecoderSchema = Schema.Struct({
@@ -1093,6 +1099,39 @@ export const PcmResultSchema = Schema.Struct({
   sourceRate: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
 export const pcmResultMatches: Same<typeof PcmResultSchema.Type, T.PcmResult> = true;
+export const SecretModeSchema = Schema.Union([Schema.Literal("brokered"), Schema.Literal("raw")], { mode: "oneOf" });
+export const secretModeMatches: Same<typeof SecretModeSchema.Type, T.SecretMode> = true;
+export const PermissionSchema = Schema.Union([Schema.Struct({
+  perm: Schema.Literal("project:read"),
+}), Schema.Struct({
+  perm: Schema.Literal("project:write"),
+}), Schema.Struct({
+  perm: Schema.Literal("media:read"),
+}), Schema.Struct({
+  perm: Schema.Literal("media:file"),
+}), Schema.Struct({
+  perm: Schema.Literal("jobs:submit"),
+}), Schema.Struct({
+  perm: Schema.Literal("gpu"),
+}), Schema.Struct({
+  origins: Schema.mutable(Schema.Array(OriginSchema)),
+  perm: Schema.Literal("net"),
+}), Schema.Struct({
+  mode: SecretModeSchema,
+  names: Schema.mutable(Schema.Array(Schema.String)),
+  perm: Schema.Literal("secrets"),
+}), Schema.Struct({
+  access: FsAccessSchema,
+  perm: Schema.Literal("fs"),
+  scope: FsScopeSchema,
+}), Schema.Struct({
+  hooks: Schema.mutable(Schema.Array(Schema.String)),
+  perm: Schema.Literal("hooks:observe"),
+}), Schema.Struct({
+  hooks: Schema.mutable(Schema.Array(Schema.String)),
+  perm: Schema.Literal("hooks:modify"),
+})], { mode: "oneOf" });
+export const permissionMatches: Same<typeof PermissionSchema.Type, T.Permission> = true;
 export const SchemaSubsetSchema = Schema.Record(Schema.String, Schema.Unknown);
 export const schemaSubsetMatches: Same<typeof SchemaSubsetSchema.Type, T.SchemaSubset> = true;
 export const PluginCommandInfoSchema = Schema.Struct({
@@ -1274,6 +1313,16 @@ export const ProjectStatusViewSchema = Schema.Struct({
   warnings: Schema.mutable(Schema.Array(StatusWarningSchema)),
 });
 export const projectStatusViewMatches: Same<typeof ProjectStatusViewSchema.Type, T.ProjectStatusView> = true;
+export const PromptBudgetSchema = Schema.Struct({
+  modelCallsPerRun: Schema.optionalKey(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  moneyMicros: Schema.optionalKey(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  tokens: Schema.optionalKey(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  toolCallsPerRun: Schema.optionalKey(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  wallMs: Schema.optionalKey(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+});
+export const promptBudgetMatches: Same<typeof PromptBudgetSchema.Type, T.PromptBudget> = true;
+export const PromptDefaultSchema = Schema.Union([Schema.Number.check(Schema.isInt()), Schema.String.check(Schema.isMaxLength(2000))]);
+export const promptDefaultMatches: Same<typeof PromptDefaultSchema.Type, T.PromptDefault> = true;
 export const ProxyAudioCodecSchema = Schema.Literal("opus");
 export const proxyAudioCodecMatches: Same<typeof ProxyAudioCodecSchema.Type, T.ProxyAudioCodec> = true;
 export const ProxyAudioSchema = Schema.Struct({
@@ -1480,6 +1529,27 @@ export const ReviewPlanSchema = Schema.Struct({
   truncated: Schema.Boolean,
 });
 export const reviewPlanMatches: Same<typeof ReviewPlanSchema.Type, T.ReviewPlan> = true;
+export const SavedPromptParamTypeSchema = Schema.Literals(["int", "string", "enum"]);
+export const savedPromptParamTypeMatches: Same<typeof SavedPromptParamTypeSchema.Type, T.SavedPromptParamType> = true;
+export const SavedPromptParamSchema = Schema.Struct({
+  default: Schema.optionalKey(PromptDefaultSchema),
+  max: Schema.optionalKey(Schema.Number.check(Schema.isInt())),
+  min: Schema.optionalKey(Schema.Number.check(Schema.isInt())),
+  name: Schema.String.check(Schema.isPattern(new RegExp("^[a-z][A-Za-z0-9]{0,31}$", "u"))),
+  type: SavedPromptParamTypeSchema,
+  values: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64))))),
+});
+export const savedPromptParamMatches: Same<typeof SavedPromptParamSchema.Type, T.SavedPromptParam> = true;
+export const SavedPromptSchema = Schema.Struct({
+  budget: Schema.optionalKey(PromptBudgetSchema),
+  mode: AgentModeSchema,
+  name: Schema.String.check(Schema.isPattern(new RegExp("^[a-z][a-z0-9]*(-[a-z0-9]+)*$", "u")), Schema.isMinLength(1), Schema.isMaxLength(64)),
+  params: Schema.mutable(Schema.Array(SavedPromptParamSchema)),
+  role: Schema.String.check(Schema.isPattern(new RegExp("^[a-z][a-z0-9]*(-[a-z0-9]+)*$", "u")), Schema.isMinLength(1), Schema.isMaxLength(64)),
+  template: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(20000)),
+  title: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+});
+export const savedPromptMatches: Same<typeof SavedPromptSchema.Type, T.SavedPrompt> = true;
 export const WaveFromSchema = Schema.Union([Schema.Literal("pcm48"), Schema.Literal("decode")], { mode: "oneOf" });
 export const waveFromMatches: Same<typeof WaveFromSchema.Type, T.WaveFrom> = true;
 export const WaveResultSchema = Schema.Struct({

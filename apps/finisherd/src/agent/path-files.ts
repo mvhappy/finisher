@@ -100,8 +100,8 @@ interface Seen {
   readonly hash: string;
 }
 
-/** `path` as it is now (`Seen`), through `env` (`at`); throws `ELOOP` for a link or anything not a regular file. */
-function seenAt(path: string, env: PathEnv): Seen | null {
+/** `path` as it is now (`Seen`), `null` when absent, or `"notRegular"` for a link or anything not a regular file, through `env` (`at`). */
+function seenAt(path: string, env: PathEnv): Seen | null | "notRegular" {
   return at(env, path, () => {
     let fd: number;
     try {
@@ -109,11 +109,12 @@ function seenAt(path: string, env: PathEnv): Seen | null {
     } catch (e) {
       const code = codeOf(e);
       if (code === "ENOENT" || code === "ENOTDIR") return null;
+      if (code === "ELOOP") return "notRegular";
       throw e;
     }
     try {
       const st = fstatSync(fd);
-      if (!st.isFile()) throw Object.assign(new Error("not a regular file"), { code: "ELOOP" });
+      if (!st.isFile()) return "notRegular";
       return { dev: Number(st.dev), ino: Number(st.ino), hash: `sha256:${createHash("sha256").update(readFileSync(fd)).digest("hex")}` };
     } finally {
       closeSync(fd);
@@ -166,7 +167,9 @@ export function writeFileAsk(w: WriteAsk, env: PathEnv): Wrote {
   try {
     // Every call on the path through the job's file system (`at`): traced, a dead mount blocks there.
     if (!at(env, path, () => lstatSync(path)).isFile()) return { error: "not a regular file" };
-    first = seenAt(path, env);
+    const got = seenAt(path, env);
+    if (got === "notRegular") return { error: "not a regular file" };
+    first = got;
   } catch (e) {
     const code = codeOf(e);
     if (code === "ELOOP") return { error: "not a regular file" };
@@ -178,14 +181,14 @@ export function writeFileAsk(w: WriteAsk, env: PathEnv): Wrote {
   /** The file is still the one compared (`undefined`), or what to answer instead. */
   const recheck = (): Wrote | undefined => {
     if (w.project !== undefined && !namesProject(w.project, env)) return { anotherProject: true };
-    let now: Seen | null;
+    let now: Seen | null | "notRegular";
     try {
       now = seenAt(path, env);
     } catch (e) {
-      const code = codeOf(e);
-      // A link or another kind of file in its place changed it; a read that failed is that error.
-      return code === "ELOOP" ? { changed: true } : { error: String(code ?? "error") };
+      return { error: String(codeOf(e) ?? "error") };
     }
+    // A link or another kind of file in its place changed it; a read that failed is that error.
+    if (now === "notRegular") return { changed: true };
     return sameSeen(now, first) ? undefined : { changed: true };
   };
   try {

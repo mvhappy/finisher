@@ -25,9 +25,21 @@
 // other. `resolve` answers for a recorded plugin spelling as for a registry one: its current name,
 // a live alias of its command, or retired (a dropped name, a retired alias, any spelling of a
 // plugin not installed). Without the record a plugin command is one name, compared as written.
+//
+// Analyses (8J Task 4, plugins-first-class §6.3 M5): `analysis.run` and `analysis.runLibrary` run
+// an analyzer's plugin code, so they are named `plugin:<id>/analyze:<analyzer>` first, by the
+// analyzer the server would choose (`analysis/choose.ts` `analyzerOfCall`), and
+// `plugin:?/analyze:<asked>` when none would serve (`rules-plugin-holds.ts`: it holds, and is never
+// remembered); a call that asks for no analysis has no plugin name. A remembered allow of one
+// plugin's analyzer therefore never lifts another plugin's (`default.plugin-egress`).
+// A `library.set` that names `stages` has no per-plugin name: the stages run as the server's, so
+// an agent's call that would activate one whose plugin can send data out is refused, never asked
+// (`analysis/stage-gate.ts`; 8J Task 4 review, round 2).
 import { type FinRpcTag, PLUGIN_COMMAND_NAME } from "@finisher/contracts";
 import { idOf, REGISTRY, type Registry, type RegistryAlias, type RegistryMatch, resolveCommand } from "@finisher/contracts/registry";
+import { type AnalyzerOfCall, analyzerOfCall } from "../analysis/choose.ts";
 import { globMatch } from "./glob.ts";
+import { UNRESOLVED_PLUGIN } from "./rules-plugin-holds.ts";
 
 /**
  * RPCs no `fin` command names: helpers the commands call for themselves (a snapshot, a probe, a
@@ -241,6 +253,16 @@ function pluginCommand(trusted: TrustedContext | undefined): string | undefined 
   return `plugin:${via.plugin.slice(0, at)}/${via.command}`;
 }
 
+/** How the server reads the analyzer a call would run (`analyzerOfCall`; tests: their own). */
+export type AnalyzerNaming = (method: string, payload: unknown) => AnalyzerOfCall | undefined;
+
+/** `plugin:<id>/analyze:<analyzer>` of an analysis call (module docs), `plugin:?/…` when none would serve. */
+function analysisName(method: string, payload: unknown, analyzers: AnalyzerNaming): string | undefined {
+  const a = analyzers(method, payload);
+  if (a === undefined) return undefined;
+  return "plugin" in a ? `plugin:${a.plugin}/analyze:${a.analyzer}` : `${UNRESOLVED_PLUGIN}analyze:${a.unresolved}`;
+}
+
 /** Whether a `tx.commit` holds more than one op. */
 function severalOps(payload: unknown): boolean {
   const [ops] = valuesAt(payload, ["tx", "ops"]);
@@ -332,8 +354,8 @@ function resolvePlugin(name: string, plugins: PluginNames | undefined): NameReso
   return { kind: "retired", command: { name: ownerIn(set, me) }, alias: { name, state: "retired" } };
 }
 
-/** Names calls through `registry`, and plugin commands through the host's record `plugins` when given (module docs). */
-export function commandNaming(registry: Registry, plugins?: PluginNames): CommandNaming {
+/** Names calls through `registry`, plugin commands through the host's record `plugins` when given, and analyses by `analyzers` (module docs). */
+export function commandNaming(registry: Registry, plugins?: PluginNames, analyzers: AnalyzerNaming = analyzerOfCall): CommandNaming {
   const BY_METHOD = byMethod(registry);
   /** A plugin command the host names, then the other spellings of its set (module docs). */
   const spellPlugin = (name: string): CommandCandidate[] => {
@@ -368,13 +390,14 @@ export function commandNaming(registry: Registry, plugins?: PluginNames): Comman
    */
   const candidatesOf = (method: string, payload: unknown, trusted?: TrustedContext): CommandCandidate[] => {
     const plugin = method === "tx.commit" ? pluginCommand(trusted) : method === "plugin.command.run" ? ranCommand(payload) : undefined;
+    const analysis = analysisName(method, payload, analyzers);
     const all = [...(BY_METHOD.get(method) ?? []), ...(SERVER_NAMED[method] ?? [])];
     const candidates = all.filter((c) => c.conditions.every((cond) => holds(payload, cond)));
     const specific = candidates.filter((c) => c.conditions.length > 0).sort((a, b) => b.conditions.length - a.conditions.length);
     const plain = candidates.filter((c) => c.conditions.length === 0);
     const general = specific.length === 0 || (method === "tx.commit" && severalOps(payload)) ? plain : [];
     const named = [...specific, ...general].flatMap((c) => spell(c.name, SERVER_NAMED[method]?.includes(c) === true ? "server" : "current"));
-    const out = [...(plugin === undefined ? [] : spellPlugin(plugin)), ...named, { spelling: `rpc:${method}`, via: "rpc" as const }];
+    const out = [...(plugin === undefined ? [] : spellPlugin(plugin)), ...(analysis === undefined ? [] : [{ spelling: analysis, via: "server" as const }]), ...named, { spelling: `rpc:${method}`, via: "rpc" as const }];
     const seen = new Set<string>();
     return out.filter((c) => {
       if (seen.has(c.spelling)) return false;

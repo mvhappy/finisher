@@ -20,6 +20,7 @@ import { IngestStore } from "../../src/ingest/store.ts";
 import { IngestTokens } from "../../src/ingest/tokens.ts";
 import { wireIngest } from "../../src/ingest/wiring.ts";
 import { CONSOLE, LOCAL } from "../../src/principal.ts";
+import { CAPABILITIES, RPC_TAGS } from "../../src/server-rpc.ts";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -414,9 +415,10 @@ describe("the session's token", () => {
   test("a revoked device's tokens drop through Tickets.onDrop", async () => {
     const hooks: Array<(pred: (p: Principal) => boolean) => void> = [];
     const { volume, storageOf, rootIdentity, fingerprintAt } = deps();
-    const wired = await Effect.runPromise(
+    // Scoped: the sweeper's timer ends with the scope (the sessions stay usable).
+    const wired = await Effect.runPromise(Effect.scoped(
       wireIngest({ serverData: join(tmp, "sd"), control, audit: { append: () => undefined }, tickets: { onDrop: (h) => void hooks.push(h) }, devices: { get: (id) => (live.has(id) ? { id } : undefined) }, clock: () => now }, { volume, storageOf, rootIdentity, fingerprintAt }),
-    );
+    ));
     expect(hooks).toHaveLength(1);
     const a = await run(wired.api.begin(DEV_A, req(), { id: PROJECT, dir: projectDir }));
     const b = await run(wired.api.begin(DEV_B, req(), { id: PROJECT, dir: projectDir }));
@@ -440,5 +442,12 @@ describe("ingest.list and capabilities", () => {
     expect(all.sessions[0]).toEqual({ session: a1.session, projectId: PROJECT, name: "clip.mp4", state: "open", offset: 0, bytes: 10 << 20, contentHash: hash(1), createdAt: now - 1, expiresAt: now - 1 + 48 * HOUR, sessionExpiresAt: now - 1 + 30 * DAY });
     expect((await run(api.list(DEV_A, PROJECT))).sessions.map((s) => s.session)).toEqual([a1.session]);
     expect((await run(api.list(DEV_B))).sessions).toHaveLength(1);
+  });
+
+  test("capabilities_list_ingest_rpcs (server.hello advertises them once abandoned sessions expire, Task 8)", () => {
+    for (const tag of ["ingest.begin", "ingest.resume", "ingest.status", "ingest.list", "ingest.cancel"]) {
+      expect(RPC_TAGS, tag).toContain(tag);
+      expect(CAPABILITIES, tag).toContain(tag);
+    }
   });
 });

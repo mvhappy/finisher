@@ -251,6 +251,11 @@ fn build(
             .map(|w| PlanWarning::new(w.code, w.details)),
     );
     warnings.extend(
+        fin_plugin_api::validate::ui_only_sole_warnings(&manifest)
+            .into_iter()
+            .map(|w| PlanWarning::new(w.code, w.details)),
+    );
+    warnings.extend(
         lookalike(&req.id, &req.known_ids)
             .map(|similar| PlanWarning::new("lookalikeId", json!({ "similar": similar }))),
     );

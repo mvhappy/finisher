@@ -6,7 +6,8 @@
 //   checks and before the policy stage and the challenge, so a client is never asked to confirm a
 //   call that cannot go ahead and no code is used up (the handler checks it again). The console has
 //   no `--cost-over` and names it when given (`console-rules.ts`). A role file (bundled source)
-//   naming it is `ROLE_INVALID` (reason `notSupported`, `roles.ts`): the server does not start.
+//   naming it is `ROLE_INVALID` (reason `notSupported`, `fin_plugin_api::definitions`, 8J Task 7):
+//   the server does not start, and a pack holding one does not install.
 // - **Read** (the managed and user settings, a project's `finisher.rules.json`, a stored row): kept,
 //   never dropped, and failing closed (`rules.ts` `holds`): a `deny` or `ask` applies as if its cost
 //   condition held (its other conditions still decide); an `allow` never fires (an allow decides
@@ -54,9 +55,6 @@ export function rulesAddRefusal(tag: FinRpcTag, payload: unknown): FinError | un
 
 /** The console's refusal of `--cost-over` (module docs). */
 export const COST_OVER_FLAG = `--cost-over is not supported: ${FIX}`;
-
-/** A role file's refusal of a rule naming `costOver` (`roles.ts`, `ROLE_INVALID`): the reason, naming the rule. */
-export const roleCostOverReason = (id: string): string => `notSupported: rule ${JSON.stringify(id)} names where.costOver, and Finisher has ${WHY}; leave it out`;
 
 /** The log line of one rule naming an unknown condition (module docs). */
 export function unknownWhereLine(r: Rule, projectId?: string): string {

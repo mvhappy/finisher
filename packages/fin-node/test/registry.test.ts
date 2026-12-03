@@ -164,7 +164,7 @@ describe("Registry", () => {
     expect(ok.ok).toBe(true);
     expect(ok.manifest?.id).toBe(ID);
     const bad = JSON.parse(
-      await validateManifest(tree("bad", manifest("1.0.0", { contributes: { skills: [{ file: "x" }] } }))),
+      await validateManifest(tree("bad", manifest("1.0.0", { contributes: { rubrics: [{ file: "x" }] } }))),
     ) as ValidationReport;
     expect(bad.ok).toBe(false);
     expect((bad.errors ?? []).map((e) => e.code)).toContain("PLUGIN_CONTRIBUTION_UNSUPPORTED");
