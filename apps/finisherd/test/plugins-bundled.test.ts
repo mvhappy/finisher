@@ -61,6 +61,8 @@ describe("the shipped resources", () => {
     const s = f.service();
     const status = await run(s.plugins.syncBundled());
     expect(status.plugins).toEqual([AGENTS_OK, { id: ID, version: "1.0.0", ok: true }, FORMATS_OK]);
+    // One plugin.install row per bundled pack.
+    expect(s.rows().filter((r) => r.kind === "plugin.install").length).toBe(3);
     expect(s.tables.installedFull(ID)).toMatchObject({ source: "bundled", kind: "content", enabled: true, state: "active", version: "1.0.0", installedBy: "system:bundled", autoUpdate: false });
     expect(s.tables.installedFull(ID)?.treeHash).toBe((JSON.parse(s.native.bundledList()) as Array<{ id: string; treeHash: string }>).find((e) => e.id === ID)?.treeHash);
     expect(f.storeDirs(ID).length).toBe(1);
@@ -71,10 +73,10 @@ describe("the shipped resources", () => {
     expect(readdirNames(join(f.serverData, "plugins", "staging"))).toEqual([]);
     // A second start changes nothing and records nothing.
     const before = f.snapshot();
+    const n = s.rows().length;
     await run(s.plugins.syncBundled());
     expect(f.snapshot()).toEqual(before);
-    // One install row per bundled pack, from the first start only.
-    expect(s.rows().length).toBe(status.plugins.length);
+    expect(s.rows().length).toBe(n);
     expect(f.storeDirs(ID).length).toBe(1);
   });
 
