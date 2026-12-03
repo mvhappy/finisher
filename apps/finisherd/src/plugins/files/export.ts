@@ -140,12 +140,8 @@ export interface ExportTargetRequest {
   readonly out?: string;
   /** The server's data (never a destination). */
   readonly protect: ReadonlyArray<string>;
-  /**
-   * The folders the caller may write in (a paired device's allowed roots, canonical: `rootsOf`);
-   * absent: no roots (a person on the server). The destination this run pins, the default
-   * folder included, must lie inside one (`PATH_NOT_ALLOWED`, before any job): the chain's
-   * `outFile` check of the `out` as sent is the early one, this is of what the job will use.
-   */
+  /** A paired device's allowed roots (canonical, `rootsOf`; absent for a person on the server): the pinned
+   * destination, default folder included, lies inside one or `PATH_NOT_ALLOWED` before any job (the chain's `outFile` checks the `out` as sent). */
   readonly roots?: ReadonlyArray<string>;
 }
 

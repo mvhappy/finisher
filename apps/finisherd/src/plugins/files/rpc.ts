@@ -14,7 +14,7 @@
 //    folder, or the person's `out`);
 // 4. a publish (Task 10) is `PLUGIN_RUNTIME_UNAVAILABLE {reason: publishNotServed}`.
 // The answer is tagged by direction (`PluginFileRunResult`).
-import { actsForAgent, type FinError, isAgentSession, type Principal } from "@finisher/contracts";
+import { actsForAgent, type FinError, isAgentSession, isDevice, type Principal } from "@finisher/contracts";
 import type { Permission, PluginCommandRunResult, PluginFileList, PluginFileRunRequest, PluginFileRunResult } from "@finisher/core-types";
 import { Effect } from "effect";
 import { authorizationIn } from "../../agent/egress-authorization.ts";
@@ -144,7 +144,7 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
     service: ctx.pluginFiles,
     projects: ctx.projects,
     chained: () => ctx.chained.current,
-    platformOf: (p) => (p.kind === "device" ? ctx.deviceAccess.devices.get(p.id)?.platform : undefined),
+    platformOf: (p) => (isDevice(p) ? ctx.deviceAccess.devices.get(p.id)?.platform : undefined),
     guard: ctx.guard,
   });
   return {

@@ -5,7 +5,7 @@
 //! `local` principal) runs them. A scripted server stands in for the refusals a real one cannot
 //! be made to give on cue (`exit_codes_parity`).
 
-mod support;
+use crate::support;
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
