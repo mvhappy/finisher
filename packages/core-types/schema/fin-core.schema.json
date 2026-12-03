@@ -5164,16 +5164,9 @@
           "type": "array"
         },
         "ui": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/UiContributions"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "UI contributions by surface (8K), each surface its own `ui.*` kind; `ui.panels` once the\nhost announces `kind:ui.panels`."
+          "$ref": "#/$defs/UiContributions",
+          "default": {},
+          "description": "UI contributions by surface (8K), each surface its own `ui.*` kind; `ui.panels` once the\nhost announces `kind:ui.panels`. An object when present, never `null` (as the parser)."
         }
       },
       "type": "object"

@@ -169,13 +169,15 @@ fn ui_overlays_clip_is_its_own_kind() {
     );
     // An `overlays` naming no target contributes nothing, as an empty `ui`.
     assert_eq!(kinds_of(json!({ "overlays": {} })), []);
-    // Each is refused by its own kind and feature id.
+    // Each is refused by its own kind and feature id, on a host that does not announce it.
+    let mut host = ctx(SourceClass::Registry);
+    host.features.remove(&Feature::Kind(UiOverlaysClip).id());
     let v = set(
         fixture("content-pack"),
         "/contributes/ui",
         json!({ "overlays": { "clip": [{ "id": "pauses", "for": "item:clip", "artifact": "transcript", "marks": "silences", "as": "ticks", "space": "itemTime" }] } }),
     );
-    let errs = check(&v).unwrap_err();
+    let errs = check_with(&v, &MemFiles::full(), &host).unwrap_err();
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert_eq!(errs[0].code, "PLUGIN_CONTRIBUTION_UNSUPPORTED");
     assert_eq!(errs[0].details["kind"], json!("ui.overlays.clip"));
@@ -341,7 +343,11 @@ fn contributes_schema_gains_ui_with_its_first_consumed_kind() {
     );
     // An object when present, as the parser reads it: omitted is fine, `null` is not.
     let ui = &schema["$defs"]["Contributes"]["properties"]["ui"];
-    assert!(!ui.to_string().contains("null"), "{ui}");
+    assert_eq!(ui["$ref"], json!("#/$defs/UiContributions"), "{ui}");
+    assert!(
+        ui.get("anyOf").is_none() && ui.get("type").is_none(),
+        "{ui}"
+    );
     assert!(serde_json::from_value::<Contributes>(json!({})).is_ok());
     assert!(serde_json::from_value::<Contributes>(json!({ "ui": null })).is_err());
 }
@@ -410,14 +416,18 @@ fn preview_needs_field_id() {
     let errs = check_with(&v2, &MemFiles::full(), &c).unwrap_err();
     assert_eq!(reasons(Err(errs.clone())), ["featureUndeclared"]);
     assert_eq!(errs[0].details["features"], json!(["field:preview"]));
-    // A legacy manifest (no `requires`) using it.
+    // A legacy manifest (no `requires`) using it, and the `ui.themes` kind added after the
+    // freeze (8K Task 7).
     let v3 = support::remove(v.clone(), "/requires");
     let errs = check_with(&v3, &MemFiles::full(), &c).unwrap_err();
     let undeclared = errs
         .iter()
         .find(|e| e.reason() == Some("featureUndeclared"))
         .unwrap();
-    assert_eq!(undeclared.details["features"], json!(["field:preview"]));
+    assert_eq!(
+        undeclared.details["features"],
+        json!(["field:preview", "kind:ui.themes"])
+    );
     // A host without the id refuses the pack as PLUGIN_HOST_API, naming it.
     let mut older = consuming(&[UiThemes]);
     older.features.remove(&PREVIEW.id());

@@ -8819,11 +8819,7 @@ export interface Contributes {
    */
   formatTemplates?: string[];
   hooks?: HookContribution[];
-  /**
-   * UI contributions by surface (8K), each surface its own `ui.*` kind; `ui.panels` once the
-   * host announces `kind:ui.panels`.
-   */
-  ui?: UiContributions | null;
+  ui?: UiContributions;
 }
 /**
  * One file command, run as `plugin:<id>/<name>` in the namespace of the plugin's `commands`.
@@ -8900,10 +8896,8 @@ export interface HookContribution {
   timeoutS?: number;
 }
 /**
- * `contributes.ui`: the UI contributions by surface.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "UiContributions".
+ * UI contributions by surface (8K), each surface its own `ui.*` kind; `ui.panels` once the
+ * host announces `kind:ui.panels`. An object when present, never `null` (as the parser).
  */
 export interface UiContributions {
   /**
@@ -15063,8 +15057,70 @@ export interface PluginUi {
   /**
    * The manifest's `contributes.ui`, less what was skipped.
    */
-  ui: UiContributions;
+  ui: UiContributions1;
   version: string;
+}
+/**
+ * `contributes.ui`: the UI contributions by surface.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiContributions".
+ */
+export interface UiContributions1 {
+  /**
+   * Kind `ui.editors`.
+   */
+  editors?: UiEditor[];
+  /**
+   * Kind `ui.handles`.
+   */
+  handles?: UiHandle[];
+  /**
+   * Kind `ui.inspectors`.
+   */
+  inspectors?: Inspector[];
+  /**
+   * Kind `ui.keybindings`.
+   */
+  keybindings?: Keybinding[];
+  /**
+   * Kind `ui.keymaps`.
+   */
+  keymaps?: Keymap[];
+  /**
+   * Kind `ui.layouts`.
+   */
+  layouts?: LayoutContribution[];
+  /**
+   * Kind `ui.menus`.
+   */
+  menus?: MenuEntry[];
+  /**
+   * Timeline and preview overlays (kind `ui.overlays`), and clip overlays (kind
+   * `ui.overlays.clip`).
+   */
+  overlays?: UiOverlays;
+  /**
+   * Kind `ui.panels`.
+   */
+  panels?: UiPanel[];
+  /**
+   * Kind `ui.railItems`.
+   */
+  railItems?: RailItem[];
+  /**
+   * Status items, badges, toasts and panes (kind `ui.surfaces`), and conversation cards
+   * (kind `ui.surfaces.cards`).
+   */
+  surfaces?: UiSurfaces;
+  /**
+   * Kind `ui.themes`.
+   */
+  themes?: ThemeContribution[];
+  /**
+   * Kind `ui.tools`.
+   */
+  tools?: Tool[];
 }
 /**
  * `plugin.ui.contributions {projectId}`'s answer.
