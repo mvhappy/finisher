@@ -30,6 +30,7 @@ import { LOCAL } from "../src/principal.ts";
 import { makeTicketedWebSocketServer } from "../src/upgrade.ts";
 import { fastFingerprint } from "./support/media.ts";
 import { symlinkOrSkip } from "./support/link-or-skip.ts";
+import { handlesLeft, watchHandleLeaks } from "./support/handle-leaks.ts";
 import { OriginalFs } from "../src/media/original-fs.ts";
 
 const agentOf = (id: string, projects: Principal["projects"]): Principal => ({ kind: "agent", id, scopes: ["project.read"], projects, branches: "*", human: false });
@@ -40,6 +41,8 @@ let serverData: string;
 const engines: Engine[] = [];
 const scopes: Scope.Closeable[] = [];
 
+watchHandleLeaks();
+
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "fin-font-url-")));
   serverData = join(tmp, "sd");
@@ -49,7 +52,9 @@ beforeEach(() => {
 afterEach(async () => {
   for (const s of scopes.splice(0)) await Effect.runPromise(Scope.close(s, Exit.void));
   for (const e of engines.splice(0)) await e.close();
+  const left = await handlesLeft(tmp);
   rmSync(tmp, { recursive: true, force: true });
+  expect(left, "FileHandles the test's copies did not close").toEqual({ closedByGc: [], leftOpen: [] });
 });
 
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
@@ -426,10 +431,28 @@ describe("faces pinned from a font asset", () => {
   });
 
   test("asset_pin_copy_deadline: a read that never answers (a stalled mount) is SERVER_TIMEOUT, its .tmp gone", async () => {
-    const stalled = await rig({ copyDeadlineMs: 50, openOriginal: async (path, flags) => wrap(await open(path, flags), { read: () => new Promise(() => undefined) }) });
+    // The read waits until the call has been answered, then answers (a mount that comes back).
+    // One stalled for good on a promise nothing resolves would leave the copy's handle to the GC
+    // (#648), which no real stalled read does (its pending call holds it).
+    let closed = 0;
+    let unstall = () => undefined as void;
+    const back = new Promise<void>((resolve) => (unstall = resolve));
+    const stalled = await rig({
+      copyDeadlineMs: 50,
+      openOriginal: async (path, flags) => {
+        const fh = await open(path, flags);
+        return wrap(fh, {
+          read: async (...a: Parameters<FileHandle["read"]>) => (await back, (fh.read as (...x: unknown[]) => unknown)(...a)),
+          close: async () => (closed++, fh.close()),
+        });
+      },
+    });
     const late = await stalled.fail(LOCAL, sha(FROM_ASSET));
     expect(late.code).toBe("SERVER_TIMEOUT");
     expect(late.details).toEqual({ key: ASSET_KEY, waitedMs: 50 });
+    expect(closed).toBe(0);
+    unstall();
+    await until(() => closed === 1);
     expect(stagedIn(stalled)).toEqual([]);
   });
 
