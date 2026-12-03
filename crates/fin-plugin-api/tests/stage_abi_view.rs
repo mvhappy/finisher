@@ -170,3 +170,19 @@ fn view_interface_matches_host_vertex_stage() {
         assert_eq!(errs[0].line, Some(2));
     }
 }
+
+#[test]
+fn interface_problem_located_at_the_entry_not_a_comment() {
+    // A comment naming `fn main(` before the entry does not take the diagnostic's place.
+    let src = format!(
+        "// fn main() is below\n/* fn main(x: f32) */\n{}",
+        FALSE_COLOUR.replace("-> @location(0) vec4f", "-> @location(2) vec4f")
+    );
+    let errs = validate_view(&src, &one("main"), 1).unwrap_err();
+    assert_eq!(errs[0].reason, "stageSource");
+    assert_eq!(
+        (errs[0].line, errs[0].column),
+        (Some(4), Some(1)),
+        "{errs:?}"
+    );
+}

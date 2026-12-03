@@ -150,19 +150,63 @@ fn resources(m: &Module, shape: &StageShape, source: &str, at: usize, out: &mut 
     }
 }
 
-/// A problem with entry `entry`'s signature, at its `fn` in the pack's source.
+/// `source` with its comments (`//` to the line's end, nested `/* */`) blanked to spaces, so
+/// every byte offset and line stays where it was.
+fn blank_comments(source: &str) -> String {
+    let b = source.as_bytes();
+    let mut out = b.to_vec();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i..].starts_with(b"//") {
+            while i < b.len() && b[i] != b'\n' {
+                out[i] = b' ';
+                i += 1;
+            }
+        } else if b[i..].starts_with(b"/*") {
+            let mut depth = 0;
+            while i < b.len() {
+                if b[i..].starts_with(b"/*") {
+                    depth += 1;
+                    out[i] = b' ';
+                    out[i + 1] = b' ';
+                    i += 2;
+                } else if b[i..].starts_with(b"*/") {
+                    depth -= 1;
+                    out[i] = b' ';
+                    out[i + 1] = b' ';
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    if b[i] != b'\n' {
+                        out[i] = b' ';
+                    }
+                    i += 1;
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    // Only whole comments became ASCII spaces, so the rest is the source's own UTF-8.
+    String::from_utf8(out).unwrap_or_else(|_| source.to_string())
+}
+
+/// A problem with entry `entry`'s signature, at its `fn` in the pack's source (not in a comment).
 fn entry_problem(source: &str, entry: &str, what: String) -> StageProblem {
     let mut p = StageProblem::new("stageSource", "/wgsl", format!("{entry}: {what}")).entry(entry);
-    let found = source.match_indices("fn").find(|(i, _)| {
-        let before = source[..*i].chars().next_back();
-        let rest = source[i + 2..].trim_start();
+    let code = blank_comments(source);
+    let found = code.match_indices("fn").find(|(i, _)| {
+        let before = code[..*i].chars().next_back();
+        let rest = code[i + 2..].trim_start();
         before.is_none_or(|c| !c.is_alphanumeric() && c != '_')
-            && rest.len() < source.len() - i - 2
+            && rest.len() < code.len() - i - 2
             && rest
                 .strip_prefix(entry)
                 .is_some_and(|r| r.starts_with(|c: char| c == '(' || c.is_whitespace()))
     });
-    if let Some((line, column)) = found.and_then(|(i, _)| locate(source, 0, i)) {
+    if let Some((line, column)) = found.and_then(|(i, _)| locate(&code, 0, i)) {
         p.message = format!("{line}:{column}: {}", p.message);
         p.line = Some(line);
         p.column = Some(column);

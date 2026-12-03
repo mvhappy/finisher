@@ -1,7 +1,7 @@
 //! A pass entry's interface against the host's pipeline (stage ABI 1): the host's vertex stage
 //! (`fin_stage_vs`) passes `@builtin(position)` only, and a pass has one colour target,
 //! `rgba16float`. So a fragment entry takes no `@location` input (of the builtins, the ones the
-//! pipeline itself supplies: `position`, `front_facing`, `sample_index`, `sample_mask`) and
+//! pipeline itself supplies: `position`, `front_facing`, `sample_mask`) and
 //! returns one `vec4<f32>` at `@location(0)`, alone or as a struct's only member. A module
 //! that breaks this passes `naga` and fails at pipeline creation, so it is refused here.
 
@@ -26,10 +26,7 @@ fn input(
     let name = name.unwrap_or("an input");
     match binding {
         Some(Binding::BuiltIn(
-            BuiltIn::Position { .. }
-            | BuiltIn::FrontFacing
-            | BuiltIn::SampleIndex
-            | BuiltIn::SampleMask,
+            BuiltIn::Position { .. } | BuiltIn::FrontFacing | BuiltIn::SampleMask,
         )) => None,
         Some(Binding::BuiltIn(b)) => Some(format!(
             "{name}: @builtin {b:?} is not supplied to a stage pass"

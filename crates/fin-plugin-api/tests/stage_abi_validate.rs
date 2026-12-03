@@ -480,6 +480,63 @@ fn malformed_pngs_refused() {
     }
 }
 
+/// `png` with the CRC of its first `ty` chunk flipped.
+fn bad_crc(png: &[u8], ty: &[u8; 4]) -> Vec<u8> {
+    let mut b = png.to_vec();
+    let mut at = 8;
+    loop {
+        let len = u32::from_be_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+        if &b[at + 4..at + 8] == ty {
+            b[at + 8 + len] ^= 0x55;
+            return b;
+        }
+        at += 12 + len;
+    }
+}
+
+#[test]
+fn every_png_checksum_verified() {
+    let at_file = || {
+        vec![(
+            "/contributes/effects/0/textures/0/file".to_string(),
+            "stageTextures".to_string(),
+        )]
+    };
+    // An ancillary chunk's CRC: the decoder skips a bad one silently.
+    let mut out = Vec::new();
+    let mut e = png::Encoder::new(&mut out, 4, 4);
+    e.set_color(png::ColorType::Rgba);
+    e.set_depth(png::BitDepth::Eight);
+    e.add_text_chunk("Comment".into(), "noise".into()).unwrap();
+    let mut w = e.write_header().unwrap();
+    w.write_image_data(&[7; 64]).unwrap();
+    w.finish().unwrap();
+    assert_eq!(with_textures(&[("t", out.clone())]), []);
+    assert_eq!(with_textures(&[("t", bad_crc(&out, b"tEXt"))]), at_file());
+    // The zlib stream's Adler-32, in a final IDAT of its own: corrupt, then missing.
+    let c = chunks(&rgba8(4, 4));
+    let idat = c.iter().position(|(t, _)| t == b"IDAT").unwrap();
+    let data = c[idat].1.clone();
+    let (body, adler) = data.split_at(data.len() - 4);
+    let split = |tail: Option<Vec<u8>>| {
+        let mut v = c.clone();
+        v[idat].1 = body.to_vec();
+        if let Some(tail) = tail {
+            v.insert(idat + 1, (*b"IDAT", tail));
+        }
+        assemble(&v)
+    };
+    assert_eq!(with_textures(&[("t", split(Some(adler.to_vec())))]), []);
+    let mut wrong = adler.to_vec();
+    wrong[3] ^= 1;
+    assert_eq!(with_textures(&[("t", split(Some(wrong)))]), at_file());
+    assert_eq!(with_textures(&[("t", split(None))]), at_file());
+    // Nothing after IEND.
+    let mut trailing = rgba8(4, 4);
+    trailing.extend(b"junk");
+    assert_eq!(with_textures(&[("t", trailing)]), at_file());
+}
+
 #[test]
 fn decoded_bytes_checked() {
     use fin_plugin_api::stage_abi::PngInfo;

@@ -1556,8 +1556,10 @@ name = "fin-plugin-api"
 version = "0.0.0"
 dependencies = [
  "blake3",
+ "crc32fast",
  "fin-core",
  "fin-schema-subset",
+ "miniz_oxide 0.8.9",
  "naga",
  "png",
  "schemars",

@@ -194,11 +194,58 @@ pub enum PngProblem {
 /// The decoder's own allowance for chunks before the image data (ICC profiles, text).
 const PNG_METADATA_BYTES: u64 = 1 << 20;
 
-/// Reads `bytes` as a PNG whole, within `budget` decoded bytes: its IHDR as the PNG spec has
-/// it (length 13, sizes 1 to 2³¹−1, a legal colour type and depth, methods 0), every chunk's
-/// CRC and the image data's Adler-32 through IEND, and the image decoded once its decoded size
-/// is known to fit. 8 or 16 bits per channel, not indexed, not animated.
+/// `bytes`' chunk structure (PNG §5): the signature, then chunks of a length up to 2³¹−1, a
+/// type of four ASCII letters and a CRC-32 that matches (ancillary chunks too, which `png`
+/// skips silently when theirs is bad), IHDR first, IEND last with nothing after it. Returns
+/// the IDAT chunks' data, concatenated: the zlib stream.
+fn png_chunks(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+    let mut rest = bytes.strip_prefix(SIGNATURE).ok_or("no PNG signature")?;
+    let mut zlib = Vec::new();
+    let mut first = true;
+    loop {
+        if rest.len() < 12 {
+            return Err("it ends before IEND".into());
+        }
+        let len = u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]);
+        let ty = &rest[4..8];
+        if len > 0x7fff_ffff || !ty.iter().all(u8::is_ascii_alphabetic) {
+            return Err("a malformed chunk header".into());
+        }
+        let len = len as usize;
+        let Some(crc) = rest.get(8 + len..12 + len) else {
+            return Err("it ends inside a chunk".into());
+        };
+        let name = String::from_utf8_lossy(ty);
+        if crc32fast::hash(&rest[4..8 + len]).to_be_bytes() != crc {
+            return Err(format!("the {name} chunk's CRC does not match"));
+        }
+        if first != (ty == b"IHDR") {
+            return Err("IHDR is not the first chunk, once".into());
+        }
+        first = false;
+        if ty == b"IDAT" {
+            zlib.extend_from_slice(&rest[8..8 + len]);
+        }
+        rest = &rest[12 + len..];
+        if ty == b"IEND" {
+            return if rest.is_empty() {
+                Ok(zlib)
+            } else {
+                Err("bytes after IEND".into())
+            };
+        }
+    }
+}
+
+/// Reads `bytes` as a PNG whole, within `budget` decoded bytes: its chunks ([`png_chunks`]),
+/// its IHDR as the PNG spec has it (length 13, sizes 1 to 2³¹−1, a legal colour type and depth,
+/// methods 0), the image data's zlib stream inflated end to end with its Adler-32 (which `png`
+/// leaves unchecked once it has the pixels), and the image decoded, each only once its decoded
+/// size is known to fit. 8 or 16 bits per channel, not indexed, not animated.
 pub fn read_png(bytes: &[u8], budget: u64) -> Result<PngInfo, PngProblem> {
+    let invalid = |why: String| PngProblem::Invalid(format!("not a valid PNG: {why}"));
+    let zlib = png_chunks(bytes).map_err(invalid)?;
     let bad = |e: png::DecodingError| PngProblem::Invalid(format!("not a valid PNG: {e}"));
     let mut d = png::Decoder::new(std::io::Cursor::new(bytes));
     d.ignore_checksums(false);
@@ -234,6 +281,18 @@ pub fn read_png(bytes: &[u8], budget: u64) -> Result<PngInfo, PngProblem> {
     if decoded > budget {
         return Err(PngProblem::OverBudget(decoded));
     }
+    // The stream inflates to the filtered rows: at most the decoded bytes plus a filter byte
+    // per row of each of Adam7's 7 passes.
+    let limit = decoded
+        .saturating_add(8 * (u64::from(info.height) + 8))
+        .min(usize::MAX as u64) as usize;
+    miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&zlib, limit).map_err(|e| {
+        invalid(format!(
+            "its image data does not inflate whole: {:?}",
+            e.status
+        ))
+    })?;
+    drop(zlib);
     let size = r
         .output_buffer_size()
         .ok_or_else(|| PngProblem::Invalid("not a valid PNG: its size overflows".into()))?;
