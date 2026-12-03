@@ -811,8 +811,9 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
     |---|---|---|---|---|
     | macOS arm64 (APFS, case-insensitive) | 31/31, with `case_only_name_difference` | 58/58 (`ingest_cleanup`, `ingest_finish`, `ingest_staging`, `ingest_staging_serial`; `FIN_REQUIRE_SERVER=1`) | 160/160 | pass |
     | Linux x86_64 (6.8, ext4) | 33/33 | 60/60 | 160/160 | pass |
-    | Windows 11 x64 | WINDOWS_ROW_PENDING | | | |
+    | Windows 11 x64 (NTFS) | 23/23, with `windows_reserved_names_sanitised`, `trailing_dots_and_spaces_sanitised`, `cross_volume_copy`, `a_substituted_temp_is_not_published`, `sweep_temps_by_handle` | 53/53 | 160/160 | pass |
 
+  - **Not covered on Windows:** ten `ingest_place` tests are `cfg(unix)` and do not build there, among them `swapped_sources_symlink_cannot_redirect`, `sources_symlink_refused`, `ancestor_swapped_for_link_refused` and `case_only_name_difference`; no junction or reparse-point variant of them exists, so Windows' link refusal for `sources/` rests on the handle-relative placement code, not on a test (#1104).
   - **Not run:** Linux on SMB, NFS and exFAT (no validation host with those mounts). The checked-rename fallback on the folder handle is covered by the hook-driven tests that refuse both the no-replace rename and hard links.
   - **Unmeasured (plan Decision 6's residual):** a sync provider may evict a placed file to a cloud placeholder (`fsio::is_placeholder`); whether the hash reuse (`sameStat`) still matches an evicted file is not measured, and a mismatch costs one rehash.
 
