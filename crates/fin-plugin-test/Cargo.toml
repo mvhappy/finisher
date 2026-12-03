@@ -31,3 +31,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The run's private directories (the plugin's temp and `pluginData`).
 tempfile = "3"
+# The M2 scanner's part characters are the host's `[\p{L}\p{N}\p{M}_.@~+-]` exactly (scan.rs); already
+# locked through fin-schema-subset, with the same features.
+regex-automata = { version = "0.4.18", default-features = false, features = ["std", "syntax", "unicode", "meta", "nfa-pikevm", "nfa-backtrack"] }

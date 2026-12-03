@@ -10,24 +10,17 @@
 //!   `;`, `|`, `{`, `→`, while keeping relative paths like `a/b`, `./c`, `~/d` and non-`file:`
 //!   `scheme://` URLs).
 
-/// Unicode combining mark ranges (`\p{M}` common blocks).
-fn is_combining_mark(c: char) -> bool {
-    matches!(
-        c as u32,
-        0x0300..=0x036F
-            | 0x1AB0..=0x1AFF
-            | 0x1DC0..=0x1DFF
-            | 0x20D0..=0x20FF
-            | 0xFE20..=0xFE2F
-    )
-}
-
-/// Characters a path part holds (`[\p{L}\p{N}\p{M}_.@~+-]`).
+/// Characters a path part holds: the host's `[\p{L}\p{N}\p{M}_.@~+-]` (every Unicode letter,
+/// number and mark, as the JavaScript `u` regexes of `scrub.ts` read them).
 fn part_char(c: char) -> bool {
-    c.is_alphabetic()
-        || c.is_numeric()
-        || is_combining_mark(c)
-        || matches!(c, '_' | '.' | '@' | '~' | '+' | '-')
+    use regex_automata::meta::Regex;
+    use std::sync::OnceLock;
+    static PART: OnceLock<Regex> = OnceLock::new();
+    let re = PART.get_or_init(|| {
+        Regex::new(r"\A[\p{L}\p{N}\p{M}_.@~+\-]\z").expect("the part class compiles")
+    });
+    let mut buf = [0u8; 4];
+    re.is_match(c.encode_utf8(&mut buf).as_bytes())
 }
 
 fn lead(c: char) -> bool {
@@ -284,6 +277,31 @@ fn data_path_at(chars: &[char], i: usize) -> bool {
     }
 }
 
+/// Matches `PATH_MORE` (`<path>` then `MORE`: `[ \t][^\s"',;)\]\/\\]*[\/\\][^\s"',;)\]]*`): the
+/// host folds the words of a path after a `<path>` into it, so `<path> a/b` is a path.
+fn path_more_at(chars: &[char], i: usize) -> bool {
+    const TAG: &[char] = &['<', 'p', 'a', 't', 'h', '>'];
+    if chars.get(i..i + TAG.len()) != Some(TAG) {
+        return false;
+    }
+    let mut k = i + TAG.len();
+    if !matches!(chars.get(k), Some(' ' | '\t')) {
+        return false;
+    }
+    k += 1;
+    let stop = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';' | ')' | ']');
+    while let Some(&c) = chars.get(k) {
+        if matches!(c, '/' | '\\') {
+            return true;
+        }
+        if stop(c) {
+            return false;
+        }
+        k += 1;
+    }
+    false
+}
+
 /// Whether `text` holds a path as the host's M2 data scrubber (`stripDataPaths` in
 /// `apps/finisherd/src/plugins/scrub.ts`) sees one.
 pub fn has_data_path(text: &str) -> bool {
@@ -297,7 +315,10 @@ pub fn has_data_path(text: &str) -> bool {
             i = end;
             continue;
         }
-        if data_path_at(&chars, i) || ((i == 0 || lead(chars[i - 1])) && file_url_at(&chars[i..])) {
+        if data_path_at(&chars, i)
+            || path_more_at(&chars, i)
+            || ((i == 0 || lead(chars[i - 1])) && file_url_at(&chars[i..]))
+        {
             return true;
         }
         i += 1;
@@ -394,6 +415,20 @@ mod tests {
             "note: keep transitions crisp",
         ] {
             assert!(!has_data_path(ok), "unexpected data path in: {ok}");
+        }
+    }
+
+    /// The table `apps/finisherd/test/plugins-m2-parity.test.ts` runs against the host too.
+    #[test]
+    fn m2_parity_table() {
+        let table: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/data/m2-parity.json")).expect("table");
+        let cases = table["cases"].as_array().expect("cases");
+        assert!(!cases.is_empty());
+        for case in cases {
+            let text = case["text"].as_str().expect("text");
+            let path = case["path"].as_bool().expect("path");
+            assert_eq!(has_data_path(text), path, "{text:?}");
         }
     }
 

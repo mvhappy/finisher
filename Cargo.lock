@@ -1616,6 +1616,7 @@ dependencies = [
  "fin-media",
  "fin-plugin-api",
  "rcgen",
+ "regex-automata",
  "rustls",
  "semver",
  "serde",
