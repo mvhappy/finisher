@@ -1522,6 +1522,9 @@
           "$ref": "#/$defs/PluginCommand"
         },
         {
+          "$ref": "#/$defs/PluginFileEvent"
+        },
+        {
           "$ref": "#/$defs/AnalysisRun"
         },
         {
@@ -7549,6 +7552,28 @@
             },
             "payload": {
               "$ref": "#/$defs/PluginCommand"
+            }
+          },
+          "required": [
+            "kind",
+            "kv",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "plugin.file",
+              "type": "string"
+            },
+            "kv": {
+              "const": 1,
+              "type": "integer"
+            },
+            "payload": {
+              "$ref": "#/$defs/PluginFileEvent"
             }
           },
           "required": [
@@ -23070,6 +23095,75 @@
       ],
       "type": "object"
     },
+    "PluginFileDirection": {
+      "description": "Which direction a `plugin.file` run had (Decision 2).",
+      "enum": [
+        "import",
+        "export",
+        "publish"
+      ],
+      "type": "string"
+    },
+    "PluginFileEvent": {
+      "description": "`plugin.file`: one run of a plugin file command (`plugin.file.run`).",
+      "properties": {
+        "bytesInLog2": {
+          "description": "Input bytes as a log₂ bucket (`log2_bucket`; import and publish).",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "bytesOutLog2": {
+          "description": "Total exported bytes as a log₂ bucket (`log2_bucket`; export).",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "code": {
+          "$ref": "#/$defs/Code"
+        },
+        "command": {
+          "$ref": "#/$defs/Hashed"
+        },
+        "direction": {
+          "$ref": "#/$defs/PluginFileDirection"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "filesOut": {
+          "description": "Number of files placed by an export.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "micros": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "outcome": {
+          "$ref": "#/$defs/PluginFileOutcome"
+        },
+        "plugin": {
+          "$ref": "#/$defs/PluginRef"
+        },
+        "txId": {
+          "$ref": "#/$defs/IdRef"
+        }
+      },
+      "required": [
+        "plugin",
+        "command",
+        "direction",
+        "outcome",
+        "micros"
+      ],
+      "type": "object"
+    },
     "PluginFileImported": {
       "additionalProperties": false,
       "description": "An import's commit as `plugin.file.run` answers it: a command run's answer less what only a\ncommand's data and a conflict carry (a conflict is the error `CONFLICT`, with the store's\ndetails).",
@@ -23188,6 +23282,20 @@
         "commands"
       ],
       "type": "object"
+    },
+    "PluginFileOutcome": {
+      "description": "How a `plugin.file` run ended (Decision 8).",
+      "enum": [
+        "ok",
+        "accepted",
+        "rebased",
+        "conflict",
+        "refused",
+        "invalid",
+        "timeout",
+        "failed"
+      ],
+      "type": "string"
     },
     "PluginFileRunRequest": {
       "additionalProperties": false,
