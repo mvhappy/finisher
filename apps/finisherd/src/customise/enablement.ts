@@ -122,11 +122,11 @@ export function kindForbidden(snapshot: Pick<Snapshot, "managed">, kind: string)
   return m.unreadable !== true && (m.forbid?.kinds ?? []).includes(kind);
 }
 
-/** `managed`'s kind terms over the snapshot's packs (`kindsOf` from each pack's manifest). */
+/** `managed`'s kind terms over the snapshot's packs and its switched-off or revoked plugins (`kindsOf` from each manifest). */
 function kindTerms(snapshot: Snapshot): Pick<EnablementInput, "forbiddenKinds" | "kindsOf"> {
   const kinds = snapshot.managed.unreadable === true ? undefined : snapshot.managed.forbid?.kinds;
   if (kinds === undefined || kinds.length === 0) return {};
-  return { forbiddenKinds: kinds, kindsOf: new Map(snapshot.packs.map((p) => [p.id, p.kinds ?? []])) };
+  return { forbiddenKinds: kinds, kindsOf: new Map([...Object.entries(snapshot.offKinds ?? {}), ...snapshot.packs.map((p) => [p.id, p.kinds ?? []] as const)]) };
 }
 
 /** The profile `id` names, as a filter, when it is in reach and has a plugin list. */

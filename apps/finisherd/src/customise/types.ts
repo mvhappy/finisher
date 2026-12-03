@@ -105,6 +105,12 @@ export interface Snapshot {
   /** The person's saved prompts in `settings.json` (`agents.savedPrompts`), by name. */
   readonly savedPrompts?: ReadonlyArray<string>;
   readonly activeProfiles: ReadonlyArray<ActiveProfile>;
+  /**
+   * The contribution kinds of installed plugins `packs` leaves out (switched off on the server, or
+   * revoked), by id: `managed`'s kind terms name them too (Task 11c review). Read only while
+   * `managed` forbids a kind; one whose facts do not read has none.
+   */
+  readonly offKinds?: Readonly<Record<string, ReadonlyArray<string>>>;
 }
 
 /**

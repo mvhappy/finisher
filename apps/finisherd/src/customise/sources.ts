@@ -277,6 +277,14 @@ export class LayerSources {
       if (facts === undefined) failed = true;
       if (facts !== undefined) packs.push(servedFacts({ id: r.id, home, ...(shortName.flag(r) ? { shortName: true as const } : {}), ...facts }, managedNow));
     }
+    // The kinds of a plugin switched off or revoked, while `managed` forbids a kind: its terms list them.
+    const offKinds: Record<string, ReadonlyArray<string>> = {};
+    if ((managedNow.forbid?.kinds?.length ?? 0) > 0 && managedNow.unreadable !== true) {
+      for (const r of rows.filter((x) => !x.enabled || x.state === "revoked")) {
+        const facts = await this.#factsOf(r, installedBy.byApp(r) ? "bundled" : "plugin", []);
+        if (facts?.kinds !== undefined) offKinds[r.id] = facts.kinds;
+      }
+    }
     personal.forEach((read, i) => {
       if ("problem" in read) problems.push(read.problem);
       else if ("pack" in read) packs.push(servedFacts({ id: read.pack.id, home: PERSON_LAYERS[i]!, person: true, ...read.pack.facts }, managedNow));
@@ -295,6 +303,7 @@ export class LayerSources {
       ...(prompts === undefined ? {} : { savedPrompts: [...prompts.settings] }),
       kernelNames: { captionStyle: KERNEL_CAPTION_PRESETS, ...(prompts === undefined || prompts.bundle.length === 0 ? {} : { prompt: [...prompts.bundle] }) },
       activeProfiles: activeProfiles(docs, managedDoc),
+      ...(Object.keys(offKinds).length === 0 ? {} : { offKinds }),
     };
     const built: Built = { snapshot, problems };
     if (this.#built.size >= SNAPSHOTS_MAX) this.#built.clear();

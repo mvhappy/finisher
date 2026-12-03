@@ -10,6 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { Manifest, ValidationReport } from "@finisher/core-types";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { customise0001 } from "../src/control/migrations/customise/0001.ts";
+import { enablementOf, inputOf } from "../src/customise/enablement.ts";
 import { KERNEL_CAPTION_PRESETS } from "../src/customise/kernel-names.ts";
 import { LocalPacks, type PackFacts, type PackRead, type PackRow } from "../src/customise/local-packs.ts";
 import { resolveName } from "../src/customise/names.ts";
@@ -130,6 +131,19 @@ describe("layer sources", () => {
     await s.build();
     expect(seen.filter((id) => id === "@dev/try")).toHaveLength(2);
     expect(seen.filter((id) => id === "@acme/brand")).toHaveLength(1);
+  });
+
+  test("managed's kind terms name a switched-off or revoked plugin too (8I Task 11c review)", async () => {
+    const rows = [row("@acme/brand", "registry"), row("@acme/off", "registry", { enabled: false }), row("@acme/gone", "registry", { state: "revoked", enabled: false })];
+    const { s } = sources({ rows: () => rows, factsOfRow: async () => facts({ kinds: ["captionStyles", "commands"] }) });
+    // Not read while `managed` forbids no kind.
+    expect((await s.build()).snapshot.offKinds).toBeUndefined();
+    writeJson(join(sd, "managed-settings.json"), { customise: { forbid: { kinds: ["captionStyles"] } } });
+    const { snapshot } = await s.build();
+    expect(snapshot.offKinds).toEqual({ "@acme/off": ["captionStyles", "commands"], "@acme/gone": ["captionStyles", "commands"] });
+    const offer = enablementOf(inputOf(snapshot, rows, []));
+    for (const id of ["@acme/brand", "@acme/off", "@acme/gone"]) expect(offer.get(id)?.narrowedBy).toContainEqual({ by: "managed", kind: "captionStyles" });
+    expect(offer.get("@acme/off")?.narrowedBy).toEqual([{ by: "server" }, { by: "managed", kind: "captionStyles" }]);
   });
 
   test("saved_prompts_and_trusted_project_prompts", async () => {
