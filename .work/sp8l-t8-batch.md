@@ -4,7 +4,7 @@
 One land entry: 8L Task 8 (file commands for agents, modes, diagnostics) and the audit fix (publish receipt url https only, array/plain-object receipts, unchecked plugin answers kept out of job views). Stacked on sp8l-t7-file-rpc (#940).
 
 ## Status
-- T8 and the receipt fix reviewed (Opus, round 2): no blockers; nits fixed.
+- T8 and the receipt fix reviewed (Opus round 2, Codex round 3): findings fixed (progress phase scrub, host shape); one declined with reason in the commit.
 
 ## Next step
 - Combined verification: cargo test fin-core, fin-plugin-api; vitest targeted files; full gates; on the branch merged with integration after #940 lands.
