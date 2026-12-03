@@ -28,7 +28,7 @@ use fin_core::{CommittedTx, CoreError, Op, SCHEMA_VERSION, Tx};
 use fin_store::lease::authority::HeldLease;
 use fin_store::lease::{LeaseState, LostKind, names, record};
 use fin_store::{BranchCreate, MAIN, Store};
-use integration_support::{Env, asset, commit, env, try_commit};
+use integration_support::{Env, asset, commit, env, settle, tables, try_commit};
 use rusqlite::Connection;
 
 fn leases(e: &Env) -> PathBuf {
@@ -428,11 +428,13 @@ fn an_idle_release_waits_for_a_write_between_its_fence_and_commit() {
     let epoch = held(&a, MAIN).unwrap();
     let handle = a.lease().unwrap().scheduler().clone();
     let clock = e.clock.clone();
-    // Between the write's fence and its commit, the idle window (30 s) passes, beat by beat.
+    // Between the write's fence and its commit, the idle window (30 s) passes, beat by beat:
+    // each fake second waits for the lease's table to judge it, so a heartbeat thread starved on
+    // a loaded host never sleeps through the 20 s self-fence while the clock runs on (#228).
     a.before_next_lease_check_for_test(move || {
         for _ in 0..40 {
             clock.advance(Duration::from_secs(1));
-            std::thread::sleep(Duration::from_millis(5));
+            settle(std::slice::from_ref(&handle));
         }
         handle.wait_idle_steps(3);
     });
@@ -441,7 +443,7 @@ fn an_idle_release_waits_for_a_write_between_its_fence_and_commit() {
     assert_eq!(tx_epoch(&a, "t1"), epoch);
     // Exported and idle for its window: released.
     e.flush(&mut a);
-    e.advance(40);
+    e.advance_stepped(&tables(&[&a]), 40);
     let idle = |a: &Store| {
         matches!(
             a.lease_state_of(MAIN),
@@ -1277,8 +1279,10 @@ mod review_fixes {
         let side = side_past_trigger(&e, &mut a, TickOptions::default());
         e.poll(&mut a);
         assert_eq!(manifests(&e), 1, "{:?}", a.compaction_status());
-        // Nothing binds `main` (or `side`) across the grace period.
-        e.advance(35);
+        // Nothing binds `main` (or `side`) across the grace period. Stepped, so the release is
+        // written: a starved heartbeat thread self-fences instead, `held` reads `None` all the
+        // same, and the record left behind is still A's when B comes to write (#228).
+        e.advance_stepped(&tables(&[&a]), 35);
         e.poll(&mut a);
         assert!(idle_released(&a, MAIN), "{:?}", a.lease_state());
         assert!(idle_released(&a, &side), "{:?}", a.lease_state_of(&side));
