@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Approval, ListedRule, Principal, Session } from "@finisher/contracts";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { manualClock } from "../src/agent/clock.ts";
 import { commandNaming } from "../src/agent/command-of.ts";
 import { ruleLine } from "../src/agent/console-rules.ts";
@@ -27,28 +27,53 @@ import { ALIAS_REGISTRY, aliasTx } from "./support/alias-registry.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
 import { addAsset, commit, confirmed, type Exit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
+// One server for the file (#1059: a server per test crossed vitest's 5 s under load). Every test
+// makes its own projects and sessions, so local rules, approvals and remembered records are its
+// own; what a test changes server-wide is put back after it: the user and managed settings files
+// and the editor role's rules (read live through `roleRules`).
 let dir: string;
 let server: AgentServer;
 let n = 0;
-let started = false;
-const start = async () => {
-  await server.start();
-  started = true;
-};
 const id = () => `01T${String(++n).padStart(23, "0")}`;
+const EDITOR = BUNDLED_ROLES.get("editor")!;
+let roleRules = EDITOR.rules;
+const SERVER_FILES = ["settings.json", "managed-settings.json"];
+let atStart: Map<string, Buffer | undefined>;
 
-beforeEach(() => {
+beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "agent-lift-"));
   const serverData = join(dir, "server-data");
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
   server = new AgentServer(serverData);
-  started = false;
+  server.agentOptions = { ...server.agentOptions, roles: new Map([...BUNDLED_ROLES, ["editor", { ...EDITOR, get rules() { return roleRules; } }]]) };
+  await server.start();
+  atStart = new Map(SERVER_FILES.map((f) => [f, readIf(join(serverData, f))]));
 });
 
 afterEach(async () => {
-  await server.stop();
-  rmSync(dir, { recursive: true, force: true });
+  // A spy on the shared server's store never outlives its test, whatever its assertions did.
+  vi.restoreAllMocks();
+  roleRules = EDITOR.rules;
+  for (const [f, bytes] of atStart) {
+    const path = join(server.serverData, f);
+    if (bytes === undefined) rmSync(path, { force: true });
+    else writeFileSync(path, bytes);
+  }
+  for (const c of server.clients.splice(0)) await c.close();
 });
+
+afterAll(async () => {
+  await server?.stop();
+  if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+});
+
+function readIf(path: string): Buffer | undefined {
+  try {
+    return readFileSync(path);
+  } catch {
+    return undefined;
+  }
+}
 
 const details = (e: Exit) => (e.ok ? undefined : (e.error.details as Record<string, unknown>));
 const checkpoint = (c: NdjsonClient, projectId: string, branch: string, name = "c1") => c.call("history.checkpoint", { projectId, branch, name, txId: id(), author: "x" });
@@ -58,7 +83,6 @@ const settings = (file: string, rules: unknown[]) => writeFileSync(join(server.s
 
 /** A project and a running session; `ask` adds a local `ask checkpoint` for the session. */
 async function setUp(o: { ask?: boolean; projectDir?: string } = {}) {
-  if (!started) await start();
   const local = await server.local();
   const projectDir = o.projectDir ?? join(dir, `P${++n}`);
   const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: projectDir, name: "P", rate: "30" })).projectId;
@@ -117,10 +141,8 @@ describe("a remembered allow lifts a matching ask", () => {
   });
 
   test("it lifts asks from the local, project (trusted), user and role layers together, for each scope", async () => {
-    const editor = BUNDLED_ROLES.get("editor")!;
     const roleAsk = { id: "role.ask", effect: "ask" as const, command: "checkpoint", layer: "role" as const, source: "role:editor", createdAt: 0 };
-    server.agentOptions = { ...server.agentOptions, roles: new Map([...BUNDLED_ROLES, ["editor", { ...editor, rules: [...editor.rules, roleAsk] }]]) };
-    await start();
+    roleRules = [...EDITOR.rules, roleAsk];
     settings("settings.json", [{ id: "u.ask", effect: "ask", command: "checkpoint" }]);
     for (const scope of ["session", "projectLocal", "project"]) {
       const { owner, projectId, a, root } = await setUp({ projectDir: projectFolder([{ id: "p.ask", effect: "ask", command: "checkpoint" }]) });
@@ -134,10 +156,6 @@ describe("a remembered allow lifts a matching ask", () => {
   });
 
   test("each layer's ask alone is lifted (project, user, role)", async () => {
-    const editor = BUNDLED_ROLES.get("editor")!;
-    let roleRules = editor.rules;
-    server.agentOptions = { ...server.agentOptions, roles: new Map([...BUNDLED_ROLES, ["editor", { ...editor, get rules() { return roleRules; } }]]) };
-    await start();
     // Project only.
     const p = await setUp({ ask: false, projectDir: projectFolder([{ id: "p.ask", effect: "ask", command: "checkpoint" }]) });
     await trust(p.owner, p.projectId);
@@ -150,7 +168,7 @@ describe("a remembered allow lifts a matching ask", () => {
     expect(code(await checkpoint(u.a, u.projectId, u.root, "x"))).toBeUndefined();
     writeFileSync(join(server.serverData, "settings.json"), "{}");
     // Role only.
-    roleRules = [...editor.rules, { id: "role.ask", effect: "ask", command: "checkpoint", layer: "role", source: "role:editor", createdAt: 0 }];
+    roleRules = [...EDITOR.rules, { id: "role.ask", effect: "ask", command: "checkpoint", layer: "role", source: "role:editor", createdAt: 0 }];
     const r = await setUp({ ask: false });
     expect(asked(await checkpoint(r.a, r.projectId, r.root, "y"))).toMatchObject({ code: "APPROVAL_PENDING", layer: "role" });
     await rememberAllow(r.owner, r.a, r.projectId, r.root, "session");
@@ -245,7 +263,6 @@ describe("a remembered allow lifts a matching ask", () => {
     const { rule } = ok<{ rule: ListedRule }>(await answer(owner, String(details(first)!.approval), "deny", "project"));
     // Only an allow is recorded.
     expect(recorded).not.toHaveBeenCalled();
-    recorded.mockRestore();
     expect(rule).toMatchObject({ layer: "project", effect: "deny" });
     expect(code(await checkpoint(a, projectId, root, "d"))).toBe("RULE_DENIED");
     // A person (or anything that can write the folder) edits the remembered deny into an allow.
@@ -684,8 +701,8 @@ describe("agent migration 0017 (#678 review)", () => {
       { ruleId: "new", file: "rules" },
       { ruleId: "old", file: "rules" },
     ]);
-    // Readers from 23 since agent 0023 (8J Task 4 review).
-    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 23, minReaderVersion: 23 });
+    // Readers from 23 since agent 0023 (8J Task 4 review); 0024 (8I Task 8) is additive.
+    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 24, minReaderVersion: 23 });
     db.close();
   });
 });
@@ -694,7 +711,7 @@ describe("agent migration 0023 (8J Task 4 review, rollback)", () => {
   test("a_reader_at_22_is_refused: a server without M5 never opens a database whose agent jobs and remembered egress need it", async () => {
     const agent = CONTROL_CHAINS.get("agent")!;
     const core = CONTROL_CHAINS.get("core")!;
-    expect(agent).toMatchObject({ formatVersion: 23, minReaderVersion: 23 });
+    expect(agent).toMatchObject({ formatVersion: 24, minReaderVersion: 23 });
     const dir = mkdtempSync(join(tmpdir(), "agent-0023-"));
     try {
       await openControlStore(dir, { serverId: "sid-1", checkpoint: false }).close();

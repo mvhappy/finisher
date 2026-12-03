@@ -10,7 +10,7 @@
 //!   removes the folders its walk made, each relative to its parent's descriptor and only while
 //!   it is still that folder (`dev`, `ino`); one it cannot remove is reported (`cleanup_failed`).
 
-use std::ffi::{CStr, CString, OsStr};
+use std::ffi::{CStr, CString, OsStr, OsString};
 use std::fs::File;
 use std::io;
 use std::os::fd::{AsRawFd, IntoRawFd, OwnedFd, RawFd};
@@ -96,7 +96,7 @@ pub(super) fn commit(
     to: &Path,
     cap: u64,
     plan: &super::Plan,
-) -> Result<(), Fail> {
+) -> Result<(u64, u64), Fail> {
     let (dir, name, os_name, made) = open_dest_dir(root, plan.confine_id, to)?;
     crate::hooks::run_after_confined_walk();
     super::commit_in(src, &dir, &name, os_name, cap, plan).map_err(|f| unmake(f, made))
@@ -346,7 +346,33 @@ pub(crate) fn sweep_temps(
             Err(f) => return Err(f),
         },
     };
-    // Reopen the walked directory handle itself for reading (never re-resolves by path).
+    let removed = unlink_matching(&dir_fd, &|n| is_temp_name_for(n, file_name, pid))?;
+    Ok(removed.into_iter().map(|n| dir.join(n)).collect())
+}
+
+/// `commit::remove_matching_confined`: `dir` (absolute, canonical) reached from `/` one component
+/// at a time without following a link or making anything (a link on the way is `Escapes`, a
+/// missing folder holds nothing), then its matching regular files unlinked relative to the
+/// folder's handle (`unlink_matching`). Answers the names removed.
+pub(crate) fn remove_matching(
+    dir: &Path,
+    matches: &dyn Fn(&OsStr) -> bool,
+) -> Result<Vec<OsString>, Fail> {
+    let dir_fd = match walk_root(dir, None) {
+        Ok(fd) => fd,
+        Err(f) if f.reason == Reason::Missing => return Ok(Vec::new()),
+        Err(f) => return Err(f),
+    };
+    crate::hooks::run_after_confined_walk();
+    unlink_matching(&dir_fd, matches)
+}
+
+/// Lists the walked folder `dir_fd` (reopened by its own handle, never by path) and unlinks the
+/// regular files whose names `matches`, each relative to that handle, in name order.
+fn unlink_matching(
+    dir_fd: &OwnedFd,
+    matches: &dyn Fn(&OsStr) -> bool,
+) -> Result<Vec<OsString>, Fail> {
     let rfd = openat(
         dir_fd.as_raw_fd(),
         c".",
@@ -364,7 +390,7 @@ pub(crate) fn sweep_temps(
         return Err(Fail::io(e));
     }
     let stream = DirStream(stream);
-    let mut matches: Vec<(Vec<u8>, CString)> = Vec::new();
+    let mut found: Vec<CString> = Vec::new();
     loop {
         // SAFETY: valid owned `DIR*`; `readdir` returns null on EOF.
         let ent = unsafe { libc::readdir(stream.0) };
@@ -373,21 +399,51 @@ pub(crate) fn sweep_temps(
         }
         // SAFETY: `d_name` is a NUL-terminated C string inside the returned `dirent`.
         let cname = unsafe { CStr::from_ptr((*ent).d_name.as_ptr()) };
-        let bytes = cname.to_bytes();
-        if is_temp_name_for(OsStr::from_bytes(bytes), file_name, pid) {
-            matches.push((bytes.to_vec(), cname.to_owned()));
+        if matches(OsStr::from_bytes(cname.to_bytes())) {
+            found.push(cname.to_owned());
         }
     }
-    matches.sort_by(|a, b| a.0.cmp(&b.0));
+    found.sort();
     let dfd = dir_fd.as_raw_fd();
     let mut removed = Vec::new();
-    for (bytes, cname) in matches {
+    for cname in found {
         if stat_nofollow(dfd, &cname).is_ok_and(|st| facts_of(&st).kind == Kind::File) {
-            // SAFETY: valid descriptor and C string.
+            // SAFETY: valid descriptor and C string; `unlinkat` never follows a link at `cname`.
             if unsafe { libc::unlinkat(dfd, cname.as_ptr(), 0) } == 0 {
-                removed.push(dir.join(OsStr::from_bytes(&bytes)));
+                removed.push(OsStr::from_bytes(cname.to_bytes()).to_os_string());
             }
         }
     }
     Ok(removed)
+}
+
+/// `commit::remove_confined`: `path`'s folder walked from `/` through `root` (verifying
+/// `root_id`, nothing made), then the name unlinked relative to that folder's handle if it is a
+/// file of identity `id`. A swap of the name between the check and the unlink is a race inside
+/// the walked folder only.
+pub(crate) fn remove(
+    root: &Path,
+    root_id: Option<(u64, u64)>,
+    path: &Path,
+    id: (u64, u64),
+) -> Result<bool, Fail> {
+    let Some((dfd, name)) = walk_existing_dir(root, root_id, path)? else {
+        return Ok(false);
+    };
+    match stat_nofollow(dfd.as_raw_fd(), &name) {
+        Ok(st) if facts_of(&st).kind == Kind::File && facts_of(&st).id == id => {}
+        Ok(_) => return Ok(false),
+        Err(e) if e.raw_os_error() == Some(libc::ENOENT) => return Ok(false),
+        Err(e) => return Err(Fail::io(e)),
+    }
+    // SAFETY: a valid descriptor and C string; `unlinkat` never follows a link at `name`.
+    if unsafe { libc::unlinkat(dfd.as_raw_fd(), name.as_ptr(), 0) } < 0 {
+        let e = io::Error::last_os_error();
+        return if e.raw_os_error() == Some(libc::ENOENT) {
+            Ok(false)
+        } else {
+            Err(Fail::io(e))
+        };
+    }
+    Ok(true)
 }

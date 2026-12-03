@@ -1,9 +1,10 @@
 //! Finishing an upload (plan 2026-11-28-remote-ingest Task 3): the staged file, whole hash
 //! checked, placed write-once beneath the project's `sources/`
 //! ([`fin_probe::ingest_place`]); the name it would place under (`begin`'s refusal of a name that
-//! sanitises to nothing); and the sweep of stale temporaries there. No napi here: `ingest/mod.rs`
-//! binds these as `ingestFinish`, `ingestPlacedName` and `ingestSweepTemps` on the libuv pool;
-//! `tests/ingest_finish.rs` includes it.
+//! sanitises to nothing); the sweep of stale temporaries there; and, after a restart, the
+//! placement of what a cut-off finish left in `sources/` ([`recover`], Task 7). No napi here:
+//! `ingest/finish_napi.rs` binds these as `ingestFinish`, `ingestPlacedName`, `ingestSweepTemps`
+//! and `ingestFinishFromTemp` on the libuv pool; `tests/ingest_finish.rs` includes it.
 //!
 //! A finish holds its session from start to end ([`Sessions::finishing`]): no chunk, resume or
 //! discard runs beside it. Its outcome:
@@ -22,6 +23,7 @@ use std::path::Path;
 use fin_core::CoreError;
 use fin_probe::create::FolderId;
 use fin_probe::ingest_place::{self, Placed, Request, Staged};
+use fin_probe::ingest_recover::{self, Left};
 use serde_json::json;
 
 use super::staging::{End, Sessions};
@@ -130,4 +132,36 @@ pub fn sweep_temps(
     keep: &[String],
 ) -> Result<Vec<String>, CoreError> {
     ingest_place::sweep_temps(project_root, expect, keep)
+}
+
+/// Places what a finish cut off after its move left in the project's `sources/`: the temporary
+/// `temp` (the session row's `tempName`), checked against the declared hash `expected`, or the
+/// content-named file it already became ([`ingest_recover::place_left_temp`]). No session is
+/// held: after a restart the staging holds nothing of the upload.
+pub fn recover(
+    project_root: &Path,
+    expect: FolderId,
+    expected: &str,
+    name: &str,
+    temp: &str,
+) -> Result<Placed, CoreError> {
+    let hash = parse_hash(expected, "expected")?;
+    ingest_recover::place_left_temp(&Left {
+        project_root,
+        expect,
+        temp,
+        name,
+        hash,
+    })
+}
+
+/// Removes `name` from the project's `sources/` only while it is the file `id`
+/// ([`ingest_recover::remove_placed`]).
+pub fn remove_placed(
+    project_root: &Path,
+    expect: FolderId,
+    name: &str,
+    id: FolderId,
+) -> Result<bool, CoreError> {
+    ingest_recover::remove_placed(project_root, expect, name, id)
 }

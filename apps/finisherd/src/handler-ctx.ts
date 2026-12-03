@@ -63,6 +63,7 @@ import { ProjectRegistry } from "./projects.ts";
 import { type AdminDeps, ServerControlTag } from "./server-admin.ts";
 import { reporterFor } from "./sandbox/status.ts";
 import { ReviewsTag } from "./reviews/service.ts";
+import { CustomiseTag } from "./customise/tag.ts";
 
 /** Defects (thrown exceptions, bugs) become `INTERNAL` instead of an RPC defect frame. */
 const defectsAsErrors = <A, R>(self: Effect.Effect<A, FinError, R>) =>
@@ -107,6 +108,7 @@ export const makeHandlerCtx = Effect.gen(function* () {
   // `media.svgCheck`'s verdicts (6D Decision 13): served where the job engine runs media checks.
   const svgChecks = Option.getOrUndefined(yield* Effect.serviceOption(SvgChecksTag));
   const templateChecks = Option.getOrUndefined(yield* Effect.serviceOption(TemplateChecksTag)); // 6D Decision 17
+  const customise = Option.getOrUndefined(yield* Effect.serviceOption(CustomiseTag)); // 8I Task 8: served where `main.ts` wires it
   const ingest = Option.getOrUndefined(yield* Effect.serviceOption(IngestTag)); // remote ingest's sessions, where the server has data
   const placing: PlaceDeps = { placements: agents.store.placements, ensure: registry.ensure, dirOf: (id) => registry.dirOf(id), indexedDirOf: (id) => registry.indexedDirOf(id), isSession: (p, s) => agents.store.get(s)?.projectId === p, now: agents.clock.now, lock: agents.store.placements.lock, log: (m) => void process.stderr.write(`finisherd: ${m}\n`) }; // 7G Task 10
   const admin: AdminDeps = {
@@ -250,7 +252,7 @@ export const makeHandlerCtx = Effect.gen(function* () {
   const analysis = yield* analysisRpcsLive({ guard, reach: reachOf, runsOf, assets: (projectId, branch) => Effect.map(registry.snapshot(projectId, branch), (s) => ((s.project as { assets?: Record<string, { fingerprint?: unknown }> } | null)?.assets ?? {})) });
   return {
     registry, fonts, diagnostics, connections, handshake, audit, plugins, engine, tickets, everyConnection, credentials, library, jobEngine, agents,
-    agentRuntime, reviews, environment, pairing, deviceAccess, remoteListener, mediaCache, capTokens, pluginCommands, svgChecks, templateChecks,
+    agentRuntime, reviews, environment, pairing, deviceAccess, remoteListener, mediaCache, capTokens, pluginCommands, svgChecks, templateChecks, customise,
     placing, admin, principalOf, guard, withMeta, withCredential, auditAs, ownerRevoke, mediaDeps, mediaProxy, vetted, capabilitiesOf, proxiesOf,
     ownerOf, projects, reach, workspace, hooks, policies, agentAsk, defaultBranchOf, chained, models, analysis, ingest,
   };

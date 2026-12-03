@@ -13,7 +13,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite
 import { toFinError } from "../src/errors.ts";
 import { lookDestination as lookFromKind } from "../src/jobs/kinds/media.look.ts";
 import { mediaCapabilities } from "../src/media/caps.ts";
-import { EXPORT_NAME_MAX, EXPORTS_RECORD, exportDestination, exportScopes, lookDestination, readExportRecord, recordExport, sweepExportTemporaries } from "../src/media/destination.ts";
+import { EXPORT_NAME_MAX, EXPORTS_RECORD, exportDestination, exportScopes, lookDestination, readExportRecord, recordExport } from "../src/media/destination.ts";
+import { sweepExportTemporaries } from "../src/media/export-sweep.ts";
 import { ORIGINAL_FS } from "../src/media/original-fs.ts";
 import { exportPreflightOf, layerFacts, resolveTemplate, UNKNOWN_FREE_BYTES } from "../src/media/preflight.ts";
 import { freeBytes } from "../src/media/space.ts";

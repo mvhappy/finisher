@@ -17,12 +17,11 @@
 //   Nothing else is: on a shared folder another host's temporary has another host's pid.
 import { constants } from "node:fs";
 import { access, lstat, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
-import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { FinError, type JobView, type Scope, TERMINAL_JOB_STATES } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { DestinationProblem, ExportFile, RenderPurpose } from "@finisher/core-types";
-import { sweepExportTemps, testHooks } from "@finisher/fin-node";
+import { testHooks } from "@finisher/fin-node";
 import { finError } from "../errors.ts";
 import { resolveThroughLinks } from "../fs-links.ts";
 import { forClient, isBusy, ORIGINAL_FS } from "./original-fs.ts";
@@ -44,7 +43,7 @@ const PROTECTED_DIRS = PROJECT_STATE;
 
 /**
  * Whether names are compared case-folded (macOS, Windows). Protection errs towards refusing; it
- * never decides confinement, which asks the file system (`withinByIdentity`). A test-hooks build
+ * never decides confinement, which asks the file system (`guard`'s `within`, by file identity). A test-hooks build
  * can simulate it elsewhere (`FIN_TEST_FOLD_PATHS=1`, read at load).
  */
 const FOLD = process.platform === "win32" || process.platform === "darwin" || (testHooks !== undefined && process.env.FIN_TEST_FOLD_PATHS === "1");
@@ -53,7 +52,8 @@ const fold = (p: string): string => (FOLD ? p.toLowerCase() : p);
 /** Whether `path` is `dir` or below it (both absolute, the same spelling of the volume). */
 export function inside(path: string, dir: string): boolean {
   const rel = relative(fold(dir), fold(path));
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  // `..drop` is a name below `dir`, not its parent (#939 review round 8).
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 const errno = (e: unknown): unknown => (e as { code?: unknown }).code;
@@ -343,6 +343,79 @@ export async function exportDestination(
   return found;
 }
 
+/** A folder of a file command's exports (8L Decision 6) as its run and its placement see it. */
+export interface ExportFolder {
+  /** The folder, resolved through links. */
+  readonly dir: string;
+  /** How a refusal names it: project-relative inside the project, its name outside it. */
+  readonly file: ExportFile;
+  readonly problem?: DestinationProblem;
+  /** The project's real root (what placed files are named relative to) and its identity as checked. */
+  readonly root?: string;
+  readonly rootId?: string;
+  /**
+   * Where a placement starts (8L Task 6 review): the nearest existing folder of `dir` (itself when
+   * it exists) and its identity (`"<dev>:<ino>"`) as these checks saw it. The placement walks from
+   * it to `dir` without following a link, making what is missing (fin-shm's confined commit), so
+   * nothing swapped in after the checks redirects it.
+   */
+  readonly boundary?: { readonly root: string; readonly rootId: string };
+  /** Whether `dir` is the project's own folder, where its state files' names are protected. */
+  readonly atRoot?: boolean;
+}
+
+/**
+ * Where a file command's export goes (8L Decision 6) under `exportDestination`'s rules for its
+ * folder: `out` (absolute, or relative to the project folder; a trailing separator is the
+ * folder's own), else `fallback` (absolute). The problems, the first that applies: `name` (`out`'s
+ * folders not spelled alike on every OS), `protected` (inside `.finisher`, `assets/` or one of
+ * `protect`; `confine`d, not inside the project's real folder), `notWritable`. Nothing is made:
+ * the placement makes the folder from `boundary`. The files' names are the caller's (`exists`
+ * and the state files' names are the placement's).
+ */
+export async function exportFolder(
+  projectDir: string,
+  out: string | null | undefined,
+  fallback: string,
+  protect: ReadonlyArray<string> = [],
+  opts: { readonly confine?: boolean } = {},
+): Promise<ExportFolder> {
+  const spelled = out == null ? undefined : out.replace(/(?<=.)[/\\]+$/u, "");
+  const asked = spelled === undefined ? fallback : resolve(projectDir, spelled);
+  const lexical = reported(asked, projectDir);
+  if (spelled !== undefined && !outSpellingOk(spelled)) return { dir: asked, file: lexical, problem: "name" };
+  try {
+    const g = await guard(projectDir, asked, protect);
+    if ("why" in g) return { dir: asked, file: lexical, problem: "protected" };
+    if (opts.confine === true && g.within === undefined) return { dir: asked, file: lexical, problem: "protected" };
+    let boundary: ExportFolder["boundary"];
+    for (const a of ancestors(g.real)) {
+      const id = await identity(a);
+      if (id === undefined) continue;
+      boundary = { root: a, rootId: id };
+      break;
+    }
+    if (boundary === undefined) return { dir: asked, file: lexical, problem: "notWritable" };
+    const rootId = await identity(g.root);
+    if (rootId === undefined) return { dir: asked, file: lexical, problem: "notWritable" };
+    const atRoot = boundary.root === g.real && boundary.rootId === rootId;
+    const found: ExportFolder = { dir: g.real, file: reported(g.real, g.root), root: g.root, rootId, boundary, atRoot };
+    return (await writable(g.real)) ? found : { ...found, problem: "notWritable" };
+  } catch (e) {
+    // A stalled volume (#218): retryable `MEDIA_BUSY`, naming no host path.
+    if (isBusy(e)) throw forClient(e);
+    return { dir: asked, file: lexical, problem: "notWritable" };
+  }
+}
+
+/** Whether `name` is the name of a project state file or folder (`PROJECT_STATE`), compared case-folded on every OS. */
+export function isStateName(name: string): boolean {
+  return PROTECTED_DIRS.some((n) => n.toLowerCase() === name.toLowerCase());
+}
+
+/** Decision 17's name of `path` (an export's placed file): project-relative under `root`, else its file name. */
+export const reportedFile = (path: string, root: string): ExportFile => reported(path, root);
+
 /** Whether the nearest existing ancestor of `dir` (resolved) is a folder this process may write into. */
 async function writable(dir: string): Promise<boolean> {
   for (let cur = dir; ; cur = dirname(cur)) {
@@ -487,43 +560,4 @@ export async function exportRecordSettler(
     if (got._tag === "Success" ? TERMINAL_JOB_STATES.includes(got.success.state) : got.failure.code === "JOB_NOT_FOUND") ended.add(e.job);
   }
   if (ended.size > 0) await settleExports(serverData, (id) => ended.has(id));
-}
-
-/** Whether process `pid` runs (`EPERM`: it does, as someone else). This process never counts: the sweep runs at start, before any commit. */
-function pidAlive(pid: number): boolean {
-  if (pid === process.pid) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return errno(e) === "EPERM";
-  }
-}
-
-/**
- * Removes the commit temporaries of this host's recorded copies whose process no longer runs:
- * beside each destination this host recorded, the regular files named
- * `.<name>.fin-shm-<recorded pid>-<n>.tmp` (`fin_shm`'s form), listed and unlinked strictly
- * through a no-follow folder handle walked from the filesystem/volume root (verifying `rootId`
- * at `root` when recorded, #1057). A folder swapped for a link, gone, or with a changed root
- * identity is skipped without touching anything. Run once at start, before any export commits.
- */
-export async function sweepExportTemporaries(serverData: string, alive: (pid: number) => boolean = pidAlive): Promise<string[]> {
-  const removed: string[] = [];
-  const seen = new Set<string>();
-  const here = hostname();
-  for (const { path, host, pid, root, rootId } of await readExportRecord(serverData)) {
-    const key = `${pid}:${path}:${root ?? ""}:${rootId ?? ""}`;
-    if (host !== here || seen.has(key) || alive(pid)) continue;
-    seen.add(key);
-    try {
-      const opts = root === undefined ? undefined : { confineRoot: root, ...(rootId === undefined ? {} : { confineRootId: rootId }) };
-      // The destination's folder is the user's (a share, a NAS): under the shared limiter (#218).
-      const swept = await ORIGINAL_FS.call(dirname(path), () => sweepExportTemps(path, pid, opts));
-      removed.push(...swept);
-    } catch {
-      // Gone, swapped for a link, or not ours to remove: skipped, nothing unlinked.
-    }
-  }
-  return removed;
 }

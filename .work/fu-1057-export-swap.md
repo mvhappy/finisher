@@ -11,9 +11,13 @@ Built on lane gem's c8a0ddce3.
   identity-checked removal of made folders, Unix post-walk cleanup, Windows overwrite refused
   at preflight).
 
+- p3b Windows run at ce25b4e44: 2 vitest failures fixed (no-replace race test platform-aware;
+  preflight test waits for the lease beat, #1044's race).
+- Merged sp4c-edit-breadth (#939): its remove/sweep run on this branch's walks.
+
 ## Next step
-- Gates for 5a7708970 on pc-worker (gates run 2 thread); then report to L3. Do not land.
-- Then: p3b's Windows run at the new SHA, and a review.
+- Final gates on pc-worker at the pushed SHA; report to L3. Do not land.
+- Then: p3b's Windows rerun (incl. an export into a OneDrive KFM Desktop), and a review.
 
 ## Blockers/questions
 - None.
@@ -22,4 +26,6 @@ Built on lane gem's c8a0ddce3.
 - 5a7708970 here: clippy fin-shm (linux + x86_64-pc-windows-gnu, test-hooks, all targets,
   -D warnings) ok; cargo test -p fin-shm --features test-hooks ok; finisherd typecheck ok;
   vitest media-render-kind/-preflight/media-export-check + exports-pin 91/91.
-- ce25b4e44 gates on pc-worker: 66/66.
+- ce25b4e44 and 5a7708970 gates on pc-worker: 66/66.
+- Merge: clippy fin-shm (linux + windows-gnu) and fin-node ok; cargo test fin-shm ok;
+  finisherd typecheck ok; vitest render-kind/-preflight/plugin-file-export 113/113.

@@ -95,6 +95,9 @@ const ROOTS = [
   "Weights",
   "CostBasis",
   "ApprovalKind",
+  // #877: the permissions of a pending update's diff and a bundled plugin's notice
+  // (`contracts/plugins.ts`), the closed set fin-plugin-api parses.
+  "Permission",
   // 8J Task 7: a saved prompt as its file writes it (`contracts/saved-prompts.ts`; fin-plugin-api).
   "SavedPrompt",
 ];

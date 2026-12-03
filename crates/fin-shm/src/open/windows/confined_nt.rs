@@ -27,19 +27,18 @@ use windows_sys::Wdk::Storage::FileSystem::{
 };
 use windows_sys::Win32::Foundation::{
     ERROR_CANT_RESOLVE_FILENAME, ERROR_DIRECTORY, ERROR_FILE_NOT_FOUND, ERROR_INVALID_PARAMETER,
-    ERROR_NO_MORE_FILES, ERROR_NOT_SUPPORTED, ERROR_PATH_NOT_FOUND,
-    ERROR_REPARSE_POINT_ENCOUNTERED, ERROR_SHARING_VIOLATION, GENERIC_READ, HANDLE,
-    OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, RtlNtStatusToDosError, STATUS_STOPPED_ON_SYMLINK,
-    UNICODE_STRING,
+    ERROR_NOT_SUPPORTED, ERROR_PATH_NOT_FOUND, ERROR_REPARSE_POINT_ENCOUNTERED,
+    ERROR_SHARING_VIOLATION, GENERIC_READ, HANDLE, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE,
+    RtlNtStatusToDosError, STATUS_STOPPED_ON_SYMLINK, UNICODE_STRING,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    DELETE, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_TAG_INFO, FILE_DISPOSITION_FLAG_DELETE,
+    FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_TAG_INFO, FILE_DISPOSITION_FLAG_DELETE,
     FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
     FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES,
-    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FileAttributeTagInfo,
-    FileDispositionInfo, FileDispositionInfoEx, FileIdBothDirectoryInfo,
-    GetFileInformationByHandleEx, OPEN_EXISTING, SYNCHRONIZE, SetFileInformationByHandle,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FileAttributeTagInfo, FileDispositionInfo,
+    FileDispositionInfoEx, GetFileInformationByHandleEx, OPEN_EXISTING, SYNCHRONIZE,
+    SetFileInformationByHandle,
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
@@ -343,7 +342,7 @@ pub(super) fn walk_root(
 /// Walks from the volume root through `root` (verifying `root_id`) to `target`'s parent without
 /// creating any folder. Returns `Ok(None)` if a subfolder below `root` is missing; refuses links
 /// (`Escapes`).
-fn walk_existing_dir(
+pub(super) fn walk_existing_dir(
     root: &Path,
     root_id: Option<(u64, u64)>,
     target: &Path,
@@ -490,60 +489,7 @@ pub(super) fn sweep_temps(
             Err(f) => return Err(f),
         },
     };
-    let mut buf = vec![0u64; 8192];
-    let mut matches: Vec<(OsString, Vec<u16>)> = Vec::new();
-    loop {
-        // SAFETY: `dir_h` is a valid directory handle opened with `FILE_LIST_DIRECTORY`; `buf` is
-        // aligned for `FILE_ID_BOTH_DIR_INFO` and has `buf.len() * 8` bytes.
-        let ok = unsafe {
-            GetFileInformationByHandleEx(
-                dir_h.as_raw_handle() as HANDLE,
-                FileIdBothDirectoryInfo,
-                buf.as_mut_ptr().cast(),
-                (buf.len() * 8) as u32,
-            )
-        };
-        if ok == 0 {
-            let e = io::Error::last_os_error();
-            if e.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
-                break;
-            }
-            return Err(Fail::io(e));
-        }
-        let base = buf.as_ptr().cast::<u8>();
-        let mut offset = 0usize;
-        loop {
-            // SAFETY: kernel-filled linked `FILE_ID_BOTH_DIR_INFO` records inside `buf`.
-            let entry = unsafe { &*base.add(offset).cast::<FILE_ID_BOTH_DIR_INFO>() };
-            let name_len = (entry.FileNameLength as usize) / 2;
-            // SAFETY: `FileName` holds `name_len` UTF-16 units inside the record.
-            let name_u16 = unsafe { std::slice::from_raw_parts(entry.FileName.as_ptr(), name_len) };
-            let os_name = OsString::from_wide(name_u16);
-            if is_temp_name_for(&os_name, file_name, pid) {
-                matches.push((os_name, name_u16.to_vec()));
-            }
-            if entry.NextEntryOffset == 0 {
-                break;
-            }
-            offset += entry.NextEntryOffset as usize;
-        }
-    }
-    matches.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut removed = Vec::new();
-    for (os_name, name_u16) in matches {
-        let Ok(h) = nt_create_rel(
-            &dir_h,
-            &name_u16,
-            DELETE | FILE_READ_ATTRIBUTES,
-            DIR_ALL_SHARE,
-            FILE_OPEN,
-            FILE_NON_DIRECTORY_FILE,
-        ) else {
-            continue;
-        };
-        if info(&h).is_ok_and(|f| f.kind == Kind::File) && delete_now(&h).is_ok() {
-            removed.push(dir.join(&os_name));
-        }
-    }
-    Ok(removed)
+    let removed =
+        super::confined::delete_matching(&dir_h, &|n| is_temp_name_for(n, file_name, pid))?;
+    Ok(removed.into_iter().map(|n| dir.join(n)).collect())
 }

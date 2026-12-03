@@ -44,6 +44,9 @@ use super::confined_nt::{
 use super::{Opened, Plan, copy_exact, final_path, info, temp_name};
 use crate::checks::{Fail, Kind, Reason, check_file};
 
+mod sweep;
+pub(crate) use sweep::{delete_matching, remove, remove_matching};
+
 /// `f` with what became of something the commit made: removed, or where it may remain.
 fn with_removal(f: Fail, h: &impl AsRawHandle, what: &str, at: &str) -> Fail {
     match delete_now(h) {
@@ -317,7 +320,7 @@ pub(super) fn commit(
     to: &Path,
     cap: u64,
     plan: &Plan,
-) -> Result<(), Fail> {
+) -> Result<(u64, u64), Fail> {
     let held = hold(root, plan.confine_id, to)?;
     crate::hooks::run_after_confined_walk();
     // A refused commit also removes the (empty) folders its walk made, so a refusal that says
@@ -325,7 +328,15 @@ pub(super) fn commit(
     commit_held(src, &held, to, cap, plan).map_err(|f| unwind(f, held.folders, held.walked))
 }
 
-fn commit_held(src: &Opened, held: &Held, to: &Path, cap: u64, plan: &Plan) -> Result<(), Fail> {
+/// The move or copy into the held destination folder: answers the identity of the file now at
+/// `to`, from the handle moved or written.
+fn commit_held(
+    src: &Opened,
+    held: &Held,
+    to: &Path,
+    cap: u64,
+    plan: &Plan,
+) -> Result<(u64, u64), Fail> {
     let dir = held
         .folders
         .last()
@@ -343,7 +354,7 @@ fn commit_held(src: &Opened, held: &Held, to: &Path, cap: u64, plan: &Plan) -> R
                 if verdict.is_err() {
                     let _ = delete_now(&src.file);
                 }
-                return verdict;
+                return verdict.map(|()| src.facts.id);
             }
             Err(e) if e.raw_os_error() == Some(ERROR_NOT_SAME_DEVICE as i32) => {}
             Err(e) => return Err(move_refusal(e, plan)),
@@ -381,8 +392,10 @@ fn commit_held(src: &Opened, held: &Held, to: &Path, cap: u64, plan: &Plan) -> R
             ));
         }
     }
+    let mut id = (0, 0);
     let done = copy_exact(&src.file, src.facts.size, &mut out, plan)
         .and_then(|()| crate::sync::sync_file(&out).map_err(Fail::io))
+        .and_then(|()| info(&out).map(|f| id = f.id))
         .and_then(|()| move_into(&out, dir, &name).map_err(|e| move_refusal(e, plan)));
     if let Err(f) = done {
         return Err(with_removal(
@@ -397,6 +410,8 @@ fn commit_held(src: &Opened, held: &Held, to: &Path, cap: u64, plan: &Plan) -> R
     // The source was opened with `DELETE` for this (`Mode::CopyOut`). A failure leaves the job's
     // output beside a committed export, which the caller's rerun removes (Decision 16): not an
     // error of the commit.
-    let _ = delete_now(&src.file);
-    Ok(())
+    if !plan.keep_source {
+        let _ = delete_now(&src.file);
+    }
+    Ok(id)
 }
