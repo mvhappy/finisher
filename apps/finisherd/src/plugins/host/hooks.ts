@@ -32,6 +32,11 @@
 //   version's manifest is read once (the store is fixed per version; `program.ts` reads it the
 //   same way to start the process; install validated it). The engine orders them by plugin id,
 //   then manifest order (`config.ts`).
+// - **Stops** (8I Task 11b, `customise/hook-stops.ts`, checked at every run before anything
+//   else): a person's own per-project off (`plugin.project.set`) stops the plugin's handlers for
+//   that project's events, and `managed`'s `forbid.plugins` everywhere; a stopped handler neither
+//   runs nor blocks, a guard of a plugin that cannot run included. A profile or a project file
+//   never stops one. A stop that cannot be read stops nothing.
 // - **Who receives an event** (checked at every run, since grants change): the plugin is still
 //   enabled and declares `(event, handler)`; a `hooks:observe` grant names the event; a developer
 //   plugin (`source: dev`) never gets an `agent` or `mcp` principal's event (sp8b Decision 19);
@@ -104,9 +109,23 @@ export interface PluginHooksDeps {
   readonly looped?: (id: string, scope: string) => boolean;
 }
 
+/**
+ * Why a plugin's handlers do not run for an event of `projectId` (`undefined`: a server-scoped
+ * event), or `undefined` when nothing stops them (8I Task 11b, `customise/hook-stops.ts`).
+ */
+export type HookStop = (pluginId: string, projectId: string | undefined) => string | undefined;
+
 export interface PluginHooks extends PluginHookSource {
   /** The started job engine (`PluginHost.bind`); until then a handler's run is `unavailable`. */
   bind(engine: Pick<JobEngine, "submit" | "wait" | "cancel">): void;
+  /** Stops a plugin's handlers from now on as `stop` says (`customise/wiring.ts`). */
+  useStops(stop: HookStop): void;
+  /**
+   * Whether `id`'s installed manifest declares a handler on a blocking-before event (a manifest
+   * that cannot be read counts: it stands on every blocking event); a plugin not installed, or
+   * not a code plugin, declares none.
+   */
+  guards(id: string): boolean;
 }
 
 const notReceived = (detail: string): HookRun => ({ notRun: "notReceived", detail });
@@ -189,6 +208,19 @@ export function forHandler(req: PluginHookRequest, memo: RedactionMemo, roots: r
 
 export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
   let engine: Pick<JobEngine, "submit" | "wait" | "cancel"> | undefined;
+  let stops: HookStop | undefined;
+  /**
+   * Why `id`'s handlers do not run for an event of `projectId`: a person's per-project off,
+   * `managed` (`useStops`). A stop that cannot be read stops nothing: a guard is never lifted
+   * because a record failed to read.
+   */
+  const stoppedFor = (id: string, projectId: string | undefined): string | undefined => {
+    try {
+      return stops?.(id, projectId);
+    } catch {
+      return undefined;
+    }
+  };
   /** Each install's hooks (`keyOf`), read once. */
   const manifests = new Map<string, readonly HookContribution[]>();
 
@@ -347,6 +379,15 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
     bind(e) {
       engine = e;
     },
+    useStops(stop) {
+      stops = stop;
+    },
+    guards(id) {
+      const row = d.tables.installedFull(id);
+      if (row === undefined || row.kind !== "code") return false;
+      const hooks = hooksNow(row);
+      return hooks === undefined || hooks.some((c) => HOOK_CLASSES[c.event as HookEvent] === "blockingBefore");
+    },
     digest: () =>
       enabled()
         .map((r) => {
@@ -365,6 +406,9 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
       const id = h.plugin;
       const row = id === undefined ? undefined : d.tables.installedFull(id);
       if (row === undefined || !held(row)) return notReceived("the plugin is not enabled");
+      // A person's off for the event's project, or `managed` (8I Task 11b): neither runs nor blocks.
+      const stopped = stoppedFor(row.id, at.projectId);
+      if (stopped !== undefined) return notReceived(stopped);
       // Who disabled a held row (`advisory`), named in its block.
       const by = row.enabled ? {} : { closedBy: "advisory" as const };
       const gone = filesGone(row);

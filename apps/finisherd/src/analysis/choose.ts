@@ -18,7 +18,9 @@
 //   analyzers of plugins that project offers (`setAnalyzerOffer`, installed by
 //   `customise/wiring.ts`: the enablement intersection; none installed, nothing is narrowed). A
 //   named analyzer of a plugin the project does not offer answers `PLUGIN_NOT_ENABLED_FOR_PROJECT
-//   {by}`; an unnamed choice passes it over. `analyzersFor` itself stays the server's list.
+//   {by}`; an unnamed choice passes it over. Without a project (a library file's analysis, Task
+//   11b) the offer is the server-wide one: `managed`'s `forbid.plugins` alone. `analyzersFor`
+//   itself stays the server's list.
 // - **`analyzerOfCall(rpc, params)`** names the analyzer and plugin an `analysis.run` /
 //   `analysis.runLibrary` call would run, by the same choice, synchronously (8J Task 4: `commandsOf`
 //   names the call `plugin:<id>/analyze:<analyzer>` for M5's `default.plugin-egress`): nothing for
@@ -72,7 +74,7 @@ export function analyzersFor(projectId: string | undefined): ReadonlyArray<Analy
  * What a project offers (`customise/offered.ts`): for each plugin id, the refusal of a plugin the
  * project does not offer (`PLUGIN_NOT_ENABLED_FOR_PROJECT`), else `undefined`.
  */
-export type AnalyzerOffer = (projectId: string) => Effect.Effect<(pluginId: string) => FinError | undefined, FinError>;
+export type AnalyzerOffer = (projectId: string | undefined) => Effect.Effect<(pluginId: string) => FinError | undefined, FinError>;
 
 let offer: AnalyzerOffer | undefined;
 
@@ -143,7 +145,7 @@ const isFinError = (v: AnalyzerRow | FinError): v is FinError => typeof (v as { 
 export function offeredFor(projectId: string | undefined): Effect.Effect<{ readonly rows: ReadonlyArray<AnalyzerRow>; readonly refused: (pluginId: string) => FinError | undefined }, FinError> {
   return Effect.suspend(() => {
     const rows = analyzersFor(projectId);
-    if (projectId === undefined || offer === undefined) return Effect.succeed({ rows, refused: () => undefined });
+    if (offer === undefined) return Effect.succeed({ rows, refused: () => undefined });
     return Effect.map(offer(projectId), (refused) => ({ rows: offeredAnalyzers(rows, (id) => refused(id) === undefined), refused }));
   });
 }

@@ -6335,7 +6335,8 @@ export interface PluginNodeVersion {
 /**
  * `PLUGIN_NOT_ENABLED_FOR_PROJECT` (fc §4.6, 8I Task 4): a call to a command, surface or content
  * of `plugin` in project `projectId`, where `by` does not enable it (the first term, in the
- * order of [`PluginNotEnabledBy`], that narrows it out); pins and renders are untouched.
+ * order of [`PluginNotEnabledBy`], that narrows it out); pins and renders are untouched. A call
+ * that names no project has no `projectId`: only `managed` narrows it (8I Task 11b).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "PluginNotEnabledForProject".
@@ -6343,7 +6344,7 @@ export interface PluginNodeVersion {
 export interface PluginNotEnabledForProject {
   by: PluginNotEnabledBy;
   plugin: string;
-  projectId: string;
+  projectId?: string | null;
 }
 /**
  * `PLUGIN_NOT_FOUND`: no such plugin, version, command or package. A registry lists no `id`
@@ -12185,7 +12186,7 @@ export const pluginNotEnabledByMatches: Same<typeof PluginNotEnabledBySchema.Typ
 export const PluginNotEnabledForProjectSchema = Schema.Struct({
   by: PluginNotEnabledBySchema,
   plugin: Schema.String,
-  projectId: Schema.String,
+  projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const pluginNotEnabledForProjectMatches: Same<typeof PluginNotEnabledForProjectSchema.Type, PluginNotEnabledForProject> = true;
 export const PluginNotFoundSchema = Schema.Struct({

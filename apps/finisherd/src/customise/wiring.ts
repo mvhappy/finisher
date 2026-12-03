@@ -5,7 +5,9 @@
 // as `CustomiseTag` to the handlers: the RPCs that read the snapshot (Task 10), and the project
 // file's trust (Task 8: `agent.rules.list` and `agent.project.trust`, over `projectFiles`), and the
 // layer writer `customise.set` uses (Task 10, `write.ts`), and what each project offers (Task 11a,
-// `offered.ts`): the command handlers, the content packs and the analyzers ask it.
+// `offered.ts`): the command handlers, the content packs and the analyzers ask it; and what stops a
+// plugin's hooks (Task 11b, `hook-stops.ts`: `managed` and a person's per-project off), installed
+// in the plugin layer, with the processes `plugin.project.set` stops.
 
 import { join } from "node:path";
 import type { FormatTemplate, ValidationReport } from "@finisher/core-types";
@@ -18,6 +20,8 @@ import { settingsPath } from "../config.ts";
 import { patchSection } from "../settings-write.ts";
 import type { ControlStore } from "../control/db.ts";
 import type { Content } from "../plugins/content.ts";
+import type { PluginHooks } from "../plugins/host/hooks.ts";
+import type { PluginHostHooks } from "../plugins/host/processes.ts";
 import { storeDirOf } from "../plugins/host/program.ts";
 import { whatItIs } from "../plugins/provenance.ts";
 import type { PluginTables } from "../plugins/tables.ts";
@@ -27,7 +31,8 @@ import { realPathNative } from "../real-path.ts";
 import type { ReviewStore } from "../reviews/store.ts";
 import { projectFileSuggestions } from "../reviews/suggestions.ts";
 import { Effect } from "effect";
-import { Enablement, refusal, staleRecommendations } from "./offered.ts";
+import { hookStops } from "./hook-stops.ts";
+import { Enablement, notEnabled, refusal, staleRecommendations } from "./offered.ts";
 import { stagingDir } from "./confined.ts";
 import { factsOf, LocalPacks, type PackRow, templateNames } from "./local-packs.ts";
 import { layerFiles } from "./paths.ts";
@@ -48,6 +53,8 @@ export interface CustomiseWiringDeps {
   readonly log: (message: string) => void;
   /** The review store (the project file's recommendations, Task 11a); absent: none are recorded. */
   readonly reviews?: { readonly store: ReviewStore };
+  /** The plugin host (Task 11b: hook stops, a project's processes); absent: no plugin processes. */
+  readonly host?: { readonly pluginHooks: Pick<PluginHooks, "useStops" | "guards">; readonly hooks: Pick<PluginHostHooks, "stop"> };
 }
 
 /** fin-node's validation report of the package in `dir`, for `source`. */
@@ -109,5 +116,26 @@ export function customiseWiring(d: CustomiseWiringDeps): Customise {
   d.plugins.content.useOffer((projectId, pluginId, where) => enablement.check(projectId, pluginId, where));
   // An analysis resolves the open project (`project`): its project file is read from the open folder.
   setAnalyzerOffer((projectId) => Effect.map(enablement.offer(projectId, "open"), (o) => (id: string) => refusal(projectId, o.get(id))));
-  return { store, sources, projectFiles, packs: async () => (await sources.build()).snapshot.packs, writer, enablement, people, ...(recommendations === undefined ? {} : { recommendations }) };
+  // A person's per-project off and `managed` stop hook handlers (never a profile or a project file).
+  const host = d.host;
+  host?.pluginHooks.useStops(hookStops({ managed: () => sources.managedNow(), person: (projectId, pluginId) => people.get(projectId, pluginId) }));
+  const pluginHooks =
+    host === undefined
+      ? undefined
+      : {
+          guards: (id: string) => host.pluginHooks.guards(id),
+          // A project's crash-loop scope is its id (`jobs/job-scope.ts`): the processes that served it.
+          stop: (id: string, projectId: string) => host.hooks.stop(id, { scope: projectId, fail: notEnabled(projectId, { id, offered: false, narrowedBy: [{ by: "person" }] }) }),
+        };
+  return {
+    store,
+    sources,
+    projectFiles,
+    packs: async () => (await sources.build()).snapshot.packs,
+    writer,
+    enablement,
+    people,
+    ...(recommendations === undefined ? {} : { recommendations }),
+    ...(pluginHooks === undefined ? {} : { pluginHooks }),
+  };
 }

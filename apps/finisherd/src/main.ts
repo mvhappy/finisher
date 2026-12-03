@@ -523,7 +523,7 @@ export const serve = ({
         ),
       );
       // 8I Tasks 7, 8: layer sources, the person's packs served, the project file's trust (`CustomiseTag`).
-      const served = Context.add(built, CustomiseTag, customiseWiring({ serverData, control: controlStore, plugins: Context.get(built, PluginsTag), agent: agentRuntime, projects, reviews: started.reviews, log: (m) => logSink("warning", m) }));
+      const served = Context.add(built, CustomiseTag, customiseWiring({ serverData, control: controlStore, plugins: Context.get(built, PluginsTag), agent: agentRuntime, projects, reviews: started.reviews, host: plugins.host, log: (m) => logSink("warning", m) }));
       // The plugins are settled (bundled ones synced in `served`): the agents' pack content is read
       // and checked now, before any transport serves; two bundled definitions of one name stop the start.
       yield* Effect.try({ try: () => agentRuntime.checkPackContent(), catch: startFailure });

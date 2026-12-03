@@ -13,8 +13,11 @@
 // 5. `person`: the person has not switched it off for the project (`plugin.project.set`).
 //
 // Every term only narrows what is offered: commands, content and analyzers. **None of them is
-// read for hooks**: a profile or a project file never stops a hook, and a person's per-project
-// hook stop is Task 11b's. Pins are never read or written here.
+// read for hooks here**: a profile or a project file never stops a hook; a person's per-project off
+// and `managed` stop them through `hook-stops.ts` (Task 11b). Pins are never read or written here.
+//
+// **Without a project** (Task 11b) a call is narrowed by the server's switch and `managed` alone
+// (`serverInputOf`): profiles, a project file and a person's records are a project's terms.
 
 import type { PluginFilter } from "@finisher/core-types";
 import type { PluginNotEnabledBy } from "@finisher/contracts/errors";
@@ -122,4 +125,10 @@ export function inputOf(snapshot: Snapshot, rows: ReadonlyArray<OfferRow>, perso
   const disable = trusted?.plugins?.disable;
   const projectFile = trusted === null ? undefined : { ...(disable === undefined ? {} : { disable }), ...(named === undefined ? {} : { profile: named }) };
   return { rows, ...(forbidden === undefined ? {} : { forbidden }), profiles, ...(projectFile === undefined ? {} : { projectFile }), person };
+}
+
+/** The terms that apply where a call names no project: the server's switch and `managed` (module docs). */
+export function serverInputOf(snapshot: Snapshot, rows: ReadonlyArray<OfferRow>): EnablementInput {
+  const forbidden = snapshot.managed.forbid?.plugins;
+  return { rows, ...(forbidden === undefined ? {} : { forbidden }), profiles: [], person: [] };
 }

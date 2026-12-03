@@ -71,6 +71,9 @@ export const AUDIT_KINDS = [
   // "Agents may call this plugin unasked" (8J Task 2): set by a person (`plugin.agents.set`, an
   // install's tick) or automatically (a bundled install's preset, a widening update's reset).
   "plugin.agents",
+  // A person switched a plugin off for one project that guards a blocking event (8I Task 11b,
+  // `plugin.project.set`): its hooks stop there; `{rpc, pluginId, projectId, hooks: true}`.
+  "plugin.project.disable",
   "registry.add",
   "registry.remove",
   "registry.trust",

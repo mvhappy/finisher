@@ -2,7 +2,7 @@
 // `main.ts` as `CustomiseTag`. Its own module, so `handler-ctx.ts` reads the tag without importing
 // the wiring (which registers the `customise` chain and loads the native module).
 
-import { Context } from "effect";
+import { Context, type Effect } from "effect";
 import type { PluginProjects } from "../plugins/project-store.ts";
 import type { ProjectFileSuggestions } from "../reviews/suggestions.ts";
 import type { Enablement } from "./offered.ts";
@@ -27,6 +27,13 @@ export interface Customise {
   readonly people: PluginProjects;
   /** The project file's `recommend` as review items (Task 11a); absent without the reviews. */
   readonly recommendations?: ProjectFileSuggestions;
+  /** The plugin layer `plugin.project.set` asks (Task 11b); absent on a server without plugin processes. */
+  readonly pluginHooks?: {
+    /** Whether a plugin declares a handler on a blocking event. */
+    guards(id: string): boolean;
+    /** Stops a plugin's processes that served a project. */
+    stop(id: string, projectId: string): Effect.Effect<void>;
+  };
 }
 
 /** Optional in `handler-ctx.ts`: a test server may not wire customisation. */

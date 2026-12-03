@@ -157,7 +157,7 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
   let offer: OfferCheck | undefined;
   const checkedAt =
     (where: Where) =>
-    (projectId: string, pluginId: string): Effect.Effect<void, FinError> =>
+    (projectId: string | undefined, pluginId: string): Effect.Effect<void, FinError> =>
       offer === undefined || tables.installedFull(pluginId) === undefined ? Effect.void : offer(projectId, pluginId, where);
   // `<store folder>\n<style name>` → the style, least recently used first.
   const served = new Map<string, PluginContentStyle>();
@@ -358,4 +358,4 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
 export type Content = ReturnType<typeof makeContent>;
 
 /** Whether a project offers a pack, its project file read from `where` (`customise/offered.ts`). */
-export type OfferCheck = (projectId: string, pluginId: string, where: Where) => Effect.Effect<void, FinError>;
+export type OfferCheck = (projectId: string | undefined, pluginId: string, where: Where) => Effect.Effect<void, FinError>;

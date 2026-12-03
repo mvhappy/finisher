@@ -157,10 +157,10 @@ export class LayerSources {
     this.#kernel = d.kernel ?? KERNEL_KEYS;
   }
 
-  /** The snapshot for `projectId` (server-wide without one), and what did not apply. */
-  async build(projectId?: string, at: BuildAt = {}): Promise<Built> {
+  /** `managed-settings.json`'s `customise` key as it reads now (cached by file identity). */
+  #managed(): LayerRead<ManagedDoc> {
     const { files } = this.#d;
-    const managed = managedOf(
+    return managedOf(
       layerOf(
         readCached(files.managed, "customise.managed", (j) => {
           const c = customiseKey(j, "managed-settings.json");
@@ -171,6 +171,21 @@ export class LayerSources {
       ),
       files.managed,
     );
+  }
+
+  /**
+   * `managed` alone, synchronously (the hook stops read it at every handler's run, Task 11b): the
+   * file as it reads, or `{unreadable: true}` (no plugin list: the stops never act on one).
+   */
+  managedNow(): ManagedDoc {
+    const managed = this.#managed();
+    return managed.problem !== undefined ? { unreadable: true } : (managed.value ?? {});
+  }
+
+  /** The snapshot for `projectId` (server-wide without one), and what did not apply. */
+  async build(projectId?: string, at: BuildAt = {}): Promise<Built> {
+    const { files } = this.#d;
+    const managed = this.#managed();
     const server = layerOf(readCached(files.server, "customise.server", (j) => parseDoc(j, "server")), "server", files.server);
     const user = layerOf(
       readCached(files.settings, "customise.user", (j) => {

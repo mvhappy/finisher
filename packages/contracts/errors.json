@@ -15837,7 +15837,7 @@
     },
     "PluginNotEnabledForProject": {
       "additionalProperties": false,
-      "description": "`PLUGIN_NOT_ENABLED_FOR_PROJECT` (fc §4.6, 8I Task 4): a call to a command, surface or content\nof `plugin` in project `projectId`, where `by` does not enable it (the first term, in the\norder of [`PluginNotEnabledBy`], that narrows it out); pins and renders are untouched.",
+      "description": "`PLUGIN_NOT_ENABLED_FOR_PROJECT` (fc §4.6, 8I Task 4): a call to a command, surface or content\nof `plugin` in project `projectId`, where `by` does not enable it (the first term, in the\norder of [`PluginNotEnabledBy`], that narrows it out); pins and renders are untouched. A call\nthat names no project has no `projectId`: only `managed` narrows it (8I Task 11b).",
       "properties": {
         "by": {
           "$ref": "#/$defs/PluginNotEnabledBy"
@@ -15846,12 +15846,14 @@
           "type": "string"
         },
         "projectId": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "plugin",
-        "projectId",
         "by"
       ],
       "type": "object"

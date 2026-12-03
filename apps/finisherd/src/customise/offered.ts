@@ -10,6 +10,11 @@
 // analysis) reads it from the open folder (`"open"`, `dirOf`); not open, none read. A file not read
 // narrows nothing (it is not a guard, §4.6 part 3).
 //
+// **Without a project** (Task 11b): `forProject(undefined, …)` is the server-wide offer, `managed`'s
+// `forbid.plugins` alone (`enablement.ts` `serverInputOf`); a call that names no project
+// (`plugin.commands`, `plugin.content.get`, `media.templates`, an analysis of a library file) asks it,
+// and a refusal is `PLUGIN_NOT_ENABLED_FOR_PROJECT {plugin, by: managed}` with no `projectId`.
+//
 // **Stale recommendations:** each read that finds the project's folder tells `stale` (the project
 // file's `pluginSuggestion` items, `reviews/suggestions.ts`), so the items a file made are
 // superseded once its `customiseHash` is no longer trusted. A failure there is logged, never the
@@ -20,7 +25,7 @@ import { Effect } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import { bareId } from "../plugins/offer-filter.ts";
 import type { PersonSwitch } from "../plugins/project-store.ts";
-import { enablementOf, inputOf, type Offer, type OfferRow } from "./enablement.ts";
+import { enablementOf, inputOf, type Offer, type OfferRow, serverInputOf } from "./enablement.ts";
 import type { BuildAt, Built } from "./sources.ts";
 import type { ProjectFileSuggestions } from "../reviews/suggestions.ts";
 import type { ProjectFiles } from "./project-file.ts";
@@ -42,9 +47,9 @@ export interface EnablementDeps {
 /** Where a project file is read from: the folder the chain captured (none: not read), or the open folder. */
 export type Where = { readonly captured: string | undefined } | "open";
 
-/** One project's offer. */
+/** One project's offer (`projectId` absent: the server-wide one). */
 export interface ProjectOffer {
-  readonly projectId: string;
+  readonly projectId?: string;
   /** Every installed plugin's entry, by id. */
   readonly all: () => ReadonlyArray<Offer>;
   readonly get: (pluginId: string) => Offer | undefined;
@@ -52,17 +57,17 @@ export interface ProjectOffer {
   readonly offered: (pluginId: string) => boolean;
 }
 
-/** Why a project refuses a plugin's call: a term of the project's narrows it (the server's switch is the surface's to answer). */
-export function refusal(projectId: string, offer: Offer | undefined): FinError | undefined {
+/** Why a project (none: the server) refuses a plugin's call: a term of the project's narrows it (the server's switch is the surface's to answer). */
+export function refusal(projectId: string | undefined, offer: Offer | undefined): FinError | undefined {
   return offer === undefined || offer.offered || offer.narrowedBy.some((n) => n.by === "server") ? undefined : notEnabled(projectId, offer);
 }
 
-/** `PLUGIN_NOT_ENABLED_FOR_PROJECT {plugin, projectId, by}`: the first term that narrowed it. */
-export function notEnabled(projectId: string, offer: Offer): FinError {
+/** `PLUGIN_NOT_ENABLED_FOR_PROJECT {plugin, projectId?, by}`: the first term that narrowed it. */
+export function notEnabled(projectId: string | undefined, offer: Offer): FinError {
   const by = offer.narrowedBy[0]?.by ?? "server";
   const fix =
     by === "person"
-      ? `switch it on for the project: finisherd plugin project ${projectId} ${offer.id} on`
+      ? `switch it on for the project: finisherd plugin project set ${projectId ?? "<projectId>"} ${offer.id} on`
       : by === "projectFile"
         ? "the project's finisher.customise.json disables it: edit the file, or trust it again without the entry"
         : by === "profile"
@@ -70,12 +75,22 @@ export function notEnabled(projectId: string, offer: Offer): FinError {
           : by === "managed"
             ? "managed-settings.json forbids it: ask whoever manages this machine"
             : "an owner can enable it on the server";
-  return finError("PLUGIN_NOT_ENABLED_FOR_PROJECT", `${offer.id} is not enabled for this project (${by})`, { plugin: offer.id, projectId, by }, fix);
+  const where = projectId === undefined ? "on this server" : "for this project";
+  return finError("PLUGIN_NOT_ENABLED_FOR_PROJECT", `${offer.id} is not enabled ${where} (${by})`, { plugin: offer.id, ...(projectId === undefined ? {} : { projectId }), by }, fix);
 }
 
 /** `EnablementDeps.stale` over the project file's trust: the items a file made, against the hash trusted now. */
 export function staleRecommendations(rec: Pick<ProjectFileSuggestions, "stale">, files: Pick<ProjectFiles, "trustedHash">): NonNullable<EnablementDeps["stale"]> {
   return (projectId, dir, snapshot) => rec.stale(projectId, files.trustedHash(projectId, snapshot.packs, dir));
+}
+
+function offerOf(projectId: string | undefined, by: ReadonlyMap<string, Offer>): ProjectOffer {
+  return {
+    ...(projectId === undefined ? {} : { projectId }),
+    all: () => [...by.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+    get: (id) => by.get(bareId(id)),
+    offered: (id) => by.get(bareId(id))?.offered !== false,
+  };
 }
 
 export class Enablement {
@@ -85,8 +100,12 @@ export class Enablement {
     this.#d = d;
   }
 
-  /** `projectId`'s offer, its project file read from `where`. */
-  async forProject(projectId: string, where: Where): Promise<ProjectOffer> {
+  /** `projectId`'s offer, its project file read from `where`; without a project, the server-wide offer (module docs). */
+  async forProject(projectId: string | undefined, where: Where): Promise<ProjectOffer> {
+    if (projectId === undefined) {
+      const { snapshot } = await this.#d.sources.build();
+      return offerOf(undefined, enablementOf(serverInputOf(snapshot, this.#d.rows())));
+    }
     const folder = where === "open" ? this.#d.dirOf?.(projectId) : where.captured;
     const { snapshot } = await this.#d.sources.build(projectId, folder === undefined ? {} : { dir: folder });
     if (folder !== undefined) {
@@ -96,17 +115,11 @@ export class Enablement {
         this.#d.log?.(`finisherd: the project file's recommendations of ${projectId} were not updated: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
-    const by = enablementOf(inputOf(snapshot, this.#d.rows(), this.#d.people.rows(projectId)));
-    return {
-      projectId,
-      all: () => [...by.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
-      get: (id) => by.get(bareId(id)),
-      offered: (id) => by.get(bareId(id))?.offered !== false,
-    };
+    return offerOf(projectId, enablementOf(inputOf(snapshot, this.#d.rows(), this.#d.people.rows(projectId))));
   }
 
   /** The offer as an effect (a build that fails is the caller's error). */
-  offer(projectId: string, where: Where): Effect.Effect<ProjectOffer, FinError> {
+  offer(projectId: string | undefined, where: Where): Effect.Effect<ProjectOffer, FinError> {
     return Effect.tryPromise({ try: () => this.forProject(projectId, where), catch: toFinError });
   }
 
@@ -115,7 +128,7 @@ export class Enablement {
    * `projectId`. The server's own switch is not answered here: each surface answers it with its
    * own code, as without a project (`PLUGIN_DISABLED`, `PLUGIN_REVOKED`, `PLUGIN_NOT_FOUND`).
    */
-  check(projectId: string, pluginId: string, where: Where): Effect.Effect<void, FinError> {
+  check(projectId: string | undefined, pluginId: string, where: Where): Effect.Effect<void, FinError> {
     return Effect.flatMap(this.offer(projectId, where), (o) => {
       const why = refusal(projectId, o.get(pluginId));
       return why === undefined ? Effect.void : Effect.fail(why);
