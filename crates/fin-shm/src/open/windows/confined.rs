@@ -47,6 +47,18 @@ use crate::checks::{Fail, Kind, Reason, check_file};
 mod sweep;
 pub(crate) use sweep::{delete_matching, remove, remove_matching};
 
+/// An OS error `f` with the commit's step that failed named first (the error alone does not say
+/// which call of the copy or move refused); a refusal of its own reason is left as it is.
+fn step(what: &str, f: Fail) -> Fail {
+    if f.reason != Reason::Io {
+        return f;
+    }
+    Fail {
+        message: format!("{what}: {}", f.message),
+        ..f
+    }
+}
+
 /// `f` with what became of something the commit made: removed, or where it may remain.
 fn with_removal(f: Fail, h: &impl AsRawHandle, what: &str, at: &str) -> Fail {
     match delete_now(h) {
@@ -347,7 +359,14 @@ fn commit_held(
         .encode_wide()
         .collect();
     if !plan.copy {
-        match move_into(&src.file, dir, &name) {
+        // The test hooks' link fallback stands for a volume that cannot take the move: a copy
+        // across, as on another volume.
+        let moved = if crate::hooks::link_fallback_forced() {
+            Err(io::Error::from_raw_os_error(ERROR_NOT_SAME_DEVICE as i32))
+        } else {
+            move_into(&src.file, dir, &name)
+        };
+        match moved {
             Ok(()) => {
                 backstop(&src.file, &held.root_path, to)?;
                 let verdict = info(&src.file).and_then(|now| check_file(&now, cap));
@@ -357,7 +376,7 @@ fn commit_held(
                 return verdict.map(|()| src.facts.id);
             }
             Err(e) if e.raw_os_error() == Some(ERROR_NOT_SAME_DEVICE as i32) => {}
-            Err(e) => return Err(move_refusal(e, plan)),
+            Err(e) => return Err(step("moving the file into place", move_refusal(e, plan))),
         }
     }
     plan.check_cancel()?;
@@ -366,14 +385,17 @@ fn commit_held(
     let tmp_name: Vec<u16> = temp_name(to.file_name().unwrap_or_default())
         .encode_wide()
         .collect();
-    let mut out = File::from(nt_create_rel(
-        dir,
-        &tmp_name,
-        GENERIC_WRITE | DELETE | FILE_READ_ATTRIBUTES,
-        0,
-        FILE_CREATE,
-        FILE_NON_DIRECTORY_FILE,
-    )?);
+    let mut out = File::from(
+        nt_create_rel(
+            dir,
+            &tmp_name,
+            GENERIC_WRITE | DELETE | FILE_READ_ATTRIBUTES,
+            0,
+            FILE_CREATE,
+            FILE_NON_DIRECTORY_FILE,
+        )
+        .map_err(|f| step("creating the copy's temporary", f))?,
+    );
     let expected_tmp = child_of(&held.last_path, &tmp_name);
     match final_path(&out) {
         Ok(p) if same_path(&expected_tmp, &p) => {}
@@ -394,9 +416,19 @@ fn commit_held(
     }
     let mut id = (0, 0);
     let done = copy_exact(&src.file, src.facts.size, &mut out, plan)
-        .and_then(|()| crate::sync::sync_file(&out).map_err(Fail::io))
-        .and_then(|()| info(&out).map(|f| id = f.id))
-        .and_then(|()| move_into(&out, dir, &name).map_err(|e| move_refusal(e, plan)));
+        .map_err(|f| step("copying into the temporary", f))
+        .and_then(|()| {
+            crate::sync::sync_file(&out).map_err(|e| step("syncing the temporary", Fail::io(e)))
+        })
+        .and_then(|()| {
+            info(&out)
+                .map(|f| id = f.id)
+                .map_err(|f| step("reading the temporary's identity", f))
+        })
+        .and_then(|()| {
+            move_into(&out, dir, &name)
+                .map_err(|e| step("moving the temporary into place", move_refusal(e, plan)))
+        });
     if let Err(f) = done {
         return Err(with_removal(
             f,

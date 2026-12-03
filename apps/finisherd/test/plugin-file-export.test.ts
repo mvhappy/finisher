@@ -475,7 +475,8 @@ describe("plugin.file export", () => {
       // entries settle.
       r.hooks.linkFallback = true;
       r.hooks.moving = (step) => {
-        if (step === "place") testHooks!.commitFail(28);
+        // ENOSPC; Windows' ERROR_DISK_FULL.
+        if (step === "place") testHooks!.commitFail(process.platform === "win32" ? 112 : 28);
       };
       cleanups.push(() => testHooks!.commitFail(0));
       const e = errorOf(await d.call(false));

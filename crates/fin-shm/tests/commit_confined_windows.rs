@@ -497,3 +497,67 @@ fn the_root_must_be_the_folder_of_the_id_given() {
         b"frames"
     );
 }
+
+/// A person's export as `media.render` commits it (#1057): a plain file the caller wrote (not one
+/// `create_output` made) committed confined into a plain folder that exists, with the root's
+/// recorded identity; the source and the destination each in the temporary folder or outside it
+/// (the build's own scratch folder, on the checkout's volume), by a move and by a copy, with the
+/// root the destination's folder or its parent. Every case must land; the failures are listed
+/// together, each with its error, so one run shows which combinations a host refuses.
+#[test]
+fn a_plain_file_commits_confined_into_existing_plain_folders() {
+    let temp = tempfile::tempdir().unwrap();
+    let scratch = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let bases = [
+        ("temp", std::fs::canonicalize(temp.path()).unwrap()),
+        ("outside", std::fs::canonicalize(scratch.path()).unwrap()),
+    ];
+    let mut failed: Vec<String> = Vec::new();
+    let mut n = 0;
+    for (src_at, src_base) in &bases {
+        for (dest_at, dest_base) in &bases {
+            for copy in [false, true] {
+                for public_mode in [false, true] {
+                    for root_is_parent in [false, true] {
+                        n += 1;
+                        let case = format!(
+                            "source {src_at}, destination {dest_at}, copy {copy}, public {public_mode}, root {}",
+                            if root_is_parent { "parent" } else { "folder" }
+                        );
+                        let from = src_base.join(format!("src-{n}.bin"));
+                        std::fs::write(&from, b"frames").unwrap();
+                        let parent = dest_base.join(format!("dest-{n}"));
+                        let dir = parent.join("exports");
+                        std::fs::create_dir_all(&dir).unwrap();
+                        let root = if root_is_parent { &parent } else { &dir };
+                        let to = dir.join("a.bin");
+                        let opts = CommitOptions {
+                            copy,
+                            replace: false,
+                            public_mode,
+                            cancel: None,
+                            confine: Some(root),
+                            confine_id: Some(id_of(root)),
+                        };
+                        match commit_output_with(&from, &to, CAP, &opts) {
+                            Ok(()) => match std::fs::read(&to) {
+                                Ok(b) if b == b"frames" => {}
+                                other => failed.push(format!("{case}: landed as {other:?}")),
+                            },
+                            Err(e) => failed.push(format!("{case}: {e:?}")),
+                        }
+                        if names(&dir).len() > 1 {
+                            failed.push(format!("{case}: left {:?}", names(&dir)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "{} of {n} cases failed:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
