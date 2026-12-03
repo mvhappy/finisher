@@ -11,7 +11,7 @@ import type { EngineHost } from "../../src/jobs/host.ts";
 import { type JobEventSink, JobEventSinkTag, type MemorySink, memorySink } from "../../src/jobs/events.ts";
 import { buildJobEngine, type JobEngineOptions } from "../../src/jobs/layer.ts";
 import { JobStore } from "../../src/jobs/store.ts";
-import { deadline, guardMs } from "./hang-guard.ts";
+import { deadline, guardMs, poll } from "./hang-guard.ts";
 
 export const OWNER = { kind: "local", id: "local" } as const;
 export const WAIT_MS = 20_000;
@@ -165,8 +165,9 @@ export function until<A>(f: () => Promise<A | undefined | false>, ms?: number): 
 export function until<A>(f: () => A | undefined | false, ms?: number): Promise<A>;
 export async function until(f: () => unknown, ms = WAIT_MS): Promise<unknown> {
   const end = deadline(ms);
+  const previous = {};
   for (;;) {
-    const v = await f();
+    const v = await poll(f, previous);
     if (v !== undefined && v !== false) return v;
     if (Date.now() > end) throw new Error("condition not met in time");
     await new Promise((r) => setTimeout(r, 10));
