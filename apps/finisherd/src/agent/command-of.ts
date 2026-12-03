@@ -83,6 +83,9 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   // app; `fin` has no command for them.
   "plugin.project.list",
   "plugin.project.set",
+  // The app's plugin UI (8K Task 7): what the client's surfaces show, people only; `fin` has no
+  // command for it.
+  "plugin.ui.contributions",
   "ops.subscribe",
   // Arch D50 (#320): for clients without the core; `fin` replays ops.
   "patches.subscribe",
