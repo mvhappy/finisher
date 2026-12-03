@@ -4,12 +4,14 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test } from "vitest";
 
 const PROBE = fileURLToPath(new URL("./fixtures/plugins/probe/main.mjs", import.meta.url));
 
 test("probe_exits_on_shutdown_with_stdin_open", async () => {
   const child = spawn(process.execPath, [PROBE, "--warm"], { stdio: ["pipe", "pipe", "inherit"] });
+  // A probe that does not go (the bug) is not left running after the test's timeout.
+  onTestFinished(() => void (child.exitCode === null && child.signalCode === null && child.kill("SIGKILL")));
   const exited = once(child, "exit");
   const lines = createInterface({ input: child.stdout });
   const [first] = await once(lines, "line");
@@ -18,5 +20,4 @@ test("probe_exits_on_shutdown_with_stdin_open", async () => {
   child.stdin.write(`${JSON.stringify({ v: 1, t: "shutdown", seq: 1 })}\n`);
   const [code, signal] = await exited;
   expect({ code, signal }).toEqual({ code: 0, signal: null });
-  child.stdin.end();
 });
