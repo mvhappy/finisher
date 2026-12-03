@@ -208,6 +208,38 @@ pub(crate) fn wait_released(
     Ok(())
 }
 
+/// Holds a gated `test.qos` until `open` (#1027), sampling the class with `class` every poll:
+/// the gate is read before the class, so a promotion that took effect by the time the gate was
+/// seen open is reported even when both land between two polls. Sends progress 1 the first
+/// time the class is utility, and `waiting_release` once (after the first sample, so a promote
+/// sent after it needs a later one). Returns the last sample, taken after the gate opened.
+pub(crate) fn hold_until_released(
+    mut open: impl FnMut() -> bool,
+    mut class: impl FnMut() -> fin_jobs::qos::QosClass,
+    mut progress: impl FnMut(fin_jobs::Progress),
+    mut sleep: impl FnMut() -> Result<(), JobError>,
+) -> Result<fin_jobs::qos::QosClass, JobError> {
+    use fin_jobs::{Progress, ProgressUnit};
+    let mut raised = false;
+    let mut waiting = false;
+    loop {
+        let done = open();
+        let now = class();
+        if !raised && now == fin_jobs::qos::QosClass::Utility {
+            progress(Progress::new(1.0, ProgressUnit::Items));
+            raised = true;
+        }
+        if done {
+            return Ok(now);
+        }
+        if !waiting {
+            progress(Progress::new(0.0, ProgressUnit::Items).phase("waiting_release"));
+            waiting = true;
+        }
+        sleep()?;
+    }
+}
+
 /// Dies as `how` asks: a signal on Unix, an exception or `__fastfail` on Windows, `exit(3)`.
 pub(crate) fn die(how: CrashHow) -> ! {
     match how {
@@ -400,7 +432,8 @@ pub fn hidden_main(args: &[String]) -> Option<i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::released;
+    use super::{hold_until_released, released};
+    use fin_jobs::qos::QosClass;
 
     #[test]
     fn released_matches_only_regular_files() {
@@ -426,5 +459,49 @@ mod tests {
             std::os::unix::fs::symlink(&missing, &dangling).unwrap();
             assert!(!released(&dangling));
         }
+    }
+
+    /// A held `test.qos`'s polls, scripted: each poll's gate state and class, in order.
+    fn hold(polls: &[(bool, QosClass)]) -> (Vec<(f64, Option<String>)>, QosClass) {
+        let (mut gate, mut class) = (polls.iter().map(|p| p.0), polls.iter().map(|p| p.1));
+        let mut sent = Vec::new();
+        let last = hold_until_released(
+            || gate.next().expect("polled past the script"),
+            || class.next().expect("sampled past the script"),
+            |p| sent.push((p.done, p.phase.clone())),
+            || Ok(()),
+        )
+        .unwrap();
+        (sent, last)
+    }
+
+    fn waiting() -> (f64, Option<String>) {
+        (0.0, Some("waiting_release".into()))
+    }
+
+    /// #1027: a promotion and the gate file that both land before the next poll still report
+    /// progress 1, and the result's class is the sample that did.
+    #[test]
+    fn a_promotion_landing_with_the_release_is_reported() {
+        let (sent, last) = hold(&[(false, QosClass::Default), (true, QosClass::Utility)]);
+        assert_eq!(sent, vec![waiting(), (1.0, None)]);
+        assert_eq!(last, QosClass::Utility);
+    }
+
+    /// The first sample precedes `waiting_release`; a later promotion needs a later sample, and
+    /// progress 1 goes out once.
+    #[test]
+    fn a_held_job_reports_promotion_once_after_waiting() {
+        let (sent, last) = hold(&[
+            (false, QosClass::Background),
+            (false, QosClass::Utility),
+            (false, QosClass::Utility),
+            (true, QosClass::Utility),
+        ]);
+        assert_eq!(sent, vec![waiting(), (1.0, None)]);
+        assert_eq!(last, QosClass::Utility);
+        let (sent, last) = hold(&[(false, QosClass::Background), (true, QosClass::Background)]);
+        assert_eq!(sent, vec![waiting()]);
+        assert_eq!(last, QosClass::Background);
     }
 }

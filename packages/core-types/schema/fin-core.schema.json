@@ -31409,7 +31409,7 @@
     },
     "TestQosParams": {
       "additionalProperties": false,
-      "description": "`test.qos`: reports its QoS class at the start (`before`) and sends a progress of 0.\nWithout `releaseFile`, waits (checking cancel) until a `promote` raised it to utility or\n`waitMs` passed (default 120 s). With `releaseFile` (a plain filename under the job's\n`tmp/`), waits (checking cancel) until that regular file exists and sends a progress of 1\nonce a `promote` raises it to utility at any point before release.",
+      "description": "`test.qos`: reports its QoS class at the start (`before`) and sends a progress of 0.\nWithout `releaseFile`, waits (checking cancel) until a `promote` raised it to utility or\n`waitMs` passed (default 120 s). With `releaseFile` (a plain filename under the job's\n`tmp/`), samples its class, sends a progress of 0 in phase `waiting_release` and waits\n(checking cancel) until that regular file exists, sending a progress of 1 once a `promote`\nraised it to utility by the time the file is seen (`class` is that last sample).",
       "properties": {
         "releaseFile": {
           "description": "A job-local plain filename under `tmp/`: the job cannot end before that regular file exists.",

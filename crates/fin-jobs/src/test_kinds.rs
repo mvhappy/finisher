@@ -124,8 +124,9 @@ params! {
     /// `test.qos`: reports its QoS class at the start (`before`) and sends a progress of 0.
     /// Without `releaseFile`, waits (checking cancel) until a `promote` raised it to utility or
     /// `waitMs` passed (default 120 s). With `releaseFile` (a plain filename under the job's
-    /// `tmp/`), waits (checking cancel) until that regular file exists and sends a progress of 1
-    /// once a `promote` raises it to utility at any point before release.
+    /// `tmp/`), samples its class, sends a progress of 0 in phase `waiting_release` and waits
+    /// (checking cancel) until that regular file exists, sending a progress of 1 once a `promote`
+    /// raised it to utility by the time the file is seen (`class` is that last sample).
     QosParams as "TestQosParams" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(with = "u64")]
