@@ -93,6 +93,10 @@ pub(crate) struct Auto {
     /// Test hook: backups started, and outcomes told to the store ([`report_backup`]).
     #[cfg(feature = "test-hooks")]
     backup_counts: [AtomicU32; 2],
+    /// Test hook: what the last [`stop_seed_rebuild`] found (0 none, 1 cancelled, 2 built, 3
+    /// failed, 4 reported).
+    #[cfg(feature = "test-hooks")]
+    rebuild_stop: AtomicU8,
 }
 
 impl Default for Auto {
@@ -115,6 +119,8 @@ impl Default for Auto {
             reap_hold: AtomicU8::new(0),
             #[cfg(feature = "test-hooks")]
             backup_counts: [AtomicU32::new(0), AtomicU32::new(0)],
+            #[cfg(feature = "test-hooks")]
+            rebuild_stop: AtomicU8::new(0),
         }
     }
 }
@@ -192,6 +198,18 @@ impl Auto {
             .iter()
             .map(|n| n.load(Ordering::SeqCst))
             .collect()
+    }
+
+    /// What the last [`stop_seed_rebuild`] found the rebuild had done.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn rebuild_stop_for_test(&self) -> &'static str {
+        match self.rebuild_stop.load(Ordering::SeqCst) {
+            1 => "cancelled",
+            2 => "built",
+            3 => "failed",
+            4 => "reported",
+            _ => "none",
+        }
     }
 
     #[cfg(feature = "test-hooks")]
@@ -424,7 +442,18 @@ pub(crate) fn stop_seed_rebuild(inner: &Shared) {
         return;
     };
     running.cancel.cancel();
-    if let Ok(Some((_, outcome))) = running.thread.join() {
+    let joined = running.thread.join();
+    #[cfg(feature = "test-hooks")]
+    inner.auto.rebuild_stop.store(
+        match &joined {
+            Ok(Some((_, SeedRebuildOutcome::Cancelled))) => 1,
+            Ok(Some((_, SeedRebuildOutcome::Built(_)))) => 2,
+            Ok(Some((_, SeedRebuildOutcome::Failed(_)))) | Err(_) => 3,
+            Ok(None) => 4,
+        },
+        Ordering::SeqCst,
+    );
+    if let Ok(Some((_, outcome))) = joined {
         outcome.discard();
     }
 }
