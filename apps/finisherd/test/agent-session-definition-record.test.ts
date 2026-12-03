@@ -3,10 +3,11 @@
 // - A session records its role's qualified id and RFC 8785 hash (`roleId`, `roleSha256`), and when
 //   started from a saved prompt its prompt's id and hash (`promptId`, `promptSha256`), exposed on
 //   `Session` (`agent.session.start|get|list|resume`) while `Session.role` keeps the local name.
-// - On resume when the role's hash changed (or its pack was disabled/removed), the session keeps
-//   its recorded id/hash, stored tool allow-set (agent 0010) and stored role rules (agent 0025),
-//   never refuses, and reports `roleChanged` (`notice` on `agent.session.resume` and a `notice`
-//   node `{ roleChanged: { roleId, recordedSha256, currentSha256? } }` on the resumed run).
+// - On resume when the role's hash changed, the session keeps its recorded id/hash, stored tool
+//   allow-set (agent 0010) and pinned role definition (agent 0025), never refuses, and reports
+//   `roleChanged` (`notice` and `roleChange` on `agent.session.resume` and a `notice` node
+//   `{ roleChanged: { roleId, recordedSha256, currentSha256?, pinned } }` on the resumed run).
+//   A disabled pack and sessions without a pin: `agent-session-role-pin.test.ts`.
 // - The diagnostics journal stays unchanged (no new free text; `agent.session` keeps `AGENT_ROLES`
 //   or `other`).
 // - Pre-migration sessions with NULL ids/hashes read cleanly and pass schema decode.
@@ -120,7 +121,7 @@ const dbRow = (sessionId: string) => {
   const db = new DatabaseSync(controlDbPath(serverData));
   try {
     return db
-      .prepare("SELECT role, roleId, roleSha256, promptId, promptSha256, tools, roleRules FROM sessions WHERE id = ?")
+      .prepare("SELECT role, roleId, roleSha256, promptId, promptSha256, tools, roleSnapshot FROM sessions WHERE id = ?")
       .get(sessionId) as {
       role: string;
       roleId: string | null;
@@ -128,7 +129,7 @@ const dbRow = (sessionId: string) => {
       promptId: string | null;
       promptSha256: string | null;
       tools: string | null;
-      roleRules: string | null;
+      roleSnapshot: string | null;
     };
   } finally {
     db.close();
@@ -237,7 +238,7 @@ describe("session record of role and prompt id and hash", () => {
     const notices = server!.core.store.nodes(started.id, 1, 100).filter((n) => n.kind === "notice");
     const roleNotice = notices.find((n) => typeof (n.payload as { roleChanged?: unknown } | undefined)?.roleChanged === "object");
     expect(roleNotice?.payload).toEqual({
-      roleChanged: { roleId: `${PACK}:cutter`, recordedSha256: h1, currentSha256: h2 },
+      roleChanged: { roleId: `${PACK}:cutter`, recordedSha256: h1, currentSha256: h2, pinned: true },
     });
 
     // Stored tool allow-set stays v1's (agent 0010 precedent).
@@ -301,13 +302,13 @@ describe("session record of role and prompt id and hash", () => {
   });
 
   test("old_sessions_null_ids_read: legacy sessions with NULL role/prompt ids migrate and read cleanly", () => {
-    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 25, minReaderVersion: 23 });
+    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 25, minReaderVersion: 25 });
     expect(AGENT_MIGRATIONS.at(-1)?.n).toBe(25);
 
     const dbPath = join(tmp, "legacy.sqlite");
     const db = new DatabaseSync(dbPath);
     try {
-      // Apply migrations 1..21 (before roleId/roleSha256 and before promptId/promptSha256/roleRules).
+      // Apply migrations 1..21 (before roleId/roleSha256 and before promptId/promptSha256/roleSnapshot).
       for (const m of AGENT_MIGRATIONS.filter((x) => x.n <= 21)) m.up(db);
       db.prepare(
         "INSERT INTO sessions (id, projectId, harness, provider, model, weights, role, mode, rootBranch, baseBranch, baseSeq, parent, status, statusReason, runId, approvals, credentialId, providerRef, budget, usage, createdBy, createdAt, endedAt, title, rootSession, depth, trigger, tools, baseHash, eval) " +
@@ -316,9 +317,9 @@ describe("session record of role and prompt id and hash", () => {
       // Now apply migrations 22..25.
       for (const m of AGENT_MIGRATIONS.filter((x) => x.n > 21)) m.up(db);
       const row = db
-        .prepare("SELECT role, roleId, roleSha256, promptId, promptSha256, roleRules FROM sessions WHERE id = ?")
+        .prepare("SELECT role, roleId, roleSha256, promptId, promptSha256, roleSnapshot FROM sessions WHERE id = ?")
         .get("01LEGACY000000000000000001") as Record<string, unknown>;
-      expect(row).toEqual({ role: "editor", roleId: null, roleSha256: null, promptId: null, promptSha256: null, roleRules: null });
+      expect(row).toEqual({ role: "editor", roleId: null, roleSha256: null, promptId: null, promptSha256: null, roleSnapshot: null });
     } finally {
       db.close();
     }
@@ -331,7 +332,7 @@ describe("session record of role and prompt id and hash", () => {
       const store = new AgentStore(control, serverData, { now: () => 2000 }, { ulid: () => "01ID0000000000000000000001" });
       control.db
         .prepare(
-          "INSERT INTO sessions (id, projectId, harness, provider, model, weights, role, mode, rootBranch, baseBranch, baseSeq, parent, status, statusReason, runId, approvals, credentialId, providerRef, budget, usage, createdBy, createdAt, endedAt, title, rootSession, depth, trigger, tools, baseHash, eval, roleId, roleSha256, roleCritic, promptId, promptSha256, roleRules) " +
+          "INSERT INTO sessions (id, projectId, harness, provider, model, weights, role, mode, rootBranch, baseBranch, baseSeq, parent, status, statusReason, runId, approvals, credentialId, providerRef, budget, usage, createdBy, createdAt, endedAt, title, rootSession, depth, trigger, tools, baseHash, eval, roleId, roleSha256, roleCritic, promptId, promptSha256, roleSnapshot) " +
             "VALUES ('01LEGACY000000000000000002', '01P', 'fake', 'local', 'fake', 'unknown', 'editor', 'draft', 'br1', 'main', 0, NULL, 'idle', NULL, NULL, '[]', '01LEGACY000000000000000002', NULL, '{}', '{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"reasoning\":0,\"moneyMicros\":0}', '{\"principal\":{\"kind\":\"local\",\"id\":\"local\"}}', 1000, NULL, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)",
         )
         .run();
@@ -345,7 +346,7 @@ describe("session record of role and prompt id and hash", () => {
       const wire = Schema.encodeSync(Session)(s);
       expect(Schema.decodeUnknownSync(Session)(wire)).toEqual(s);
       expect(store.roleRecords.of(s.id)).toBeUndefined();
-      expect(store.roleRecords.rulesOf(s.id)).toBeUndefined();
+      expect(store.roleRecords.snapshotOf(s.id)).toBeUndefined();
     } finally {
       control.close();
     }

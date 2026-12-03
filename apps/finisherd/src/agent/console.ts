@@ -285,13 +285,34 @@ async function control(ctx: CommandContext, verb: "interrupt" | "resume" | "end"
   const prompt = verb === "resume" ? rest.slice(1).join("\n\n") : "";
   const resend = verb === "resume" && has(ctx.args, "resend-returned") ? { resendReturned: true } : {};
   const id = idOf(verb, prompt === "" ? rest : rest.slice(0, 1));
-  const r = await withConnection(ctx, (c) => call<{ sessionInfo: Session; runInfo?: Run; notice?: string }>(c, `agent.session.${verb}`, { sessionId: id, ...(prompt.trim() === "" ? {} : { prompt }), ...resend }));
+  const r = await withConnection(ctx, (c) => call<ControlAnswer>(c, `agent.session.${verb}`, { sessionId: id, ...(prompt.trim() === "" ? {} : { prompt }), ...resend }));
   if (has(ctx.args, "json")) ctx.output.out(JSON.stringify(r.runInfo === undefined && r.notice === undefined ? { sessionInfo: r.sessionInfo } : r));
   else {
-    if (r.notice === "roleChanged") ctx.output.err("finisherd: notice: roleChanged: the session's role definition changed since it started; keeping its recorded tools and rules");
-    ctx.output.out(`${sessionLine(r.sessionInfo)}${verb === "end" && r.sessionInfo.rootBranch !== undefined ? "  (its branch stays)" : ""}${r.runInfo === undefined ? "" : `\nRun ${r.runInfo.id} started. Follow it with: finisherd agent watch ${id}`}`);
+    const line = sessionControlLine(r, verb);
+    if (line.err !== undefined) ctx.output.err(line.err);
+    ctx.output.out(line.out);
   }
   return 0;
+}
+
+interface ControlAnswer {
+  readonly sessionInfo: Session;
+  readonly runInfo?: Run;
+  readonly notice?: string;
+  readonly roleChange?: { readonly pinned: boolean; readonly available: boolean };
+}
+
+/** What `agent interrupt|resume|end` prints: the session line, and a `roleChanged` notice saying what the session now runs (8J Task 12). */
+export function sessionControlLine(r: ControlAnswer, verb: "interrupt" | "resume" | "end"): { out: string; err?: string } {
+  const s = r.sessionInfo;
+  const out = `${sessionLine(s)}${verb === "end" && s.rootBranch !== undefined ? "  (its branch stays)" : ""}${r.runInfo === undefined ? "" : `\nRun ${r.runInfo.id} started. Follow it with: finisherd agent watch ${s.id}`}`;
+  if (r.notice !== "roleChanged") return { out };
+  const change = r.roleChange;
+  const why =
+    change?.available === false ? "its role is no longer available (its pack was removed, disabled or revoked), so every call is denied"
+    : change?.pinned === true ? "its role definition changed since it started; it keeps the definition it started with (tools, rules, prompt and spawn roles)"
+    : "its role definition changed since it started; it started before definitions were pinned, so it now runs the updated definition (rules, prompt and spawn roles; its tools stay as recorded)";
+  return { out, err: `finisherd: notice: roleChanged: ${why}` };
 }
 
 /** `agent rollback <id> --to-run <seq>` (7B Task 8): the session back to the end of that run. */

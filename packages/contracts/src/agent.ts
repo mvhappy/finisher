@@ -101,6 +101,12 @@ export const AgentSessionResumeSuccess = Schema.Struct({
   run: Schema.optionalKey(Run),
   /** `roleChanged` when the session's recorded role hash differs from the role loaded now (8J Task 12). */
   notice: Schema.optionalKey(Schema.String),
+  /**
+   * With `roleChanged`: `pinned` when the session keeps the definition it started with (agent
+   * 0025), false for one from before (it runs the role loaded now); `available` false when its
+   * role's pack is removed, disabled or revoked (every call is denied).
+   */
+  roleChange: Schema.optionalKey(Schema.Struct({ pinned: Schema.Boolean, available: Schema.Boolean })),
 }).pipe(Schema.encodeKeys({ session: "sessionInfo", run: "runInfo" }));
 
 /** `agent.session.list`: newest first; `cursor` is a page's `next`; `limit` 1–200 (default 50). */

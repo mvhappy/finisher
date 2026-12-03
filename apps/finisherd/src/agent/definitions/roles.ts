@@ -9,6 +9,12 @@
 // - **A session's role** is the one it recorded (agent 0022: `roleRecords`), by id, never the
 //   bundled role of its local name: a session of `@a/pack:editor` is never the bundled editor.
 //   A session recorded before 0022 knew only the host's roles: its local name is the host's.
+// - **Pinned** (agent 0025, 8J Task 12): a session runs the definition it started with
+//   (`roleSnapshot`: its rules, prompt and spawn roles alike), never the role as loaded now, but
+//   only while that role's id is still here: a pack removed, disabled or revoked leaves the
+//   session no role (its rules then deny every call), the snapshot notwithstanding. A session
+//   from agent formats 22 to 24 has no snapshot: it runs the role loaded now (`pinned: false`),
+//   which resume reports (`roleChanged`) when its hash differs from the recorded one.
 // - **A child** (7B Decision 17) is one its parent role's `spawn.roles` names: a local name is
 //   the parent's own pack's, a qualified id another's. The reference is checked when the child
 //   starts (§3.2 "references between packs are checked at use"): a missing target makes that
@@ -39,6 +45,8 @@ export interface SessionRole {
   readonly role?: Role;
   /** Whether the session recorded its role's id (agent 0022); one that did not knew only the host's. */
   readonly recorded: boolean;
+  /** Whether `role` is the definition pinned at start (agent 0025), not the one loaded now. */
+  readonly pinned?: boolean;
 }
 
 export interface RoleCatalogueDeps {
@@ -47,8 +55,8 @@ export interface RoleCatalogueDeps {
   readonly packs?: PackContent;
   /** The role id a session recorded (agent 0022), or none for one recorded before. */
   readonly recordOf?: (sessionId: string) => string | undefined;
-  /** The role's rules a session recorded at start (agent 0025), or none for one recorded before. */
-  readonly storedRulesOf?: (sessionId: string) => readonly Rule[] | "corrupt" | undefined;
+  /** The role definition a session pinned at start (agent 0025), none for one from before, `"corrupt"` when unreadable. */
+  readonly snapshotOf?: (sessionId: string) => Role | "corrupt" | undefined;
 }
 
 /** A pack's role as a session uses it: its rules the `role` layer, sourced by its id. */
@@ -102,20 +110,22 @@ export class RoleCatalogue {
     return this.#entries(v).find((x) => x.id === id)?.role;
   }
 
-  /** The role `s` runs (module docs): by its recorded id; one recorded before agent 0022, the host's of its name. */
+  /**
+   * The role `s` runs (module docs): by its recorded id, the definition it pinned at start while
+   * that id is here (none when it is not, or its pin is unreadable: fails closed), else the one
+   * loaded now; one recorded before agent 0022, the host's of its name.
+   */
   ofSession(s: Pick<Session, "id" | "role">): SessionRole {
     const id = this.#d.recordOf?.(s.id);
     if (id !== undefined) {
-      const role = this.byId(id);
-      return role === undefined ? { id, recorded: true } : { id, role, recorded: true };
+      const current = this.byId(id);
+      if (current === undefined) return { id, recorded: true };
+      const pinned = this.#d.snapshotOf?.(s.id);
+      if (pinned === "corrupt") return { id, recorded: true, pinned: true };
+      return pinned === undefined ? { id, role: current, recorded: true, pinned: false } : { id, role: pinned, recorded: true, pinned: true };
     }
     const host = this.#d.host.get(s.role);
     return host === undefined ? { id: s.role, recorded: false } : { id: host.id, role: host, recorded: false };
-  }
-
-  /** The role's rules recorded at the session's start (agent 0025), if any (`"corrupt"` when unreadable). */
-  storedRules(sessionId: string): readonly Rule[] | "corrupt" | undefined {
-    return this.#d.storedRulesOf?.(sessionId);
   }
 
   /**

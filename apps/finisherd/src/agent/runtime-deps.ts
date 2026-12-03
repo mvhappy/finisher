@@ -3,7 +3,7 @@
 // and the session environment (Task 12 and 8b fill them from the catalogue, the roles and the
 // `fin` map), the journal (Task 10's `AgentJournal`, `journal.ts`), the tool executors (8b's built-in tools; tests' fakes) and
 // pricing (the catalogue). The journal and pricing have defaults here.
-import type { AgentProvider, AgentSessionStartPayload, AgentWarning, Approval, BudgetSpec, CostBasis, FinError, Harness, Mode, Principal, Rule, Session, ToolCallPayload, Usage, Weights } from "@finisher/contracts";
+import type { AgentProvider, AgentSessionStartPayload, AgentWarning, Approval, BudgetSpec, CostBasis, FinError, Harness, Mode, Principal, Session, ToolCallPayload, Usage, Weights } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import type { ProviderAdapter, ProviderRef } from "./adapter.ts";
 import type { AgentCore } from "./core.ts";
@@ -36,8 +36,8 @@ export interface SessionPlan {
   readonly tools?: readonly string[];
   /** The role's qualified id, content hash and `critic` flag (8J Task 5): the session records them. */
   readonly roleRecord?: RoleRecord;
-  /** The role's rules (8J Task 12): stored at start so resume keeps them if the role changes. */
-  readonly roleRules?: readonly Rule[];
+  /** The role's whole definition (8J Task 12): pinned at start so a changed role never swaps it. */
+  readonly roleSnapshot?: Role;
 }
 
 /** How a start is planned beyond its request and principal. */

@@ -48,7 +48,7 @@ export function openRequest(p: StartParts): OpenSession {
     ...(tag === undefined && parent?.trigger !== "eval" ? {} : { trigger: "eval" as const, ...(tag === undefined ? {} : { eval: { runId: tag.runId, taskId: tag.taskId, variant: tag.variant } }) }),
     ...(plan.tools === undefined ? {} : { tools: plan.tools }),
     ...(plan.roleRecord === undefined ? {} : { roleRecord: plan.roleRecord }),
-    ...(plan.roleRules === undefined ? {} : { roleRules: plan.roleRules }),
+    ...(plan.roleSnapshot === undefined ? {} : { roleSnapshot: plan.roleSnapshot }),
     ...(promptRecord === undefined ? {} : { promptRecord }),
   };
 }

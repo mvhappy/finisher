@@ -82,11 +82,17 @@ export async function sandboxNotices(live: Live, runId: string, append: (n: NewN
   for (const w of sessionWarnings(live.sandbox)) await append(sandboxWarningNotice(live.sessionId, runId, w));
 }
 
-/** How a session's recorded role differs from what is loaded now (8J Task 12); `currentSha256` absent when the role is gone. */
+/**
+ * How a session's recorded role differs from what is loaded now (8J Task 12); `currentSha256`
+ * absent when the role is gone (its pack removed, disabled or revoked: every call is denied).
+ * `pinned`: the session keeps the definition it started with (agent 0025); false for one from
+ * agent formats 22 to 24, which runs the role loaded now.
+ */
 export interface RoleChange {
   readonly roleId: string;
   readonly recordedSha256: string;
   readonly currentSha256?: string;
+  readonly pinned: boolean;
 }
 
 /** Whether `sessionId`'s recorded role hash differs from the role loaded in `roles` now; undefined when unchanged or unrecorded. */
@@ -95,12 +101,18 @@ export function roleChangeOf(sessionId: string, store: Pick<AgentStore, "roleRec
   if (rec === undefined) return undefined;
   const current = roles.byId(rec.id);
   if (current !== undefined && current.sha256 === rec.sha256) return undefined;
-  return { roleId: rec.id, recordedSha256: rec.sha256, ...(current === undefined ? {} : { currentSha256: current.sha256 }) };
+  const pinned = store.roleRecords.snapshotOf(sessionId) !== undefined;
+  return { roleId: rec.id, recordedSha256: rec.sha256, ...(current === undefined ? {} : { currentSha256: current.sha256 }), pinned };
+}
+
+/** `agent.session.resume`'s `roleChange`: whether the session keeps its pinned definition, and whether its role is here at all. */
+export function roleChangeReport(change: RoleChange): { readonly pinned: boolean; readonly available: boolean } {
+  return { pinned: change.pinned, available: change.currentSha256 !== undefined };
 }
 
 /** The session's role changed since start (8J Task 12): a `notice`, never a refusal. */
 export function roleChangedNotice(sessionId: string, runId: string, change: RoleChange): NewNode {
-  return { sessionId, runId, kind: "notice", payload: { roleChanged: { roleId: change.roleId, recordedSha256: change.recordedSha256, ...(change.currentSha256 === undefined ? {} : { currentSha256: change.currentSha256 }) } } };
+  return { sessionId, runId, kind: "notice", payload: { roleChanged: { roleId: change.roleId, recordedSha256: change.recordedSha256, ...(change.currentSha256 === undefined ? {} : { currentSha256: change.currentSha256 }), pinned: change.pinned } } };
 }
 
 /** Once per role-hash change on an opened instance: records a `roleChanged` notice node on `runId`. */

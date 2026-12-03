@@ -1,9 +1,10 @@
 // Rows of the `agent` chain and their mapping to the contracts' records (plan 7A Decision 1).
 // Only `store.ts` and `store-tables.ts` use it.
-import { type AgentProvider, type Approval, type ApprovalKind, EvalTag, type FinError, type KnownNodeKind, type Node, type Rule, type Run, type RunStatus, type RunTrigger, type Session, type Usage } from "@finisher/contracts";
+import { type AgentProvider, type Approval, type ApprovalKind, EvalTag, type FinError, type KnownNodeKind, type Node, type Run, type RunStatus, type RunTrigger, type Session, type Usage } from "@finisher/contracts";
 import type { BudgetSpec, Harness, Mode, SessionStatus, Weights } from "@finisher/contracts";
 import { Schema } from "effect";
 import { finError } from "../errors.ts";
+import type { Role } from "./roles.ts";
 import type { Carve } from "./carve.ts";
 import { withScopes } from "./remember-scopes.ts";
 import type { SessionEffect, SessionState } from "./session.ts";
@@ -46,8 +47,8 @@ export interface NewSession {
   readonly roleRecord?: RoleRecord;
   /** The saved prompt's id and content hash when started from one (agent 0025, 8J Task 12). */
   readonly promptRecord?: PromptRecord;
-  /** The role's rules as the session starts, kept for resume (agent 0025, 8J Task 12). */
-  readonly roleRules?: readonly Rule[];
+  /** The role's whole definition as the session starts, pinned for resume (agent 0025, 8J Task 12). */
+  readonly roleSnapshot?: Role;
 }
 
 /** What a session recorded of its role (agent 0022): never re-read from the role as loaded now. */
@@ -145,15 +146,15 @@ export interface SessionRow {
   roleId: string | null;
   roleSha256: string | null;
   roleCritic: number | null;
-  /** Agent 0025: the saved prompt's id and content hash, and the role's rules at start; NULL on older rows. */
+  /** Agent 0025: the saved prompt's id and content hash, and the role's definition at start; NULL on older rows. */
   promptId: string | null;
   promptSha256: string | null;
-  roleRules: string | null;
+  roleSnapshot: string | null;
 }
 
 export const SESSION_COLUMNS =
   "id, projectId, harness, provider, model, weights, role, mode, rootBranch, baseBranch, baseSeq, parent, status, " +
-  "statusReason, runId, approvals, credentialId, providerRef, budget, usage, createdBy, createdAt, endedAt, title, rootSession, depth, trigger, tools, baseHash, eval, roleId, roleSha256, roleCritic, promptId, promptSha256, roleRules";
+  "statusReason, runId, approvals, credentialId, providerRef, budget, usage, createdBy, createdAt, endedAt, title, rootSession, depth, trigger, tools, baseHash, eval, roleId, roleSha256, roleCritic, promptId, promptSha256, roleSnapshot";
 
 export interface RunRow {
   id: string;
@@ -399,7 +400,7 @@ export function sessionInsertArgs(s: NewSession, status: string, now: number): A
     now, s.title ?? null, s.rootSession ?? null, s.depth ?? 0, s.trigger ?? null, s.tools === undefined ? null : JSON.stringify(s.tools),
     s.base.hash ?? null, s.eval === undefined ? null : JSON.stringify(s.eval),
     s.roleRecord?.id ?? null, s.roleRecord?.sha256 ?? null, s.roleRecord === undefined ? null : s.roleRecord.critic ? 1 : 0,
-    s.promptRecord?.id ?? null, s.promptRecord?.sha256 ?? null, s.roleRules === undefined ? null : JSON.stringify(s.roleRules),
+    s.promptRecord?.id ?? null, s.promptRecord?.sha256 ?? null, s.roleSnapshot === undefined ? null : JSON.stringify(s.roleSnapshot),
   ];
 }
 
