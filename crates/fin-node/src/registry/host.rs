@@ -357,9 +357,13 @@ pub(crate) fn staged_catalog_clash(
     clash(&installed_catalog(others), &mine)
 }
 
+/// `dir`'s manifest, read as validation reads it ([`manifest_file`]: no link, the exact name), so
+/// a pack validation calls missing never counts elsewhere (its catalogs at commit, its content).
 pub(super) fn read_manifest(dir: &Path) -> Option<Manifest> {
-    let bytes = std::fs::read(dir.join(fin_plugin_api::MANIFEST_FILE)).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    match manifest_file(dir) {
+        Ok(ManifestFile::Bytes(bytes)) => serde_json::from_slice(&bytes).ok(),
+        _ => None,
+    }
 }
 
 /// `base/<rel>` for a `store/…` package directory, `/`-separated with no `.` or `..` part.

@@ -401,3 +401,20 @@ fn a_pack_with_a_linked_manifest_lends_no_fonts() {
     std::os::unix::fs::symlink(&outside, &manifest).unwrap();
     assert!(!families().iter().any(|f| f == "Acme Sans"));
 }
+
+/// An installed pack's manifest is read as validation reads it (`read_manifest`): a linked one
+/// counts nowhere, so its catalogs never clash at commit with a plan that did not see them.
+#[cfg(unix)]
+#[test]
+fn read_manifest_reads_no_linked_manifest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let plugins_dir = tmp.path().join("plugins");
+    install_font_pack(&plugins_dir, "@acme/fonts", "acme-sans", "Acme Sans", 7);
+    let dir = plugins_dir.join("store/@acme/fonts/1.0.0-000000000000");
+    assert!(host::read_manifest(&dir).is_some());
+    let manifest = dir.join("finisher-plugin.json");
+    let outside = tmp.path().join("manifest.json");
+    fs::rename(&manifest, &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, &manifest).unwrap();
+    assert!(host::read_manifest(&dir).is_none());
+}
