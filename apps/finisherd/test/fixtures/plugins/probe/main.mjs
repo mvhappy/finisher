@@ -11,7 +11,7 @@
 // Cold jobs (8C Task 15): an `analyze` job (and a `test.echo` whose op is `cold`) is served by
 // `cold()`, driven by `params.params.probe` (an analyze run) or `params.value` (`test.echo`);
 // a `plugin.file` job (8L Task 4) by `file()`, driven by `params.args.probe`.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, watch } from "node:fs";
 import { createInterface } from "node:readline";
 
 const warm = process.argv.includes("--warm");
@@ -19,20 +19,10 @@ let seq = 0;
 /** The `plugin.file` job that answers a cancel with a progress message (`progress`). */
 let progressOnCancel;
 const send = (m) => process.stdout.write(`${JSON.stringify({ v: 1, ...m, seq: ++seq })}\n`);
-let kinds = [
-  { kind: "test.echo", version: 1 },
-  { kind: "plugin.command", version: 1 },
-];
 const HOOKS = new URL("./hooks.json", import.meta.url);
-if (existsSync(HOOKS)) kinds.push({ kind: "plugin.hook", version: 1 });
-try {
-  kinds = JSON.parse(readFileSync(new URL("./kinds.json", import.meta.url), "utf8"));
-} catch {}
-// Plugin protocol 1.0 (arch D46): the host refuses a plugin hello without it.
-send({ t: "hello", minor: 0, role: "worker", family: "plugin", kinds, warm, pid: process.pid, plugin: { protocol: "1.0" } });
 /** The raw `start` line of the job running now (the `startLine` op answers it). */
 let startLine;
-const alive = setInterval(() => send({ t: "alive" }), 500);
+let alive;
 let served = 0;
 /** Open host calls by id (`call` → `reply`). */
 const replies = new Map();
@@ -91,7 +81,8 @@ async function hook(job) {
  * `FIN_PLUGIN_ROOT_*` variable's name and value, the raw `start` line and, for each of `read` and
  * `write` (`{handle, path}` or an absolute host path), what one attempt did. `sleepMs`: waits,
  * ending early once `release` (a file name beside the probe, written by the test) exists: a job
- * held to be caught running, whose next run need not wait.
+ * held to be caught running, whose next run need not wait. `release` without `sleepMs` holds the
+ * job until that file exists, however long the host takes to act on it (#1028).
  * `crash`: exits 3. `calls` (`[{method, params}]`, 8C Task 17-run): each host call is made in
  * turn; a refused one is the job's error (its code, message and details). Otherwise writes
  * `text` to `out/<writeAs ?? file>`, answers `AnalyzeResult {artifacts}` declaring `file`,
@@ -112,7 +103,7 @@ async function cold(job, v) {
     const seen = { pid: process.pid, argv: process.argv, handles: job.extra?.handles ?? null, runtimes: job.extra?.runtimes ?? null, roots, reads, writes, startLine };
     fs.writeFileSync(join(process.env.FIN_PLUGIN_ROOT_TMP, `observed-${job.id}.json`), JSON.stringify(seen));
   }
-  if (v.sleepMs) await held(v.sleepMs, v.release);
+  if (v.sleepMs || v.release !== undefined) await held(v.sleepMs, v.release);
   // An analyzer's own failure, as it answers it (8C Task 29: a model it was not given).
   if (v.fail) return { [FAIL]: v.fail };
   for (const c of v.calls ?? []) {
@@ -180,12 +171,69 @@ async function file(job, v) {
   return d === "import" ? { direction: d, tx: { ops: [] } } : d === "export" ? { direction: d, files: [] } : { direction: d, receipt: {} };
 }
 
-/** Waits `ms`, or until the file `release` beside the probe exists (checked every 50 ms). */
-async function held(ms, release) {
+/**
+ * Waits `ms` (the run time the caller asked for), or until the test creates the file `release`
+ * beside the probe, whichever comes first; with no `ms`, until that file exists. Checks for the
+ * file before and after arming `fs.watch`, and on watcher setup failure (e.g. `ENOSPC`) or a
+ * later watcher `error` event falls back to checking the marker and cleans up (#1028).
+ */
+export async function held(ms, release, { dir = new URL(".", import.meta.url), watchDir = watch, exists = existsSync } = {}) {
   if (release === undefined) return new Promise((r) => setTimeout(r, ms));
-  const file = new URL(`./${release}`, import.meta.url);
-  const end = Date.now() + ms;
-  while (Date.now() < end && !existsSync(file)) await new Promise((r) => setTimeout(r, Math.min(50, end - Date.now())));
+  const file = new URL(`./${release}`, dir);
+  if (exists(file)) return;
+  const stop = new AbortController();
+  let settled = false;
+  let watcher;
+  let poll;
+  const closeWatcher = () => {
+    stop.abort();
+    const w = watcher;
+    watcher = undefined;
+    try {
+      w?.close?.();
+    } catch {}
+  };
+  const cleanup = () => {
+    settled = true;
+    closeWatcher();
+    if (poll !== undefined) {
+      clearInterval(poll);
+      poll = undefined;
+    }
+  };
+  const released = new Promise((resolve) => {
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    const fallback = () => {
+      if (settled) return;
+      if (exists(file)) return done();
+      if (poll !== undefined) return;
+      poll = setInterval(() => {
+        if (exists(file)) done();
+      }, 25);
+    };
+    try {
+      watcher = watchDir(dir, { signal: stop.signal }, () => {
+        if (exists(file)) done();
+      });
+      watcher.on("error", () => {
+        if (settled || stop.signal.aborted) return;
+        closeWatcher();
+        fallback();
+      });
+    } catch {
+      fallback();
+    }
+    if (exists(file)) done();
+  });
+  let timer;
+  const ran = ms ? new Promise((r) => (timer = setTimeout(r, ms))) : new Promise(() => {});
+  await Promise.race([released, ran]);
+  clearTimeout(timer);
+  cleanup();
 }
 
 /** Marks a cold answer: `value`, then `[AFTER]()` once it is sent. */
@@ -315,35 +363,48 @@ async function run(job) {
   }
 }
 
-const rl = createInterface({ input: process.stdin });
-// Ends once stdout is flushed: no handle is left.
-const stop = () => {
-  clearInterval(alive);
-  rl.close();
-};
-rl.on("line", async (line) => {
-  const m = JSON.parse(line);
-  if (m.t === "shutdown") return stop();
-  if (m.t === "reply") {
-    replies.get(m.id)?.(m);
-    replies.delete(m.id);
-    return;
-  }
-  // A cancel is not heeded; a `progress` job answers it with a progress message (the test's sign
-  // that the host asked it to cancel).
-  if (m.t === "cancel") {
-    if (m.job === progressOnCancel) send({ t: "progress", job: m.job, done: 1, unit: "items" });
-    return;
-  }
-  if (m.t !== "start") return;
-  startLine = line;
-  let value = await run(m.job);
-  let after;
-  if (value !== null && typeof value === "object" && AFTER in value) ({ [AFTER]: after, value } = value);
-  if (value?.[FAIL] !== undefined) send({ t: "error", job: m.job.id, error: value[FAIL] });
-  else send({ t: "result", job: m.job.id, value });
-  after?.();
-  if (warm) send({ t: "ready" });
-  else stop();
-});
-rl.on("close", stop);
+if (import.meta.main) {
+  let kinds = [
+    { kind: "test.echo", version: 1 },
+    { kind: "plugin.command", version: 1 },
+  ];
+  if (existsSync(HOOKS)) kinds.push({ kind: "plugin.hook", version: 1 });
+  try {
+    kinds = JSON.parse(readFileSync(new URL("./kinds.json", import.meta.url), "utf8"));
+  } catch {}
+  // Plugin protocol 1.0 (arch D46): the host refuses a plugin hello without it.
+  send({ t: "hello", minor: 0, role: "worker", family: "plugin", kinds, warm, pid: process.pid, plugin: { protocol: "1.0" } });
+  alive = setInterval(() => send({ t: "alive" }), 500);
+  const rl = createInterface({ input: process.stdin });
+  // Ends once stdout is flushed: no handle is left.
+  const stop = () => {
+    clearInterval(alive);
+    rl.close();
+  };
+  rl.on("line", async (line) => {
+    const m = JSON.parse(line);
+    if (m.t === "shutdown") return stop();
+    if (m.t === "reply") {
+      replies.get(m.id)?.(m);
+      replies.delete(m.id);
+      return;
+    }
+    // A cancel is not heeded; a `progress` job answers it with a progress message (the test's sign
+    // that the host asked it to cancel).
+    if (m.t === "cancel") {
+      if (m.job === progressOnCancel) send({ t: "progress", job: m.job, done: 1, unit: "items" });
+      return;
+    }
+    if (m.t !== "start") return;
+    startLine = line;
+    let value = await run(m.job);
+    let after;
+    if (value !== null && typeof value === "object" && AFTER in value) ({ [AFTER]: after, value } = value);
+    if (value?.[FAIL] !== undefined) send({ t: "error", job: m.job.id, error: value[FAIL] });
+    else send({ t: "result", job: m.job.id, value });
+    after?.();
+    if (warm) send({ t: "ready" });
+    else stop();
+  });
+  rl.on("close", stop);
+}

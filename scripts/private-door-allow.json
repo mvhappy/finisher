@@ -208,14 +208,6 @@
       "why": "the same hook widens only the bundled speech analyzer"
     },
     {
-      "path": "apps/finisherd/src/plugins/bundled-packs.ts",
-      "rule": "P5",
-      "sites": 1,
-      "row": "debt",
-      "closes": "P0 Task 11",
-      "why": "the one place host code names @finisher/agents until the pack replaces agent/roles/*.json (8J Decision 7)"
-    },
-    {
       "path": "apps/finisherd/src/control/migrations/reviews/0005.ts",
       "rule": "P5",
       "sites": 1,
@@ -347,38 +339,6 @@
       "sites": 1,
       "row": "verifiedBy",
       "why": "build.rs's generator of that compiled-in list"
-    },
-    {
-      "path": "apps/finisherd/src/agent/roles.ts",
-      "rule": "content",
-      "sites": 1,
-      "row": "debt",
-      "closes": "P0 Task 11",
-      "why": "the host's own role files, until @finisher/agents carries them"
-    },
-    {
-      "path": "apps/finisherd/src/agent/saved-prompts.ts",
-      "rule": "content",
-      "sites": 1,
-      "row": "debt",
-      "closes": "P0 Task 11",
-      "why": "the host's own saved prompt, until @finisher/agents carries it"
-    },
-    {
-      "path": "apps/finisherd/src/agent/saved-prompts.ts",
-      "rule": "taint",
-      "sites": 1,
-      "row": "debt",
-      "closes": "P0 Task 11",
-      "why": "loadBundled's default folder is that one"
-    },
-    {
-      "path": "apps/finisherd/src/agent/guide.ts",
-      "rule": "content",
-      "sites": 1,
-      "row": "debt",
-      "closes": "P0 Task 11",
-      "why": "the host's own fin guide skills, until @finisher/agents carries them"
     }
   ]
 }

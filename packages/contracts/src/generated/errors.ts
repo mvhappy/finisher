@@ -8016,7 +8016,8 @@ export interface SettingsWriteFailed {
  * `changed`, `exists`, `cancelled`, `io` (with the OS error as `cause`) …. A staged matte chunk
  * names its `producer` (or null), `media.matte.encode` a chunk's `size` and the `cap`. A job's
  * commit names the file relative to the job; a worker adds its `fix`, a frame feed's job the
- * `job`.
+ * `job`. `cleanup: "failed"` says something the refused commit made could not be removed and
+ * may remain (a confined export commit, #1057).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "ShmRefused".
@@ -8025,6 +8026,7 @@ export interface ShmRefused {
   asset?: string | null;
   cap?: number | null;
   cause?: string | null;
+  cleanup?: string | null;
   file: string;
   fix?: string | null;
   job?: string | null;
@@ -13076,6 +13078,7 @@ export const ShmRefusedSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   cap: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cleanup: Schema.optionalKey(Schema.NullOr(Schema.String)),
   file: Schema.String,
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),

@@ -67,6 +67,12 @@ export interface StartOptions {
    * `FIN_TEST_HOOKS=1`, its script in `FIN_TEST_FAKE_SCRIPTS`, and `fin` for its sessions.
    */
   readonly fakeAgent?: boolean;
+  /**
+   * `binaryDir` holds a build of other Rust sources on purpose (the skew rows' servers one step
+   * ahead, reused across landings, #317): fin-node's stale-binary refusal (#1103) is waived for it
+   * (`FIN_NODE_ALLOW_STALE=1`).
+   */
+  readonly otherSources?: boolean;
 }
 
 /** The test-hooks fin-node build `build:test` makes. */
@@ -95,6 +101,7 @@ export async function startHarness(o: StartOptions = {}): Promise<Started> {
       writeFileSync(scripts, JSON.stringify(fakeAgentScripts(fin)));
       env = { FIN_TEST_HOOKS: "1", FIN_TEST_FAKE_SCRIPTS: scripts };
     }
+    if (o.otherSources === true) env = { ...env, FIN_NODE_ALLOW_STALE: "1" };
     return await launchServer({ root, serverData, projectRoot, dist, binaryDir, env });
   } catch (e) {
     failAfterRemoving(e, [root, serverData]);

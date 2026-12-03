@@ -11,8 +11,12 @@ export type { CommandOutcome, PluginCommandInfo, PluginCommandList, PluginComman
 /** `plugin:<@publisher/name>/<command>`: the registry name 7B's command rules match. */
 export const PLUGIN_COMMAND_NAME = /^plugin:@[a-z0-9][a-z0-9-]{0,63}\/[a-z0-9][a-z0-9-]{0,63}\/[a-z0-9][a-z0-9-]{0,63}$/;
 
-/** `plugin.commands` (`plugin.read`): the commands the caller can run and their digest. */
-export const PluginCommandsPayload = Schema.Struct({});
+/**
+ * `plugin.commands` (`project.read`): the commands the caller can run and their digest. With
+ * `projectId` (8I Task 11a), only the commands of plugins offered in that project (fc §4.6), and
+ * the digest of that list.
+ */
+export const PluginCommandsPayload = Schema.Struct({ projectId: Schema.optionalKey(Schema.String) });
 export { PluginCommandsSuccess } from "./rpc-results.ts";
 export type PluginCommandsResult = PluginCommandList;
 
