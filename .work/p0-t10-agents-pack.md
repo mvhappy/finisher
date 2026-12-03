@@ -13,10 +13,8 @@ Status:
   - resume after a disable: NAME_UNQUALIFIED is the intended refusal.
 
 Next step:
-- Round 2 on pc-worker (typecheck, node script tests, vitest from the repo root, Rust, clippy, fmt,
-  regen), then `pnpm gates`; fix what fails.
-- Final commit done: ada3af861; the last round runs on it.
-- After c lands: merge integration, re-verify, land submit, send l4 the entry.
+- Land entry 1 (20261203T013728Z, 8a6645518) rejected: plugins-bundled read bundled[0] (now the agents
+  pack); fixed by id lookup. Client gates exit 75 = runner machine fault. Resubmit, land wait.
 
 Blockers/questions: failing-first was not confirmed for any of the 10 tests, TS or Rust: every run came
 after the change (t3code OOM; pc-worker queue). The feat commit (ada3af861) wrongly says the TS suites

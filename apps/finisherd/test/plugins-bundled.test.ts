@@ -62,7 +62,7 @@ describe("the shipped resources", () => {
     const status = await run(s.plugins.syncBundled());
     expect(status.plugins).toEqual([AGENTS_OK, { id: ID, version: "1.0.0", ok: true }, FORMATS_OK]);
     expect(s.tables.installedFull(ID)).toMatchObject({ source: "bundled", kind: "content", enabled: true, state: "active", version: "1.0.0", installedBy: "system:bundled", autoUpdate: false });
-    expect(s.tables.installedFull(ID)?.treeHash).toBe(JSON.parse(s.native.bundledList())[0].treeHash);
+    expect(s.tables.installedFull(ID)?.treeHash).toBe((JSON.parse(s.native.bundledList()) as Array<{ id: string; treeHash: string }>).find((e) => e.id === ID)?.treeHash);
     expect(f.storeDirs(ID).length).toBe(1);
     expect(s.tables.grants(ID)).toEqual([]);
     expect(own(s.rows()).map((r) => [r.kind, r.principalKind, r.outcome, r.details])).toEqual([["plugin.install", "system", "ok", { pluginId: ID, version: "1.0.0", permissionsAdded: 0, risk: "low", auto: true }]]);
@@ -261,7 +261,7 @@ describe("tampered resources", () => {
     expect(status.plugins).toEqual([AGENTS_OK, { id: ID, version: "1.0.0", ok: false, code: "PLUGIN_BUNDLED_MISMATCH" }, FORMATS_OK]);
     // Revoking changes the state only: `enabled` stays the owner's choice (review M2).
     expect(again.tables.installedOne(ID)).toMatchObject({ enabled: true, state: "revoked" });
-    expect((await run(again.h["plugin.list"]())).bundled?.plugins[0]).toMatchObject({ ok: false, code: "PLUGIN_BUNDLED_MISMATCH" });
+    expect((await run(again.h["plugin.list"]())).bundled?.plugins.find((p) => p.id === ID)).toMatchObject({ ok: false, code: "PLUGIN_BUNDLED_MISMATCH" });
     expect(await codeOf(again.life.enable(ID))).toBe("PLUGIN_REVOKED");
     expect(again.rows().find((r) => r.kind === "plugin.revoke")).toMatchObject({ principalKind: "system", code: "PLUGIN_BUNDLED_MISMATCH", details: { pluginId: ID } });
     // The files come back (a repaired app): it is restored.
@@ -269,7 +269,7 @@ describe("tampered resources", () => {
     const fixed = f.service({ bundledRoot: root });
     await run(fixed.plugins.syncBundled());
     expect(fixed.tables.installedOne(ID)).toMatchObject({ enabled: true, state: "active" });
-    expect((await run(fixed.h["plugin.list"]())).bundled?.plugins[0]).toEqual({ id: ID, version: "1.0.0", ok: true });
+    expect((await run(fixed.h["plugin.list"]())).bundled?.plugins.find((p) => p.id === ID)).toEqual({ id: ID, version: "1.0.0", ok: true });
   });
 
   test("restore_checks_the_installed_manifest_against_this_host", async () => {
@@ -295,7 +295,7 @@ describe("tampered resources", () => {
     expect(fixed.rows().filter((r) => r.kind === "plugin.enable")).toEqual([]);
     // The status says why it stays revoked.
     expect(status.plugins).toEqual([AGENTS_OK, { id: ID, version: "1.0.0", ok: false, code: "PLUGIN_HOST_API" }, FORMATS_OK]);
-    expect((await run(fixed.h["plugin.list"]())).bundled?.plugins[0]).toMatchObject({ ok: false, code: "PLUGIN_HOST_API" });
+    expect((await run(fixed.h["plugin.list"]())).bundled?.plugins.find((p) => p.id === ID)).toMatchObject({ ok: false, code: "PLUGIN_HOST_API" });
   });
 
   test("revoke_and_restore_keep_an_owner_disabled_pack_off", async () => {
