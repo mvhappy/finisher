@@ -4,8 +4,8 @@
 // simulated crash. A hook reaches the job's files only through `ctx.open` (`openMapped`: no
 // link, FIFO or hard link is ever opened), and before `onSucceeded` the job directory is
 // checked for anything a worker planted (`checkNoLinks`, then `checkTree`).
-import type { FinError, HelperSpec, JobView, MappedFile } from "@finisher/contracts";
-import { Cause, Effect, Exit, Fiber } from "effect";
+import type { FinError, HelperSpec, JobState, JobView, MappedFile } from "@finisher/contracts";
+import { Cause, Duration, Effect, Exit, Fiber } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import { checkNoLinks, type JobDirs, jobDirs } from "./files.ts";
 import { checkTree, openMapped } from "./fsafe.ts";
@@ -14,7 +14,7 @@ import { helperNames } from "./helpers.ts";
 import { type KindSpec, resolveOrFn } from "./kinds.ts";
 import type { RunControl } from "./run-control.ts";
 import type { RunnerEnv } from "./runner.ts";
-import type { JobRow } from "./store.ts";
+import { type JobRow, viewOf } from "./store.ts";
 import { materialiseJobOf } from "./materialiser.ts";
 
 export const DEFAULT_HOOK_TIMEOUT_S = 60;
@@ -136,4 +136,96 @@ export async function runOnSucceeded(
   const out = await runHook(env, "onSucceeded", Effect.suspend(() => hook(ctx)), hookTimeoutOf(kind, row.params, "onSucceeded"));
   if (!out.ok) return out;
   return { ok: true, result: out.value === undefined ? result : out.value };
+}
+
+/**
+ * Backoff between retries of a post-hook terminal write (on the engine's Effect clock, #1055);
+ * past the last step it retries at the last step's pace until the write lands or the engine stops.
+ */
+export const HOOK_END_RETRY_MS: ReadonlyArray<number> = [50, 100, 250, 500, 1000];
+
+/** Past the backoff, a still-failing write is logged again every this many retries (a minute at its pace). */
+export const HOOK_END_REMIND_EVERY = 60;
+
+/** The sleeps between terminal-write retries, per engine: a close or a crash cuts them short. */
+const retrySleeps = new WeakMap<RunnerEnv, Set<Fiber.Fiber<unknown, unknown>>>();
+
+/** Close or crash (`restart.ts`): every retry sleeping now wakes at once and tries its last write. */
+export function stopTerminalRetries(env: RunnerEnv): void {
+  for (const f of retrySleeps.get(env) ?? []) env.run(Fiber.interrupt(f));
+}
+
+async function sleepRetry(env: RunnerEnv, ms: number): Promise<void> {
+  const fiber = env.run(Effect.sleep(Duration.millis(ms))) as Fiber.Fiber<unknown, unknown>;
+  const sleeps = retrySleeps.get(env) ?? new Set();
+  retrySleeps.set(env, sleeps);
+  sleeps.add(fiber);
+  try {
+    await awaitFiber(fiber);
+  } finally {
+    sleeps.delete(fiber);
+  }
+}
+
+/** What the engine lends `retryTerminalWrite`. */
+export interface TerminalRetry {
+  /** The engine is closing: a failed write is not tried again. */
+  readonly stopping: () => boolean;
+  /** The first write failed: the job's slots are free already, so the rest of the queue may run. */
+  readonly waiting: () => void;
+  /** The write committed though its call threw (its readback failed): the job is finished. */
+  readonly recovered: (view: JobView) => void;
+}
+
+/**
+ * Runs a hook-phase job's terminal transition until it lands (#1055), backing off on the engine's
+ * clock (`HOOK_END_RETRY_MS`); the hook never runs again here. A throw after the row was written
+ * returns the committed view. Only a close or a crash gives up (`undefined`): the row stays in
+ * `phase: hooks`, as a stop during the hook leaves it, and the next start re-runs `onSucceeded`.
+ */
+export async function retryTerminalWrite(env: RunnerEnv, id: string, outcome: JobState, write: () => JobView, r: TerminalRetry): Promise<JobView | undefined> {
+  for (let i = 0; ; i++) {
+    try {
+      return write();
+    } catch (e) {
+      if (env.dead()) return undefined;
+      const msg = toFinError(e).message;
+      const committed = committedView(env, id);
+      if (committed !== undefined) {
+        r.recovered(committed);
+        env.log("error", `job ${id}: terminal write (${outcome}) threw after committing (${committed.state}): ${msg}`);
+        return committed;
+      }
+      if (r.stopping()) {
+        env.log("error", `job ${id}: terminal write (${outcome}) after onSucceeded failed at close; it stays in phase: hooks and the next start re-runs the hook: ${msg}`);
+        return undefined;
+      }
+      if (i === 0) {
+        // Another job's dispatch failing in this pump is its own: it must never reach this job's run.
+        try {
+          r.waiting();
+        } catch (err) {
+          env.log("error", `job ${id}: the queue's pump failed while its terminal write waits: ${toFinError(err).message}`);
+        }
+      }
+      const delay = HOOK_END_RETRY_MS[Math.min(i, HOOK_END_RETRY_MS.length - 1)]!;
+      // Every step of the backoff is logged, then a reminder about once a minute (`HOOK_END_REMIND_EVERY`).
+      const past = i - HOOK_END_RETRY_MS.length;
+      if (past < 0 || past % HOOK_END_REMIND_EVERY === 0) {
+        const pace = past < 0 ? `retrying in ${delay} ms` : `still failing after ${i + 1} attempts, retrying every ${delay} ms until it lands or the engine stops`;
+        env.log("warning", `job ${id}: terminal write (${outcome}) after onSucceeded failed (${pace}): ${msg}`);
+      }
+      await sleepRetry(env, delay);
+      if (env.dead()) return undefined;
+    }
+  }
+}
+
+function committedView(env: RunnerEnv, id: string): JobView | undefined {
+  try {
+    const row = env.store.row(id);
+    return row !== undefined && row.finishedAt !== undefined ? viewOf(row) : undefined;
+  } catch {
+    return undefined;
+  }
 }

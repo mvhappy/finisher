@@ -227,10 +227,10 @@ fn fit_param_enum_not_animatable() {
         json!(["contain", "cover", "none"])
     );
     // Visual kinds only: an adjustment layer has no picture to fit.
-    let fin_core::params::Scope::Item { kinds } = spec.scope else {
+    let fin_core::params::Scope::Item { kinds } = &spec.scope else {
         panic!("an item param")
     };
-    assert_eq!(kinds, ["clip", "graphic", "image", "nested"]);
+    assert_eq!(kinds.as_ref(), ["clip", "graphic", "image", "nested"]);
 }
 
 #[test]
@@ -362,10 +362,10 @@ fn frame_blend_param_on_clip_only() {
         .iter()
         .find(|s| s.path == "frameBlend")
         .unwrap();
-    let fin_core::params::Scope::Item { kinds } = spec.scope else {
+    let fin_core::params::Scope::Item { kinds } = &spec.scope else {
         panic!("an item param")
     };
-    assert_eq!(kinds, ["clip"]);
+    assert_eq!(kinds.as_ref(), ["clip"]);
     // Written as none, it reads back as absent; blend round-trips.
     let mut v = serde_json::to_value(c1).unwrap();
     v["frameBlend"] = json!("none");

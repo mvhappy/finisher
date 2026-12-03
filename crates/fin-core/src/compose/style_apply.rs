@@ -77,7 +77,7 @@ pub fn copy_of_style(style: &CaptionStyle, origin: &str) -> Result<StyleCopy, Co
         .iter()
         .filter(|s| s.scope == Scope::Style && s.path != "name")
     {
-        if let Some(value) = get_style(style, spec.path)? {
+        if let Some(value) = get_style(style, &spec.path)? {
             set.insert(spec.path.to_string(), value);
         }
     }

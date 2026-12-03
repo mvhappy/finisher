@@ -76,8 +76,12 @@ export type CallActor = typeof CallActorSchema.Type;
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** A review item's `subject` as `control.db` stores it: a `mergeConflict`'s conflicts or a `pluginSuggestion`'s plugin. */
-export type StoredReviewSubject = { readonly conflicts: ReadonlyArray<unknown> } | { readonly pluginId: string };
+/**
+ * A review item's `subject` as `control.db` stores it: a `mergeConflict`'s conflicts or a
+ * `pluginSuggestion`'s plugin; one a project file recommended keeps the `customiseHash` it was
+ * recorded under (8I Task 11a; stored only, never on the wire).
+ */
+export type StoredReviewSubject = { readonly conflicts: ReadonlyArray<unknown> } | { readonly pluginId: string; readonly customiseHash?: string };
 
 const ReviewSubjectWire = Schema.Union([
   /** A `mergeConflict`'s conflicts (fin-core's `Conflict`s the merge reported, at most 200). */
