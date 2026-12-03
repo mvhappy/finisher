@@ -80,6 +80,21 @@ pub fn ctx(source: SourceClass) -> ValidateCtx<'static> {
     ctx_with(source, &StructuralChecks)
 }
 
+/// A host as before 8K Task 7: it consumes no `ui.*` kind.
+pub fn ctx_without_ui(source: SourceClass) -> ValidateCtx<'static> {
+    let mut c = ctx(source);
+    c.features.retain(|f| !f.as_str().starts_with("kind:ui."));
+    c
+}
+
+/// `errs` less what a manifest without `requires` and `preview` gets for using a `ui.*` kind
+/// (`featureUndeclared`, `previewUndeclared`): the checks a test of another rule looks past.
+pub fn past_declarations(errs: Vec<fin_plugin_api::Invalid>) -> Vec<fin_plugin_api::Invalid> {
+    errs.into_iter()
+        .filter(|e| !matches!(e.reason(), Some("featureUndeclared" | "previewUndeclared")))
+        .collect()
+}
+
 pub fn ctx_with(source: SourceClass, checks: &dyn ContentChecks) -> ValidateCtx<'_> {
     ValidateCtx {
         host_api: host_api(),

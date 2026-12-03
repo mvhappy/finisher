@@ -170,14 +170,13 @@ fn ui_overlays_clip_is_its_own_kind() {
     // An `overlays` naming no target contributes nothing, as an empty `ui`.
     assert_eq!(kinds_of(json!({ "overlays": {} })), []);
     // Each is refused by its own kind and feature id, on a host that does not announce it.
-    let mut host = ctx(SourceClass::Registry);
-    host.features.remove(&Feature::Kind(UiOverlaysClip).id());
+    let host = support::ctx_without_ui(SourceClass::Registry);
     let v = set(
         fixture("content-pack"),
         "/contributes/ui",
         json!({ "overlays": { "clip": [{ "id": "pauses", "for": "item:clip", "artifact": "transcript", "marks": "silences", "as": "ticks", "space": "itemTime" }] } }),
     );
-    let errs = check_with(&v, &MemFiles::full(), &host).unwrap_err();
+    let errs = support::past_declarations(check_with(&v, &MemFiles::full(), &host).unwrap_err());
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert_eq!(errs[0].code, "PLUGIN_CONTRIBUTION_UNSUPPORTED");
     assert_eq!(errs[0].details["kind"], json!("ui.overlays.clip"));
