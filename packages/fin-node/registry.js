@@ -47,6 +47,10 @@ export class Registry {
     return call(this.#native.sweep());
   }
 
+  pluginDataExists(id) {
+    return call(this.#native.pluginDataExists(id));
+  }
+
   installedDirs() {
     return call(this.#native.installedDirs());
   }

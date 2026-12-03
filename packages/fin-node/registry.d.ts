@@ -43,7 +43,9 @@ export declare class Registry {
    * folder of the same tree or another tree of the version stays (8H Task 8). The plugin's data
    * goes too with `purgeData`. Rejects with `PLUGIN_NOT_INSTALLED` when `dir` is no such folder
    * and `purgeData` is false; with `purgeData` it resolves, the data deleted, even when the
-   * folder is gone.
+   * folder is gone. A `version` that does not parse (empty, as `installedDirs` lists a folder
+   * whose version it could not read) removes only a full-hash-named folder, whose name carries
+   * `treeHash`; with `dir` empty too, `purgeData` purges the data alone.
    */
   removeTree(id: string, version: string, treeHash: string, dir: string, purgeData: boolean): Promise<void>;
   /** Deletes expired and broken plans; resolves to how many. */
@@ -55,6 +57,8 @@ export declare class Registry {
    * when an old-style directory's files cannot be read).
    */
   installedDirs(): Promise<string>;
+  /** Whether plugin `id` has data a purge would delete (a removal that failed half way left it). */
+  pluginDataExists(id: string): Promise<boolean>;
   /**
    * The contributions of the installed content pack in `dir` (as `control.db` records it):
    * `{ id, version, fontCatalogs: [text], captionStyles: [{ name, title?, style }] }` JSON,

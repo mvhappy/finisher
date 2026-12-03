@@ -525,7 +525,12 @@ fn remove(
         )
     };
     let pid = PluginId::parse(id).map_err(|_| not_installed("id"))?;
-    let v = semver::Version::parse(version).map_err(|_| not_installed("version"))?;
+    // No version (one the store could not read, or a purge of a removed plugin's data): only a
+    // full-hash-named folder, which names its tree by itself, or the data alone.
+    let Ok(v) = semver::Version::parse(version) else {
+        inner.store.remove_folder(&pid, tree_hash, dir, purge)?;
+        return Ok(None);
+    };
     let kind = inner
         .store
         .installed_manifests()

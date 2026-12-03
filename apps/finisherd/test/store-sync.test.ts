@@ -59,7 +59,7 @@ describe("store-sync", () => {
       // Another tree of the row's own version (a replacement that crashed before its row was written).
       dirOf("@acme/pack", "1.0.0", H("b")),
       { id: "@acme/old", version: "1.0.0", treeHash: H("c"), dir: legacy },
-      // The same tree as the old row's, under its full name: kept, a row names its identity.
+      // The same tree as the old row's, under its full name: a copy no row names, removed.
       dirOf("@acme/old", "1.0.0", H("c")),
       // A version no row names, with two trees: each goes by its own identity.
       dirOf("@acme/gone", "2.0.0", H("d")),
@@ -71,11 +71,12 @@ describe("store-sync", () => {
     const out = await Effect.runPromise(reconcileStore(native, tables, () => 1));
     const want: Array<[string, string, string, string, boolean]> = [
       ["@acme/pack", "1.0.0", H("b"), dirs[1]!.dir, false],
+      ["@acme/old", "1.0.0", H("c"), dirs[3]!.dir, false],
       ["@acme/gone", "2.0.0", H("d"), dirs[4]!.dir, false],
       ["@acme/gone", "2.0.0", H("e"), dirs[5]!.dir, false],
     ];
     expect(removed).toEqual(want);
-    expect(out.removed.map((d) => d.dir)).toEqual([dirs[1]!.dir, dirs[4]!.dir, dirs[5]!.dir]);
+    expect(out.removed.map((d) => d.dir)).toEqual([dirs[1]!.dir, dirs[3]!.dir, dirs[4]!.dir, dirs[5]!.dir]);
     expect(out.problems).toEqual([]);
   });
 });
@@ -97,5 +98,29 @@ describe("store-sync over the native store", () => {
     expect(f.storeDirs("@acme/pack").sort()).toEqual([row.dir.split("/").pop(), legacy].sort());
     await run(s.plugins.reconcileStore());
     expect(f.storeDirs("@acme/pack")).toEqual([legacy]);
+  });
+});
+
+describe("store-sync of an unreadable long-version folder", () => {
+  beforeEach(() => {
+    tmp = mkdtempSync(join(tmpdir(), "finisherd-store-sync-"));
+    const serverData = join(tmp, "server-data");
+    mkdirSync(serverData, { recursive: true });
+    control = openControlStore(serverData, { serverId: "sid-1", checkpoint: false });
+  });
+
+  afterEach(async () => {
+    await control.close();
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
+
+  // Re-review optional A: a full-hash folder whose version cannot be read (an empty version) is
+  // an orphan like any other, removed by its name's hash.
+  test("reconcile_removes_an_orphan_with_no_readable_version", async () => {
+    const tables = new PluginTables(control);
+    const dirs: Dir[] = [{ id: "@acme/long", version: "", treeHash: H("f"), dir: `store/@acme/long/v~${"0".repeat(32)}-${H("f")}` }];
+    const { native, removed } = fakeNative(dirs);
+    await Effect.runPromise(reconcileStore(native, tables, () => 1));
+    expect(removed).toEqual([["@acme/long", "", H("f"), dirs[0]!.dir, false]]);
   });
 });

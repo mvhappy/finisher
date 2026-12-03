@@ -500,6 +500,36 @@ describe("approval", () => {
     expect(existsSync(join(serverData, "plugins", dir))).toBe(false);
   });
 
+  test("remove_with_purge_can_be_retried", async () => {
+    // Re-review blocker 1: the row goes first, so a removal whose store rename fails returns an
+    // error with the row already gone; the retry finishes it (the leftover folder and the data
+    // go) and succeeds; with nothing left, it is `PLUGIN_NOT_INSTALLED` again.
+    const s = await setup({ packages: ["@acme/pack@1.0.0"] });
+    await install(s, "@acme/pack");
+    const dir = join(serverData, "plugins", s.tables.installedFull("@acme/pack")!.dir);
+    const data = join(serverData, "plugins", "pdata", "@acme", "pack", "_", "owner");
+    mkdirSync(data, { recursive: true });
+    writeFileSync(join(data, "state.json"), "{}");
+    const parent = join(dir, "..");
+    chmodSync(parent, 0o555);
+    const blocked = await codeOf(s.h["plugin.remove"]({ id: "@acme/pack", purgeData: true }, as(CONSOLE)));
+    chmodSync(parent, 0o755);
+    if (blocked === undefined) return; // root writes anyway: nothing to retry
+    expect(s.tables.installedOne("@acme/pack")).toBeUndefined();
+    expect(existsSync(dir)).toBe(true);
+    expect(existsSync(data)).toBe(true);
+    expect(await run(s.h["plugin.remove"]({ id: "@acme/pack", purgeData: true }, as(CONSOLE)))).toEqual({ removed: true });
+    expect(existsSync(dir)).toBe(false);
+    expect(existsSync(join(serverData, "plugins", "pdata", "@acme", "pack"))).toBe(false);
+    expect(await codeOf(s.h["plugin.remove"]({ id: "@acme/pack", purgeData: true }, as(CONSOLE)))).toBe("PLUGIN_NOT_INSTALLED");
+    // Data alone is purged on request too; without a purge it stays and nothing is installed.
+    mkdirSync(data, { recursive: true });
+    expect(await codeOf(s.h["plugin.remove"]({ id: "@acme/pack" }, as(CONSOLE)))).toBe("PLUGIN_NOT_INSTALLED");
+    expect(existsSync(data)).toBe(true);
+    expect(await run(s.h["plugin.remove"]({ id: "@acme/pack", purgeData: true }, as(CONSOLE)))).toEqual({ removed: true });
+    expect(existsSync(data)).toBe(false);
+  });
+
   test("remove_deletes_the_store_directory_and_refuses_bundled", async () => {
     const s = await setup({ packages: ["@acme/pack@1.0.0"] });
     await install(s, "@acme/pack");

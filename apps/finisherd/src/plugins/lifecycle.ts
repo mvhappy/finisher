@@ -37,6 +37,7 @@ import type { CommandsOf, ManifestCheck } from "./manifest-check.ts";
 import type { PluginSuggestions } from "../reviews/suggestions.ts";
 import { type AgentsChange, type AgentsPrior, agentsRecord, agentsSettable } from "./agent-access.ts";
 import { egressDefault, installedBy, publisherScopes, removable, verifiedBy, whatItIs } from "./provenance.ts";
+import { removeLeftovers } from "./store-sync.ts";
 
 /** A version a refresh revoked. */
 export type Revoked = RefreshApplied["revocations"][number];
@@ -123,7 +124,6 @@ export function makeLifecycle(deps: LifecycleDeps) {
   const locked = <A, E>(self: Effect.Effect<A, E>) => lock.withPermits(1)(deps.changed === undefined ? self : Effect.ensuring(self, deps.changed));
   /** A code plugin's processes stop (none run for content packs). */
   const stopCode = (id: string, opts?: Parameters<PluginHostHooks["stop"]>[1]) => (deps.host === undefined ? Effect.void : deps.host.stop(id, opts));
-  const sameTree = (a: { readonly version: string; readonly treeHash: string }, b: { readonly version: string; readonly treeHash: string }) => a.version === b.version && a.treeHash === b.treeHash;
   /** A failed approval removes only the tree its commit created (8H Task 8), never one already there: the installed row's, or one with no row. */
   const rollback = (placed: InstalledPlugin, prev: { readonly dir: string } | undefined) =>
     placed.created !== true || prev?.dir === placed.dir ? Effect.void : Effect.ignore(attempt(() => native.removeTree(placed.id, placed.version, placed.treeHash, placed.dir, false)));
@@ -294,7 +294,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
       const refill = prev !== undefined && staged.action === "install";
       if (prev !== undefined && prev.kind === "code" && (prev.version !== placed.version || revokedNow || refill)) yield* stopCode(prev.id, { version: prev.version, drain: !revokedNow && !refill });
       // The version it replaced stays until the switch is recorded; its data stays too.
-      if (prev !== undefined && prev.dir !== placed.dir && !sameTree(prev, placed)) yield* Effect.ignore(attempt(() => native.removeTree(prev.id, prev.version, prev.treeHash, prev.dir, false)));
+      if (prev !== undefined && prev.dir !== placed.dir) yield* Effect.ignore(attempt(() => native.removeTree(prev.id, prev.version, prev.treeHash, prev.dir, false)));
       const third = staged.warnings?.find((w) => w.code === "thirdPartyCode");
       return {
         action: staged.action,
@@ -376,10 +376,11 @@ export function makeLifecycle(deps: LifecycleDeps) {
       return tables.installedOne(id)!;
     });
 
-  const remove = (id: string, purgeData: boolean): Effect.Effect<InstalledRow, FinError> =>
+  const remove = (id: string, purgeData: boolean): Effect.Effect<InstalledRow | undefined, FinError> =>
     Effect.gen(function* () {
       const row = tables.installedOne(id);
-      if (row === undefined) return yield* Effect.fail(notInstalled(id));
+      // None: a removal that failed after its row went is finished (8H Task 8 review).
+      if (row === undefined) return yield* removeLeftovers(native, id, purgeData, notInstalled(id));
       if (removable.disableOnly(row)) return yield* Effect.fail(finError("PLUGIN_BUNDLED", `${id} comes with Finisher and cannot be removed`, { id }, "Disable it instead."));
       if (row.kind === "code") yield* stopCode(id, { fail: finError("PLUGIN_NOT_FOUND", `${id} is not installed`, { plugin: id }) });
       const full = tables.installedFull(id);

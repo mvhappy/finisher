@@ -248,15 +248,16 @@ fn rollback_removes_only_tree_it_created() {
     let again = install(&fx, &m, &default_files());
     assert_eq!(again.dir, first.dir);
     assert!(!again.created);
-    // An old-style directory with the same tree is reused as well, not copied beside.
+    // An old-style directory with the same tree is left for its row; the commit publishes the
+    // tree under its full-hash name, its own.
     let legacy = fx
         .plugins()
         .join(format!("store/@acme/pack/1.0.0-{}", &first.tree_hash[..12]));
     fs::rename(abs(&fx, &first), &legacy).unwrap();
-    let reused = install(&fx, &m, &default_files());
-    assert!(!reused.created);
-    assert_eq!(fx.plugins().join(&reused.dir), legacy);
-    assert_eq!(listing(&fx.plugins().join("store/@acme/pack")).len(), 1);
+    let published = install(&fx, &m, &default_files());
+    assert!(published.created);
+    assert_eq!(published.dir, first.dir);
+    assert_eq!(tree_hash(&legacy).unwrap(), first.tree_hash);
     // Another tree of the same version is created; rolling it back by its identity leaves the
     // first.
     let other = install(&fx, &m, &pack_files("other"));
@@ -480,7 +481,7 @@ fn two_handles_place_one_tree_once() {
         let dirs = listing(&fx.plugins().join("store/@acme/pack"));
         assert_eq!(dirs.len(), 1, "{dirs:?}");
         let made = created.iter().filter(|c| **c).count();
-        assert!(made <= 1, "{created:?}");
+        assert_eq!(made, 1, "{created:?}");
         // The round's tree goes, so the next round races to create it again.
         let only = fx.plugins().join("store/@acme/pack").join(&dirs[0]);
         assert_eq!(tree_hash(&only).unwrap(), plans[0].tree_hash);
@@ -489,4 +490,78 @@ fn two_handles_place_one_tree_once() {
             .remove_tree(&pack_id(), &v("1.0.0"), &plans[0].tree_hash, &rel, false)
             .unwrap();
     }
+}
+
+/// Re-review blocker 2: the same bytes as a native package installed before 8H (an old-style
+/// folder, which never answers a rest lookup) are published under their full-hash name, so a
+/// rest lookup finds them; the old folder stays for its row.
+#[test]
+fn legacy_native_package_published_under_full_hash() {
+    let fx = Fx::new();
+    let id = PluginId::parse("@acme/tool").unwrap();
+    let m = code("@acme/tool", "1.0.0", json!([]));
+    let first = install(&fx, &m, &default_files());
+    let rest = rest_hash(&abs(&fx, &first)).unwrap();
+    let legacy = fx
+        .plugins()
+        .join(format!("store/@acme/tool/1.0.0-{}", &first.tree_hash[..12]));
+    fs::rename(abs(&fx, &first), &legacy).unwrap();
+    assert!(
+        fx.store
+            .lookup(&id, &v("1.0.0"), &rest, TreeHashKind::Rest)
+            .is_none()
+    );
+    let again = install(&fx, &m, &default_files());
+    assert!(again.created, "this commit made the full-hash folder");
+    assert_eq!(again.dir, first.dir);
+    let found = fx
+        .store
+        .lookup(&id, &v("1.0.0"), &rest, TreeHashKind::Rest)
+        .expect("found by rest hash");
+    assert_eq!(found.dir, abs(&fx, &again));
+    assert_eq!(
+        tree_hash(&legacy).unwrap(),
+        first.tree_hash,
+        "the old folder stays"
+    );
+    // Once published, the same bytes again reuse it.
+    assert!(!install(&fx, &m, &default_files()).created);
+}
+
+/// Re-review optional A: a full-hash folder names its tree by itself, so one whose version
+/// cannot be read (a long version's tag, its manifest unreadable) is still removed by name.
+#[test]
+fn orphan_long_version_folder_removed_by_name() {
+    let fx = Fx::new();
+    let version = format!("1.0.0-{}", "a".repeat(240));
+    let got = install(&fx, &content("@acme/pack", &version), &default_files());
+    let dir = abs(&fx, &got);
+    writable(&dir);
+    fs::write(dir.join("finisher-plugin.json"), b"not json").unwrap();
+    let listed = fx.store.installed_dirs();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].version, "", "no version to read");
+    // Another hash, or an old-style folder, is never removed by name.
+    assert!(
+        fx.store
+            .remove_folder(&pack_id(), &"0".repeat(64), &got.dir, false)
+            .is_err()
+    );
+    fx.store
+        .remove_folder(&pack_id(), &got.tree_hash, &got.dir, false)
+        .unwrap();
+    assert!(!dir.exists());
+    let legacy = install(&fx, &content("@acme/pack", "1.0.0"), &default_files());
+    let old = fx.plugins().join(format!(
+        "store/@acme/pack/1.0.0-{}",
+        &legacy.tree_hash[..12]
+    ));
+    fs::rename(abs(&fx, &legacy), &old).unwrap();
+    let rel = format!("store/@acme/pack/1.0.0-{}", &legacy.tree_hash[..12]);
+    assert!(
+        fx.store
+            .remove_folder(&pack_id(), &legacy.tree_hash, &rel, false)
+            .is_err()
+    );
+    assert!(old.exists());
 }

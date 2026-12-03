@@ -199,16 +199,65 @@ impl Store {
             })
             .map(|(d, _)| d)
             .collect();
+        let missing = || format!("{id} {version} ({tree_hash}) is not in the store at {dir}");
+        self.remove_found(id, &root, &found, purge_data, missing)
+    }
+
+    /// Deletes the one full-hash-named folder `dir` of `id` whose name carries `tree_hash`,
+    /// whatever version it is of: the full hash names the tree, its manifest and so its version
+    /// (an orphan whose version cannot be read, a long version's tag with its manifest gone).
+    /// An old-style folder is never removed this way. Its data too with `purge_data`, as
+    /// [`Store::remove_tree`]: with `purge_data` and no `dir` (empty) it purges the data only.
+    pub fn remove_folder(
+        &self,
+        id: &PluginId,
+        tree_hash: &str,
+        dir: &str,
+        purge_data: bool,
+    ) -> Result<(), RegistryError> {
+        let _busy = self.lock();
+        let root = self.plugin_root(id);
+        let own = format!("store/@{}/{}/", id.publisher(), id.name());
+        let found: Vec<PathBuf> = dir
+            .strip_prefix(&own)
+            .filter(|c| !c.contains(['/', '\\']))
+            .and_then(|c| match parse_name(c) {
+                Some((_, Named::Full(h))) if h == tree_hash => Some(root.join(c)),
+                _ => None,
+            })
+            .filter(|d| d.is_dir())
+            .into_iter()
+            .collect();
+        let missing = || format!("{id} ({tree_hash}) is not in the store at {dir}");
+        self.remove_found(id, &root, &found, purge_data, missing)
+    }
+
+    /// Whether `id` has data (`pdata/` or the layout before #310) a purge would delete.
+    pub fn has_data(&self, id: &PluginId) -> bool {
+        [self.data_dir(id), self.legacy_data_dir(id)]
+            .iter()
+            .any(|d| d.exists())
+    }
+
+    /// Removes the folders `found` under a plugin's `root`, then its data with `purge_data`.
+    fn remove_found(
+        &self,
+        id: &PluginId,
+        root: &Path,
+        found: &[PathBuf],
+        purge_data: bool,
+        missing: impl FnOnce() -> String,
+    ) -> Result<(), RegistryError> {
         // A store folder that is already gone (an interrupted removal) still lets the data go
         // when asked: a person who wants a plugin's data deleted gets it deleted.
         if found.is_empty() && !purge_data {
             return Err(RegistryError::new(
                 "PLUGIN_NOT_INSTALLED",
-                format!("{id} {version} ({tree_hash}) is not in the store at {dir}"),
+                missing(),
                 json!({}),
             ));
         }
-        for dir in &found {
+        for dir in found {
             // Hidden first, so a deletion that fails half way leaves nothing that looks
             // installed; the sweep finishes it.
             let hidden = root.join(format!(".tmp-rm-{}", rand_suffix()));
@@ -223,7 +272,7 @@ impl Store {
             }
         }
         // Drop the now-empty name and publisher directories.
-        if fs::remove_dir(&root).is_ok()
+        if fs::remove_dir(root).is_ok()
             && let Some(publisher) = root.parent()
         {
             let _ = fs::remove_dir(publisher);

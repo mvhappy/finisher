@@ -1,5 +1,5 @@
-//! Placing a verified tree in the store (8H Task 8): a tree already there is reused, never
-//! copied beside itself; a new one goes to its full-hash directory, so placement never replaces
+//! Placing a verified tree in the store (8H Task 8): a tree already under its full-hash name is
+//! reused, never copied beside itself (one under an old-style name gets a full-hash copy); a new one goes to its full-hash directory, so placement never replaces
 //! a different tree. Only a damaged copy of the same tree (a file deleted or changed after
 //! install, under the tree's own full-hash name) is replaced.
 
@@ -20,9 +20,11 @@ pub(super) struct Placed {
 
 impl Store {
     /// Puts the verified tree `moving` (`tree_hash`, of `version`) under the plugin's `root`.
-    /// A directory of that version whose files already hash to `tree_hash` is kept and
-    /// `moving` dropped; otherwise `moving` becomes `<version>-<tree_hash>`, a damaged copy at
-    /// that name moved aside and deleted. A directory named before 8H is never replaced.
+    /// A full-hash directory whose files already hash to `tree_hash` is kept and `moving`
+    /// dropped; otherwise `moving` becomes `<version>-<tree_hash>`, a damaged copy at that name
+    /// moved aside and deleted. A directory named before 8H is never reused nor replaced: the
+    /// tree is published under its full-hash name beside it (it answers a rest lookup there,
+    /// an old-style folder never does), and the old folder stays for its row and the reconcile.
     pub(super) fn place(
         &self,
         root: &Path,
@@ -31,10 +33,7 @@ impl Store {
         tree_hash: &str,
     ) -> Result<Placed, RegistryError> {
         for (dir, named) in version_dirs(root, version) {
-            let may_hold = match &named {
-                Named::Full(h) => h == tree_hash,
-                Named::Legacy(p) => tree_hash.starts_with(p.as_str()),
-            };
+            let may_hold = matches!(&named, Named::Full(h) if h == tree_hash);
             if may_hold && verified_hash(&dir, &named).as_deref() == Some(tree_hash) {
                 remove_tree(moving);
                 let name = dir.file_name().map(|f| f.to_string_lossy().into_owned());
