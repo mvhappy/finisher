@@ -5,15 +5,16 @@ Base: home/fu-874-followups (lane c's #874; lands first), merged at 8834d4c5a; h
 
 ## Status
 - Launch forces code_mode_host/code_mode_interrupt on for command roles; detection refuses a missing, untrusted or mismatched host (codex/host.ts); spec 7 §4.6 entry.
-- Codex review of fb9170507, three blockers fixed: 08c72743a (host admitted only where host-resolve.ts looks), 1a8528b91 (manifest only as packageManifest, at its own path, never a link's target), 2f89775b9 (release evidence fails closed, cross-package host refused, manifest rechecked at launch); 670789c8e splits the profile tests (file size); the head commit refuses a manifest in toolchains first and updates agent-codex-install.test.ts.
-- Optional item not done: the simulated-Windows probe test still asserts `spawnEnv` alone (driving sandbox.ts's spawn as win32 needs startProcess/platform mocking).
+- Codex review of 3bd3cfb15 (FIX), four blockers fixed: d91955514 (manifest always a file root; Windows launcher refuses a manifest), c5bd4ebeb (concurrent detections return the flight's host), b68153592 (launch recomputes the host's package), ea6c50f49 (whole-semver manifest version; a Windows manifest Codex rejects is a mismatch). Hard links outside the denied home stay accepted (Opus judge: nlink==1 not required; mise's manifest has 2).
+- Optional item not done: the simulated-Windows probe test still asserts `spawnEnv` alone.
 
 ## Next step
-- Rerun agent-codex-install.test.ts and agent-codex-host* on pc-worker (see Blockers), then merge lane c's final #874 head, full gates, submit after #874 lands.
+- Codex re-review of the new head; then merge lane c's final #874 head, full gates, submit after #874 lands.
+- Before O10 lifts: a one-file Windows ACL grant by handle (the manifest is refused under the launcher there until then).
 
 ## Blockers/questions
-- Unverified at the head: agent-codex-install.test.ts after its update (2 failures at 670789c8e+fix, expectations of the old rules) and the agent-codex-host* rerun; pc-worker's heavy queue held the rerun 2 h.
 - Full gates fail check-test-waits: agent-codex-detect.test.ts 5 waits against 4 (lane c's #874 commit 1e40f932c; lane c fixes it).
+- Not runnable on Linux: macOS Seatbelt and Windows ACL tests.
 
 ## Last verification
-- pc-worker, 670789c8e + the toolchains-order fix: cargo fmt --check clean; cargo clippy -p fin-sandbox --all-targets -D warnings clean; cargo test -p fin-sandbox all pass (lib 95); tsc --noEmit clean; check-file-size clean; vitest agent-codex-*, agent-sandbox*, agent-claude-detect, agent-cli-trust, agent-trust: 30 files, 633 pass, 5 skipped, 2 fail (agent-codex-install.test.ts, since updated, tsc clean, not rerun).
+- pc-worker, round-2 head: cargo fmt --check, check-file-size, tsc --noEmit clean; clippy, cargo test -p fin-sandbox and vitest NOT run (heavy queue held by the merge runner >4 h); rerun them, and the regression tests against the pre-fix code.

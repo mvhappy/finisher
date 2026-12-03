@@ -4314,11 +4314,12 @@ export interface AgentInput {
   libraryRoots?: string[];
   mode: AgentMode;
   /**
-   * The launched program's package manifest, resolved (Codex's `codex-package.json`, #831):
-   * Codex's resolver tests it to find its package, and so the `helper` it starts. Like
-   * `helper`, a hole in the harness's own denied CLI home only where `program`'s Codex looks
-   * for it (`<package>/codex-package.json`, the package by the program's folder), on
-   * `program`'s terms; anywhere else it is an ordinary toolchain.
+   * The launched program's package manifest at its own path, never resolved (Codex's
+   * `codex-package.json`, #831): Codex's resolver tests it to find its package, and so the
+   * `helper` it starts. Only where `program`'s Codex looks for it (`<package>/codex-package.json`,
+   * the package by the program's folder), never a toolchain, always granted as one regular
+   * file (a file root); inside the harness's own denied CLI home also with one link, like
+   * `helper`, and never in any other denied path.
    */
   packageManifest?: string;
   /**

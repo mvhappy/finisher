@@ -34,9 +34,10 @@
 //   and 0.172.0's were searched), so the release is the `codex`'s package's `codex-package.json`,
 //   and the host must be that package's: its own file (links followed) inside it and in no other
 //   package (`hostPlacement`). `PROVIDER_UNAVAILABLE {reason: codeModeHostMismatch, at, version}`
-//   (with `reported` for another release) when the manifest is a link, names no semver release
-//   (empty, malformed, no `version`) or another core than `codex --version`'s, or the host lies in
-//   another package (a cross-package link) or outside the `codex`'s. That catches a `codex`
+//   (with `reported` for another release) when the manifest is a link, names no whole semver
+//   release (empty, malformed, no `version`, `0.167.0garbage`) or another core than `codex
+//   --version`'s, or the host lies in another package (a cross-package link) or outside the
+//   `codex`'s; on Windows also when a manifest Codex rejected lies beside a `codex` of no package. That catches a `codex`
 //   replaced by another release in a package, not a host file copied in from another release; an
 //   install without a manifest (and a host in no package) is checked for presence only.
 //
