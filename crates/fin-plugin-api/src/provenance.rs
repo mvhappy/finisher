@@ -7,7 +7,7 @@
 //! refuses anything else). `fin-registry` and `fin-node` convert their own source enums to
 //! [`SourceClass`] in one `provenance.rs` each and call these.
 
-use crate::manifest::PluginId;
+use crate::manifest::{LOCAL_USER_PACK, PluginId};
 use crate::validate::SourceClass;
 
 /// §2.3 "Publisher scopes": why `id` may not come from `source`, if it may not (the reserved
@@ -79,6 +79,13 @@ pub fn third_party_code(source: SourceClass) -> bool {
 /// opens the command names' re-pointing window, `fin-registry::plan::names`).
 pub fn registry_update(source: SourceClass) -> bool {
     source == SourceClass::Registry
+}
+
+/// §2.3 "Key chords": whether the `ui.keybindings` of plugin `id` from `source` may rebind a
+/// reserved chord. Only the person's own `@local/user` bindings may (fc §5.5); `@local/server`, every
+/// keymap and every other source may not.
+pub fn binds_reserved_chords(id: &PluginId, source: SourceClass) -> bool {
+    source == SourceClass::Local && id.to_string() == LOCAL_USER_PACK
 }
 
 /// §2.3 "Model download origins": where a model of a plugin from `source` may be fetched.

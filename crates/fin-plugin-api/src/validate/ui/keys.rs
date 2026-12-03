@@ -30,7 +30,7 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-use super::super::{Invalid, SourceClass, ValidateCtx};
+use super::super::{Invalid, ValidateCtx};
 use super::keymap_graph;
 use super::tree::{esc, when};
 use crate::content_ref::is_content_name;
@@ -40,7 +40,8 @@ use crate::manifest::ui::context::{PathClass, classify, dotted, is_context_id_pa
 use crate::manifest::ui::expr::Expr;
 use crate::manifest::ui::keys::{Keybinding, Keymap, MAX_KEYMAPS, MenuEntry, is_menu_where};
 use crate::manifest::ui::vocab::Bind;
-use crate::manifest::{CommandContribution, LOCAL_USER_PACK, Manifest, PluginId};
+use crate::manifest::{CommandContribution, Manifest, PluginId};
+use crate::provenance;
 
 const UI: &str = "/contributes/ui";
 
@@ -51,8 +52,7 @@ pub(super) fn check(
 ) -> BTreeSet<(String, Option<String>)> {
     let mut seen_chords = BTreeSet::new();
     // Only the person's own bindings may rebind a reserved chord (fc §2.3, §5.5).
-    let person_bindings =
-        ctx.source == SourceClass::Local && m.id.to_string() == LOCAL_USER_PACK;
+    let person_bindings = provenance::binds_reserved_chords(&m.id, ctx.source);
     let Some(ui) = &m.contributes.ui else {
         return seen_chords;
     };

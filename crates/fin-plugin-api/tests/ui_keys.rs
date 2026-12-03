@@ -1287,8 +1287,10 @@ fn local_user_pack_bindings_may_take_reserved_chords() {
             .iter()
             .map(|k| Feature::Kind(*k).id()),
     );
-    let pack = |id: &str, ui: Value, preview: &[&str]| set(content_with_ui(ui, preview), "/id", json!(id));
-    let bindings = json!({ "keybindings": [{ "chord": "shift+mod+p", "action": "transport.stop" }] });
+    let pack =
+        |id: &str, ui: Value, preview: &[&str]| set(content_with_ui(ui, preview), "/id", json!(id));
+    let bindings =
+        json!({ "keybindings": [{ "chord": "shift+mod+p", "action": "transport.stop" }] });
 
     let v = pack(LOCAL_USER_PACK, bindings.clone(), &["ui.keybindings"]);
     assert!(check_with(&v, &files(), &local).is_ok());

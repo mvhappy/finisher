@@ -279,6 +279,13 @@
       "why": "the source names on the wire and their parse; a local source is content only"
     },
     {
+      "path": "crates/fin-plugin-api/src/provenance.rs",
+      "rule": "P2",
+      "sites": 1,
+      "row": "keyChords",
+      "why": "reserved chords are rebindable by the person's own @local/user bindings only"
+    },
+    {
       "path": "crates/fin-plugin-api/src/manifest/id.rs",
       "rule": "P4",
       "sites": 6,
