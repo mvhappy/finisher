@@ -28,6 +28,53 @@ use fin_media::{ColourTags, Rotation, Size, frame_at};
 
 use crate::support::{Job, bound_dir, bound_file, write_manifest};
 
+/// `p` as the disk spells it: on Windows its canonical path in Windows' own form (each 8.3
+/// short name, such as a CI runner's `C:\Users\RUNNER~1` temp folder, expanded and each
+/// component in its on-disk case; never `canonicalize`'s `\\?\` form), as `finisherd` hands
+/// out every worker path (#870): a contained worker's opens need the exact on-disk spelling.
+/// Elsewhere `p` itself.
+pub fn on_disk(p: &Path) -> PathBuf {
+    if cfg!(windows) {
+        let full = std::fs::canonicalize(p).unwrap();
+        PathBuf::from(without_verbatim(&full.to_string_lossy()))
+    } else {
+        p.to_path_buf()
+    }
+}
+
+/// A verbatim drive or share path (`\\?\C:\…`, `\\?\UNC\server\share\…`) in Windows'
+/// own form; any other path (a volume GUID path has no plain form) as it is.
+pub fn without_verbatim(s: &str) -> String {
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    match s.strip_prefix(r"\\?\") {
+        Some(rest)
+            if rest.as_bytes().get(1) == Some(&b':')
+                && rest.as_bytes()[0].is_ascii_alphabetic() =>
+        {
+            rest.to_owned()
+        }
+        _ => s.to_owned(),
+    }
+}
+
+#[test]
+fn a_verbatim_path_is_given_in_windows_own_form() {
+    assert_eq!(
+        without_verbatim(r"\\?\C:\Users\runneradmin\AppData\Local\Temp\.tmp1"),
+        r"C:\Users\runneradmin\AppData\Local\Temp\.tmp1"
+    );
+    assert_eq!(without_verbatim(r"\\?\UNC\nas\share\sd"), r"\\nas\share\sd");
+    for kept in [
+        r"\\?\Volume{0b1c2d3e-0000-0000-0000-100000000000}\sd",
+        r"C:\Users\RUNNER~1\x",
+        "/tmp/x",
+    ] {
+        assert_eq!(without_verbatim(kept), kept);
+    }
+}
+
 pub const CLIP_FRAMES: u32 = 64;
 pub const CLIP_SIZE: Size = Size::new(320, 180);
 /// Every look renders at this size (the 1920×1080 timeline at a third).
@@ -357,7 +404,8 @@ impl Fixture {
     /// fixture's): a VFR or edit-listed clip, say.
     pub fn with_clip(spec: ClipSpec) -> Fixture {
         let dir = tempfile::tempdir().unwrap();
-        let av1 = dir.path().join("pattern.mp4");
+        let base = on_disk(dir.path());
+        let av1 = base.join("pattern.mp4");
         let spec = ClipSpec {
             frames: CLIP_FRAMES,
             size: CLIP_SIZE,
@@ -365,7 +413,7 @@ impl Fixture {
             ..spec
         };
         std::fs::write(&av1, pattern_clip(&spec).unwrap()).unwrap();
-        let h264 = dir.path().join("other.mp4");
+        let h264 = base.join("other.mp4");
         std::fs::write(&h264, h264_file()).unwrap();
         let video = |w, h| VideoInfo {
             width: w,
