@@ -152,7 +152,7 @@ describe("a person's per-project hook stop", () => {
 });
 
 describe("plugin.project.set with hooks", () => {
-  const harness = (guards: boolean) => {
+  const harness = (guards: boolean | (() => boolean)) => {
     const audit: AuditInput[] = [];
     const stopped: Array<{ id: string; projectId: string }> = [];
     const snapshot: Snapshot = { kernel: KERNEL_KEYS, packs: [], server: {}, user: {}, managed: {}, activeProfiles: [] };
@@ -167,16 +167,16 @@ describe("plugin.project.set with hooks", () => {
       presentOf: () => true,
       authorizedDir: () => undefined,
       audit: { append: (a) => void audit.push(a) },
-      hooks: { guards: () => guards, stop: (id, projectId) => Effect.sync(() => void stopped.push({ id, projectId })) },
+      hooks: { guards: typeof guards === "function" ? guards : () => guards, stop: (id, projectId) => Effect.sync(() => void stopped.push({ id, projectId })) },
     });
-    return { h, audit, stopped };
+    return { h, audit, stopped, store };
   };
 
   test("blocking_hook_disable_needs_typed_id: audited plugin.project.disable {hooks: true}, the list says so", async () => {
     const { h, audit } = harness(true);
     const listed = await Effect.runPromise(h["plugin.project.list"]({ projectId: P }, {}));
     expect(listed.plugins[0]).toMatchObject({ id: GATE, blockingHooks: true });
-    const off = await Effect.runPromise(h["plugin.project.set"]({ projectId: P, id: GATE, enabled: false }, {}));
+    const off = await Effect.runPromise(h["plugin.project.set"]({ projectId: P, id: GATE, enabled: false, confirm: GATE }, {}));
     expect(off.pluginProject).toMatchObject({ offered: false, blockingHooks: true });
     expect(audit).toEqual([expect.objectContaining({ kind: "plugin.project.disable", details: { rpc: "plugin.project.set", pluginId: GATE, projectId: P, hooks: true } })]);
     // Switching it back on is a plain enable.
@@ -202,12 +202,40 @@ describe("plugin.project.set with hooks", () => {
         audit,
         hooks: { guards: () => true, stop: () => Effect.void },
       });
-      await Effect.runPromise(h["plugin.project.set"]({ projectId: P, id: GATE, enabled: false }, {}));
+      await Effect.runPromise(h["plugin.project.set"]({ projectId: P, id: GATE, enabled: false, confirm: GATE }, {}));
       const [row] = audit.list({ kind: "plugin.project.disable" }).entries;
       expect(row?.details).toEqual({ rpc: "plugin.project.set", pluginId: GATE, projectId: P, hooks: true });
     } finally {
       await control.close();
     }
+  });
+
+  test("blocking_hook_disable_needs_typed_id: the server holds the guard state now, not the one the console saw", async () => {
+    // The console listed it without a guard; an update adds one before the set reaches the server.
+    let guarding = false;
+    const { h, audit, stopped, store } = harness(() => guarding);
+    const listed = await Effect.runPromise(h["plugin.project.list"]({ projectId: P }, {}));
+    expect(listed.plugins[0]).not.toHaveProperty("blockingHooks");
+    guarding = true;
+    const refusal = async (confirm?: string) => {
+      const exit = await Effect.runPromiseExit(h["plugin.project.set"]({ projectId: P, id: GATE, enabled: false, ...(confirm === undefined ? {} : { confirm }) }, {}));
+      if (Exit.isSuccess(exit)) throw new Error("expected a refusal");
+      return (exit.cause.reasons.find((r) => r._tag === "Fail") as unknown as { error: FinError }).error;
+    };
+    for (const confirm of [undefined, "@dev/other"]) {
+      const why = await refusal(confirm);
+      expect([why.code, why.details]).toEqual(["CONFIRMATION_REQUIRED", { reason: "blockingHooks", tag: "plugin.project.set" }]);
+    }
+    // Refused before anything: no write, no audit, no stop.
+    expect(store.get(P, GATE)).toBeUndefined();
+    expect(audit).toEqual([]);
+    expect(stopped).toEqual([]);
+    // The id typed back covers it.
+    await Effect.runPromise(h["plugin.project.set"]({ projectId: P, id: GATE, enabled: false, confirm: GATE }, {}));
+    expect(store.get(P, GATE)).toMatchObject({ enabled: false });
+    expect(audit[0]).toMatchObject({ kind: "plugin.project.disable" });
+    // On never needs it.
+    await Effect.runPromise(h["plugin.project.set"]({ projectId: P, id: GATE, enabled: true }, {}));
   });
 
   test("a plugin with no blocking handler: plugin.disable, as before", async () => {
@@ -230,7 +258,7 @@ describe("plugin.project.set with hooks", () => {
 
 describe("console: plugin project set", () => {
   /** A console connection whose plugin answers `blockingHooks`; the calls it was sent. */
-  const connection = (blockingHooks: boolean) => {
+  const connection = (blockingHooks: boolean, guardsAtServer = blockingHooks) => {
     const calls: Array<{ tag: string; payload: Record<string, unknown> }> = [];
     const entry = (enabled: boolean) => ({ id: GATE, offered: enabled, narrowedBy: enabled ? [] : [{ by: "person" }], ...(blockingHooks ? { blockingHooks: true } : {}) });
     const c: ConsoleConnection = {
@@ -238,7 +266,10 @@ describe("console: plugin project set", () => {
         calls.push({ tag, payload: payload as Record<string, unknown> });
         if (tag === "console.challenge") return { ok: true, value: { code: "c", expiresAt: 0 } } as never;
         if (tag === "plugin.project.list") return { ok: true, value: { projectId: P, plugins: [entry(true)] } } as never;
-        const p = payload as { enabled: boolean };
+        const p = payload as { enabled: boolean; confirm?: string };
+        if (!p.enabled && guardsAtServer && p.confirm !== GATE) {
+          return { ok: false, error: { code: "CONFIRMATION_REQUIRED", message: "m", details: { reason: "blockingHooks", tag: "plugin.project.set" } } } as never;
+        }
         return { ok: true, value: { projectId: P, pluginProject: entry(p.enabled) } } as never;
       },
       stream: () => ({ done: Promise.resolve({ ok: true, value: undefined } as never), stop: () => undefined }),
@@ -267,8 +298,21 @@ describe("console: plugin project set", () => {
     expect(typed.code).toBe(0);
     expect(typed.who.asked).toEqual(["Type the plugin's id to confirm: "]);
     expect(typed.who.shown.join("\n")).toContain("its hooks stop");
-    expect(calls.at(-1)).toEqual({ tag: "plugin.project.set", payload: { projectId: P, id: GATE, enabled: false, challenge: "c" } });
+    expect(calls.at(-1)).toEqual({ tag: "plugin.project.set", payload: { projectId: P, id: GATE, enabled: false, confirm: GATE, challenge: "c" } });
     expect(typed.out).toContain("off");
+  });
+
+  test("blocking_hook_disable_needs_typed_id: a guard added after the list is typed back, then resent", async () => {
+    const { c, calls } = connection(false, true);
+    const done = await run(["project", "set", P, GATE, "off"], c);
+    expect(done.code).toBe(0);
+    expect(done.who.asked).toEqual(["Proceed? [y/N] ", "Type the plugin's id to confirm: "]);
+    const sets = calls.filter((x) => x.tag === "plugin.project.set").map((x) => x.payload.confirm);
+    expect(sets).toEqual([undefined, GATE]);
+    // A y is not enough for the second question: nothing more is sent.
+    const again = connection(false, true);
+    expect((await run(["project", "set", P, GATE, "off"], again.c, person("y", "y"))).code).toBe(7);
+    expect(again.calls.filter((x) => x.tag === "plugin.project.set")).toHaveLength(1);
   });
 
   test("on, or a plugin without a blocking handler: a y is enough", async () => {

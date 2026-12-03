@@ -265,7 +265,15 @@ async function project(ctx: CommandContext, rest: ReadonlyArray<string>): Promis
         ? `This switches ${id} off for ${where}: its commands and content are hidden there, and its hooks stop there too, including a handler that guards a blocking event.`
         : `This switches ${id} off for ${where}: its commands, content and hooks stop there.`;
     await ask(ctx.prompt, what, !enabled && guards ? typeName("plugin's id", id) : proceed, "plugin.project.set");
-    return withChallenge<{ pluginProject: PluginProjectEntry }>(c, "plugin.project.set", { projectId, id, enabled });
+    const body = { projectId, id, enabled, ...(!enabled && guards ? { confirm: id } : {}) };
+    try {
+      return await withChallenge<{ pluginProject: PluginProjectEntry }>(c, "plugin.project.set", body);
+    } catch (e) {
+      // An update added a guard since the list: the server asks for the id typed back, once.
+      if (!(e instanceof ConsoleError && e.error.code === "CONFIRMATION_REQUIRED" && (e.error.details as { reason?: unknown } | undefined)?.reason === "blockingHooks" && body.confirm === undefined)) throw e;
+      await ask(ctx.prompt, `${id} now guards a blocking event: switching it off for ${where} stops that guard there too.`, typeName("plugin's id", id), "plugin.project.set");
+      return withChallenge<{ pluginProject: PluginProjectEntry }>(c, "plugin.project.set", { ...body, confirm: id });
+    }
   });
   const entry = set.pluginProject;
   ctx.output.out(`${safe(entry.id)} is now ${enabled ? "on" : "off"} for project ${safe(projectId)}${entry.offered ? "." : `; it is not offered there (${entry.narrowedBy.map((n) => n.by).join(", ")}).`}`);

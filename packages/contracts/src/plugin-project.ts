@@ -24,7 +24,18 @@ const ProjectId = Schema.String.check(Schema.isPattern(AUDIT_ID_PATTERN));
  * `plugin.enable` with the project; an off of a plugin with a handler on a blocking event is
  * `plugin.project.disable {hooks: true}` (the console asks for its id typed back).
  */
-export const PluginProjectSetPayload = Schema.Struct({ projectId: ProjectId, id: PluginIdSchema, enabled: Schema.Boolean, challenge: ChallengeField });
+export const PluginProjectSetPayload = Schema.Struct({
+  projectId: ProjectId,
+  id: PluginIdSchema,
+  enabled: Schema.Boolean,
+  /**
+   * The plugin's id typed back by the person (Task 11b): required for an off of a plugin that
+   * declares a handler on a blocking event now, else refused `CONFIRMATION_REQUIRED {reason:
+   * blockingHooks}`; ignored otherwise.
+   */
+  confirm: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(128))),
+  challenge: ChallengeField,
+});
 export type PluginProjectSetRequest = typeof PluginProjectSetPayload.Type;
 
 /**

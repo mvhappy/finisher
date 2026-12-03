@@ -9,7 +9,9 @@
 //   plugin's hook handlers for the project's events (`customise/hook-stops.ts`, Task 11b); pins
 //   are not read or written. Audited `plugin.disable` or `plugin.enable` with the project and
 //   `rpc: plugin.project.set`; an off of a plugin that declares a handler on a blocking event is
-//   `plugin.project.disable {…, hooks: true}` (the console asks for its id typed back first). An
+//   `plugin.project.disable {…, hooks: true}`, and needs the plugin's id typed back as `confirm`:
+//   the server decides whether it guards now, so a confirmation given before an update added a
+//   guard is refused (`CONFIRMATION_REQUIRED {reason: blockingHooks}`, nothing written). An
 //   off then stops the plugin's processes that served the project (`hooks.stop`: its queued jobs
 //   there fail `PLUGIN_NOT_ENABLED_FOR_PROJECT {by: person}`, its running ones are cancelled).
 //   Once written and audited it answers success: the plugin's entry read again, or, when that
@@ -78,7 +80,7 @@ export function projectHandlers(d: ProjectHandlerDeps) {
         Effect.map(d.enablement.offer(projectId, { captured: d.authorizedDir(options, projectId) }), (o) => ({ projectId, plugins: o.all().map(entry) })),
       ),
 
-    "plugin.project.set": ({ projectId, id, enabled }: { readonly projectId: string; readonly id: string; readonly enabled: boolean }, options: object) =>
+    "plugin.project.set": ({ projectId, id, enabled, confirm }: { readonly projectId: string; readonly id: string; readonly enabled: boolean; readonly confirm?: string }, options: object) =>
       d.guard(
         "plugin.project.set",
         Effect.gen(function* () {
@@ -88,6 +90,17 @@ export function projectHandlers(d: ProjectHandlerDeps) {
           }
           if (!d.installed(id)) return yield* Effect.fail(finError("PLUGIN_NOT_INSTALLED", `${id} is not installed`, { id }, "install it first, or name an installed plugin"));
           const guarding = !enabled && guards(id);
+          // The guard state now, not the one the caller saw: an off that lifts a guard takes the id typed back.
+          if (guarding && confirm !== id) {
+            return yield* Effect.fail(
+              finError(
+                "CONFIRMATION_REQUIRED",
+                `${id} guards a blocking event: switching it off for the project stops that guard there, so it takes the plugin's id typed back`,
+                { reason: "blockingHooks", tag: "plugin.project.set" },
+                `confirm with the plugin's id: finisherd plugin project set ${projectId} ${id} off`,
+              ),
+            );
+          }
           const written = yield* Effect.try({ try: () => d.people.set(projectId, id, enabled, `${p.kind}:${p.id}`), catch: toFinError });
           const kind = enabled ? "plugin.enable" : guarding ? "plugin.project.disable" : "plugin.disable";
           d.audit.append({ kind, principal: { kind: p.kind, id: p.id }, outcome: "ok", details: { rpc: "plugin.project.set", pluginId: id, projectId, ...(guarding ? { hooks: true } : {}) } });
