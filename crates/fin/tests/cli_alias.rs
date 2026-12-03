@@ -6,7 +6,7 @@
 //! `SKIPPED <test>: <reason>` and passes when Node or fin-node is missing, unless
 //! `FIN_REQUIRE_SERVER=1`).
 
-mod support;
+use crate::support;
 
 use std::path::Path;
 

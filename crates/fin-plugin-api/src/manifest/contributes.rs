@@ -14,6 +14,8 @@ use serde_json::Value;
 use super::analyzers::AnalyzerContribution;
 use super::customise::{ProfileContribution, SettingContribution, SuggestionContribution};
 use super::file_commands::FileCommandContribution;
+use super::id::PluginId;
+use super::slots::SlotContribution;
 use super::ui::UiContributions;
 use crate::contribution::ContributionKind;
 use crate::protocol::{HookEvent, HookOnTimeout};
@@ -261,6 +263,9 @@ pub struct Contributes {
     /// Skill files (8J Task 8): package paths of `fin guide` Markdown files, named by their own
     /// `slug`. `Some` whenever the key is present.
     pub skills: Option<Vec<String>>,
+    /// The plugin's own slots (fc §3.7, plan 8H Task 11): `Some` whenever the key is present, as
+    /// `hooks`; refused until the host announces `kind:slots` (8H Task 13).
+    pub slots: Option<Vec<SlotContribution>>,
     unsupported: Vec<String>,
 }
 
@@ -268,6 +273,15 @@ impl Contributes {
     /// Keys present in the manifest that this crate has no type for, sorted.
     pub fn unsupported(&self) -> &[String] {
         &self.unsupported
+    }
+
+    /// The qualified identities of the plugin's own slots, in declaration order.
+    pub fn slot_ids(&self, plugin: &PluginId) -> Vec<String> {
+        self.slots
+            .iter()
+            .flatten()
+            .map(|s| s.qualified(plugin))
+            .collect()
     }
 
     /// The typed kinds with at least one entry.
@@ -311,6 +325,9 @@ impl Contributes {
         }
         if self.file_commands.is_some() {
             v.push(ContributionKind::FileCommands);
+        }
+        if self.slots.is_some() {
+            v.push(ContributionKind::Slots);
         }
         if let Some(ui) = &self.ui {
             v.extend(ui.kinds());
@@ -364,6 +381,9 @@ impl Serialize for Contributes {
         }
         if let Some(f) = &self.file_commands {
             m.serialize_entry(ContributionKind::FileCommands.key(), f)?;
+        }
+        if let Some(x) = &self.slots {
+            m.serialize_entry(ContributionKind::Slots.key(), x)?;
         }
         if let Some(ui) = &self.ui {
             m.serialize_entry("ui", ui)?;
@@ -438,6 +458,12 @@ impl<'de> Deserialize<'de> for Contributes {
                             .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
                     );
                 }
+                "slots" => {
+                    c.slots = Some(
+                        serde_json::from_value(value)
+                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
+                    );
+                }
                 "profiles" => {
                     c.profiles = Some(
                         serde_json::from_value(value)
@@ -503,6 +529,18 @@ struct ContributesSchema {
     /// File commands, once the host announces `kind:fileCommands`.
     #[serde(default)]
     file_commands: Vec<FileCommandContribution>,
+    /// The plugin's own slots, once the host announces `kind:slots`.
+    #[serde(default)]
+    slots: Vec<SlotContribution>,
+    /// Role files (package paths), once the host announces `kind:roles` (8J Task 9).
+    #[serde(default)]
+    roles: Vec<String>,
+    /// Saved-prompt files (package paths), once the host announces `kind:prompts` (8J Task 10).
+    #[serde(default)]
+    prompts: Vec<String>,
+    /// Skill files (package paths, `<slug>.md`), once the host announces `kind:skills` (8J Task 11).
+    #[serde(default)]
+    skills: Vec<String>,
 }
 
 impl JsonSchema for Contributes {

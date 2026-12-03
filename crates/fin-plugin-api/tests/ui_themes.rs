@@ -2,7 +2,7 @@
 //! contrast lint, and the `ui.theme` class-V key consumer (plan 8K Task 4; first-class spec §4.3,
 //! §5.6, §5.16, §9).
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 

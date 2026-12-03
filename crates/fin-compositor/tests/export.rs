@@ -3,7 +3,7 @@
 //! the template's frame (`letterbox`), checked against `nv12::from_rgb`, the T0 goldens (which
 //! the export pass never changes) and, on the adapter `FIN_GPU` picks, the GPU render (T1).
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, HashMap};
 

@@ -2,7 +2,7 @@
 //! global ones included, without dashes, sorted. Committed as `packages/contracts/fin-flags.json`
 //! (`scripts/check-registry.mjs`), from which `pnpm regen` mirrors fin-core's `CLI_FLAGS`.
 
-mod support;
+use crate::support;
 
 use support::{assert_error, fin, ok, real_tempdir};
 

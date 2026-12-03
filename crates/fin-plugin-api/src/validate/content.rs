@@ -229,11 +229,7 @@ pub struct UiOnlySoleWarning {
 /// agent-callable read command (`writes: false` with `agent` audience); an unrelated analyzer,
 /// slot, or read command therefore suppresses the warning until output/source metadata exists.
 pub fn ui_only_sole_warnings(m: &Manifest) -> Vec<UiOnlySoleWarning> {
-    let has_slots = m.contributes.kinds().contains(&ContributionKind::Slots)
-        || m.contributes
-            .unsupported()
-            .iter()
-            .any(|k| k == ContributionKind::Slots.key());
+    let has_slots = m.contributes.kinds().contains(&ContributionKind::Slots);
     let has_agent_read_command = m
         .contributes
         .commands

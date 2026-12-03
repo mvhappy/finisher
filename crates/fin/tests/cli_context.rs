@@ -5,7 +5,7 @@
 //! ledger's kinds and the run's call caps (no render minutes, OD10). Both are reads: `--dry-run`
 //! changes nothing, `--idem-key` is the flag guard's `USAGE`.
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 

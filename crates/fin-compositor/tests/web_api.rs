@@ -5,7 +5,7 @@
 
 #![cfg(not(target_os = "wasi"))]
 
-mod common;
+use crate::common;
 
 use std::fmt::Write as _;
 

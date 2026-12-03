@@ -31,7 +31,9 @@ import { invalidateCodexDetection } from "./codex/detect.ts";
 import { agentContext, type ContextProjects } from "./context.ts";
 import { evalTagRefusal } from "./eval-tag.ts";
 import { agentNote } from "./notes.ts";
+import { guideTopics } from "./definitions/skills.ts";
 import { BUNDLED_TOPICS, guide } from "./guide.ts";
+import { isAgentCaller } from "../plugins/host/command-data.ts";
 import type { BranchReach } from "./reach.ts";
 import { type ReadAt, readAtFor } from "./read-at.ts";
 import { rollbackGuard } from "./rollback.ts";
@@ -141,7 +143,8 @@ export function agentHandlers(deps: AgentRpcDeps) {
         if (parent === undefined) {
           // A co-writer is a running session's child (arch D42): a person has no branch to share.
           if (req.coWriter === true) return Effect.fail(finError("INVALID_REQUEST", "only a running session adds a co-writer of its own branch", { field: "coWriter", reason: "noParent" }, "start it without coWriter"));
-          return withHookWarnings(req.projectId, runtime.start(req, p, metaOf(options), undefined, undefined, readAt(p)));
+          // The caller's view of the roles is the chain's (an agent's process with a person's key sees as an agent).
+          return withHookWarnings(req.projectId, runtime.start(req, p, metaOf(options), undefined, undefined, readAt(p), isAgentCaller(options)));
         }
         if (req.base !== undefined) return Effect.fail(finError("INVALID_REQUEST", "a child starts from its parent's branch", { field: "base", reason: "subagent" }, "spawn it without base"));
         if (req.prompt === undefined || req.prompt.trim() === "") return Effect.fail(finError("INVALID_REQUEST", "a child starts with a brief", { field: "prompt", reason: "subagent" }, "spawn it with a brief (`fin agent spawn --brief`)"));
@@ -280,12 +283,12 @@ export function agentHandlers(deps: AgentRpcDeps) {
           return yield* sync(() => selfView(store, s));
         }),
       ),
-    // 7G Task 8: a session's role's topics, a person's every topic (`guide.ts`).
+    // 7G Task 8: a session's role's topics, a person's every topic (`guide.ts`); the packs' topics are read now, an agent's without a developer pack's (8J Task 11).
     "agent.guide": ({ topic }: { readonly projectId: string; readonly topic?: string }, options: Options) =>
       guard("agent.guide", Effect.suspend(() => {
         const p = by(options);
         const s = isAgentSession(p) ? store.get(p.id) : undefined;
-        return guide(BUNDLED_TOPICS, s === undefined ? undefined : (agents.roles.get(s.role) ?? agents.roles.get(BUNDLED_DEFAULT_ROLE)), topic);
+        return guide(guideTopics(BUNDLED_TOPICS, agents.packContent, { agent: isAgentCaller(options) }), s === undefined ? undefined : (agents.roleCatalogue.ofSession(s).role ?? agents.roles.get(BUNDLED_DEFAULT_ROLE)), topic);
       })),
     // The owner's settings (`admin.ts`).
     "agent.key.set": (req: { provider: string; key: string; label?: string; projectId?: string }, options: Options) =>

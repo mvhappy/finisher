@@ -1,8 +1,8 @@
 //! `fin drop` against a real `finisherd` (5E plan Task 5, spec §8.3). Tests that need the server
 //! print `SKIPPED <test>: <reason>` and pass when Node or fin-node is missing.
 
-mod minted;
-mod support;
+use crate::minted;
+use crate::support;
 
 use std::ffi::OsStr;
 use std::path::PathBuf;
