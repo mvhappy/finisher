@@ -44,8 +44,15 @@ pub fn load_valid_with_plugins(
     // Read as the server reads it (fin-node `manifest_file`): a file spelt exactly, never a FIFO;
     // a case alias that resolves on APFS or NTFS is missing there, so it is here too.
     let Some(bytes) = LinkFreeDirFiles(dir).read(fin_plugin_api::MANIFEST_FILE) else {
-        if let Err(e) = std::fs::symlink_metadata(&path) {
-            return Err(CliError::io("read", &path, e));
+        match std::fs::symlink_metadata(&path) {
+            Err(e) => return Err(CliError::io("read", &path, e)),
+            // Spelt exactly and a file, yet not read (EACCES): the IO error, as the server's.
+            Ok(m) if m.is_file() => {
+                if let Err(e) = std::fs::read(&path) {
+                    return Err(CliError::io("read", &path, e));
+                }
+            }
+            Ok(_) => {}
         }
         let mut e = CliError::new(
             "PLUGIN_MANIFEST_INVALID",
