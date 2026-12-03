@@ -19,8 +19,18 @@ export function checkExportOutput(path, report, maxBytes) {
 }
 
 /** Whether a destination holds the reported file; see `media-export.d.ts`. */
-export function exportFileMatches(path, bytes, blake3, cancel) {
-  return call(native.exportFileMatches(path, bytes, blake3, cancel ?? null));
+export function exportFileMatches(path, bytes, blake3, cancel, options) {
+  return call(native.exportFileMatches(path, bytes, blake3, cancel ?? null, options ?? null));
+}
+
+/** Whether any entry exists at a pinned destination; see `media-export.d.ts`. */
+export function exportEntryExists(path, options) {
+  return call(native.exportEntryExists(path, options));
+}
+
+/** Handle-relative start-up sweep of commit temporaries; see `media-export.d.ts`. */
+export function sweepExportTemps(path, pid, options) {
+  return call(native.sweepExportTemps(path, pid, options ?? null));
 }
 
 /** An upper bound of an export's size cap from its params; see `media-export.d.ts`. */

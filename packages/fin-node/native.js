@@ -1,9 +1,10 @@
 // Loads the fin-node napi binding (crates/fin-node) and adapts its errors; shared by index.js
 // and jobhost.js.
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { loadNative } from "./loader.js";
+import { checkNativeSources } from "./source-stamp.js";
 
 const require = createRequire(import.meta.url);
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -13,7 +14,11 @@ export const binaryDir = process.env.FIN_NODE_BINARY_DIR ? `${process.env.FIN_NO
 /** Must match `ERROR_PREFIX` in crates/fin-node/src/lib.rs. */
 const ERROR_PREFIX = "FIN_CORE_ERROR:";
 
-export const native = loadNative({ dir: binaryDir, platform: process.platform, arch: process.arch, exists: existsSync, load: require });
+/** The checkout this package sits in, when it is one (`crates/` there): its binary must match its sources (#1103). */
+const repo = fileURLToPath(new URL("../../", import.meta.url));
+const verify = (dir) => checkNativeSources({ dir, repo, exists: existsSync, readFile: (p) => readFileSync(p, "utf8") });
+
+export const native = loadNative({ dir: binaryDir, platform: process.platform, arch: process.arch, exists: existsSync, load: require, verify });
 
 /** Turns a rejected native call into an Error carrying the core `code`, `details` and `fix`. */
 export function toFinError(e) {

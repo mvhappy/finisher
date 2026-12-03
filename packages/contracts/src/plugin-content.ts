@@ -21,12 +21,15 @@ export const PackTemplateNameSchema = PackStyleNameSchema;
  * `PLUGIN_DISABLED` (the owner switched it off), and `PLUGIN_MANIFEST_INVALID {reason:
  * contentInvalid}` when its files no longer validate. Caption styles and format templates are
  * read this way; font catalogs are merged into `fonts.catalog`. `NOT_FOUND`'s `details.kind`
- * is the kind asked for.
+ * is the kind asked for. With `projectId` (8I Task 11a), a pack the project does not offer
+ * (fc §4.6) answers `PLUGIN_NOT_ENABLED_FOR_PROJECT {plugin, projectId, by}`.
  */
 export const PluginContentGetPayload = Schema.Struct({
   id: PluginIdSchema,
   kind: Schema.Literals(["captionStyle", "formatTemplate"]),
   name: PackStyleNameSchema,
+  /** For this project (8I Task 11a): a pack not offered there answers `PLUGIN_NOT_ENABLED_FOR_PROJECT {by}`. */
+  projectId: Schema.optionalKey(Schema.String),
 });
 export type PluginContentGetRequest = typeof PluginContentGetPayload.Type;
 

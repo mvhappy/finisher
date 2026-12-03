@@ -19,8 +19,23 @@
 //   `~`, a drive letter) is refused at the project layer; a declared `enum` value is admitted by the
 //   declaration check above.
 
+import { CUSTOMISE_VALUE_JSON_MAX } from "@finisher/contracts";
 import type { AliasKind, KernelKey, SettingContribution } from "@finisher/core-types";
 import { isQualifiedRef, refLooksLikePath, refOk } from "./refs.ts";
+
+/**
+ * Longer as JSON than `customise.get` carries a value (`CUSTOMISE_VALUE_JSON_MAX`): ignored
+ * `tooLarge` at its own layer, by the resolver and the snapshot alike (T10 reviews). Asked only
+ * after the value's shape is checked (`kernelValueProblem`, `settingValueOk`, never recursive); a
+ * value that cannot be measured counts as too large, never as a failed read.
+ */
+export function valueTooLarge(v: unknown): boolean {
+  try {
+    return (JSON.stringify(v) ?? "").length > CUSTOMISE_VALUE_JSON_MAX;
+  } catch {
+    return true;
+  }
+}
 
 /** Why a value does not apply. */
 export type ValueProblem = "invalidValue" | "pathValue";

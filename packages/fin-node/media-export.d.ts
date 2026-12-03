@@ -32,8 +32,26 @@ export declare function exportTemplateSides(facts: RenderFacts, template: Format
  */
 export declare function checkExportOutput(path: string, report: ExportReport, maxBytes: number): Promise<void>;
 
-/** Whether `path` is a regular file (not a link) of `bytes` bytes with BLAKE3 `blake3`: the commit's idempotence check. */
-export declare function exportFileMatches(path: string, bytes: number, blake3: string, cancel?: import("./probe.js").CommitCancel | null): Promise<boolean>;
+/** Pinning options for export destination reads, existence checks and temporary sweeps (#1057). */
+export interface ExportConfineOptions {
+  readonly confineRoot?: string | undefined;
+  readonly confineRootId?: string | undefined;
+}
+
+/** Whether `path` is a regular file (not a link) of `bytes` bytes with BLAKE3 `blake3`: the commit's idempotence check. With `options.confineRoot`, walks without following links and verifies `confineRootId`. */
+export declare function exportFileMatches(
+  path: string,
+  bytes: number,
+  blake3: string,
+  cancel?: import("./probe.js").CommitCancel | null,
+  options?: ExportConfineOptions | null,
+): Promise<boolean>;
+
+/** Whether any entry exists at `path` below `options.confineRoot` (refuses swapped parent folders as `SHM_REFUSED {reason: escapes}`). */
+export declare function exportEntryExists(path: string, options: ExportConfineOptions): Promise<boolean>;
+
+/** Lists and unlinks regular commit-temporary files for `path` and `pid` strictly relative to a no-follow folder walk. */
+export declare function sweepExportTemps(path: string, pid: number, options?: ExportConfineOptions | null): Promise<string[]>;
 
 /**
  * An upper bound of the size cap (Decision 16) of an export of `[from, to)` with `template`, from
