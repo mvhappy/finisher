@@ -985,9 +985,12 @@ mod windows {
         fs::create_dir(f.sources()).unwrap();
         let victim = victim(&f);
         let (sources, moved, v) = (f.sources(), f.root.join("sources.old"), victim.clone());
+        // Nothing holds `sources` yet (only the root is open), so the swap must succeed: the hook
+        // runs on this thread, and a failed swap fails the test.
         hooks::after_root_open(move || {
-            fs::rename(&sources, &moved).unwrap();
-            junction(&sources, &v).unwrap();
+            fs::rename(&sources, &moved).expect("rename the unheld sources");
+            junction(&sources, &v).expect("junction at sources");
+            eprintln!("ancestor_swapped_for_junction_refused: swap Ok");
         });
         let e = f.place(&media(1000, 41), "a.mp4").unwrap_err();
         assert_eq!(e.code, "INGEST_PLACE_REFUSED");
@@ -996,13 +999,16 @@ mod windows {
         assert!(f.stage.join("data").exists(), "nothing moved");
     }
 
-    /// `sources` cannot be swapped for a junction once the temporary is in it: Windows refuses
-    /// to rename a folder while handles are open beneath it (placement holds `sources` and the
-    /// temporary; measured on Windows 11: `ERROR_ACCESS_DENIED`), so there is nothing to redirect
-    /// and the file is placed in `sources`. The swap before `sources` is opened is
-    /// `ancestor_swapped_for_junction_refused`.
+    /// `sources` swapped for a junction once the temporary is in it. The defence that fires on
+    /// Windows is the hold: placement keeps `sources` and the temporary open, and Windows
+    /// refuses to rename a folder with handles open beneath it (measured on Windows 11:
+    /// `ERROR_ACCESS_DENIED`), so the file lands in the real `sources`. Were the rename ever
+    /// allowed, the place still goes through the open `sources` handle: the file lands in the
+    /// moved folder, or the place is refused, and never where the junction leads. The swap
+    /// before `sources` is opened is `ancestor_swapped_for_junction_refused`.
     #[test]
     fn swapped_sources_junction_cannot_redirect() {
+        use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
         let f = fixture();
         fs::create_dir(f.sources()).unwrap();
         let victim = victim(&f);
@@ -1023,11 +1029,26 @@ mod windows {
             0,
             "the victim is untouched"
         );
-        let e = renamed.expect_err("the held sources folder was renamed");
-        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied, "{e}");
-        let p = placed.unwrap();
-        assert!(p.created);
-        assert_eq!(fs::read(f.sources().join(p.name)).unwrap(), bytes);
+        match renamed {
+            Err(e) => {
+                let held = [ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION].map(|c| c as i32);
+                assert!(
+                    e.raw_os_error().is_some_and(|c| held.contains(&c)),
+                    "the swap failed, not because the folder is held: {e}"
+                );
+                let p = placed.unwrap();
+                assert!(p.created);
+                assert_eq!(fs::read(f.sources().join(p.name)).unwrap(), bytes);
+            }
+            Ok(()) => match placed {
+                Ok(p) => assert_eq!(
+                    fs::read(f.root.join("sources.old").join(p.name)).unwrap(),
+                    bytes,
+                    "placed through the held handle, in the moved folder"
+                ),
+                Err(e) => assert_eq!(e.code, "INGEST_PLACE_REFUSED", "{e:?}"),
+            },
+        }
     }
 
     /// The sweep refuses a junction at `sources` and removes nothing where it leads.
