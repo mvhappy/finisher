@@ -129,10 +129,7 @@ fn customise_codes_typed() {
         "PLUGIN_NOT_ENABLED_FOR_PROJECT",
         json!({"plugin": "@acme/x", "by": "managed", "kind": 3}),
     );
-    bad(
-        "PLUGIN_NOT_ENABLED_FOR_PROJECT",
-        json!({"by": "managed"}),
-    );
+    bad("PLUGIN_NOT_ENABLED_FOR_PROJECT", json!({"by": "managed"}));
 }
 
 /// The warnings name the layer they come from: the value order's layers (owner answer 3), `folder`
