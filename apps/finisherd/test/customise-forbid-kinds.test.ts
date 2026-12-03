@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { kindGated } from "../src/agent/definitions/kind-gate.ts";
 import type { PackContent, PackDefinition } from "../src/agent/definitions/pack-content.ts";
 import { plugins0014 } from "../src/control/migrations/plugins/0014.ts";
-import { enablementOf, inputOf, kindForbidden } from "../src/customise/enablement.ts";
+import { enablementOf, inputOf, kindForbidden, managedForbids } from "../src/customise/enablement.ts";
 import { hookStops } from "../src/customise/hook-stops.ts";
 import { Enablement } from "../src/customise/offered.ts";
 import { servedFacts } from "../src/customise/sources.ts";
@@ -151,6 +151,25 @@ describe("the surfaces", () => {
     expect(stop(LOOKS, undefined)).toContain("hooks");
     expect(hookStops({ managed: () => ({ forbid: { kinds: ["hooks"] }, unreadable: true }), person: () => undefined })(TOOLS, P)).toBeUndefined();
     expect(hookStops({ managed: () => FORBID, person: () => undefined })(TOOLS, P)).toBeUndefined();
+  });
+
+  test("managed_forbidden_plugin_serves_no_agent_content (8I review B3): by its pack, no kind forbidden", () => {
+    const def = <T>(pack: string, local: string): PackDefinition<T> => ({ id: `${pack}:${local}`, pack, local, source: "bundled", shortName: true, sha256: "", definition: {} as T });
+    const raw: PackContent = { roles: () => [def<RoleDefinition>(TOOLS, "editor"), def<RoleDefinition>(LOOKS, "critic")], prompts: () => [def<SavedPrompt>(TOOLS, "tidy")], skills: () => [def<Skill>(LOOKS, "cuts")] };
+    const gated = kindGated(raw);
+    const managed: ManagedDoc = { forbid: { plugins: [TOOLS] } };
+    gated.useForbidden((kind, pack) => managedForbids(managed, kind, pack));
+    expect(gated.roles().map((d) => d.id)).toEqual([`${LOOKS}:critic`]);
+    expect(gated.prompts()).toEqual([]);
+    expect(gated.skills()).toHaveLength(1);
+    expect(gated.ungated.roles()).toHaveLength(2);
+  });
+
+  test("managedForbids: the kind, or the plugin (a `/*` entry too); an unreadable file neither", () => {
+    expect(managedForbids({ forbid: { plugins: ["@a/*"] } }, "fontCatalogs", TOOLS)).toBe(true);
+    expect(managedForbids({ forbid: { plugins: [TOOLS] } }, "fontCatalogs", LOOKS)).toBe(false);
+    expect(managedForbids({ forbid: { kinds: ["fontCatalogs"] } }, "fontCatalogs", LOOKS)).toBe(true);
+    expect(managedForbids({ forbid: { plugins: [TOOLS], kinds: ["fontCatalogs"] }, unreadable: true }, "fontCatalogs", TOOLS)).toBe(false);
   });
 
   test("managed_forbids_kind_everywhere: agent content, its build checks unfiltered", () => {

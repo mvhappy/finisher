@@ -122,6 +122,15 @@ export function kindForbidden(snapshot: Pick<Snapshot, "managed">, kind: string)
   return m.unreadable !== true && (m.forbid?.kinds ?? []).includes(kind);
 }
 
+/**
+ * Whether `managed` keeps `pluginId`'s contributions of `kind` from a surface served without an
+ * offer (font catalogs, the agents' pack content): the kind, or the plugin itself, forbidden. An
+ * unreadable file forbids neither here.
+ */
+export function managedForbids(managed: Snapshot["managed"], kind: string, pluginId: string): boolean {
+  return kindForbidden({ managed }, kind) || (managed.unreadable !== true && (managed.forbid?.plugins ?? []).some((e) => namesPlugin(e, pluginId)));
+}
+
 /** `managed`'s kind terms over the snapshot's packs and its switched-off or revoked plugins (`kindsOf` from each manifest). */
 function kindTerms(snapshot: Snapshot): Pick<EnablementInput, "forbiddenKinds" | "kindsOf"> {
   const kinds = snapshot.managed.unreadable === true ? undefined : snapshot.managed.forbid?.kinds;

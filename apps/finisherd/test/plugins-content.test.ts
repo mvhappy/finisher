@@ -12,6 +12,8 @@ import { catalogJson, FontServer, sha256 } from "../../../packages/fin-node/test
 import { type FontsShape, makeFonts } from "../src/fonts.ts";
 import type { FontSink } from "../src/plugins/content.ts";
 import { rpcHandlers as mediaHandlers } from "../src/media/rpc.ts";
+import { managedForbids } from "../src/customise/enablement.ts";
+import type { ManagedDoc } from "../src/customise/types.ts";
 import { advisory, AGENT, as, CONSOLE, code, codeOf, failure, hooks, plugins, run, type Setup } from "./support/plugins-fixture.ts";
 
 const f = plugins();
@@ -96,7 +98,7 @@ describe("font catalogs", () => {
     const builtin = await catalogIds();
     const s = await f.setup({ packages: [fontPack("@acme/fonts", "1.0.0", catalogOf("acme-sans").text)] }, options());
     let forbidden = false;
-    s.plugins.content.useForbiddenKinds((kind) => forbidden && kind === "fontCatalogs");
+    s.plugins.content.useForbidden((kind) => forbidden && kind === "fontCatalogs");
     await install(s, "@acme/fonts");
     // The RPC over this server's fonts and plugins (only what `fonts.catalog` reads).
     const h = mediaHandlers({ fonts, plugins: s.plugins, admin: { control: {} }, guard: (_tag: string, e: unknown) => e } as never);
@@ -106,6 +108,13 @@ describe("font catalogs", () => {
     forbidden = true;
     expect(await listed()).toEqual(builtin);
     forbidden = false;
+    expect(await listed()).toEqual([...builtin, "acme-sans"]);
+    // `managed` forbids the plugin itself, no kind (review B3): its fonts are served from nowhere.
+    let managed: ManagedDoc = {};
+    s.plugins.content.useForbidden((kind, id) => managedForbids(managed, kind, id));
+    managed = { forbid: { plugins: ["@acme/fonts"] } };
+    expect(await listed()).toEqual(builtin);
+    managed = { forbid: { plugins: ["@other/fonts"] } };
     expect(await listed()).toEqual([...builtin, "acme-sans"]);
   });
 

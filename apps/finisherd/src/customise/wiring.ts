@@ -35,7 +35,7 @@ import { projectFileSuggestions } from "../reviews/suggestions.ts";
 import { Effect } from "effect";
 import type { KindGated } from "../agent/definitions/kind-gate.ts";
 import { bareId } from "../plugins/offer-filter.ts";
-import { kindForbidden } from "./enablement.ts";
+import { managedForbids } from "./enablement.ts";
 import { hookStops, projectStop } from "./hook-stops.ts";
 import { Enablement, kindRefused, refusal, staleRecommendations } from "./offered.ts";
 import { stagingDir } from "./confined.ts";
@@ -129,8 +129,10 @@ export function customiseWiring(d: CustomiseWiringDeps): Customise {
   setAnalyzerOffer((projectId) => Effect.map(enablement.offer(projectId, "open"), (o) => (id: string) => (o.kindForbidden("analyzers") ? kindRefused(projectId, bareId(id), "analyzers") : refusal(projectId, o.get(id)))));
   // A kind `managed` forbids, where it is served without an offer (Task 11c): font catalogs (from the
   // next sync: this one, each plugin change and each `fonts.*` read) and the agents' roles, prompts and skills.
-  const forbiddenNow = (kind: string): boolean => kindForbidden({ managed: sources.managedNow() }, kind);
-  d.plugins.content.useForbiddenKinds(forbiddenNow);
+  // A plugin `managed` forbids is served from nowhere, these included (a readable file's: an
+  // unreadable one forbids no kind and no plugin here, as at the hook stops).
+  const forbiddenNow = (kind: string, pluginId: string): boolean => managedForbids(sources.managedNow(), kind, pluginId);
+  d.plugins.content.useForbidden(forbiddenNow);
   Effect.runFork(d.plugins.content.sync());
   d.agent.packContent?.useForbidden(forbiddenNow);
   // A person's per-project off and `managed` stop hook handlers (never a profile or a project file).
