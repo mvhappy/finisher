@@ -10,7 +10,8 @@ import { sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { type CodexDetectDeps, detectCodex, invalidateCodexDetection } from "../src/agent/codex/detect.ts";
-import { checkCodeModeHost, checkCodeModeHostVersion, codeModeHostName, codexLaunchGuard, recheckCodeModeHost } from "../src/agent/codex/host.ts";
+import { checkCodeModeHost, checkCodeModeHostVersion, codeModeHostName, codexLaunchGuard, type HostFs, recheckCodeModeHost } from "../src/agent/codex/host.ts";
+import { NODE_HOST_FS } from "../src/agent/codex/host-resolve.ts";
 import { referenceSchema } from "../src/agent/codex/drift.ts";
 import { type PinDeps, pinnedCodexVersion } from "../src/agent/codex/pin.ts";
 import { openSessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
@@ -260,6 +261,39 @@ describe("concurrent detection returns the evidence its verdict checked (Codex r
 });
 
 describe("the release evidence at launch and in every layout (Codex review of 3bd3cfb15)", () => {
+  test("a_manifest_version_is_a_whole_semver_version", () => {
+    const h = { path: "/a/bin/codex-code-mode-host", codex: "/a/bin/codex", manifest: "/a/codex-package.json" };
+    for (const v of ["1.0.0garbage", "1.0.0.1", " 1.0.0", "1.0.0 ", "v1.0.0", "01.0.0", "1.0.0-", "1.0.0+"]) {
+      const e = thrown(() => checkCodeModeHostVersion(h, "1.0.0", () => JSON.stringify({ version: v })));
+      expect(e?.message, v).toContain("names no release");
+    }
+    for (const v of ["1.0.0", "1.0.0-alpha.1", "1.0.0+build.7"]) expect(() => checkCodeModeHostVersion(h, "1.0.0", () => JSON.stringify({ version: v })), v).not.toThrow();
+  });
+
+  test("a_flat_windows_layout_in_a_bin_folder_with_a_manifest_codex_rejects_is_a_mismatch", () => {
+    // WinGet's flat layout (the manifest beside codex.exe) in a folder named `bin`: a malformed
+    // manifest gave no layout, so the sibling host was taken as a package-less one.
+    const dir = "C:\\w\\bin";
+    const files = new Map<string, string>([
+      [`${dir}\\codex.exe`, ""],
+      [`${dir}\\codex-code-mode-host.exe`, ""],
+      [`${dir}\\codex-package.json`, '{"layoutVersion":1,"entrypoint":"codex.exe","version":"1.0.0"'],
+    ]);
+    const fs: HostFs = { isFile: (p) => files.has(p), isDir: (p) => p === dir, read: (p) => files.get(p), realpath: (p) => (files.has(p) || p === dir ? p : undefined) };
+    const host = checkCodeModeHost(`${dir}\\codex.exe`, { platform: "win32", fs, isFile: fs.isFile });
+    expect(host).toMatchObject({ path: `${dir}\\codex-code-mode-host.exe`, manifestRejected: `${dir}\\codex-package.json` });
+    expect(host.manifest).toBeUndefined();
+    const e = thrown(() => checkCodeModeHostVersion(host, "1.0.0", fs.read));
+    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "codeModeHostMismatch", at: host.path, version: "1.0.0" } });
+    expect(e?.message).toContain("not one Codex accepts");
+    // Well formed, it is WinGet's package: its release is checked.
+    files.set(`${dir}\\codex-package.json`, '{"layoutVersion":1,"entrypoint":"codex.exe","version":"1.0.0"}');
+    const ok = checkCodeModeHost(`${dir}\\codex.exe`, { platform: "win32", fs, isFile: fs.isFile });
+    expect(ok).toMatchObject({ manifest: `${dir}\\codex-package.json` });
+    expect(ok.manifestRejected).toBeUndefined();
+    expect(() => checkCodeModeHostVersion(ok, "1.0.0", fs.read)).not.toThrow();
+  });
+
   test.skipIf(NO_FAKE || WIN)("a_launch_recomputes_the_hosts_package", () => {
     // A codex of no package whose host links to `other/bin`'s, `other` no package at detection.
     const bare = join(tmp, "bare");
@@ -280,5 +314,17 @@ describe("the release evidence at launch and in every layout (Codex review of 3b
     expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "binaryChanged", at: join(bare, HOST) } });
     expect(e?.message).toContain(`another Codex package (${other})`);
     expect(checkCodeModeHost(realpathSync(bin), { platform: process.platform }).foreign).toBe(other);
+  });
+
+  test.skipIf(NO_FAKE || WIN)("a_launch_compares_the_release_apart_from_the_manifests_identity", () => {
+    // The same file (identity unchanged) read as naming another release: refused on the release alone.
+    const p = pkg("release");
+    const checked = checkCodeModeHost(realpathSync(p.bin), { platform: process.platform });
+    const reads = (v: string): HostFs => ({ ...NODE_HOST_FS, read: (f) => (f === p.manifest ? JSON.stringify({ layoutVersion: 1, version: v }) : NODE_HOST_FS.read(f)) });
+    expect(recheckCodeModeHost(checked, process.platform, reads(`${PIN}+other.build`))).toBe(p.host);
+    for (const v of ["0.1.0", `${PIN}garbage`]) {
+      const e = thrown(() => recheckCodeModeHost(checked, process.platform, reads(v)));
+      expect(e?.message, v).toContain("names another release now");
+    }
   });
 });

@@ -50,6 +50,7 @@ import { checkProbed, type CliIdentity, cliIdentity, defaultCheck, defaultIsFile
 import { type CodexLayout, type HostFs, NODE_HOST_FS, resolveCodeModeHost, under } from "./host-resolve.ts";
 import { deniedGrantHolding } from "./install.ts";
 import { CODEX_SPEC } from "./locate.ts";
+import { isCodexVersion } from "./version.ts";
 
 export { codeModeHostName, codexLayout, type HostFs, resolveCodeModeHost } from "./host-resolve.ts";
 
@@ -79,6 +80,19 @@ export interface CodexHost {
   readonly foreign?: string;
   /** The `codex`'s package manifest is not a regular file at its own path (a link): the install is broken. */
   readonly manifestLinked?: true;
+  /** On Windows, a `codex-package.json` beside a `codex` of no package: one Codex's resolver read and did not accept (malformed, another entrypoint). */
+  readonly manifestRejected?: string;
+}
+
+/**
+ * On Windows, the manifest beside a `codex` of no package (`layout` undefined), which Codex's
+ * resolver read as WinGet's and did not accept: a present manifest never falls through to the
+ * package-less path (Codex review of 3bd3cfb15: a flat layout in a folder named `bin`).
+ */
+function rejectedManifest(real: string, layout: CodexLayout | undefined, platform: NodeJS.Platform, fs: HostFs): string | undefined {
+  if (platform !== "win32" || layout !== undefined) return undefined;
+  const beside = win32.join(win32.dirname(real), MANIFEST);
+  return fs.isFile(beside) || fs.isDir(beside) ? beside : undefined;
 }
 
 /** The repair command for the install `real` lies in (module docs). */
@@ -150,11 +164,12 @@ export function checkCodeModeHost(real: string, deps: CodexHostDeps): CodexHost 
   const manifest = r.layout === undefined ? undefined : (deps.platform === "win32" ? win32 : posix).join(r.layout.packageDir, MANIFEST);
   // The manifest is read and granted at its own path: a link there (to any file) is a broken install.
   const linked = manifest !== undefined && fs.realpath(manifest) !== manifest;
+  const rejected = rejectedManifest(real, r.layout, deps.platform, fs);
   // Its identity and release as read now: the launch's recheck wants both unchanged.
   const mIdentity = manifest === undefined ? undefined : cliIdentity(manifest);
   const mVersion = versionIn(manifest, fs.read);
   const evidence = { ...(mIdentity === undefined ? {} : { manifestIdentity: mIdentity }), ...(mVersion === undefined ? {} : { manifestVersion: mVersion }) };
-  const base = { path: host, codex: real, ...(deps.codexHome === undefined ? {} : { codexHome: deps.codexHome }), ...(manifest === undefined ? {} : { manifest }), ...(linked ? { manifestLinked: true as const } : {}), ...evidence };
+  const base = { path: host, codex: real, ...(deps.codexHome === undefined ? {} : { codexHome: deps.codexHome }), ...(manifest === undefined ? {} : { manifest }), ...(linked ? { manifestLinked: true as const } : {}), ...(rejected === undefined ? {} : { manifestRejected: rejected }), ...evidence };
   const placed = (checked: { real: string }) => ({ ...base, ...hostPlacement(checked.real, r.layout, deps.platform, fs), ...checked });
   if (!r.found || !(deps.isFile ?? defaultIsFile(deps.platform))(host)) {
     throw unavailable(`Codex's code-mode host is missing from your Codex install (Codex would start ${host}); without it a Codex session has no tools`, "codeModeHostMissing", real, host);
@@ -185,8 +200,12 @@ function versionIn(path: string | undefined, read: (p: string) => string | undef
 
 const posixOrWin = (p: string) => (/^[a-z]:\\|^\\\\/i.test(p) ? win32 : posix);
 
-/** A version's semver core (`major.minor.patch`), prerelease and build metadata left out. */
-const core = (v: string) => /^v?(\d+)\.(\d+)\.(\d+)/.exec(v.trim())?.slice(1, 4).map(Number).join(".");
+/**
+ * A version's semver core (`major.minor.patch`), prerelease and build metadata left out; only for
+ * a whole Semantic Versioning 2.0.0 version (`version.ts`), so `0.167.0garbage`, `v0.167.0` or a
+ * padded one names no release (Codex review of 3bd3cfb15).
+ */
+const core = (v: string) => (isCodexVersion(v) ? v.split(/[-+]/, 1)[0] : undefined);
 
 /**
  * Throws `PROVIDER_UNAVAILABLE {reason: codeModeHostMismatch}` when the `codex`'s package manifest
@@ -195,8 +214,11 @@ const core = (v: string) => /^v?(\d+)\.(\d+)\.(\d+)/.exec(v.trim())?.slice(1, 4)
  * outside that package (`unplaced`) or in another package (`foreign`; module docs). No package:
  * presence only.
  */
-export function checkCodeModeHostVersion(host: Pick<CodexHost, "path" | "codex" | "manifest"> & Partial<Pick<CodexHost, "real" | "unplaced" | "foreign" | "manifestLinked">>, version: string, read: (p: string) => string | undefined = NODE_HOST_FS.read): void {
+export function checkCodeModeHostVersion(host: Pick<CodexHost, "path" | "codex" | "manifest"> & Partial<Pick<CodexHost, "real" | "unplaced" | "foreign" | "manifestLinked" | "manifestRejected">>, version: string, read: (p: string) => string | undefined = NODE_HOST_FS.read): void {
   const file = host.real !== undefined && host.real !== host.path ? ` (${host.real})` : "";
+  if (host.manifestRejected !== undefined) {
+    throw unavailable(`Codex's package manifest ${host.manifestRejected} beside codex ${version} is not one Codex accepts (malformed, or naming another entrypoint), so no release vouches for the code-mode host at ${host.path}${file}`, "codeModeHostMismatch", host.codex, host.path, { version });
+  }
   if (host.manifestLinked === true) {
     throw unavailable(`Codex's package manifest ${host.manifest} is a link, not the package's own file, so no release vouches for the code-mode host at ${host.path} beside codex ${version}`, "codeModeHostMismatch", host.codex, host.path, { version });
   }
@@ -257,6 +279,8 @@ export function recheckCodeModeHost(host: CodexHost | undefined, platform: NodeJ
   if (again.path !== host.path) throw changed("Codex would now start another file");
   // The release evidence too: the same package, its manifest the same regular file naming the same release.
   const manifest = again.layout === undefined ? undefined : (platform === "win32" ? win32 : posix).join(again.layout.packageDir, MANIFEST);
+  const rejected = rejectedManifest(host.codex, again.layout, platform, fs);
+  if (rejected !== host.manifestRejected) throw changed(`a package manifest Codex does not accept is now at ${rejected ?? host.manifestRejected}`);
   if (manifest !== host.manifest) throw changed(`its codex's package is now ${manifest === undefined ? "none" : (platform === "win32" ? win32 : posix).dirname(manifest)}`);
   if (manifest !== undefined) {
     if (fs.realpath(manifest) !== manifest || !fs.isFile(manifest)) throw changed(`its package manifest ${manifest} is no longer a regular file there`);
