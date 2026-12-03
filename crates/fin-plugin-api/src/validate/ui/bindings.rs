@@ -39,9 +39,9 @@ pub(super) fn target<'a>(m: &Manifest, t: &'a str) -> Option<Target<'a>> {
         return Some(Target::Asset);
     }
     if let Some(k) = t.strip_prefix("item:") {
-        let known = specs()
-            .iter()
-            .any(|s| matches!(s.scope, ParamScope::Item { kinds } if kinds.contains(&k)));
+        let known = specs().iter().any(
+            |s| matches!(&s.scope, ParamScope::Item { kinds } if kinds.iter().any(|x| x == k)),
+        );
         return known.then_some(Target::Item(k));
     }
     if let Some(s) = t.strip_prefix("slot:") {
@@ -68,7 +68,7 @@ pub(super) fn kernel_spec(t: &Target, p: &str) -> Option<&'static ParamSpec> {
     match *t {
         Target::Item(k) => find(
             p.to_string(),
-            &|s| matches!(s, ParamScope::Item { kinds } if kinds.contains(&k)),
+            &|s| matches!(s, ParamScope::Item { kinds } if kinds.iter().any(|x| x == k)),
         ),
         Target::KernelEffect(k) => find(
             format!("{k}.{p}"),

@@ -7,12 +7,12 @@
 //! Numbers are animatable; enums are not. The DSP behind them is `fin-audio`'s.
 
 use crate::params::effects::{enabled, number, spec};
-use crate::params::{DefaultValue, ParamSpec, ParamType};
+use crate::params::{DefaultValue, Names, ParamSpec, ParamType, names};
 
 /// The audio effect kinds, in registry order.
 pub(super) const KINDS: &[&str] = &["eq", "compressor", "gate", "deEsser"];
 
-const BAND_TYPES: &[&str] = &[
+const BAND_TYPES: Names = names![
     "off",
     "lowShelf",
     "highShelf",
@@ -24,7 +24,7 @@ const BAND_TYPES: &[&str] = &[
 const fn choice(
     path: &'static str,
     kind: &'static str,
-    values: &'static [&'static str],
+    values: Names,
     default: &'static str,
     fix: &'static str,
 ) -> ParamSpec {
@@ -33,7 +33,7 @@ const fn choice(
         kind,
         ParamType::Enum { values },
         false,
-        DefaultValue::Text(default),
+        DefaultValue::text(default),
         None,
         fix,
     )
@@ -102,7 +102,7 @@ pub(super) const DYNAMICS: &[ParamSpec] = &[
     choice(
         "compressor.detector",
         "compressor",
-        &["rms", "peak"],
+        names!["rms", "peak"],
         "rms",
         "use a detector: rms or peak",
     ),
