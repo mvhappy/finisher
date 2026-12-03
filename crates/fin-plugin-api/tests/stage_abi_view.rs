@@ -186,3 +186,28 @@ fn interface_problem_located_at_the_entry_not_a_comment() {
         "{errs:?}"
     );
 }
+
+#[test]
+fn line_comment_ends_at_every_line_break() {
+    // Naga ends a line comment at any of these; the entry after one keeps its location.
+    let entry = "@fragment fn main(@builtin(position) p: vec4f) -> @location(2) vec4f {\n    return textureLoad(source, vec2i(p.xy), 0);\n}\n";
+    for brk in [
+        "\r", "\r\n", "\u{b}", "\u{c}", "\u{85}", "\u{2028}", "\u{2029}",
+    ] {
+        let prefix = format!("// comment{brk}@fragment ");
+        let src = format!("// comment{brk}{entry}");
+        let errs = validate_view(&src, &one("main"), 1).unwrap_err();
+        assert_eq!(errs[0].reason, "stageSource", "{brk:?}: {errs:?}");
+        let column = if brk == "\r\n" {
+            Some(11)
+        } else {
+            Some(u32::try_from(prefix.len()).unwrap() + 1)
+        };
+        let line = if brk == "\r\n" { Some(2) } else { Some(1) };
+        assert_eq!(
+            (errs[0].line, errs[0].column),
+            (line, column),
+            "{brk:?}: {errs:?}"
+        );
+    }
+}

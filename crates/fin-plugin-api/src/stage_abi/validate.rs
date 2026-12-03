@@ -150,47 +150,48 @@ fn resources(m: &Module, shape: &StageShape, source: &str, at: usize, out: &mut 
     }
 }
 
-/// `source` with its comments (`//` to the line's end, nested `/* */`) blanked to spaces, so
-/// every byte offset and line stays where it was.
+/// Naga's line breaks: what ends a `//` comment.
+fn line_break(c: char) -> bool {
+    matches!(
+        c,
+        '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
+/// `source` with its comments (`//` to the next line break, nested `/* */`) blanked to spaces,
+/// a space per byte and line breaks kept, so every byte offset and line stays where it was.
 fn blank_comments(source: &str) -> String {
-    let b = source.as_bytes();
-    let mut out = b.to_vec();
-    let mut i = 0;
-    while i < b.len() {
-        if b[i..].starts_with(b"//") {
-            while i < b.len() && b[i] != b'\n' {
-                out[i] = b' ';
-                i += 1;
-            }
-        } else if b[i..].starts_with(b"/*") {
-            let mut depth = 0;
-            while i < b.len() {
-                if b[i..].starts_with(b"/*") {
-                    depth += 1;
-                    out[i] = b' ';
-                    out[i + 1] = b' ';
-                    i += 2;
-                } else if b[i..].starts_with(b"*/") {
-                    depth -= 1;
-                    out[i] = b' ';
-                    out[i + 1] = b' ';
-                    i += 2;
-                    if depth == 0 {
-                        break;
-                    }
-                } else {
-                    if b[i] != b'\n' {
-                        out[i] = b' ';
-                    }
-                    i += 1;
-                }
-            }
+    let mut out = String::with_capacity(source.len());
+    let mut chars = source.char_indices().peekable();
+    let blank = |out: &mut String, c: char| {
+        if line_break(c) {
+            out.push(c);
         } else {
-            i += 1;
+            out.extend(std::iter::repeat_n(' ', c.len_utf8()));
+        }
+    };
+    let mut depth = 0usize;
+    let mut line = false;
+    while let Some((i, c)) = chars.next() {
+        let next = chars.peek().map(|&(_, n)| n);
+        let rest = &source[i..];
+        if line {
+            line = !line_break(c);
+            blank(&mut out, c);
+        } else if rest.starts_with("/*") || (depth > 0 && rest.starts_with("*/")) {
+            depth = if c == '/' { depth + 1 } else { depth - 1 };
+            out.push_str("  ");
+            chars.next();
+        } else if depth > 0 {
+            blank(&mut out, c);
+        } else if c == '/' && next == Some('/') {
+            line = true;
+            out.push(' ');
+        } else {
+            out.push(c);
         }
     }
-    // Only whole comments became ASCII spaces, so the rest is the source's own UTF-8.
-    String::from_utf8(out).unwrap_or_else(|_| source.to_string())
+    out
 }
 
 /// A problem with entry `entry`'s signature, at its `fn` in the pack's source (not in a comment).

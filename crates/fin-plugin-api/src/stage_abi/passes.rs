@@ -6,6 +6,7 @@
 //! timeline px per side (`stageBounds`).
 
 use super::prelude::Bound;
+use super::texture_png::{PngProblem, read_png};
 use super::validate::StageProblem;
 use crate::manifest::media::{EffectBounds, PackParam, PassSize};
 
@@ -154,24 +155,6 @@ pub fn check_bounds(bounds: Option<&EffectBounds>, params: &[PackParam]) -> Vec<
     }
 }
 
-/// A PNG's size and bit depth, from its IHDR chunk.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PngInfo {
-    pub width: u32,
-    pub height: u32,
-    pub bit_depth: u8,
-}
-
-impl PngInfo {
-    /// Its bytes decoded to RGBA at its bit depth (`None`: more than a `u64` holds).
-    pub fn decoded_bytes(&self) -> Option<u64> {
-        u64::from(self.width)
-            .checked_mul(u64::from(self.height))?
-            .checked_mul(4)?
-            .checked_mul(u64::from(self.bit_depth / 8))
-    }
-}
-
 /// What reading a package file gave.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileRead {
@@ -180,126 +163,6 @@ pub enum FileRead {
     /// In the package, but its bytes could not be read (`fileUnreadable`).
     Unreadable,
     Bytes(Vec<u8>),
-}
-
-/// Why a static texture is refused.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PngProblem {
-    /// Not a well-formed 8- or 16-bit, non-indexed, still PNG of at most 4,096² texels.
-    Invalid(String),
-    /// Well-formed, but it decodes to this many bytes, over what the entry has left.
-    OverBudget(u64),
-}
-
-/// The decoder's own allowance for chunks before the image data (ICC profiles, text).
-const PNG_METADATA_BYTES: u64 = 1 << 20;
-
-/// `bytes`' chunk structure (PNG §5): the signature, then chunks of a length up to 2³¹−1, a
-/// type of four ASCII letters and a CRC-32 that matches (ancillary chunks too, which `png`
-/// skips silently when theirs is bad), IHDR first, IEND last with nothing after it. Returns
-/// the IDAT chunks' data, concatenated: the zlib stream.
-fn png_chunks(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
-    let mut rest = bytes.strip_prefix(SIGNATURE).ok_or("no PNG signature")?;
-    let mut zlib = Vec::new();
-    let mut first = true;
-    loop {
-        if rest.len() < 12 {
-            return Err("it ends before IEND".into());
-        }
-        let len = u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]);
-        let ty = &rest[4..8];
-        if len > 0x7fff_ffff || !ty.iter().all(u8::is_ascii_alphabetic) {
-            return Err("a malformed chunk header".into());
-        }
-        let len = len as usize;
-        let Some(crc) = rest.get(8 + len..12 + len) else {
-            return Err("it ends inside a chunk".into());
-        };
-        let name = String::from_utf8_lossy(ty);
-        if crc32fast::hash(&rest[4..8 + len]).to_be_bytes() != crc {
-            return Err(format!("the {name} chunk's CRC does not match"));
-        }
-        if first != (ty == b"IHDR") {
-            return Err("IHDR is not the first chunk, once".into());
-        }
-        first = false;
-        if ty == b"IDAT" {
-            zlib.extend_from_slice(&rest[8..8 + len]);
-        }
-        rest = &rest[12 + len..];
-        if ty == b"IEND" {
-            return if rest.is_empty() {
-                Ok(zlib)
-            } else {
-                Err("bytes after IEND".into())
-            };
-        }
-    }
-}
-
-/// Reads `bytes` as a PNG whole, within `budget` decoded bytes: its chunks ([`png_chunks`]),
-/// its IHDR as the PNG spec has it (length 13, sizes 1 to 2³¹−1, a legal colour type and depth,
-/// methods 0), the image data's zlib stream inflated end to end with its Adler-32 (which `png`
-/// leaves unchecked once it has the pixels), and the image decoded, each only once its decoded
-/// size is known to fit. 8 or 16 bits per channel, not indexed, not animated.
-pub fn read_png(bytes: &[u8], budget: u64) -> Result<PngInfo, PngProblem> {
-    let invalid = |why: String| PngProblem::Invalid(format!("not a valid PNG: {why}"));
-    let zlib = png_chunks(bytes).map_err(invalid)?;
-    let bad = |e: png::DecodingError| PngProblem::Invalid(format!("not a valid PNG: {e}"));
-    let mut d = png::Decoder::new(std::io::Cursor::new(bytes));
-    d.ignore_checksums(false);
-    d.set_transformations(png::Transformations::IDENTITY);
-    d.set_limits(png::Limits {
-        bytes: usize::try_from(budget.saturating_add(PNG_METADATA_BYTES)).unwrap_or(usize::MAX),
-    });
-    let mut r = d.read_info().map_err(bad)?;
-    let i = r.info();
-    let info = PngInfo {
-        width: i.width,
-        height: i.height,
-        bit_depth: i.bit_depth as u8,
-    };
-    if i.animation_control.is_some() {
-        return Err(PngProblem::Invalid(
-            "an animated PNG: a texture is one image".into(),
-        ));
-    }
-    if !matches!(info.bit_depth, 8 | 16) || i.color_type == png::ColorType::Indexed {
-        return Err(PngProblem::Invalid(format!(
-            "{}-bit or indexed: a texture is 8 or 16 bits per channel",
-            info.bit_depth
-        )));
-    }
-    if info.width.max(info.height) > MAX_TEXTURE_SIDE || info.width.min(info.height) == 0 {
-        return Err(PngProblem::Invalid(format!(
-            "{}×{}: a texture is 1 to {MAX_TEXTURE_SIDE} texels a side",
-            info.width, info.height
-        )));
-    }
-    let decoded = info.decoded_bytes().unwrap_or(u64::MAX);
-    if decoded > budget {
-        return Err(PngProblem::OverBudget(decoded));
-    }
-    // The stream inflates to the filtered rows: at most the decoded bytes plus a filter byte
-    // per row of each of Adam7's 7 passes.
-    let limit = decoded
-        .saturating_add(8 * (u64::from(info.height) + 8))
-        .min(usize::MAX as u64) as usize;
-    miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&zlib, limit).map_err(|e| {
-        invalid(format!(
-            "its image data does not inflate whole: {:?}",
-            e.status
-        ))
-    })?;
-    drop(zlib);
-    let size = r
-        .output_buffer_size()
-        .ok_or_else(|| PngProblem::Invalid("not a valid PNG: its size overflows".into()))?;
-    let mut buf = vec![0; size];
-    r.next_frame(&mut buf).map_err(bad)?;
-    r.finish().map_err(bad)?;
-    Ok(info)
 }
 
 /// The static textures' count, checked before any is read.

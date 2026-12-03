@@ -12,12 +12,14 @@ pub mod header;
 mod interface;
 pub mod passes;
 pub mod prelude;
+pub mod texture_png;
 pub mod validate;
 pub mod view;
 
 pub use header::{HEADER_BYTES, Header, PARAMS_OFFSET, encode_header, offset};
-pub use passes::{FileRead, MAX_PASSES, MAX_STAGE_PARAMS, PassDecl, PngInfo};
+pub use passes::{FileRead, MAX_PASSES, MAX_STAGE_PARAMS, PassDecl};
 pub use prelude::{Binding, Bound, PRELUDE, Picture, StageRole, StageShape};
+pub use texture_png::PngInfo;
 pub use validate::{StageModule, StageProblem, validate_source};
 
 use crate::manifest::media::{EffectBounds, ShaderEntry};

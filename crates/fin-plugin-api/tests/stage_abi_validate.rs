@@ -537,6 +537,72 @@ fn every_png_checksum_verified() {
     assert_eq!(with_textures(&[("t", trailing)]), at_file());
 }
 
+/// A `w`×`h` 8-bit RGBA PNG (`adam7`: interlaced) whose IDAT chunks are `idats`, as given.
+fn with_idats(w: u32, h: u32, adam7: bool, idats: &[Vec<u8>]) -> Vec<u8> {
+    let mut c = chunks(&rgba8(w, h));
+    c[0].1[12] = u8::from(adam7);
+    c.retain(|(t, _)| t != b"IDAT");
+    let end = c.pop().unwrap();
+    c.extend(idats.iter().map(|d| (*b"IDAT", d.clone())));
+    c.push(end);
+    assemble(&c)
+}
+
+fn zlib(raw: &[u8]) -> Vec<u8> {
+    miniz_oxide::deflate::compress_to_vec_zlib(raw, 6)
+}
+
+#[test]
+fn png_image_data_is_exactly_the_image() {
+    let at_file = || {
+        vec![(
+            "/contributes/effects/0/textures/0/file".to_string(),
+            "stageTextures".to_string(),
+        )]
+    };
+    let ok = |png: Vec<u8>| assert_eq!(with_textures(&[("t", png)]), []);
+    let bad =
+        |png: Vec<u8>, what: &str| assert_eq!(with_textures(&[("t", png)]), at_file(), "{what}");
+    // 1×1 RGBA8: one row of a filter byte and 4 bytes.
+    ok(with_idats(1, 1, false, &[zlib(&[0; 5])]));
+    // Zero-length IDAT chunks are legal.
+    let z = zlib(&[0; 5]);
+    let (a, b) = z.split_at(3);
+    ok(with_idats(
+        1,
+        1,
+        false,
+        &[a.to_vec(), Vec::new(), b.to_vec(), Vec::new()],
+    ));
+    // Compressed data after the stream's end: a stray byte, split across IDATs; a second stream.
+    let mut one_more = z.clone();
+    one_more.push(0);
+    bad(
+        with_idats(1, 1, false, &[one_more, vec![0]]),
+        "trailing bytes",
+    );
+    let mut twice = z.clone();
+    twice.extend(&z);
+    bad(with_idats(1, 1, false, &[twice]), "a second zlib stream");
+    bad(
+        with_idats(1, 1, false, &[zlib(&[0; 10])]),
+        "a second scanline",
+    );
+    // Adam7 3×5 RGBA8: passes 1, 3, 4, 5, 6 and 7 (pass 2 is empty) hold 5 + 5 + 10 + 9 + 15 +
+    // 26 = 70 filtered bytes.
+    ok(with_idats(3, 5, true, &[zlib(&[0; 70])]));
+    bad(
+        with_idats(3, 5, true, &[zlib(&[0; 71])]),
+        "Adam7 plus one byte",
+    );
+    // The same as one non-interlaced image is 5 × 13 = 65 bytes.
+    ok(with_idats(3, 5, false, &[zlib(&[0; 65])]));
+    bad(
+        with_idats(3, 5, false, &[zlib(&[0; 70])]),
+        "Adam7's length, not interlaced",
+    );
+}
+
 #[test]
 fn decoded_bytes_checked() {
     use fin_plugin_api::stage_abi::PngInfo;
