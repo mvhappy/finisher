@@ -1,4 +1,4 @@
-//! `StoreChecks` and `validate_dir` (`src/registry/host.rs`, 8K Task 4): theme font validation in
+//! `StoreChecks` and `validate_dir_read` (`src/registry/host.rs`, 8K Task 4): theme font validation in
 //! both `plan()` and `validateManifest` sees built-in plus installed content packs' font catalogs.
 //! The crate is a napi `cdylib` with nothing to link natively, so this includes the napi-free
 //! `src/registry/host.rs`.
@@ -9,6 +9,8 @@
 
 #[path = "../src/registry/host.rs"]
 mod host;
+#[path = "../src/registry/manifest_read.rs"]
+mod manifest_read;
 
 use std::fs;
 use std::path::Path;
@@ -160,7 +162,7 @@ fn store_checks_sees_builtin_and_installed_pack_fonts() {
     store_ctx
         .features
         .insert(Feature::Kind(ContributionKind::UiThemes).id());
-    let ok = host::validate_dir_with(&theme_dir, &store_ctx);
+    let ok = host::validate_read(&theme_dir, &store_ctx).unwrap();
     assert!(
         ok.ok,
         "expected StoreChecks to accept installed font: {:?}",
@@ -171,7 +173,7 @@ fn store_checks_sees_builtin_and_installed_pack_fonts() {
     builtin_ctx
         .features
         .insert(Feature::Kind(ContributionKind::UiThemes).id());
-    let err = host::validate_dir_with(&theme_dir, &builtin_ctx);
+    let err = host::validate_read(&theme_dir, &builtin_ctx).unwrap();
     assert!(!err.ok);
     assert!(
         err.errors
@@ -205,23 +207,24 @@ fn validate_dir_uses_installed_pack_fonts_with_server_data_or_store_path() {
     // Standalone folder outside the store: without `server_data`, `fontFamilyUnknown` is reported.
     let outside = tmp.path().join("outside-theme");
     write_theme_pack(&outside, "@acme/theme", "Acme Display");
-    let report = host::validate_dir(&outside, SourceClass::Registry, None, None);
+    let report = host::validate_dir_read(&outside, SourceClass::Registry, None, None).unwrap();
     assert!(has_font_unknown(&report), "{:?}", report.errors);
 
     // Passing `server_data` uses `StoreChecks`, so `"Acme Display"` is known.
-    let report = host::validate_dir(
+    let report = host::validate_dir_read(
         &outside,
         SourceClass::Registry,
         None,
         Some(server_data.to_str().unwrap()),
-    );
+    )
+    .unwrap();
     assert!(!has_font_unknown(&report), "{:?}", report.errors);
 
     // A folder stored under `<plugins>/store/@acme/theme/1.0.0-...` infers `<plugins>` even when
     // `server_data` is omitted.
     let stored = plugins_dir.join("store/@acme/theme/1.0.0-111111111111");
     write_theme_pack(&stored, "@acme/theme", "Acme Display");
-    let report = host::validate_dir(&stored, SourceClass::Registry, None, None);
+    let report = host::validate_dir_read(&stored, SourceClass::Registry, None, None).unwrap();
     assert!(!has_font_unknown(&report), "{:?}", report.errors);
 }
 
@@ -324,7 +327,7 @@ fn ui_selection_reads_offered_packs_from_the_store() {
     assert_eq!(bad.layout.fallback, Some(LayoutFallbackReason::InvalidRef));
 }
 
-/// `validate_dir` reads the package through no link below its root (the nightly audit, 8K Task
+/// `validate_dir_read` reads the package through no link below its root (the nightly audit, 8K Task
 /// 7): a linked folder on a file's path or a linked manifest is refused, while a link the
 /// package never reads (a developer's `node_modules`) is left alone.
 #[cfg(unix)]
@@ -336,8 +339,12 @@ fn validate_dir_reads_no_link_below_the_package() {
     install_font_pack(&plugins_dir, "@acme/fonts", "acme-sans", "Acme Sans", 7);
     // Outside a store, so no installed pack (itself) is read for the font context.
     let pkg = tmp.path().join("pkg");
-    fs::rename(plugins_dir.join("store/@acme/fonts/1.0.0-000000000000"), &pkg).unwrap();
-    let ok = |pkg: &Path| host::validate_dir(pkg, SourceClass::Registry, None, None);
+    fs::rename(
+        plugins_dir.join("store/@acme/fonts/1.0.0-000000000000"),
+        &pkg,
+    )
+    .unwrap();
+    let ok = |pkg: &Path| host::validate_dir_read(pkg, SourceClass::Registry, None, None).unwrap();
     assert!(ok(&pkg).ok, "{:?}", ok(&pkg).errors);
 
     // A link nothing reads.
@@ -352,7 +359,12 @@ fn validate_dir_reads_no_link_below_the_package() {
     let report = ok(&pkg);
     assert!(!report.ok);
     assert!(
-        report.errors.iter().any(|e| e.reason() == Some("fileMissing")),
+        report
+            .errors
+            .iter()
+            .any(|e| e.reason() == Some("fileMissing")
+                && e.details.get("link") == Some(&json!("fonts"))
+                && e.message.contains("through a link")),
         "{:?}",
         report.errors
     );

@@ -29,14 +29,18 @@ impl PackageFiles for DirFiles<'_> {
 /// installed package's folder read after install (a store folder, or a developer plugin's own),
 /// where a listed file or a folder on its path swapped for a link would serve content from
 /// outside the package under the package's identity. The root itself is the caller's (it may
-/// lie under a linked folder such as `/var` on macOS).
+/// lie under a linked folder such as `/var` on macOS). Residual: the checks and the read are by
+/// path, so a folder swapped and swapped back between them is not seen; that needs write access
+/// to the package folder, whose files are the user's own (fc §5.8, pl §24.4).
 pub struct LinkFreeDirFiles<'a>(pub &'a Path);
 
 impl PackageFiles for LinkFreeDirFiles<'_> {
     fn exists(&self, path: &str) -> bool {
+        // No link first: the exact-spelling walk lists each folder on the way, and must never
+        // list one reached through a link.
         check_path(path, &Limits::default()).is_ok()
-            && is_exact_file(self.0, path)
             && link_free(self.0, path)
+            && is_exact_file(self.0, path)
     }
 
     fn read(&self, path: &str) -> Option<Vec<u8>> {

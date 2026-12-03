@@ -160,7 +160,10 @@ export declare class Registry {
  * `bundled`, `dev` or `local`, a person's own pack; optional `serverData` to include installed
  * packs' font catalogs, matching `Registry.plan`); resolves to the `ValidationReport` JSON (no
  * manifest file: a report `{reason: missing}`). Rejects with `IO_ERROR` when the manifest is there
- * but cannot be read, so a transient error is never reported as a missing manifest.
+ * but cannot be read, so a transient error is never reported as a missing manifest. The package
+ * is read through no link below `dir`: a linked manifest is `{reason: link}`, and a file the
+ * manifest names that is reached through a link is `fileMissing` with `details.link`, the linked
+ * part (build or copy it into the package); a link the manifest never names is left alone.
  */
 export declare function validateManifest(
   dir: string,

@@ -16,6 +16,8 @@ use fin_plugin_api::{
 };
 use fin_registry::Store;
 use fin_registry::package::LinkFreeDirFiles;
+
+use super::manifest_read::{ManifestFile, manifest_file};
 use fin_registry::plan::{CatalogClash, DirFiles, PlanHost, ValidationReport};
 use serde_json::json;
 
@@ -63,8 +65,11 @@ impl StoreChecks {
     }
 
     pub(crate) fn from_plugins_dir(plugins_dir: &Path) -> Self {
+        // A pack whose manifest is a link (or not spelt exactly) lends no fonts: what validating
+        // it would refuse is not read here either.
         let others = Store::installed_manifests_in(plugins_dir)
             .into_iter()
+            .filter(|(dir, _)| matches!(manifest_file(dir), Ok(ManifestFile::Bytes(_))))
             .filter(|(_, m)| m.kind == PluginKind::Content)
             .map(|(dir, m)| (m.id.clone(), pack_catalogs(&dir, &m)))
             .collect();
@@ -140,71 +145,99 @@ pub(crate) fn plugins_dir_for_validate(root: &Path, server_data: Option<&str>) -
 }
 
 /// Validates an unpacked plugin directory using installed packs' font catalogs when a store is
-/// available (`server_data` or a store path), matching `plan()`'s [`StoreChecks`] rule.
-pub(crate) fn validate_dir(
+/// available (`server_data` or a store path), matching `plan()`'s [`StoreChecks`] rule; a
+/// manifest that is there but cannot be read is an error (`validateManifest` rejects it with
+/// `IO_ERROR`, 8I Task 7).
+pub(crate) fn validate_dir_read(
     root: &Path,
     source: SourceClass,
     node: Option<semver::Version>,
     server_data: Option<&str>,
-) -> ValidationReport {
+) -> std::io::Result<ValidationReport> {
     let store_checks = plugins_dir_for_validate(root, server_data)
         .map(|plugins| StoreChecks::from_plugins_dir(&plugins));
     let checks: &dyn ContentChecks = match &store_checks {
         Some(sc) => sc,
         None => &Checks,
     };
-    validate_dir_with(root, &ctx_with(source, node, checks))
+    validate_read(root, &ctx_with(source, node, checks))
 }
 
-/// `root`'s package validated through no link below it ([`LinkFreeDirFiles`]): every caller
+fn refused(root: &Path, reason: &str, message: String) -> ValidationReport {
+    ValidationReport {
+        ok: false,
+        manifest: None,
+        errors: vec![fin_plugin_api::Invalid {
+            code: "PLUGIN_MANIFEST_INVALID".into(),
+            message: format!("{}: {message}", root.display()),
+            details: json!({ "path": "", "reason": reason })
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+        }],
+    }
+}
+
+/// `root`'s package validated through no link below it: its manifest read once and never
+/// through a link ([`manifest_file`]), its files through [`LinkFreeDirFiles`]. Every caller
 /// validates an installed, a developer's or a person's package in place, where a file or a
 /// folder on its path swapped for a link would bring content from outside the package under
-/// its identity (the nightly audit, 8K Task 7). A linked manifest is refused as one.
-pub(crate) fn validate_dir_with(root: &Path, ctx: &ValidateCtx) -> ValidationReport {
-    let manifest = root.join(MANIFEST_FILE);
-    if std::fs::symlink_metadata(&manifest).is_ok_and(|m| m.file_type().is_symlink()) {
-        return ValidationReport {
-            ok: false,
-            manifest: None,
-            errors: vec![fin_plugin_api::Invalid {
-                code: "PLUGIN_MANIFEST_INVALID".into(),
-                message: format!("{}: {MANIFEST_FILE} is a link", root.display()),
-                details: json!({ "path": "", "reason": "link" })
-                    .as_object()
-                    .cloned()
-                    .unwrap_or_default(),
-            }],
-        };
-    }
-    match std::fs::read(&manifest) {
-        Err(_) => ValidationReport {
-            ok: false,
-            manifest: None,
-            errors: vec![fin_plugin_api::Invalid {
-                code: "PLUGIN_MANIFEST_INVALID".into(),
-                message: format!("{}: no {MANIFEST_FILE}", root.display()),
-                details: json!({ "path": "", "reason": "missing" })
-                    .as_object()
-                    .cloned()
-                    .unwrap_or_default(),
-            }],
+/// its identity (the nightly audit, 8K Task 7). A link the package never names is left alone
+/// (a developer's `node_modules`); a named file reached through one is `fileMissing` with the
+/// linked part in `details.link` and a message saying to build or copy it into the package.
+pub(crate) fn validate_read(root: &Path, ctx: &ValidateCtx) -> std::io::Result<ValidationReport> {
+    let bytes = match manifest_file(root)? {
+        ManifestFile::Missing => {
+            return Ok(refused(root, "missing", format!("no {MANIFEST_FILE}")));
+        }
+        ManifestFile::Link => {
+            return Ok(refused(root, "link", format!("{MANIFEST_FILE} is a link")));
+        }
+        ManifestFile::Bytes(b) => b,
+    };
+    Ok(match validate(&bytes, &LinkFreeDirFiles(root), ctx) {
+        Ok(m) => ValidationReport {
+            ok: true,
+            manifest: Some(m),
+            errors: Vec::new(),
         },
-        Ok(bytes) => {
-            let files = LinkFreeDirFiles(root);
-            match validate(&bytes, &files, ctx) {
-                Ok(m) => ValidationReport {
-                    ok: true,
-                    manifest: Some(m),
-                    errors: Vec::new(),
-                },
-                Err(errors) => ValidationReport {
-                    ok: false,
-                    manifest: None,
-                    errors,
-                },
+        Err(errors) => ValidationReport {
+            ok: false,
+            manifest: None,
+            errors: errors.into_iter().map(|e| through_link(root, e)).collect(),
+        },
+    })
+}
+
+/// A `fileMissing` whose file is there through a link: the linked part named (above).
+fn through_link(root: &Path, mut e: fin_plugin_api::Invalid) -> fin_plugin_api::Invalid {
+    let file = match (e.reason(), e.details.get("file").and_then(|f| f.as_str())) {
+        (Some("fileMissing"), Some(f)) => Some(f.to_owned()),
+        _ => None,
+    };
+    let Some(file) = file else {
+        return e;
+    };
+    let mut at = root.to_path_buf();
+    let mut parts = Vec::new();
+    for c in file.split('/') {
+        at.push(c);
+        parts.push(c);
+        match std::fs::symlink_metadata(&at) {
+            Ok(m) if m.file_type().is_symlink() => {
+                let link = parts.join("/");
+                e.message = format!(
+                    "{file} is reached through a link ({link}); a package is read through no \
+                     link, so build or copy it into the package"
+                );
+                e.details.insert("link".into(), json!(link));
+                return e;
             }
+            Ok(_) => {}
+            Err(_) => return e,
         }
     }
+    e
 }
 
 /// The first of `mine` that does not merge into `base` after the ones before it.
