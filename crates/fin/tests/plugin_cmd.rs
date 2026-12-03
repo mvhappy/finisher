@@ -4,8 +4,8 @@
 //! fin-node (`testHooks.buildRegistry`), add it and install from it as the console, and run
 //! `fin` (a `local` principal, not a person) against it.
 
-mod minted;
-mod support;
+use crate::minted;
+use crate::support;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

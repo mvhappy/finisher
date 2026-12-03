@@ -3,8 +3,8 @@
 //! undo of a composed tx, `--idem-key` retries of composed commands, and image and graphic
 //! inserts of probed image (PNG) and Lottie template (JSON and dotLottie) assets.
 
-mod support;
-mod tagged;
+use crate::support;
+use crate::tagged;
 
 use std::path::PathBuf;
 

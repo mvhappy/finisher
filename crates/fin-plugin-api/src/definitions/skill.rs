@@ -3,6 +3,7 @@
 //! positive integer), then the text, at most 1,200 tokens (characters / 4, rounded up) for the
 //! whole file, counted as `apps/finisherd/src/agent/guide.ts` counts them.
 
+use schemars::JsonSchema;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -16,12 +17,18 @@ pub const SKILL_SUMMARY_MAX: usize = 120;
 
 const KEYS: [&str; 4] = ["slug", "title", "summary", "version"];
 
-/// A skill as its file writes it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// A pack's skill, a `fin guide` topic its roles and `fin guide` name by `@publisher/pack:slug`:
+/// a Markdown file whose front matter holds exactly `slug`, `title`, `summary` and `version`, the
+/// whole file at most 1,200 tokens. Agent-facing content: medium risk, never auto-updated.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Skill {
+    /// The local name, a lower-case slug; the file is named `<slug>.md`.
     pub slug: String,
+    /// The topic's title.
     pub title: String,
+    /// One line, at most 120 characters: what `fin guide` lists and a role's prompt names.
     pub summary: String,
+    /// The topic's revision, a positive integer.
     pub version: u64,
     /// The Markdown after the front matter, trimmed.
     pub text: String,

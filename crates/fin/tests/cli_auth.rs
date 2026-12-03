@@ -2,7 +2,7 @@
 //! proofs, and against fake servers that cannot prove they are it (`SERVER_UNTRUSTED` after
 //! exactly one retry; nothing but the two hellos reaches them).
 
-mod support;
+use crate::support;
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};

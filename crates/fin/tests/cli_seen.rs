@@ -8,7 +8,7 @@
 //! (`kept`), the cursor `seen[projectId][branchId] = {rev, generation}` in `fin-config.json` for
 //! any other (a person's `fin`).
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};

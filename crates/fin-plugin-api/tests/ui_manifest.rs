@@ -1,7 +1,7 @@
 //! `contributes.ui` typed by surface, the five kinds 8K adds, the stability marks and the
 //! `preview` key (plan 8K Task 1; first-class spec §3.13, §3.14, §5).
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 

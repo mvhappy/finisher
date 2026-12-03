@@ -3,7 +3,7 @@
 //! id. The tests print `SKIPPED <test>: <reason>` and pass when Node or fin-node is missing,
 //! unless `FIN_REQUIRE_SERVER=1`.
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use support::{Server, assert_error, fin, ok};

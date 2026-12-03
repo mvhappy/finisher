@@ -3,8 +3,8 @@
 //! of a commit the server rebased over a concurrent one. Against a real `finisherd`; tests
 //! that need it print `SKIPPED <test>: <reason>` and pass when Node or fin-node is missing.
 
-mod minted;
-mod support;
+use crate::minted;
+use crate::support;
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};

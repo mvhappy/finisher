@@ -7,7 +7,7 @@
 //! Here the console is refused for what is true: no loop in the project, an id no project has,
 //! an id that is not a project's.
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use support::console::{Console, error_code};

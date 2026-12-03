@@ -4,7 +4,7 @@
 //! the console installs it (accepting third-party code), and enables it; `fin` (a `local`
 //! principal) runs its commands.
 
-mod support;
+use crate::support;
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};

@@ -3,7 +3,7 @@
 //! each naming analyzer's `appliesTo.languages` when that list is non-empty; a derived host-API
 //! feature (`field:models[].languages`) a manifest setting it must require.
 
-mod support;
+use crate::support;
 
 use fin_plugin_api::features::{DERIVED_FIELDS, LEGACY_MINORS, MODEL_LANGUAGES, host_features};
 use fin_plugin_api::{FeatureId, Invalid, Manifest, SourceClass, ValidateCtx};
