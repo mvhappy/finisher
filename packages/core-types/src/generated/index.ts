@@ -376,6 +376,7 @@ export type AnyPayload =
   | PluginStats
   | PluginExit
   | PluginCommand
+  | PluginFileEvent
   | AnalysisRun
   | ModelFetch
   | ErrorInternal
@@ -1145,6 +1146,21 @@ export type ArgsOmitted = "tooLarge";
  */
 export type PluginCommandOutcome =
   ("conflict" | "timeout" | "failed") | "accepted" | "rebased" | "refused" | "invalid" | "data";
+/**
+ * Which direction a `plugin.file` run had (Decision 2).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginFileDirection".
+ */
+export type PluginFileDirection = "import" | "export" | "publish";
+/**
+ * How a `plugin.file` run ended (Decision 8).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginFileOutcome".
+ */
+export type PluginFileOutcome =
+  "ok" | "accepted" | "rebased" | "conflict" | "refused" | "invalid" | "timeout" | "failed";
 /**
  * How a model fetch ended: downloaded, already placed, failed, or stopped by a person taking
  * its choice back (8C Task 29: `model.fetch` v2; not a failure, what arrived is kept).
@@ -2488,6 +2504,11 @@ export type EventPayload =
       payload: PluginCommand;
     }
   | {
+      kind: "plugin.file";
+      kv: 1;
+      payload: PluginFileEvent;
+    }
+  | {
       kind: "analysis.run";
       kv: 1;
       payload: AnalysisRun;
@@ -3756,6 +3777,21 @@ export type PickTarget = "item" | "asset" | "track" | "mark";
 export type Placeholder =
   "dataless" | "icloudStub" | "nextcloud" | "owncloud" | "recallOnOpen" | "recallOnData" | "offline" | "unpinned";
 /**
+ * What a file command's run answered, by direction.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginFileRunResult".
+ */
+export type PluginFileRunResult =
+  | {
+      direction: "import";
+      result: PluginFileImported;
+    }
+  | {
+      direction: "export";
+      files: FilePlaced[];
+    };
+/**
  * A permission that lets a plugin send data out (`where.pluginHolds`, 8J Task 4).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -4350,6 +4386,13 @@ export interface AgentInput {
    */
   libraryRoots?: string[];
   mode: AgentMode;
+  /**
+   * The program this launch starts, resolved (links followed; Linux and macOS): the launcher
+   * refuses an `argv[0]` that resolves to anything else, and execs this path. Only this file,
+   * a regular file with one link, may be granted inside its harness's own denied CLI home
+   * (`toolchains`; Codex's standalone install in `~/.codex`, #874).
+   */
+  program?: string;
   projectDir: string;
   /**
    * Secret files the user's environment names, denied like the sensitive home paths (#189:
@@ -6619,6 +6662,34 @@ export interface PluginCommand {
     [k: string]: number;
   };
   outcome: PluginCommandOutcome;
+  plugin: PluginRef;
+  txId?: IdRef;
+}
+/**
+ * `plugin.file`: one run of a plugin file command (`plugin.file.run`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginFileEvent".
+ */
+export interface PluginFileEvent {
+  /**
+   * Input bytes as a log₂ bucket (`log2_bucket`; import and publish).
+   */
+  bytesInLog2?: number;
+  /**
+   * Total exported bytes as a log₂ bucket (`log2_bucket`; export).
+   */
+  bytesOutLog2?: number;
+  code?: Code;
+  command: Hashed;
+  direction: PluginFileDirection;
+  dryRun?: boolean;
+  /**
+   * Number of files placed by an export.
+   */
+  filesOut?: number;
+  micros: number;
+  outcome: PluginFileOutcome;
   plugin: PluginRef;
   txId?: IdRef;
 }
@@ -14593,6 +14664,122 @@ export interface PluginFile {
   path: string;
 }
 /**
+ * An import's commit as `plugin.file.run` answers it: a command run's answer less what only a
+ * command's data and a conflict carry (a conflict is the error `CONFLICT`, with the store's
+ * details).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginFileImported".
+ */
+export interface PluginFileImported {
+  /**
+   * A dry run: nothing was committed.
+   */
+  dryRun?: boolean;
+  /**
+   * The proposed ops (a dry run, an empty transaction: `[]`).
+   */
+  ops?: Op[];
+  /**
+   * `accepted` (committed on the revision the plugin saw), `rebased` (the branch had moved
+   * on and fin-core rebased it), or `data` (a dry run validated its transaction, or the
+   * transaction had no ops: nothing was committed).
+   */
+  outcome: CommandOutcome;
+  /**
+   * The committed revision; for a dry run or an empty transaction, the revision the plugin saw.
+   */
+  rev?: number;
+  /**
+   * The committed transaction's id: the job's.
+   */
+  txId?: string;
+}
+/**
+ * One file command as `plugin.file.list` lists it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginFileInfo".
+ */
+export interface PluginFileInfo {
+  /**
+   * The media types an import (or publish) takes; omitted for an export.
+   */
+  accepts?: string[];
+  args: SchemaSubset;
+  /**
+   * The command's name in its manifest.
+   */
+  command: string;
+  direction: FileDirection;
+  /**
+   * The registry name, `plugin:<id>/<command>`.
+   */
+  name: string;
+  /**
+   * `<id>@<version>` of the enabled plugin that serves it.
+   */
+  plugin: string;
+  /**
+   * The media types an export makes; omitted for an import (or publish).
+   */
+  produces?: string[];
+  /**
+   * Its timeout in seconds (the manifest's, 600 when absent, at most 3,600).
+   */
+  timeoutS: number;
+  /**
+   * A message key in the plugin's `en` catalogue.
+   */
+  title: string;
+}
+/**
+ * `plugin.file.list`: `digest` is the BLAKE3 of the canonical JSON of `commands`, so a client
+ * caches the list per server and digest.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginFileList".
+ */
+export interface PluginFileList {
+  commands: PluginFileInfo[];
+  digest: string;
+}
+/**
+ * `plugin.file.run`'s request.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginFileRunRequest".
+ */
+export interface PluginFileRunRequest {
+  args?: unknown;
+  /**
+   * A branch name, id or `name#id`; `main` when absent.
+   */
+  branch?: string;
+  /**
+   * An import: validate the returned transaction against the snapshot the plugin saw and
+   * commit nothing. `true` is refused for an export, which has no dry run; `false` is the default.
+   */
+  dryRun?: boolean;
+  /**
+   * An import's file: a location on the server (relative to the project folder or absolute;
+   * an agent's only under its workspace). Required for an import, refused for an export.
+   */
+  from?: string;
+  /**
+   * `plugin:<id>/<command>`.
+   */
+  name: string;
+  /**
+   * An export's folder for its files (a person's; absolute or relative to the project
+   * folder); the shared exports folder when absent. Refused for an import. Naming one
+   * takes `project.write`, as `media.render`'s `out` does; an export without `out` needs
+   * `project.read` only.
+   */
+  out?: string;
+  projectId: string;
+}
+/**
  * The plugins a profile offers (§4.7): only those it lists, or all except them. Each entry is
  * `@publisher/*` or a plugin id; exactly one of the two is set (an explicit `null` is a schema
  * error, never read as absent).
@@ -17254,6 +17441,10 @@ export interface TestHelperParams {
    * The test helper's behaviour (`fin-workers --helper test:<behaviour>`).
    */
   helper?: "ok" | "exitEarly" | "hang" | "spawn" | "call";
+  /**
+   * After `delayMs`, waits (checking cancel) until this plain filename exists as a regular file in the job's `tmp/`.
+   */
+  releaseFile?: string;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -17347,14 +17538,21 @@ export interface TestProgressFloodParams {
   stderrBytes?: number;
 }
 /**
- * `test.qos`: reports its QoS class at the start (`before`), sends one progress, then
- * waits (checking cancel) until a `promote` raised it to utility or `waitMs` passed
- * (without it, 120 s: a hang backstop for a test that waits for its `promote`).
+ * `test.qos`: reports its QoS class at the start (`before`) and sends a progress of 0.
+ * Without `releaseFile`, waits (checking cancel) until a `promote` raised it to utility or
+ * `waitMs` passed (default 120 s). With `releaseFile` (a plain filename under the job's
+ * `tmp/`), samples its class, sends a progress of 0 in phase `waiting_release` and waits
+ * (checking cancel) until that regular file exists, sending a progress of 1 once a `promote`
+ * raised it to utility by the time the file is seen (`class` is that last sample).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TestQosParams".
  */
 export interface TestQosParams {
+  /**
+   * A job-local plain filename under `tmp/`: the job cannot end before that regular file exists.
+   */
+  releaseFile?: string;
   waitMs?: number;
 }
 /**

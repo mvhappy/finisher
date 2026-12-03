@@ -190,7 +190,7 @@ describe("the Metal archive", () => {
   });
 
   test("a_truncated_archive_or_a_linked_generation_is_not_loaded_and_is_recorded_again", async () => {
-    for (const damage of ["truncated", "linked"] as const) {
+    for (const damage of ["truncated", "linked", "linkedArchive"] as const) {
       const sd = serverData();
       const first = bound({ serverData: sd }, recorder());
       expect(await check(first.cache)).toBe("recorded");
@@ -200,11 +200,18 @@ describe("the Metal archive", () => {
         const file = join(root, gen, METAL_ARCHIVE);
         chmodSync(file, 0o644);
         writeFileSync(file, ARCHIVE.subarray(0, 6));
-      } else {
+      } else if (damage === "linked") {
         const elsewhere = realpathSync(mkdtempSync(join(work, "gen-")));
         writeFileSync(join(elsewhere, METAL_ARCHIVE), ARCHIVE);
         rmSync(join(root, gen), { recursive: true, force: true });
         symlinkSync(elsewhere, join(root, gen));
+      } else {
+        const elsewhere = join(realpathSync(mkdtempSync(join(work, "arc-"))), METAL_ARCHIVE);
+        writeFileSync(elsewhere, ARCHIVE);
+        const file = join(root, gen, METAL_ARCHIVE);
+        chmodSync(file, 0o644);
+        rmSync(file);
+        symlinkSync(elsewhere, file);
       }
       const rec = recorder();
       const after = bound({ serverData: sd }, rec);

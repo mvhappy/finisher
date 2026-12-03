@@ -5,7 +5,7 @@
 // list holds beyond them (the rest of server data, the home's sensitive paths) Windows cannot keep
 // from the tree, which runs as the user (spec 7 §25.4).
 import { win32 } from "node:path";
-import { sandboxAgentDenyRead } from "@finisher/fin-node";
+import { sandboxAgentDenyEntriesAsWrittenForTest } from "@finisher/fin-node";
 import { expect, test } from "vitest";
 import { KEY_FILES } from "../src/auth/keys.ts";
 
@@ -26,7 +26,9 @@ test("the_keys_windows_protects_are_on_the_agent_deny_list", () => {
     libraryRoots: [],
     toolchains: [],
   } as const;
-  const denied = sandboxAgentDenyRead("windows", input as never).map((p) => p.toLowerCase());
+  // The Windows list as written: on a POSIX host its paths name nothing, so the runtime call
+  // (`sandboxAgentDenyRead`, this host's OS only) refuses them; the test seam lists them.
+  const denied = sandboxAgentDenyEntriesAsWrittenForTest!("windows", input as never).map((e) => e.path.toLowerCase());
   const under = (p: string) => denied.some((d) => p.toLowerCase() === d || p.toLowerCase().startsWith(d.endsWith("\\") ? d : `${d}\\`));
   for (const name of PROTECTED) {
     // `authDir`'s layout, spelled for Windows.

@@ -608,7 +608,7 @@ MediaSvgVerdictPayload = Struct({ projectId, asset, branch? }); // → { state: 
 
 ### Task 26: Linux real desktop — tier: opus (a Linux x86_64 desktop host, a real X11 and a Wayland session)
 
-**Depends on:** Batch G. **Rows:** arch §27.11's open item: real vsync, WebGPU on the hardware Vulkan adapter (X11 with the switches of arch §27.2; Wayland with none), VA-API WebCodecs decode of AV1 and H.264, A/V latency with a PipeWire capture (method recorded, numbers informational if the method is not validated against a physical check), the §14 rows on the Intel Gen12 reference machine if available, and the Linux display constant.
+**Depends on:** Batch G. **Rows:** arch §27.11's open item: real vsync, WebGPU on the hardware Vulkan adapter (X11 with the switches of arch §27.2; Wayland with none), VA-API WebCodecs decode of AV1 and H.264, A/V latency with a PipeWire capture (method recorded, numbers informational if the method is not validated against a physical check), the §14 rows on the Intel Gen12 reference machine if available, and the Linux display constant. *Amended, owner 2026-12-03:* a release gate (sub-project 11, #812, with the WebGPU spike #246); it does not gate sub-project 9.
 
 ### Task 27: Spec as built, notices and tracker — tier: sonnet — H
 

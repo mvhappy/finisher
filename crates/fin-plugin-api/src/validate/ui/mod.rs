@@ -44,7 +44,7 @@ pub(super) fn check(
     surfaces::check(m, out);
     themes::check(m, files, ctx, out);
     layouts::check(m, out);
-    let mut seen_chords = keys::check(m, out);
+    let mut seen_chords = keys::check(m, ctx, out);
     gestures::check(m, &mut seen_chords, out);
     overlays::check(m, out);
     panels::check(m, files, out);

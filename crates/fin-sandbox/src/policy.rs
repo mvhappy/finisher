@@ -155,6 +155,12 @@ pub struct SandboxPolicy {
     /// regular file, so a directory never becomes a subtree grant and no file is left out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<PathBuf>,
+    /// Roots of `files` that must also have one link: the one file granted inside a denied path
+    /// (a CLI installed in its own home, #874), where another name of the inode may be a denied
+    /// file (`auth.json`). Every other file root accepts any link count: package stores (mise,
+    /// pnpm) and a media job's inputs are hard-linked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub one_link: Vec<PathBuf>,
     /// Never writable and never linkable (to or from), wherever they sit.
     pub protect: Vec<PathBuf>,
     /// A second layer inside `read`: neither readable nor writable, except a root granted
@@ -274,10 +280,11 @@ impl SandboxPolicy {
     pub fn validate(&self) -> Result<(), PolicyError> {
         let read = self.read_roots();
         let denied = self.denied();
-        let lists: [(&str, &[PathBuf]); 6] = [
+        let lists: [(&str, &[PathBuf]); 7] = [
             ("write", &self.write),
             ("read", &read),
             ("files", &self.files),
+            ("oneLink", &self.one_link),
             ("protect", &self.protect),
             ("denyRead", &denied),
             ("unixSockets", &self.unix_sockets),
@@ -305,6 +312,12 @@ impl SandboxPolicy {
             return Err(PolicyError::input(
                 "files",
                 format!("{} is not a read or write root", f.display()),
+            ));
+        }
+        if let Some(f) = self.one_link.iter().find(|f| !self.files.contains(f)) {
+            return Err(PolicyError::input(
+                "oneLink",
+                format!("{} is not a file root", f.display()),
             ));
         }
         for w in &self.write {

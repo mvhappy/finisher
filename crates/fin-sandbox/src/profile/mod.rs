@@ -2,6 +2,7 @@
 //! returns a validated [`SandboxPolicy`]; nothing else builds one.
 
 mod agent;
+mod deny;
 mod hook;
 mod plugin;
 mod toolchain;
@@ -9,7 +10,10 @@ mod worker;
 
 use std::path::{Path, PathBuf};
 
-pub use agent::{PROJECT_STATE, agent, agent_deny_read};
+#[cfg(feature = "test-hooks")]
+pub use agent::agent_deny_entries_as_written;
+pub use agent::{PROJECT_STATE, agent, agent_deny_entries, agent_deny_read};
+pub use deny::DenySource;
 pub use hook::hook;
 pub use plugin::{dev_package_check, plugin};
 pub use toolchain::{user_toolchains, user_toolchains_in, user_toolchains_with};

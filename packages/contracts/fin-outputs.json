@@ -23968,6 +23968,9 @@
               "$ref": "#/$defs/PluginCommand"
             },
             {
+              "$ref": "#/$defs/PluginFileEvent"
+            },
+            {
               "$ref": "#/$defs/AnalysisRun"
             },
             {
@@ -29031,6 +29034,89 @@
             "protocol",
             "sandbox",
             "idle"
+          ],
+          "type": "string"
+        },
+        "PluginFileDirection": {
+          "description": "Which direction a `plugin.file` run had (Decision 2).",
+          "enum": [
+            "import",
+            "export",
+            "publish"
+          ],
+          "type": "string"
+        },
+        "PluginFileEvent": {
+          "description": "`plugin.file`: one run of a plugin file command (`plugin.file.run`).",
+          "properties": {
+            "bytesInLog2": {
+              "description": "Input bytes as a log₂ bucket (`log2_bucket`; import and publish).",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "bytesOutLog2": {
+              "description": "Total exported bytes as a log₂ bucket (`log2_bucket`; export).",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "code": {
+              "$ref": "#/$defs/Code"
+            },
+            "command": {
+              "$ref": "#/$defs/Hashed"
+            },
+            "direction": {
+              "$ref": "#/$defs/PluginFileDirection"
+            },
+            "dryRun": {
+              "type": "boolean"
+            },
+            "filesOut": {
+              "description": "Number of files placed by an export.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "micros": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "outcome": {
+              "$ref": "#/$defs/PluginFileOutcome"
+            },
+            "plugin": {
+              "$ref": "#/$defs/PluginRef"
+            },
+            "txId": {
+              "$ref": "#/$defs/IdRef"
+            }
+          },
+          "required": [
+            "plugin",
+            "command",
+            "direction",
+            "outcome",
+            "micros"
+          ],
+          "type": "object"
+        },
+        "PluginFileOutcome": {
+          "description": "How a `plugin.file` run ended (Decision 8).",
+          "enum": [
+            "ok",
+            "accepted",
+            "rebased",
+            "conflict",
+            "refused",
+            "invalid",
+            "timeout",
+            "failed"
           ],
           "type": "string"
         },
@@ -60910,6 +60996,4358 @@
         "installed"
       ],
       "title": "plugin.enable",
+      "type": "object"
+    },
+    "plugin.file": {
+      "$defs": {
+        "AssetAdd": {
+          "description": "`asset.add`: what probing found, by kind (plan 4C Task 7). Each kind carries its own\nfields and none of the others': `media` a positive `duration` and its `video`/`audio`\nstreams; `image` and `svg` an `image`; `lottieTemplate` a positive `duration` and `lottie`;\n`font` a `font` (with its whole-file SHA-256); `lut` a `lut`. The file is named by\n`location`, `fingerprint` and, when hashed at probe, `contentHash` (schema 9, arch D40).",
+          "properties": {
+            "audio": {
+              "$ref": "#/$defs/AudioInfo"
+            },
+            "bin": {
+              "type": "string"
+            },
+            "contentHash": {
+              "description": "The whole file's BLAKE3, `blake3:` and 64 lowercase hex.",
+              "type": "string"
+            },
+            "duration": {
+              "$ref": "#/$defs/Rational"
+            },
+            "fingerprint": {
+              "description": "From a client `fp2:` or `blake3:` and 64 lowercase hex; `fp1:` from replay and\ninternal applies only.",
+              "type": "string"
+            },
+            "font": {
+              "$ref": "#/$defs/FontFile"
+            },
+            "id": {
+              "type": "string"
+            },
+            "image": {
+              "$ref": "#/$defs/ImageInfo"
+            },
+            "kind": {
+              "$ref": "#/$defs/AssetKind",
+              "default": "media",
+              "description": "`media` when absent: a sub-project 4B (schema 1) `asset.add` names no kind."
+            },
+            "location": {
+              "$ref": "#/$defs/AssetLocation"
+            },
+            "lottie": {
+              "$ref": "#/$defs/LottieInfo"
+            },
+            "lut": {
+              "$ref": "#/$defs/LutInfo"
+            },
+            "video": {
+              "$ref": "#/$defs/VideoInfo"
+            }
+          },
+          "required": [
+            "id",
+            "location",
+            "fingerprint"
+          ],
+          "type": "object"
+        },
+        "AssetHash": {
+          "description": "`asset.hash`: asset `id`, whose fingerprint is `fingerprint`, has the whole-file hash\n`contentHash`.",
+          "properties": {
+            "contentHash": {
+              "description": "`blake3:` and 64 lowercase hex; absent only in an inverse (the asset had none).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "fingerprint": {
+              "description": "The asset's fingerprint the hash was computed for (`ASSET_CHANGED` otherwise).",
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "fingerprint"
+          ],
+          "type": "object"
+        },
+        "AssetKind": {
+          "description": "What an asset is: `media` (video and/or audio; every pre-4C asset), `image`, `svg`,\n`lottieTemplate` (a dotLottie template with replaceable slots), `font`, `lut` (a `.cube`\ncolour lookup table), or `matte` (schema 7: a greyscale video whose luma is a mask's alpha,\ncarrying `duration` and `video` like `media`; sub-project 6 spec §11.3).",
+          "enum": [
+            "media",
+            "image",
+            "svg",
+            "lottieTemplate",
+            "font",
+            "lut",
+            "matte"
+          ],
+          "type": "string"
+        },
+        "AssetLocation": {
+          "description": "An asset file's location: `path` below `root`.",
+          "properties": {
+            "path": {
+              "description": "Relative to the root: `/`-separated, as given (no Unicode normalisation). For a\n`legacy` root, schema 8's `path` string verbatim (absolute or relative).",
+              "type": "string"
+            },
+            "root": {
+              "$ref": "#/$defs/AssetRoot"
+            }
+          },
+          "required": [
+            "root",
+            "path"
+          ],
+          "type": "object"
+        },
+        "AssetMove": {
+          "description": "`asset.move`: puts `asset` in `bin` (at the top when absent).",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "bin": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "asset"
+          ],
+          "type": "object"
+        },
+        "AssetReprobe": {
+          "description": "`asset.reprobe`: `asset`'s streams are now `video` and `audio`.",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "audio": {
+              "$ref": "#/$defs/AudioInfo"
+            },
+            "video": {
+              "$ref": "#/$defs/VideoInfo"
+            }
+          },
+          "required": [
+            "asset"
+          ],
+          "type": "object"
+        },
+        "AssetRoot": {
+          "description": "The folder an asset's path is relative to, by kind. A library or linked-folder id is a\nlower-case ULID, checked by shape only; the server maps it to a folder.",
+          "oneOf": [
+            {
+              "description": "The project's own folder.",
+              "properties": {
+                "kind": {
+                  "const": "project",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A media library's root (`library.add`).",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "library",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A linked folder: a folder outside the project and every library that the server\nregistered when a file below it was linked (owner decision 1, 2026-11-23).",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "folder",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The upcast of a schema-8 `path`: accepted by replay and internal applies, refused from\nclients.",
+              "properties": {
+                "kind": {
+                  "const": "legacy",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "AssetUpdate": {
+          "description": "`asset.update`: asset `id` now points at `location` with what probing it found.",
+          "properties": {
+            "audio": {
+              "$ref": "#/$defs/AudioInfo"
+            },
+            "contentHash": {
+              "description": "The new file's whole BLAKE3, `blake3:` and 64 lowercase hex; absent clears it.",
+              "type": "string"
+            },
+            "duration": {
+              "$ref": "#/$defs/Rational"
+            },
+            "fingerprint": {
+              "description": "As `asset.add`'s: from a client `fp2:` or `blake3:`, `fp1:` from internal applies.",
+              "type": "string"
+            },
+            "font": {
+              "$ref": "#/$defs/FontFile"
+            },
+            "id": {
+              "type": "string"
+            },
+            "image": {
+              "$ref": "#/$defs/ImageInfo"
+            },
+            "kind": {
+              "$ref": "#/$defs/AssetKind",
+              "description": "What the new file probed as; it must be the asset's kind (`kindChanged`)."
+            },
+            "location": {
+              "$ref": "#/$defs/AssetLocation"
+            },
+            "lottie": {
+              "$ref": "#/$defs/LottieInfo"
+            },
+            "lut": {
+              "$ref": "#/$defs/LutInfo"
+            },
+            "pins": {
+              "additionalProperties": {
+                "$ref": "#/$defs/FontPin"
+              },
+              "description": "Internal (an inverse's): the font pins to put back as they were, by key.",
+              "type": "object"
+            },
+            "video": {
+              "$ref": "#/$defs/VideoInfo"
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "location",
+            "fingerprint"
+          ],
+          "type": "object"
+        },
+        "AudioInfo": {
+          "properties": {
+            "channels": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sampleRate": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "sampleRate",
+            "channels"
+          ],
+          "type": "object"
+        },
+        "AudioParams": {
+          "description": "The item's own audio: gain in dB, pan in −1…1, fades in seconds. A fade's offset\n(schema 4) places its window past the item's edge: the fade-in runs over\n`[start − fadeInOffset, start − fadeInOffset + fadeIn)`, the fade-out over\n`[end + fadeOutOffset − fadeOut, end + fadeOutOffset)`, and only the part inside the item\nsounds. A split sets them so each half keeps the original envelope (spec §5.13).",
+          "properties": {
+            "fadeIn": {
+              "$ref": "#/$defs/Rational"
+            },
+            "fadeInOffset": {
+              "$ref": "#/$defs/Rational"
+            },
+            "fadeOut": {
+              "$ref": "#/$defs/Rational"
+            },
+            "fadeOutOffset": {
+              "$ref": "#/$defs/Rational"
+            },
+            "gain": {
+              "format": "double",
+              "type": "number"
+            },
+            "pan": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "type": "object"
+        },
+        "BinAdd": {
+          "description": "`bin.add`: a bin named `name`, inside `parent` when given.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "parent": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "type": "object"
+        },
+        "BinMove": {
+          "description": "`bin.move`: puts `bin` inside `parent` (at the top when absent).",
+          "properties": {
+            "bin": {
+              "type": "string"
+            },
+            "parent": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "bin"
+          ],
+          "type": "object"
+        },
+        "BinRemove": {
+          "description": "`bin.remove`: takes the empty `bin` off the project.",
+          "properties": {
+            "bin": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "bin"
+          ],
+          "type": "object"
+        },
+        "BlendMode": {
+          "enum": [
+            "normal",
+            "multiply",
+            "screen",
+            "overlay",
+            "add",
+            "darken",
+            "lighten"
+          ],
+          "type": "string"
+        },
+        "CaptionMerge": {
+          "description": "`caption.merge`: `item` takes in `with`, the next caption on its track.",
+          "properties": {
+            "item": {
+              "type": "string"
+            },
+            "keepSource": {
+              "description": "Internal, written only by the record step from schema 12 (a client may not send it):\nthe merge keeps one side's source, as a merge stored before schema 13 did. Absent when\nfalse.",
+              "type": "boolean"
+            },
+            "with": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "item",
+            "with"
+          ],
+          "type": "object"
+        },
+        "CaptionSetStyle": {
+          "description": "`caption.setStyle`: `item` takes `style`; `overrides`, when given, replace its overrides.",
+          "properties": {
+            "item": {
+              "type": "string"
+            },
+            "overrides": {
+              "additionalProperties": {
+                "$ref": "#/$defs/ParamValue"
+              },
+              "type": "object"
+            },
+            "style": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "item",
+            "style"
+          ],
+          "type": "object"
+        },
+        "CaptionSetText": {
+          "description": "`caption.setText`: `item`'s words become `text`'s.",
+          "properties": {
+            "item": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "item",
+            "text"
+          ],
+          "type": "object"
+        },
+        "CaptionSetWords": {
+          "description": "`caption.setWords`: `item`'s words become `words`.",
+          "properties": {
+            "item": {
+              "type": "string"
+            },
+            "source": {
+              "$ref": "#/$defs/CaptionSource",
+              "description": "The caption's source (none: no source)."
+            },
+            "words": {
+              "items": {
+                "$ref": "#/$defs/Word"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "item",
+            "words"
+          ],
+          "type": "object"
+        },
+        "CaptionSource": {
+          "description": "The transcript artifact a caption came from, and its word range (`[first, end)`).\n\n`artifact` is a plain `String` (pl §3.9: the serialised model does not change) holding an\n[`crate::analysis::ArtifactRef`]'s text, `ar:<kind>:<hex16>` (`ar:transcript:` and 16\nlower-case hex digits of the recipe's BLAKE3). It is not parsed on read: values written\nbefore 8C (free strings) load unchanged; code that resolves it parses it with\n`ArtifactRef::parse`.",
+          "properties": {
+            "artifact": {
+              "type": "string"
+            },
+            "wordRange": {
+              "items": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            }
+          },
+          "required": [
+            "artifact",
+            "wordRange"
+          ],
+          "type": "object"
+        },
+        "CaptionSplit": {
+          "description": "`caption.split`: cuts `item` before word `word`; the right part is `id`.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            },
+            "word": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "item",
+            "word",
+            "id"
+          ],
+          "type": "object"
+        },
+        "CommandOutcome": {
+          "description": "What became of a command run.",
+          "oneOf": [
+            {
+              "const": "accepted",
+              "description": "The transaction was committed on the revision the plugin saw.",
+              "type": "string"
+            },
+            {
+              "const": "rebased",
+              "description": "The branch had moved on: fin-core rebased the transaction and committed it.",
+              "type": "string"
+            },
+            {
+              "const": "conflict",
+              "description": "fin-core refused it (`CONFLICT`): nothing was committed; `ops` are what was proposed.",
+              "type": "string"
+            },
+            {
+              "const": "data",
+              "description": "The command returned data, a dry run validated its transaction, or the transaction had\nno ops (a no-op: nothing was committed).",
+              "type": "string"
+            }
+          ]
+        },
+        "Crop": {
+          "description": "Fractions of the item's size cut from each side.",
+          "properties": {
+            "bottom": {
+              "format": "double",
+              "type": "number"
+            },
+            "left": {
+              "format": "double",
+              "type": "number"
+            },
+            "right": {
+              "format": "double",
+              "type": "number"
+            },
+            "top": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "type": "object"
+        },
+        "Curve": {
+          "enum": [
+            "linear",
+            "equalPower"
+          ],
+          "type": "string"
+        },
+        "DeleteMode": {
+          "description": "How a delete leaves its range: `ripple` closes the gap, `lift` leaves it.",
+          "enum": [
+            "ripple",
+            "lift"
+          ],
+          "type": "string"
+        },
+        "DisplaySize": {
+          "description": "A picture's display size in px (`VideoInfo.display`).",
+          "properties": {
+            "height": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "width": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "width",
+            "height"
+          ],
+          "type": "object"
+        },
+        "Edge": {
+          "description": "Which edge of an item a trim moves.",
+          "enum": [
+            "start",
+            "end"
+          ],
+          "type": "string"
+        },
+        "Effect": {
+          "description": "One effect of an item (`fx<n>`, addressed as `(item, effect)`); `params` is sparse.",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "params": {
+              "additionalProperties": {
+                "$ref": "#/$defs/ParamValue"
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "id",
+            "kind"
+          ],
+          "type": "object"
+        },
+        "EffectAdd": {
+          "description": "`effect.add`: an effect of `kind` on `item` at index `at` (appended when absent).",
+          "properties": {
+            "at": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "params": {
+              "additionalProperties": {
+                "$ref": "#/$defs/ParamValue"
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "item",
+            "id",
+            "kind"
+          ],
+          "type": "object"
+        },
+        "EffectMove": {
+          "description": "`effect.move`: `effect` of `item` to index `to`.",
+          "properties": {
+            "effect": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            },
+            "to": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "item",
+            "effect",
+            "to"
+          ],
+          "type": "object"
+        },
+        "EffectRemove": {
+          "description": "`effect.remove`: takes `effect` off `item`.",
+          "properties": {
+            "effect": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "item",
+            "effect"
+          ],
+          "type": "object"
+        },
+        "EffectRestore": {
+          "description": "`effect.restore` (internal): `effect` back on `item` at `index`, with its `keyframes`.",
+          "properties": {
+            "effect": {
+              "$ref": "#/$defs/Effect"
+            },
+            "index": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "item": {
+              "type": "string"
+            },
+            "keyframes": {
+              "additionalProperties": {
+                "items": {
+                  "$ref": "#/$defs/Keyframe"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "item",
+            "effect",
+            "index"
+          ],
+          "type": "object"
+        },
+        "FilePlaced": {
+          "description": "One file of an export, as placed.",
+          "properties": {
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "mediaType": {
+              "type": "string"
+            },
+            "name": {
+              "description": "Its name in `out/`, as the plugin declared it.",
+              "type": "string"
+            },
+            "placed": {
+              "$ref": "#/$defs/FilePlacedAt",
+              "description": "Where it lies now: `<name>`, or `<stem>-<n>.<ext>` when that name was taken."
+            }
+          },
+          "required": [
+            "name",
+            "mediaType",
+            "bytes",
+            "placed"
+          ],
+          "type": "object"
+        },
+        "FilePlacedAt": {
+          "description": "Where the host placed an export's file (Decision 6), as `fin_media::jobs::ExportFile` names\nan export's: inside the project folder by its project-relative `path` (`/`-separated),\noutside it (a person's `--out`) by its file `name` only, never a path.",
+          "properties": {
+            "external": {
+              "type": "boolean"
+            },
+            "name": {
+              "description": "The file name, when `external`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "path": {
+              "description": "The project-relative path, when not `external`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "external"
+          ],
+          "type": "object"
+        },
+        "Fit": {
+          "description": "How a visual item's picture is sized into the frame before its transform (schema 7, plan 6D\nDecision 21): `contain` fits it whole (the 4C behaviour), `cover` fills the frame (cropped\nby it), `none` shows it at one source pixel per frame pixel; each centred.",
+          "enum": [
+            "contain",
+            "cover",
+            "none"
+          ],
+          "type": "string"
+        },
+        "FontFace": {
+          "description": "One face of a font file, as `fin_text::font_info` reads it.",
+          "properties": {
+            "family": {
+              "type": "string"
+            },
+            "index": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "italic": {
+              "type": "boolean"
+            },
+            "scripts": {
+              "description": "ISO 15924 script codes the face covers.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "weight": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "index",
+            "family",
+            "weight",
+            "italic",
+            "scripts"
+          ],
+          "type": "object"
+        },
+        "FontFile": {
+          "description": "An imported font file (plan 4C Decision 37): its whole-file SHA-256, size, format and faces.",
+          "properties": {
+            "faces": {
+              "items": {
+                "$ref": "#/$defs/FontFace"
+              },
+              "type": "array"
+            },
+            "format": {
+              "$ref": "#/$defs/FontFormat"
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "size": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "sha256",
+            "size",
+            "format",
+            "faces"
+          ],
+          "type": "object"
+        },
+        "FontFormat": {
+          "description": "A font file's container format.",
+          "enum": [
+            "ttf",
+            "otf",
+            "ttc"
+          ],
+          "type": "string"
+        },
+        "FontPin": {
+          "description": "One face of one exact file: `face` is the index inside a collection (0 for a single font).",
+          "properties": {
+            "face": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "family": {
+              "type": "string"
+            },
+            "format": {
+              "$ref": "#/$defs/FontFormat"
+            },
+            "italic": {
+              "type": "boolean"
+            },
+            "scripts": {
+              "description": "ISO 15924 script codes the face covers (as `fin_text::font_info` reports them).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "sha256": {
+              "description": "The whole file's SHA-256, 64 lowercase hex digits.",
+              "type": "string"
+            },
+            "size": {
+              "description": "The file's size in bytes.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "source": {
+              "$ref": "#/$defs/FontSource"
+            },
+            "weight": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "family",
+            "weight",
+            "italic",
+            "face",
+            "sha256",
+            "size",
+            "format",
+            "scripts",
+            "source"
+          ],
+          "type": "object"
+        },
+        "FontPinOp": {
+          "description": "`font.pin`: pins `key` to `pin`, at `fallback` in the fallback order if given.",
+          "properties": {
+            "fallback": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "key": {
+              "type": "string"
+            },
+            "pin": {
+              "$ref": "#/$defs/FontPin"
+            }
+          },
+          "required": [
+            "key",
+            "pin"
+          ],
+          "type": "object"
+        },
+        "FontRepin": {
+          "description": "`font.repin`: pins `key` to `pin` instead.",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "pin": {
+              "$ref": "#/$defs/FontPin"
+            }
+          },
+          "required": [
+            "key",
+            "pin"
+          ],
+          "type": "object"
+        },
+        "FontSource": {
+          "description": "Where a pinned file comes from: a catalog entry's style (at the catalog version that\npinned it), or an imported font asset.",
+          "oneOf": [
+            {
+              "properties": {
+                "catalog": {
+                  "type": "string"
+                },
+                "entry": {
+                  "type": "string"
+                },
+                "style": {
+                  "type": "string"
+                },
+                "type": {
+                  "const": "catalog",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "entry",
+                "style",
+                "catalog"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "asset": {
+                  "type": "string"
+                },
+                "type": {
+                  "const": "asset",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "asset"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "FontUnpin": {
+          "description": "`font.unpin`: drops pin `key`.",
+          "properties": {
+            "fallbackOnly": {
+              "description": "Internal: drop only the key's fallback place.",
+              "type": "boolean"
+            },
+            "key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "key"
+          ],
+          "type": "object"
+        },
+        "FrameBlend": {
+          "description": "How a clip's source time is sampled (schema 7, plan 6D Decision 26): `none` draws the\nnearest frame (the 4C behaviour), `blend` mixes the two frames around the source time by\nits position between them.",
+          "enum": [
+            "none",
+            "blend"
+          ],
+          "type": "string"
+        },
+        "ImageInfo": {
+          "properties": {
+            "height": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "width": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "width",
+            "height"
+          ],
+          "type": "object"
+        },
+        "InsertMode": {
+          "description": "How an insert makes room (plan 4C Decision 18): `ripple` moves every later item on the\ntrack by the item's duration; `overwrite` takes the range over, removing the items inside it\nand trimming the ones overlapping its ends (an item strictly containing it is\n`OVERWRITE_SPLITS_ITEM`: split it first, `compose::overwrite`), and moves nothing else.",
+          "enum": [
+            "ripple",
+            "overwrite"
+          ],
+          "type": "string"
+        },
+        "Interp": {
+          "description": "How a keyframe's value moves to the next one.",
+          "oneOf": [
+            {
+              "properties": {
+                "type": {
+                  "const": "hold",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "type": {
+                  "const": "linear",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "CSS `cubic-bezier(x1, y1, x2, y2)`.",
+              "properties": {
+                "type": {
+                  "const": "bezier",
+                  "type": "string"
+                },
+                "x1": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "x2": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "y1": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "y2": {
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "type",
+                "x1",
+                "y1",
+                "x2",
+                "y2"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Item": {
+          "description": "One item on a track. On the wire the body's `kind` and fields and the common fields sit\nnext to `id`, `start` and `duration` (both are flattened).",
+          "oneOf": [
+            {
+              "description": "A span of a media asset. Source time = `sourceIn + (t − start) × speed`.",
+              "properties": {
+                "asset": {
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "clip",
+                  "type": "string"
+                },
+                "sourceIn": {
+                  "$ref": "#/$defs/Rational"
+                },
+                "speed": {
+                  "$ref": "#/$defs/Rational"
+                }
+              },
+              "required": [
+                "kind",
+                "asset",
+                "sourceIn"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Timed words in a caption style. (A struct variant with the block flattened, so the\ngenerated TypeScript keeps the `kind` tag next to the block's fields.)",
+              "properties": {
+                "kind": {
+                  "const": "caption",
+                  "type": "string"
+                },
+                "overrides": {
+                  "additionalProperties": {
+                    "$ref": "#/$defs/ParamValue"
+                  },
+                  "type": "object"
+                },
+                "source": {
+                  "$ref": "#/$defs/CaptionSource"
+                },
+                "style": {
+                  "type": "string"
+                },
+                "words": {
+                  "items": {
+                    "$ref": "#/$defs/Word"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "kind",
+                "words",
+                "style"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A Lottie template with its slot values. Template time = `sourceIn + (t − start)`\n(schema 4), so a split or a start-edge move keeps the content's template time.",
+              "properties": {
+                "asset": {
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "graphic",
+                  "type": "string"
+                },
+                "slots": {
+                  "additionalProperties": {
+                    "$ref": "#/$defs/ParamValue"
+                  },
+                  "type": "object"
+                },
+                "sourceIn": {
+                  "$ref": "#/$defs/Rational"
+                }
+              },
+              "required": [
+                "kind",
+                "asset"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A still image or SVG.",
+              "properties": {
+                "asset": {
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "image",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "asset"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Applies its effects to everything below it.",
+              "properties": {
+                "kind": {
+                  "const": "adjustment",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Another timeline of the project.",
+              "properties": {
+                "kind": {
+                  "const": "nested",
+                  "type": "string"
+                },
+                "sourceIn": {
+                  "$ref": "#/$defs/Rational"
+                },
+                "timeline": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "timeline",
+                "sourceIn"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A picture a generator kind draws (schema 9, arch D47, #314): `generator` is a kind name\n(a built-in's bare name, none yet, or a pack's `@<publisher>/<name>:<kind>`), `params`\nits sparse parameter values (keyframed under `params.<name>`). Generator time =\n`sourceIn + (t − start)`, moved by a split or a start-edge move as a graphic's;\n`seed` is copied by a split. Video tracks only; drawing it is 8H's.",
+              "properties": {
+                "generator": {
+                  "$ref": "#/$defs/KindName"
+                },
+                "kind": {
+                  "const": "generator",
+                  "type": "string"
+                },
+                "params": {
+                  "additionalProperties": {
+                    "$ref": "#/$defs/ParamValue"
+                  },
+                  "type": "object"
+                },
+                "seed": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "sourceIn": {
+                  "$ref": "#/$defs/Rational"
+                }
+              },
+              "required": [
+                "kind",
+                "generator"
+              ],
+              "type": "object"
+            }
+          ],
+          "properties": {
+            "audio": {
+              "$ref": "#/$defs/AudioParams"
+            },
+            "blend": {
+              "$ref": "#/$defs/BlendMode"
+            },
+            "crop": {
+              "$ref": "#/$defs/Crop"
+            },
+            "duration": {
+              "$ref": "#/$defs/Rational"
+            },
+            "effects": {
+              "items": {
+                "$ref": "#/$defs/Effect"
+              },
+              "type": "array"
+            },
+            "fit": {
+              "$ref": "#/$defs/Fit",
+              "description": "How the picture fills the frame (schema 7, plan 6D Decision 21); absent is `contain`."
+            },
+            "frameBlend": {
+              "$ref": "#/$defs/FrameBlend",
+              "description": "How a clip samples between its source frames (schema 7, plan 6D Decision 26); absent is\n`none`. Only a clip's is set (the registry scopes the param to clips)."
+            },
+            "id": {
+              "type": "string"
+            },
+            "keyframes": {
+              "additionalProperties": {
+                "items": {
+                  "$ref": "#/$defs/Keyframe"
+                },
+                "type": "array"
+              },
+              "description": "Keyframes by registry path, each list sorted by `at`.",
+              "type": "object"
+            },
+            "link": {
+              "description": "The link group (`lk<n>`) the item belongs to.",
+              "type": "string"
+            },
+            "mask": {
+              "$ref": "#/$defs/Mask"
+            },
+            "masks": {
+              "description": "The mask list beside the legacy `mask` (schema 12, arch D47, #314): folded after it, in\norder (`model::mask`).",
+              "items": {
+                "$ref": "#/$defs/MaskEntry"
+              },
+              "type": "array"
+            },
+            "opacity": {
+              "format": "double",
+              "type": "number"
+            },
+            "start": {
+              "$ref": "#/$defs/Rational"
+            },
+            "transform": {
+              "$ref": "#/$defs/Transform"
+            }
+          },
+          "required": [
+            "id",
+            "start",
+            "duration"
+          ],
+          "type": "object"
+        },
+        "ItemDelete": {
+          "description": "`item.delete`: takes `item` off its track.",
+          "properties": {
+            "item": {
+              "type": "string"
+            },
+            "mode": {
+              "$ref": "#/$defs/DeleteMode"
+            }
+          },
+          "required": [
+            "item",
+            "mode"
+          ],
+          "type": "object"
+        },
+        "ItemInsert": {
+          "description": "`item.insert`: an item of any kind (the flattened `body`, tagged by `kind`) at `at` on\n`track`, `duration` long, with default common fields. `id` is a `$name` placeholder bound\nto a new id of the item's kind.",
+          "oneOf": [
+            {
+              "description": "A span of a media asset. Source time = `sourceIn + (t − start) × speed`.",
+              "properties": {
+                "asset": {
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "clip",
+                  "type": "string"
+                },
+                "sourceIn": {
+                  "$ref": "#/$defs/Rational"
+                },
+                "speed": {
+                  "$ref": "#/$defs/Rational"
+                }
+              },
+              "required": [
+                "kind",
+                "asset",
+                "sourceIn"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Timed words in a caption style. (A struct variant with the block flattened, so the\ngenerated TypeScript keeps the `kind` tag next to the block's fields.)",
+              "properties": {
+                "kind": {
+                  "const": "caption",
+                  "type": "string"
+                },
+                "overrides": {
+                  "additionalProperties": {
+                    "$ref": "#/$defs/ParamValue"
+                  },
+                  "type": "object"
+                },
+                "source": {
+                  "$ref": "#/$defs/CaptionSource"
+                },
+                "style": {
+                  "type": "string"
+                },
+                "words": {
+                  "items": {
+                    "$ref": "#/$defs/Word"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "kind",
+                "words",
+                "style"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A Lottie template with its slot values. Template time = `sourceIn + (t − start)`\n(schema 4), so a split or a start-edge move keeps the content's template time.",
+              "properties": {
+                "asset": {
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "graphic",
+                  "type": "string"
+                },
+                "slots": {
+                  "additionalProperties": {
+                    "$ref": "#/$defs/ParamValue"
+                  },
+                  "type": "object"
+                },
+                "sourceIn": {
+                  "$ref": "#/$defs/Rational"
+                }
+              },
+              "required": [
+                "kind",
+                "asset"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A still image or SVG.",
+              "properties": {
+                "asset": {
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "image",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "asset"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Applies its effects to everything below it.",
+              "properties": {
+                "kind": {
+                  "const": "adjustment",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Another timeline of the project.",
+              "properties": {
+                "kind": {
+                  "const": "nested",
+                  "type": "string"
+                },
+                "sourceIn": {
+                  "$ref": "#/$defs/Rational"
+                },
+                "timeline": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "timeline",
+                "sourceIn"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A picture a generator kind draws (schema 9, arch D47, #314): `generator` is a kind name\n(a built-in's bare name, none yet, or a pack's `@<publisher>/<name>:<kind>`), `params`\nits sparse parameter values (keyframed under `params.<name>`). Generator time =\n`sourceIn + (t − start)`, moved by a split or a start-edge move as a graphic's;\n`seed` is copied by a split. Video tracks only; drawing it is 8H's.",
+              "properties": {
+                "generator": {
+                  "$ref": "#/$defs/KindName"
+                },
+                "kind": {
+                  "const": "generator",
+                  "type": "string"
+                },
+                "params": {
+                  "additionalProperties": {
+                    "$ref": "#/$defs/ParamValue"
+                  },
+                  "type": "object"
+                },
+                "seed": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "sourceIn": {
+                  "$ref": "#/$defs/Rational"
+                }
+              },
+              "required": [
+                "kind",
+                "generator"
+              ],
+              "type": "object"
+            }
+          ],
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Rational"
+            },
+            "duration": {
+              "$ref": "#/$defs/Rational"
+            },
+            "id": {
+              "type": "string"
+            },
+            "mode": {
+              "$ref": "#/$defs/InsertMode"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "track",
+            "at",
+            "duration",
+            "mode"
+          ],
+          "type": "object"
+        },
+        "ItemLink": {
+          "description": "`item.link`: makes `items` (at least two, on one timeline, none linked yet) one link group\nnamed `id` (a `$name` placeholder). Internal applies (inverses) may name a literal id: a new\ngroup (the inverse of `item.unlink`, one member included), or an existing one the items\njoin (the undo of a removal that left a member alone, 4C Tasks 9–10 review).",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "items",
+            "id"
+          ],
+          "type": "object"
+        },
+        "ItemMove": {
+          "description": "`item.move`: moves `item` to `track` at `at` (a position in the frame before the op, plan\n4C Decision 15), and every member of its link group by the same time on its own track\n(only the named item changes track). `ripple` closes the gap it leaves and opens room at\nthe target on each track; `overwrite` lifts it and carves the target range.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Rational"
+            },
+            "item": {
+              "type": "string"
+            },
+            "mode": {
+              "$ref": "#/$defs/InsertMode"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "item",
+            "track",
+            "at",
+            "mode"
+          ],
+          "type": "object"
+        },
+        "ItemRelink": {
+          "description": "`item.relink`: points `item` (a clip or an image item) at `asset`, another asset of the\nkind it shows; its id, place, source range, effects and keyframes stay. The source range\nfitting the new asset is policy.",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "item",
+            "asset"
+          ],
+          "type": "object"
+        },
+        "ItemRemove": {
+          "description": "`item.remove` (internal): takes item `id` off its track.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "mode": {
+              "$ref": "#/$defs/DeleteMode"
+            }
+          },
+          "required": [
+            "id",
+            "mode"
+          ],
+          "type": "object"
+        },
+        "ItemRestore": {
+          "description": "`item.restore` (internal): puts `item` back on `track` at its `start`. Its id may be a\n`$placeholder` (spec §4.3): the item then gets a newly allocated id.",
+          "properties": {
+            "item": {
+              "$ref": "#/$defs/Item"
+            },
+            "mode": {
+              "$ref": "#/$defs/DeleteMode"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "item",
+            "track",
+            "mode"
+          ],
+          "type": "object"
+        },
+        "ItemSlide": {
+          "description": "`item.slide`: moves `item` (alone) by `delta` seconds on its track, trimming the\nneighbour touching each side so nothing else moves: the one before it at its end, the one\nafter it at its start. A side with no touching neighbour needs room in the gap\n(`SLIDE_BLOCKED`).",
+          "properties": {
+            "delta": {
+              "$ref": "#/$defs/Rational"
+            },
+            "item": {
+              "type": "string"
+            },
+            "sides": {
+              "$ref": "#/$defs/SlideSides"
+            }
+          },
+          "required": [
+            "item",
+            "delta"
+          ],
+          "type": "object"
+        },
+        "ItemSlip": {
+          "description": "`item.slip`: moves the source of `item` (a clip or nested item) under it by `delta`\nsource seconds (`sourceIn += delta`); its place on the timeline and its item-relative times\nstay. The source range is policy.",
+          "properties": {
+            "delta": {
+              "$ref": "#/$defs/Rational"
+            },
+            "item": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "item",
+            "delta"
+          ],
+          "type": "object"
+        },
+        "ItemSplit": {
+          "description": "`item.split`: cuts `item` at `offset` (item-relative seconds, strictly inside it). The left\npart keeps the id and ends at `offset`; the right part is a copy (effects keep their ids,\nitem-relative times move by `−offset`, no link group) named by `id`, a `$name` placeholder.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            },
+            "offset": {
+              "$ref": "#/$defs/Rational"
+            }
+          },
+          "required": [
+            "item",
+            "offset",
+            "id"
+          ],
+          "type": "object"
+        },
+        "ItemTrim": {
+          "description": "`item.trim`: moves one edge of `item` by `delta` seconds (positive moves it later).",
+          "properties": {
+            "alone": {
+              "description": "Internal (every trim's inverse): this item alone, not its link group (plan 4C\nDecision 19). A `strict` trim is always alone.",
+              "type": "boolean"
+            },
+            "delta": {
+              "$ref": "#/$defs/Rational"
+            },
+            "edge": {
+              "$ref": "#/$defs/Edge"
+            },
+            "item": {
+              "type": "string"
+            },
+            "mode": {
+              "$ref": "#/$defs/TrimMode"
+            }
+          },
+          "required": [
+            "item",
+            "edge",
+            "delta",
+            "mode"
+          ],
+          "type": "object"
+        },
+        "ItemUnlink": {
+          "description": "`item.unlink`: dissolves link group `group` (internal, with `items`: only those members\nleave it).",
+          "properties": {
+            "group": {
+              "type": "string"
+            },
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "group"
+          ],
+          "type": "object"
+        },
+        "Keyframe": {
+          "description": "A keyframe; `at` is relative to the item's start (plan 4C Decision 13). `id` (`kf<n>`) is\nstable (spec §5.12): unique within the item, kept by trims, moves and splits.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Rational"
+            },
+            "id": {
+              "type": "string"
+            },
+            "interp": {
+              "$ref": "#/$defs/Interp"
+            },
+            "value": {
+              "$ref": "#/$defs/ParamValue"
+            }
+          },
+          "required": [
+            "id",
+            "at",
+            "value",
+            "interp"
+          ],
+          "type": "object"
+        },
+        "KeyframeRemove": {
+          "description": "`keyframe.remove`: the key `key` (or, in the client time form, the key at `at`) of `path`\nof `item`.",
+          "properties": {
+            "at": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rational"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "item": {
+              "type": "string"
+            },
+            "key": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "item",
+            "path"
+          ],
+          "type": "object"
+        },
+        "KeyframeRestore": {
+          "description": "`keyframe.restore` (internal): key `key` of `path` of `item` back at `at`.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Rational"
+            },
+            "interp": {
+              "$ref": "#/$defs/Interp"
+            },
+            "item": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/ParamValue"
+            }
+          },
+          "required": [
+            "item",
+            "path",
+            "key",
+            "at",
+            "value",
+            "interp"
+          ],
+          "type": "object"
+        },
+        "KeyframeSet": {
+          "description": "`keyframe.set`: the key `key` (or, in the client time form, the key at `at`) of `path` of\n`item`, at `at` (default: where it is) with `value` and `interp`.",
+          "properties": {
+            "at": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rational"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "interp": {
+              "$ref": "#/$defs/Interp"
+            },
+            "item": {
+              "type": "string"
+            },
+            "key": {
+              "description": "A key id (`kf<n>`), or a `$name` placeholder for a new key.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "path": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/ParamValue"
+            }
+          },
+          "required": [
+            "item",
+            "path",
+            "value",
+            "interp"
+          ],
+          "type": "object"
+        },
+        "KindName": {
+          "description": "A kind name: a built-in's bare name or a pack's `@<publisher>/<name>:<kind>`.",
+          "pattern": "^([A-Za-z][A-Za-z0-9_-]{0,63}|@[a-z0-9][a-z0-9-]{0,38}/[a-z0-9][a-z0-9-]{0,63}:[A-Za-z][A-Za-z0-9_-]{0,63})$",
+          "type": "string"
+        },
+        "LottieInfo": {
+          "description": "A dotLottie template: its canvas, timing, replaceable slots and the font families it names.",
+          "properties": {
+            "duration": {
+              "$ref": "#/$defs/Rational"
+            },
+            "fonts": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "height": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rate": {
+              "$ref": "#/$defs/Rational"
+            },
+            "slots": {
+              "items": {
+                "$ref": "#/$defs/SlotSpec"
+              },
+              "type": "array"
+            },
+            "width": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "width",
+            "height",
+            "rate",
+            "duration"
+          ],
+          "type": "object"
+        },
+        "LutInfo": {
+          "description": "A `.cube` LUT: its edge size.",
+          "properties": {
+            "size": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "size"
+          ],
+          "type": "object"
+        },
+        "Marker": {
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Rational"
+            },
+            "color": {
+              "type": "string"
+            },
+            "duration": {
+              "$ref": "#/$defs/Rational"
+            },
+            "id": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "at",
+            "label"
+          ],
+          "type": "object"
+        },
+        "MarkerAdd": {
+          "description": "`marker.add`: a marker on `timeline` at `at`.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Rational"
+            },
+            "color": {
+              "type": "string"
+            },
+            "duration": {
+              "$ref": "#/$defs/Rational"
+            },
+            "id": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "timeline": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "timeline",
+            "at",
+            "label"
+          ],
+          "type": "object"
+        },
+        "MarkerRemove": {
+          "description": "`marker.remove`: takes `marker` off its timeline.",
+          "properties": {
+            "marker": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "marker"
+          ],
+          "type": "object"
+        },
+        "MarkerSet": {
+          "description": "`marker.set`: sets `path` of `marker` to `value`; no `value` clears it.",
+          "properties": {
+            "marker": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/ParamValue"
+            }
+          },
+          "required": [
+            "marker",
+            "path"
+          ],
+          "type": "object"
+        },
+        "Mask": {
+          "description": "A matte that masks the item (the legacy slot: the item's first mask, mode `intersect`).",
+          "properties": {
+            "choke": {
+              "format": "double",
+              "type": "number"
+            },
+            "feather": {
+              "format": "double",
+              "type": "number"
+            },
+            "invert": {
+              "type": "boolean"
+            },
+            "matte": {
+              "description": "A `matte` asset id (schema 7). An older free string that names no asset stays as it is\nand renders `MATTE_MISSING` until relinked (plan 6D Decision 2).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "matte"
+          ],
+          "type": "object"
+        },
+        "MaskAdd": {
+          "description": "`mask.add`: `mask` on `item` as entry `id`, at index `at` (appended when absent).",
+          "properties": {
+            "at": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            },
+            "keyframes": {
+              "additionalProperties": {
+                "items": {
+                  "$ref": "#/$defs/Keyframe"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "mask": {
+              "$ref": "#/$defs/MaskSpec"
+            }
+          },
+          "required": [
+            "item",
+            "id",
+            "mask"
+          ],
+          "type": "object"
+        },
+        "MaskDrop": {
+          "description": "`mask.drop`: entry `mask` off `item`.",
+          "properties": {
+            "item": {
+              "type": "string"
+            },
+            "mask": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "item",
+            "mask"
+          ],
+          "type": "object"
+        },
+        "MaskEntry": {
+          "description": "One mask of an item's list (`mk<n>`, unique per item; a split copies it with its id).",
+          "properties": {
+            "choke": {
+              "description": "Timeline px, −1000…1000: positive shrinks the edge.",
+              "format": "double",
+              "type": "number"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "feather": {
+              "description": "Timeline px, at least 0.",
+              "format": "double",
+              "type": "number"
+            },
+            "id": {
+              "type": "string"
+            },
+            "invert": {
+              "type": "boolean"
+            },
+            "mode": {
+              "$ref": "#/$defs/MaskMode"
+            },
+            "source": {
+              "$ref": "#/$defs/MaskSource"
+            }
+          },
+          "required": [
+            "id",
+            "source"
+          ],
+          "type": "object"
+        },
+        "MaskMode": {
+          "description": "How a mask combines with the masks before it (`m` the value so far, `c` its coverage):\n`intersect` `m·c`, `subtract` `m·(1 − c)`, `add` `m + c − m·c`. The fold starts at 0 when\nthe first mask adds, else at 1.",
+          "enum": [
+            "add",
+            "subtract",
+            "intersect"
+          ],
+          "type": "string"
+        },
+        "MaskMove": {
+          "description": "`mask.move`: entry `mask` of `item` to index `to`.",
+          "properties": {
+            "item": {
+              "type": "string"
+            },
+            "mask": {
+              "type": "string"
+            },
+            "to": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "item",
+            "mask",
+            "to"
+          ],
+          "type": "object"
+        },
+        "MaskRemove": {
+          "description": "`mask.remove`: takes the mask of `item` off.",
+          "properties": {
+            "item": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "item"
+          ],
+          "type": "object"
+        },
+        "MaskSet": {
+          "description": "`mask.set`: `mask` on `item`, replacing any mask it had.",
+          "properties": {
+            "item": {
+              "type": "string"
+            },
+            "keyframes": {
+              "additionalProperties": {
+                "items": {
+                  "$ref": "#/$defs/Keyframe"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "mask": {
+              "$ref": "#/$defs/Mask"
+            }
+          },
+          "required": [
+            "item",
+            "mask"
+          ],
+          "type": "object"
+        },
+        "MaskSource": {
+          "description": "Where a mask's coverage comes from, tagged by `kind`: a `matte` asset, a `shape` or a\n`track` matte. A reader keeps a source of any other kind as it is (it draws nothing).",
+          "oneOf": [
+            {
+              "properties": {
+                "kind": {
+                  "const": "matte",
+                  "type": "string"
+                },
+                "matte": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "matte"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/ShapeMask",
+              "properties": {
+                "kind": {
+                  "const": "shape",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "channel": {
+                  "$ref": "#/$defs/MatteChannel"
+                },
+                "kind": {
+                  "const": "track",
+                  "type": "string"
+                },
+                "track": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "track",
+                "channel"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "MaskSpec": {
+          "description": "A mask as `mask.add` gives it: an entry without its id.",
+          "properties": {
+            "choke": {
+              "format": "double",
+              "type": "number"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "feather": {
+              "format": "double",
+              "type": "number"
+            },
+            "invert": {
+              "type": "boolean"
+            },
+            "mode": {
+              "$ref": "#/$defs/MaskMode"
+            },
+            "source": {
+              "$ref": "#/$defs/MaskSource"
+            }
+          },
+          "required": [
+            "source"
+          ],
+          "type": "object"
+        },
+        "MaskUpdate": {
+          "description": "`mask.update`: entry `mask` of `item` reads `source`.",
+          "properties": {
+            "item": {
+              "type": "string"
+            },
+            "keyframes": {
+              "additionalProperties": {
+                "items": {
+                  "$ref": "#/$defs/Keyframe"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "mask": {
+              "type": "string"
+            },
+            "source": {
+              "$ref": "#/$defs/MaskSource"
+            }
+          },
+          "required": [
+            "item",
+            "mask",
+            "source"
+          ],
+          "type": "object"
+        },
+        "MatteChannel": {
+          "description": "Which value of a track matte's composite masks: its alpha, or the Rec. 709 luma of its\npremultiplied colour.",
+          "enum": [
+            "alpha",
+            "luma"
+          ],
+          "type": "string"
+        },
+        "Op": {
+          "description": "A primitive edit operation, tagged by `op`.\n\n`clip.insert`, `clip.trim` and `clip.delete` are client aliases of the `item.*` ops (plan 4C\nDecision 6): [`crate::normalize`] rewrites them before a commit, so a stored transaction\nnever holds one, and internal and replay applies refuse them (`INVALID_OP`).",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/AssetAdd",
+              "description": "Adds an asset. `id` is a `$name` placeholder bound to a new `a<n>` id.",
+              "properties": {
+                "op": {
+                  "const": "asset.add",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/ItemInsert",
+              "description": "Places an item on a track at `at`.",
+              "properties": {
+                "op": {
+                  "const": "item.insert",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/ItemTrim",
+              "description": "Moves one edge of an item by `delta` seconds.",
+              "properties": {
+                "op": {
+                  "const": "item.trim",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/ItemDelete",
+              "description": "Takes an item off its track.",
+              "properties": {
+                "op": {
+                  "const": "item.delete",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/ItemSlip",
+              "description": "Moves an item's source under it (`sourceIn`), keeping its timeline place.",
+              "properties": {
+                "op": {
+                  "const": "item.slip",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/ItemSplit",
+              "description": "Cuts an item in two at `offset`; the right part gets a new id.",
+              "properties": {
+                "op": {
+                  "const": "item.split",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/ItemMove",
+              "description": "Moves an item (and its link group) to a track and position.",
+              "properties": {
+                "op": {
+                  "const": "item.move",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/ItemSlide",
+              "description": "Moves an item between its neighbours, trimming them.",
+              "properties": {
+                "op": {
+                  "const": "item.slide",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/ItemLink",
+              "description": "Makes items one link group.",
+              "properties": {
+                "op": {
+                  "const": "item.link",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/ItemUnlink",
+              "description": "Dissolves a link group.",
+              "properties": {
+                "op": {
+                  "const": "item.unlink",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/TransitionSet",
+              "description": "Creates or updates the transition at a cut.",
+              "properties": {
+                "op": {
+                  "const": "transition.set",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/TransitionRemove",
+              "description": "Takes a transition off its track.",
+              "properties": {
+                "op": {
+                  "const": "transition.remove",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/TrackAdd",
+              "description": "Adds an empty track to a timeline.",
+              "properties": {
+                "op": {
+                  "const": "track.add",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/TrackRemove",
+              "description": "Takes a track off its timeline (with its items when `withItems`).",
+              "properties": {
+                "op": {
+                  "const": "track.remove",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/TrackMove",
+              "description": "Moves a track to another place in its timeline's compositing order.",
+              "properties": {
+                "op": {
+                  "const": "track.move",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/TrackSet",
+              "description": "Sets (or, with no `value`, resets) one setting of a track.",
+              "properties": {
+                "op": {
+                  "const": "track.set",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/TimelineAdd",
+              "description": "Adds an empty timeline.",
+              "properties": {
+                "op": {
+                  "const": "timeline.add",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/TimelineSet",
+              "description": "Sets (or, with no `value`, resets) one setting of a timeline.",
+              "properties": {
+                "op": {
+                  "const": "timeline.set",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/TimelineRemove",
+              "description": "Takes a timeline off the project with everything on it.",
+              "properties": {
+                "op": {
+                  "const": "timeline.remove",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/MarkerAdd",
+              "description": "Adds a marker to a timeline.",
+              "properties": {
+                "op": {
+                  "const": "marker.add",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/MarkerSet",
+              "description": "Sets (or, with no `value`, clears) one field of a marker.",
+              "properties": {
+                "op": {
+                  "const": "marker.set",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/MarkerRemove",
+              "description": "Takes a marker off its timeline.",
+              "properties": {
+                "op": {
+                  "const": "marker.remove",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/BinAdd",
+              "description": "Adds a bin.",
+              "properties": {
+                "op": {
+                  "const": "bin.add",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/BinMove",
+              "description": "Puts a bin inside another one, or at the top.",
+              "properties": {
+                "op": {
+                  "const": "bin.move",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/BinRemove",
+              "description": "Takes an empty bin off the project.",
+              "properties": {
+                "op": {
+                  "const": "bin.remove",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/AssetMove",
+              "description": "Puts an asset in a bin, or at the top.",
+              "properties": {
+                "op": {
+                  "const": "asset.move",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/AssetReprobe",
+              "description": "Replaces a media asset's video and audio with a fresh probe's (schema 5).",
+              "properties": {
+                "op": {
+                  "const": "asset.reprobe",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/AssetUpdate",
+              "description": "Replaces an asset's file in place: same id, new location, fingerprint and probe fields\n(schema 8).",
+              "properties": {
+                "op": {
+                  "const": "asset.update",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/AssetHash",
+              "description": "Sets an asset's whole-file hash, for the file its fingerprint names (schema 9).",
+              "properties": {
+                "op": {
+                  "const": "asset.hash",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/TrackRestore",
+              "description": "Internal (inverse of `track.remove`): puts a whole track back.",
+              "properties": {
+                "op": {
+                  "const": "track.restore",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/TimelineRestore",
+              "description": "Internal (inverse of `timeline.remove`): puts a whole timeline back.",
+              "properties": {
+                "op": {
+                  "const": "timeline.restore",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Removes an unused asset (also the inverse of `asset.add`).",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "op": {
+                  "const": "asset.remove",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op",
+                "id"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/ItemRemove",
+              "description": "Internal (inverse of `item.insert`): removes an item.",
+              "properties": {
+                "op": {
+                  "const": "item.remove",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/ItemRestore",
+              "description": "Internal (inverse of `item.delete`/`item.remove`): puts an item back at its `start`.",
+              "properties": {
+                "op": {
+                  "const": "item.restore",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/ParamSet",
+              "description": "Sets (or, with no `value`, resets) one registry parameter of an item.",
+              "properties": {
+                "op": {
+                  "const": "param.set",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/EffectAdd",
+              "description": "Adds an effect to an item; `id` is a `$name` placeholder bound to a new `fx<n>` id.",
+              "properties": {
+                "op": {
+                  "const": "effect.add",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/EffectRemove",
+              "description": "Takes an effect (and the keyframes of its params) off an item.",
+              "properties": {
+                "op": {
+                  "const": "effect.remove",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/EffectMove",
+              "description": "Moves an effect to another index of its item's effect list.",
+              "properties": {
+                "op": {
+                  "const": "effect.move",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/KeyframeSet",
+              "description": "Sets a keyframe of an item's parameter, by key id (or, from clients, by time): edits,\nmoves or inserts it.",
+              "properties": {
+                "op": {
+                  "const": "keyframe.set",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/KeyframeRemove",
+              "description": "Removes a keyframe of an item's parameter, by key id (or, from clients, by time).",
+              "properties": {
+                "op": {
+                  "const": "keyframe.remove",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/KeyframeRestore",
+              "description": "Internal (inverse of `keyframe.remove`): puts a keyframe back under its id.",
+              "properties": {
+                "op": {
+                  "const": "keyframe.restore",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/EffectRestore",
+              "description": "Internal (inverse of `effect.remove`): puts an effect and its keyframes back.",
+              "properties": {
+                "op": {
+                  "const": "effect.restore",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/StyleAdd",
+              "description": "Adds a project caption style; `id` is a `$name` placeholder bound to a new `st<n>` id.",
+              "properties": {
+                "op": {
+                  "const": "style.add",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/StyleSet",
+              "description": "Sets (or, with no `value`, resets) one path of a project caption style.",
+              "properties": {
+                "op": {
+                  "const": "style.set",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/StyleRemove",
+              "description": "Takes an unused project caption style off the project.",
+              "properties": {
+                "op": {
+                  "const": "style.remove",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/StyleSetSafeArea",
+              "description": "Sets (or, with no `area`, clears) a project caption style's copied safe area.",
+              "properties": {
+                "op": {
+                  "const": "style.setSafeArea",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/FontPinOp",
+              "description": "Pins a font face to an exact file by SHA-256.",
+              "properties": {
+                "op": {
+                  "const": "font.pin",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/FontUnpin",
+              "description": "Drops an unused font pin.",
+              "properties": {
+                "op": {
+                  "const": "font.unpin",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/FontRepin",
+              "description": "Points a pinned font face at another file.",
+              "properties": {
+                "op": {
+                  "const": "font.repin",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/CaptionSetText",
+              "description": "Gives a caption new text, keeping the times of the words that match.",
+              "properties": {
+                "op": {
+                  "const": "caption.setText",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/CaptionSetWords",
+              "description": "Internal (inverse of the caption edits): sets a caption's words exactly.",
+              "properties": {
+                "op": {
+                  "const": "caption.setWords",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/CaptionSplit",
+              "description": "Cuts a caption in two before a word; the right part gets a new id.",
+              "properties": {
+                "op": {
+                  "const": "caption.split",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/CaptionMerge",
+              "description": "Joins a caption with the next caption on its track.",
+              "properties": {
+                "op": {
+                  "const": "caption.merge",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/CaptionSetStyle",
+              "description": "Gives a caption another style, and optionally new overrides.",
+              "properties": {
+                "op": {
+                  "const": "caption.setStyle",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/MaskSet",
+              "description": "Sets or replaces an item's whole mask (its matte, feather, choke and invert).",
+              "properties": {
+                "op": {
+                  "const": "mask.set",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/MaskRemove",
+              "description": "Takes an item's mask (and the keyframes of its params) off.",
+              "properties": {
+                "op": {
+                  "const": "mask.remove",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/TrackCloseRange",
+              "description": "Takes the time `[from, to)` out of a track, closing the gap (schema 11).",
+              "properties": {
+                "op": {
+                  "const": "track.closeRange",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/TrackOpenRange",
+              "description": "Internal (inverse of `track.closeRange`): opens empty time on a track at `at`.",
+              "properties": {
+                "op": {
+                  "const": "track.openRange",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/MaskAdd",
+              "description": "Adds an entry to an item's mask list (schema 12): a matte, a shape or a track matte.",
+              "properties": {
+                "op": {
+                  "const": "mask.add",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/MaskUpdate",
+              "description": "Replaces the source of an entry of an item's mask list.",
+              "properties": {
+                "op": {
+                  "const": "mask.update",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/MaskMove",
+              "description": "Moves an entry of an item's mask list to another index.",
+              "properties": {
+                "op": {
+                  "const": "mask.move",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/MaskDrop",
+              "description": "Takes an entry (and the keyframes of its params) off an item's mask list.",
+              "properties": {
+                "op": {
+                  "const": "mask.drop",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/ItemRelink",
+              "description": "Points a clip or image item at another asset of the same kind, keeping everything else.",
+              "properties": {
+                "op": {
+                  "const": "item.relink",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Client alias of `item.insert` of a clip in ripple mode.",
+              "properties": {
+                "asset": {
+                  "type": "string"
+                },
+                "at": {
+                  "$ref": "#/$defs/Rational"
+                },
+                "duration": {
+                  "$ref": "#/$defs/Rational"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "op": {
+                  "const": "clip.insert",
+                  "type": "string"
+                },
+                "sourceIn": {
+                  "$ref": "#/$defs/Rational"
+                },
+                "track": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op",
+                "id",
+                "track",
+                "at",
+                "asset",
+                "sourceIn",
+                "duration"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Client alias of `item.trim` in ripple mode.",
+              "properties": {
+                "clip": {
+                  "type": "string"
+                },
+                "delta": {
+                  "$ref": "#/$defs/Rational"
+                },
+                "edge": {
+                  "$ref": "#/$defs/Edge"
+                },
+                "op": {
+                  "const": "clip.trim",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op",
+                "clip",
+                "edge",
+                "delta"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Client alias of `item.delete` in ripple mode.",
+              "properties": {
+                "clip": {
+                  "type": "string"
+                },
+                "op": {
+                  "const": "clip.delete",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op",
+                "clip"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "ParamSet": {
+          "description": "`param.set`: sets `path` of `item` to `value`; no `value` resets it to its default.",
+          "properties": {
+            "item": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/ParamValue"
+            }
+          },
+          "required": [
+            "item",
+            "path"
+          ],
+          "type": "object"
+        },
+        "ParamValue": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "format": "double",
+              "type": "number"
+            },
+            {
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "properties": {
+                "asset": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "asset"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "A parameter value: finite numbers round-trip bit for bit through stored JSON (serde_json's\n`float_roundtrip`). Times, rationals, colours (`#rrggbb[aa]`) and enum values are text; an\nasset reference is `{\"asset\": id}`, so every id a value carries is found without the\nregistry (plan 4C Decision 24)."
+        },
+        "PluginFileImported": {
+          "description": "An import's commit as `plugin.file.run` answers it: a command run's answer less what only a\ncommand's data and a conflict carry (a conflict is the error `CONFLICT`, with the store's\ndetails).",
+          "properties": {
+            "dryRun": {
+              "description": "A dry run: nothing was committed.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "ops": {
+              "description": "The proposed ops (a dry run, an empty transaction: `[]`).",
+              "items": {
+                "$ref": "#/$defs/Op"
+              },
+              "type": [
+                "array",
+                "null"
+              ],
+              "x-stored": true
+            },
+            "outcome": {
+              "$ref": "#/$defs/CommandOutcome",
+              "description": "`accepted` (committed on the revision the plugin saw), `rebased` (the branch had moved\non and fin-core rebased it), or `data` (a dry run validated its transaction, or the\ntransaction had no ops: nothing was committed)."
+            },
+            "rev": {
+              "description": "The committed revision; for a dry run or an empty transaction, the revision the plugin saw.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "txId": {
+              "description": "The committed transaction's id: the job's.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "outcome"
+          ],
+          "type": "object"
+        },
+        "Rational": {
+          "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
+          "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
+          "type": "string"
+        },
+        "Resolution": {
+          "description": "Frame size in pixels.",
+          "properties": {
+            "height": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "width": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "width",
+            "height"
+          ],
+          "type": "object"
+        },
+        "Rotation": {
+          "description": "Clockwise display rotation in degrees, from the track matrix.",
+          "enum": [
+            0,
+            90,
+            180,
+            270
+          ],
+          "type": "integer"
+        },
+        "SafeArea": {
+          "description": "A safe zone copied into a style (schema 10, arch D48, #316): insets from each edge in px at\nthe reference size `width × height`, scaled to the timeline by axis as a named zone is\n(`captions::area_box`). `zone` is the catalogue name it was copied from, provenance only.\n\nStructural bounds ([`SafeArea::check`], shared by `style.add`, `style.setSafeArea` and a\npack's style file): `width`, `height` 1 to [`MAX_SAFE_AREA_PX`], each inset at most that,\n`left + right < width`, `top + bottom < height`, `zone` at most\n[`MAX_SAFE_AREA_ZONE_BYTES`] bytes.",
+          "properties": {
+            "bottom": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "height": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "left": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "right": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "top": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "width": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "zone": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "width",
+            "height",
+            "top",
+            "bottom",
+            "left",
+            "right"
+          ],
+          "type": "object"
+        },
+        "ShapeKind": {
+          "description": "A shape mask's outline.",
+          "enum": [
+            "rect",
+            "ellipse"
+          ],
+          "type": "string"
+        },
+        "ShapeMask": {
+          "description": "A shape mask (module docs); `rotation` and `radius` are omitted at 0.",
+          "properties": {
+            "center": {
+              "description": "Item-normalised.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "radius": {
+              "description": "A rectangle's corner radius, 0…1 of the shorter half-side.",
+              "format": "double",
+              "type": "number"
+            },
+            "rotation": {
+              "description": "Degrees, clockwise.",
+              "format": "double",
+              "type": "number"
+            },
+            "shape": {
+              "$ref": "#/$defs/ShapeKind"
+            },
+            "size": {
+              "description": "Item-normalised.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            }
+          },
+          "required": [
+            "shape",
+            "center",
+            "size"
+          ],
+          "type": "object"
+        },
+        "SlideSides": {
+          "description": "The neighbours an internal `item.slide` trims; a side without one trims nothing there.",
+          "properties": {
+            "after": {
+              "type": "string"
+            },
+            "before": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "SlotSpec": {
+          "description": "One replaceable slot of a template: its id and value kind (as the template declares it).",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind"
+          ],
+          "type": "object"
+        },
+        "StyleAdd": {
+          "description": "`style.add`: a project style named `name`, from `from`, with `set` applied, then the copied\n`safeArea` and the `origin`.",
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "origin": {
+              "type": "string"
+            },
+            "safeArea": {
+              "$ref": "#/$defs/SafeArea"
+            },
+            "set": {
+              "additionalProperties": {
+                "$ref": "#/$defs/ParamValue"
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "type": "object"
+        },
+        "StyleRemove": {
+          "description": "`style.remove`: takes `style` off the project.",
+          "properties": {
+            "style": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "style"
+          ],
+          "type": "object"
+        },
+        "StyleSet": {
+          "description": "`style.set`: sets `path` of `style` to `value`; no `value` resets it to the default\nstyle's (or removes an optional part).",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "style": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/ParamValue"
+            }
+          },
+          "required": [
+            "style",
+            "path"
+          ],
+          "type": "object"
+        },
+        "StyleSetSafeArea": {
+          "description": "`style.setSafeArea`: `style` takes `area`; no `area` clears it.",
+          "properties": {
+            "area": {
+              "$ref": "#/$defs/SafeArea"
+            },
+            "style": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "style"
+          ],
+          "type": "object"
+        },
+        "Timeline": {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "markers": {
+              "description": "Sorted by `at`. Markers never ripple.",
+              "items": {
+                "$ref": "#/$defs/Marker"
+              },
+              "type": "array"
+            },
+            "name": {
+              "type": "string"
+            },
+            "rate": {
+              "$ref": "#/$defs/Rational"
+            },
+            "resolution": {
+              "$ref": "#/$defs/Resolution"
+            },
+            "tracks": {
+              "description": "Compositing order, bottom first.",
+              "items": {
+                "$ref": "#/$defs/Track"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "rate",
+            "resolution",
+            "tracks"
+          ],
+          "type": "object"
+        },
+        "TimelineAdd": {
+          "description": "`timeline.add`: a new empty timeline.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "rate": {
+              "$ref": "#/$defs/Rational"
+            },
+            "resolution": {
+              "$ref": "#/$defs/Resolution"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "rate",
+            "resolution"
+          ],
+          "type": "object"
+        },
+        "TimelineRemove": {
+          "description": "`timeline.remove`: takes `timeline` off the project with its tracks, items and markers.",
+          "properties": {
+            "timeline": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "timeline"
+          ],
+          "type": "object"
+        },
+        "TimelineRestore": {
+          "description": "`timeline.restore` (internal): puts `timeline` back at `index` of the project's timelines.",
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timeline": {
+              "$ref": "#/$defs/Timeline"
+            }
+          },
+          "required": [
+            "timeline",
+            "index"
+          ],
+          "type": "object"
+        },
+        "TimelineSet": {
+          "description": "`timeline.set`: sets `path` of `timeline` to `value`; no `value` resets it.",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "timeline": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/ParamValue"
+            }
+          },
+          "required": [
+            "timeline",
+            "path"
+          ],
+          "type": "object"
+        },
+        "Track": {
+          "properties": {
+            "gain": {
+              "description": "Decibels.",
+              "format": "double",
+              "type": "number"
+            },
+            "id": {
+              "type": "string"
+            },
+            "items": {
+              "description": "Sorted by `start`, non-overlapping.",
+              "items": {
+                "$ref": "#/$defs/Item"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "$ref": "#/$defs/TrackKind"
+            },
+            "lock": {
+              "type": "boolean"
+            },
+            "mute": {
+              "type": "boolean"
+            },
+            "name": {
+              "type": "string"
+            },
+            "solo": {
+              "type": "boolean"
+            },
+            "transitions": {
+              "items": {
+                "$ref": "#/$defs/Transition"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "name",
+            "items"
+          ],
+          "type": "object"
+        },
+        "TrackAdd": {
+          "description": "`track.add`: a new empty track of `kind` on `timeline`.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "index": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "$ref": "#/$defs/TrackKind"
+            },
+            "name": {
+              "type": "string"
+            },
+            "timeline": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "timeline",
+            "kind"
+          ],
+          "type": "object"
+        },
+        "TrackCloseRange": {
+          "description": "`track.closeRange`: removes `[from, to)` from `track`, closing the gap (module docs).",
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/Rational"
+            },
+            "to": {
+              "$ref": "#/$defs/Rational"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        "TrackKind": {
+          "enum": [
+            "video",
+            "audio",
+            "caption"
+          ],
+          "type": "string"
+        },
+        "TrackMove": {
+          "description": "`track.move`: puts `track` at `index` of its timeline's tracks.",
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "index"
+          ],
+          "type": "object"
+        },
+        "TrackOpenRange": {
+          "description": "`track.openRange`: opens `duration` seconds of empty time on `track` at `at`.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Rational"
+            },
+            "duration": {
+              "$ref": "#/$defs/Rational"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "at",
+            "duration"
+          ],
+          "type": "object"
+        },
+        "TrackRemove": {
+          "description": "`track.remove`: takes `track` off its timeline, with its items when `withItems`.",
+          "properties": {
+            "track": {
+              "type": "string"
+            },
+            "withItems": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "track"
+          ],
+          "type": "object"
+        },
+        "TrackRestore": {
+          "description": "`track.restore` (internal): puts `track` back on `timeline` at `index`.",
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timeline": {
+              "type": "string"
+            },
+            "track": {
+              "$ref": "#/$defs/Track"
+            }
+          },
+          "required": [
+            "track",
+            "timeline",
+            "index"
+          ],
+          "type": "object"
+        },
+        "TrackSet": {
+          "description": "`track.set`: sets `path` of `track` to `value`; no `value` resets it.",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "track": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/ParamValue"
+            }
+          },
+          "required": [
+            "track",
+            "path"
+          ],
+          "type": "object"
+        },
+        "Transform": {
+          "properties": {
+            "anchor": {
+              "description": "Item-normalised.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "position": {
+              "description": "Pixels from the frame centre.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "rotation": {
+              "description": "Degrees.",
+              "format": "double",
+              "type": "number"
+            },
+            "scale": {
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "Transition": {
+          "description": "A transition at the cut between two touching items of one track, centred on the cut.\nSchema 9 (arch D47, #314): `kind` is a kind name ([`TransitionKindName`]: a built-in, a\npack's qualified kind, or a later release's bare one) and `params` its sparse parameter\nvalues, omitted when empty (policy-only until 8H; structurally at most\n[`MAX_TRANSITION_PARAMS_STRUCTURAL`](crate::model::MAX_TRANSITION_PARAMS_STRUCTURAL)). No\nkeyframes: a\ntransition's only time axis is its `progress`.",
+          "properties": {
+            "between": {
+              "description": "The outgoing item, then the incoming one.",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "curve": {
+              "$ref": "#/$defs/Curve"
+            },
+            "duration": {
+              "$ref": "#/$defs/Rational"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/TransitionKindName"
+            },
+            "params": {
+              "additionalProperties": {
+                "$ref": "#/$defs/ParamValue"
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "id",
+            "between",
+            "kind",
+            "duration"
+          ],
+          "type": "object"
+        },
+        "TransitionKindName": {
+          "description": "A transition's kind: a built-in (`crossfade`, `dissolve`) or a pack's `@<publisher>/<name>:<kind>`; any other bare name is a later release's built-in, kept.",
+          "pattern": "^([A-Za-z][A-Za-z0-9_-]{0,63}|@[a-z0-9][a-z0-9-]{0,38}/[a-z0-9][a-z0-9-]{0,63}:[A-Za-z][A-Za-z0-9_-]{0,63})$",
+          "type": "string"
+        },
+        "TransitionRemove": {
+          "description": "`transition.remove`: takes transition `transition` off its track.",
+          "properties": {
+            "transition": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "transition"
+          ],
+          "type": "object"
+        },
+        "TransitionSet": {
+          "description": "`transition.set`: the transition at the cut between `between[0]` (outgoing) and\n`between[1]` (incoming), touching items of `track`, centred on the cut. `id` is a `$name`\nplaceholder to create one, or the literal id of the one to update (a literal id naming no\ntransition restores it: internal only). `kind` and `params` as the transition's (schema 9,\narch D47): an update sets them whole.",
+          "properties": {
+            "between": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "curve": {
+              "$ref": "#/$defs/Curve"
+            },
+            "duration": {
+              "$ref": "#/$defs/Rational"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/TransitionKindName"
+            },
+            "params": {
+              "additionalProperties": {
+                "$ref": "#/$defs/ParamValue"
+              },
+              "type": "object"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "track",
+            "between",
+            "kind",
+            "duration"
+          ],
+          "type": "object"
+        },
+        "TrimMode": {
+          "description": "How a trim treats the rest of the track: `ripple` moves every later item by the change;\n`roll` moves the cut between the item and the neighbour touching that edge (both change,\nnothing else moves; `NOT_ADJACENT` without one); `overwrite` moves the edge itself, carving\nwhatever it extends over and leaving a gap when it shrinks; `strict` (internal: the inverse\nof carving edits) moves the edge only, and an overlap it would make is `CLIP_OVERLAP` in\nevery apply mode.",
+          "enum": [
+            "ripple",
+            "roll",
+            "overwrite",
+            "strict"
+          ],
+          "type": "string"
+        },
+        "VideoInfo": {
+          "properties": {
+            "display": {
+              "$ref": "#/$defs/DisplaySize"
+            },
+            "height": {
+              "description": "The coded height, in px.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pixelAspect": {
+              "$ref": "#/$defs/Rational"
+            },
+            "rate": {
+              "$ref": "#/$defs/Rational"
+            },
+            "rotation": {
+              "$ref": "#/$defs/Rotation"
+            },
+            "width": {
+              "description": "The coded width, in px.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "width",
+            "height",
+            "rate"
+          ],
+          "type": "object"
+        },
+        "Word": {
+          "description": "One word; `start` and `end` are relative to the item's start (plan 4C Decision 13).",
+          "properties": {
+            "end": {
+              "$ref": "#/$defs/Rational"
+            },
+            "start": {
+              "$ref": "#/$defs/Rational"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text",
+            "start",
+            "end"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What a file command's run answered, by direction.",
+      "oneOf": [
+        {
+          "description": "An import's commit.",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            },
+            "direction": {
+              "const": "import",
+              "type": "string"
+            },
+            "result": {
+              "$ref": "#/$defs/PluginFileImported"
+            }
+          },
+          "required": [
+            "direction",
+            "result"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An export's files as placed, in the plugin's order.",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            },
+            "direction": {
+              "const": "export",
+              "type": "string"
+            },
+            "files": {
+              "items": {
+                "$ref": "#/$defs/FilePlaced"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "direction",
+            "files"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "plugin.file"
+    },
+    "plugin.files": {
+      "$defs": {
+        "Entry": {
+          "description": "One file command as `fin` shows it: fin-plugin-api's `PluginFileInfo` and its usage line.",
+          "properties": {
+            "accepts": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "args": {
+              "$ref": "#/$defs/SchemaSubset"
+            },
+            "command": {
+              "type": "string"
+            },
+            "direction": {
+              "$ref": "#/$defs/FileDirection"
+            },
+            "name": {
+              "description": "The registry name, `plugin:<id>/<command>`.",
+              "type": "string"
+            },
+            "plugin": {
+              "description": "The id of the enabled plugin that serves it (`@<pub>/<name>`), and its `version`.",
+              "type": "string"
+            },
+            "produces": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "synopsis": {
+              "type": "string"
+            },
+            "timeoutS": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "title": {
+              "description": "A message key in the plugin's `en` catalogue.",
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "plugin",
+            "version",
+            "command",
+            "synopsis",
+            "title",
+            "direction",
+            "timeoutS",
+            "args"
+          ],
+          "type": "object"
+        },
+        "FileDirection": {
+          "description": "Which way the file goes.",
+          "oneOf": [
+            {
+              "const": "import",
+              "description": "A chosen file is placed in `in/`; the plugin returns a transaction, committed as a\ncommand's is. Needs `project:read` and `project:write`; lists `accepts`.",
+              "type": "string"
+            },
+            {
+              "const": "export",
+              "description": "The plugin reads a snapshot and writes files to `out/`, placed under the shared exports\nfolder. Needs `project:read`; lists `produces`.",
+              "type": "string"
+            },
+            {
+              "const": "publish",
+              "description": "A finished export is placed in `in/` and the plugin sends it through brokered egress;\nfor an agent it always asks. Needs `net`; lists `accepts`.",
+              "type": "string"
+            }
+          ]
+        },
+        "SchemaSubset": {
+          "additionalProperties": true,
+          "description": "A command's argument schema: the JSON Schema subset of 8B Decision 13 (an object schema with `additionalProperties: false` at every object).",
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`plugin files [<id>]`: the list as the server answers it, each with its usage line.",
+      "properties": {
+        "commands": {
+          "items": {
+            "$ref": "#/$defs/Entry"
+          },
+          "type": "array"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "digest",
+        "commands"
+      ],
+      "title": "plugin.files",
       "type": "object"
     },
     "plugin.info": {
