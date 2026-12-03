@@ -320,12 +320,22 @@ impl Registry {
         Registry::with_repo(cfg, freshness, repo)
     }
 
-    /// Whether `id` names a registry the owner added (plan 8H Task 27: a copyleft codec backend
-    /// comes only from one): exactly that id, in the id grammar, whose config names the same id
-    /// and whose pinned trust opens. A spelling that only a case-insensitive file system or a
-    /// path would map to the folder, or a config copied under another name, is not.
+    /// The pinned root (SHA-256) of the registry the owner added as `id`, when there is one (plan
+    /// 8H Task 27: a copyleft codec backend comes only from one, and its commit only from the same
+    /// one): exactly that id, in the id grammar, whose config names the same id and whose pinned
+    /// trust opens. A spelling that only a case-insensitive file system or a path would map to the
+    /// folder, or a config copied under another name, is not one.
+    pub fn added_root(base: &Path, id: &str) -> Option<String> {
+        if !id_ok(id) {
+            return None;
+        }
+        let r = Registry::open(base, id).ok()?;
+        (r.cfg.id == id).then(|| r.cfg.root_sha256.to_ascii_lowercase())
+    }
+
+    /// Whether `id` names a registry the owner added ([`Registry::added_root`]).
     pub fn is_added(base: &Path, id: &str) -> bool {
-        id_ok(id) && Registry::open(base, id).is_ok_and(|r| r.cfg.id == id)
+        Registry::added_root(base, id).is_some()
     }
 
     /// The ids of the added registries.

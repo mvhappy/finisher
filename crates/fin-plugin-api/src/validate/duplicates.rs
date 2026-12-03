@@ -1,7 +1,10 @@
 //! Duplicate object keys (plan 8H Task 27): JSON leaves them undefined and readers disagree (serde
-//! keeps the last, others the first), so a manifest could show one reader a permissive backend
-//! licence and another a copyleft one. Any object in the manifest with a key twice is refused as
-//! `PLUGIN_MANIFEST_INVALID {path, reason: duplicateKey}`, `path` the second key's pointer.
+//! keeps the last, others the first), so a manifest could show one reader a permissive licence
+//! and another a copyleft one. A key twice in an object a trust decision reads is refused as
+//! `PLUGIN_MANIFEST_INVALID {path, reason: duplicateKey}`, `path` the second key's pointer: the
+//! objects [`DUPLICATE_KEY_GUARDED`] lists. Everywhere else a v1 manifest keeps the meaning it
+//! always had (the last value wins), so no manifest accepted before this rule is refused for
+//! a duplicate outside a trust key (a params schema with `type` twice still validates).
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -22,6 +25,34 @@ pub(super) fn first_duplicate(text: &str) -> Option<String> {
 }
 
 const MARK: &str = "duplicate key at ";
+
+/// The objects whose keys may not repeat, as JSON pointers; each covers every object under it.
+/// A key whose own pointer is listed may not repeat either (`codecBackends` twice in
+/// `contributes`). `""` is the manifest object itself (its `license`, `id`, `kind`, `runtime`, `requires`, …).
+/// `/contributes/codecBackends` is new with 8H Task 27, so refusing there breaks nothing; the
+/// others hold what install trust reads: permissions, models (their licence and digests), the
+/// runtime that runs, the features required and the publisher shown.
+pub const DUPLICATE_KEY_GUARDED: &[&str] = &[
+    "",
+    "/permissions",
+    "/models",
+    "/runtime",
+    "/requires",
+    "/publisher",
+    "/contributes/codecBackends",
+];
+
+/// Whether the object at `at` is one [`DUPLICATE_KEY_GUARDED`] covers: the manifest object
+/// exactly, or a listed pointer or anything under it.
+fn guarded(at: &str) -> bool {
+    DUPLICATE_KEY_GUARDED.iter().any(|g| {
+        if g.is_empty() {
+            at.is_empty()
+        } else {
+            at == *g || at.strip_prefix(g).is_some_and(|rest| rest.starts_with('/'))
+        }
+    })
+}
 
 fn escape(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
@@ -77,7 +108,7 @@ impl<'de> Visitor<'de> for Walk {
         let mut seen = BTreeSet::new();
         while let Some(key) = a.next_key::<String>()? {
             let at = format!("{}/{}", self.0, escape(&key));
-            if !seen.insert(key) {
+            if !seen.insert(key) && (guarded(&self.0) || guarded(&at)) {
                 return Err(A::Error::custom(format!("{MARK}{at}")));
             }
             a.next_value_seed(Walk(at))?;

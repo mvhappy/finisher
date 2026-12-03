@@ -1010,3 +1010,125 @@ fn copyleft_backend_only_from_owner_registry() {
     // A permissive backend comes from any registry.
     assert!(plan_codec(&fx, &codec_plugin("MIT"), "other").is_ok());
 }
+
+const BOTH: fin_registry::plan::Accept = fin_registry::plan::Accept {
+    copyleft: true,
+    third_party_code: true,
+};
+
+/// Review of 5b7e5bcb4, blocker 1: the native commit re-checks the registry a copyleft codec
+/// plan came from. Removed after the plan, the commit is refused even with both
+/// acknowledgements and the plan's own digest.
+#[test]
+fn copyleft_codec_commit_refused_after_registry_removed() {
+    use fin_registry::registry::Registry;
+    let reg = support::tuf::Reg::new(None);
+    let fx = Fx::new();
+    add_registry(&fx, &reg, "team");
+    let plan = plan_codec(&fx, &codec_plugin("GPL-3.0-only"), "team").unwrap();
+    Registry::remove(fx.plugins(), "team").unwrap();
+    let e = fx
+        .store
+        .commit(&plan.plan_id, &plan.digest, &BOTH, NOW)
+        .unwrap_err();
+    assert_eq!(e.reason(), Some("copyleftCodecSource"), "{e:?}");
+    assert!(fx.store.installed_manifests().is_empty());
+}
+
+/// Blocker 1, second case: another registry added later under the same id (another trust root)
+/// is not the one the plan was made against.
+#[test]
+fn copyleft_codec_commit_refused_after_registry_replaced() {
+    use fin_registry::registry::Registry;
+    let first = support::tuf::Reg::new(None);
+    let second = support::tuf::Reg::new(None);
+    let fx = Fx::new();
+    add_registry(&fx, &first, "team");
+    let plan = plan_codec(&fx, &codec_plugin("GPL-3.0-only"), "team").unwrap();
+    Registry::remove(fx.plugins(), "team").unwrap();
+    add_registry(&fx, &second, "team");
+    let e = fx
+        .store
+        .commit(&plan.plan_id, &plan.digest, &BOTH, NOW)
+        .unwrap_err();
+    assert_eq!(e.reason(), Some("copyleftCodecSource"), "{e:?}");
+    assert!(fx.store.installed_manifests().is_empty());
+    // A permissive codec plan is not tied to its registry.
+    let fx = Fx::new();
+    let plan = plan_codec(&fx, &codec_plugin("MIT"), "elsewhere").unwrap();
+    fx.store
+        .commit(&plan.plan_id, &plan.digest, &BOTH, NOW)
+        .unwrap();
+}
+
+/// Blocker 2: declining a plan made copyleft by a backend names the backend's licence and id,
+/// not the manifest's.
+#[test]
+fn copyleft_refusal_names_the_backend() {
+    let reg = support::tuf::Reg::new(None);
+    let fx = Fx::new();
+    add_registry(&fx, &reg, "team");
+    let plan = plan_codec(&fx, &codec_plugin("GPL-3.0-only"), "team").unwrap();
+    let no = fin_registry::plan::Accept {
+        copyleft: false,
+        third_party_code: true,
+    };
+    let e = fx
+        .store
+        .commit(&plan.plan_id, &plan.digest, &no, NOW)
+        .unwrap_err();
+    assert_eq!(e.code, "COPYLEFT_NOT_ACCEPTED");
+    assert_eq!(e.details["spdx"], json!("GPL-3.0-only"), "{e:?}");
+    assert_eq!(e.details["backend"], json!("av"), "{e:?}");
+    // A plugin copyleft by its own licence still names that one, with no backend.
+    let mut m = codec_plugin("MIT");
+    m["license"] = json!("GPL-2.0-only");
+    let plan = plan_codec(&fx, &m, "team").unwrap();
+    let e = fx
+        .store
+        .commit(&plan.plan_id, &plan.digest, &no, NOW)
+        .unwrap_err();
+    assert_eq!(e.details["spdx"], json!("GPL-2.0-only"), "{e:?}");
+    assert!(e.details.get("backend").is_none(), "{e:?}");
+}
+
+/// An update whose backend moves from MIT to GPL needs the copyleft acknowledgement again.
+#[test]
+fn codec_backend_update_to_gpl_needs_acknowledgement() {
+    let reg = support::tuf::Reg::new(None);
+    let fx = Fx::new();
+    add_registry(&fx, &reg, "team");
+    let v1 = plan_codec(&fx, &codec_plugin("MIT"), "team").unwrap();
+    let no = fin_registry::plan::Accept {
+        copyleft: false,
+        third_party_code: true,
+    };
+    let installed = fx.store.commit(&v1.plan_id, &v1.digest, &no, NOW).unwrap();
+    let mut m = codec_plugin("GPL-3.0-only");
+    m["version"] = json!("1.1.0");
+    let mut t = fx.target(&m, &default_files());
+    t.registry_id = "team".into();
+    let req = PlanRequest {
+        id: "@acme/codecs".into(),
+        update: true,
+        installed: Some(installed),
+        ..Default::default()
+    };
+    let v2 = fx
+        .plan_with(
+            PlanInput::Registry(Box::new(t)),
+            &req,
+            &codec_ctx(fin_plugin_api::SourceClass::Registry),
+        )
+        .unwrap();
+    assert_eq!(v2.action, PlanAction::Update);
+    assert_eq!(v2.licence.class, LicenceClass::Copyleft);
+    let e = fx
+        .store
+        .commit(&v2.plan_id, &v2.digest, &no, NOW)
+        .unwrap_err();
+    assert_eq!(e.code, "COPYLEFT_NOT_ACCEPTED", "{e:?}");
+    fx.store
+        .commit(&v2.plan_id, &v2.digest, &BOTH, NOW)
+        .unwrap();
+}

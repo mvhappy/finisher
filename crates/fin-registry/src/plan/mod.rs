@@ -7,7 +7,7 @@
 //! ([`PLAN_TTL_MS`]).
 
 mod agents;
-mod checks;
+pub(crate) mod checks;
 mod names;
 mod stage;
 mod types;
@@ -193,12 +193,13 @@ fn build(
         ));
     }
     let bytes: u64 = unpacked.files.values().map(|f| f.size).sum();
-    let (source, stale, mut registry_warnings, target_sha256) = match src {
+    let (mut source, stale, mut registry_warnings, target_sha256) = match src {
         PlanInput::Registry(t) => {
             checks::custom_matches(&t.custom, &manifest, &unpacked.manifest, bytes)?;
             let source = PlanSource {
                 kind: SourceKind::Registry,
                 registry_id: Some(t.registry_id.clone()),
+                registry_root_sha256: None,
             };
             let mut w = t.warnings.clone();
             if t.custom.yanked {
@@ -210,13 +211,14 @@ fn build(
             let source = PlanSource {
                 kind: SourceKind::Bundled,
                 registry_id: None,
+                registry_root_sha256: None,
             };
             (source, None, Vec::new(), None)
         }
     };
     checks::catalog_merge(&manifest, &files, id, host)?;
     if let PlanInput::Registry(t) = src {
-        checks::codec_registry(&manifest, &t.registry_id, base)?;
+        source.registry_root_sha256 = checks::codec_registry(&manifest, &t.registry_id, base)?;
     }
     let (action, from, old_perms) = checks::action(&manifest, req)?;
     names::check(&manifest, req, (action, source.kind), base)?;

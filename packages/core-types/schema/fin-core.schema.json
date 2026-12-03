@@ -22544,6 +22544,10 @@
         },
         "registryId": {
           "type": "string"
+        },
+        "registryRootSha256": {
+          "description": "The pinned root (SHA-256) of the registry a plan with a copyleft codec backend came\nfrom (plan 8H Task 27): the commit installs only while that same registry is added under\n`registryId`, not one removed since or another added under the id. Absent otherwise.",
+          "type": "string"
         }
       },
       "required": [

@@ -39,7 +39,7 @@ mod command_text;
 pub mod compat;
 mod content;
 mod customise;
-mod duplicates;
+pub mod duplicates;
 mod file_commands;
 mod files;
 pub(crate) mod host_api;

@@ -453,14 +453,82 @@ fn codec_licence_spelling_bypasses() {
         ),
         "{errs:#?}"
     );
-    // Anywhere in the manifest, an escaped key's pointer included.
-    let text =
-        r#"{"manifestVersion":1,"license":"MIT","x":{"a/b":1,"a/b":2},"license":"GPL-3.0-only"}"#;
-    let errs = fin_plugin_api::validate(
+}
+
+fn validate_text(text: &str) -> Result<Manifest, Vec<Invalid>> {
+    fin_plugin_api::validate(
         text.as_bytes(),
         &MemFiles::full(),
-        &ctx(SourceClass::Registry),
+        &ctx_from(SourceClass::Registry),
     )
-    .unwrap_err();
-    assert_eq!(errs[0].path(), Some("/x/a~1b"), "{errs:#?}");
+}
+
+fn duplicate_at(text: &str) -> Option<String> {
+    let errs = validate_text(text).err()?;
+    errs.iter()
+        .find(|e| e.reason() == Some("duplicateKey"))
+        .and_then(|e| e.path().map(str::to_string))
+}
+
+/// Duplicate keys are refused where a trust decision reads them (review of 5b7e5bcb4): anywhere
+/// in `contributes.codecBackends` (new, so no compatibility cost) and in the manifest's own
+/// trust keys (`DUPLICATE_KEY_GUARDED`); everywhere else a v1 manifest keeps the meaning it had
+/// (the last value), so a params schema with `type` twice still validates.
+#[test]
+fn duplicate_keys_refused_where_trust_reads_them() {
+    let text = serde_json::to_string(&plugin()).unwrap();
+    // Deep inside the codec subtree, with an escaped key's pointer.
+    let t = text.replace(r#""codec":"vp9""#, r#""codec":"vp9","codec":"av1""#);
+    assert_eq!(
+        duplicate_at(&t).as_deref(),
+        Some("/contributes/codecBackends/0/decode/0/codec")
+    );
+    let t = text.replace(r#""id":"vp9""#, r#""id":"vp9","a/b":1,"a/b":2"#);
+    assert_eq!(
+        duplicate_at(&t).as_deref(),
+        Some("/contributes/codecBackends/0/a~1b")
+    );
+    // Two `codecBackends` arrays in `contributes`.
+    let t = text.replace(
+        r#""contributes":{"#,
+        r#""contributes":{"codecBackends":[],"#,
+    );
+    assert_eq!(
+        duplicate_at(&t).as_deref(),
+        Some("/contributes/codecBackends")
+    );
+    // The manifest's licence, twice.
+    let t = text.replacen(
+        r#""license":"Apache-2.0""#,
+        r#""license":"MIT","license":"GPL-3.0-only""#,
+        1,
+    );
+    assert!(t.contains(r#""license":"MIT","license""#));
+    assert_eq!(duplicate_at(&t).as_deref(), Some("/license"));
+    // A permission's scope, twice.
+    let t = text.replace(
+        r#"{"perm":"media:file"}"#,
+        r#"{"perm":"media:file","perm":"net"}"#,
+    );
+    assert_eq!(duplicate_at(&t).as_deref(), Some("/permissions/0/perm"));
+    // A v1 command's params schema with `type` twice keeps validating as before.
+    let cmd = set(
+        set(
+            remove(fixture("code-native"), "/models"),
+            "/hostApi",
+            json!("^1.1"),
+        ),
+        "/contributes",
+        json!({ "commands": [{
+            "name": "tidy", "title": "model.tiny",
+            "args": { "type": "string", "additionalProperties": false }
+        }]}),
+    );
+    let t = serde_json::to_string(&cmd)
+        .unwrap()
+        .replace(r#""type":"string""#, r#""type":"string","type":"object""#);
+    assert!(t.contains(r#""type":"string","type":"object""#));
+    let errs =
+        fin_plugin_api::validate(t.as_bytes(), &MemFiles::full(), &ctx(SourceClass::Registry));
+    assert!(errs.is_ok(), "{errs:#?}");
 }

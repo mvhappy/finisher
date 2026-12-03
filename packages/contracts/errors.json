@@ -3972,8 +3972,14 @@
     },
     "CopyleftNotAccepted": {
       "additionalProperties": false,
-      "description": "`COPYLEFT_NOT_ACCEPTED` (8A Task 9b): a plan approved without accepting its copyleft\nlicence (`spdx`).",
+      "description": "`COPYLEFT_NOT_ACCEPTED` (8A Task 9b): a plan approved without accepting its copyleft\nlicence (`spdx`): the manifest's own, or (plan 8H Task 27) the codec `backend` whose licence\nmade the plan copyleft.",
       "properties": {
+        "backend": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "spdx": {
           "type": "string"
         }

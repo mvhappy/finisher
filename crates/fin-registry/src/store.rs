@@ -26,11 +26,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
-use fin_plugin_api::{LicenceClass, MANIFEST_FILE, Manifest, PluginId, PluginKind};
+use fin_plugin_api::{LicenceClass, MANIFEST_FILE, Manifest, PluginId, PluginKind, classify};
 use serde_json::json;
 
 use crate::error::RegistryError;
 use crate::package::tree_hash;
+use crate::plan::checks;
 use crate::plan::{Accept, InstallPlan, InstalledPlugin, PLAN_TTL_MS, is_plan_id, plan_digest};
 
 /// A server's plugin directories.
@@ -170,6 +171,7 @@ impl Store {
             )
             .with_fix("make a new plan"));
         }
+        check_codec_registry(&plan, &self.base)?;
         check_accept(&plan, accept)?;
         let id = PluginId::parse(&plan.plugin.id).map_err(|_| {
             RegistryError::plan_mismatch("plan", "the staged plan names no plugin id")
@@ -441,15 +443,54 @@ impl Store {
     }
 }
 
+/// The plan's codec backends as `(id, licence)`, in manifest order.
+fn backends(plan: &InstallPlan) -> Vec<(&str, &str)> {
+    plan.licence
+        .backends
+        .iter()
+        .map(|b| (b.id.as_str(), b.spdx.as_str()))
+        .collect()
+}
+
+/// A plan with a copyleft codec backend installs only while the registry it was planned from is
+/// still added under its id with the same pinned root (plan 8H Task 27): not after a removal, and
+/// not from another registry added under the id since.
+fn check_codec_registry(plan: &InstallPlan, base: &Path) -> Result<(), RegistryError> {
+    let backends = backends(plan);
+    let Some((i, (id, spdx))) = checks::first_copyleft(&backends) else {
+        return Ok(());
+    };
+    let registry_id = plan.source.registry_id.as_deref().unwrap_or("");
+    let now = crate::registry::Registry::added_root(base, registry_id);
+    match (&plan.source.registry_root_sha256, now) {
+        (Some(planned), Some(now)) if planned.eq_ignore_ascii_case(&now) => Ok(()),
+        _ => Err(checks::codec_source_refused(i, id, spdx, registry_id)),
+    }
+}
+
 fn check_accept(plan: &InstallPlan, accept: &Accept) -> Result<(), RegistryError> {
     if plan.licence.class == LicenceClass::Copyleft && !accept.copyleft {
+        // The licence that makes it copyleft: the manifest's own, else the first codec backend's
+        // held to the copyleft rules (named with its id).
+        let backends = backends(plan);
+        let (spdx, backend) = match checks::first_copyleft(&backends) {
+            Some((_, (id, spdx))) if classify(&plan.licence.spdx) != LicenceClass::Copyleft => {
+                (spdx, Some(id))
+            }
+            _ => (plan.licence.spdx.as_str(), None),
+        };
+        let mut details = json!({ "spdx": spdx });
+        let what = match backend {
+            Some(id) => {
+                details["backend"] = json!(id);
+                format!("its codec backend {id} is under {spdx}")
+            }
+            None => format!("it is under {spdx}"),
+        };
         return Err(RegistryError::new(
             "COPYLEFT_NOT_ACCEPTED",
-            format!(
-                "{} is under {}, a copyleft licence",
-                plan.plugin.id, plan.licence.spdx
-            ),
-            json!({ "spdx": plan.licence.spdx }),
+            format!("{}: {what}, a copyleft licence", plan.plugin.id),
+            details,
         )
         .with_fix("accept the copyleft licence"));
     }

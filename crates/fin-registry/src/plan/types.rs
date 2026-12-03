@@ -81,6 +81,11 @@ pub struct PlanSource {
     pub kind: SourceKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registry_id: Option<String>,
+    /// The pinned root (SHA-256) of the registry a plan with a copyleft codec backend came
+    /// from (plan 8H Task 27): the commit installs only while that same registry is added under
+    /// `registryId`, not one removed since or another added under the id. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry_root_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
