@@ -39,6 +39,8 @@ enum Ev {
     Control(String),
     /// An interrupt ended the open turn.
     Interrupted,
+    /// An SDK server's handshake moved on (`mcp_wait` re-checks at once).
+    Mcp,
     Timeout,
     Eof,
 }
@@ -312,7 +314,7 @@ impl Runner {
                     json!({"requestId": v["response"]["request_id"], "subtype": v["response"]["subtype"], "raw": raw}),
                 );
                 if self.mcp_answer(&v) {
-                    None
+                    Some(Ev::Mcp)
                 } else {
                     Some(Ev::Answer(v, raw))
                 }

@@ -376,10 +376,12 @@ if (import.meta.main) {
   send({ t: "hello", minor: 0, role: "worker", family: "plugin", kinds, warm, pid: process.pid, plugin: { protocol: "1.0" } });
   alive = setInterval(() => send({ t: "alive" }), 500);
   const rl = createInterface({ input: process.stdin });
-  // Ends once stdout is flushed: no handle is left.
+  // Ends once stdout is flushed: no handle is left (`rl.close()` alone leaves stdin's pipe open
+  // while the host keeps its end, so the worker would sit out the host's kill grace).
   const stop = () => {
     clearInterval(alive);
     rl.close();
+    process.stdin.destroy();
   };
   rl.on("line", async (line) => {
     const m = JSON.parse(line);
