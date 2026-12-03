@@ -11,6 +11,7 @@ use schemars::JsonSchema;
 use serde_json::Value;
 
 use crate::contribution::ContributionKind;
+use crate::definitions::{RoleDefinition, SavedPrompt, Skill};
 use crate::features::{Feature, FeatureId, HOST_FEATURES, PENDING_FEATURES, feature_summary};
 use crate::manifest::ui::{
     Card, ClipOverlay, Editor, Handle, Inspector, Keybinding, Keymap, LayoutContribution,
@@ -72,7 +73,13 @@ fn kind_schema(k: ContributionKind) -> Option<Value> {
         ContributionKind::UiOverlaysClip => schema_of::<ClipOverlay>(),
         ContributionKind::UiEditors => schema_of::<Editor>(),
         ContributionKind::UiSurfacesCards => schema_of::<Card>(),
-        // Typed, not served yet (`PENDING_FEATURES`): its row is a reserved one.
+        // A `roles` entry is a package path; what it contributes is the role file (8J Task 9).
+        ContributionKind::Roles => schema_of::<RoleDefinition>(),
+        // A `prompts` entry is a package path; what it contributes is the saved-prompt file (8J Task 10).
+        ContributionKind::Prompts => schema_of::<SavedPrompt>(),
+        // A `skills` entry is a package path; what it contributes is the skill file (8J Task 11).
+        ContributionKind::Skills => schema_of::<Skill>(),
+        // Typed, not served yet (`PENDING_FEATURES`, 8L Task 7): its row is a reserved one.
         ContributionKind::FileCommands => schema_of::<FileCommandContribution>(),
         ContributionKind::UiPanels => schema_of::<Panel>(),
         _ => return None,

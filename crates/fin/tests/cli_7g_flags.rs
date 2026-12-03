@@ -1,7 +1,7 @@
 //! Plan 7G Task 1: the codes 7G reserves and the size of the map. The flag contract of the 7G
 //! commands (Decisions 1–2) is `new_7g_rows_flags` in `src/registry_agent_tests.rs`.
 
-mod support;
+use crate::support;
 
 use support::{fin, real_tempdir};
 

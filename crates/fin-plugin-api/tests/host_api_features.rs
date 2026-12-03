@@ -5,7 +5,7 @@
 //! before: its `hostApi` admits no host older than the features it uses (audit PLUG-4,
 //! `PLUGIN_MANIFEST_INVALID {reason: hostApiTooLow}` over the frozen [`LEGACY_MINORS`]).
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 
@@ -168,8 +168,8 @@ fn every_consumed_kind_and_served_method_has_one_id() {
 
 #[test]
 fn the_host_announces_the_built_rows() {
-    // Six kinds and 8K's fourteen UI kinds, the fields, nine methods (8C Task 16's four among them)
-    // and the model bumps (7G Task 9 on).
+    // Nine kinds (8J Task 9's `roles`, Task 10's `prompts` and Task 11's `skills` among them) and
+    // 8K's fourteen UI kinds, seven fields, nine methods (8C Task 16's four among them) and the model bump 1.5 was taken for (7G Task 9).
     assert_eq!(
         host_features(),
         ids(&[
@@ -179,6 +179,11 @@ fn the_host_announces_the_built_rows() {
             "kind:hooks",
             "kind:formatTemplates",
             "kind:analyzers",
+            "kind:roles",
+            // 8J Task 10: saved prompts from packs.
+            "kind:prompts",
+            // 8J Task 11: a manifest's `skills`.
+            "kind:skills",
             // 8K Task 7: every `ui.*` kind but `ui.panels` (Task 17's).
             "kind:ui.surfaces",
             "kind:ui.inspectors",
@@ -283,6 +288,8 @@ fn host_features_equal_the_legacy_baseline() {
     // after the freeze have no legacy row (#313's qualified artifact kinds).
     let host = host_features();
     let post_freeze = ids(&[
+        "kind:prompts",
+        "kind:skills",
         "field:analyzers[].artifact.qualified",
         "field:analyzers[].artifactSchema",
         "field:commands[].aliases",
@@ -293,6 +300,8 @@ fn host_features_equal_the_legacy_baseline() {
         "field:commands[].icon",
         "field:commands[].input",
         "field:ui.surfaces[].revealable",
+        // 8J Task 9: a pack's roles, reached only through `requires`.
+        "kind:roles",
         // 8K Task 7: every `ui.*` kind but `ui.panels` (Task 17's).
         "kind:ui.surfaces",
         "kind:ui.inspectors",
@@ -366,21 +375,24 @@ fn consumable_answers_from_the_feature_set() {
         consumable(&legacy_features(1)),
         [K::FontCatalogs, K::CaptionStyles, K::Commands]
     );
-    // The legacy kinds and the `ui.*` kinds 8K Task 7 serves (every one but `ui.panels`), in the
-    // kind table's order.
-    let legacy = [
+    // The legacy kinds, 8J's agent content and the `ui.*` kinds 8K Task 7 serves (every one but
+    // `ui.panels`), in the kind table's order.
+    let before_ui = [
         K::FontCatalogs,
         K::CaptionStyles,
         K::Commands,
         K::Hooks,
+        K::Skills,
+        K::Prompts,
+        K::Roles,
         K::Analyzers,
         K::FormatTemplates,
     ];
     let host: Vec<_> = ContributionKind::ALL
         .into_iter()
-        .filter(|k| legacy.contains(k) || (k.key().starts_with("ui.") && *k != K::UiPanels))
+        .filter(|k| before_ui.contains(k) || (k.key().starts_with("ui.") && *k != K::UiPanels))
         .collect();
-    assert_eq!(host.len(), 20);
+    assert_eq!(host.len(), 23);
     assert_eq!(consumable(&host_features()), host);
     // Calls, fields and unknown ids consume nothing.
     assert!(consumable(&ids(&["call:log", "field:hooks[].onTimeout", "kind:nope"])).is_empty());
@@ -680,18 +692,18 @@ fn requires_entries_are_checked() {
 
 #[test]
 fn an_unconsumed_kind_names_its_feature() {
-    // `skills` is not consumed: `PLUGIN_CONTRIBUTION_UNSUPPORTED {kind, hostApi, feature}`, and
+    // `rubrics` is not consumed: `PLUGIN_CONTRIBUTION_UNSUPPORTED {kind, hostApi, feature}`, and
     // a pack requiring its id is missing it.
-    let v = set(fixture("content-pack"), "/contributes/skills", json!([]));
+    let v = set(fixture("content-pack"), "/contributes/rubrics", json!([]));
     let errs = check(&v).unwrap_err();
     let e = errs
         .iter()
         .find(|e| e.code == "PLUGIN_CONTRIBUTION_UNSUPPORTED")
         .expect("unsupported");
-    assert_eq!(e.details["feature"], json!("kind:skills"));
+    assert_eq!(e.details["feature"], json!("kind:rubrics"));
     let v = requiring(
         v,
-        &["kind:fontCatalogs", "kind:captionStyles", "kind:skills"],
+        &["kind:fontCatalogs", "kind:captionStyles", "kind:rubrics"],
     );
     let mut codes: Vec<_> = check(&v)
         .unwrap_err()
@@ -703,11 +715,11 @@ fn an_unconsumed_kind_names_its_feature() {
         codes,
         [
             ("PLUGIN_CONTRIBUTION_UNSUPPORTED".to_string(), None),
-            ("PLUGIN_HOST_API".to_string(), Some(json!(["kind:skills"]))),
+            ("PLUGIN_HOST_API".to_string(), Some(json!(["kind:rubrics"]))),
         ]
     );
     // Not listed: undeclared besides.
-    let v = set(fixture("content-pack"), "/contributes/skills", json!([]));
+    let v = set(fixture("content-pack"), "/contributes/rubrics", json!([]));
     let v = requiring(v, &["kind:fontCatalogs", "kind:captionStyles"]);
     let r = reasons(check(&v));
     assert!(r.contains(&"featureUndeclared".to_string()), "{r:?}");
@@ -870,7 +882,18 @@ fn the_highest_minor_used_decides() {
 #[test]
 fn the_legacy_table_matches_consumable() {
     // Every kind the legacy baseline adds after 1.0 is in the table at the minor that adds it,
-    // and every kind in the table is consumed from that minor and not before.
+    // and every kind in the table is consumed from that minor and not before. A kind added after
+    // the freeze (8J Task 9's `roles`, Task 10's `prompts`, Task 11's `skills`, 8K Task 7's
+    // `ui.*` kinds but `ui.panels`) has no row: a manifest reaches it only through `requires`.
+    let post_freeze: Vec<_> = ContributionKind::ALL
+        .into_iter()
+        .filter(|k| {
+            matches!(
+                k,
+                ContributionKind::Roles | ContributionKind::Prompts | ContributionKind::Skills
+            ) || (k.key().starts_with("ui.") && *k != ContributionKind::UiPanels)
+        })
+        .collect();
     let host = fin_plugin_api::HOST_API.1;
     for kind in ContributionKind::ALL {
         let first = (0..=host).find(|m| consumable(&legacy_features(*m)).contains(&kind));
@@ -879,13 +902,12 @@ fn the_legacy_table_matches_consumable() {
             _ => None,
         });
         assert_eq!(listed, first, "{kind:?}");
-        // A legacy kind is still consumed; a kind consumed without a legacy row was added after
-        // the freeze, by id (8K Task 7's `ui.*` kinds).
-        let consumed = consumable(&host_features()).contains(&kind);
+        if post_freeze.contains(&kind) {
+            assert_eq!(first, None, "{kind:?}");
+        }
         assert_eq!(
-            consumed,
-            first.is_some()
-                || (kind.key().starts_with("ui.") && kind != ContributionKind::UiPanels),
+            consumable(&host_features()).contains(&kind),
+            first.is_some() || post_freeze.contains(&kind),
             "{kind:?}"
         );
     }

@@ -3,8 +3,8 @@
 //! listed 20 at a time with the exact dry-run that shows the next page. Tests print
 //! `SKIPPED <test>: <reason>` and pass when Node or fin-node is missing.
 
-mod minted;
-mod support;
+use crate::minted;
+use crate::support;
 
 use std::path::{Path, PathBuf};
 

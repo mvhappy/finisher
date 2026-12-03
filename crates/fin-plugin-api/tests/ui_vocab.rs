@@ -2,7 +2,7 @@
 //! bindings, state schemas, inspectors and rail items (plan 8K Task 2; first-class spec §5.3,
 //! §5.4, §5.13, §5.17).
 
-mod support;
+use crate::support;
 
 use fin_plugin_api::features::{Feature, PREVIEW};
 use fin_plugin_api::manifest::ui::state::{MAX_STATE_BYTES, check_state};

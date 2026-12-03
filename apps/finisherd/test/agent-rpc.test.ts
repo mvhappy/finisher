@@ -162,7 +162,7 @@ describe("agent session RPCs", () => {
     ]);
   });
 
-  test("the start codes: SESSION_NOT_FOUND, ROLE_UNKNOWN, MODE_INVALID, HARNESS_UNKNOWN, MODEL_UNKNOWN, PROVIDER_*", async () => {
+  test("the start codes: SESSION_NOT_FOUND, NAME_UNQUALIFIED, MODE_INVALID, HARNESS_UNKNOWN, MODEL_UNKNOWN, PROVIDER_*", async () => {
     // Codex off, so HARNESS_UNKNOWN holds whether or not `pnpm codex:pin` fetched the binary (#792).
     writeFileSync(join(server.serverData, "settings.json"), JSON.stringify({ agents: { codex: { enabled: false } } }));
     await server.start();
@@ -172,7 +172,8 @@ describe("agent session RPCs", () => {
       expect(code(await local.call(tag, { sessionId: "01zzzzzzzzzzzzzzzzzzzzzzzz" })), tag).toBe("SESSION_NOT_FOUND");
     }
     expect(code(await local.call("agent.session.prompt", { sessionId: "01zzzzzzzzzzzzzzzzzzzzzzzz", text: "x" }))).toBe("SESSION_NOT_FOUND");
-    expect(code(await start(local, projectId, { role: "nobody" }))).toBe("ROLE_UNKNOWN");
+    // A short name no bundled role has (plugins-first-class §4.4 step 6; 8J Task 9).
+    expect(code(await start(local, projectId, { role: "nobody" }))).toBe("NAME_UNQUALIFIED");
     // The critic's ceiling is draft; the editor's default is draft.
     const tooHigh = await start(local, projectId, { role: "critic", mode: "auto" });
     expect(code(tooHigh)).toBe("MODE_INVALID");

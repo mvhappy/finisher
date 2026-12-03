@@ -12,6 +12,7 @@ import type { FinError, JobView } from "@finisher/contracts";
 import { probe as fileProbe, stagedBlake3, validateJobParams } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { finError } from "../src/errors.ts";
 import { mediaTemplateSizeCheckKind, TEMPLATE_SIZE_CHECK_TIMEOUT_S } from "../src/jobs/kinds/media.templateSizeCheck.ts";
 import type { CheckEngine } from "../src/media/look-check-wait.ts";
 import { makeTemplateChecks, templateVerdictOf } from "../src/media/template-check.ts";
@@ -19,6 +20,7 @@ import { MEDIA_TEMPLATE_SIZE_CHECK, noteTemplateSizeSkips, templateCheckKey, tem
 import { writeBoundManifest } from "./support/bound-manifest.ts";
 import { lottieTemplate, writeDotLottie } from "./support/dotlottie.ts";
 import { type FakeJob, fakeCheckEngine, templatePass } from "./support/fake-check-engine.ts";
+import { deadline } from "./support/hang-guard.ts";
 
 let work: string;
 beforeAll(() => {
@@ -36,12 +38,13 @@ async function template() {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Polls `f` until it holds; past 2 s (strict) or the test's timeout (`hang-guard.ts`) it fails. */
 async function until(f: () => boolean, what: string) {
-  for (let i = 0; i < 400; i++) {
-    if (f()) return;
+  const end = deadline(2_000);
+  while (!f()) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
     await sleep(5);
   }
-  throw new Error(`timed out waiting for ${what}`);
 }
 
 interface Sub {
@@ -232,31 +235,66 @@ describe("ensure at a class", () => {
   });
 });
 
+/**
+ * `fake`'s engine whose waits end at their job's end, or when the test runs one out
+ * (`expireFirst`: the job's oldest wait still running fails `WAIT_TIMEOUT`), never by the clock.
+ */
+function heldWaits(fake: ReturnType<typeof fakeCheckEngine>) {
+  const waits: { readonly id: string; readonly expire: () => void }[] = [];
+  const engine: CheckEngine = {
+    ...fake.engine,
+    wait: (ids) =>
+      Effect.flatMap(
+        Effect.promise(() => {
+          const job = fake.jobs.find((j) => j.id === ids[0]) as FakeJob;
+          let w!: (typeof waits)[number];
+          return new Promise<JobView | undefined>((resolve) => {
+            w = { id: job.id, expire: () => resolve(undefined) };
+            waits.push(w);
+            void job.done.then(resolve);
+          }).finally(() => waits.splice(waits.indexOf(w), 1));
+        }),
+        (done) => (done === undefined ? Effect.fail(finError("WAIT_TIMEOUT", "the test ran the wait out")) : Effect.succeed([done])),
+      ),
+  };
+  return {
+    engine,
+    /** How many waits on `job` are running. */
+    waiting: (job: FakeJob) => waits.filter((w) => w.id === job.id).length,
+    expireFirst: (job: FakeJob) => waits.find((w) => w.id === job.id)?.expire(),
+  };
+}
+
 describe("the backstop of a look's sized check (#569)", () => {
   test("an export's direct checkSized joining a look's queued sized job keeps the backstop off it", async () => {
     const t = await template();
     let staged: (b: string) => string | undefined = () => undefined;
     const fake = fakeCheckEngine((p) => staged(p.blake3) !== undefined);
-    const checks = makeTemplateChecks({ serverData: mkdtempSync(join(work, "sd-")), engine: () => fake.engine, waitMs: 1_000, backoffMs: 300 });
+    // The waits run out when the test says (`held`), not by the clock: the order the test is
+    // about (the export joins, then the look's first wait runs out) is the test's, never a race
+    // between two timers (#1037). The backstop reads at the look's first run-out wait.
+    const held = heldWaits(fake);
+    const checks = makeTemplateChecks({ serverData: mkdtempSync(join(work, "sd-")), engine: () => held.engine, waitMs: 1_000, backoffMs: 300, backstopMs: 0 });
     staged = checks.staged;
     const base = checks.ensure(t.fp, t.path);
     await until(() => fake.jobs.length > 0, "the base job");
     fake.pass(fake.jobs[0] as FakeJob, templatePass((fake.jobs[0] as FakeJob).params));
     await base;
     const look = checks.ensure(t.fp, t.path, 2048);
-    await until(() => fake.jobs.length > 1, "the look's sized job");
-    // The export's check of the same bytes at the same class joins the queued job, late enough
-    // that its own wait outlasts the look's first one, after which the look asks for the job.
-    await sleep(400);
+    await until(() => fake.jobs.length > 1 && held.waiting(fake.jobs[1] as FakeJob) === 1, "the look's wait on its sized job");
+    const job = fake.jobs[1] as FakeJob;
+    // The export's check of the same bytes at the same class joins the queued job while the
+    // look's first wait runs; its own wait outlasts that one.
     const stage = checks.stagePath() as string;
     await fileProbe(t.path, stage);
     const exported = Effect.runPromise(checks.checkSized(t.fp, stage, 2048));
-    await until(() => fake.calls.submit > 2, "the export's submit");
+    await until(() => fake.calls.submit > 2 && held.waiting(job) === 2, "the export's wait on the joined job");
     expect(fake.jobs).toHaveLength(2);
-    // Past the back-off the look asks for the job, sees the export waiting and leaves it alone.
-    await until(() => fake.calls.get > 0, "the backstop's read");
+    // The look's first wait runs out: it asks for the job, sees the export waiting and leaves it
+    // alone (it waits on).
+    held.expireFirst(job);
+    await until(() => fake.calls.get > 0 && held.waiting(job) === 2, "the backstop's read and the look's next wait");
     expect(fake.calls.failQueued).toBe(0);
-    const job = fake.jobs[1] as FakeJob;
     fake.pass(job, { ...templatePass(job.params), side: 2048 });
     await exported;
     await look;

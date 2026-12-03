@@ -42,6 +42,7 @@ import { SESSION_WAIT_MAX_MS } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import type { Clock } from "./clock.ts";
 import type { LiveLimits, QueuedRun } from "./live-limits.ts";
+import { RoleCatalogue } from "./definitions/roles.ts";
 import type { Role } from "./roles.ts";
 import type { SessionLimits } from "./settings.ts";
 import type { AgentStore, Applied, NewNode } from "./store.ts";
@@ -96,7 +97,8 @@ export interface SubagentOps {
 
 export interface SubagentDeps {
   readonly store: AgentStore;
-  readonly roles: ReadonlyMap<string, Role>;
+  /** The role catalogue, or the host's role files alone. */
+  readonly roles: RoleCatalogue | ReadonlyMap<string, Role>;
   readonly limits: () => SessionLimits;
   readonly live: LiveLimits;
   readonly clock: Clock;
@@ -177,7 +179,7 @@ export class Subagents {
     if (live >= limits.maxLive) {
       throw depthExceeded(`this session tree already has ${live} live children, its most`, { kind: "live", live, max: limits.maxLive, rootSession }, "wait for children to finish (`fin agent wait`), or stop one");
     }
-    const max = this.#d.roles.get(parent.role)?.spawn?.maxChildren;
+    const max = RoleCatalogue.of(this.#d.roles).ofSession(parent).role?.spawn?.maxChildren;
     const mine = store.tree.liveChildren(parent.id).length;
     if (max !== undefined && mine >= max) {
       throw depthExceeded(`a ${parent.role} session has at most ${max} live children`, { kind: "children", children: mine, max, role: parent.role }, "wait for one to finish (`fin agent wait`), or stop one");

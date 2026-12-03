@@ -5163,10 +5163,29 @@
           },
           "type": "array"
         },
-        "ui": {
-          "$ref": "#/$defs/UiContributions",
-          "default": {},
-          "description": "UI contributions by surface (8K), each surface its own `ui.*` kind; `ui.panels` once the\nhost announces `kind:ui.panels`. An object when present, never `null` (as the parser)."
+        "prompts": {
+          "default": [],
+          "description": "Saved-prompt files (package paths), once the host announces `kind:prompts` (8J Task 10).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "roles": {
+          "default": [],
+          "description": "Role files (package paths), once the host announces `kind:roles` (8J Task 9).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "skills": {
+          "default": [],
+          "description": "Skill files (package paths, `<slug>.md`), once the host announces `kind:skills` (8J Task 11).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "type": "object"
@@ -23586,71 +23605,6 @@
       ],
       "type": "object"
     },
-    "PluginUi": {
-      "additionalProperties": false,
-      "description": "One plugin's UI contributions as served.",
-      "properties": {
-        "id": {
-          "description": "`@<publisher>/<name>`.",
-          "type": "string"
-        },
-        "kinds": {
-          "description": "The `ui.*` kinds `ui` holds, in the kind table's order.",
-          "items": {
-            "$ref": "#/$defs/ContributionKind"
-          },
-          "type": "array"
-        },
-        "ui": {
-          "allOf": [
-            {
-              "$ref": "#/$defs/UiContributions"
-            }
-          ],
-          "description": "The manifest's `contributes.ui`, less what was skipped."
-        },
-        "version": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "version",
-        "kinds",
-        "ui"
-      ],
-      "type": "object"
-    },
-    "PluginUiContributions": {
-      "additionalProperties": false,
-      "description": "`plugin.ui.contributions {projectId}`'s answer.",
-      "properties": {
-        "digest": {
-          "description": "BLAKE3 (hex) of the answer's canonical JSON without it: equal answers, equal digests.",
-          "type": "string"
-        },
-        "plugins": {
-          "description": "The offered plugins with a UI contribution the client can show, by id.",
-          "items": {
-            "$ref": "#/$defs/PluginUi"
-          },
-          "type": "array"
-        },
-        "skipped": {
-          "description": "What was left out for this client: the kinds and tools cut, plugin by plugin, then the\nlayouts' docked surfaces.",
-          "items": {
-            "$ref": "#/$defs/UiSkipped"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "digest",
-        "plugins",
-        "skipped"
-      ],
-      "type": "object"
-    },
     "PreRoll": {
       "description": "Where an item the range clips really starts, and where its pre-roll does.",
       "properties": {
@@ -28666,6 +28620,7 @@
     },
     "SavedPrompt": {
       "additionalProperties": false,
+      "description": "A saved prompt: a role and a mode, and a template whose `{{name}}` slots are typed parameters.\nA person starts one by its name, or a pack's by its qualified id; an agent never does.",
       "properties": {
         "budget": {
           "$ref": "#/$defs/PromptBudget"
@@ -29586,6 +29541,41 @@
           "type": "object"
         }
       ]
+    },
+    "Skill": {
+      "description": "A pack's skill, a `fin guide` topic its roles and `fin guide` name by `@publisher/pack:slug`:\na Markdown file whose front matter holds exactly `slug`, `title`, `summary` and `version`, the\nwhole file at most 1,200 tokens. Agent-facing content: medium risk, never auto-updated.",
+      "properties": {
+        "slug": {
+          "description": "The local name, a lower-case slug; the file is named `<slug>.md`.",
+          "type": "string"
+        },
+        "summary": {
+          "description": "One line, at most 120 characters: what `fin guide` lists and a role's prompt names.",
+          "type": "string"
+        },
+        "text": {
+          "description": "The Markdown after the front matter, trimmed.",
+          "type": "string"
+        },
+        "title": {
+          "description": "The topic's title.",
+          "type": "string"
+        },
+        "version": {
+          "description": "The topic's revision, a positive integer.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "slug",
+        "title",
+        "summary",
+        "version",
+        "text"
+      ],
+      "type": "object"
     },
     "SkippedFile": {
       "additionalProperties": false,
@@ -33292,7 +33282,7 @@
     },
     "UiOverlays": {
       "additionalProperties": false,
-      "description": "`contributes.ui.overlays`: timeline and preview overlays (kind `ui.overlays`), and clip\noverlays (`clip`, kind `ui.overlays.clip`).",
+      "description": "`contributes.ui.overlays`.",
       "properties": {
         "clip": {
           "description": "Kind `ui.overlays.clip`.",
@@ -33432,61 +33422,6 @@
       ],
       "type": "object"
     },
-    "UiSkipReason": {
-      "description": "Why a surface was left out of the answer.",
-      "oneOf": [
-        {
-          "const": "kindUnsupported",
-          "description": "The client's handshake does not name the kind (`kind`).",
-          "type": "string"
-        },
-        {
-          "const": "UI_TOOL_GESTURE_UNSUPPORTED",
-          "description": "The client does not draw the tool's gesture (`tool`, `gesture`; fc §5.12).",
-          "type": "string"
-        },
-        {
-          "const": "surfaceAbsent",
-          "description": "A layout (`layout`) docks a surface that is not served here: its plugin is not offered in\nthe project, has no such surface, or its kind was skipped for this client.",
-          "type": "string"
-        }
-      ]
-    },
-    "UiSkipped": {
-      "additionalProperties": false,
-      "description": "One surface left out.",
-      "properties": {
-        "gesture": {
-          "$ref": "#/$defs/Gesture"
-        },
-        "kind": {
-          "$ref": "#/$defs/ContributionKind"
-        },
-        "layout": {
-          "type": "string"
-        },
-        "plugin": {
-          "description": "The plugin whose contribution was cut.",
-          "type": "string"
-        },
-        "reason": {
-          "$ref": "#/$defs/UiSkipReason"
-        },
-        "surface": {
-          "description": "What was left out: the kind (`ui.tools`), a tool or surface ref (`@pub/name:<id>`), or the\nreference a layout docks.",
-          "type": "string"
-        },
-        "tool": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "plugin",
-        "surface",
-        "reason"
-      ],
-      "type": "object"
-    },
     "UiSpaceRow": {
       "description": "A coordinate space and where it is drawn (fc §5.12).",
       "properties": {
@@ -33506,7 +33441,7 @@
     },
     "UiSurfaces": {
       "additionalProperties": false,
-      "description": "`contributes.ui.surfaces`: status items, badges, toasts and panes (kind `ui.surfaces`), and\nconversation cards (`cards`, kind `ui.surfaces.cards`).",
+      "description": "`contributes.ui.surfaces`.",
       "properties": {
         "badges": {
           "items": {

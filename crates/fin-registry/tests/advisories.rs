@@ -1,6 +1,6 @@
 //! Signed advisories (8A Task 7, spec §6.5).
 
-mod support;
+use crate::support;
 
 use fin_plugin_api::PluginId;
 use fin_registry::advisory::{Advisory, AdvisoryAction, Severity, applicable};

@@ -3,7 +3,7 @@
 //! defaults and echoes, composed overwrites and transitions, and the SP2 output follow-ups.
 //! `cli_edit_online.rs` commits the same commands through a live server.
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use support::{Run, offline};

@@ -2,7 +2,7 @@
 //! with the command that fixes it), as `ssh` refuses an unprotected private key: Unix modes,
 //! Windows DACLs (`src/private.rs`).
 
-mod support;
+use crate::support;
 
 use std::path::Path;
 

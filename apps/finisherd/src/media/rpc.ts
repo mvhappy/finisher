@@ -30,7 +30,7 @@ const refreshOf = (m: { readonly refresh?: () => AutoRefresh | undefined } | und
 
 /** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
 export const rpcHandlers = (ctx: HandlerCtx) => {
-  const { registry, fonts, engine, agents, mediaCache, capTokens, svgChecks, templateChecks, placing, admin, principalOf, guard, withMeta, mediaDeps, mediaProxy, vetted, capabilitiesOf, proxiesOf, ownerOf, projects, plugins, agentRuntime, customise, ingest } = ctx;
+  const { registry, fonts, engine, agents, mediaCache, capTokens, svgChecks, templateChecks, placing, admin, principalOf, guard, withMeta, mediaDeps, mediaProxy, vetted, capabilitiesOf, proxiesOf, ownerOf, projects, plugins, agentRuntime, ingest, customise } = ctx;
   // Remote ingest (Task 7): a file an upload placed takes the upload's hash.
   const ingestHash = ingest === undefined ? {} : { ingestHash: (projectId: string, path: string, fingerprint: string) => ingest.placedHash(projectId, path, fingerprint) };
   // MEDIAIO-2 part 2: a probe over the in-process sample limit is a cold `media.probe` job.

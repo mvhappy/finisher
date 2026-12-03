@@ -34,9 +34,9 @@ import { plugins0014 } from "../control/migrations/plugins/0014.ts";
 // migration still holds its guards once this server runs again (fail closed); any other reads
 // `person`. An older reader lifts an advisory's guards while it runs, as it did before. 0013 (8J
 // Task 4 review) adds `agentsEpoch` with the triggers that renew it, which fire on an older
-// reader's writes too. 0014 (8I Task 11a, `plugin_project`) only adds a table an older reader
-// leaves alone: it offers a plugin a person switched off for a project in that project (it narrows
-// only what is offered, never a guard).
+// reader's writes too. 0014 (8I Task 11a, `plugin_project`) only adds a table an older reader leaves
+// alone: it offers a plugin a person switched off for a project in that project (it narrows only
+// what is offered, never a guard).
 /** The plugins chain, in order; its `formatVersion` is the last migration's number (tests pin by it). */
 export const PLUGINS_MIGRATIONS = [plugins0001, plugins0002, plugins0003, plugins0004, plugins0005, plugins0006, plugins0007, plugins0008, plugins0009, plugins0010, plugins0011, plugins0012, plugins0013, plugins0014] as const;
 export const PLUGINS_FORMAT_VERSION = PLUGINS_MIGRATIONS.length;
