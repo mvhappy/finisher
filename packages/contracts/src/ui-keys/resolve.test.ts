@@ -125,11 +125,13 @@ describe("menu and keybinding resolver (8K Task 11)", () => {
         {
           pluginId: "@acme/alpha",
           layer: "plugin",
+          commands: [{ name: "run", title: "Alpha Run", writes: false }],
           keybindings: [{ chord: "mod+j", command: "run" }],
         },
         {
           pluginId: "@acme/beta",
           layer: "plugin",
+          commands: [{ name: "go", title: "Beta Go", writes: false }],
           keybindings: [{ chord: "mod+j", command: "go" }],
         },
       ],
@@ -184,10 +186,17 @@ describe("menu and keybinding resolver (8K Task 11)", () => {
             },
           ],
         },
+        // Offered plugin providing the command that `@acme/keys:premiere` binds to `f12`.
+        {
+          pluginId: "@other/tools",
+          layer: "plugin",
+          commands: [{ name: "trim", title: "Trim", writes: true }],
+        },
         // Plugin proposing a chord held by the selected keymap loses to the keymap.
         {
           pluginId: "@acme/extra",
           layer: "plugin",
+          commands: [{ name: "clash", title: "Clash", writes: false }],
           keybindings: [{ chord: "f12", command: "clash" }],
         },
       ],
@@ -404,6 +413,7 @@ describe("menu and keybinding resolver (8K Task 11)", () => {
         {
           pluginId: "@acme/one",
           layer: "plugin",
+          commands: [{ name: "a", title: "One A", writes: false }],
           keybindings: [
             { chord: "ctrl+k", command: "a" }, // invalidChord
             { chord: "mod+k", command: "plugin:@other/pack/steal" }, // foreignCommand
@@ -419,6 +429,7 @@ describe("menu and keybinding resolver (8K Task 11)", () => {
         {
           pluginId: "@acme/two",
           layer: "plugin",
+          commands: [{ name: "b", title: "Two B", writes: false }],
           keybindings: [{ chord: "mod+j", command: "b" }],
         },
       ],
@@ -847,5 +858,430 @@ describe("menu and keybinding resolver (8K Task 11)", () => {
     });
     expect(lookupBinding(layered, "mod+k")?.target).toEqual({ kind: "action", action: "transport.stop" });
     expect(lookupBinding(layered, "mod+l")?.target).toEqual({ kind: "action", action: "edit.paste" });
+  });
+
+  // --- Review blockers (1–7) and nits ---
+
+  test("blocker1_unavailable_and_agent_only_commands_rejected_keeping_inherited", () => {
+    const resolved = resolveUiKeys({
+      plugins: [
+        {
+          pluginId: "@acme/tools",
+          layer: "plugin",
+          commands: [
+            { name: "secret", title: "Agent Only", audience: ["agent"], writes: true },
+            { name: "visible", title: "UI Visible", audience: ["agent", "ui"], writes: false },
+          ],
+          keybindings: [
+            { chord: "mod+j", command: "secret" },
+            { chord: "mod+k", command: "missing" },
+            { chord: "mod+l", command: "visible" },
+          ],
+          menus: [
+            { command: "secret", where: "palette" },
+            { command: "missing", where: "palette" },
+            { command: "visible", where: "palette" },
+          ],
+        },
+        {
+          pluginId: "@acme/keys",
+          layer: "plugin",
+          keymaps: [
+            {
+              name: "broken",
+              title: "keymap.broken",
+              extends: "default",
+              bindings: [
+                // Unavailable command must NOT replace Play/Pause (`space`).
+                { chord: "space", command: "plugin:@absent/pack/run" },
+                // Agent-only offered command must NOT replace Undo (`mod+z`).
+                { chord: "mod+z", command: "plugin:@acme/tools/secret" },
+                // Offered UI command DOES replace `mod+h`.
+                { chord: "mod+h", command: "plugin:@acme/tools/visible" },
+              ],
+            },
+          ],
+        },
+      ],
+      keymapSelection: { value: "@acme/keys:broken", layer: "user" },
+    });
+
+    // Inherited host bindings preserved!
+    expect(lookupBinding(resolved, "space")?.target).toEqual({ kind: "action", action: "transport.play" });
+    expect(lookupBinding(resolved, "mod+z")?.target).toEqual({ kind: "action", action: "edit.undo" });
+    // Valid offered UI command applied.
+    expect(lookupBinding(resolved, "mod+h")?.target).toEqual({ kind: "command", command: "plugin:@acme/tools/visible" });
+    expect(lookupBinding(resolved, "mod+l")?.target).toEqual({ kind: "command", command: "plugin:@acme/tools/visible" });
+    // Rejected plugin proposals stay unbound.
+    expect(lookupBinding(resolved, "mod+j")).toBeUndefined();
+    expect(lookupBinding(resolved, "mod+k")).toBeUndefined();
+    // Only the UI-visible command appears in menus.
+    expect(resolved.menus.map((m) => m.target)).toEqual([{ kind: "command", command: "plugin:@acme/tools/visible" }]);
+
+    // Conflicts reported for both unavailable and agent-only commands.
+    expect(resolved.conflicts.some((c) => c.reason === "commandUnknown" && c.chord === "space")).toBe(true);
+    expect(resolved.conflicts.some((c) => c.reason === "agentOnlyCommand" && c.chord === "mod+z")).toBe(true);
+    expect(resolved.conflicts.some((c) => c.reason === "agentOnlyCommand" && c.chord === "mod+j")).toBe(true);
+    expect(resolved.conflicts.some((c) => c.reason === "commandUnknown" && c.chord === "mod+k")).toBe(true);
+  });
+
+  test("blocker2_overlapping_plugin_proposals_conflict_in_active_context", () => {
+    const resolved = resolveUiKeys({
+      plugins: [
+        {
+          pluginId: "@acme/alpha",
+          layer: "plugin",
+          keybindings: [
+            { chord: "j", action: "transport.play", when: { gt: [{ path: "selection.count" }, 0] } },
+          ],
+        },
+        {
+          pluginId: "@acme/beta",
+          layer: "plugin",
+          keybindings: [
+            { chord: "j", action: "transport.stop", when: { eq: [{ path: "selection.count" }, 1] } },
+          ],
+        },
+      ],
+    });
+
+    // At selection.count === 2, only @acme/alpha matches -> dispatches cleanly.
+    expect(lookupBinding(resolved, "j", { "selection.count": 2 })?.source).toBe("@acme/alpha");
+    expect(matchKey(resolved, "j", { focus: "panel", context: { "selection.count": 2 } })).toMatchObject({
+      to: "host",
+      binding: { source: "@acme/alpha", target: { kind: "action", action: "transport.play" } },
+    });
+
+    // At selection.count === 1, BOTH proposals match -> chord left unbound (never dispatched to host before panel)!
+    expect(lookupBinding(resolved, "j", { "selection.count": 1 })).toBeUndefined();
+
+    const panelAt1 = matchKey(resolved, "j", { focus: "panel", context: { "selection.count": 1 } });
+    expect(panelAt1.to).toBe("panel");
+    expect(panelAt1.binding).toBeUndefined();
+    if (panelAt1.to === "panel") {
+      expect(panelAt1.conflict?.reason).toBe("pluginConflict");
+      expect(panelAt1.conflict?.contenders?.map((c) => c.source)).toEqual(["@acme/alpha", "@acme/beta"]);
+    }
+
+    const hostAt1 = matchKey(resolved, "j", { focus: "host", context: { "selection.count": 1 } });
+    expect(hostAt1.to).toBe("ignored");
+    if (hostAt1.to === "ignored") {
+      expect(hostAt1.reason).toBe("conflict");
+      expect(hostAt1.conflict?.reason).toBe("pluginConflict");
+    }
+
+    // Order-independent even when plugin order is reversed.
+    const reversed = resolveUiKeys({
+      plugins: [
+        {
+          pluginId: "@acme/beta",
+          layer: "plugin",
+          keybindings: [{ chord: "j", action: "transport.stop", when: { eq: [{ path: "selection.count" }, 1] } }],
+        },
+        {
+          pluginId: "@acme/alpha",
+          layer: "plugin",
+          keybindings: [{ chord: "j", action: "transport.play", when: { gt: [{ path: "selection.count" }, 0] } }],
+        },
+      ],
+    });
+    expect(lookupBinding(reversed, "j", { "selection.count": 1 })).toBeUndefined();
+    expect(matchKey(reversed, "j", { focus: "panel", context: { "selection.count": 1 } })).toEqual(panelAt1);
+  });
+
+  test("blocker3_canonical_duplicates_within_keymap_or_layer_conflict_order_independently", () => {
+    const cond = { gt: [{ path: "selection.count" }, 0] } as const;
+
+    // Duplicate canonical chord in a single keymap: neither wins, conflict reported, order-independent.
+    const kmA = resolveUiKeys({
+      plugins: [
+        {
+          pluginId: "@acme/keys",
+          layer: "plugin",
+          keymaps: [
+            {
+              name: "dup",
+              title: "keymap.dup",
+              extends: "default",
+              bindings: [
+                { chord: "shift+mod+j", action: "transport.play", when: cond },
+                { chord: "mod+shift+j", action: "transport.stop", when: cond },
+              ],
+            },
+          ],
+        },
+      ],
+      keymapSelection: { value: "@acme/keys:dup", layer: "user" },
+    });
+    const kmB = resolveUiKeys({
+      plugins: [
+        {
+          pluginId: "@acme/keys",
+          layer: "plugin",
+          keymaps: [
+            {
+              name: "dup",
+              title: "keymap.dup",
+              extends: "default",
+              bindings: [
+                { chord: "mod+shift+j", action: "transport.stop", when: cond },
+                { chord: "shift+mod+j", action: "transport.play", when: cond },
+              ],
+            },
+          ],
+        },
+      ],
+      keymapSelection: { value: "@acme/keys:dup", layer: "user" },
+    });
+    expect(kmA).toEqual(kmB);
+    expect(lookupBinding(kmA, "mod+shift+j", { "selection.count": 1 })).toBeUndefined();
+    expect(kmA.conflicts.some((c) => c.reason === "duplicateKeybinding" && c.chord === "mod+shift+j")).toBe(true);
+
+    // Duplicate canonical chord in an explicit `user` layer: neither wins, inherited binding preserved, order-independent.
+    const userA = resolveUiKeys({
+      layers: [
+        {
+          layer: "user",
+          bindings: [
+            { chord: "shift+mod+j", action: "transport.play", when: cond },
+            { chord: "mod+shift+j", action: "transport.stop", when: cond },
+          ],
+        },
+      ],
+    });
+    const userB = resolveUiKeys({
+      layers: [
+        {
+          layer: "user",
+          bindings: [
+            { chord: "mod+shift+j", action: "transport.stop", when: cond },
+            { chord: "shift+mod+j", action: "transport.play", when: cond },
+          ],
+        },
+      ],
+    });
+    expect(userA).toEqual(userB);
+    expect(lookupBinding(userA, "mod+shift+j", { "selection.count": 1 })).toBeUndefined();
+    expect(userA.conflicts.some((c) => c.reason === "duplicateKeybinding" && c.chord === "mod+shift+j")).toBe(true);
+
+    // Intentional child-over-parent and higher-layer (`local` over `user`) overrides still work with no conflict.
+    const overrides = resolveUiKeys({
+      plugins: [
+        {
+          pluginId: "@acme/keys",
+          layer: "plugin",
+          keymaps: [
+            { name: "parent", title: "keymap.parent", extends: "default", bindings: [{ chord: "j", action: "transport.play" }] },
+            { name: "child", title: "keymap.child", extends: "parent", bindings: [{ chord: "j", action: "transport.stop" }] },
+          ],
+        },
+      ],
+      keymapSelection: { value: "@acme/keys:child", layer: "user" },
+      layers: [
+        { layer: "user", bindings: [{ chord: "mod+k", action: "edit.copy" }] },
+        { layer: "local", bindings: [{ chord: "mod+k", action: "edit.paste" }] },
+      ],
+    });
+    expect(overrides.conflicts).toEqual([]);
+    expect(lookupBinding(overrides, "j")?.target).toEqual({ kind: "action", action: "transport.stop" });
+    expect(lookupBinding(overrides, "mod+k")?.target).toEqual({ kind: "action", action: "edit.paste" });
+  });
+
+  test("blocker4_short_ui_keymap_refs_and_aliases_resolve", () => {
+    const plugins: PluginUiKeyContribution[] = [
+      {
+        pluginId: "@local/user",
+        layer: "user",
+        keymaps: [
+          { name: "editing", title: "keymap.editing", extends: "default", bindings: [{ chord: "space", action: "transport.stop" }] },
+        ],
+      },
+      {
+        pluginId: "@acme/keys",
+        layer: "plugin",
+        keymaps: [
+          { name: "premiere", title: "keymap.premiere", extends: "default", bindings: [{ chord: "space", action: "timeline.clip.split" }] },
+        ],
+      },
+    ];
+
+    // Person's own `@local/user:editing` reached by short name `"editing"` (step 2); requested spelling preserved.
+    const ownShort = resolveUiKeys({
+      plugins,
+      keymapSelection: { value: "editing", layer: "user" },
+    });
+    expect(ownShort.conflicts).toEqual([]);
+    expect(ownShort.keymap).toEqual({
+      selected: "@local/user:editing",
+      requested: "editing",
+      layer: "user",
+    });
+    expect(lookupBinding(ownShort, "space")?.target).toEqual({ kind: "action", action: "transport.stop" });
+
+    // Person-defined alias resolves short name to third-party keymap (step 1), keeping requested spelling.
+    const aliased = resolveUiKeys({
+      plugins,
+      keymapSelection: { value: "edit", layer: "user" },
+      resolveKeymapName: (short) => (short === "edit" ? "@acme/keys:premiere" : null),
+    });
+    expect(aliased.conflicts).toEqual([]);
+    expect(aliased.keymap).toEqual({
+      selected: "@acme/keys:premiere",
+      requested: "edit",
+      layer: "user",
+    });
+    expect(lookupBinding(aliased, "space")?.target).toEqual({ kind: "action", action: "timeline.clip.split" });
+
+    // Third-party pack keymap NOT reached by bare short name without an alias (fc §4.4).
+    const unaliasedThirdParty = resolveUiKeys({
+      plugins,
+      keymapSelection: { value: "premiere", layer: "user" },
+    });
+    expect(unaliasedThirdParty.keymap).toEqual({ requested: "premiere", layer: "user", fallback: "unknownRef" });
+    expect(unaliasedThirdParty.conflicts).toContainEqual(
+      expect.objectContaining({ reason: "keymapUnknown", ref: "premiere" }),
+    );
+  });
+
+  test("blocker5_person_layer_pack_bindings_enforce_own_command_rule", () => {
+    const resolved = resolveUiKeys({
+      plugins: [
+        {
+          pluginId: "@other/pack",
+          layer: "plugin",
+          commands: [{ name: "run", title: "Other Run", writes: false }],
+        },
+        {
+          pluginId: "@local/user",
+          layer: "user",
+          commands: [{ name: "mine", title: "My User Cmd", writes: false }],
+          keybindings: [
+            // Foreign command in `@local/user` pack's `ui.keybindings`: MUST be refused (fc §5.5)!
+            { chord: "space", command: "plugin:@other/pack/run" },
+            // Own command in `@local/user` pack: allowed.
+            { chord: "mod+j", command: "mine" },
+          ],
+        },
+        {
+          pluginId: "@local/server",
+          layer: "server",
+          keybindings: [
+            // Foreign command in `@local/server` pack's `ui.keybindings`: MUST be refused!
+            { chord: "mod+k", command: "plugin:@other/pack/run" },
+          ],
+        },
+      ],
+    });
+
+    expect(lookupBinding(resolved, "space")?.target).toEqual({ kind: "action", action: "transport.play" });
+    expect(lookupBinding(resolved, "mod+k")).toBeUndefined();
+    expect(lookupBinding(resolved, "mod+j")?.target).toEqual({ kind: "command", command: "plugin:@local/user/mine" });
+    expect(resolved.conflicts.filter((c) => c.reason === "foreignCommand").map((c) => c.source).sort()).toEqual([
+      "@local/server",
+      "@local/user",
+    ]);
+  });
+
+  test("blocker6_malformed_action_ids_rejected_before_taking_slots", () => {
+    const resolved = resolveUiKeys({
+      layers: [
+        {
+          layer: "user",
+          bindings: [
+            { chord: "mod+shift+p", action: "" },
+            { chord: "space", action: "Bad.Action" },
+            { chord: "mod+z", action: "edit..undo" },
+            { chord: "mod+j", action: "transport play" },
+          ],
+        },
+      ],
+    });
+
+    // None of the malformed action IDs took a slot!
+    expect(lookupBinding(resolved, "mod+shift+p")?.target).toEqual({ kind: "action", action: "shell.palette" });
+    expect(lookupBinding(resolved, "space")?.target).toEqual({ kind: "action", action: "transport.play" });
+    expect(lookupBinding(resolved, "mod+z")?.target).toEqual({ kind: "action", action: "edit.undo" });
+    expect(lookupBinding(resolved, "mod+j")).toBeUndefined();
+    expect(resolved.conflicts.filter((c) => c.reason === "invalidTarget")).toHaveLength(4);
+    expect(resolved.warnings).toEqual([]);
+  });
+
+  test("blocker7_menu_ties_break_by_plugin_id_before_layer", () => {
+    const resolved = resolveUiKeys({
+      plugins: [
+        {
+          pluginId: "@zeta/menus",
+          layer: "bundled",
+          commands: [{ name: "z", title: "Zeta", writes: false }],
+          menus: [{ command: "z", where: "context:item", group: "tools", order: 1 }],
+        },
+        {
+          pluginId: "@acme/menus",
+          layer: "plugin",
+          commands: [{ name: "a", title: "Acme", writes: false }],
+          menus: [{ command: "a", where: "context:item", group: "tools", order: 1 }],
+        },
+      ],
+    });
+
+    // fc §4.5: ties in location, group, and order break by plugin ID (`@acme/menus` before `@zeta/menus`),
+    // even though `@zeta/menus` is in `bundled` and `@acme/menus` is in `plugin`.
+    expect(resolved.menus.map((m) => m.source)).toEqual(["@acme/menus", "@zeta/menus"]);
+  });
+
+  test("nits_16_hop_boundary_cross_pack_cycle_and_unknown_action_routing", () => {
+    // 16 hops (`km0 -> km1 -> ... -> km15 -> default`) is ACCEPTED.
+    const sixteenMaps = Array.from({ length: 16 }, (_, i) => ({
+      name: `km${i}`,
+      title: `keymap.km${i}`,
+      extends: i === 15 ? "default" : `km${i + 1}`,
+      bindings: i === 0 ? [{ chord: "j", action: "transport.play" }] : [],
+    }));
+    const accepted16 = resolveUiKeys({
+      plugins: [{ pluginId: "@acme/keys", layer: "plugin", keymaps: sixteenMaps }],
+      keymapSelection: { value: "@acme/keys:km0", layer: "user" },
+    });
+    expect(accepted16.conflicts).toEqual([]);
+    expect(accepted16.keymap).toEqual({ selected: "@acme/keys:km0", requested: "@acme/keys:km0", layer: "user" });
+    expect(lookupBinding(accepted16, "j")?.target).toEqual({ kind: "action", action: "transport.play" });
+    expect(lookupBinding(accepted16, "mod+z")?.target).toEqual({ kind: "action", action: "edit.undo" });
+
+    // Cycle spanning two packs (`@acme/pack-a:alpha -> @acme/pack-b:beta -> @acme/pack-a:alpha`).
+    const crossCycle = resolveUiKeys({
+      plugins: [
+        {
+          pluginId: "@acme/pack-a",
+          layer: "plugin",
+          keymaps: [{ name: "alpha", title: "keymap.alpha", extends: "@acme/pack-b:beta", bindings: [{ chord: "j", action: "transport.play" }] }],
+        },
+        {
+          pluginId: "@acme/pack-b",
+          layer: "plugin",
+          keymaps: [{ name: "beta", title: "keymap.beta", extends: "@acme/pack-a:alpha", bindings: [] }],
+        },
+      ],
+      keymapSelection: { value: "@acme/pack-a:alpha", layer: "user" },
+    });
+    expect(crossCycle.keymap.fallback).toBe("extendsInvalid");
+    expect(crossCycle.conflicts.some((c) => c.reason === "keymapExtendsCycle")).toBe(true);
+    expect(lookupBinding(crossCycle, "j")).toBeUndefined();
+
+    // Well-formed unknown shell action: warns `actionUnknown`, defaults fail-safe to
+    // `whileInPanel: "panel"` and `writes: true` (reaches panel, rejected when forwarded, works on host).
+    const unknownAct = resolveUiKeys({
+      layers: [{ layer: "user", bindings: [{ chord: "mod+k", action: "timeline.custom.future" }] }],
+    });
+    expect(unknownAct.conflicts).toEqual([]);
+    expect(unknownAct.warnings).toContainEqual(
+      expect.objectContaining({ reason: "actionUnknown", action: "timeline.custom.future", chord: "mod+k" }),
+    );
+    const bound = lookupBinding(unknownAct, "mod+k");
+    expect(bound).toMatchObject({ whileInPanel: "panel", writes: true });
+    expect(matchKey(unknownAct, "mod+k", { focus: "panel" })).toMatchObject({ to: "panel", binding: bound });
+    expect(matchKey(unknownAct, "mod+k", { focus: "panel", forwardedFromPanel: true })).toMatchObject({
+      to: "ignored",
+      reason: "forwardedNotAllowed",
+    });
+    expect(matchKey(unknownAct, "mod+k", { focus: "host" })).toMatchObject({ to: "host", binding: bound });
   });
 });

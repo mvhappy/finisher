@@ -34,6 +34,7 @@ const RESERVED_SET: ReadonlySet<string> = new Set(RESERVED_CHORDS);
 const TRUST_SET: ReadonlySet<string> = new Set(TRUST_ACTIONS);
 const MENU_LOCATION_SET: ReadonlySet<string> = new Set(MENU_LOCATIONS);
 const TOOLBAR_ZONE_SET: ReadonlySet<string> = new Set(TOOLBAR_ZONES);
+const ACTION_ID_RE = /^[a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9]*)*$/;
 
 /** A parsed, canonicalised platform-neutral chord (`mod+shift+alt+<key>`). */
 export interface ParsedChord {
@@ -129,6 +130,11 @@ export function isReservedChord(chord: string | ParsedChord): boolean {
  */
 export function isTrustAction(action: string): boolean {
   return action === "trust" || action.startsWith("trust.") || TRUST_SET.has(action);
+}
+
+/** Whether `action` matches the dotted shell action-id grammar (`[a-z][A-Za-z0-9]*` segments). */
+export function isValidActionId(action: string): boolean {
+  return ACTION_ID_RE.test(action);
 }
 
 /** Whether `where` is a valid `ui.menus[].where` location (`MENU_LOCATIONS` or `toolbar:<zone>`). */

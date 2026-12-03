@@ -1,6 +1,6 @@
 // Public types for the pure menu and keybinding resolver with `whileInPanel`
 // (first-class spec §4.2, §4.3, §4.5, §5.5, §5.16; plan 8K Task 11).
-import type { Bind, Keybinding, Keymap, MenuEntry } from "@finisher/core-types";
+import type { Bind, CommandContribution, Keybinding, Keymap, MenuEntry } from "@finisher/core-types";
 import type { CustomiseLayer } from "../generated/errors.ts";
 import type { ExprHostContext, ExprJson } from "../ui-expr.ts";
 import type { ShellAction, WhileInPanel } from "./actions.ts";
@@ -9,15 +9,13 @@ export type BindingTarget =
   | { readonly kind: "action"; readonly action: string }
   | { readonly kind: "command"; readonly command: string };
 
-/** Command metadata used for menu titles/icons and `writes` tracking. */
-export interface CommandDescriptor {
-  /** Bare command name inside a plugin contribution, or qualified `plugin:<id>/<name>`. */
-  readonly name: string;
-  readonly title: string;
-  readonly icon?: string;
-  readonly writes?: boolean;
-  readonly audience?: ReadonlyArray<"agent" | "ui">;
-}
+/**
+ * Command metadata derived from the generated `CommandContribution` type: carries titles/icons,
+ * UI audience filtering, and `writes` tracking without duplicating the schema by hand.
+ */
+export type CommandDescriptor = Readonly<
+  Pick<CommandContribution, "name" | "title"> & Partial<Pick<CommandContribution, "icon" | "writes" | "audience">>
+>;
 
 /** One offered plugin or `@local/*` pack's UI key/menu/keymap contributions. */
 export interface PluginUiKeyContribution {
@@ -46,6 +44,9 @@ export interface UiKeymapSelection {
   readonly locked?: boolean;
 }
 
+/** Resolves a short (unqualified) `ui.keymap` name to a qualified id (`@pub/pack:name`) or `"default"`. */
+export type KeymapNameResolver = (shortName: string) => string | null | undefined;
+
 export interface ResolveUiKeysInput {
   /** Shell action registry (defaults to `SEED_SHELL_ACTIONS`; sub-project 9 supplies its export). */
   readonly actions?: ReadonlyArray<ShellAction>;
@@ -57,6 +58,11 @@ export interface ResolveUiKeysInput {
   readonly plugins?: ReadonlyArray<PluginUiKeyContribution>;
   /** Winning `ui.keymap` selection from 8I's value resolver. */
   readonly keymapSelection?: UiKeymapSelection | undefined;
+  /**
+   * Optional short-name resolver for `ui.keymap` (wired to 8I's `resolveName(snapshot, "keymap", s)`
+   * in `finisherd`). When omitted, short names fall back to fc §4.4 steps 2 & 5 over `plugins`.
+   */
+  readonly resolveKeymapName?: KeymapNameResolver;
   /** Explicit layer keybindings (`server`, `user`, `project`, `local`). */
   readonly layers?: ReadonlyArray<LayerKeybindings>;
 }
@@ -91,6 +97,9 @@ export interface ResolvedMenuEntry {
 export type KeyConflictReason =
   | "invalidChord"
   | "invalidTarget"
+  | "commandUnknown"
+  | "agentOnlyCommand"
+  | "duplicateKeybinding"
   | "reservedChord"
   | "trustActionUnbindable"
   | "projectCannotBind"
@@ -152,6 +161,11 @@ export interface ResolvedUiKeys {
   readonly warnings: ReadonlyArray<UiKeyWarning>;
 }
 
+export interface ContextBindingMatch {
+  readonly binding?: ResolvedKeybinding;
+  readonly conflict?: UiKeyConflict;
+}
+
 export type KeyFocusTarget = "host" | "panel";
 
 export interface MatchKeyOptions {
@@ -178,9 +192,11 @@ export type KeyDispatchResult =
       readonly binding?: ResolvedKeybinding;
       readonly reserved: false;
       readonly escapeFocus: false;
+      readonly conflict?: UiKeyConflict;
     }
   | {
       readonly to: "ignored";
-      readonly reason: "invalidChord" | "forwardedNotAllowed" | "unbound";
+      readonly reason: "invalidChord" | "forwardedNotAllowed" | "unbound" | "conflict";
       readonly binding?: ResolvedKeybinding;
+      readonly conflict?: UiKeyConflict;
     };
