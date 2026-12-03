@@ -235,4 +235,14 @@ test("detached job handoff writes into a private dir, never follows a planted sy
   });
   assert.equal(s.status, 0, s.stdout + s.stderr);
   assert.equal(existsSync(bad), false, "a broken job dir is still removed");
+
+  // A directory not matching `.land-quarantine-*` is refused and left untouched.
+  const other = fixtureRoot({ "job.json": JSON.stringify(job), "keep.txt": "safe" });
+  const refused = spawnSync(process.execPath, [join(c.root, "scripts/land-quarantine.mjs"), "--post", other], {
+    cwd: c.root, encoding: "utf8", env: { ...baseEnv, PATH: `${c.bin}:${process.env.PATH}` },
+  });
+  assert.equal(refused.status, 0, refused.stdout + refused.stderr);
+  assert.match(refused.stderr, /refusing --post outside a \.land-quarantine-\* directory/);
+  assert.equal(existsSync(join(other, "job.json")), true, "job.json in a non-matching dir is kept");
+  assert.equal(readFileSync(join(other, "keep.txt"), "utf8"), "safe");
 });
