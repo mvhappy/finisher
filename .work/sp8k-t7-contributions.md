@@ -3,15 +3,14 @@
 Goal: plugin.ui.contributions, the client's surface kinds (hello `ui`), every ui.* kind but ui.panels consumable.
 
 Status:
-- Stacked on sp8i-t11a-project-enablement (merged through 7f2ebf471) and integration (sp4c-edit-breadth after T8). 11a's migration is plugins 0014 here; the chain follows `PLUGINS_MIGRATIONS`.
-- Payload is `{projectId}` (planned `branch?` dropped, as-built note says why); people only (`only: "people"` + handler check).
-- Codex review: 7 findings fixed (dd6af08b8); re-check's 3 fixed (7fad69d57).
-- Bench (t3code, 7fad69d57): cold median 19.00 ms / p95 45.54 ms; first ask 1.10 ms; kept 0.02 ms (budget 50).
+- 11a landed (5ed16620798e); integration merged through 12ef6038c (13cdc7e12), regen drift 6544f1359.
+- Audit hardening done: pack template names and installed packs read through no link (local-packs.ts, wiring.ts, package-files.ts; fin-node validation over LinkFreeDirFiles, manifest_read.rs; fin-registry store scan); frame CSP panel origin from the package (headers.ts). Codex re-checks fixed through 83d6c32b2.
+- Rejected (in the land entry): by-path swap-and-restore races (need write access to the user's own package folder, an ancestor or the file; fc §5.8, pl §24.4); transient read_dir I/O mapped to "no manifest" (pre-existing class: read errors already were).
 
 Next step:
-- After 11a lands: merge it, full `pnpm gates` + clippy + land-plan test once on t3code, then submit.
+- `land submit --lane a --task 917 --skip-check`, report the entry id and SHA to lane a.
 
 Blockers/questions:
-- Submit (`land submit --lane a --task 917 --skip-check`) only after 11a lands (lane a says when).
+- None.
 
-Last verification: 7fad69d57 on t3code: plugin-ui-contributions vitest 14/14, bench ok. f4f343daf: cargo test -p fin-plugin-api (no-fail-fast) ok, clippy -p fin-plugin-api --all-targets -D warnings ok; dd6af08b8: tsc finisherd/contracts ok, vitest 7 files/105 tests ok.
+Last verification: 6544f1359 on t3code: pnpm gates 66/66, land-plan test ok, cargo test fin-errors, fin-plugin-api, fin-node registry_host 8/8, fin-registry lib 19/19, clippy fin-plugin-api and fin-node -D warnings ok, vitest 13 files/144 tests ok, bench cold median 15.54 ms / p95 49.45 ms (budget 50).
