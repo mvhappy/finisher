@@ -160,3 +160,21 @@ test("a_full_disk_is_the_machines_fault_and_exits_75", async () => {
   delete noTarget.CARGO_TARGET_DIR;
   assert.equal(spawnSync(process.execPath, [script, "--root", root, "--class", "additive"], { encoding: "utf8", env: noTarget }).status, 1, "an unset target is the caller's");
 });
+
+test("stamps_the_addon_with_the_sources_taken_before_the_build", async () => {
+  const root = fixtureRoot({ "Cargo.toml": "[workspace]\n" });
+  const target = fixtureRoot({});
+  const calls = [];
+  const order = [];
+  const sources = (at) => {
+    order.push(`sources ${at === root}`);
+    return { fp: { fingerprint: "f".repeat(64), dirty: true }, commit: "c".repeat(40) };
+  };
+  const run = stubRun(calls);
+  const addon = await buildSkewNext({ root, argv: ["--class", "additive"], env: env(target), run: (...a) => (order.push("step"), run(...a)), bindgen, sources, log: quiet });
+  assert.equal(order[0], "sources true", "taken from the checkout, before any build step");
+  const stamp = JSON.parse(readFileSync(join(addon, ".fin-node.sources.json"), "utf8"));
+  assert.equal(stamp.fingerprint, "f".repeat(64));
+  assert.equal(stamp.commit, "c".repeat(40));
+  assert.equal(stamp.dirty, true);
+});

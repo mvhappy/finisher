@@ -36,9 +36,13 @@ export const MediaRenderPayload = Schema.Struct({
 
 export { MediaRenderSuccess } from "./media-results.ts";
 
-/** `media.templates` (Task 15, `fin render --list-templates`): `purpose` as `media.render`'s (`export` when absent). */
+/**
+ * `media.templates` (Task 15, `fin render --list-templates`): `purpose` as `media.render`'s
+ * (`export` when absent); with `projectId` (8I Task 11a), only the packs that project offers.
+ */
 export const MediaTemplatesPayload = Schema.Struct({
   purpose: Schema.optional(Schema.Literals(["export", "qaRender"])),
+  projectId: Schema.optionalKey(Schema.String),
 });
 
 /**

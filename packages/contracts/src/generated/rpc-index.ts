@@ -3,6 +3,7 @@
 import * as m_agent from "../rpc/agent.ts";
 import * as m_analysis from "../rpc/analysis.ts";
 import * as m_auth from "../rpc/auth.ts";
+import * as m_customise from "../rpc/customise.ts";
 import * as m_device from "../rpc/device.ts";
 import * as m_diagnostics from "../rpc/diagnostics.ts";
 import * as m_history from "../rpc/history.ts";
@@ -25,6 +26,7 @@ export const FEATURE_RPCS = [
   ...m_agent.RPCS,
   ...m_analysis.RPCS,
   ...m_auth.RPCS,
+  ...m_customise.RPCS,
   ...m_device.RPCS,
   ...m_diagnostics.RPCS,
   ...m_history.RPCS,
@@ -48,6 +50,7 @@ export const FEATURE_RULES = {
   ...m_agent.RULES,
   ...m_analysis.RULES,
   ...m_auth.RULES,
+  ...m_customise.RULES,
   ...m_device.RULES,
   ...m_diagnostics.RULES,
   ...m_history.RULES,
@@ -71,6 +74,7 @@ export const FEATURE_STREAMS: ReadonlyArray<string> = [
   ...m_agent.STREAMS,
   ...m_analysis.STREAMS,
   ...m_auth.STREAMS,
+  ...m_customise.STREAMS,
   ...m_device.STREAMS,
   ...m_diagnostics.STREAMS,
   ...m_history.STREAMS,

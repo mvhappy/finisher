@@ -13,11 +13,12 @@ import { type CodexAccess, CodexModelCache, codexAccess, codexUsageCost, withCod
 import { type CodexProbeResult, codexProbeCachePath, codexProbeFlagsHash, sharedCodexProbe } from "../src/agent/codex/probe.ts";
 import { finError } from "../src/errors.ts";
 import { sessionPlanner } from "../src/agent/planner.ts";
-import { BUNDLED_ROLES, type Role } from "../src/agent/roles.ts";
+import { type Role } from "../src/agent/roles.ts";
 import { cataloguePricing, type StartRequest } from "../src/agent/runtime-deps.ts";
 import { codexWiring } from "../src/agent/wiring.ts";
 import { agentEntries, agentJournal, flush, openStores, P1, session, usage } from "./support/agent-journal.ts";
 import { PEOPLE } from "./support/runtime-doubles.ts";
+import { BUNDLED_ROLES } from "./support/agents-pack.ts";
 
 const PAGE_1 = {
   data: [

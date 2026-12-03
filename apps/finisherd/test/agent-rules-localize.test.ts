@@ -62,7 +62,7 @@ describe("localize over a real control.db", () => {
       ruleStore,
       audit: { append: (e: { kind: string; details: Record<string, string> }) => void audits.push(e) } as never,
       clock,
-      roles: new Map(),
+      roleOf: () => undefined,
       dirOf,
       principalOf: () => OWNER,
       // The server's naming: plugin commands' old spellings too (#550, #748).

@@ -9,12 +9,11 @@ import type { ListedSavedPrompt, Session } from "@finisher/contracts";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { inMemoryPackContent, type InMemoryPack } from "../src/agent/definitions/pack-content.ts";
 import { checkBundleNames } from "../src/agent/definitions/prompts.ts";
-import { loadBundled } from "../src/agent/saved-prompts.ts";
-import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import type { FakeScript } from "../src/agent/fake.ts";
 import type { AgentStore } from "../src/agent/store.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
 import { addAsset, commit, confirmed, type Exit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { agentsPack, withAgentsPack } from "./support/agents-pack.ts";
 
 let tmp: string;
 let server: AgentServer;
@@ -45,12 +44,12 @@ const prompt = (name: string, more: Record<string, unknown> = {}) => ({
   ...more,
 });
 
-/** A server (not started) whose enabled packs are `packs`. */
+/** A server (not started) whose enabled packs are `@finisher/agents` (as a real server's) and `packs`. */
 function makeServer(packs: readonly InMemoryPack[]) {
   tmp = mkdtempSync(join(tmpdir(), "fin-sp-packs-"));
   const serverData = join(tmp, "server-data");
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
-  server = new AgentServer(serverData, { timers: false, fakeScripts: [SCRIPT], packContent: inMemoryPackContent(packs) });
+  server = new AgentServer(serverData, { timers: false, fakeScripts: [SCRIPT], packContent: withAgentsPack(...packs) });
 }
 
 /** A server whose enabled packs are `packs`. */
@@ -136,7 +135,7 @@ describe("saved prompts from packs", () => {
     };
     const { local, projectId } = await setUp([pack]);
     const l = await list(local, projectId);
-    expect(l.prompts.filter((p) => p.source === "pack").map((p) => p.id)).toEqual(["@acme/agents:trim"]);
+    expect(l.prompts.filter((p) => p.source === "pack" && p.id?.startsWith("@acme/")).map((p) => p.id)).toEqual(["@acme/agents:trim"]);
     expect(l.invalid).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ source: "@acme/agents:ghosted", name: "ghosted", reason: expect.stringContaining("no agent role named ghost") }),
@@ -169,8 +168,8 @@ describe("saved prompts from packs", () => {
     expect(row("@me/scratch:sketch")).toMatchObject({ source: "pack", packSource: "dev" });
     expect(row("mine")).toMatchObject({ source: "settings" });
     expect(row("mine")).not.toHaveProperty("packSource");
-    // The host's own bundle takes its pack-qualified id (Decision 7), so its id is the one a record keeps.
-    expect(l.prompts.find((p) => p.name === "make-shorts")).toMatchObject({ source: "bundle", id: expect.stringMatching(/^@[^:]+\/[^:]+:make-shorts$/) });
+    // The app's own prompt is `@finisher/agents`'s (P0 Task 10): a bundled pack's, by its id.
+    expect(l.prompts.find((p) => p.name === "make-shorts")).toMatchObject({ source: "pack", packSource: "bundled", id: "@finisher/agents:make-shorts" });
     // Every prompt has an id, and ids are unique.
     expect(l.prompts.every((p) => typeof p.id === "string")).toBe(true);
     expect(new Set(l.prompts.map((p) => p.id)).size).toBe(l.prompts.length);
@@ -190,10 +189,9 @@ describe("saved prompts from packs", () => {
     expect(theirs.prompts.map((p) => p.id)).toEqual(expect.arrayContaining(["@acme/agents:trim", "@third/clips:cut"]));
   });
 
-  test("two_bundled_same_local_name_build_error: the bundle fails the build, host files and bundled packs together; registry packs may repeat", async () => {
-    const host = loadBundled(BUNDLED_ROLES);
+  test("two_bundled_same_local_name_build_error: the bundle fails the build, every bundled pack together; registry packs may repeat", async () => {
     const twin = (pack: string, source: InMemoryPack["source"], name: string): InMemoryPack => ({ pack, source, prompts: [prompt(name)] });
-    const names = (packs: readonly InMemoryPack[]) => () => checkBundleNames(host.keys(), inMemoryPackContent(packs));
+    const names = (packs: readonly InMemoryPack[]) => () => checkBundleNames(inMemoryPackContent([agentsPack(), ...packs]));
     expect(names([twin("@a/one", "bundled", "outro"), twin("@a/two", "bundled", "outro")])).toThrow(/outro.*@a\/one:outro.*@a\/two:outro/s);
     expect(names([twin("@a/one", "bundled", "make-shorts")])).toThrow(/make-shorts/);
     expect(names([twin("@a/one", "bundled", "outro"), twin("@b/two", "registry", "outro"), twin("@c/three", "dev", "outro"), twin("@b/four", "registry", "outro")])).not.toThrow();

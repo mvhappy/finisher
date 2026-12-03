@@ -31,8 +31,7 @@ import { invalidateCodexDetection } from "./codex/detect.ts";
 import { agentContext, type ContextProjects } from "./context.ts";
 import { evalTagRefusal } from "./eval-tag.ts";
 import { agentNote } from "./notes.ts";
-import { guideTopics } from "./definitions/skills.ts";
-import { BUNDLED_TOPICS, guide } from "./guide.ts";
+import { guide } from "./guide.ts";
 import { isAgentCaller } from "../plugins/host/command-data.ts";
 import type { BranchReach } from "./reach.ts";
 import { type ReadAt, readAtFor } from "./read-at.ts";
@@ -288,7 +287,7 @@ export function agentHandlers(deps: AgentRpcDeps) {
       guard("agent.guide", Effect.suspend(() => {
         const p = by(options);
         const s = isAgentSession(p) ? store.get(p.id) : undefined;
-        return guide(guideTopics(BUNDLED_TOPICS, agents.packContent, { agent: isAgentCaller(options) }), s === undefined ? undefined : (agents.roleCatalogue.ofSession(s).role ?? agents.roles.get(BUNDLED_DEFAULT_ROLE)), topic);
+        return guide(agents.content.topics({ agent: isAgentCaller(options) }), s === undefined ? undefined : (agents.roleCatalogue.ofSession(s).role ?? agents.roleCatalogue.short(BUNDLED_DEFAULT_ROLE)), topic, agents.content.topicHeldOff);
       })),
     // The owner's settings (`admin.ts`).
     "agent.key.set": (req: { provider: string; key: string; label?: string; projectId?: string }, options: Options) =>

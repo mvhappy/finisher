@@ -43,7 +43,6 @@ import { type RuntimeDeps, RuntimeEngine, STOP_GRACE_MS } from "./runtime-engine
 import { budgetError, harnessUnknown, pricingUnknown, type StartRequest } from "./runtime-deps.ts";
 import { call, closeLive, type Live } from "./runtime-live.ts";
 import { LiveLimits } from "./live-limits.ts";
-import { BUNDLED_ROLES } from "./roles.ts";
 import { DEFAULT_LIMITS } from "./settings.ts";
 import type { Appended, Applied, NewNode, Recovery } from "./store.ts";
 import { type ChildOpen, Subagents } from "./subagents.ts";
@@ -105,7 +104,7 @@ export class Runtime extends RuntimeEngine {
         rehold: (id, nodeId, item) => this.#contexts.rehold(id, nodeId, item),
       },
     });
-    const sub = { store: this.store, roles: deps.roles ?? BUNDLED_ROLES, limits, live: this.#limits, clock: this.clock, graceMs: deps.stopGraceMs ?? STOP_GRACE_MS };
+    const sub = { store: this.store, roles: deps.roles ?? new Map(), limits, live: this.#limits, clock: this.clock, graceMs: deps.stopGraceMs ?? STOP_GRACE_MS };
     this.subagents = new Subagents({ ...sub, ...(deps.afterChildOpened === undefined ? {} : { afterOpened: deps.afterChildOpened }) });
     this.subagents.bind({
       background: (id, what, f) => this.background(id, what, f),

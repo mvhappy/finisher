@@ -9,11 +9,11 @@ import type { Principal, Session } from "@finisher/contracts";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { credentialPath } from "../src/agent/credentials.ts";
 import { sessionPlanner } from "../src/agent/planner.ts";
-import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import type { StartRequest } from "../src/agent/runtime-deps.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { addAsset, commit, ok, tx } from "./support/ndjson-client.ts";
 import { PEOPLE } from "./support/runtime-doubles.ts";
+import { BUNDLED_ROLES } from "./support/agents-pack.ts";
 
 const AGENT: Principal = { kind: "agent", id: "S0", scopes: [], projects: ["P1"], branches: "*", human: false } as unknown as Principal;
 const parent = (harness: Session["harness"], provider: Session["provider"]) => ({ id: "S0", projectId: "P1", mode: "draft", role: "editor", harness, provider }) as unknown as Session;

@@ -61,7 +61,10 @@ test("rpc_scopes_cover_every_rpc", () => {
       // `plugin.enable`'s `projectId` names the crash loop to end (8J Task 1), not a project to serve
       // or reopen: the owner's call, and the handler refuses an id this server does not know.
       const notServed = tag === "plugin.enable" && f === "projectId";
-      if (need !== undefined && !notAFile && !notServed) expect(rule.resolve ?? [], `${tag}.${f}`).toContain(need);
+      // A read that never reopens checks a `projectId`'s reach with `projectReach` (8I Task 10 review).
+      const resolvers = rule.resolve ?? [];
+      const met = need === "project" && resolvers.includes("projectReach") ? "projectReach" : need;
+      if (need !== undefined && !notAFile && !notServed) expect(resolvers, `${tag}.${f}`).toContain(met);
     }
     // Every write target is a payload field the branch resolver covers.
     // (A review item's `target` is added by the `review` resolver, not sent.)

@@ -79,6 +79,10 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   "fonts.plan",
   "plugin.content.get",
   "plugin.discard",
+  // A person's per-project switch (8I Task 11a): the console's `finisherd plugin project` and the
+  // app; `fin` has no command for them.
+  "plugin.project.list",
+  "plugin.project.set",
   "ops.subscribe",
   // Arch D50 (#320): for clients without the core; `fin` replays ops.
   "patches.subscribe",
@@ -117,6 +121,11 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   "library.watch",
   "training.closedTargets.get",
   "training.closedTargets.set",
+  // Customisation (8I Task 10): read by the console (`finisherd customise`, Task 17) and the app;
+  // `fin` has no command for them.
+  "customise.get",
+  "customise.names",
+  "customise.set",
   // The agent runtime (plan 7A), reached through the console; `fin agent spawn|wait|ls|send|stop`
   // name start, wait, list, steer and end (7B Task 6), `fin agent resume|interrupt` resume and
   // interrupt.

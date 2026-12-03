@@ -122,15 +122,24 @@ export function authorize(
     const invalid = hooks.validate?.(tag, resolved.payload);
     if (invalid !== undefined) return yield* Effect.fail(invalid);
     // A device's `project.open` folder (5B Decision 32), and the recorded folder of a project
-    // its call reopens by id (a reopened folder would join its roots; review of Task 11).
+    // its call reopens by id (a reopened folder would join its roots; review of Task 11), or reads
+    // from its index without a reopen (`indexedDir`, `projectReach`: 8I Task 10 re-review).
     // Other principals' folders are reach by their project's id.
     // A folder named by id is refused as recorded, never as where a link in its place leads (#318).
     // A path is refused as sent, never as where a link on the way leads (#503).
     const checks: Array<{ readonly path: string; readonly shown: string }> = resolved.paths.map((p) => ({ path: p, shown: resolved.shown?.get(p) ?? p }));
     if (isDevice(principal)) {
       if (resolved.openDir !== undefined) checks.push({ path: resolved.openDir, shown: resolved.openDirShown ?? resolved.openDir });
-      if (resolved.facts.reopens === true) {
+      if (resolved.facts.reopens === true || resolved.facts.indexedDir === true) {
         for (const id of resolved.projects) {
+          // An `indexedDir` call checks the folder its handler will use (`projectDirs`, captured at
+          // resolution); one with none captured uses no folder, so there is nothing to check.
+          if (resolved.facts.indexedDir === true) {
+            // Already canonical (resolution resolved it once): checked exactly as the handler will use it.
+            const captured = resolved.facts.projectDirs?.[id];
+            if (captured !== undefined) checks.push({ path: captured, shown: captured });
+            continue;
+          }
           const dir = deps.isOpen(id) ? undefined : deps.indexedDirOf?.(id);
           // Read as bytes (#543): one with no UTF-8 spelling is checked as inside no root, so refused.
           if (dir !== undefined) checks.push({ path: (yield* canonicalKnown(dir)) ?? unspellable(dir), shown: dir });

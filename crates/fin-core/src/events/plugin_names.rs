@@ -10,6 +10,7 @@ use super::names::NameTable;
 pub static BUNDLED_PLUGINS: NameTable = NameTable::new(
     "BUNDLED_PLUGINS",
     &[
+        "finisher/agents",
         "finisher/captions-basic",
         "finisher/formats",
         "finisher/speech",
