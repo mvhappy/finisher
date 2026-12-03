@@ -33,6 +33,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdtempSync, readdirSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AliasKind, FormatTemplate, Manifest, ProfileContribution, SettingContribution, ValidationReport } from "@finisher/core-types";
+import { isPackagePath } from "../agent/definitions/bundled-files.ts";
 import { firstLine, RACY_MS, readBytesOnce } from "../agent/file-cache.ts";
 import type { LocalContent } from "../plugins/content.ts";
 import type { InstalledFull } from "../plugins/tables.ts";
@@ -202,11 +203,34 @@ function digestOf(files: ReadonlyMap<string, Buffer>): string {
   return `sha256:${h.digest("hex")}`;
 }
 
-/** The names of `m`'s format templates (each file's own `name`), from the package in `dir` (an installed pack's store folder). */
+/**
+ * The names of `m`'s format templates (each file's own `name`), from the package in `dir` (an
+ * installed pack's store folder). Each listed file is a package path, read through no link: the
+ * pack's folder and every folder on the way are `lstat`ed before the read and found unchanged
+ * after it, and the file itself is opened without following one (as the panel files are,
+ * `plugins/ui/panel/assets.ts`). Anything else throws: the pack's facts are not read.
+ */
 export function templateNames(dir: string, m: Manifest): string[] {
   return (m.contributes?.formatTemplates ?? []).map((file) => {
-    const got = readBytesOnce(join(dir, file));
+    if (!isPackagePath(file)) throw new Error(`${JSON.stringify(file)} is not a package path`);
+    const parts = file.split("/");
+    const folders = () => {
+      const top = (() => {
+        try {
+          return lstatSync(dir);
+        } catch (e) {
+          throw new Error(`${dir}: ${String((e as { code?: unknown }).code ?? firstLine(e))}`);
+        }
+      })();
+      if (top.isSymbolicLink() || !top.isDirectory()) throw new Error(`the pack folder is a link or not a folder`);
+      const chain = chainOf(dir, parts.slice(0, -1));
+      if (!("ids" in chain)) throw new Error(`${file}: ${"absent" in chain ? "missing" : chain.error}`);
+      return `${top.dev}:${top.ino}/${chain.ids}`;
+    };
+    const before = folders();
+    const got = readBytesOnce(join(dir, ...parts));
     if (!("bytes" in got)) throw new Error(`${file}: ${"absent" in got ? "missing" : got.error}`);
+    if (folders() !== before) throw new Error(`${file}: a folder on the way changed while read`);
     return String((JSON.parse(got.bytes.toString("utf8")) as { name?: unknown }).name);
   });
 }

@@ -56,14 +56,17 @@ async function validated(dir: string, source: Parameters<typeof validateManifest
 }
 
 export function customiseWiring(d: CustomiseWiringDeps): Customise {
+  // One server data folder, the canonical one the installed store is read from, resolved once:
+  // the person's packs, their staging folder and the layer files are never reached through a
+  // link afresh at each read.
   const real = realPathNative(d.serverData);
   const store = new CustomiseStore(d.control);
   // The person's packs are validated as staged copies (`local-packs.ts`); a crashed server's go
   // first, never through a link (`confined.ts`: refused and reported, nothing deleted).
-  const stage = stagingDir(d.serverData, true);
+  const stage = stagingDir(real, true);
   if ("error" in stage) d.log(`finisherd: a person's packs are not checked until it is fixed: ${stage.error}`);
   const packs = new LocalPacks({
-    serverData: d.serverData,
+    serverData: real,
     validate: (dir) => validated(dir, whatItIs.personClass),
     canonical: { style: (b) => JSON.parse(Registry.canonicalStyle(b)) as unknown, template: (b) => JSON.parse(Registry.canonicalTemplate(b)) as FormatTemplate },
     log: d.log,
@@ -72,7 +75,7 @@ export function customiseWiring(d: CustomiseWiringDeps): Customise {
   const { tables } = d.plugins;
   const projectFiles = new ProjectFiles({ dirOf: (id) => d.projects.dirOf(id) ?? d.projects.indexedDirOf(id), trustOf: (id) => d.agent.ruleStore.trustOf(id) });
   const sources = new LayerSources({
-    files: layerFiles(d.serverData, { settings: settingsPath(d.serverData), managed: join(d.serverData, MANAGED_SETTINGS) }),
+    files: layerFiles(real, { settings: settingsPath(real), managed: join(real, MANAGED_SETTINGS) }),
     store,
     packs,
     rows: () =>
@@ -93,7 +96,7 @@ export function customiseWiring(d: CustomiseWiringDeps): Customise {
     project: (projectId, dir) => projectFiles.layer(projectId, dir),
   });
   d.plugins.content.useLocal(packs.content());
-  const writer = new LayerWriter({ serverData: d.serverData, store, patchSection, trust: d.agent.ruleStore });
+  const writer = new LayerWriter({ serverData: real, store, patchSection, trust: d.agent.ruleStore });
   const people = new PluginProjects(d.control);
   const recommendations = d.reviews === undefined ? undefined : projectFileSuggestions(d.reviews.store);
   const enablement = new Enablement({
