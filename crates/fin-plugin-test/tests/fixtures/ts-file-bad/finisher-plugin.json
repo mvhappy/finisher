@@ -1,0 +1,164 @@
+{
+  "manifestVersion": 1,
+  "id": "@example/ts-file-bad",
+  "version": "0.1.0",
+  "kind": "code",
+  "hostApi": "^1.6",
+  "requires": [
+    "kind:fileCommands"
+  ],
+  "license": "MIT",
+  "publisher": {
+    "name": "Finisher tests"
+  },
+  "platforms": [
+    "darwin-arm64",
+    "linux-x64",
+    "linux-arm64",
+    "win32-x64"
+  ],
+  "runtime": {
+    "type": "node",
+    "main": "dist/plugin.mjs",
+    "node": ">=24.22"
+  },
+  "permissions": [
+    {
+      "perm": "project:read"
+    },
+    {
+      "perm": "project:write"
+    },
+    {
+      "perm": "net",
+      "origins": [
+        "https://api.example.org"
+      ]
+    }
+  ],
+  "messages": "messages",
+  "locales": [
+    "en"
+  ],
+  "contributes": {
+    "fileCommands": [
+      {
+        "name": "ok-export",
+        "title": "files.okexport.title",
+        "direction": "export",
+        "args": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "produces": [
+          "text/vtt"
+        ]
+      },
+      {
+        "name": "ok-import",
+        "title": "files.okimport.title",
+        "direction": "import",
+        "args": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "accepts": [
+          "application/x-subrip"
+        ]
+      },
+      {
+        "name": "undeclared-type",
+        "title": "files.undeclaredtype.title",
+        "direction": "export",
+        "args": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "produces": [
+          "text/vtt"
+        ]
+      },
+      {
+        "name": "unlisted-file",
+        "title": "files.unlistedfile.title",
+        "direction": "export",
+        "args": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "produces": [
+          "text/vtt"
+        ]
+      },
+      {
+        "name": "short-file",
+        "title": "files.shortfile.title",
+        "direction": "export",
+        "args": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "produces": [
+          "text/vtt"
+        ]
+      },
+      {
+        "name": "missing-file",
+        "title": "files.missingfile.title",
+        "direction": "export",
+        "args": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "produces": [
+          "text/vtt"
+        ]
+      },
+      {
+        "name": "bad-tx",
+        "title": "files.badtx.title",
+        "direction": "import",
+        "args": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "accepts": [
+          "application/x-subrip"
+        ]
+      },
+      {
+        "name": "wrong-direction",
+        "title": "files.wrongdirection.title",
+        "direction": "import",
+        "args": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "accepts": [
+          "application/x-subrip"
+        ]
+      },
+      {
+        "name": "fetches",
+        "title": "files.fetches.title",
+        "direction": "import",
+        "args": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "accepts": [
+          "application/x-subrip"
+        ]
+      }
+    ]
+  }
+}

@@ -17,7 +17,7 @@ use fin_jobs::{
 };
 use fin_plugin_api::protocol::{
     ANALYZE_KIND, ANALYZE_KIND_VERSION, COMMAND_KIND, COMMAND_KIND_VERSION, CallLimits, CommandRun,
-    HOOK_KIND, HOOK_KIND_VERSION, HandleAccess, HandleInfo, HandleKind, HookRun, MAX_MESSAGE_BYTES,
+    FILE_KIND, FILE_KIND_VERSION, HOOK_KIND, HOOK_KIND_VERSION, HandleAccess, HandleInfo, HandleKind, HookRun, MAX_MESSAGE_BYTES,
     PluginContext, PluginHookRequest, PluginRefFull,
 };
 use fin_plugin_api::schema_subset::CompiledArgs;
@@ -76,6 +76,9 @@ pub enum JobBody<'a> {
     /// A cold `plugin.analyze` v1 job of the analyzer [`Job::command`] names: an `AnalyzeRun`,
     /// with `in/` (read) and `out/` (write) as the handles `in` and `out` ([`RunDirs::job`]).
     Analyze { run: Value },
+    /// A cold `plugin.file` v1 job of the file command [`Job::command`] names: a `FileRun`, with
+    /// `in/` and `out/` as for an analyzer.
+    File { run: Value },
 }
 
 /// One command or hook job to run.
@@ -283,6 +286,7 @@ impl<'a> FakeHost<'a> {
                 (HOOK_KIND, HOOK_KIND_VERSION, params)
             }
             JobBody::Analyze { run } => (ANALYZE_KIND, ANALYZE_KIND_VERSION, run.clone()),
+            JobBody::File { run } => (FILE_KIND, FILE_KIND_VERSION, run.clone()),
         };
         let timeout_s = u16::try_from(job.timeout.as_secs()).unwrap_or(u16::MAX);
         let start = Start {
@@ -307,7 +311,7 @@ impl<'a> FakeHost<'a> {
             diagnostics: false,
         };
         let mut msg = PluginStart::project(&start).expect("a start without files projects");
-        if matches!(job.body, JobBody::Analyze { .. }) {
+        if matches!(job.body, JobBody::Analyze { .. } | JobBody::File { .. }) {
             // As `cold.ts` grants them: the whole `in/` to read, the whole `out/` to write.
             let dir = |handle: &str, mode| PluginFile {
                 name: format!("{handle}/"),

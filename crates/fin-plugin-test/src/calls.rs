@@ -114,6 +114,9 @@ pub struct Calls {
     pub logs: Vec<LogLine>,
     /// The running analyzer job's input (`media.pcm`); none for a warm job.
     pub media: Option<Media>,
+    /// The running job has no egress (a file command's `import` or `export`, plan 8L Decision
+    /// 3): `net.fetch` and `net.read` are `EGRESS_DENIED`, whatever the plugin holds.
+    pub no_egress: bool,
 }
 
 impl Calls {
@@ -127,6 +130,7 @@ impl Calls {
             job: (String::new(), ""),
             logs: Vec::new(),
             media: None,
+            no_egress: false,
         }
     }
 
@@ -148,6 +152,7 @@ impl Calls {
     pub fn end_job(&mut self) {
         self.bodies.clear();
         self.media = None;
+        self.no_egress = false;
     }
 
     fn origins(&self) -> Vec<&str> {
@@ -228,6 +233,23 @@ impl Calls {
                 e,
                 "permission",
                 format!("called {method} without declaring {perm}"),
+            );
+        }
+        if self.no_egress && matches!(m, HostMethod::NetFetch | HostMethod::NetRead) {
+            let origin = params
+                .get("url")
+                .and_then(Value::as_str)
+                .and_then(|u| parse_https(u).ok())
+                .map(|t| t.origin);
+            let e = err(
+                "EGRESS_DENIED",
+                "this job has no network access",
+                json!({ "origin": origin, "reason": "fileCommand" }),
+            );
+            return Answer::violation(
+                e,
+                "permission",
+                format!("called {method} in a file command that has no egress (only a publish has)"),
             );
         }
         // The params decoded by their type above, so these conversions hold.

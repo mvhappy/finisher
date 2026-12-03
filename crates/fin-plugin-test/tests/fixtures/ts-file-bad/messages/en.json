@@ -1,0 +1,11 @@
+{
+  "files.okexport.title": "The ok-export test command",
+  "files.okimport.title": "The ok-import test command",
+  "files.undeclaredtype.title": "The undeclared-type test command",
+  "files.unlistedfile.title": "The unlisted-file test command",
+  "files.shortfile.title": "The short-file test command",
+  "files.missingfile.title": "The missing-file test command",
+  "files.badtx.title": "The bad-tx test command",
+  "files.wrongdirection.title": "The wrong-direction test command",
+  "files.fetches.title": "The fetches test command"
+}

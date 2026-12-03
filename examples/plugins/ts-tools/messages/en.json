@@ -3,5 +3,9 @@
   "commands.trimsilence.threshold": "Items whose gain is at or below this level (dB) count as silent",
   "commands.trimsilence.mode": "Ripple closes the gaps; lift leaves them",
   "commands.fetchtitle.title": "Fetch a page title",
-  "commands.fetchtitle.url": "The page to read, on an approved origin"
+  "commands.fetchtitle.url": "The page to read, on an approved origin",
+  "files.importsrt.title": "Import SRT subtitles as captions",
+  "files.importsrt.style": "The caption style the new captions take",
+  "files.exportvtt.title": "Export captions as WebVTT",
+  "files.exportvtt.name": "The file's name without its extension (captions by default)"
 }

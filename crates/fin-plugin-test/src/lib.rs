@@ -10,9 +10,9 @@
 //! the broker, so the plugin never connects itself. It records every call.
 //!
 //! A conformance profile ([`profiles`]) runs a plugin through it and reports findings: the
-//! `command` profile in 8B, the `hook` profile in 7F, the `analyzer` profile in 8C; `provider`,
-//! `codec` and `matte` arrive with their batches (8G, 8H). `fin-plugin test` is its command
-//! line.
+//! `command` profile in 8B, the `hook` profile in 7F, the `analyzer` profile in 8C, the `file`
+//! profile in 8L; `provider`, `codec` and `matte` arrive with their batches (8G, 8H).
+//! `fin-plugin test` is its command line.
 
 pub mod calls;
 pub mod fake_host;
@@ -43,6 +43,10 @@ pub enum Profile {
     /// its artifact with the declared size, reports progress at the kind's cadence and honours
     /// a cancel.
     Analyzer,
+    /// File commands (8L Task 9): every declared import and export runs cold on a sample input
+    /// and the fixture snapshot, answers a result of its direction, and leaves in `out/` exactly
+    /// the files it declares, of the types it declared; an import or export has no egress.
+    File,
 }
 
 impl Profile {
@@ -51,29 +55,31 @@ impl Profile {
             Profile::Command => "command",
             Profile::Hook => "hook",
             Profile::Analyzer => "analyzer",
+            Profile::File => "file",
         }
     }
 
-    /// `command`, `hook` or `analyzer`; a later batch's profile is refused with the batch it
+    /// `command`, `hook`, `analyzer` or `file`; a later batch's profile is refused with the batch it
     /// arrives in.
     pub fn parse(name: &str) -> Result<Profile, HarnessError> {
         let later = match name {
             "command" => return Ok(Profile::Command),
             "hook" => return Ok(Profile::Hook),
             "analyzer" => return Ok(Profile::Analyzer),
+            "file" => return Ok(Profile::File),
             "provider" => "8G",
             "codec" | "matte" => "8H",
             _ => {
                 return Err(HarnessError::new(
                     "USAGE",
-                    format!("unknown profile {name:?}; the profiles are: command, hook, analyzer"),
+                    format!("unknown profile {name:?}; the profiles are: command, hook, analyzer, file"),
                 ));
             }
         };
         Err(HarnessError::new(
             "USAGE",
             format!(
-                "the {name} profile arrives with sub-project {later}; this harness has: command, hook, analyzer"
+                "the {name} profile arrives with sub-project {later}; this harness has: command, hook, analyzer, file"
             ),
         )
         .with("profile", name)
@@ -161,5 +167,6 @@ pub fn run(opts: &Options) -> Result<Report, HarnessError> {
         Profile::Command => profiles::command::run(&plugin, &snapshot),
         Profile::Hook => profiles::hook::run(&plugin, &snapshot),
         Profile::Analyzer => profiles::analyzer::run(&plugin, &snapshot),
+        Profile::File => profiles::file::run(&plugin, &snapshot),
     }
 }

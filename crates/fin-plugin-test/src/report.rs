@@ -99,6 +99,31 @@ pub struct AnalyzerReport {
     pub longest_gap_ms: Option<u64>,
 }
 
+/// One declared file command (the `file` profile).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileCommandReport {
+    pub name: String,
+    /// `import` or `export`.
+    pub direction: &'static str,
+    /// The sample arguments the runs used (made from the schema).
+    pub args: Value,
+    /// The sample input's name and type (an import's).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
+    /// Why it was not run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skipped: Option<String>,
+    /// `tx` (an import's transaction, applied to the fixture) or `files` (an export's).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cold: Option<RunSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancel: Option<RunSummary>,
+    /// An export's files as the plugin declared them: name, media type and size.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<(String, String, u64)>,
+}
+
 /// A host call the plugin made, as the fake host answered it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -129,6 +154,8 @@ pub struct Report {
     pub hooks: Vec<HookReport>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub analyzers: Vec<AnalyzerReport>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub file_commands: Vec<FileCommandReport>,
     pub calls: Vec<CallRecord>,
     pub findings: Vec<Finding>,
 }
