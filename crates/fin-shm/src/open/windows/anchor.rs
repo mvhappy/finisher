@@ -124,11 +124,10 @@ fn open_dir(full: &[u16]) -> Result<(OwnedHandle, (u64, u64)), Fail> {
     }
 }
 
-/// `f`, the failed final-path query of the job directory `full`, saying so. A container can
-/// open a path through an 8.3 alias (`RUNNER~1`: no folder on the way is access-checked) but not
-/// resolve it: the normalised final path expands the alias, which takes a listing of the folder
-/// holding it, one the container is never granted (a hosted runner's `TEMP`, #870). The worker
-/// cannot learn the long name itself, so the host hands it every path in its long form.
+/// `f`, the failed final-path query of the job directory `full`, saying so (an open that fails
+/// keeps its own message, so a report tells the two apart). A path through an 8.3 alias
+/// (`RUNNER~1`, a hosted runner's `TEMP`) gets a hint: the host hands a worker every path in its
+/// long form, which a contained worker cannot look up itself (#870).
 fn unresolved(f: Fail, full: &[u16]) -> Fail {
     let alias = full.contains(&u16::from(b'~'));
     let hint = if alias {
