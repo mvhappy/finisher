@@ -62,6 +62,7 @@ describe("job.submit of a plugin's own analyzer", () => {
     let settled = false;
     const pending = act(deps()).then((exit) => ((settled = true), exit));
     const stage = Effect.runPromise(analyzerRefusal(undefined));
+    // wall-clock: the point is that nothing settles while the offer is not installed.
     await new Promise((r) => setTimeout(r, 20));
     expect(settled).toBe(false);
     expect(submitted).toEqual([]);

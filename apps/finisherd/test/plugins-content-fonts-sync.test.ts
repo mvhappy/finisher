@@ -18,8 +18,10 @@ function manager() {
   let state: ReadonlyArray<FontPack> | undefined;
   let held: Promise<void> | undefined;
   let fail: FinError | undefined;
+  let entered = () => {};
   const sink: FontSink = (packs) =>
     Effect.promise(async () => {
+      entered();
       const wait = held;
       held = undefined;
       await wait;
@@ -34,12 +36,16 @@ function manager() {
   return {
     sink,
     state: () => state?.map((p) => p.id),
+    /** Holds the next replacement; `inside` settles once a sync is waiting in it. */
     hold: () => {
       let release = () => {};
       held = new Promise<void>((r) => {
         release = r;
       });
-      return release;
+      const inside = new Promise<void>((r) => {
+        entered = r;
+      });
+      return { release, inside };
     },
     failWith: (e: FinError | undefined) => {
       fail = e;
@@ -54,11 +60,12 @@ describe("font catalogs sync", () => {
     let forbidden = false;
     content.useForbidden((kind, id) => forbidden && kind === "fontCatalogs" && id === PACK);
     // The first sync reads the pack allowed and waits in the manager; `managed` forbids it; a second sync runs.
-    const release = m.hold();
+    const { release, inside } = m.hold();
     const first = Effect.runPromise(content.sync());
-    await new Promise((r) => setTimeout(r, 10));
+    await inside;
     forbidden = true;
     const second = Effect.runPromise(content.sync());
+    // wall-clock: the point is that the newer sync, unordered, would land in this window first.
     await new Promise((r) => setTimeout(r, 10));
     release();
     await Promise.all([first, second]);
