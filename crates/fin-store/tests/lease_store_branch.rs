@@ -920,7 +920,7 @@ mod review_fixes {
             let mut waited = 0;
             while e.poll(&mut a).export.segments_written == 0 {
                 assert!(waited < 60, "not exported");
-                e.advance(1);
+                e.advance_stepped(&tables(&[&a]), 1);
                 waited += 1;
             }
         }
@@ -1229,7 +1229,8 @@ mod review_fixes {
             let mut waited = 0;
             while poll_with(e, a, opts).export.segments_written == 0 {
                 assert!(waited < 60, "not exported");
-                e.advance(1);
+                // Stepped: the leases held beat on time through the long setup (#988).
+                e.advance_stepped(&tables(&[&*a]), 1);
                 waited += 1;
             }
         }
@@ -1331,7 +1332,7 @@ mod review_fixes {
             on(&e, &mut a, &format!("s{i}"), &side, vec![asset("/m/s.mov")]);
             i += 1;
             while e.poll(&mut a).export.segments_written == 0 {
-                e.advance(1);
+                e.advance_stepped(&tables(&[&a]), 1);
             }
         }
         e.poll(&mut a);
