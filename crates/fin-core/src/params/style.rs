@@ -12,10 +12,14 @@ use serde_json::json;
 
 use crate::captions::frozen_v1;
 use crate::error::CoreError;
+use std::borrow::Cow;
+
 use crate::layout::Align;
 use crate::model::{Anchor, CaptionAnimation, CaptionStyle, ParamValue};
 use crate::params::access::{boolean, number, rational, text, time, wrong};
-use crate::params::{DefaultValue, ParamSpec, ParamType, Scope};
+use crate::params::{
+    DefaultValue, Names, ParamSpec, ParamType, Scope, borrowed, borrowed_all, borrowed_opt, names,
+};
 use crate::time::Rational;
 
 const fn spec(
@@ -26,13 +30,13 @@ const fn spec(
     fix: &'static str,
 ) -> ParamSpec {
     ParamSpec {
-        path,
+        path: borrowed(path),
         scope: Scope::Style,
         ty,
         animatable: false,
         default,
-        unit,
-        fix,
+        unit: borrowed_opt(unit),
+        fix: borrowed(fix),
     }
 }
 
@@ -46,7 +50,8 @@ const RANGE: &str = "use a value from {min} to {max} {unit}";
 /// The names of the frozen v1 safe zones (`captions::frozen_v1::zones`, in that order, read
 /// from that table; arch D48). Fixed: a zone the catalogue adds later reaches a style by
 /// copying its values (plan `2026-11-23-arch-vocabularies.md` Task 4), not as a new name here.
-pub(crate) const SAFE_ZONES: &[&str] = &frozen_v1::ZONE_NAMES;
+static SAFE_ZONES: [Cow<'static, str>; frozen_v1::ZONE_NAMES.len()] =
+    borrowed_all(frozen_v1::ZONE_NAMES);
 
 pub(super) const STYLE: &[ParamSpec] = &[
     spec(
@@ -59,7 +64,7 @@ pub(super) const STYLE: &[ParamSpec] = &[
     spec(
         "text.family",
         ParamType::Text { max_len: 128 },
-        DefaultValue::Text(frozen_v1::DEFAULTS.family),
+        DefaultValue::text(frozen_v1::DEFAULTS.family),
         None,
         "use a font family name (fin fonts ls --catalog)",
     ),
@@ -101,16 +106,16 @@ pub(super) const STYLE: &[ParamSpec] = &[
     spec(
         "text.align",
         ParamType::Enum {
-            values: &["left", "center", "right"],
+            values: names!["left", "center", "right"],
         },
-        DefaultValue::Text(align_name(frozen_v1::DEFAULTS.align)),
+        DefaultValue::text(align_name(frozen_v1::DEFAULTS.align)),
         None,
         "use left, center or right",
     ),
     spec(
         "color",
         ParamType::Color,
-        DefaultValue::Text(frozen_v1::DEFAULTS.color),
+        DefaultValue::text(frozen_v1::DEFAULTS.color),
         None,
         COLOUR,
     ),
@@ -159,9 +164,9 @@ pub(super) const STYLE: &[ParamSpec] = &[
     spec(
         "position.anchor",
         ParamType::Enum {
-            values: &["top", "middle", "bottom"],
+            values: names!["top", "middle", "bottom"],
         },
-        DefaultValue::Text(anchor_name(frozen_v1::DEFAULTS.anchor)),
+        DefaultValue::text(anchor_name(frozen_v1::DEFAULTS.anchor)),
         None,
         "use top, middle or bottom",
     ),
@@ -174,8 +179,10 @@ pub(super) const STYLE: &[ParamSpec] = &[
     ),
     spec(
         "safeZone",
-        ParamType::Enum { values: SAFE_ZONES },
-        DefaultValue::Text(frozen_v1::DEFAULTS.safe_zone),
+        ParamType::Enum {
+            values: Cow::Borrowed(&SAFE_ZONES),
+        },
+        DefaultValue::text(frozen_v1::DEFAULTS.safe_zone),
         None,
         "use tiktok, reels, shorts, generic-9x16 or generic-16x9",
     ),
@@ -195,16 +202,14 @@ pub(super) const STYLE: &[ParamSpec] = &[
     ),
     spec(
         "gap",
-        ParamType::Time { min: Some("0") },
-        DefaultValue::Text(frozen_v1::DEFAULTS.gap),
+        ParamType::time(Some("0")),
+        DefaultValue::text(frozen_v1::DEFAULTS.gap),
         Some("s"),
         "use a pause of at least {min} {unit} (0: never split on pauses)",
     ),
     spec(
         "maxDuration",
-        ParamType::Time {
-            min: Some("1/1000"),
-        },
+        ParamType::time(Some("1/1000")),
         DefaultValue::None,
         Some("s"),
         "use a duration of at least {min} {unit}",
@@ -212,7 +217,7 @@ pub(super) const STYLE: &[ParamSpec] = &[
     spec(
         "animation",
         ParamType::Enum { values: ANIMATIONS },
-        DefaultValue::Text(animation_name(frozen_v1::DEFAULTS.animation)),
+        DefaultValue::text(animation_name(frozen_v1::DEFAULTS.animation)),
         None,
         "use none, pop, karaoke, fade or slideUp",
     ),
@@ -220,7 +225,7 @@ pub(super) const STYLE: &[ParamSpec] = &[
 
 /// The caption animation presets (schema 7, plan 6D Decision 19), by wire name.
 // An enum an op accepts: the model's contract, not a frozen table (`frozen_v1`, the boundary).
-const ANIMATIONS: &[&str] = &["none", "pop", "karaoke", "fade", "slideUp"];
+const ANIMATIONS: Names = names!["none", "pop", "karaoke", "fade", "slideUp"];
 
 const fn animation_name(a: CaptionAnimation) -> &'static str {
     match a {

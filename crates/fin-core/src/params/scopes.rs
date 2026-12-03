@@ -9,7 +9,7 @@ use crate::error::CoreError;
 use crate::model::{Marker, ParamValue, Resolution, Timeline, Track};
 use crate::params::access::{boolean, number, rational, text, time, vec2, wrong};
 use crate::params::check::{spec_only, unknown};
-use crate::params::{DefaultValue, ParamSpec, ParamType, Scope};
+use crate::params::{DefaultValue, ParamSpec, ParamType, Scope, borrowed, borrowed_opt};
 use crate::time::Rational;
 
 const fn spec(
@@ -21,13 +21,13 @@ const fn spec(
     fix: &'static str,
 ) -> ParamSpec {
     ParamSpec {
-        path,
+        path: borrowed(path),
         scope,
         ty,
         animatable: false,
         default,
-        unit,
-        fix,
+        unit: borrowed_opt(unit),
+        fix: borrowed(fix),
     }
 }
 
@@ -104,10 +104,7 @@ pub(super) const TIMELINE: &[ParamSpec] = &[
     spec(
         "rate",
         Scope::Timeline,
-        ParamType::Rational {
-            min: "1",
-            max: "240",
-        },
+        ParamType::rational("1", "240"),
         DefaultValue::None,
         Some("fps"),
         "use a frame rate from {min} to {max} {unit} (n or n/d, such as 30000/1001)",
@@ -134,7 +131,7 @@ pub(super) const MARKER: &[ParamSpec] = &[
     spec(
         "at",
         Scope::Marker,
-        ParamType::Time { min: Some("0") },
+        ParamType::time(Some("0")),
         DefaultValue::None,
         Some("s"),
         "use a time of at least {min} {unit}",
@@ -142,7 +139,7 @@ pub(super) const MARKER: &[ParamSpec] = &[
     spec(
         "duration",
         Scope::Marker,
-        ParamType::Time { min: Some("0") },
+        ParamType::time(Some("0")),
         DefaultValue::None,
         Some("s"),
         "use a duration of at least {min} {unit}",

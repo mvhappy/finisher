@@ -86,7 +86,7 @@ export function reviewHandlers({
 export const rpcHandlers = (ctx: HandlerCtx) => {
   const { registry, guard, withMeta, auditAs } = ctx;
   return {
-    ...reviewHandlers({ guard, reviews: ctx.reviews, projects: ctx.projects, audit: ctx.audit, transport: ctx.connections.transport, roles: () => [...ctx.agentRuntime.roles.values()], sessionOf: (p) => ctx.reach.sessionOf(p) }),
+    ...reviewHandlers({ guard, reviews: ctx.reviews, projects: ctx.projects, audit: ctx.audit, transport: ctx.connections.transport, roles: () => ctx.agentRuntime.roleCatalogue.all(), sessionOf: (p) => ctx.reach.sessionOf(p) }),
     ...handlersOf({
       // 5E: a rejection that outlives the review. Audited with a count only: no review text, no txIds.
       "history.drop": (payload, options) =>

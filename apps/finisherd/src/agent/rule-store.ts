@@ -144,6 +144,7 @@ const SQL = {
   trustPrompts: "UPDATE project_trust SET promptsHash = ? WHERE projectId = ?",
   trustHooks: "UPDATE project_trust SET hooksHash = ? WHERE projectId = ?",
   trustCustomise: "UPDATE project_trust SET customiseHash = ? WHERE projectId = ?",
+  moveCustomise: "UPDATE project_trust SET customiseHash = ? WHERE projectId = ? AND customiseHash = ?",
   trust: `INSERT INTO project_trust (projectId, rulesHash, trustedAt, by) VALUES (?, ?, ?, ?)
     ON CONFLICT (projectId) DO UPDATE SET rulesHash = excluded.rulesHash, trustedAt = excluded.trustedAt, by = excluded.by`,
 } as const;
@@ -441,5 +442,14 @@ export class RuleStore {
   trustCustomise(projectId: string, customiseHash: string): ProjectTrust {
     this.#s.trustCustomise.run(customiseHash, projectId);
     return this.trustOf(projectId)!;
+  }
+
+  /**
+   * Moves the project file's trust from `from` to `to` only while it is still `from` (8I Task 10:
+   * `customise.set`'s own write of a trusted file): a trust decision made meanwhile stands. True
+   * when it moved.
+   */
+  moveCustomiseTrust(projectId: string, from: string, to: string): boolean {
+    return Number(this.#s.moveCustomise.run(to, projectId, from).changes) > 0;
   }
 }

@@ -4,7 +4,8 @@
 //! `effect.*` validate through it, and `fin schema param` lists it.
 //!
 //! - [`find`] resolves a path in a scope (`PARAM_UNKNOWN` with the closest paths, or
-//!   `SLOT_UNKNOWN` for a graphic's template);
+//!   `SLOT_UNKNOWN` for a graphic's template); [`find_in`] does so with effect kinds' specs
+//!   from a [`lookup::SpecSource`] (built-ins ∪ a project's pinned packs, plan 8H);
 //! - [`check_shape`] is the value's shape (structural: `PARAM_TYPE`), [`check_range`] its range
 //!   (policy: `INVALID_RANGE` with `{path, value, min, max, unit}`), [`validate`] both;
 //! - [`get`]/[`set`] read and write an item's value by path (and [`get_track`],
@@ -22,10 +23,11 @@
 //!
 //! Evaluation-pure (Global Constraints, Determinism): comparisons only, no float functions.
 
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::CoreError;
 use crate::model::{Item, LottieInfo};
@@ -35,6 +37,7 @@ mod audio_effects;
 mod check;
 mod effects;
 mod item;
+pub mod lookup;
 mod masks;
 mod scopes;
 mod style;
@@ -47,32 +50,75 @@ pub(crate) use effects::of as effect_specs;
 pub use effects::{EffectDomain, effect_domain, effect_kinds};
 pub use item::slot_spec;
 pub(crate) use item::{MASK_CHOKE, generator_not_yet};
+use lookup::SpecSource;
 pub(crate) use masks::mask_spec;
 pub use scopes::{get_marker, get_timeline, get_track, set_marker, set_timeline, set_track};
 pub use style::{get_style, set_style};
 
+/// A list of names (an enum's values, item or asset kinds): borrowed in the built-in
+/// tables, owned in a pinned pack's spec (plan 8H Decision 1).
+pub type Names = Cow<'static, [Cow<'static, str>]>;
+
+/// A borrowed [`Names`] of string literals, for the built-in tables (`const`).
+macro_rules! names {
+    ($($s:expr),* $(,)?) => {
+        ::std::borrow::Cow::Borrowed(&[$(::std::borrow::Cow::Borrowed($s)),*])
+    };
+}
+pub(crate) use names;
+
+/// `s`, borrowed (`const`).
+pub const fn borrowed(s: &'static str) -> Cow<'static, str> {
+    Cow::Borrowed(s)
+}
+
+/// `s`, borrowed when there is one (`const`).
+pub const fn borrowed_opt(s: Option<&'static str>) -> Option<Cow<'static, str>> {
+    match s {
+        Some(s) => Some(Cow::Borrowed(s)),
+        None => None,
+    }
+}
+
+/// Every name of `names`, borrowed (`const`; for a table read from another, held in a
+/// `static`).
+pub const fn borrowed_all<const N: usize>(names: [&'static str; N]) -> [Cow<'static, str>; N] {
+    let mut out = [const { Cow::Borrowed("") }; N];
+    let mut i = 0;
+    while i < N {
+        // Replacing a borrowed name drops nothing; `forget` keeps the destructor out of `const`.
+        std::mem::forget(std::mem::replace(&mut out[i], Cow::Borrowed(names[i])));
+        i += 1;
+    }
+    out
+}
+
+// Owned or borrowed (plan 8H Decision 1): the built-in tables borrow `'static` text through
+// `const` constructors; a pinned pack's spec owns its text, read back with `Deserialize`. Both
+// serialise the same way (`tests/data/builtin-specs.json`). A plain comment, so the generated
+// TypeScript is unchanged.
 /// One parameter: its path in its scope, type, whether keyframes may animate it, default, unit
 /// and fix text (`{min}`, `{max}`, `{unit}` and `{path}` are filled in errors).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ParamSpec {
-    pub path: &'static str,
+    pub path: Cow<'static, str>,
     pub scope: Scope,
     #[serde(rename = "type")]
     pub ty: ParamType,
     pub animatable: bool,
     pub default: DefaultValue,
-    pub unit: Option<&'static str>,
-    pub fix: &'static str,
+    pub unit: Option<Cow<'static, str>>,
+    pub fix: Cow<'static, str>,
 }
 
 /// Where a parameter lives. An effect's paths are `<kind>.<param>`; on an item they are
 /// addressed as `effects.<fx>.<param>`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Scope {
-    Item { kinds: &'static [&'static str] },
-    Effect { kind: &'static str },
+    Item { kinds: Names },
+    Effect { kind: Cow<'static, str> },
     Track,
     Timeline,
     Marker,
@@ -82,7 +128,7 @@ pub enum Scope {
 /// A parameter's value type. Times and rationals are canonical rational text (`"1/2"`),
 /// colours `#rrggbb` or `#rrggbbaa` (lowercase), enums their names; a size is whole pixels as
 /// a `vec2`; an asset reference is `{"asset": id}` of one of `kinds`. Ranges are inclusive.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -95,7 +141,7 @@ pub enum ParamType {
     },
     Bool,
     Enum {
-        values: &'static [&'static str],
+        values: Names,
     },
     Color,
     Vec2 {
@@ -103,11 +149,11 @@ pub enum ParamType {
         max: [f64; 2],
     },
     Time {
-        min: Option<&'static str>,
+        min: Option<Cow<'static, str>>,
     },
     Rational {
-        min: &'static str,
-        max: &'static str,
+        min: Cow<'static, str>,
+        max: Cow<'static, str>,
     },
     Size {
         min: u32,
@@ -117,20 +163,47 @@ pub enum ParamType {
         max_len: u32,
     },
     AssetRef {
-        kinds: &'static [&'static str],
+        kinds: Names,
     },
+}
+
+impl ParamType {
+    /// A time of at least `min` (`const`).
+    pub const fn time(min: Option<&'static str>) -> Self {
+        ParamType::Time {
+            min: match min {
+                Some(m) => Some(Cow::Borrowed(m)),
+                None => None,
+            },
+        }
+    }
+
+    /// A rational from `min` to `max` (`const`).
+    pub const fn rational(min: &'static str, max: &'static str) -> Self {
+        ParamType::Rational {
+            min: Cow::Borrowed(min),
+            max: Cow::Borrowed(max),
+        }
+    }
 }
 
 /// A spec's default, as its value would be written (`null`: none, the value is per entity or
 /// the parameter is optional).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum DefaultValue {
     None,
     Bool(bool),
     Number(f64),
     Vec2([f64; 2]),
-    Text(&'static str),
+    Text(Cow<'static, str>),
+}
+
+impl DefaultValue {
+    /// A text default (`const`).
+    pub const fn text(s: &'static str) -> Self {
+        DefaultValue::Text(Cow::Borrowed(s))
+    }
 }
 
 /// What a path is looked up on: an item (with its graphic template, for slots), an effect kind,
@@ -180,9 +253,19 @@ pub fn effect_path(path: &str) -> Option<(&str, &str)> {
 /// The spec `path` names in `scope`: `PARAM_UNKNOWN` (with `details.alternatives`, the closest
 /// paths) when there is none, `SLOT_UNKNOWN` for a slot the template lacks.
 pub fn find(scope: &ScopeOf<'_>, path: &str) -> Result<&'static ParamSpec, CoreError> {
+    find_in(&lookup::BuiltinSpecs, scope, path)
+}
+
+/// [`find`], with effect kinds' specs from `src` (the built-ins, or built-ins ∪ pinned:
+/// [`lookup::Lookup`]).
+pub fn find_in<'s>(
+    src: &'s dyn SpecSource,
+    scope: &ScopeOf<'_>,
+    path: &str,
+) -> Result<&'s ParamSpec, CoreError> {
     match scope {
-        ScopeOf::Item { item, template } => item::find(item, *template, path),
-        ScopeOf::Effect { kind } => effects::find(kind, path, |p| p.to_string()),
+        ScopeOf::Item { item, template } => item::find(src, item, *template, path),
+        ScopeOf::Effect { kind } => effects::find(src, kind, path, |p| p.to_string()),
         ScopeOf::Track => scopes::find(scopes::TRACK, "track", path),
         ScopeOf::Timeline => scopes::find(scopes::TIMELINE, "timeline", path),
         ScopeOf::Marker => scopes::find(scopes::MARKER, "marker", path),

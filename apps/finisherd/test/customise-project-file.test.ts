@@ -284,14 +284,18 @@ describe("the layer sources", () => {
       packs,
       rows: () => [],
       factsOfRow: async () => ({ settings: [], profiles: [], definitions: {}, titles: {} }),
-      project: (id) => files().layer(id),
+      project: (id, at) => files().layer(id, at),
     });
+    // The project's folder as the chain captured it (T10 fourth review: never looked up again).
+    const at = { dir };
     write({ values: { [STYLE]: "@acme/brand:bold" } });
-    expect((await sources.build(P)).snapshot.project?.trusted).toBeNull();
+    expect((await sources.build(P, at)).snapshot.project?.trusted).toBeNull();
     trustNow([]);
-    expect((await sources.build(P)).snapshot.project?.trusted).toEqual({ values: { [STYLE]: "@acme/brand:bold" } });
-    write({ values: { [STYLE]: "@acme/brand:other" } });
+    expect((await sources.build(P, at)).snapshot.project?.trusted).toEqual({ values: { [STYLE]: "@acme/brand:bold" } });
+    // Without a captured folder nothing of the project applies.
     expect((await sources.build(P)).snapshot.project?.trusted).toBeNull();
+    write({ values: { [STYLE]: "@acme/brand:other" } });
+    expect((await sources.build(P, at)).snapshot.project?.trusted).toBeNull();
   });
 });
 
