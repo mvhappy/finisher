@@ -168,7 +168,7 @@ const runShell = (root, steps, env = {}) => {
   const cache = join(fixtureRoot({}), "cache");
   const r = spawnSync("bash", ["-e", "-o", "pipefail", "scripts/land-check.sh"], {
     cwd: root, encoding: "utf8",
-    env: { ...baseEnv, PATH: `${join(root, "bin")}:${process.env.PATH}`, LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHECK_STEPS: file, LAND_CACHE_DIR: cache, LAND_CARGO_TARGET_DIR: fixtureRoot({}), LAND_MIN_FREE_GB: "0", LAND_TARGET_MAX_GB: "1000", ...env },
+    env: { ...baseEnv, PATH: `${join(root, "bin")}:${process.env.PATH}`, LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHECK_STEPS: file, LAND_CACHE_DIR: cache, LAND_CARGO_TARGET_DIR: fixtureRoot({}), LAND_MIN_FREE_GB: "0", FIN_SKEW_MIN_FREE_GB: "0", LAND_BUILD_GROWTH_GB: "0", LAND_TARGET_MAX_GB: "1000", ...env },
   });
   return { ...r, toolsRan: existsSync(join(cache, "..", "tools.ran")) ? readFileSync(join(cache, "..", "tools.ran"), "utf8") : null };
 };
