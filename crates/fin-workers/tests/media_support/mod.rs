@@ -172,18 +172,31 @@ fn a_provisional_answer_is_asked_again_after_a_growing_wait() {
     // retried, a session count that opened nothing); asking again at once meets the same load,
     // so each ask after a provisional answer waits longer, as `finisherd`'s re-probe does.
     let answers = [true, true, true, true, false];
-    let mut i = 0;
-    let mut waits = Vec::new();
+    // Asks and waits in the order they happen: the first ask at once, each later one after its
+    // wait.
+    #[derive(Debug, PartialEq)]
+    enum Step {
+        Ask(usize),
+        Wait(std::time::Duration),
+    }
+    let log = std::cell::RefCell::new(Vec::new());
     let got = final_caps_waiting(
         || {
-            i += 1;
-            serde_json::json!({ "provisional": answers[i - 1], "n": i })
+            let n = (log.borrow().iter())
+                .filter(|s| matches!(s, Step::Ask(_)))
+                .count();
+            log.borrow_mut().push(Step::Ask(n + 1));
+            serde_json::json!({ "provisional": answers[n], "n": n + 1 })
         },
         Clone::clone,
-        |d| waits.push(d),
+        |d| log.borrow_mut().push(Step::Wait(d)),
     );
     assert_eq!(got["n"], 5);
-    assert_eq!(waits, CAPS_WAITS[..4]);
+    let mut want = vec![Step::Ask(1)];
+    for (n, &d) in CAPS_WAITS.iter().enumerate() {
+        want.extend([Step::Wait(d), Step::Ask(n + 2)]);
+    }
+    assert_eq!(log.into_inner(), want);
     assert!(CAPS_WAITS.windows(2).all(|w| w[0] < w[1]));
 }
 
