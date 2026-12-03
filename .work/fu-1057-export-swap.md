@@ -14,10 +14,14 @@ Built on lane gem's c8a0ddce3.
 - p3b Windows run at ce25b4e44: 2 vitest failures fixed (no-replace race test platform-aware;
   preflight test waits for the lease beat, #1044's race).
 - Merged sp4c-edit-breadth (#939): its remove/sweep run on this branch's walks.
+- Review F1: dead pluginFileSweep removed (096fd138f). Opus re-review: SHIP.
+- p3b Windows run at 8b45d9b3b (fresh fin-node build): all pass (commit_confined_windows 9/9,
+  confined commitJobOutput matrix, clippy, plugin-file-export 32/32). No Windows bug: the
+  earlier access-denied report came from a stale fin-node binary.
 
 ## Next step
-- Final gates on pc-worker at the pushed SHA; report to L3. Do not land.
-- Then: p3b's Windows rerun (incl. an export into a OneDrive KFM Desktop), and a review.
+- Final gates on pc-worker at the pushed SHA; report to L3, who submits. Do not land.
+- Untested: N1 (cloud folders count as folders) on a real OneDrive folder.
 
 ## Blockers/questions
 - None.
@@ -29,3 +33,4 @@ Built on lane gem's c8a0ddce3.
 - ce25b4e44 and 5a7708970 gates on pc-worker: 66/66.
 - Merge: clippy fin-shm (linux + windows-gnu) and fin-node ok; cargo test fin-shm ok;
   finisherd typecheck ok; vitest render-kind/-preflight/plugin-file-export 113/113.
+- 8b45d9b3b on Windows (p3b): fin-shm tests, clippy, confined commits, plugin-file-export pass.
