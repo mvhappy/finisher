@@ -353,7 +353,7 @@ pub fn feature_summary(f: Feature) -> Option<&'static str> {
         .map(|(_, t)| *t)
 }
 
-/// Every feature this host has (first-class §3's Feature column for its built rows): the six
+/// Every feature this host has (first-class §3's Feature column for its built rows): the seven
 /// kinds it consumes, the seven fields, the nine methods it serves, the model step of host API
 /// 1.5 (`asset.update`, model schema 8, 7G Task 9) and model schema 9's and 10's members. It is the one availability set: what a
 /// manifest's `requires` is validated against ([`host_features`]) and what the host announces
@@ -366,6 +366,12 @@ pub const HOST_FEATURES: &[Feature] = &[
     Feature::Kind(ContributionKind::Hooks),
     Feature::Kind(ContributionKind::FormatTemplates),
     Feature::Kind(ContributionKind::Analyzers),
+    // 8J Task 9: a pack's roles, started by qualified id (`agent/definitions/roles.ts`).
+    Feature::Kind(ContributionKind::Roles),
+    // 8J Task 10: saved prompts from packs (`agent/definitions/prompts.ts`).
+    Feature::Kind(ContributionKind::Prompts),
+    // 8J Task 11: a manifest's `skills`, the pack's `fin guide` topics.
+    Feature::Kind(ContributionKind::Skills),
     // 8L Task 7: file commands (import and export; publish waits for Task 10's field id).
     Feature::Kind(ContributionKind::FileCommands),
     HOOK_ON_TIMEOUT,
