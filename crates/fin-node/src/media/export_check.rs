@@ -41,28 +41,45 @@ type Res<T> = std::result::Result<T, CoreError>;
 
 /// Whether `path` is a regular file of `bytes` bytes whose BLAKE3 is `blake3` (lowercase hex). A
 /// missing file is `false`; a link or a folder is `false`; read errors are `IO_ERROR`; a set
-/// `cancel` (checked between 1 MiB reads) is `SHM_REFUSED {reason: cancelled}`.
+/// `cancel` (checked between 1 MiB reads) is `SHM_REFUSED {reason: cancelled}`. With `confine_root`,
+/// the file is opened strictly relative to a no-follow walk from the pinned root (refusing swapped
+/// parent folders with `SHM_REFUSED {reason: escapes}`).
 // An export's destination is the host's own folder (a project's workspace or `--out`), never a
 // library file the walker lists.
 #[allow(clippy::disallowed_methods)]
-pub fn matches(
+fn matches(
     path: &std::path::Path,
     bytes: u64,
     blake3: &str,
     cancel: Option<&fin_shm::CommitCancel>,
+    confine_root: Option<&std::path::Path>,
+    confine_root_id: Option<(u64, u64)>,
 ) -> Res<bool> {
     let io = |e: std::io::Error| {
         CoreError::new("IO_ERROR", e.to_string()).with_details(json!({ "reason": "read" }))
     };
-    let meta = match std::fs::symlink_metadata(path) {
-        Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(e) => return Err(io(e)),
+    let mut f = match confine_root {
+        Some(root) => {
+            let Some(file) = fin_shm::open_confined_for_read(root, confine_root_id, path)? else {
+                return Ok(false);
+            };
+            if file.metadata().map_err(io)?.len() != bytes {
+                return Ok(false);
+            }
+            file
+        }
+        None => {
+            let meta = match std::fs::symlink_metadata(path) {
+                Ok(m) => m,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+                Err(e) => return Err(io(e)),
+            };
+            if !meta.is_file() || meta.len() != bytes {
+                return Ok(false);
+            }
+            std::fs::File::open(path).map_err(io)?
+        }
     };
-    if !meta.is_file() || meta.len() != bytes {
-        return Ok(false);
-    }
-    let mut f = std::fs::File::open(path).map_err(io)?;
     let mut h = ::blake3::Hasher::new();
     let mut buf = vec![0u8; 1 << 20];
     let mut seen = 0u64;
@@ -140,11 +157,55 @@ pub fn check_export_output(
     })
 }
 
+/// Pinning options for export destination reads, existence checks and temporary sweeps (#1057).
+#[napi(object)]
+pub struct ExportConfineOptions {
+    pub confine_root: Option<String>,
+    pub confine_root_id: Option<String>,
+}
+
+struct ParsedConfine {
+    root: Option<PathBuf>,
+    root_id: Option<(u64, u64)>,
+}
+
+fn parse_confine(options: Option<ExportConfineOptions>) -> Result<ParsedConfine> {
+    match options {
+        None => Ok(ParsedConfine {
+            root: None,
+            root_id: None,
+        }),
+        Some(o) => {
+            let root_id = o
+                .confine_root_id
+                .as_deref()
+                .map(|s| {
+                    super::parse_id(s).ok_or_else(|| {
+                        reject(
+                            CoreError::new(
+                                "INVALID_REQUEST",
+                                format!("confineRootId {s:?} is not \"<dev>:<ino>\""),
+                            )
+                            .with_details(json!({ "field": "confineRootId" })),
+                        )
+                    })
+                })
+                .transpose()?;
+            Ok(ParsedConfine {
+                root: o.confine_root.map(PathBuf::from),
+                root_id,
+            })
+        }
+    }
+}
+
 pub struct ExportMatchTask {
     path: PathBuf,
     bytes: u64,
     blake3: String,
     cancel: Option<fin_shm::CommitCancel>,
+    confine_root: Option<PathBuf>,
+    confine_root_id: Option<(u64, u64)>,
 }
 
 impl Task for ExportMatchTask {
@@ -153,7 +214,17 @@ impl Task for ExportMatchTask {
 
     fn compute(&mut self) -> Result<bool> {
         guarded(
-            || matches(&self.path, self.bytes, &self.blake3, self.cancel.as_ref()).map_err(reject),
+            || {
+                matches(
+                    &self.path,
+                    self.bytes,
+                    &self.blake3,
+                    self.cancel.as_ref(),
+                    self.confine_root.as_deref(),
+                    self.confine_root_id,
+                )
+                .map_err(reject)
+            },
             || {},
         )
     }
@@ -164,6 +235,7 @@ impl Task for ExportMatchTask {
 }
 
 /// Whether the file at `path` is a regular file of `bytes` bytes with BLAKE3 `blake3`.
+/// With `options.confineRoot`, walks without following links and verifies `confineRootId`.
 #[cfg_attr(test, allow(dead_code))] // called from JS only
 #[napi(catch_unwind)]
 pub fn export_file_matches(
@@ -171,13 +243,119 @@ pub fn export_file_matches(
     bytes: f64,
     blake3: String,
     cancel: Option<&super::CommitCancel>,
-) -> AsyncTask<ExportMatchTask> {
-    AsyncTask::new(ExportMatchTask {
+    options: Option<ExportConfineOptions>,
+) -> Result<AsyncTask<ExportMatchTask>> {
+    let ParsedConfine { root, root_id } = parse_confine(options)?;
+    Ok(AsyncTask::new(ExportMatchTask {
         path: path.into(),
         bytes: cap_of(bytes),
         blake3,
         cancel: cancel.map(super::CommitCancel::flag),
-    })
+        confine_root: root,
+        confine_root_id: root_id,
+    }))
+}
+
+pub struct ExportExistsTask {
+    path: PathBuf,
+    confine_root: PathBuf,
+    confine_root_id: Option<(u64, u64)>,
+}
+
+impl Task for ExportExistsTask {
+    type Output = bool;
+    type JsValue = bool;
+
+    fn compute(&mut self) -> Result<bool> {
+        guarded(
+            || {
+                fin_shm::confined_entry_exists(&self.confine_root, self.confine_root_id, &self.path)
+                    .map_err(reject)
+            },
+            || {},
+        )
+    }
+
+    fn resolve(&mut self, _env: Env, out: bool) -> Result<bool> {
+        Ok(out)
+    }
+}
+
+/// Whether any entry exists at `path` below the pinned `confineRoot` (refuses swapped parent
+/// folders with `SHM_REFUSED {reason: escapes}`).
+#[cfg_attr(test, allow(dead_code))] // called from JS only
+#[napi(catch_unwind)]
+pub fn export_entry_exists(
+    path: String,
+    options: ExportConfineOptions,
+) -> Result<AsyncTask<ExportExistsTask>> {
+    let ParsedConfine { root, root_id } = parse_confine(Some(options))?;
+    let confine_root = root.ok_or_else(|| {
+        reject(
+            CoreError::new("INVALID_REQUEST", "confineRoot is required")
+                .with_details(json!({ "field": "confineRoot" })),
+        )
+    })?;
+    Ok(AsyncTask::new(ExportExistsTask {
+        path: path.into(),
+        confine_root,
+        confine_root_id: root_id,
+    }))
+}
+
+pub struct ExportSweepTask {
+    path: PathBuf,
+    pid: u32,
+    confine_root: Option<PathBuf>,
+    confine_root_id: Option<(u64, u64)>,
+}
+
+impl Task for ExportSweepTask {
+    type Output = Vec<String>;
+    type JsValue = Vec<String>;
+
+    fn compute(&mut self) -> Result<Vec<String>> {
+        guarded(
+            || {
+                fin_shm::sweep_export_temporaries(
+                    &self.path,
+                    self.pid,
+                    self.confine_root.as_deref(),
+                    self.confine_root_id,
+                )
+                .map(|v| {
+                    v.into_iter()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .collect()
+                })
+                .map_err(reject)
+            },
+            || {},
+        )
+    }
+
+    fn resolve(&mut self, _env: Env, out: Vec<String>) -> Result<Vec<String>> {
+        Ok(out)
+    }
+}
+
+/// Lists and unlinks regular commit-temporary files for `path` and `pid` strictly relative to a
+/// no-follow walk from the filesystem/volume root (verifying `confineRootId` at `confineRoot` when
+/// given). Returns the removed file paths, sorted.
+#[cfg_attr(test, allow(dead_code))] // called from JS only
+#[napi(catch_unwind)]
+pub fn sweep_export_temps(
+    path: String,
+    pid: u32,
+    options: Option<ExportConfineOptions>,
+) -> Result<AsyncTask<ExportSweepTask>> {
+    let ParsedConfine { root, root_id } = parse_confine(options)?;
+    Ok(AsyncTask::new(ExportSweepTask {
+        path: path.into(),
+        pid,
+        confine_root: root,
+        confine_root_id: root_id,
+    }))
 }
 
 fn rational(field: &str, s: &str) -> Result<Rational> {

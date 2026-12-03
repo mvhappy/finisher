@@ -1,9 +1,10 @@
 //! Test hooks (feature `test-hooks`): count the `mmap` calls this thread made, force the copy
 //! path of [`crate::commit_output`], run a callback between its checks and its rename (to swap
-//! the file under it) or between a confined commit's walk and its move (to swap a folder), force the `link` + `unlink` fallback of a no-replace commit, watch a
-//! copy's cancel checks, throttle copies or fail their writes, and fail the full sync of a file
-//! (`F_FULLFSYNC`, Apple) and count the plain `fsync` that replaces it, and act as in an
-//! AppContainer (Windows: the job-directory anchor, #870). Per thread, except the
+//! the file under it), between a confined commit's walk and its move (to swap a folder) or after
+//! its walk holds a given folder (Windows: to set a mount point in place on it while empty),
+//! force the `link` + `unlink` fallback of a no-replace commit, watch a copy's cancel checks,
+//! throttle copies or fail their writes, and fail the full sync of a file (`F_FULLFSYNC`, Apple)
+//! and count the plain `fsync` that replaces it, and act as in an AppContainer (Windows: the job-directory anchor, #870). Per thread, except the
 //! throttle and the write fault (process-wide: a napi commit runs on a libuv pool thread its test
 //! cannot reach). Without the feature every hook is inert.
 
@@ -21,6 +22,7 @@ mod imp {
         no_links: bool,
         before_rename: Option<Box<dyn FnMut()>>,
         after_walk: Option<Box<dyn FnMut()>>,
+        after_hold: Option<(usize, Box<dyn FnMut()>)>,
         on_chunk: Option<Box<dyn FnMut(u64)>>,
         full_sync_fault: i32,
         plain_syncs: u64,
@@ -111,6 +113,27 @@ mod imp {
     pub(crate) fn run_after_confined_walk() {
         let f = STATE.with(|s| s.borrow_mut().after_walk.take());
         if let Some(mut f) = f {
+            f();
+        }
+    }
+
+    /// Runs `f` once, in the next confined commit on this thread (Windows), right after its walk
+    /// holds the folder at `depth` below the confining root (0: the root) and before it opens or
+    /// makes the next one: a mount point set there in place must not redirect what follows.
+    pub fn after_confined_hold(depth: usize, f: impl FnMut() + 'static) {
+        STATE.with(|s| s.borrow_mut().after_hold = Some((depth, Box::new(f))));
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn run_after_confined_hold(depth: usize) {
+        let f = STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            match &s.after_hold {
+                Some((d, _)) if *d == depth => s.after_hold.take(),
+                _ => None,
+            }
+        });
+        if let Some((_, mut f)) = f {
             f();
         }
     }
@@ -236,6 +259,9 @@ mod imp {
     pub(crate) fn run_before_rename() {}
 
     pub(crate) fn run_after_confined_walk() {}
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn run_after_confined_hold(_depth: usize) {}
 
     pub(crate) fn copy_chunk(_at: u64) {}
 
