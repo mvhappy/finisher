@@ -84,13 +84,35 @@ pub const OUT: Size = Size::new(640, 360);
 /// provisional ([`final_caps`]).
 pub const CAPS_ASKS: u32 = 5;
 
+/// How long [`final_caps`] waits before each ask after a provisional answer (#1018): growing,
+/// as `finisherd`'s re-probe waits (`REPROBE_AFTER_MS`, minutes there), so ten copies of a test
+/// probing at once beside busy loops do not all meet the same contention again. 15 s at most.
+pub const CAPS_WAITS: [std::time::Duration; 4] = [
+    std::time::Duration::from_secs(1),
+    std::time::Duration::from_secs(2),
+    std::time::Duration::from_secs(4),
+    std::time::Duration::from_secs(8),
+];
+
 /// The first of up to [`CAPS_ASKS`] `media.capabilities` answers (`ask`'s) that is final; `answer`
 /// is an ask's JSON answer. Under load the probe can run out of time (#1018): its answer is then
 /// `provisional`, a codec row whose encoder or decoder timed out says `unknown`, never `none`,
 /// and the next ask probes again, as the server's re-probe does. A provisional answer is checked
-/// for that and asked again. Every answer is checked for [`known_encoders_opened`].
-pub fn final_caps<T>(mut ask: impl FnMut() -> T, answer: impl Fn(&T) -> serde_json::Value) -> T {
-    for _ in 0..CAPS_ASKS {
+/// for that and asked again after a growing wait ([`CAPS_WAITS`]). Every answer is checked for [`known_encoders_opened`].
+pub fn final_caps<T>(ask: impl FnMut() -> T, answer: impl Fn(&T) -> serde_json::Value) -> T {
+    final_caps_waiting(ask, answer, std::thread::sleep)
+}
+
+/// [`final_caps`] with its wait between asks ([`CAPS_WAITS`]) given.
+pub fn final_caps_waiting<T>(
+    mut ask: impl FnMut() -> T,
+    answer: impl Fn(&T) -> serde_json::Value,
+    mut wait: impl FnMut(std::time::Duration),
+) -> T {
+    for n in 0..CAPS_ASKS {
+        if n > 0 {
+            wait(CAPS_WAITS[n as usize - 1]);
+        }
         let got = ask();
         let a = answer(&got);
         known_encoders_opened(&a);
@@ -119,8 +141,18 @@ pub fn final_caps<T>(mut ask: impl FnMut() -> T, answer: impl Fn(&T) -> serde_js
                 assert_ne!(row["decode"], "none", "a timeout said `none`: {row}");
             }
         }
+        let limits: Vec<_> = (a["encoders"].as_array().into_iter().flatten())
+            .map(|e| {
+                (
+                    e["backend"].clone(),
+                    e["codec"].clone(),
+                    e["sessionLimit"].clone(),
+                )
+            })
+            .collect();
         eprintln!(
-            "notice: a provisional capabilities answer (a timeout or an open failure under load); asking again"
+            "notice: a provisional capabilities answer (a timeout or an open failure under load); asking again: excluded {}, dropped {}, encoders {limits:?}",
+            a["excluded"], a["dropped"]
         );
     }
     panic!("no final capabilities answer in {CAPS_ASKS} asks");
@@ -133,6 +165,27 @@ const KNOWN_HW_ENCODERS: &[&str] = if cfg!(target_os = "macos") {
 } else {
     &[]
 };
+
+#[test]
+fn a_provisional_answer_is_asked_again_after_a_growing_wait() {
+    // #1018: under contention the probe can stay provisional for a moment (an open failure
+    // retried, a session count that opened nothing); asking again at once meets the same load,
+    // so each ask after a provisional answer waits longer, as `finisherd`'s re-probe does.
+    let answers = [true, true, true, true, false];
+    let mut i = 0;
+    let mut waits = Vec::new();
+    let got = final_caps_waiting(
+        || {
+            i += 1;
+            serde_json::json!({ "provisional": answers[i - 1], "n": i })
+        },
+        Clone::clone,
+        |d| waits.push(d),
+    );
+    assert_eq!(got["n"], 5);
+    assert_eq!(waits, CAPS_WAITS[..4]);
+    assert!(CAPS_WAITS.windows(2).all(|w| w[0] < w[1]));
+}
 
 /// A known hardware encoder ([`KNOWN_HW_ENCODERS`]) left out because its test clip's session
 /// did not open may be the machine's load, whatever its code (#1018, orch decision 2026-12-01,
