@@ -1,6 +1,6 @@
 //! Manifest grammar and shape (spec §4.1, 8A Decisions 1–3).
 
-mod support;
+use crate::support;
 
 use fin_plugin_api::{
     MAX_MANIFEST_BYTES, Manifest, PluginId, SourceClass, manifest::RESERVED_PUBLISHERS,

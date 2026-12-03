@@ -3,7 +3,7 @@
 //! tests (the build would run once per test binary, under cargo's lock on the target dir), so a
 //! fresh checkout gets that message instead of a silent skip.
 
-mod support;
+use crate::support;
 
 use std::fs;
 

@@ -5,7 +5,7 @@
 //! (exit 6) instead of the answer. The fixtures (`FIN_TEST_OUTPUT_FIXTURE`) exist only under
 //! `test-hooks`.
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 use std::process::Stdio;

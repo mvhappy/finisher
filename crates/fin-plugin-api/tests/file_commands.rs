@@ -7,7 +7,7 @@
 //! manifest using it must require it) but not announced until Task 10, so the tests that
 //! validate a publish command use a feature set holding it.
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 

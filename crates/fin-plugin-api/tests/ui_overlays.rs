@@ -1,7 +1,7 @@
 //! Overlay mappings and mark shapes: `ui.overlays.timeline`, `.preview` and `.clip` (plan 8K
 //! Task 3; first-class spec §5.3, §5.13, §6.4).
 
-mod support;
+use crate::support;
 
 use fin_core::analysis::{
     MarkSet, TWord, Transcript, TranscriptModels, WordTiming, marks as project,

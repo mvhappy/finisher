@@ -2,8 +2,8 @@
 //! frame|audio` reading the result (plan 4C Task 24): the frame plan carries the committed
 //! settings and a caption laid out from its pinned, cached font; the audio plan the gain.
 
-mod support;
-mod tagged;
+use crate::support;
+use crate::tagged;
 
 use serde_json::json;
 use support::fontserver::{self, CatalogFile, FontServer};

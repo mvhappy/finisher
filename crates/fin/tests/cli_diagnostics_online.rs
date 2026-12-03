@@ -5,7 +5,7 @@
 //! Task 7 consent changes, purges, `project default` and content exports are a person's: `fin`
 //! is refused (`HUMAN_ONLY`, exit 7) and the tests make those changes as the console.
 
-mod support;
+use crate::support;
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};

@@ -6,7 +6,7 @@
 //! are `MODELS_FETCHING` (exit 5) for a waiting read, the run's answer for `--no-wait` and
 //! `fin analysis run`; the server's refusals come through as it sent them.
 
-mod support;
+use crate::support;
 
 use fin_core::analysis::{Segment, Span, TWord, Transcript, TranscriptModels, WordTiming};
 use serde_json::{Value, json};
