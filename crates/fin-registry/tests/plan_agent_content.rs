@@ -6,7 +6,7 @@
 //! agent-facing file, a code plugin's blocking handlers are listed with their failure policy, and
 //! the digest binds all of it.
 
-mod support;
+use crate::support;
 
 use fin_plugin_api::features::Feature;
 use fin_plugin_api::{ContributionKind as K, SourceClass, ValidateCtx};
