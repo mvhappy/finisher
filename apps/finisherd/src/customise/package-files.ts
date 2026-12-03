@@ -2,12 +2,9 @@
 // `plugins/ui/panel/assets.ts`): the pack's facts (`wiring.ts`) are read from its store folder (a
 // developer plugin's own folder), whose files the native validator and `templateNames` open by path.
 //
-// - `referencedTree`: what the validator reads, `lstat`ed: the folder, its manifest and every
-//   package path the manifest's `messages` and `contributes` name that is there (a folder whole).
-//   A link, or anything but a file or a folder, refuses the pack; a path that is not there is the
-//   validator's to report. Only those: a developer's folder may hold links it never reads (a
-//   `node_modules`), and a large checkout is not walked. Its answer (each entry's path and
-//   identity) is taken before the validator runs and compared after, so a swap is refused too.
+// - `packFolder`: the folder itself is there, a folder and no link. What the native validator
+//   reads below it, it reads through no link itself (fin-node `validate_dir_with`, over
+//   `LinkFreeDirFiles`), so a developer's folder may hold links nothing reads (a `node_modules`).
 // - `readPackageFile`: one package path, each component spelled exactly as its folder lists it
 //   (an alias a file system resolves, another case or a short name, is refused) and no link,
 //   checked before the open and after it; the open follows no final link and never blocks, and
@@ -26,8 +23,6 @@ import { join } from "node:path";
 import { isPackagePath } from "../agent/definitions/bundled-files.ts";
 import { CONFIG_FILE_MAX } from "../agent/file-cache.ts";
 import { identity } from "../agent/path-identity.ts";
-
-const MANIFEST_FILE = "finisher-plugin.json";
 
 /** A refusal as the pack's problem reports it (`sources.ts`). */
 const refused = (message: string) => Object.assign(new Error(message), { code: "PLUGIN_MANIFEST_INVALID" });
@@ -57,70 +52,17 @@ function plain(st: BigIntStats, what: string): BigIntStats {
   return st;
 }
 
-/** The pack folder itself: there, a folder and no link. */
-function top(dir: string): BigIntStats {
+/** The pack folder `dir` itself: there, a folder and no link (what is below it, the validator's). */
+export function packFolder(dir: string): BigIntStats {
   const st = lstat(dir);
   if (st === undefined) throw refused("the pack folder is not there");
   if (plain(st, "the pack folder").isDirectory()) return st;
   throw refused("the pack folder is not a folder");
 }
 
-/** Every entry of the folder `path` (package path `rel`) and below, as `rel dev:ino` lines. */
-function tree(path: string, rel: string, out: string[]) {
-  const st = plain(still(path, rel), rel);
-  out.push(`${rel}\0${idOf(st, rel)}`);
-  if (st.isDirectory()) for (const name of readdirSync(path).sort()) tree(join(path, name), `${rel}/${name}`, out);
-}
-
-/** Strings a manifest names under `messages` and `contributes` (where its files are named). */
-function named(m: unknown): Set<string> {
-  const out = new Set<string>();
-  const visit = (v: unknown) => {
-    if (typeof v === "string") out.add(v.replace(/\/+$/, ""));
-    else if (Array.isArray(v)) v.forEach(visit);
-    else if (v !== null && typeof v === "object") Object.values(v).forEach(visit);
-  };
-  const o = (m ?? {}) as { messages?: unknown; contributes?: unknown };
-  visit(o.messages);
-  visit(o.contributes);
-  return out;
-}
-
-/** What the validator reads in `dir` (see above), none a link, as lines; throws at a link. */
-export function referencedTree(dir: string): string {
-  const out = [`\0${idOf(top(dir), "the pack folder")}`];
-  // No manifest, or one that is not JSON: the validator reports it. A linked one is refused.
-  if (lstat(join(dir, MANIFEST_FILE)) === undefined) return out.join("\n");
-  const bytes = readPackageFile(dir, MANIFEST_FILE);
-  let manifest: unknown;
-  try {
-    manifest = JSON.parse(bytes.toString("utf8"));
-  } catch {
-    return out.join("\n");
-  }
-  out.push(`${MANIFEST_FILE}\0read`);
-  for (const rel of [...named(manifest)].filter(isPackagePath).sort()) {
-    let at = dir;
-    const parts = rel.split("/");
-    for (const [i, part] of parts.entries()) {
-      at = join(at, part);
-      const what = parts.slice(0, i + 1).join("/");
-      const st = lstat(at);
-      if (st === undefined) {
-        out.push(`${what}\0missing`);
-        break;
-      }
-      if (i === parts.length - 1) tree(at, what, out);
-      else if (!plain(st, what).isDirectory()) break;
-      else out.push(`${what}\0${idOf(st, what)}`);
-    }
-  }
-  return out.join("\n");
-}
-
 /** `dir` and each component of `rel` by `lstat`, each spelled as its folder lists it and none a link. */
 function walk(dir: string, rel: string): string[] {
-  const out = [idOf(top(dir), "the pack folder")];
+  const out = [idOf(packFolder(dir), "the pack folder")];
   let at = dir;
   const parts = rel.split("/");
   parts.forEach((part, i) => {

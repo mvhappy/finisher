@@ -2,11 +2,12 @@
 // installed store is read from too, resolved once at startup. A person's packs, their staging
 // folder and the layer files are not reached through a link afresh at each read, so retargeting
 // a linked server data folder later changes nothing customisation reads. An installed pack's
-// facts are read from a store folder with no link in it, checked before the validator runs.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+// facts are read from a store folder that is no link, by a validator that reads no link below it.
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ValidationReport } from "@finisher/core-types";
+import { validateManifest } from "@finisher/fin-node";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { BUNDLED_ROLES } from "../src/agent/roles.ts";
@@ -34,7 +35,7 @@ function savedPrompt(serverData: string, name: string) {
 }
 
 /** `@local/server` in `serverData`: a content pack with the bundled `bold` caption style. */
-function serverPack(serverData: string) {
+function serverPack(serverData: string): string {
   const dir = serverPackDir(serverData);
   mkdirSync(join(dir, "messages"), { recursive: true });
   mkdirSync(join(dir, "styles"));
@@ -42,6 +43,7 @@ function serverPack(serverData: string) {
   writeFileSync(join(dir, "finisher-plugin.json"), JSON.stringify({ manifestVersion: 1, id: "@local/server", version: "0.1.0", kind: "content", hostApi: "^1.6", requires: ["kind:captionStyles"], license: "MIT", publisher: { name: "Me" }, messages: "messages", locales: ["en"], contributes }));
   writeFileSync(join(dir, "messages", "en.json"), "{}");
   writeFileSync(join(dir, "styles", "bold.json"), readFileSync(new URL("../../../resources/plugins/bundled/captions-basic/styles/bold.json", import.meta.url)));
+  return dir;
 }
 
 test("a linked server data folder is resolved once: retargeting it later reads nothing new", async () => {
@@ -80,17 +82,29 @@ describe("an installed pack's facts", () => {
     return { calls, validate: async (dir: string) => (calls.push(dir), { ok: true, manifest: { contributes: { formatTemplates: ["templates/reel.json"] } } }) as unknown as ValidationReport };
   };
 
-  test("a linked folder in the store folder is refused before the validator reads it", async () => {
+  test("a linked templates folder: the template names are not read through it", async () => {
     const dir = join(tmp, "store");
     const outside = join(tmp, "outside");
     mkdirSync(dir);
     mkdirSync(outside);
     writeFileSync(join(outside, "reel.json"), JSON.stringify({ name: "planted" }));
-    writeFileSync(join(dir, "finisher-plugin.json"), JSON.stringify({ contributes: { formatTemplates: ["templates/reel.json"] } }));
+    writeFileSync(join(dir, "finisher-plugin.json"), "{}");
     linkDir(outside, join(dir, "templates"));
     const v = validated();
     await expect(installedFacts(dir, v.validate, "@acme/pack")).rejects.toThrow(/templates is a link/);
-    expect(v.calls).toEqual([]);
+  });
+
+  test("the validator reads no link below the pack: a linked styles folder is refused, a node_modules link is not", async () => {
+    const dir = serverPack(tmp);
+    const check = async () => JSON.parse(await validateManifest(dir, "local")) as ValidationReport;
+    mkdirSync(join(tmp, "elsewhere"));
+    linkDir(join(tmp, "elsewhere"), join(dir, "node_modules"));
+    expect((await check()).errors ?? []).toEqual([]);
+    renameSync(join(dir, "styles"), join(tmp, "styles-outside"));
+    linkDir(join(tmp, "styles-outside"), join(dir, "styles"));
+    const report = await check();
+    expect(report.ok).toBe(false);
+    expect(JSON.stringify(report.errors)).toContain("styles/bold.json");
   });
 
   test("a linked store folder is refused before the validator reads it", async () => {
@@ -108,7 +122,7 @@ describe("an installed pack's facts", () => {
     expect(v.calls).toEqual([real]);
   });
 
-  test("a link the manifest never names (a developer's node_modules) is left alone", async () => {
+  test("a link the validator never reads (a developer's node_modules) is left alone", async () => {
     const dir = join(tmp, "dev");
     mkdirSync(join(dir, "templates"), { recursive: true });
     mkdirSync(join(tmp, "elsewhere"));

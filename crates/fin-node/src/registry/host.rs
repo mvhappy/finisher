@@ -15,6 +15,7 @@ use fin_plugin_api::{
     ValidateCtx, host_api, validate,
 };
 use fin_registry::Store;
+use fin_registry::package::LinkFreeDirFiles;
 use fin_registry::plan::{CatalogClash, DirFiles, PlanHost, ValidationReport};
 use serde_json::json;
 
@@ -99,7 +100,7 @@ fn parse_catalog(bytes: &[u8]) -> Option<FontCatalog> {
 /// The font catalogs of the installed pack `m` in `dir`, in manifest order.
 fn pack_catalogs(dir: &Path, m: &Manifest) -> Vec<FontCatalog> {
     use fin_plugin_api::PackageFiles;
-    let files = DirFiles(dir);
+    let files = LinkFreeDirFiles(dir);
     m.contributes
         .font_catalogs
         .iter()
@@ -155,8 +156,27 @@ pub(crate) fn validate_dir(
     validate_dir_with(root, &ctx_with(source, node, checks))
 }
 
+/// `root`'s package validated through no link below it ([`LinkFreeDirFiles`]): every caller
+/// validates an installed, a developer's or a person's package in place, where a file or a
+/// folder on its path swapped for a link would bring content from outside the package under
+/// its identity (the nightly audit, 8K Task 7). A linked manifest is refused as one.
 pub(crate) fn validate_dir_with(root: &Path, ctx: &ValidateCtx) -> ValidationReport {
-    match std::fs::read(root.join(MANIFEST_FILE)) {
+    let manifest = root.join(MANIFEST_FILE);
+    if std::fs::symlink_metadata(&manifest).is_ok_and(|m| m.file_type().is_symlink()) {
+        return ValidationReport {
+            ok: false,
+            manifest: None,
+            errors: vec![fin_plugin_api::Invalid {
+                code: "PLUGIN_MANIFEST_INVALID".into(),
+                message: format!("{}: {MANIFEST_FILE} is a link", root.display()),
+                details: json!({ "path": "", "reason": "link" })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+            }],
+        };
+    }
+    match std::fs::read(&manifest) {
         Err(_) => ValidationReport {
             ok: false,
             manifest: None,
@@ -170,7 +190,7 @@ pub(crate) fn validate_dir_with(root: &Path, ctx: &ValidateCtx) -> ValidationRep
             }],
         },
         Ok(bytes) => {
-            let files = DirFiles(root);
+            let files = LinkFreeDirFiles(root);
             match validate(&bytes, &files, ctx) {
                 Ok(m) => ValidationReport {
                     ok: true,

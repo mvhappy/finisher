@@ -323,3 +323,52 @@ fn ui_selection_reads_offered_packs_from_the_store() {
     );
     assert_eq!(bad.layout.fallback, Some(LayoutFallbackReason::InvalidRef));
 }
+
+/// `validate_dir` reads the package through no link below its root (the nightly audit, 8K Task
+/// 7): a linked folder on a file's path or a linked manifest is refused, while a link the
+/// package never reads (a developer's `node_modules`) is left alone.
+#[cfg(unix)]
+#[test]
+fn validate_dir_reads_no_link_below_the_package() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let plugins_dir = tmp.path().join("plugins");
+    install_font_pack(&plugins_dir, "@acme/fonts", "acme-sans", "Acme Sans", 7);
+    // Outside a store, so no installed pack (itself) is read for the font context.
+    let pkg = tmp.path().join("pkg");
+    fs::rename(plugins_dir.join("store/@acme/fonts/1.0.0-000000000000"), &pkg).unwrap();
+    let ok = |pkg: &Path| host::validate_dir(pkg, SourceClass::Registry, None, None);
+    assert!(ok(&pkg).ok, "{:?}", ok(&pkg).errors);
+
+    // A link nothing reads.
+    fs::create_dir(tmp.path().join("elsewhere")).unwrap();
+    symlink(tmp.path().join("elsewhere"), pkg.join("node_modules")).unwrap();
+    assert!(ok(&pkg).ok, "{:?}", ok(&pkg).errors);
+
+    // The catalog's folder swapped for a link to the same content outside the package.
+    let outside = tmp.path().join("fonts-outside");
+    fs::rename(pkg.join("fonts"), &outside).unwrap();
+    symlink(&outside, pkg.join("fonts")).unwrap();
+    let report = ok(&pkg);
+    assert!(!report.ok);
+    assert!(
+        report.errors.iter().any(|e| e.reason() == Some("fileMissing")),
+        "{:?}",
+        report.errors
+    );
+    fs::remove_file(pkg.join("fonts")).unwrap();
+    fs::rename(&outside, pkg.join("fonts")).unwrap();
+    assert!(ok(&pkg).ok, "{:?}", ok(&pkg).errors);
+
+    // A linked manifest.
+    let manifest = pkg.join("finisher-plugin.json");
+    fs::rename(&manifest, tmp.path().join("manifest.json")).unwrap();
+    symlink(tmp.path().join("manifest.json"), &manifest).unwrap();
+    let report = ok(&pkg);
+    assert!(!report.ok);
+    assert!(
+        report.errors.iter().any(|e| e.reason() == Some("link")),
+        "{:?}",
+        report.errors
+    );
+}
