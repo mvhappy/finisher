@@ -102,7 +102,7 @@ fn lookup_matches_native_package_by_rest_hash() {
     // A tree whose executable changed after install keeps its rest hash but not its full
     // hash: it is never returned.
     fx.store
-        .remove_tree(&id, &v("1.0.0"), &other.tree_hash, false)
+        .remove_tree(&id, &v("1.0.0"), &other.tree_hash, &other.dir, false)
         .unwrap();
     writable(&dir);
     fs::write(dir.join("bin/tool"), b"#!/bin/sh\nexit 2\n").unwrap();
@@ -137,21 +137,21 @@ fn remove_tree_leaves_other_tree_of_same_version() {
     assert_eq!(listed, want);
 
     fx.store
-        .remove_tree(&pack_id(), &v("1.0.0"), &a.tree_hash, false)
+        .remove_tree(&pack_id(), &v("1.0.0"), &a.tree_hash, &a.dir, false)
         .unwrap();
     assert!(!abs(&fx, &a).exists());
     assert_eq!(tree_hash(&abs(&fx, &b)).unwrap(), b.tree_hash);
     // Gone is gone: the same identity again is `PLUGIN_NOT_INSTALLED`, and B stays.
     let e = fx
         .store
-        .remove_tree(&pack_id(), &v("1.0.0"), &a.tree_hash, false)
+        .remove_tree(&pack_id(), &v("1.0.0"), &a.tree_hash, &a.dir, false)
         .unwrap_err();
     assert_eq!(e.code, "PLUGIN_NOT_INSTALLED");
     // A hash that shares only B's 12-character prefix names no tree.
     let near = format!("{}{}", &b.tree_hash[..12], "0".repeat(52));
     assert!(
         fx.store
-            .remove_tree(&pack_id(), &v("1.0.0"), &near, false)
+            .remove_tree(&pack_id(), &v("1.0.0"), &near, &b.dir, false)
             .is_err()
     );
     assert!(abs(&fx, &b).exists());
@@ -262,7 +262,7 @@ fn rollback_removes_only_tree_it_created() {
     let other = install(&fx, &m, &pack_files("other"));
     assert!(other.created);
     fx.store
-        .remove_tree(&pack_id(), &v("1.0.0"), &other.tree_hash, false)
+        .remove_tree(&pack_id(), &v("1.0.0"), &other.tree_hash, &other.dir, false)
         .unwrap();
     assert_eq!(tree_hash(&legacy).unwrap(), first.tree_hash);
     assert!(!abs(&fx, &other).exists());
@@ -290,7 +290,7 @@ fn bundled_rebuild_keeps_old_tree() {
     assert_ne!(old.dir, new.dir);
     assert_eq!(tree_hash(&abs(&fx, &old)).unwrap(), old.tree_hash);
     fx.store
-        .remove_tree(&id, &v("1.0.0"), &old.tree_hash, false)
+        .remove_tree(&id, &v("1.0.0"), &old.tree_hash, &old.dir, false)
         .unwrap();
     assert!(!abs(&fx, &old).exists());
     assert_eq!(tree_hash(&abs(&fx, &new)).unwrap(), new.tree_hash);
@@ -310,4 +310,183 @@ fn content_pack_with_runtime_refused() {
         "{:?}",
         e.details
     );
+}
+
+/// Review blocker 1: removal targets the one folder it is given, checked against the identity
+/// asked for; a row's folder holding the same bytes elsewhere stays.
+#[test]
+fn remove_tree_removes_only_the_selected_folder() {
+    let fx = Fx::new();
+    let m = content("@acme/pack", "1.0.0");
+    let a = install(&fx, &m, &pack_files("a"));
+    // A folder named before 8H for another tree B that now holds A's bytes (a row names it).
+    let legacy_name = format!("1.0.0-{}", "b".repeat(12));
+    let legacy = fx.plugins().join("store/@acme/pack").join(&legacy_name);
+    copy_tree(&abs(&fx, &a), &legacy);
+    assert_eq!(tree_hash(&legacy).unwrap(), a.tree_hash);
+    // A wrong identity for the folder given removes nothing.
+    let e = fx
+        .store
+        .remove_tree(&pack_id(), &v("1.0.0"), &"b".repeat(64), &a.dir, false)
+        .unwrap_err();
+    assert_eq!(e.code, "PLUGIN_NOT_INSTALLED");
+    assert!(abs(&fx, &a).exists());
+    // A folder of another version, or outside the plugin, is never selected.
+    assert!(
+        fx.store
+            .remove_tree(&pack_id(), &v("1.0.1"), &a.tree_hash, &a.dir, false)
+            .is_err()
+    );
+    assert!(
+        fx.store
+            .remove_tree(
+                &pack_id(),
+                &v("1.0.0"),
+                &a.tree_hash,
+                "store/@acme/other/x",
+                false
+            )
+            .is_err()
+    );
+    fx.store
+        .remove_tree(&pack_id(), &v("1.0.0"), &a.tree_hash, &a.dir, false)
+        .unwrap();
+    assert!(!abs(&fx, &a).exists());
+    assert_eq!(
+        tree_hash(&legacy).unwrap(),
+        a.tree_hash,
+        "the row's folder stays"
+    );
+}
+
+/// Review blocker 3: an old-style folder's 12-character name is no proof of its raw hash, so
+/// it never answers a rest lookup, even when its files hash to a name-consistent value.
+#[test]
+fn legacy_folder_never_answers_rest_lookup() {
+    let fx = Fx::new();
+    let id = PluginId::parse("@acme/tool").unwrap();
+    let got = install(
+        &fx,
+        &code("@acme/tool", "1.0.0", json!([])),
+        &default_files(),
+    );
+    let dir = abs(&fx, &got);
+    let rest = rest_hash(&dir).unwrap();
+    // The executable changes, and the folder is renamed after the changed bytes' prefix.
+    writable(&dir);
+    fs::write(dir.join("bin/tool"), b"#!/bin/sh\nexit 7\n").unwrap();
+    let changed = tree_hash(&dir).unwrap();
+    let legacy = fx
+        .plugins()
+        .join(format!("store/@acme/tool/1.0.0-{}", &changed[..12]));
+    fs::rename(&dir, &legacy).unwrap();
+    assert!(
+        fx.store
+            .lookup(&id, &v("1.0.0"), &rest, TreeHashKind::Rest)
+            .is_none()
+    );
+    // A raw lookup of the full hash still finds it: that hash is asked for, not inferred.
+    assert_eq!(
+        fx.store
+            .lookup(&id, &v("1.0.0"), &changed, TreeHashKind::Raw)
+            .map(|f| f.dir),
+        Some(legacy)
+    );
+}
+
+/// Review should-fix 7: only a native-runtime code package answers a rest lookup.
+#[test]
+fn content_pack_never_answers_rest_lookup() {
+    let fx = Fx::new();
+    let got = install(&fx, &content("@acme/pack", "1.0.0"), &default_files());
+    let rest = rest_hash(&abs(&fx, &got)).unwrap();
+    assert!(
+        fx.store
+            .lookup(&pack_id(), &v("1.0.0"), &rest, TreeHashKind::Rest)
+            .is_none()
+    );
+}
+
+/// Review should-fix 6: a version as long as validation allows still gives path components
+/// of at most 255 bytes, and is listed, found and removed by its identity.
+#[test]
+fn longest_version_fits_a_path_component() {
+    let fx = Fx::new();
+    let version = format!("1.0.0-{}", "a".repeat(240));
+    let m = content("@acme/pack", &version);
+    let got = install(&fx, &m, &default_files());
+    for part in got.dir.split('/') {
+        assert!(part.len() <= 255, "{} bytes", part.len());
+    }
+    let listed: Vec<_> = fx
+        .store
+        .installed_dirs()
+        .into_iter()
+        .map(|t| (t.version, t.tree_hash, t.dir))
+        .collect();
+    assert_eq!(
+        listed,
+        [(
+            version.clone(),
+            Some(got.tree_hash.clone()),
+            got.dir.clone()
+        )]
+    );
+    let found = fx
+        .store
+        .lookup(&pack_id(), &v(&version), &got.tree_hash, TreeHashKind::Raw)
+        .unwrap();
+    assert_eq!(found.dir, abs(&fx, &got));
+    // Another version's name never answers for it.
+    assert!(
+        fx.store
+            .lookup(&pack_id(), &v("1.0.0"), &got.tree_hash, TreeHashKind::Raw)
+            .is_none()
+    );
+    fx.store
+        .remove_tree(&pack_id(), &v(&version), &got.tree_hash, &got.dir, false)
+        .unwrap();
+    assert!(!abs(&fx, &got).exists());
+}
+
+/// Review should-fix 5: two handles on one store place one tree once: exactly one commit
+/// creates it, and none replaces the copy another placed.
+#[test]
+fn two_handles_place_one_tree_once() {
+    let fx = Fx::new();
+    let m = content("@acme/pack", "1.0.0");
+    let t = fx.target(&m, &default_files());
+    for _ in 0..4 {
+        let plans: Vec<_> = (0..6).map(|_| fx.plan_target(t.clone()).unwrap()).collect();
+        let barrier = std::sync::Barrier::new(plans.len());
+        let created: Vec<bool> = std::thread::scope(|s| {
+            let handles: Vec<_> = plans
+                .iter()
+                .map(|plan| {
+                    let barrier = &barrier;
+                    let base = fx.plugins().to_path_buf();
+                    s.spawn(move || {
+                        let store = fin_registry::Store::open(&base).unwrap();
+                        barrier.wait();
+                        store
+                            .commit(&plan.plan_id, &plan.digest, &OK, NOW)
+                            .unwrap()
+                            .created
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        let dirs = listing(&fx.plugins().join("store/@acme/pack"));
+        assert_eq!(dirs.len(), 1, "{dirs:?}");
+        let made = created.iter().filter(|c| **c).count();
+        assert!(made <= 1, "{created:?}");
+        // The round's tree goes, so the next round races to create it again.
+        let only = fx.plugins().join("store/@acme/pack").join(&dirs[0]);
+        assert_eq!(tree_hash(&only).unwrap(), plans[0].tree_hash);
+        let rel = format!("store/@acme/pack/{}", dirs[0]);
+        fx.store
+            .remove_tree(&pack_id(), &v("1.0.0"), &plans[0].tree_hash, &rel, false)
+            .unwrap();
+    }
 }

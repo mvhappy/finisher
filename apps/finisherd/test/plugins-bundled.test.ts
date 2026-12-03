@@ -5,7 +5,10 @@
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
+import { finError } from "../src/errors.ts";
+import type { ManifestCheck } from "../src/plugins/manifest-check.ts";
 import { bundledIntegrity, defaultBundledRoot } from "../src/plugins/bundled.ts";
 import { as, CONSOLE, codeOf, hooks, plugins, run } from "./support/plugins-fixture.ts";
 
@@ -232,6 +235,31 @@ describe("updates with the app", () => {
     expect(s.tables.installedFull(ID)).toEqual(before);
     expect(s.tables.grants(ID).length).toBeGreaterThanOrEqual(0);
     expect(f.storeDirs(ID)).toEqual(dirs);
+  });
+
+  // Review blocker 2: a same-version rebuild refused after its plan (here by this host's
+  // manifest check) leaves the installed row and tree as they were.
+  test("a_rebuild_refused_after_planning_keeps_the_installed_pack", async () => {
+    let refuse = false;
+    const manifestCheck: ManifestCheck = (row) => (refuse ? Effect.fail(finError("PLUGIN_HOST_API", "this host lacks call:job.submit", { wanted: "^1.0.0", host: "1.0.0", missing: ["call:job.submit"], plugin: row.id })) : Effect.void);
+    const root = copyOfReal();
+    const s = f.service({ bundledRoot: root, manifestCheck });
+    standIn(s, [entry(join(root, "captions-basic"), ID, "1.0.0")]);
+    await run(s.plugins.syncBundled());
+    const before = s.tables.installedFull(ID)!;
+    const dirs = f.storeDirs(ID);
+    writeFileSync(join(root, "captions-basic", "messages", "en.json"), JSON.stringify({ "style.bold": "Bolder", "style.clean": "Clean", "style.punch": "Punch" }));
+    const rebuilt = entry(join(root, "captions-basic"), ID, "1.0.0");
+    standIn(s, [rebuilt]);
+    refuse = true;
+    expect(await codeOf(s.life.installBundled(root, rebuilt))).toBe("PLUGIN_HOST_API");
+    expect(s.tables.installedFull(ID)).toEqual(before);
+    expect(f.storeDirs(ID)).toEqual(dirs);
+    // Accepted, the rebuild replaces it: one row, one tree, the new one.
+    refuse = false;
+    await run(s.life.installBundled(root, rebuilt));
+    expect(s.tables.installedFull(ID)?.treeHash).toBe(rebuilt.treeHash);
+    expect(f.storeDirs(ID)).toEqual([s.tables.installedFull(ID)!.dir.split("/").pop()]);
   });
 
   test("two_starts_at_once_install_it_once", async () => {

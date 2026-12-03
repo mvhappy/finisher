@@ -1,7 +1,9 @@
 //! Installed trees by exact identity (8H Task 8, judge ruling 2): a tree is `(plugin, version,
 //! raw full tree hash)`. Since 8H a version directory is named `<version>-<treeHash>` with the
-//! full 64-character hash, so two trees of one version never share a directory; one named
-//! before 8H, `<version>-<treeHash12>`, is still read, its full hash taken from its files.
+//! full 64-character hash, so two trees of one version never share a directory (a version too
+//! long for that to fit in 255 bytes is replaced in the name by a tag, `v~<hash of it>`, and
+//! read back from the manifest); one named before 8H, `<version>-<treeHash12>`, is still read,
+//! its full hash taken from its files, and answers only a raw lookup.
 //! Removal and lookup name the full hash; a lookup returns only a tree whose files it hashed
 //! to it. A native code package is also found by its platform-free `rest_hash`, the hash a pin
 //! of it records. Also the file-mode and removal helpers the store shares.
@@ -9,7 +11,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fin_plugin_api::{MANIFEST_FILE, Manifest, PluginId};
+use fin_plugin_api::{MANIFEST_FILE, Manifest, PluginId, PluginKind, Runtime};
 use serde_json::json;
 
 use super::{Store, rand_suffix};
@@ -57,37 +59,92 @@ fn lower_hex(s: &str) -> bool {
     s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// `(version, named)` of a version directory's name; `None` for anything else.
+/// `(prefix, named)` of a version directory's name, its prefix the version or, for a version
+/// too long for one path component, its [`version_tag`]; `None` for anything else.
 fn parse_name(name: &str) -> Option<(&str, Named)> {
-    let (version, hash) = name.rsplit_once('-')?;
+    let (prefix, hash) = name.rsplit_once('-')?;
     if !lower_hex(hash) {
         return None;
     }
     match hash.len() {
-        64 => Some((version, Named::Full(hash.into()))),
-        12 => Some((version, Named::Legacy(hash.into()))),
+        64 => Some((prefix, Named::Full(hash.into()))),
+        12 => Some((prefix, Named::Legacy(hash.into()))),
         _ => None,
     }
 }
 
-/// The directory name of `version`'s tree `tree_hash`.
+/// A path component's limit on every OS the store runs on.
+const COMPONENT_BYTES: usize = 255;
+const TAG_DOMAIN: &[u8] = b"finisher-store-version-v1\n";
+/// The tag marker: `~` is in no SemVer string, so a tag never reads as a version.
+const TAG_PREFIX: &str = "v~";
+
+/// The name prefix standing for a `version` too long to be one: `v~` and 32 hex of its hash.
+fn version_tag(version: &str) -> String {
+    let mut h = blake3::Hasher::new();
+    h.update(TAG_DOMAIN);
+    h.update(version.as_bytes());
+    format!("{TAG_PREFIX}{}", &h.finalize().to_hex()[..32])
+}
+
+/// The name prefix of `version`'s trees: the version itself while `<version>-<treeHash>` fits
+/// one path component, else its [`version_tag`] (the version is then read from the manifest).
+fn version_prefix(version: &str) -> String {
+    if version.len() + 1 + 64 <= COMPONENT_BYTES {
+        version.to_string()
+    } else {
+        version_tag(version)
+    }
+}
+
+/// The directory name of `version`'s tree `tree_hash`, at most 255 bytes whatever the version.
 pub(super) fn tree_dir_name(version: &semver::Version, tree_hash: &str) -> String {
-    format!("{version}-{tree_hash}")
+    format!("{}-{tree_hash}", version_prefix(&version.to_string()))
 }
 
 /// The directories of `version` under a plugin's `root` (never `.tmp-*`), by name.
 pub(super) fn version_dirs(root: &Path, version: &semver::Version) -> Vec<(PathBuf, Named)> {
     let version = version.to_string();
+    let prefix = version_prefix(&version);
     let mut out: Vec<(PathBuf, Named)> = subdirs(root)
         .into_iter()
         .filter_map(|dir| {
             let name = dir.file_name()?.to_str()?.to_string();
-            let (v, named) = parse_name(&name)?;
-            (v == version).then_some((dir, named))
+            let (p, named) = parse_name(&name)?;
+            let ours = match named {
+                Named::Full(_) => p == prefix,
+                Named::Legacy(_) => p == version,
+            };
+            ours.then_some((dir, named))
         })
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out
+}
+
+/// The version a directory name's `prefix` stands for: the prefix itself, or for a tag the
+/// version in the tree's manifest when its tag is that one (`None` otherwise).
+fn version_of(prefix: &str, dir: &Path) -> Option<String> {
+    if !prefix.starts_with(TAG_PREFIX) {
+        return Some(prefix.to_string());
+    }
+    let m = read_manifest(dir)?;
+    let v = m.version.to_string();
+    (version_tag(&v) == prefix).then_some(v)
+}
+
+fn read_manifest(dir: &Path) -> Option<Manifest> {
+    fs::read(dir.join(MANIFEST_FILE))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Manifest>(&b).ok())
+}
+
+/// Whether the tree in `dir` is a native-runtime code package, the only kind a rest hash
+/// names (ruling 2).
+fn native_code(dir: &Path) -> bool {
+    read_manifest(dir).is_some_and(|m| {
+        m.kind == PluginKind::Code && matches!(m.runtime, Some(Runtime::Native { .. }))
+    })
 }
 
 /// The full hash of `dir`'s files when they agree with its name (the whole hash a full name
@@ -112,29 +169,42 @@ fn holds(dir: &Path, named: &Named, want: &str) -> bool {
 }
 
 impl Store {
-    /// Deletes the tree `tree_hash` (raw, full) of `id` `version` and nothing else: every other
-    /// tree of that version stays. Its data goes too with `purge_data`.
-    /// `PLUGIN_NOT_INSTALLED` when the store has no such tree.
+    /// Deletes the one folder `dir` (relative to the plugins folder, as `control.db` records
+    /// it) when it is a folder of `id` `version` holding the tree `tree_hash` (raw, full): its
+    /// full-hash name says so, or an old-style folder's files hash to it. Nothing else is
+    /// touched, not another folder of the same tree nor another tree of the version. The
+    /// plugin's data goes too with `purge_data`. `PLUGIN_NOT_INSTALLED` when `dir` is no such
+    /// folder, unless `purge_data`: then the data still goes.
     pub fn remove_tree(
         &self,
         id: &PluginId,
         version: &semver::Version,
         tree_hash: &str,
+        dir: &str,
         purge_data: bool,
     ) -> Result<(), RegistryError> {
         let _busy = self.lock();
         let root = self.plugin_root(id);
-        let found: Vec<PathBuf> = version_dirs(&root, version)
+        let own = format!("store/@{}/{}/", id.publisher(), id.name());
+        let component = dir
+            .strip_prefix(&own)
+            .filter(|c| !c.is_empty() && !c.contains(['/', '\\']));
+        let found: Vec<PathBuf> = component
+            .map(|c| root.join(c))
             .into_iter()
-            .filter(|(dir, named)| holds(dir, named, tree_hash))
-            .map(|(dir, _)| dir)
+            .flat_map(|want| {
+                version_dirs(&root, version)
+                    .into_iter()
+                    .filter(move |(d, named)| *d == want && holds(d, named, tree_hash))
+            })
+            .map(|(d, _)| d)
             .collect();
         // A store folder that is already gone (an interrupted removal) still lets the data go
         // when asked: a person who wants a plugin's data deleted gets it deleted.
         if found.is_empty() && !purge_data {
             return Err(RegistryError::new(
                 "PLUGIN_NOT_INSTALLED",
-                format!("{id} {version} ({tree_hash}) is not in the store"),
+                format!("{id} {version} ({tree_hash}) is not in the store at {dir}"),
                 json!({}),
             ));
         }
@@ -162,9 +232,10 @@ impl Store {
     }
 
     /// The installed tree of `id` `version` that `hash` names, as `kind` says, whose files
-    /// hash to its full hash now: a raw hash names one tree; a rest hash any tree of that
-    /// version with that platform-free part (the first, by name). A tree changed after install
-    /// is never returned. Reads only; a removal running beside it can still delete the
+    /// hash to its full hash now: a raw hash names one tree; a rest hash any native-runtime code
+    /// package of that version with that platform-free part under a full-hash name (the first,
+    /// by name; an old-style folder never answers one). A tree changed after install is never
+    /// returned. Reads only; a removal running beside it can still delete the
     /// directory it returns.
     pub fn lookup(
         &self,
@@ -176,10 +247,13 @@ impl Store {
         version_dirs(&self.plugin_root(id), version)
             .into_iter()
             .find_map(|(dir, named)| {
+                // An old-style name proves no raw hash, so it never answers a rest lookup
+                // (only a raw lookup, which names the full hash its files must have).
                 let named_it = match (&named, kind) {
                     (Named::Full(h), TreeHashKind::Raw) => h == hash,
                     (Named::Legacy(p), TreeHashKind::Raw) => hash.starts_with(p.as_str()),
-                    (_, TreeHashKind::Rest) => true,
+                    (Named::Full(_), TreeHashKind::Rest) => true,
+                    (Named::Legacy(_), TreeHashKind::Rest) => false,
                 };
                 if !named_it {
                     return None;
@@ -187,7 +261,9 @@ impl Store {
                 let full = verified_hash(&dir, &named)?;
                 let found = match kind {
                     TreeHashKind::Raw => full == hash,
-                    TreeHashKind::Rest => rest_hash(&dir).ok().as_deref() == Some(hash),
+                    TreeHashKind::Rest => {
+                        native_code(&dir) && rest_hash(&dir).ok().as_deref() == Some(hash)
+                    }
                 };
                 found.then_some(FoundTree {
                     dir,
@@ -214,9 +290,12 @@ impl Store {
                     let Some(dn) = name_of(&dir).filter(|n| !n.starts_with(".tmp-")) else {
                         continue;
                     };
-                    let Some((version, named)) = parse_name(&dn) else {
+                    let Some((prefix, named)) = parse_name(&dn) else {
                         continue;
                     };
+                    // A tagged name whose manifest cannot be read lists with no version: a
+                    // row naming its folder keeps it, and nothing removes it by identity.
+                    let version = version_of(prefix, &dir).unwrap_or_default();
                     let tree_hash = match named {
                         Named::Full(h) => Some(h),
                         Named::Legacy(_) => tree_hash_of(&dir),

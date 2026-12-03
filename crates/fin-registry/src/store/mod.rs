@@ -19,13 +19,14 @@
 //! `(version, full tree hash)` (`tree.rs`): two trees of one version never touch each other.
 //! `.tmp-*` directories are never installed ([`Store::installed_manifests`]) and
 //! [`Store::sweep_store`] deletes those a crash or a failed deletion left behind. Commit,
-//! remove and the sweeps of one `Store` (and its clones) run one at a time; one server owns
-//! its store (the server lock).
+//! remove and the sweeps of every `Store` on one folder in a process run one at a time; one
+//! server owns its store (the server lock).
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, SystemTime};
 
 use fin_plugin_api::{LicenceClass, PluginId, PluginKind};
@@ -63,6 +64,26 @@ fn rand_suffix() -> String {
     h.finalize().to_hex()[..16].to_string()
 }
 
+/// The one lock of the store at `base` in this process: every handle [`Store::open`] makes on
+/// it shares it, so two handles never place, remove or sweep at once (one server owns its
+/// store across processes: the server lock). Keyed by the canonical path; a lock no handle
+/// holds any more is dropped.
+fn shared_lock(base: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
+    let key = fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
+    let mut locks = LOCKS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    locks.retain(|_, w| w.strong_count() > 0);
+    if let Some(lock) = locks.get(&key).and_then(Weak::upgrade) {
+        return lock;
+    }
+    let lock = Arc::new(Mutex::new(()));
+    locks.insert(key, Arc::downgrade(&lock));
+    lock
+}
+
 fn mkdirs(p: &Path) -> Result<(), RegistryError> {
     fs::create_dir_all(p).map_err(|e| RegistryError::io("mkdir", p, e))
 }
@@ -79,13 +100,14 @@ fn plan_missing(plan_id: &str) -> RegistryError {
 impl Store {
     /// The store at `base` (`<server-data>/plugins`), creating its directories.
     pub fn open(base: &Path) -> Result<Store, RegistryError> {
-        let store = Store {
+        let mut store = Store {
             base: base.to_path_buf(),
             busy: Arc::new(Mutex::new(())),
         };
         for d in [store.store_dir(), store.staging_dir(), store.data_root()] {
             mkdirs(&d)?;
         }
+        store.busy = shared_lock(base);
         Ok(store)
     }
 

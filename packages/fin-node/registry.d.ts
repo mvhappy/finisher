@@ -38,12 +38,14 @@ export declare class Registry {
    */
   revocations(id: string, installedJson: string): Promise<string>;
   /**
-   * Deletes the tree `treeHash` (the raw full tree hash) of `id` `version` from the store and
-   * nothing else: another tree of the same version stays (8H Task 8). The plugin's data goes
-   * too with `purgeData`. Rejects with `PLUGIN_NOT_INSTALLED` when there is no such tree (and
-   * no data to purge).
+   * Deletes the one store folder `dir` (as `control.db` records it) when it is a folder of `id`
+   * `version` holding the tree `treeHash` (the raw full tree hash), and nothing else: another
+   * folder of the same tree or another tree of the version stays (8H Task 8). The plugin's data
+   * goes too with `purgeData`. Rejects with `PLUGIN_NOT_INSTALLED` when `dir` is no such folder
+   * and `purgeData` is false; with `purgeData` it resolves, the data deleted, even when the
+   * folder is gone.
    */
-  removeTree(id: string, version: string, treeHash: string, purgeData: boolean): Promise<void>;
+  removeTree(id: string, version: string, treeHash: string, dir: string, purgeData: boolean): Promise<void>;
   /** Deletes expired and broken plans; resolves to how many. */
   sweep(): Promise<number>;
   /**

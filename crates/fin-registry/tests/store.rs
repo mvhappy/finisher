@@ -214,17 +214,25 @@ fn remove_keeps_data_unless_purged() {
     fs::create_dir_all(&data).unwrap();
     fs::write(data.join("state.json"), b"{}").unwrap();
 
-    fx.store.remove_tree(&id, &v1, &a.tree_hash, false).unwrap();
+    fx.store
+        .remove_tree(&id, &v1, &a.tree_hash, &a.dir, false)
+        .unwrap();
     assert_eq!(fx.store.installed_manifests().len(), 1, "1.1.0 stays");
     assert!(data.join("state.json").exists());
     let e = fx
         .store
-        .remove_tree(&id, &v1, &a.tree_hash, false)
+        .remove_tree(&id, &v1, &a.tree_hash, &a.dir, false)
         .unwrap_err();
     assert_eq!(e.code, "PLUGIN_NOT_INSTALLED");
 
     fx.store
-        .remove_tree(&id, &semver::Version::new(1, 1, 0), &b.tree_hash, true)
+        .remove_tree(
+            &id,
+            &semver::Version::new(1, 1, 0),
+            &b.tree_hash,
+            &b.dir,
+            true,
+        )
         .unwrap();
     assert!(fx.store.installed_manifests().is_empty());
     assert!(!fx.store.data_dir(&id).exists());
@@ -345,7 +353,13 @@ fn remove_hides_the_directory_before_deleting() {
         fs::write(styles.join("probe"), b"").is_err()
     };
     fx.store
-        .remove_tree(&id, &semver::Version::new(1, 0, 0), &got.tree_hash, false)
+        .remove_tree(
+            &id,
+            &semver::Version::new(1, 0, 0),
+            &got.tree_hash,
+            &got.dir,
+            false,
+        )
         .unwrap();
     assert!(
         fx.store.installed_manifests().is_empty(),
@@ -353,7 +367,13 @@ fn remove_hides_the_directory_before_deleting() {
     );
     let e = fx
         .store
-        .remove_tree(&id, &semver::Version::new(1, 0, 0), &got.tree_hash, false)
+        .remove_tree(
+            &id,
+            &semver::Version::new(1, 0, 0),
+            &got.tree_hash,
+            &got.dir,
+            false,
+        )
         .unwrap_err();
     assert_eq!(e.code, "PLUGIN_NOT_INSTALLED");
     let left = pack_dirs(&fx);
@@ -434,14 +454,18 @@ fn purge_deletes_data_when_the_store_folder_is_gone() {
     fs::create_dir_all(&data).unwrap();
     fs::write(data.join("state.json"), b"{}").unwrap();
     let h = &plan.tree_hash;
-    fx.store.remove_tree(&id, &v1, h, false).unwrap();
+    let d = &format!("store/@acme/pack/1.0.0-{h}");
+    fx.store.remove_tree(&id, &v1, h, d, false).unwrap();
     assert!(data.join("state.json").exists());
     // The folder is gone now: without a purge it is still `PLUGIN_NOT_INSTALLED`.
     assert_eq!(
-        fx.store.remove_tree(&id, &v1, h, false).unwrap_err().code,
+        fx.store
+            .remove_tree(&id, &v1, h, d, false)
+            .unwrap_err()
+            .code,
         "PLUGIN_NOT_INSTALLED"
     );
-    fx.store.remove_tree(&id, &v1, h, true).unwrap();
+    fx.store.remove_tree(&id, &v1, h, d, true).unwrap();
     assert!(!fx.store.data_dir(&id).exists());
 }
 
@@ -506,7 +530,13 @@ fn purge_removes_every_holder_and_the_legacy_layout() {
         fs::write(d.join("state.json"), b"{}").unwrap();
     }
     fx.store
-        .remove_tree(&id, &v1, &plan.tree_hash, true)
+        .remove_tree(
+            &id,
+            &v1,
+            &plan.tree_hash,
+            &format!("store/@acme/pack/1.0.0-{}", plan.tree_hash),
+            true,
+        )
         .unwrap();
     for d in &kept {
         assert!(!d.exists(), "{}", d.display());

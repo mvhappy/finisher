@@ -128,10 +128,10 @@ describe("Registry", () => {
     expect((await rejection(r.commit(upd.planId, upd.digest))).code).toBe("THIRD_PARTY_CODE_NOT_ACCEPTED");
     const got2 = JSON.parse(await r.commit(upd.planId, upd.digest, JSON.stringify({ thirdPartyCode: true }))) as InstalledPlugin;
 
-    await r.removeTree(ID, "1.0.0", got.treeHash, false);
+    await r.removeTree(ID, "1.0.0", got.treeHash, got.dir, false);
     expect(existsSync(join(serverData, "plugins", got.dir))).toBe(false);
-    expect((await rejection(r.removeTree(ID, "1.0.0", got.treeHash, false))).code).toBe("PLUGIN_NOT_INSTALLED");
-    await r.removeTree(ID, "1.1.0", got2.treeHash, true);
+    expect((await rejection(r.removeTree(ID, "1.0.0", got.treeHash, got.dir, false))).code).toBe("PLUGIN_NOT_INSTALLED");
+    await r.removeTree(ID, "1.1.0", got2.treeHash, got2.dir, true);
     expect(await r.sweep()).toBe(0);
   });
 
@@ -212,7 +212,7 @@ describe("plugin.lifecycle", () => {
     const r = Registry.open(serverData);
     const plan = JSON.parse(await r.plan(planReq(pkg("p1", manifest())))) as InstallPlan;
     await r.commit(plan.planId, plan.digest);
-    await r.removeTree(ID, "1.0.0", plan.treeHash, true);
+    await r.removeTree(ID, "1.0.0", plan.treeHash, `store/${ID}/1.0.0-${plan.treeHash}`, true);
     await rejection(r.plan(planReq(pkg("p2", manifest("2.0.0", { license: "CC-BY-NC-4.0" })))));
     // A commit of a plan that is gone: refused, and which plugin is unknown.
     await rejection(r.commit(plan.planId, plan.digest));
@@ -250,7 +250,7 @@ describe("plugin.lifecycle", () => {
     const r = Registry.open(serverData);
     const plan = JSON.parse(await r.plan(planReq(pkg("p1", manifest())))) as InstallPlan;
     await r.commit(plan.planId, plan.digest);
-    await r.removeTree(ID, "1.0.0", plan.treeHash, false);
+    await r.removeTree(ID, "1.0.0", plan.treeHash, `store/${ID}/1.0.0-${plan.treeHash}`, false);
     await rejection(r.plan(planReq(pkg("p2", manifest("2.0.0", { license: "CC-BY-NC-4.0" })))));
     expect(existsSync(join(serverData, "events"))).toBe(false);
   });

@@ -9,8 +9,9 @@
 // (`plugins/host/hooks.ts`). Any other enabled row is disabled, as before.
 //
 // Runs before anything installs. A folder is kept when a row names it, by its folder or by its
-// exact tree identity `(id, version, treeHash)`; any other goes, removed by that identity and
-// never by version (8H Task 8, judge ruling 2), so another tree of a kept version is untouched.
+// exact tree identity `(id, version, treeHash)`; any other goes: that one folder, checked to hold
+// that identity, never by version nor every folder of the identity (8H Task 8, judge ruling 2),
+// so a folder a row names is never removed.
 // A folder whose tree hash the store could not take (an old-style folder that cannot be read)
 // has no identity to remove by and stays.
 import { Effect } from "effect";
@@ -96,7 +97,7 @@ export function reconcileStore(
       if (d.treeHash === null) continue;
       // Removal is by identity: a failure leaves the folder for the next start.
       const hash = d.treeHash;
-      const done = yield* Effect.option(attempt(() => native.removeTree(d.id, d.version, hash, false)));
+      const done = yield* Effect.option(attempt(() => native.removeTree(d.id, d.version, hash, d.dir, false)));
       if (done._tag === "Some") removed.push(d);
     }
     const problems: StoreProblem[] = [];

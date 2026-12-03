@@ -479,6 +479,27 @@ describe("approval", () => {
     expect(storeDirs("@acme/pack")).toEqual([]);
   });
 
+  test("remove_retires_the_row_before_the_tree", async () => {
+    // Review blocker 4: the row goes first; a store removal that then fails leaves an orphan
+    // folder (the next start's reconcile removes it), never a row without its tree.
+    const s = await setup({ packages: ["@acme/pack@1.0.0"] });
+    await install(s, "@acme/pack");
+    const dir = s.tables.installedFull("@acme/pack")!.dir;
+    const failing = new Proxy(s.native, {
+      get(target, key) {
+        if (key === "removeTree") return () => Promise.reject(finError("IO_ERROR", "the disk refused", { op: "rename" }));
+        const v = Reflect.get(target, key) as unknown;
+        return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+      },
+    });
+    const broken = makePlugins(serverData, failing, s.tables, () => now, { audit: s.audit });
+    expect(await codeOf(broken.lifecycle.remove("@acme/pack", false))).toBe("IO_ERROR");
+    expect(s.tables.installedOne("@acme/pack")).toBeUndefined();
+    expect(existsSync(join(serverData, "plugins", dir))).toBe(true);
+    await run(s.plugins.reconcileStore());
+    expect(existsSync(join(serverData, "plugins", dir))).toBe(false);
+  });
+
   test("remove_deletes_the_store_directory_and_refuses_bundled", async () => {
     const s = await setup({ packages: ["@acme/pack@1.0.0"] });
     await install(s, "@acme/pack");
