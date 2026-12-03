@@ -19,9 +19,10 @@ import { CRASH_LOOP_WINDOW_MS, makeCrashLoop } from "../src/plugins/host/crash-l
 import { bareKey, keyTmpDir } from "../src/plugins/host/keys.ts";
 import { makePluginHost, type PluginHost } from "../src/plugins/host/processes.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
-import { deadline } from "./support/hang-guard.ts";
 import { advisory, as, code, CONSOLE, codeOf, NET, plugins, run } from "./support/plugins-fixture.ts";
 import { rightsFor } from "../src/plugins/host/rights.ts";
+import { guardMs } from "./support/hang-guard.ts";
+import { until } from "./support/jobs.ts";
 import { currentSandboxStatus } from "../src/sandbox/status.ts";
 
 /** Whether this host confines plugins (7C's `plugin` profile in `READY` and enforced, sp8b Task 16). */
@@ -46,6 +47,8 @@ interface Rig {
   readonly sink: ReturnType<typeof memorySink>;
   readonly s: Awaited<ReturnType<typeof f.setup>>;
   readonly clock: { now: number };
+  /** Resolves once `cond` holds, checked now and after each `worker.exit` the pool sends (no clock). */
+  exited(cond: () => boolean): Promise<void>;
   /** Submits without waiting. */
   start(op: Record<string, unknown>, o?: RunOpts): Promise<JobView>;
   submit(op: Record<string, unknown>, o?: RunOpts): Promise<JobView>;
@@ -59,7 +62,17 @@ async function rig(packages: object[], opts: { cpu?: boolean } = {}): Promise<Ri
   const clock = { now: Date.now() };
   const tables = new PluginTables(f.control);
   const host = makePluginHost({ serverData, control: f.control, tables, audit: new Audit(f.control, () => f.now), clock: () => clock.now });
-  const sink = memorySink();
+  // The pool's `worker.exit`, sent in the step that drops the worker from `workers().warm` (after
+  // its process has exited): what a test waits on for a process to be gone (#1036), not the clock.
+  const recorded = memorySink();
+  const exitWake: (() => void)[] = [];
+  const sink: typeof recorded = {
+    ...recorded,
+    workerExit: (e) => {
+      recorded.workerExit(e);
+      for (const wake of exitWake.splice(0)) wake();
+    },
+  };
   const engine = await Effect.runPromise(
     buildJobEngine(serverData, {
       testKinds: false,
@@ -81,6 +94,9 @@ async function rig(packages: object[], opts: { cpu?: boolean } = {}): Promise<Ri
     sink,
     s,
     clock,
+    async exited(cond) {
+      while (!cond()) await new Promise<void>((wake) => exitWake.push(wake));
+    },
     start: (op, o = {}) =>
       run(
         engine.submit(PERSON, {
@@ -121,15 +137,9 @@ const exists = (pid: number): boolean => {
     return false;
   }
 };
-/**
- * Whether `pid` is still there once its stop has had time: every caller expects it gone, so this
- * waits for the exit (it is reaped just after the pool lets it go). Bounded by 2 s on a quiet
- * machine (FIN_STRICT_TIMING), else by the test's own timeout: under load the stop (exit drain,
- * then the kill after `killWaitMs`) took longer than 2 s and the test failed (1 Dec queue run).
- */
+/** Whether `pid` is still there once the wait for its exit gives up (it is reaped just after the pool lets it go). */
 const alive = async (pid: number): Promise<boolean> => {
-  const end = deadline(2_000);
-  while (exists(pid) && Date.now() < end) await new Promise((x) => setTimeout(x, 20));
+  await until(() => !exists(pid)).catch(() => undefined);
   return exists(pid);
 };
 
@@ -162,7 +172,7 @@ describe("enable and disable", () => {
     // job waits behind it, queued. Its warm job runs (warm dispatches overrun the pool).
     const holder = await r.start({ op: "sleep", ms: 15_000 }, { priority: "normal", id: OTHER });
     const running = await r.start({ op: "sleep", ms: 10_000 });
-    for (let i = 0; i < 200 && ((await run(r.engine.get(holder.id))).state !== "running" || (await run(r.engine.get(running.id))).state !== "running"); i++) await new Promise((x) => setTimeout(x, 20));
+    await until(async () => (await run(r.engine.get(holder.id))).state === "running" && (await run(r.engine.get(running.id))).state === "running");
     const queued = await r.start({ op: "pid" }, { priority: "normal" });
     expect((await run(r.engine.get(queued.id))).state).toBe("queued");
     const tmp = keyTmpDir(realpathSync(f.serverData), personKey(r, ID));
@@ -228,7 +238,7 @@ describe("crash loop", () => {
     expect(r.s.tables.installedOne(ID)?.state).toBe("active");
     r.clock.now += 1;
     expect((await r.submit({ op: "crash" }, { priority: "normal" })).error?.code).toBe("PLUGIN_CRASHED");
-    for (let i = 0; i < 100 && r.s.tables.installedOne(ID)?.state !== "crashLoop"; i++) await new Promise((x) => setTimeout(x, 20));
+    await until(() => r.s.tables.installedOne(ID)?.state === "crashLoop");
     expect(r.s.tables.installedOne(ID)).toMatchObject({ enabled: true, state: "crashLoop", problem: "PLUGIN_CRASH_LOOP" });
     expect(r.s.rows().filter((x) => x.kind === "plugin.crashLoop")).toMatchObject([{ principalKind: "system", outcome: "ok", code: "PLUGIN_CRASH_LOOP", details: { pluginId: ID, version: "1.0.0", auto: true } }]);
     expect((await r.submit({ op: "pid" })).error?.code).toBe("PLUGIN_CRASH_LOOP");
@@ -245,20 +255,23 @@ describe("crash loop", () => {
     const other = (await r.echo({ op: "pid" }, { project: "p1" })).pid as number;
     // Another plugin holds the cpu slot; this plugin's cold job waits behind it.
     const holder = await r.start({ op: "sleep", ms: 15_000 }, { priority: "normal", id: OTHER });
-    for (let i = 0; i < 200 && (await run(r.engine.get(holder.id))).state !== "running"; i++) await new Promise((x) => setTimeout(x, 20));
+    await until(async () => (await run(r.engine.get(holder.id))).state === "running");
     const queued = await r.start({ op: "pid" }, { priority: "normal" });
     // Three warm crashes (warm dispatches overrun the pool), each on a fresh process.
     for (let i = 0; i < 3; i++) expect((await r.submit({ op: "crash" })).error?.code).toBe("PLUGIN_CRASHED");
-    for (let i = 0; i < 100 && (await run(r.engine.get(queued.id))).state === "queued"; i++) await new Promise((x) => setTimeout(x, 20));
+    // The crash loop fails the queued job: its end, waited for.
+    const [failed] = await run(r.engine.wait([queued.id], { timeoutMs: guardMs(20_000) }));
     expect(r.s.tables.installedOne(ID)?.state).toBe("crashLoop");
-    expect(await run(r.engine.get(queued.id))).toMatchObject({ state: "failed", error: { code: "PLUGIN_CRASH_LOOP" } });
+    expect(failed).toMatchObject({ state: "failed", error: { code: "PLUGIN_CRASH_LOOP" } });
     expect((await run(r.engine.get(holder.id))).state).toBe("running");
-    // The idle process of another key of the plugin is stopped too.
-    expect(await alive(other)).toBe(false);
-    // A retiring process leaves the table once it has exited, which takes a while on Windows.
+    // The idle process of another key of the plugin is stopped too. It is asked to shut down and
+    // killed only after the retire grace (`RETIRE_GRACE_MS`), so on a loaded host that takes as
+    // long as the grace (#1036): the test waits for the pool's `worker.exit` of each of the
+    // plugin's workers, and then for the process, whose group the pool kills as it lets the
+    // worker go (its parent reaps it just after).
     const mine = () => plugin(r).filter((w) => bareKey(w.key).startsWith(`${ID}@`));
-    for (let i = 0; process.platform === "win32" && i < 100 && mine().length > 0; i++) await new Promise((x) => setTimeout(x, 20));
-    expect(mine()).toEqual([]);
+    await r.exited(() => mine().length === 0);
+    await until(() => !exists(other));
     await run(r.engine.cancel(holder.id));
   });
 
@@ -270,7 +283,8 @@ describe("crash loop", () => {
     await run(r.s.life.disable(ID));
     await run(r.s.life.enable(ID));
     await r.submit({ op: "crash" }, { priority: "normal" });
-    await new Promise((x) => setTimeout(x, 200));
+    // No wait: the crash loop counts a crash in the engine's `onDone`, before `engine.wait` of the
+    // job returns, so the third crash (the first of the new count) has been counted by now.
     expect(r.s.tables.installedOne(ID)?.state).toBe("active");
   });
 
@@ -279,7 +293,7 @@ describe("crash loop", () => {
     await r.install();
     await run(r.s.life.enable(ID));
     for (let i = 0; i < 3; i++) await r.submit({ op: "crash" }, { priority: "normal" });
-    for (let i = 0; i < 100 && r.s.tables.installedOne(ID)?.state !== "crashLoop"; i++) await new Promise((x) => setTimeout(x, 20));
+    await until(() => r.s.tables.installedOne(ID)?.state === "crashLoop");
     expect(r.s.tables.installedOne(ID)?.state).toBe("crashLoop");
     // Only the owner's enable clears it (an agent or `local` cannot: 8A's human-only rule).
     await run(r.s.h["plugin.enable"]({ id: ID }, as(CONSOLE)));
@@ -317,7 +331,7 @@ describe("updates", () => {
     await run(r.s.life.enable(ID));
     f.publish(r.s.reg, { packages: [probe("1.0.1")] });
     const running = await r.start({ op: "sleep", ms: 1500 });
-    for (let i = 0; i < 100 && (await run(r.engine.get(running.id))).state !== "running"; i++) await new Promise((x) => setTimeout(x, 20));
+    await until(async () => (await run(r.engine.get(running.id))).state === "running");
     await r.install({ update: true });
     const [done] = await run(r.engine.wait([running.id], { timeoutMs: 10_000 }));
     expect(done?.state, JSON.stringify(done?.error)).toBe("succeeded");
@@ -329,7 +343,7 @@ describe("updates", () => {
     await r.install();
     await run(r.s.life.enable(ID));
     for (let i = 0; i < 3; i++) await r.submit({ op: "crash" }, { priority: "normal" });
-    for (let i = 0; i < 100 && r.s.tables.installedOne(ID)?.state !== "crashLoop"; i++) await new Promise((x) => setTimeout(x, 20));
+    await until(() => r.s.tables.installedOne(ID)?.state === "crashLoop");
     f.publish(r.s.reg, { packages: [probe("1.0.1")] });
     await r.install({ update: true });
     expect(r.s.tables.installedOne(ID)).toMatchObject({ version: "1.0.1", enabled: true, state: "crashLoop", problem: "PLUGIN_CRASH_LOOP" });
