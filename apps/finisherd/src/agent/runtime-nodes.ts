@@ -95,14 +95,18 @@ export interface RoleChange {
   readonly pinned: boolean;
 }
 
-/** Whether `sessionId`'s recorded role hash differs from the role loaded in `roles` now; undefined when unchanged or unrecorded. */
+/**
+ * Whether `sessionId`'s recorded role hash differs from the role loaded in `roles` now; undefined
+ * when unchanged or unrecorded. A pin that does not read back counts as the role being gone (no
+ * `currentSha256`), whatever is loaded: the session has no role then (`RoleCatalogue.ofSession`).
+ */
 export function roleChangeOf(sessionId: string, store: Pick<AgentStore, "roleRecords">, roles: RoleCatalogue): RoleChange | undefined {
   const rec = store.roleRecords.of(sessionId);
   if (rec === undefined) return undefined;
-  const current = roles.byId(rec.id);
+  const snapshot = store.roleRecords.snapshotOf(sessionId);
+  const current = snapshot === "corrupt" ? undefined : roles.byId(rec.id);
   if (current !== undefined && current.sha256 === rec.sha256) return undefined;
-  const pinned = store.roleRecords.snapshotOf(sessionId) !== undefined;
-  return { roleId: rec.id, recordedSha256: rec.sha256, ...(current === undefined ? {} : { currentSha256: current.sha256 }), pinned };
+  return { roleId: rec.id, recordedSha256: rec.sha256, ...(current === undefined ? {} : { currentSha256: current.sha256 }), pinned: snapshot !== undefined };
 }
 
 /** `agent.session.resume`'s `roleChange`: whether the session keeps its pinned definition, and whether its role is here at all. */

@@ -217,6 +217,32 @@ describe("a session's role pinned at start (agent 0025 roleSnapshot)", () => {
   });
 });
 
+describe("an unreadable pin", () => {
+  test("corrupt_snapshot_reported_unavailable: every call is denied and resume says the role is unavailable, not kept", async () => {
+    const v1 = roleDef("cutter", { rules: [] });
+    const packs = mutablePacks([{ pack: PACK, source: "registry", roles: [v1] }]);
+    const { local, projectId } = await boot(packs.content);
+    const { session, client } = await startRunning(local, projectId, ROLE);
+    const db = new DatabaseSync(controlDbPath(serverData));
+    try {
+      db.prepare("UPDATE sessions SET roleSnapshot = '{' WHERE id = ?").run(session.id);
+    } finally {
+      db.close();
+    }
+    // The role is unchanged and loaded, but the pin does not read back: fails closed.
+    expect(errOf(await checkpoint(client, projectId, session.rootBranch!, 1))).toMatchObject(UNREADABLE);
+    await interrupt(local, session.id);
+    const resumed = ok<{ sessionInfo: Session; notice?: string; roleChange?: unknown }>(await local.call("agent.session.resume", { sessionId: session.id, prompt: "continue" }));
+    expect(resumed.notice).toBe("roleChanged");
+    expect(resumed.roleChange).toEqual({ pinned: true, available: false });
+    const line = sessionControlLine(resumed as never, "resume").err ?? "";
+    expect(line).toMatch(/every call is denied/);
+    expect(line).not.toMatch(/keeps the definition/);
+    await expect.poll(() => server!.core.store.get(session.id)?.status, { timeout: 8000 }).toBe("running");
+    expect(roleNotices(session.id)).toEqual([{ roleChanged: { roleId: ROLE, recordedSha256: canonicalSha256(JSON.stringify(v1)), pinned: true } }]);
+  });
+});
+
 describe("agent migration 0025 (rollback)", () => {
   test("a_reader_at_24_is_refused: a server that does not pin roles never opens a database whose sessions rely on it", async () => {
     const agent = CONTROL_CHAINS.get("agent")!;
