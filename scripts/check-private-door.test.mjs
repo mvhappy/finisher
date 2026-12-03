@@ -1,7 +1,7 @@
 // fc §2.4 gate 3, no private door (P0 Task 1): each rule on a small tree, then the repository.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -229,6 +229,13 @@ test("rows_match_spec_table", () => {
 test("real_tree_passes", () => {
   const root = fileURLToPath(new URL("..", import.meta.url));
   assert.deepEqual(check(root), []);
+});
+
+test("real_tree_has_no_debts", () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const allow = JSON.parse(readFileSync(join(root, "scripts", "private-door-allow.json"), "utf8"));
+  const leftover = allow.entries.filter((e) => e.row === "debt" && (e.rule === "content" || /^P0 Task (9|11)\b/.test(e.closes ?? "")));
+  assert.deepEqual(leftover, [], "the allow-list holds no content debt or debt closing P0 Task 9 or Task 11");
 });
 
 // Rust (P0 Task 2): the source enums the fixtures declare, where the gate looks for them.

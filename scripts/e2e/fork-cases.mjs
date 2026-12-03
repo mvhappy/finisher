@@ -132,12 +132,15 @@ export function guideTopicDiff(orig, fork, { from, to }) {
 
 /**
  * Two `agent.savedPrompt.list` rows from a pack and its fork: equal once the fork's pack id is
- * read as the original's, with the fork's `id` naming `to`.
+ * read as the original's, with the fork's `id` naming `to`. `packSource` (bundled vs registry:
+ * `whatItIs`) is provenance, asserted by the scenario rather than compared here.
  */
 export function savedPromptDiff(orig, fork, { from, to }) {
   const out = [];
   if (typeof fork?.id !== "string" || !fork.id.startsWith(`${to}:`)) out.push(`id: the fork's is ${JSON.stringify(fork?.id)}, not ${to}:…`);
-  return [...out, ...differences(orig, retargeted(fork, { from: to, to: from }))].sort();
+  const { packSource: _a, ...a } = orig ?? {};
+  const { packSource: _b, ...b } = fork ?? {};
+  return [...out, ...differences(a, retargeted(b, { from: to, to: from }))].sort();
 }
 
 /**
@@ -172,4 +175,24 @@ export function agentSessionDiff(orig, fork, { from, to, prompted = false }) {
     title: s?.title,
   });
   return [...out, ...differences(pick(orig), pick(retargeted(fork, { from: to, to: from })))].sort();
+}
+
+/**
+ * What `fin-agent-fakes` (`fake-claude`) observed when two sessions started from a pack's role
+ * and its fork's (`{systemPromptSha256, tools, disallowedTools?}`): the same 64-hex system prompt
+ * hash and non-empty tool list (and disallowed tools, when present). Missing or empty fields are
+ * differences so two empty observations never compare vacuously equal.
+ */
+export function agentLaunchDiff(orig, fork) {
+  const out = [];
+  for (const [who, l] of [["the original's", orig], ["the fork's", fork]]) {
+    if (typeof l?.systemPromptSha256 !== "string" || !HEX64.test(l.systemPromptSha256)) out.push(`${who} launch has no 64-hex systemPromptSha256`);
+    if (!Array.isArray(l?.tools) || l.tools.length === 0) out.push(`${who} launch has no tools`);
+  }
+  const pick = (l) => ({
+    systemPromptSha256: l?.systemPromptSha256,
+    tools: l?.tools,
+    ...(orig?.disallowedTools === undefined && fork?.disallowedTools === undefined ? {} : { disallowedTools: l?.disallowedTools }),
+  });
+  return [...out, ...differences(pick(orig), pick(fork))].sort();
 }

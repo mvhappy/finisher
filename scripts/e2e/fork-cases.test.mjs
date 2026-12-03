@@ -2,7 +2,7 @@
 // its fork must agree on, and the provenance differences the scenario asserts instead.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agentSessionDiff, aliasedTemplates, commandResultsDiff, findingsDiff, guideTopicDiff, renderCheckDiff, renderReportDiff, retargeted, savedPromptDiff, styleRecordsDiff } from "./fork-cases.mjs";
+import { agentLaunchDiff, agentSessionDiff, aliasedTemplates, commandResultsDiff, findingsDiff, guideTopicDiff, renderCheckDiff, renderReportDiff, retargeted, savedPromptDiff, styleRecordsDiff } from "./fork-cases.mjs";
 
 const FROM = "@finisher/captions-basic";
 const TO = "@e2e/captions-basic";
@@ -175,6 +175,9 @@ test("agent_content_consumers_equal_but_pack_id", () => {
   assert.deepEqual(savedPromptDiff(prompt(AGENT.from), prompt(AGENT.from), AGENT), ['id: the fork\'s is "@example/agent-content:tighten-pacing", not @e2e/agent-content:…']);
   assert.deepEqual(savedPromptDiff(prompt(AGENT.from), prompt(AGENT.to, { mode: "plan" }), AGENT), ['mode: "draft" ≠ "plan"']);
 
+  // Provenance (`packSource`: bundled vs registry) is asserted by the scenario, not a behaviour difference.
+  assert.deepEqual(savedPromptDiff(prompt(AGENT.from, { packSource: "bundled" }), prompt(AGENT.to, { packSource: "registry" }), AGENT), []);
+
   const hex = (c) => c.repeat(64);
   const session = (pack, extra = {}) => ({
     id: `s-${pack}`,
@@ -201,5 +204,27 @@ test("agent_content_consumers_equal_but_pack_id", () => {
   assert.deepEqual(agentSessionDiff(session(AGENT.from, unprompted), session(AGENT.to, unprompted), { ...AGENT, prompted: true }), [
     "the fork's session has no prompt id and 64-hex promptSha256",
     "the original's session has no prompt id and 64-hex promptSha256",
+  ]);
+});
+
+test("agent_launch_equal_prompt_hash_and_tools", () => {
+  const hash = (c) => c.repeat(64);
+  const launch = (extra = {}) => ({
+    systemPromptSha256: hash("a"),
+    tools: ["Read", "Edit", "Write", "Glob", "Grep", "Bash", "Skill"],
+    disallowedTools: ["Task", "Agent"],
+    ...extra,
+  });
+  assert.deepEqual(agentLaunchDiff(launch(), launch()), []);
+  // Different system prompt hash or tool list fails.
+  assert.deepEqual(agentLaunchDiff(launch(), launch({ systemPromptSha256: hash("b") })), [`systemPromptSha256: "${hash("a")}" ≠ "${hash("b")}"`]);
+  assert.deepEqual(agentLaunchDiff(launch(), launch({ tools: ["Read", "Bash"] })), ['tools.length: 7 ≠ 2', 'tools[1]: "Edit" ≠ "Bash"']);
+  assert.deepEqual(agentLaunchDiff(launch(), launch({ disallowedTools: ["Task"] })), ["disallowedTools.length: 2 ≠ 1"]);
+  // Missing or empty fields never compare vacuously equal.
+  assert.deepEqual(agentLaunchDiff({ systemPromptSha256: undefined, tools: [] }, { systemPromptSha256: undefined, tools: [] }), [
+    "the fork's launch has no 64-hex systemPromptSha256",
+    "the fork's launch has no tools",
+    "the original's launch has no 64-hex systemPromptSha256",
+    "the original's launch has no tools",
   ]);
 });

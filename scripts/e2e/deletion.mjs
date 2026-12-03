@@ -11,14 +11,15 @@
 //      `fin style add --from @finisher/captions-basic:bold` is PLUGIN_DISABLED, the fix saying
 //      to enable the plugin; `fin render --check` (no template, and `--template av1-web`) is
 //      NAME_UNQUALIFIED naming `@finisher/formats` to enable (P0 Task 8: no kernel template);
-//      `fin guide timeline-basics` is NAME_UNQUALIFIED naming `@finisher/agents` to enable (P0
-//      Task 10: the host keeps no topic, role or prompt);
+//      `fin guide timeline-basics` and `agent.session.start` are NAME_UNQUALIFIED naming
+//      `@finisher/agents` to enable (P0 Tasks 10–11: the host keeps no topic, role or prompt);
 //   4. each feature returns, no restart: captions-basic enabled, the same `style add` succeeds
 //      and the frame is the same; formats enabled, `fin render --check --template av1-web`
 //      checks `@finisher/formats:av1-web` and, with a GPU adapter, a second of the clip renders
 //      through it; agents enabled, `fin guide timeline-basics` serves `@finisher/agents:timeline-basics`
-//      (P0 Task 11 widens this leg to sessions); speech's return is `speech.mjs` step 8 (analysis refused while
-//      it is off, a cache hit once it is on again), named here and not repeated;
+//      and `agent.session.start` starts an editor session on `@finisher/agents:editor`; speech's return
+//      is `speech.mjs` step 8 (analysis refused while it is off, a cache hit once it is on again),
+//      named here and not repeated;
 //   5. the server's pid is the same from step 2's restart onward.
 // Every bundled row needs a return leg in `deletion-lib.mjs` (`RETURN_LEGS`): a new bundled pack
 // fails this scenario, naming the plugin, until it has one (P0 Decision 6). The look needs a GPU
@@ -27,7 +28,9 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ROOT, assertEqual, consoleCall, fin, finRaw, live, log, removeTmp, scenarioTmp, socketCall, startServer, stopServer } from "./lib.mjs";
+import { FIN, ROOT, assertEqual, consoleCall, fin, finRaw, live, log, proveConnection, removeTmp, scenarioTmp, socketCall, startServer, stopServer } from "./lib.mjs";
+import { waitSession } from "./agent-lib.mjs";
+import { startModelServer } from "./agent-model.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
 import { tagOf, tagged } from "./ids.mjs";
 import { blessing, filesDigest, machineClass, readPng, TIMELINE_SIZE } from "./look-lib.mjs";
@@ -41,6 +44,7 @@ const need = (cond, what) => {
 const CAPTIONS = "@finisher/captions-basic";
 const FORMATS = "@finisher/formats";
 const AGENTS = "@finisher/agents";
+const MODEL = "e2e-deletion-model";
 const GOLDEN = join(ROOT, "scripts", "e2e", "deletion-golden", "look.json");
 const WORDS = [
   { text: "Morning", start: "0", end: "0.6" },
@@ -76,6 +80,23 @@ function checkGolden(frame) {
   else assertEqual(frame.sha256, entry.sha256, "the frame's hash against its recorded one");
 }
 
+/** Calls `tag` as console with a challenge code and returns the refused FinError (throws if it succeeded). */
+async function consoleFail(server, tag, payload) {
+  const conn = await proveConnection(server, "console");
+  try {
+    const ch = await conn.call("console.challenge", {});
+    if (ch._tag !== "Success") throw new Error(`console.challenge failed: ${JSON.stringify(ch)}`);
+    const exit = await conn.call(tag, { ...payload, challenge: ch.value.code });
+    if (exit._tag === "Success") throw new Error(`${tag} succeeded when a refusal was expected: ${JSON.stringify(exit.value)}`);
+    const reasons = Array.isArray(exit.cause) ? exit.cause : (exit.cause?.reasons ?? []);
+    const err = reasons.find((r) => r._tag === "Fail")?.error ?? exit.cause?.error;
+    if (err === undefined) throw new Error(`${tag} failed without a FinError: ${JSON.stringify(exit)}`);
+    return err;
+  } finally {
+    conn.close();
+  }
+}
+
 export async function run() {
   const started = Date.now();
   const tmp = scenarioTmp("finisher-e2e-deletion-");
@@ -83,9 +104,11 @@ export async function run() {
   const sd = join(tmp, "s");
   const film = join(tmp, "film");
   mkdirSync(sd, { recursive: true, mode: 0o700 });
-  writeFileSync(join(sd, "settings.json"), `${JSON.stringify(withAgentsOff({ fonts: { autoFetch: false } }))}\n`);
+  writeFileSync(join(sd, "settings.json"), `${JSON.stringify(withAgentsOff({ agents: { finPath: FIN }, fonts: { autoFetch: false } }))}\n`);
   let server;
+  let models;
   try {
+    models = await startModelServer({ model: MODEL, respond: () => ({ text: "Done." }) });
     step(1, "every bundled plugin disabled by the owner");
     server = await startServer(sd);
     const list = async () => socketCall(server, "plugin.list", {}, "console");
@@ -110,10 +133,11 @@ export async function run() {
     server = await startServer(sd);
     const pid = server.info.pid;
     await check("after the restart");
+    await consoleCall(server, "agent.local.set", { endpoint: models.baseUrl });
     log(`finisherd pid ${pid} from here on`);
 
     step(3, "the kernel alone: a project, primitive edits, view, look, and the disabled pack's refusal");
-    fin(sd, tmp, ["project", "create", film, "--name", "Deletion"]);
+    const projectId = fin(sd, tmp, ["project", "create", film, "--name", "Deletion"]).project.projectId;
     const f = (args) => fin(sd, film, args);
     const clipFile = join(film, "a.mp4");
     makeClip(clipFile);
@@ -155,6 +179,10 @@ export async function run() {
     const guideOff = finRaw(sd, film, ["guide", "timeline-basics"]).json?.error;
     assertEqual([guideOff?.code, guideOff?.details?.kind, guideOff?.details?.name], ["NAME_UNQUALIFIED", "skill", "timeline-basics"], "fin guide timeline-basics with agents disabled");
     need((guideOff.fix ?? "").includes(`enable ${AGENTS}`), `the fix names enabling ${AGENTS}: ${JSON.stringify(guideOff)}`);
+    const sessionReq = { projectId, provider: "local", model: MODEL, mode: "draft", prompt: "check" };
+    const sessionOff = await consoleFail(server, "agent.session.start", sessionReq);
+    assertEqual([sessionOff.code, sessionOff.details?.kind, sessionOff.details?.name], ["NAME_UNQUALIFIED", "role", "editor"], "agent.session.start with agents disabled");
+    need((sessionOff.fix ?? "").includes(`enable ${AGENTS}`), `the fix names enabling ${AGENTS}: ${JSON.stringify(sessionOff)}`);
 
     step(4, "each feature returns with no restart");
     log(`${CAPTIONS}: ${RETURN_LEGS[CAPTIONS].text}`);
@@ -175,6 +203,10 @@ export async function run() {
     log(`${AGENTS}: ${RETURN_LEGS[AGENTS].text}`);
     assertEqual((await consoleCall(server, "plugin.enable", { id: AGENTS })).installed.enabled, true, "agents enabled");
     assertEqual(f(["guide", "timeline-basics"]).topic.slug, `${AGENTS}:timeline-basics`, "fin guide timeline-basics with agents on");
+    const sessionStarted = await consoleCall(server, "agent.session.start", sessionReq);
+    const sessionDone = await waitSession(server, sessionStarted.sessionInfo.id, ["idle", "interrupted", "ended"]);
+    assertEqual([sessionDone.status, sessionDone.role, sessionDone.roleId], ["idle", "editor", `${AGENTS}:editor`], "agent.session.start with agents on (no restart)");
+    need(models.requests().length > 0, "the returned agent session made no model request");
     for (const r of plan.rows.filter((r) => r.id !== CAPTIONS && r.id !== FORMATS && r.id !== AGENTS)) {
       const leg = RETURN_LEGS[r.id];
       log(`${r.id}: its return is the ${leg.scenario} scenario${leg.step === undefined ? "" : `'s step ${leg.step}`} (${leg.scenario}.mjs), not repeated here`);
@@ -187,6 +219,7 @@ export async function run() {
     log(`deletion: ok in ${((Date.now() - started) / 1000).toFixed(1)}s`);
   } finally {
     if (server) await stopServer(server);
+    await models?.close();
     removeTmp(tmp);
   }
 }
