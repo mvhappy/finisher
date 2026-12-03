@@ -71,7 +71,7 @@ afterAll(() => {
 const select = (json: string) => registry.uiSelection(json);
 
 function snapshot(over: Partial<Snapshot> = {}): Snapshot {
-  return { kernel: KERNEL_KEYS, server: {}, user: {}, managed: {}, ...over };
+  return { kernel: KERNEL_KEYS, packs: [], server: {}, user: {}, managed: {}, activeProfiles: [], ...over };
 }
 
 const inProject: AppearanceAsk = { projectId: "p1", base: "light", packs: [PACK], surfaces: ["@acme/brand:looks", "inspector"] };

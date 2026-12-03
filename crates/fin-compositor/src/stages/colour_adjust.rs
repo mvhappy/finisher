@@ -97,8 +97,8 @@ impl ColourAdjust {
 
 /// The registry's range and default of `colorAdjust.<name>`: `(min, max, default)`.
 fn spec(name: &str) -> (f64, f64, f64) {
-    match find(&ScopeOf::Effect { kind: KIND }, name).map(|s| (s.ty, s.default)) {
-        Ok((ParamType::Number { min, max }, DefaultValue::Number(n))) => (min, max, n),
+    match find(&ScopeOf::Effect { kind: KIND }, name).map(|s| (&s.ty, &s.default)) {
+        Ok((ParamType::Number { min, max }, DefaultValue::Number(n))) => (*min, *max, *n),
         other => unreachable!("colorAdjust.{name} is a number with a default: {other:?}"),
     }
 }

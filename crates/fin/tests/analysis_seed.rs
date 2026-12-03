@@ -5,7 +5,7 @@
 //! project, so the asset needs evidence it holds the file (Gitea #684): a real file whose
 //! fingerprint its record holds (the live check), or a probe this server ran.
 
-mod support;
+use crate::support;
 
 use std::io::{BufRead, BufReader, Write};
 #[cfg(unix)]

@@ -11,10 +11,11 @@
 //
 // The check sits where every job is admitted: the job engine's submit (`jobs/submit.ts`) asks
 // `agentJobPolicy` for each job an `agent` owner submits, so `jobs.submit` and every typed RPC
-// that submits (`media.render`, `media.look`, `media.listen`, …) meet it alike. The chain asks
-// it too, ahead of the scope escalations, for the RPCs that name their kind (`planRefusal`:
-// `media.render`, `jobs.submit`), so a plan session's `media.render --out` is the mode's refusal,
-// not a missing `project.write`, and nothing (a preflight, `PreRender`) runs first.
+// that submits (`media.render`, `media.look`, `media.listen`, `plugin.file.run`, …) meet it alike.
+// The chain asks it too, ahead of the scope escalations, for the RPCs that name their kind
+// (`planRefusal`: `media.render`, `plugin.file.run`, `jobs.submit`), so a plan session's
+// `media.render --out` or `plugin.file.run` is the mode's refusal, not a missing `project.write`,
+// and nothing (a preflight, `PreRender`, file staging) runs first.
 // A refusal is `MODE_FORBIDS {mode, command}` (exit 7), `command` the kind's registry name.
 // `workspace.gc` (7G Task 11) is a plan session's `MODE_FORBIDS` here too: it deletes files; and
 // `models.fetch` (owner, 2026-11-27): plan mode never downloads a model.
@@ -24,6 +25,7 @@ import { finError } from "../errors.ts";
 import type { JobAdmission } from "../jobs/api.ts";
 import { ANALYZE_KIND } from "../jobs/kinds/analyze.ts";
 import { COMMAND_KIND } from "../jobs/kinds/plugin.command.ts";
+import { FILE_KIND } from "../jobs/kinds/plugin.file.ts";
 import { HOOK_KIND } from "../jobs/kinds/plugin.hook.ts";
 import { commandsOf } from "./command-of.ts";
 import { egressAdmission } from "./egress-authorization.ts";
@@ -49,7 +51,7 @@ export function kindCommand(kind: string): string {
 
 function modeForbids(mode: Session["mode"], kind: string): FinError {
   const command = kindCommand(kind);
-  return finError("MODE_FORBIDS", `a ${mode} session cannot run ${command}: its jobs only read`, { mode, command, kind }, "Look, listen and transcribe from plan; render from a draft or auto session.");
+  return finError("MODE_FORBIDS", `a ${mode} session cannot run ${command}: its jobs only read`, { mode, command, kind }, "Look, listen and transcribe from plan; render or run file commands from a draft or auto session.");
 }
 
 /** The kinds the plugin host submits for a session (`via`): admitted past the mode (module docs). */
@@ -61,17 +63,18 @@ function refusal(session: Session | undefined, kind: string): FinError | undefin
 }
 
 /**
- * [`JobAdmission`] over the agent sessions (`jobs/submit.ts` asks it for every `agent` owner's
- * job): the mode's refusal, then an agent's plugin job without its egress check
+ * [`JobAdmission`] over the agent sessions (`jobs/submit.ts` asks it for every owner's
+ * job): the mode's refusal, then a plugin job of an agent's or an MCP client's without its egress check
  * (`egress-authorization.ts` `egressAdmission`, 8J Task 4 review).
  */
 export function agentJobPolicy(sessions: { get(id: string): Session | undefined }): JobAdmission {
   return (owner, job) => (!isAgentSession(owner) || (job.via !== undefined && HOSTED_KINDS.has(job.kind)) ? undefined : refusal(sessions.get(owner.id), job.kind)) ?? egressAdmission(owner, job);
 }
 
-/** The kind an RPC submits, when it names one: `media.render`'s, a `jobs.submit`'s `kind`. */
+/** The kind an RPC submits, when it names one: `media.render`'s, `plugin.file.run`'s, a `jobs.submit`'s `kind`. */
 function rpcKind(tag: FinRpcTag, payload: unknown): string | undefined {
   if (tag === "media.render") return "media.render";
+  if (tag === "plugin.file.run") return FILE_KIND;
   if (tag !== "jobs.submit") return undefined;
   const kind = (payload as { kind?: unknown } | null)?.kind;
   return typeof kind === "string" ? kind : undefined;

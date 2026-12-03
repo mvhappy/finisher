@@ -25,10 +25,11 @@ use unix as os;
 use windows as os;
 
 pub use commit::{
-    CommitCancel, CommitOptions, commit_output, commit_output_copy, commit_output_no_replace,
-    commit_output_with,
+    CommitCancel, CommitOptions, Expect, commit_output, commit_output_copy,
+    commit_output_identified, commit_output_no_replace, commit_output_with, confined_entry_exists,
+    open_confined_for_read, remove_confined, remove_matching_confined, sweep_export_temporaries,
 };
-pub(crate) use commit::{Plan, copy_exact, temp_name};
+pub(crate) use commit::{Plan, copy_exact, is_temp_name_for, temp_name};
 pub use input::{read_checked, write_input_from};
 
 /// Whether this process runs in an AppContainer (Windows, #870).
@@ -83,6 +84,13 @@ pub(crate) fn open_checked(path: &Path, cap: u64, mode: Mode) -> Result<Opened, 
     let opened = os::open(path, mode).map_err(|f| to_error(path, f))?;
     check_file(&opened.facts, cap).map_err(|f| to_error(path, f))?;
     Ok(opened)
+}
+
+/// `create_new` for a host input (`write_input_from`): on Windows its handle also holds
+/// `DELETE`, so a refused input is discarded through it (`os::discard`).
+pub(crate) fn create_new_input(path: &Path) -> Result<Opened, CoreError> {
+    check_path(path).map_err(|f| to_error(path, f))?;
+    os::create_input(path).map_err(|f| to_error(path, f))
 }
 
 /// Creates `path` (it must not exist; no segment may be a link), read-write, mode 0600.
@@ -232,6 +240,9 @@ pub(crate) fn io_refusal(path: &Path, e: &std::io::Error) -> CoreError {
 pub(crate) fn to_error(path: &Path, f: Fail) -> CoreError {
     let file = path.display().to_string();
     let mut details = json!({ "file": file, "reason": f.reason.as_str() });
+    if f.cleanup_failed {
+        details["cleanup"] = json!("failed");
+    }
     if let Some(e) = &f.cause {
         details["cause"] = json!(
             e.raw_os_error()

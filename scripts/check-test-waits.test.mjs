@@ -102,3 +102,21 @@ test("a base that is not a commit fails with a reason", () => {
   assert.equal(bad.code, 1);
   assert.match(bad.out, /FIN_GATE_BASE=no-such-ref does not name a commit/);
 });
+
+test("waits added before the gate existed are not counted against a base older than the gate (#228)", () => {
+  // An old base (no gate yet); a landing adds a wait; then the gate lands; then a change adds none.
+  const r = repo({ "packages/a/test/x.test.ts": "it('x', () => {});\n" });
+  writeFileSync(join(r.root, "packages/a/test/x.test.ts"), "await sleep(20);\n");
+  r.git("commit", "-q", "-am", "a landing before the gate adds a wait");
+  mkdirSync(join(r.root, "scripts"), { recursive: true });
+  writeFileSync(join(r.root, "scripts/check-test-waits.mjs"), "// the gate\n");
+  r.git("add", "-A");
+  r.git("commit", "-q", "-m", "the gate lands");
+  const old = gateAt(r);
+  assert.equal(old.code, 0, old.out);
+  // A wait added after the gate still fails against that old base.
+  writeFileSync(join(r.root, "packages/a/test/x.test.ts"), "await sleep(20);\nawait sleep(30);\n");
+  const now = gateAt(r);
+  assert.equal(now.code, 1, now.out);
+  assert.match(now.out, /x\.test\.ts: 2 wall-clock waits, 1 before this change/);
+});

@@ -64,8 +64,17 @@ export declare function pathAcl(path: string): PathAclRead;
  * and on any OS but macOS (finisherd reads Linux's table itself; Windows needs none).
  */
 export declare function mountPoints(): string[];
-/** The `agent` profile's deny-read list for a session input on `os` ("linux"/"macos"/"windows", or Node's "darwin"/"win32"), before a CLI's own home is lifted; throws for any other OS (owner 2026-11-15). */
+/** The `agent` profile's deny-read list for a session input on this host's `os` ("linux"/"macos"/"windows", or Node's "darwin"/"win32"), before a CLI's own home is lifted. Throws (`InvalidArg`) for another OS, a path this host cannot name (relative, another OS's) or a deny that cannot be resolved (owner 2026-11-15, #874). */
 export declare function sandboxAgentDenyRead(os: string, input: AgentInput): string[];
+
+/** The kind of entry a deny path comes from (`fin_sandbox::profile::DenySource`). */
+export type DenySource = "serverData" | "sensitive" | "cliHome" | "secretFile" | "claudeProject";
+
+/** `sandboxAgentDenyRead` with each path's kind of entry, each `(path, source)` once: the unconfined guard leaves the CLI-home rule only `cliHome` entries (#874). Throws as that does. */
+export declare function sandboxAgentDenyEntries(os: string, input: AgentInput): { path: string; source: DenySource }[];
+
+/** @internal `test-hooks` builds only: another OS's deny entries as written, nothing checked against this host nor resolved (a stubbed Windows on a POSIX host). */
+export declare const sandboxAgentDenyEntriesAsWrittenForTest: typeof sandboxAgentDenyEntries | undefined;
 
 /** `null` when `fin-sandbox` builds an `agent` policy from `input`, else why not. Plan 7C Task 11. */
 export declare function sandboxAgentCheck(input: AgentInput): string | null;

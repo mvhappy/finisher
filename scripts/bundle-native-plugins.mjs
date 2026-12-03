@@ -8,10 +8,17 @@
 // `fin-analyze` first (`cargo build --release -p fin-analyze`, in `$CARGO_TARGET_DIR`). Build
 // `fin-node` with `FIN_BUNDLED_NATIVE_DIR=<dir>` so its compiled-in hashes cover the executables,
 // and point the server at it with `FIN_BUNDLED_PLUGINS_DIR=<dir>`. `<dir>` must be new or empty.
+// The assembly refuses a bundle in which two prompts, two roles or two skills share a local name
+// (the host's own files and every pack's `contributes.prompts`, `roles` or `skills`, fc §4.4 step
+// 5), with the rule the server's start applies, and any symbolic link in a bundled package (a copy would
+// point it back into the source tree).
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+// Node strips these files' types; they import nothing of the server (8J Task 10).
+import { duplicateBundleName } from "../apps/finisherd/src/agent/definitions/bundle-names.ts";
+import { bundledFiles, refuseBundledLinks } from "../apps/finisherd/src/agent/definitions/bundled-files.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const MANIFEST = "finisher-plugin.json";
@@ -47,9 +54,50 @@ export function packages(bundled) {
     .map((name) => ({ name, dir: join(bundled, name), manifest: readJson(join(bundled, name, MANIFEST)) }));
 }
 
+/** A skill file's `slug` (its front matter's, as `guide.ts` reads it), or none. */
+function slugOf(text) {
+  const front = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text);
+  return front?.[1].split(/\r?\n/).map((l) => /^slug: (.+)$/.exec(l)?.[1]?.trim()).find((v) => v !== undefined);
+}
+
+/** Each kind the check covers: its `contributes` key, its word, and the local name of one of its files. */
+const KINDS = [
+  { kind: "prompts", what: "saved prompt", nameOf: (text) => JSON.parse(text).name },
+  { kind: "roles", what: "role", nameOf: (text) => JSON.parse(text).name },
+  { kind: "skills", what: "skill", nameOf: slugOf },
+];
+
+/**
+ * Throws when two definitions of one kind that come with the app (the bundled packs': the host
+ * keeps none since P0 Task 10) share a local name. Each kind has its own names.
+ */
+export function checkBundleNames(bundled) {
+  for (const { kind, what, nameOf } of KINDS) {
+    const names = [];
+    for (const f of bundledFiles(bundled, kind)) {
+      let name;
+      try {
+        name = nameOf(f.text);
+      } catch (e) {
+        throw new Error(`bundled pack ${f.folder}: ${f.file} cannot be read: ${e.message}`);
+      }
+      if (typeof name !== "string") throw new Error(`bundled pack ${f.folder}: ${f.file} names no ${what}`);
+      names.push({ name, id: `${f.pack}:${name}` });
+    }
+    const twice = duplicateBundleName(names);
+    if (twice !== undefined) throw new Error(`${what} ${twice.name} is defined more than once by what comes with the app (${twice.ids.join(", ")}): a build error`);
+  }
+}
+
 /** Assembles `bundled` into `out` for `platform` with `exec` (see the header). */
-export function assemble({ bundled, out, exec, platform }) {
+export function assemble({ bundled: bundleRoot, out, exec, platform }) {
+  // The bundle's root is configuration (`FIN_BUNDLED_PLUGINS_DIR`, a linked resources folder): resolved, not refused.
+  const bundled = realpathSync(bundleRoot);
   if (existsSync(out) && readdirSync(out).length > 0) throw new Error(`${out} is not empty: assemble into a new folder`);
+  // Before any copy or rewrite: a link would be copied pointing back into the source tree, and a
+  // manifest rewrite would write through it.
+  refuseBundledLinks(bundled);
+  checkBundleNames(bundled);
   const pkgs = packages(bundled);
   if (pkgs.some((p) => isNative(p.manifest)) && !existsSync(exec ?? "")) throw new Error(`no ${EXECUTABLE} at ${exec}`);
   mkdirSync(out, { recursive: true });

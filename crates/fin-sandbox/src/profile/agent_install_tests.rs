@@ -332,3 +332,23 @@ fn a_deny_link_that_cannot_be_resolved_refuses_the_policy() {
         );
     }
 }
+
+#[test]
+fn the_deny_list_refuses_a_path_this_host_cannot_name() {
+    // The runtime boundary (napi `sandboxAgentDenyRead`): a relative path, or another OS's
+    // absolute path, names nothing here, so it refuses rather than being denied as written.
+    let os = Os::current();
+    let foreign = if cfg!(windows) {
+        "/keys/age.txt"
+    } else {
+        "C:\\keys\\age.txt"
+    };
+    for bad in ["keys/age.txt", foreign] {
+        let mut i = input(&PathBuf::from(if cfg!(windows) { "C:\\r" } else { "/r" }));
+        i.secret_files = vec![PathBuf::from(bad)];
+        let e = agent_deny_read(os, &i).unwrap_err().to_string();
+        assert!(e.contains(bad), "{bad}: {e}");
+        let e = refusal(agent_on(os, &i));
+        assert!(e.contains("secretFiles") || e.contains(bad), "{bad}: {e}");
+    }
+}

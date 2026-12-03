@@ -5515,7 +5515,7 @@
     },
     "ExportDestination": {
       "additionalProperties": false,
-      "description": "`EXPORT_DESTINATION`: a look's or an export's destination it may not write. The preflight\nnames every problem (`reasons`; `reason` the first: `exists`, `protected`, `notWritable`,\n`name`, `space` with the `space` rows) and the `file`; the commit (`media.render.ts`) one\n`reason` and the `file`; a look's frames folder `dir` with the guard's `reason` (or an errno),\nor `reason: framesWithheld` with the agent's `session` or the unverified peer's `cause`.\n`file` and `dir` are locations a plugin caller does not see (`plugins/scrub.ts`).",
+      "description": "`EXPORT_DESTINATION`: a look's or an export's destination it may not write. The preflight\nnames every problem (`reasons`; `reason` the first: `exists`, `protected`, `notWritable`,\n`name`, `space` with the `space` rows) and the `file`; the commit (`media.render.ts`) one\n`reason` and the `file`; a look's frames folder `dir` with the guard's `reason` (or an errno),\nor `reason: framesWithheld` with the agent's `session` or the unverified peer's `cause`; a file\ncommand's export (8L Task 6) a `reason` and the `file`, `changed` when a re-run cannot prove\nthe file placed is still this job's, `linkedFolder` for a link in agent-writable space on the\nway, `shortName` with the `dir` named by a Windows 8.3 short name.\n`file` and `dir` are locations a plugin caller does not see (`plugins/scrub.ts`).",
       "properties": {
         "asset": {
           "type": [
@@ -6453,12 +6453,31 @@
       "additionalProperties": false,
       "description": "`FILE_OUTPUT_INVALID` (8L Decision 6): an export's output in `out/` that the host refuses\nafter the plugin exited; nothing of the export is placed.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "file": {
           "description": "The output's name as the plugin declared it (a plain name, never a server path), or\n`#<index>` (its 0-based place in the answer's `files`) when the name fails the grammar\n(reason `name`): such a name is never echoed.",
           "type": "string"
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "Relayed when a job ends with this code (its id, the asset it stood on, the fix).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "reason": {
-          "description": "Why (Task 6): `name` (not `[A-Za-z0-9._-]{1,128}`), `extension` (no declared `produces`\ntype has it), `missing` (declared but not in `out/`), `notRegular` (a link or not a\nregular file, `fin-shm` rule 1), `size` (not the declared bytes), `tooMany` (over 16\nfiles), `tooLarge` (over 1 GiB together), `duplicate` (declared twice).",
+          "description": "Why (Tasks 2, 6): `name` (not `[A-Za-z0-9._-]{1,128}`), `extension` (no declared\n`produces` type has it), `missing` (declared but not in `out/`), `link` (a link at any\ncomponent, `fin-shm` rule 1), `notRegular` (not a regular file), `linked` (more than one\nlink), `size` (not the declared bytes), `undeclared` (in `out/` but not declared; a name\nthat is not plain is `#out`), `changed` (its bytes changed while it was placed), `tooMany` (over 16 files), `tooLarge` (over 1 GiB\ntogether), `duplicate` (declared twice).",
           "type": "string"
         }
       },
@@ -6523,6 +6542,25 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "Relayed when a job ends with this code (its id, the asset it stood on, the fix).",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -8014,8 +8052,27 @@
         "actual": {
           "type": "string"
         },
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "expected": {
           "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' keys (`job_codes.rs`): fin-probe, which a worker links, names this code.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -8028,6 +8085,25 @@
       "additionalProperties": false,
       "description": "`INGEST_NOT_FOUND`: the session the caller named (as sent, whatever the reason).",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' keys (`job_codes.rs`): fin-probe, which a worker links, names this code.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "session": {
           "type": "string"
         }
@@ -15552,6 +15628,13 @@
             "null"
           ]
         },
+        "method": {
+          "description": "8K Task 6: a panel's bridge method (`panelMethod`, `panelDoc`), an editor's target\n(`editorTarget`) and a panel's or pane's dock zone (`panelPlacement`, `duplicateZone`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "model": {
           "type": [
             "string",
@@ -15666,6 +15749,12 @@
             "null"
           ]
         },
+        "target": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "value": {
           "type": [
             "string",
@@ -15674,6 +15763,12 @@
         },
         "version": {
           "description": "`versionMismatch`: the version asked for; the host's refusal: the plugin's version.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "zone": {
           "type": [
             "string",
             "null"
@@ -15765,12 +15860,24 @@
       "additionalProperties": false,
       "description": "`PLUGIN_NOT_FOUND`: no such plugin, version, command or package. A registry lists no `id`\n(`version`) in `registryId`, or no trusted `target`; a request names no plugin (`reason`:\n`noVia`, `noVersion`, `pluginId`, `notBundled`, or a plugin id's parse error); a plugin's\nfolder or store package is gone (`plugin`, `reason`: `devDir`, `storeDir`, `manifest`; `path`\nfor developer mode); a job names a `version` that is not the `installed` one; a command\n`name` no enabled plugin serves (`fin` adds the commands or plugin ids `available`).",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "available": {
           "items": {
             "type": "string"
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -15781,6 +15888,13 @@
           ]
         },
         "installed": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "Relayed when a job ends with this code (its id, the asset it stood on, the fix).",
           "type": [
             "string",
             "null"
@@ -15931,13 +16045,32 @@
       "additionalProperties": false,
       "description": "`PLUGIN_RUNTIME_UNAVAILABLE`: no runtime for this plugin here. A code plugin (`id`, `kind:\ncode`) on a server without one; a plugin that is not a code plugin or names a `runtime` this\nhost does not run (`plugin`, `reason: notCode`); a folder `path` Node's permission flags\ncannot take (`reason: pathCharacter`, `runtime: node`); a retired process holding its\ntemporary directory (`reason: tmpInUse`); a server that serves no plugin calls (`method`) or\ncommands (`{}`). `fin-plugin test` adds why it cannot start one (`reason`, `need`, `exec`).",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "exec": {
           "type": [
             "string",
             "null"
           ]
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "Relayed when a job ends with this code (its id, the asset it stood on, the fix).",
           "type": [
             "string",
             "null"
@@ -19978,7 +20111,7 @@
     },
     "ShmRefused": {
       "additionalProperties": false,
-      "description": "`SHM_REFUSED` (sub-project 6 spec §17): a job's mapped or staged `file` failed `fin-shm`'s\nchecks; `reason`: `link`, `hardLinked`, `notRegular`, `overCap`, `sizeMismatch`, `truncated`,\n`changed`, `exists`, `cancelled`, `io` (with the OS error as `cause`) …. A staged matte chunk\nnames its `producer` (or null), `media.matte.encode` a chunk's `size` and the `cap`. A job's\ncommit names the file relative to the job; a worker adds its `fix`, a frame feed's job the\n`job`.",
+      "description": "`SHM_REFUSED` (sub-project 6 spec §17): a job's mapped or staged `file` failed `fin-shm`'s\nchecks; `reason`: `link`, `hardLinked`, `notRegular`, `overCap`, `sizeMismatch`, `truncated`,\n`changed`, `exists`, `cancelled`, `io` (with the OS error as `cause`) …. A staged matte chunk\nnames its `producer` (or null), `media.matte.encode` a chunk's `size` and the `cap`. A job's\ncommit names the file relative to the job; a worker adds its `fix`, a frame feed's job the\n`job`. `cleanup: \"failed\"` says something the refused commit made could not be removed and\nmay remain (a confined export commit, #1057).",
       "properties": {
         "asset": {
           "type": [
@@ -19995,6 +20128,12 @@
           ]
         },
         "cause": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cleanup": {
           "type": [
             "string",
             "null"
@@ -22204,6 +22343,108 @@
         "txId",
         "bytes",
         "limit"
+      ],
+      "type": "object"
+    },
+    "UiAgentParity": {
+      "additionalProperties": false,
+      "description": "`UI_AGENT_PARITY` (fc §5.1 U7; 8K Task 6, Decision 4): a surface, tool, menu entry, card,\npanel or keybinding (`surface`: its id, or its pointer under `contributes.ui` when it has\nnone) reaches `command`, which writes and which an agent cannot call; `path` is the JSON\npointer of the command's name. Refused at validation, for every source.",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problems": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "surface": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "surface",
+        "command"
+      ],
+      "type": "object"
+    },
+    "UiLabelMissing": {
+      "additionalProperties": false,
+      "description": "`UI_LABEL_MISSING` (fc §5.16; 8K Task 6): a button, tool, handle or rail item without a\n`label` message key, at JSON pointer `path`; `surface` is the control's id, or the pane's or\ncard's that holds the button. Refused at validation (the accessibility lint).",
+      "properties": {
+        "dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problems": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "surface": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "surface"
       ],
       "type": "object"
     },
@@ -27331,6 +27572,22 @@
         "$ref": "#/$defs/TxTooLarge"
       },
       "feature": "store"
+    },
+    {
+      "class": "validation",
+      "code": "UI_AGENT_PARITY",
+      "details": {
+        "$ref": "#/$defs/UiAgentParity"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "UI_LABEL_MISSING",
+      "details": {
+        "$ref": "#/$defs/UiLabelMissing"
+      },
+      "feature": "plugins"
     },
     {
       "class": "validation",

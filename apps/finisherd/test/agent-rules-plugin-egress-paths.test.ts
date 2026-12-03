@@ -25,7 +25,6 @@ import { commandRules } from "../src/agent/command-rules.ts";
 import { egressAdmission, egressTokens, type PluginAuthorization } from "../src/agent/egress-authorization.ts";
 import { grantPort } from "../src/agent/grant-port.ts";
 import { rememberNow } from "../src/agent/remember.ts";
-import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
 import { LayeredRules } from "../src/agent/rules.ts";
 import type { PluginRecord } from "../src/agent/rules-plugin-holds.ts";
@@ -40,6 +39,7 @@ import { pluginRecordsFor } from "../src/plugins/agent-access.ts";
 import { egressRefusal } from "../src/plugins/host/program.ts";
 import { enablerOf, enablerReach, enablersAfter, SYSTEM_ENABLER } from "../src/library/stage-enablers.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
+import { BUNDLED_ROLES } from "./support/agents-pack.ts";
 
 const P = "01P";
 const NET = "@acme/net";
@@ -350,5 +350,34 @@ describe("path 12: a dry run", () => {
     const w = await world({ ticked: false, ordinary: true });
     const dry = w.input("plugin.command.run", { projectId: P, name: FETCH, args: {}, dryRun: true });
     expect((await w.decide(dry))?.ask).toMatchObject({ rule: EGRESS, rules: [EGRESS] });
+  });
+});
+
+describe("path 13: plugin.file.run (8L Task 7)", () => {
+  const FILE = `plugin:${NET}/import-srt`;
+  const file = { projectId: P, name: FILE, args: {}, from: "workspace/shared/a.srt" };
+
+  test("path_file_run_asks_egress: a net plugin's file command asks default.plugin-egress on its own card, named plugin-first; its authorization is the call's", async () => {
+    const w = await world({ ticked: false });
+    const call = w.input("plugin.file.run", file);
+    expect((await w.decide(call))?.ask).toMatchObject({ rule: EGRESS, layer: "default", command: FILE, rules: [EGRESS] });
+    w.tick(true);
+    const a = allowed(await w.decide(call));
+    expect(a).toMatchObject({ plugin: NET, version: "1.0.0", entry: "import-srt" });
+  });
+
+  test("path_file_admission_refuses_unchecked_job: an agent's plugin.file job without a decision is refused at submit; a decided one is admitted", () => {
+    const owner = { kind: "agent" as const, id: "01S" };
+    expect(egressAdmission(owner, { kind: "plugin.file", via: { plugin: `${NET}@1.0.0` } })).toMatchObject({ code: "INTERNAL", details: { reason: "egressUnchecked", kind: "plugin.file" } });
+    const decided: PluginAuthorization = { plugin: NET, version: "1.0.0", grants: "g", entry: "import-srt", basis: { kind: "approval" } };
+    expect(egressAdmission(owner, { kind: "plugin.file", via: { plugin: `${NET}@1.0.0` }, host: { egress: decided } })).toBeUndefined();
+  });
+
+  test("path_file_dispatch_checks_entry: a decided file job runs only its decided command; another command of the plugin is refused", async () => {
+    const w = await world({ ticked: true });
+    const a = allowed(await w.decide(w.input("plugin.file.run", file)));
+    const job = (command: string): JobView => ({ ...w.job(a), kind: "plugin.file", params: { command, direction: "import" } }) as unknown as JobView;
+    expect(w.dispatch(job("import-srt"))).toBeUndefined();
+    expect(w.dispatch(job("export-edl"))).toMatchObject({ code: "CONFLICT", details: { reason: "pluginChanged" } });
   });
 });

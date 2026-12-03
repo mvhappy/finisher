@@ -1,6 +1,6 @@
 //! The TUF client workflow over registries the editor builds (8A Task 4a).
 
-mod support;
+use crate::support;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -11,7 +11,7 @@ use fin_registry::package::unpack;
 use fin_registry::target::{TargetCustom, custom_for};
 use fin_registry::transport::FsTransport;
 use fin_registry::tuf::{
-    FixedClock, Policy, TrustStore, TrustedRepo, permissions_digest, sha256_hex,
+    FixedClock, Layout, Policy, TrustStore, TrustedRepo, permissions_digest, sha256_hex,
 };
 use serde_json::{Value, json};
 use support::tuf::Reg;
@@ -72,6 +72,162 @@ fn delegated_targets_resolve() {
         r.b.publish(&r.pkg("@other/thing", "0.2.0"), &acme)
             .unwrap_err();
     assert_eq!(e.code, "PUBLISHER_NOT_DELEGATED");
+}
+
+/// Review (codex; Fable ruling on #877): the generation `current` names without the role file it
+/// committed for a delegation read as a publisher with no targets, so no advisories. A role the
+/// trusted `targets` delegates and the snapshot lists must be there, at the snapshot's version.
+#[test]
+fn a_generation_missing_a_role_it_delegates_is_an_error() {
+    let mut r = Reg::new(None);
+    let acme = r.publisher("acme");
+    r.b.publish(&r.pkg("@acme/pack", "1.0.0"), &acme).unwrap();
+    let mut c = r.client();
+    r.refresh(&mut c).unwrap();
+    let sha = sha256_hex(&r.b.first_root_bytes().unwrap());
+    let dir = r.trust.join(&sha);
+    let generation = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("gen-"))
+        })
+        .unwrap();
+    let role = generation.join("roles").join("acme.json");
+    let kept = std::fs::read(&role).unwrap();
+    std::fs::remove_file(&role).unwrap();
+    let Err(e) = TrustedRepo::open(TrustStore::new(&r.trust, &sha).unwrap()) else {
+        panic!("a generation missing a role file opened");
+    };
+    assert_eq!(
+        (e.code, e.details["reason"].clone()),
+        ("REGISTRY_INVALID", json!("trustStore"))
+    );
+    std::fs::write(&role, &kept).unwrap();
+    assert!(TrustedRepo::open(TrustStore::new(&r.trust, &sha).unwrap()).is_ok());
+}
+
+/// The generation `current` names, in `trust` for the root whose SHA-256 is `sha`.
+fn current_generation(trust: &Path, sha: &str) -> std::path::PathBuf {
+    let dir = trust.join(sha);
+    let k = std::fs::read_to_string(dir.join("current")).unwrap();
+    dir.join(format!("gen-{}", k.trim()))
+}
+
+/// What a fast-forward recovery commits after an online-key rotation: the generation less its
+/// timestamp and snapshot. Missing a delegated role, or its `targets.json`, it is damaged: every
+/// generation the store commits has `targets.json` and every role it delegates (review, codex).
+#[test]
+fn a_recovery_generation_missing_a_role_or_its_targets_is_an_error() {
+    let mut r = Reg::new(None);
+    let acme = r.publisher("acme");
+    r.b.publish(&r.pkg("@acme/pack", "1.0.0"), &acme).unwrap();
+    let mut c = r.client();
+    r.refresh(&mut c).unwrap();
+    let sha = sha256_hex(&r.b.first_root_bytes().unwrap());
+    let generation = current_generation(&r.trust, &sha);
+    for name in ["timestamp.json", "snapshot.json"] {
+        std::fs::remove_file(generation.join(name)).unwrap();
+    }
+    // Whole, as recovery writes it: it opens.
+    assert!(TrustedRepo::open(TrustStore::new(&r.trust, &sha).unwrap()).is_ok());
+    for missing in ["roles/acme.json", "targets.json"] {
+        let p = generation.join(missing);
+        let kept = std::fs::read(&p).unwrap();
+        std::fs::remove_file(&p).unwrap();
+        let Err(e) = TrustedRepo::open(TrustStore::new(&r.trust, &sha).unwrap()) else {
+            panic!("a recovery generation missing {missing} opened");
+        };
+        assert_eq!(
+            (e.code, e.details["reason"].clone()),
+            ("REGISTRY_INVALID", json!("trustStore")),
+            "{missing}"
+        );
+        std::fs::write(&p, kept).unwrap();
+    }
+}
+
+/// An older build's recovery committed an empty generation on a store's first refresh. Every
+/// read refuses it, but a refresh reads it as a fresh store and repairs it; a partial generation
+/// stays an error, refresh or not (review, codex; approved scope).
+#[test]
+fn an_empty_recovery_generation_is_refused_until_a_refresh_repairs_it() {
+    let mut r = Reg::new(None);
+    let acme = r.publisher("acme");
+    r.b.publish(&r.pkg("@acme/pack", "1.0.0"), &acme).unwrap();
+    let mut c = r.client();
+    r.refresh(&mut c).unwrap();
+    let sha = sha256_hex(&r.b.first_root_bytes().unwrap());
+    let dir = r.trust.join(&sha);
+    // The older build's empty generation, named by `current`.
+    std::fs::create_dir_all(dir.join("gen-9").join("roles")).unwrap();
+    std::fs::write(dir.join("current"), "9").unwrap();
+    let open = || TrustedRepo::open(TrustStore::new(&r.trust, &sha).unwrap());
+    let Err(e) = open() else {
+        panic!("an empty generation opened for reading");
+    };
+    assert_eq!(
+        (e.code, e.details["reason"].clone()),
+        ("REGISTRY_INVALID", json!("trustStore"))
+    );
+    let mut fixing =
+        TrustedRepo::open_for_refresh(TrustStore::new(&r.trust, &sha).unwrap()).unwrap();
+    r.refresh(&mut fixing).unwrap();
+    assert!(open().unwrap().target("acme/pack/1.0.0.finpkg").is_some());
+    // A partial generation is not "empty": refresh refuses it too.
+    std::fs::create_dir_all(dir.join("gen-20").join("roles")).unwrap();
+    std::fs::write(dir.join("gen-20").join("timestamp.json"), b"{}").unwrap();
+    std::fs::write(dir.join("current"), "20").unwrap();
+    assert!(TrustedRepo::open_for_refresh(TrustStore::new(&r.trust, &sha).unwrap()).is_err());
+}
+
+/// The role-completeness check is Finisher's layout's: a generic TUF repository (the
+/// `tuf-conformance` client) may delegate a role the generation does not hold, as its documented
+/// behaviour says, while Finisher's layout refuses it (review, codex).
+#[test]
+fn a_delegated_role_missing_is_refused_by_the_finisher_layout_only() {
+    let mut r = Reg::new(None);
+    let acme = r.publisher("acme");
+    r.b.publish(&r.pkg("@acme/pack", "1.0.0"), &acme).unwrap();
+    let mut c = r.client();
+    r.refresh(&mut c).unwrap();
+    let sha = sha256_hex(&r.b.first_root_bytes().unwrap());
+    std::fs::remove_file(
+        current_generation(&r.trust, &sha)
+            .join("roles")
+            .join("acme.json"),
+    )
+    .unwrap();
+    let store = || TrustStore::new(&r.trust, &sha).unwrap();
+    assert!(TrustedRepo::open_with_layout(store(), Layout::Finisher).is_err());
+    assert!(TrustedRepo::open(store()).is_err());
+    assert!(TrustedRepo::open_with_layout(store(), Layout::Generic).is_ok());
+}
+
+/// A store's first refresh through a root that rotates the online keys has no timestamp or
+/// snapshot to drop: the recovery commits nothing, and the refresh's own generation is the first.
+#[test]
+fn a_first_refresh_rotation_commits_no_recovery_generation() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tuf/vectors/rotated");
+    let expected: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("expected.json")).unwrap()).unwrap();
+    let root = std::fs::read(dir.join("metadata/1.root.json")).unwrap();
+    let sha = expected["rootSha256"].as_str().unwrap();
+    let trust = tempfile::tempdir().unwrap();
+    let mut c = TrustedRepo::init(TrustStore::new(trust.path(), sha).unwrap(), &root, sha).unwrap();
+    let at = UNIX_EPOCH + Duration::from_secs(expected["createdAt"].as_u64().unwrap());
+    c.refresh(
+        Arc::new(FsTransport::new(&dir)),
+        &Policy::default(),
+        &FixedClock::new(at),
+    )
+    .unwrap();
+    assert_eq!(
+        current_generation(trust.path(), sha).file_name().unwrap(),
+        "gen-1"
+    );
 }
 
 #[test]

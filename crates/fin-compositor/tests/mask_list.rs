@@ -7,7 +7,7 @@
 //! `MEDIA_LIMIT` issue. The reference's goldens are T0 (`golden/mask_list.json`), the GPU within
 //! T1 of the reference (`FIN_GPU`, as `gpu.rs`).
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

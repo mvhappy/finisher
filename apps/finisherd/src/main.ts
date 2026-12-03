@@ -7,10 +7,8 @@ import "./threadpool.ts"; // First: sizes the libuv pool before anything uses it
 import { join } from "node:path";
 import { Context, Deferred, Effect, Exit, Layer } from "effect";
 import {
-  type CliArgs,
   canonicalServerData,
   ensureServerData,
-  parseArgs,
   cachedOrigins,
   removeServerInfo,
   startFailure,
@@ -50,6 +48,9 @@ import { Diagnostics, makeDiagnostics } from "./diagnostics.ts";
 import { withServerLock } from "./lock.ts";
 // Registers the `jobs` migration chain: imported before the control store opens.
 import "./jobs/store.ts";
+import { customiseWiring } from "./customise/wiring.ts"; // registers the `customise` chain too
+import { CustomiseTag } from "./customise/tag.ts";
+import { PluginsTag } from "./plugins/registries.ts";
 import { ReviewsTag } from "./reviews/service.ts";
 import { JobEventSinkTag } from "./jobs/events.ts";
 import { journalSink } from "./jobs/journal-sink.ts";
@@ -72,7 +73,6 @@ import { rootsSignal } from "./plugins/host/roots.ts";
 import { pluginWiring } from "./plugins/host/wiring.ts";
 import { SvgChecksTag } from "./media/svg-check.ts";
 import { TemplateChecksTag } from "./media/template-check.ts";
-import { approveDevPlugin, devRefused } from "./console/dev-plugin.ts";
 import { layerProjectRegistry, ProjectRegistry } from "./projects.ts";
 import { LookedProjects, retireClosedLooks } from "./jobs/kinds/media.look.ts";
 import { MAX_FRAME } from "./protocol.ts";
@@ -87,14 +87,13 @@ import { PairingTag } from "./auth/pairing.ts";
 import { DeviceAccessTag, serverControlOf, startRemote, wireRemoteAccess } from "./net/remote-wiring.ts";
 import { Nonces } from "./auth/nonces.ts";
 import { ServerControlTag } from "./server-admin.ts";
-import { isServeCommand, runConsole } from "./console/main.ts";
 import { aclBroker, sweepAtStart } from "./sandbox/broker.ts";
 import { currentSandboxStatus, networkWarning, reporterFor, sandboxWarnings } from "./sandbox/status.ts";
 import { AgentRuntimeTag, buildAgentRuntime, startAgentReviews } from "./agent/wiring.ts";
 import { serverRoots } from "./agent/portable-roots.ts";
 import type { AgentListener } from "./agent/listener.ts";
 import { serveAgentListener } from "./agent/listener-serve.ts";
-import { start } from "./run-serve.ts";
+import { main } from "./main-cli.ts";
 import type { ServeOptions } from "./serve-options.ts";
 import { realPathNative } from "./real-path.ts";
 export type { ServeOptions };
@@ -207,19 +206,20 @@ export const serve = ({
       // confined warm media worker (Decision 19). Bound once the service runs.
       let libraryRoots: () => ReadonlyArray<string> = () => [];
       let onOpened: ((projectId: string) => void) | undefined; // re-derived reviews (5E Decision 22), bound with the reviews
+      let ingestOpened: ((projectId: string) => void) | undefined; // remote ingest's waiting finishes (Task 7), bound with its wiring
       const looked = new LookedProjects(); // the projects that ran a look: their close retires the warm media workers
       let retireWarm: ((projectId: string) => void) | undefined; // bound with the engine (retireClosedLooks)
       const pluginRootsChanged = rootsSignal(); // the plugin host's server roots are read again after it (#697)
       const media = mediaWiring(mediaCache, tickets, (m) => logSink("warning", m), realPathNative(serverData), controlStore.db, previewHarness, Context.get(control, AuditTag), () => analyses.cache); // proxies, media URLs (6B-1 Tasks 14, 17), vetted originals (6E Task 25)
       media.onPendingFolders(pluginRootsChanged.bump); // a folder pending in the probe ledger is a root at once (#761)
       const registryContext = yield* Layer.build(
-        layerProjectRegistry(serverData, { ...registry, libraryUse: (ids, projectId) => releaseAll([libraryHold?.(ids), mediaCache.holdProject(projectId), { release: () => retireWarm?.(projectId) }]), onOpened: (id) => (onOpened?.(id), media.onOpened(id)), onRebuilt: media.onRebuilt, onCommitted: media.onCommitted, commitGate: media.commitGate, reservedTxId: media.reservedTxId, rootDirs: media.rootDirs, onRootsChanged: pluginRootsChanged.bump }),
+        layerProjectRegistry(serverData, { ...registry, libraryUse: (ids, projectId) => releaseAll([libraryHold?.(ids), mediaCache.holdProject(projectId), { release: () => retireWarm?.(projectId) }]), onOpened: (id) => (onOpened?.(id), media.onOpened(id), ingestOpened?.(id)), onRebuilt: media.onRebuilt, onCommitted: media.onCommitted, commitGate: media.commitGate, reservedTxId: media.reservedTxId, rootDirs: media.rootDirs, onRootsChanged: pluginRootsChanged.bump }),
       );
       const projects = Context.get(registryContext, ProjectRegistry);
       // The code plugins' processes (sp8b Tasks 4, 5): the `plugin` family is registered with
       // the engine's other families (a restart reconciles jobs against them), then bound to it;
       // plugin commands (Task 9) are the enabled plugins' `commands`, run as `plugin.command` jobs.
-      const plugins = yield* pluginWiring({ serverData: realPathNative(serverData), control: controlStore, credentials, audit: Context.get(control, AuditTag), journal: diagnostics.journal, log: logSink, projects, analyses, rootDirs: media.rootDirs, rootsChanged: pluginRootsChanged, dev, egress: pluginOptions?.egress });
+      const plugins = yield* pluginWiring({ serverData: realPathNative(serverData), control: controlStore, credentials, audit: Context.get(control, AuditTag), journal: diagnostics.journal, log: logSink, projects, analyses, rootDirs: media.rootDirs, rootsChanged: pluginRootsChanged, swept: media.exportsSwept, dev, egress: pluginOptions?.egress });
       // #365: a look's frames go to the server-only held folder while `agents.frames` withholds them.
       const mediaKinds = { serverData, projects, credentials, libraryRoots: () => libraryRoots(), looked, framesHeld: (id: string) => framesHeld(serverData, id) };
       const register = serverKinds({ plugins, media, mediaKinds, extra: jobOptions?.register, libraries });
@@ -246,7 +246,8 @@ export const serve = ({
       const mediaProxy = yield* Effect.acquireRelease(Effect.sync(() => media.start(engine, library, projects)), (m) => Effect.sync(() => m.capabilities.dispose()));
 
       const audit = Context.get(control, AuditTag);
-      const ingest = yield* wireIngest({ serverData, control: controlStore, audit, tickets, devices, clock: credentialOptions?.clock, projectOpen: projects.isOpen }); // remote ingest (plan 2026-11-28): sessions and chunk route
+      const ingest = yield* wireIngest({ serverData, control: controlStore, audit, tickets, devices, clock: credentialOptions?.clock, projectOpen: projects.isOpen, registry: projects, libraryRoots: () => libraryRoots() }); // remote ingest (plan 2026-11-28): sessions, chunk route, finish
+      ingestOpened = ingest.opened;
       // Windows: the native pipe listener (Task 11); a client of another user is refused
       // before its first byte and audited.
       // Each project's container SID is allowed on the pipe once its agents get a container.
@@ -340,7 +341,7 @@ export const serve = ({
         tickets,
         connections: everyConnection,
         credentials,
-        revokeDeps,
+        revokeDeps, ingest: { endDevice: ingest.revoke },
         nonces,
         capabilities: CAPABILITIES,
         journal: diagnostics.journal,
@@ -489,7 +490,7 @@ export const serve = ({
       });
       // What every transport's handlers are served with, built once: the agent listener's
       // handlers, built later, share it with the two built now.
-      const served = yield* Layer.build(
+      const built = yield* Layer.build(
         Layer.mergeAll(
           Layer.succeedContext(registryContext),
           fontsLayer,
@@ -521,6 +522,11 @@ export const serve = ({
           Layer.succeed(ReviewsTag, started.reviews),
         ),
       );
+      // 8I Tasks 7, 8: layer sources, the person's packs served, the project file's trust (`CustomiseTag`).
+      const served = Context.add(built, CustomiseTag, customiseWiring({ serverData, control: controlStore, plugins: Context.get(built, PluginsTag), agent: agentRuntime, projects, reviews: started.reviews, log: (m) => logSink("warning", m) }));
+      // The plugins are settled (bundled ones synced in `served`): the agents' pack content is read
+      // and checked now, before any transport serves; two bundled definitions of one name stop the start.
+      yield* Effect.try({ try: () => agentRuntime.checkPackContent(), catch: startFailure });
       yield* Layer.build(
         Layer.mergeAll(serveRpc(local, connections.local), serveRpc(ws, connections.ws), serveRpc(remote.socketServer(), connections.wss)).pipe(
           Layer.provide(Layer.succeedContext(served)),
@@ -561,30 +567,4 @@ export const serve = ({
     }),
   );
 
-function main(argv: ReadonlyArray<string>): void {
-  // Decision 29: no argument, `serve` or only flags serve; any other first word is a console command.
-  if (!isServeCommand(argv)) {
-    void runConsole(argv).then((code) => {
-      process.exitCode = code;
-    });
-    return;
-  }
-  let args: CliArgs;
-  try {
-    args = parseArgs(argv[0] === "serve" ? argv.slice(1) : argv);
-  } catch (e) {
-    process.stderr.write(`finisherd: ${(e as Error).message}\n`);
-    process.exitCode = 2;
-    return;
-  }
-  // Developer mode: the person approves the plugin's permissions here before anything starts.
-  // The given server-data spelling is enough (#870): approval only checks that the plugin folder
-  // lies outside server data (`loadDevPlugin` resolves both) and builds no worker path; serve()
-  // takes the canonical spelling for those.
-  void approveDevPlugin(args.pluginDir, args.serverData).then(
-    (dev) => start(serve({ serverData: args.serverData, ...(args.previewHarness === undefined ? {} : { previewHarness: args.previewHarness }), ...(dev === undefined ? {} : { dev }) })),
-    (e: unknown) => void (process.exitCode = devRefused(e)),
-  );
-}
-
-if (isEntry(import.meta.url, process.argv[1])) main(process.argv.slice(2));
+if (isEntry(import.meta.url, process.argv[1])) main(process.argv.slice(2), serve);

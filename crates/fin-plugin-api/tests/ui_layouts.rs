@@ -1,7 +1,7 @@
 //! Dock zones, density sizes, layouts, rail item targets and the `ui.layout` class-V key consumer
 //! (plan 8K Task 4; first-class spec §4.3, §5.3, §5.7, §5.16).
 
-mod support;
+use crate::support;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -44,7 +44,9 @@ fn files() -> MemFiles {
         "rail.styles": "Styles",
         "empty.none": "Nothing here",
     });
-    MemFiles::full().with("i18n/en.json", en.to_string().as_bytes())
+    MemFiles::full()
+        .with("i18n/en.json", en.to_string().as_bytes())
+        .with("ui/scopes.html", b"<!doctype html>")
 }
 
 fn validate_ui(ui: Value, kinds: &[ContributionKind]) -> Result<Manifest, Vec<Invalid>> {
@@ -353,7 +355,7 @@ fn rail_item_opens_pane_panel_or_browser() {
                     "tree": [{ "type": "empty", "text": { "key": "empty.none" } }]
                 }]
             },
-            "panels": [{ "id": "scopes" }],
+            "panels": [{ "id": "scopes", "title": "rail.panel", "entry": "ui/scopes.html", "zones": ["right"] }],
             "railItems": rail
         })
     };

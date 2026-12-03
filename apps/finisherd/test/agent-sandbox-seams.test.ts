@@ -49,9 +49,21 @@ const ENFORCED_STUB = withAgent({ kind: "enforced", detail: "stub" });
 const SESSION_ID = "01S0000000000000000000000A";
 /** The CLI's own home `finisherd` names in these tests (`CLAUDE_CONFIG_DIR`, plan 7D Task 19). */
 const cliHome = () => join(tmp, "claude-home");
-/** The fake user's home, off any host link: on macOS `/home` links to `/System/Volumes/Data/home`, so a
- * deny there is denied under `/System` too, which the macOS base toolchain grants (refused, #874). */
-const U = process.platform === "darwin" ? "/Users/u" : "/home/u";
+/**
+ * The fake user's home: a link (`<tmp>/u`) to a folder of its own (`<tmp>/real`), so every path
+ * under it has a resolved spelling that differs, as `/home` on a Mac (#265), and nothing under a
+ * system link: on macOS `/home` links to `/System/Volumes/Data/home`, whose denies the base
+ * toolchain's `/System` would hold (refused, #874). Windows: a plain path (no link privilege).
+ */
+const U_BASE = WIN ? "" : realpathSync(mkdtempSync(join(tmpdir(), "agent-seams-home-")));
+if (!WIN) {
+  mkdirSync(join(U_BASE, "real"));
+  symlinkSync(join(U_BASE, "real"), join(U_BASE, "u"));
+}
+const U = WIN ? "/home/u" : join(U_BASE, "u");
+afterAll(() => {
+  if (!WIN) rmSync(U_BASE, { recursive: true, force: true });
+});
 // The grant's paths as the code resolves them (`resolveNearest`).
 const STATE = process.platform === "darwin" ? ["Library/Caches/claude-cli-nodejs", "Library/Logs/claude-cli-nodejs", ".local/state/claude"] : [".cache/claude-cli-nodejs", ".local/state/claude"];
 const grantedPaths = () => Promise.all([...STATE, ".config/anthropic"].map((p) => resolveNearest(join(U, p))));
@@ -544,11 +556,11 @@ describe("the host sandbox (detection and the probe)", () => {
       expect(box.warning?.fix).not.toMatch(/CLAUDE_CONFIG_DIR for finisherd and sign/);
       // The rule guards every known CLI home and state path, the session's own first (review 7D-3 S1).
       // The Anthropic stores and Claude's state paths as the union of every OS's (review 7D opus-r3 B2, PC run at 3963230d).
-      // As written, each with its resolved spelling where that differs (#265: on a Mac `/home`
-      // resolves to `/System/Volumes/Data/home`).
+      // As written, each with its resolved spelling, which differs: the home is a link (#265).
       const own = [`${U}/.claude`, `${U}/.claude.json`, `${U}/.codex`];
       const resolved = await Promise.all(own.map((p) => resolveNearest(p)));
       const aliases = resolved.filter((r, i) => r !== own[i]);
+      if (!WIN) expect(resolved).toEqual(own.map((p) => p.replace(join(U_BASE, "u"), join(U_BASE, "real"))));
       expect(box.cliHome?.roots.filter((r) => !aliases.includes(r)).slice(0, 3)).toEqual(own);
       expect(box.cliHome?.roots).toEqual(expect.arrayContaining(resolved));
       expect(box.cliHome?.roots).toEqual(expect.arrayContaining([`${U}/.config/anthropic`, `${U}/.config/anthropic/credentials/federation`, `${U}/AppData/Roaming/Anthropic`, `${U}/.cache/claude-cli-nodejs`, `${U}/.local/state/claude`, `${U}/Library/Caches/claude-cli-nodejs`, `${U}/AppData/Local/claude-cli-nodejs/Log`]));

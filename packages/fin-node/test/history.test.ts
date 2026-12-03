@@ -378,9 +378,16 @@ describe("history", () => {
     expect(status.readOnly).toBeNull();
     expect(status.leases.main.state).toBe("heldElsewhere");
     expect(status.branches.find((b: { branch: string }) => b.branch === "main").readOnly.reason).toBe("LEASE_HELD");
+    // Wait for both branches, not `main` alone: export writes `main`'s segment (the merge) before
+    // `feature`'s (parents first, spec 4 Decision 10), and import applies a merge record whose
+    // `from` it does not know yet (the follower learns `feature` only from its own directory), so
+    // a pass between the two writes shows `main` at 3 with `feature` not listed yet (#1052).
+    const caughtUp = async () =>
+      (await follower.head("main")) === 3 && (await json<unknown[]>(follower.branches(true))).length === 2;
     const deadline = Date.now() + 30_000;
-    while ((await follower.head("main")) < 3 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 250));
+    while (!(await caughtUp()) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 250));
     expect(await follower.head("main")).toBe(3);
+    expect((await json<unknown[]>(follower.branches(true))).length).toBe(2);
 
     const dry = await json(follower.undo(req({ txId: "u-plan", branch: "main", dryRun: true })));
     expect(dry.dryRun).toBe(true);

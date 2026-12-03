@@ -22,9 +22,14 @@ rtk pnpm e2e    # slow: builds fin and fin-node, then runs the end-to-end check
 Vitest: run it from the repository root. The root `vitest.config.ts` builds the `test-hooks`
 addon into `packages/fin-node/test/native/` first and points `FIN_NODE_BINARY_DIR` there; a
 per-package run or a config of your own must set `FIN_NODE_BINARY_DIR=packages/fin-node/test/native/`
-(after `pnpm --filter @finisher/fin-node build:test`), or it loads whatever older
-`packages/fin-node/fin-node.*.node` is lying around (a stale one fails, for example, the
-`media-svg-check` tests: it still parsed SVGs in-process). CI builds both fresh. The same setup
+(after `pnpm --filter @finisher/fin-node build:test`), or it loads `packages/fin-node/fin-node.*.node`
+from `pnpm --filter @finisher/fin-node build`. Every fin-node build writes a stamp of the Rust
+sources it was built from (`.fin-node.sources.json` beside the binary), and in a checkout fin-node
+refuses to load a binary whose stamp is missing or differs from the checkout's committed and
+uncommitted Rust sources (`crates/`, `third_party/`, the Cargo files): the error names the binary's
+directory and the build to rerun. This holds for any `FIN_NODE_BINARY_DIR` too;
+`FIN_NODE_ALLOW_STALE=1` loads a stale binary anyway. An installed package has no `crates/` beside
+it and checks nothing. CI builds both fresh. The same setup
 also builds (in debug, under `CARGO_TARGET_DIR` or `target/`) any of `fin`, `fin-eval` and the agent
 fakes the tests run that is built nowhere yet, and rebuilds the copy the tests would run otherwise
 (`apps/finisherd/test/support/fresh-bins.ts`), so a fresh checkout needs no build first.
@@ -360,6 +365,26 @@ files. In a container the server cannot see the host's addresses, so set
 `server.remote.publicUrl` (an `https` URL) in `settings.json`, or run Tailscale inside the
 container, for devices to get a usable route. `finisherd remote status` (or `finisherd status --json`) says whether
 the listener came from `env` or `settings`.
+
+**Uploads from a device.** A paired phone or browser can upload a file into a project's
+`sources/` on the server (chunked and resumable, checked against its BLAKE3 hash) and then import
+it. The bytes are staged in `<server-data>/ingest/` first, so that volume needs room for the
+upload as well as the project's. There is no size cap per file or per device; the only space
+rule is a free-space reserve on the staging and the destination volume, and at most 8 open
+uploads per device and 64 per server. Tune it with `server.ingest` in `<server-data>/settings.json`
+(every field optional; a device cannot change it):
+
+| Field | Default | What it bounds |
+|---|---|---|
+| `reserveBytes` | 10 GiB | Free space kept on the volume after an upload's remaining bytes; the larger of this and `reservePercent` applies (`INGEST_QUOTA` when it would not hold). |
+| `reservePercent` | 5 | The same reserve as a percentage of the volume (0 to 100). |
+| `idleHours` | 48 | An upload with no chunk for this long is dropped and its staging deleted. |
+| `maxAgeDays` | 30 | The most an upload may live, however active; its staging is deleted. |
+| `chunkBytes` | 16 MiB | The chunk size the server asks clients for (1 to 64 MiB). |
+
+Closing a project pauses its uploads (they resume when it is reopened, and still expire);
+revoking a device ends and deletes its uploads. Unfinished uploads are swept at start and every
+10 minutes.
 
 **Where the keys live.** The identity key and the data key of stored provider keys go to the OS
 keychain (macOS Keychain, Windows Credential Manager, the Secret Service on Linux) when it

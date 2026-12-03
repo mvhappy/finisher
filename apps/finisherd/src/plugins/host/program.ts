@@ -7,11 +7,11 @@
 // user-level process can change an installed package unnoticed: the recorded residual).
 import { readFileSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
-import { type FinError, isAgentSession, type JobView } from "@finisher/contracts";
+import { type FinError, type JobView } from "@finisher/contracts";
 import type { Manifest } from "@finisher/core-types";
 import { finError, toFinError } from "../../errors.ts";
 import { SERVER_SCOPE, scopeDetails, scopesOfJob } from "../../jobs/job-scope.ts";
-import { basisRefusal, egressOfJob, egressUnchecked, pluginChanged, versionRefusal } from "../../agent/egress-authorization.ts";
+import { agentOwned, basisRefusal, egressOfJob, egressUnchecked, pluginChanged, versionRefusal } from "../../agent/egress-authorization.ts";
 import type { PluginRecord } from "../../agent/rules-plugin-holds.ts";
 import type { InstalledFull } from "../tables.ts";
 import { viaPlugin } from "./keys.ts";
@@ -124,6 +124,8 @@ export interface ResolveDeps {
   readonly looped?: LoopedOf;
   /** Whether a library stage's enabler reaches its library (`stageHeld`). */
   readonly stageReach?: StageReachOf;
+  /** A further refusal of an installed row (`advisoriesHold`: its trust root unread at start). */
+  readonly held?: HeldOf;
   /** The Node that runs `node` plugins (default `process.execPath`). */
   readonly execPath?: string;
   readonly platform?: string;
@@ -133,24 +135,24 @@ export interface ResolveDeps {
 export type EgressRecordsOf = (id: string) => PluginRecord | undefined;
 
 /** The kinds an agent's call runs plugin code by (`egress-authorization.ts`): a hook's job is an event's. */
-const AGENT_CALL_KINDS: ReadonlySet<string> = new Set(["plugin.command", "plugin.analyze"]);
+const AGENT_CALL_KINDS: ReadonlySet<string> = new Set(["plugin.command", "plugin.analyze", "plugin.file"]);
 
-/** The entry point a job runs (`PluginAuthorization.entry`): a command's name, `analyze:<analyzer>`. */
+/** The entry point a job runs (`PluginAuthorization.entry`): a command's or file command's name, `analyze:<analyzer>`. */
 function entryOfJob(job: JobView): string | undefined {
   const p = job.params as { command?: unknown; analyzer?: unknown } | null;
-  if (job.kind === "plugin.command") return typeof p?.command === "string" ? p.command : undefined;
+  if (job.kind === "plugin.command" || job.kind === "plugin.file") return typeof p?.command === "string" ? p.command : undefined;
   return typeof p?.analyzer === "string" ? `analyze:${p.analyzer}` : undefined;
 }
 
 /**
- * Why an agent's plugin job may not run now (8J Task 4 review, `egress-authorization.ts`, path 5):
+ * Why an agent's (or an MCP client's, 8J Task 4b) plugin job may not run now (8J Task 4 review, path 5):
  * its decided plugin is not the installed one (other grants, another version or entry point), its
  * decision's basis does not hold now (`basisRefusal`: the tick cleared or changed, a decision
  * with no basis), or it carries no decision and the egress rule would hold for its plugin now
  * (`net` or `secrets`, not unasked, or its record unreadable). Undefined: it runs.
  */
 export function egressRefusal(job: JobView, id: string, records: EgressRecordsOf): FinError | undefined {
-  if (!isAgentSession(job.owner) || !AGENT_CALL_KINDS.has(job.kind)) return undefined;
+  if (!agentOwned(job.owner) || !AGENT_CALL_KINDS.has(job.kind)) return undefined;
   let record: PluginRecord | undefined;
   try {
     record = records(id);
@@ -167,7 +169,7 @@ export function egressRefusal(job: JobView, id: string, records: EgressRecordsOf
     return basisRefusal(job.id, decided, record);
   }
   if (record !== undefined && (record.unasked || !record.perms.some((p) => p === "net" || p === "secrets"))) return undefined;
-  return egressUnchecked(job.id, id, "it was queued before an agent's call into it was checked");
+  return egressUnchecked(job.id, id, "it was queued before the call of an agent or MCP client into it was checked");
 }
 
 /** Whether a library stage's enabler reaches its library now (`library/stage-enablers.ts`), bound once the server's auth is (`handler-ctx.ts`). */
@@ -189,8 +191,11 @@ export function stageHeld(job: Pick<JobView, "owner" | "library">, row: Installe
   return reason === undefined ? undefined : stageHeldError(p, reason);
 }
 
-/** The job's installed row, or the error it fails with (not installed, another version, unusable, an agent's undecided egress, a held stage). */
-export function jobRow(installed: InstalledOf, job: JobView, looped?: LoopedOf, records?: EgressRecordsOf, stageReach?: StageReachOf): { readonly row: InstalledFull } | { readonly error: FinError } {
+/** A refusal of an installed row's jobs beyond `unusable` (`advisoriesHold`). */
+export type HeldOf = (row: InstalledFull) => FinError | undefined;
+
+/** The job's installed row, or the error it fails with (not installed, another version, unusable, an agent's undecided egress, a held stage, `held`). */
+export function jobRow(installed: InstalledOf, job: JobView, looped?: LoopedOf, records?: EgressRecordsOf, stageReach?: StageReachOf, held?: HeldOf): { readonly row: InstalledFull } | { readonly error: FinError } {
   try {
     const { id, version } = splitVia(viaPlugin(job));
     const row = installed(id);
@@ -199,7 +204,7 @@ export function jobRow(installed: InstalledOf, job: JobView, looped?: LoopedOf, 
     // an agent's call was decided for (its retry after the update too) says the plugin changed:
     // the call is decided again for the plugin as it is now (8J Task 4 review).
     if (row.version !== version) return { error: versionRefusal(job, id, version, row.version) };
-    const refused = unusable(row, scopesOfJob(job), looped) ?? (records === undefined ? undefined : egressRefusal(job, id, records)) ?? stageHeld(job, row, records, stageReach);
+    const refused = unusable(row, scopesOfJob(job), looped) ?? (records === undefined ? undefined : egressRefusal(job, id, records)) ?? stageHeld(job, row, records, stageReach) ?? held?.(row);
     return refused === undefined ? { row } : { error: refused };
   } catch (e) {
     return { error: toFinError(e) };
@@ -211,7 +216,7 @@ export function jobRow(installed: InstalledOf, job: JobView, looped?: LoopedOf, 
  * caller's `pluginData` directory when `fs pluginData` is granted (a `node` plugin's flags name it).
  */
 export function resolveRuntime(deps: ResolveDeps, job: JobView, tmp: string, data?: { readonly path: string; readonly write: boolean }, cold?: NodeArgv["cold"]): ResolvedRuntime {
-  const found = jobRow(deps.installed, job, deps.looped, deps.records, deps.stageReach);
+  const found = jobRow(deps.installed, job, deps.looped, deps.records, deps.stageReach, deps.held);
   if ("error" in found) throw found.error;
   const { row } = found;
   const id = row.id;

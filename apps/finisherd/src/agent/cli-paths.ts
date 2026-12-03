@@ -132,8 +132,31 @@ export function cliResolve(raw: string, cwd: string, home: string, platform: Nod
   if (n.startsWith("~/")) return path.join(home, n.slice(2));
   // `q7`: `o + ":" + (s || "\\").replaceAll("/", "\\")` with `s = e.slice(2)`.
   const o = env.platform === "win32" && /^\/[a-z]\//i.test(n) ? `${n[1]!.toUpperCase()}:${(n.slice(2) || "\\").replaceAll("/", "\\")}` : n;
-  if (path.isAbsolute(o)) return path.normalize(o);
+  if (path.isAbsolute(o)) return cwdDevice(o, cwd, env) === undefined ? path.normalize(o) : path.resolve(cwd, o);
   return path.resolve(cwd, o);
+}
+
+/**
+ * Windows: the drive (`C:`) or share (`\\srv\share`) of the CLI's cwd when `o` is rooted with no
+ * drive (`\x`, `/`), which the kernel opens there in the CLI, not on finisherd's own drive; else
+ * undefined. Without this a search of `/` from a workspace on `C:` was measured on the drive
+ * finisherd started from (`D:\` in CI) and allowed, while the CLI searched `C:\` and the home in it.
+ */
+function cwdDevice(o: string, cwd: string, env: { readonly platform: NodeJS.Platform; readonly path: PlatformPath }): string | undefined {
+  if (env.platform !== "win32" || !/^[\\/](?![\\/])/.test(o)) return undefined;
+  const device = env.path.parse(cwd).root;
+  return /^(?:[A-Za-z]:|[\\/]{2}[^\\/]+[\\/]+[^\\/]+)/.test(device) ? device.replace(/[\\/]+$/, "") : undefined;
+}
+
+/**
+ * Windows: `text` (trimmed, `~` expanded) on the drive or share `cliResolve` opens it on (`q7`'s
+ * `/x/`, `cwdDevice`), its `..` kept for the kernel's walk; elsewhere, or with no device, as written.
+ */
+function onCliDevice(text: string, cwd: string, env: PathEnv): string {
+  if (env.platform !== "win32") return text;
+  if (/^\/[a-z]\//i.test(text)) return `${text[1]!.toUpperCase()}:${text.slice(2).replaceAll("/", "\\")}`;
+  const device = cwdDevice(text, cwd, env);
+  return device === undefined ? text : `${device}\\${text.slice(1)}`;
 }
 
 /** A spelling that looks like the home but that the CLI does not expand (module docs, point 2). */
@@ -198,7 +221,8 @@ export function spell(raw: unknown, cwd: string, home: string | undefined, platf
   const real = kernelPath(cli, env);
   if (real === null) return null;
   // The text as written (trimmed, `~` expanded), walked by the kernel where it holds `..`.
-  const text = t === "~" ? (home ?? "") : t.startsWith("~/") ? env.path.join(home ?? "", t.slice(2)) : t;
+  // Windows: on the drive or share the CLI opens it on, not finisherd's own (`onCliDevice`).
+  const text = onCliDevice(t === "~" ? (home ?? "") : t.startsWith("~/") ? env.path.join(home ?? "", t.slice(2)) : t, cwd, env);
   if (!/(^|[\\/])\.\.([\\/]|$)/.test(text)) return { cli, real };
   if (env.platform !== "win32" && throughPerProcess(env.path.isAbsolute(text) ? text : `${cwd}/${text}`, env) !== false) return null;
   const walked = kernelWalk(text, cwd, env);

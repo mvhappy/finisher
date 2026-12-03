@@ -81,6 +81,9 @@ export const AUDIT_KINDS = [
   "agent.rule.add",
   "agent.rule.remove",
   "agent.project.trust",
+  // A customisation layer written by a person (8I Task 10, `customise.set`): the layer, the key and
+  // the project; the value only for an unguarded key, and only as a word, a number or a ref.
+  "customise.set",
   // A workspace gc that deleted (7G Task 11, Decision 13): its project, how many files and bytes
   // went and how many were skipped; never a path.
   "workspace.gc",
@@ -97,7 +100,8 @@ export const AuditKindSchema = Schema.Literals(AUDIT_KINDS);
 export type AuditKind = typeof AuditKindSchema.Type;
 
 /** `pending`: a request waits for a person's answer on a durable card (7B's `APPROVAL_PENDING`), not denied. */
-export const AuditOutcomeSchema = Schema.Literals(["ok", "denied", "failed", "pending"]);
+/** `unknown`: a write whose outcome could not be known (8I Task 10: `customise.set` past the path worker's deadline; it may still land). */
+export const AuditOutcomeSchema = Schema.Literals(["ok", "denied", "failed", "pending", "unknown"]);
 export type AuditOutcome = typeof AuditOutcomeSchema.Type;
 
 /**
@@ -242,7 +246,7 @@ const ADDRESS = { address: Schema.optional(Address), peer: Schema.optional(Peer)
 /**
  * What `agent.rule.*` and `agent.project.trust` rows may say: the rule's id and layer, the
  * session it is scoped to, the approval it was remembered from (`adopt`: adopted at a trust,
- * #687 P2), a trusted file's hash, the remembered file's hash and how many allows a trust adopted,
+ * #687 P2), a trusted file's hash (the rules, prompts, hooks and project file's), the remembered file's hash and how many allows a trust adopted,
  * and whether a removal declined an adopted allow. Never the command pattern or a path (the
  * effect is `value`, the project `projectId`).
  */
@@ -259,6 +263,30 @@ const RULE_FIELDS = {
   declined: Schema.optional(Schema.Literal(true)),
   promptsHash: Schema.optional(Schema.String.check(Schema.isPattern(/^(?:sha256:[0-9a-f]{64}|none)$/))),
   hooksHash: Schema.optional(Schema.String.check(Schema.isPattern(/^(?:sha256:[0-9a-f]{64}|none)$/))),
+  /** The project's `finisher.customise.json` and the profile it names, when the trust bound it (8I Task 8). */
+  customiseHash: Schema.optional(Schema.String.check(Schema.isPattern(/^(?:sha256:[0-9a-f]{64}|none)$/))),
+};
+
+/**
+ * What a `customise.set` row may say (8I Task 10, fc §4.2): the layer written, the key (a kernel
+ * key, a plugin's `@pub/name:<key>` or an alias `names.<kind>.<short>`), whether it was removed,
+ * the project file's new hash and whether the project's trust moved to it. `value` only for an
+ * unguarded key, and only a boolean, a number or a ref (`@pub/pack:<name>`, a content name,
+ * `preset:<name>`): never a guarded key's value, a free string or a path.
+ */
+const CUSTOMISE_FIELDS = {
+  layer: Schema.optional(Schema.Literals(["server", "user", "local", "project"])),
+  key: Schema.optional(Schema.String.check(Schema.isMaxLength(200), Schema.isPattern(/^(?:@[a-z0-9][a-z0-9-]{1,38}\/[a-z0-9][a-z0-9-]{1,63}:[a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9]*)*|names\.[a-z][A-Za-z0-9]*\.[a-z0-9][a-z0-9-]{0,63}|[a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9:-]*)+)$/))),
+  value: Schema.optional(
+    Schema.Union([
+      Schema.Boolean,
+      Schema.Finite,
+      Schema.String.check(Schema.isPattern(/^(?:@[a-z0-9][a-z0-9-]{1,38}\/[a-z0-9][a-z0-9-]{1,63}:|preset:)?[a-z0-9][a-z0-9-]{0,63}$/)),
+    ]),
+  ),
+  removed: Schema.optional(Schema.Literal(true)),
+  customiseHash: Schema.optional(Schema.String.check(Schema.isPattern(/^(?:sha256:[0-9a-f]{64}|none)$/))),
+  trustMoved: Schema.optional(Schema.Boolean),
 };
 
 /**
@@ -390,9 +418,10 @@ const FolderDetails = Schema.Struct({ ...COMMON, ...FOLDER });
 const IngestDetails = Schema.Struct({ ...COMMON, ...INGEST });
 const ReviewDetails = Schema.Struct({ ...COMMON, ...REVIEW_FIELDS });
 const WorkspaceDetails = Schema.Struct({ ...COMMON, ...WORKSPACE_FIELDS });
+const CustomiseDetails = Schema.Struct({ ...COMMON, ...CUSTOMISE_FIELDS });
 const NamedDetails = Schema.Struct({ ...COMMON, ...SERVER, ...NAMES });
 const AddressedDetails = Schema.Struct({ ...COMMON, ...SERVER, ...NAMES, ...ADDRESS });
-type DetailsSchema = typeof IngestDetails | typeof WorkspaceDetails | typeof PlainDetails | typeof LibraryDetails | typeof FolderDetails | typeof NamedDetails | typeof AddressedDetails | typeof PluginDetails | typeof RuleDetails | typeof DenialDetails | typeof SandboxDetails | typeof ReviewDetails | typeof HookDetails;
+type DetailsSchema = typeof CustomiseDetails | typeof IngestDetails | typeof WorkspaceDetails | typeof PlainDetails | typeof LibraryDetails | typeof FolderDetails | typeof NamedDetails | typeof AddressedDetails | typeof PluginDetails | typeof RuleDetails | typeof DenialDetails | typeof SandboxDetails | typeof ReviewDetails | typeof HookDetails;
 
 /** Kinds whose details may name a plugin, a registry and a version. */
 export const AUDIT_PLUGIN_KINDS: ReadonlySet<AuditKind> = new Set<AuditKind>(AUDIT_KINDS.filter((k) => k.startsWith("plugin.") || k.startsWith("registry.")));
@@ -405,6 +434,7 @@ export const AUDIT_RULE_KINDS: ReadonlySet<AuditKind> = new Set<AuditKind>(["age
 
 function detailsSchema(kind: AuditKind): DetailsSchema {
   if (kind === "workspace.gc") return WorkspaceDetails;
+  if (kind === "customise.set") return CustomiseDetails;
   if (AUDIT_INGEST_KINDS.has(kind)) return IngestDetails;
   if (kind === "sandbox.violation") return SandboxDetails;
   if (kind === "hook.block") return HookDetails;
@@ -425,6 +455,7 @@ export const AUDIT_DETAILS: { readonly [K in AuditKind]: DetailsSchema } = Objec
 
 const DECODE = {
   workspace: Schema.decodeUnknownExit(WorkspaceDetails),
+  customise: Schema.decodeUnknownExit(CustomiseDetails),
   ingest: Schema.decodeUnknownExit(IngestDetails),
   sandbox: Schema.decodeUnknownExit(SandboxDetails),
   hook: Schema.decodeUnknownExit(HookDetails),
@@ -443,6 +474,8 @@ const DECODE = {
 export function auditDetailsValid(kind: AuditKind, details: unknown): boolean {
   const decode = kind === "workspace.gc"
     ? DECODE.workspace
+    : kind === "customise.set"
+    ? DECODE.customise
     : AUDIT_INGEST_KINDS.has(kind)
     ? DECODE.ingest
     : kind === "sandbox.violation"

@@ -1,7 +1,7 @@
 //! The TUF attack matrix (8A Task 4b, spec §6.2): every attack is refused and leaves the
 //! trusted set as it was.
 
-mod support;
+use crate::support;
 
 use std::sync::Arc;
 

@@ -140,7 +140,7 @@ test("the client gates run for anything that reaches the server, the client or t
 });
 
 test("a spec-only change (the red-run demo's: one assertion in client-path.spec.ts) runs the client gates, in the real tree", () => {
-  const root = new URL("..", import.meta.url).pathname;
+  const root = fileURLToPath(new URL("..", import.meta.url));
   for (const f of ["packages/preview/harness/specs/client-path.spec.ts", "packages/preview/harness/specs/skew.spec.ts", "packages/preview/harness/gate-steps.json"]) {
     const changed = join(fixtureRoot({ "c.txt": `${f}\n.work/demo.md\n` }), "c.txt");
     const r = spawnSync(process.execPath, ["scripts/land-plan.mjs", "--json", "--changed", changed], { cwd: root, encoding: "utf8", env: { ...baseEnv, LAND_BASE: "" } });

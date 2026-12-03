@@ -17,7 +17,13 @@ use libc::c_int;
 use super::{Mode, Opened, Plan, copy_exact, temp_name};
 
 mod confined;
+mod umask;
 use crate::checks::{Facts, Fail, Kind, Reason, check_file};
+pub(crate) use confined::{
+    entry_exists as confined_entry_exists, open_for_read as open_confined_for_read,
+    remove as remove_confined, remove_matching, sweep_temps as sweep_export_temporaries,
+};
+pub(crate) use umask::public_mode;
 
 /// Where a checked file is: its parent's descriptor (from the walk) and its name.
 pub(crate) struct Anchor {
@@ -236,6 +242,20 @@ pub(crate) fn create_dir(path: &Path) -> Result<(), Fail> {
     }
 }
 
+/// `create` (a host input's access is no different on Unix).
+pub(crate) fn create_input(path: &Path) -> Result<Opened, Fail> {
+    create(path)
+}
+
+/// Discards a file `create_input` made and the caller still holds: closed, then unlinked
+/// relative to its folder reached by a no-follow walk (`remove`), never by a path a link could
+/// redirect (best effort, as before).
+pub(crate) fn discard(created: Opened, path: &Path) -> Result<(), Fail> {
+    drop(created);
+    let _ = remove(path);
+    Ok(())
+}
+
 /// Unlinks the entry `path` names (a file or a link, never followed), below a no-follow walk.
 pub(crate) fn remove(path: &Path) -> Result<(), Fail> {
     let (parent, name) = walk(path)?;
@@ -303,15 +323,25 @@ fn sync_dir(dir: &OwnedFd) {
     }
 }
 
-pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(), Fail> {
-    let (dir, name, os_name) = match plan.confine {
-        Some(root) => {
-            let walked = confined::open_dest_dir(root, plan.confine_id, to)?;
-            crate::hooks::run_after_confined_walk();
-            walked
-        }
-        None => open_dest_dir(to)?,
-    };
+/// The move (`commit::commit`): answers the identity of the file now at `to`.
+pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(u64, u64), Fail> {
+    if let Some(root) = plan.confine {
+        return confined::commit(src, root, to, cap, plan);
+    }
+    let (dir, name, os_name) = open_dest_dir(to)?;
+    commit_in(src, &dir, &name, os_name, cap, plan)
+}
+
+/// The move (or copy) into the destination's folder `dir`, opened by the caller: answers the
+/// identity of the file now at `name`.
+fn commit_in(
+    src: &Opened,
+    dir: &OwnedFd,
+    name: &CStr,
+    os_name: &OsStr,
+    cap: u64,
+    plan: &Plan,
+) -> Result<(u64, u64), Fail> {
     if !plan.copy {
         if let Some(mode) = plan.mode {
             fchmod(&src.file, mode)?;
@@ -319,12 +349,12 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(
         crate::sync::sync_file(&src.file).map_err(Fail::io)?;
         let pfd = src.anchor.parent.as_raw_fd();
         let moved = if plan.replace {
-            renameat(pfd, &src.anchor.name, dir.as_raw_fd(), &name)
+            renameat(pfd, &src.anchor.name, dir.as_raw_fd(), name)
         } else {
-            native_no_replace(pfd, &src.anchor.name, dir.as_raw_fd(), &name)
+            native_no_replace(pfd, &src.anchor.name, dir.as_raw_fd(), name)
         };
         match moved {
-            Ok(()) => return arrived(src, &dir, &name, cap),
+            Ok(()) => return arrived(src, dir, name, cap).map(|()| src.facts.id),
             Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {}
             // No atomic no-replace rename here: the copy path's fallback links a copy, never the
             // job's own file (a crash between its link and its unlink would leave the output with
@@ -333,7 +363,7 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(
             Err(e) => return Err(rename_fail(e)),
         }
     }
-    copy_across(src, &dir, &name, os_name, plan)
+    copy_across(src, dir, name, os_name, plan)
 }
 
 /// A failed final rename: `Exists` for a destination a no-replace rename found, else the OS's.
@@ -345,39 +375,6 @@ fn rename_fail(e: io::Error) -> Fail {
         );
     }
     Fail::io(e)
-}
-
-/// `0644 & !umask`: the mode a public file lands with (Decision 16), the umask read once per
-/// process. Linux reads it from `/proc/self/status`; elsewhere (or without `/proc`) it is read by
-/// setting and restoring it under a lock, which a file created on another thread in between
-/// could see (once).
-pub(crate) fn public_mode() -> Option<u32> {
-    static UMASK: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    Some(0o644 & !*UMASK.get_or_init(umask))
-}
-
-fn umask() -> u32 {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    if let Some(m) = std::fs::read_to_string("/proc/self/status")
-        .ok()
-        .and_then(|s| {
-            s.lines()
-                .find_map(|l| l.strip_prefix("Umask:"))
-                .and_then(|v| u32::from_str_radix(v.trim(), 8).ok())
-        })
-    {
-        return m;
-    }
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _held = LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    // SAFETY: `umask` cannot fail; the old mask is put back at once.
-    let old = unsafe { libc::umask(0o077) };
-    // SAFETY: as above.
-    unsafe { libc::umask(old) };
-    #[allow(clippy::unnecessary_cast, clippy::useless_conversion)]
-    u32::from(old as u16)
 }
 
 fn fchmod(file: &File, mode: u32) -> Result<(), Fail> {
@@ -532,22 +529,25 @@ fn arrived(src: &Opened, dir: &OwnedFd, name: &CStr, cap: u64) -> Result<(), Fai
 
 /// Across volumes: a private copy (`O_EXCL` beside the destination, 0600), given the plan's mode
 /// and renamed into place (over the destination, or never over one); then the source is removed
-/// if it is still the checked file. A cancel, a full disk or a refused rename removes the copy.
+/// if it is still the checked file (unless `keep_source`). A cancel, a full disk or a refused
+/// rename removes the copy. Answers the copy's identity, from its own descriptor.
 fn copy_across(
     src: &Opened,
     dir: &OwnedFd,
     name: &CStr,
     os_name: &OsStr,
     plan: &Plan,
-) -> Result<(), Fail> {
+) -> Result<(u64, u64), Fail> {
     plan.check_cancel()?;
     let tmp = cname(&temp_name(os_name))?;
     let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
     let fd = openat(dir.as_raw_fd(), &tmp, flags, 0o600).map_err(Fail::io)?;
     let mut out = File::from(fd);
     let dfd = dir.as_raw_fd();
+    let mut id = (0, 0);
     let done = copy_exact(&src.file, src.facts.size, &mut out, plan)
         .and_then(|()| plan.mode.map_or(Ok(()), |m| fchmod(&out, m)))
+        .and_then(|()| facts(&out).map(|f| id = f.id))
         .and_then(|()| {
             if plan.replace {
                 renameat(dfd, &tmp, dfd, name).map_err(rename_fail)
@@ -560,9 +560,18 @@ fn copy_across(
         return Err(f);
     }
     sync_dir(dir);
+    // The name must now hold the copy written: a temporary swapped before its rename is refused.
+    if !stat_nofollow(dfd, name).is_ok_and(|st| facts_of(&st).id == id) {
+        return Err(Fail::new(
+            Reason::Changed,
+            "the copy was swapped before it was moved",
+        ));
+    }
     let pfd = src.anchor.parent.as_raw_fd();
-    if stat_nofollow(pfd, &src.anchor.name).is_ok_and(|st| facts_of(&st).id == src.facts.id) {
+    let ours =
+        stat_nofollow(pfd, &src.anchor.name).is_ok_and(|st| facts_of(&st).id == src.facts.id);
+    if ours && !plan.keep_source {
         unlinkat(pfd, &src.anchor.name);
     }
-    Ok(())
+    Ok(id)
 }

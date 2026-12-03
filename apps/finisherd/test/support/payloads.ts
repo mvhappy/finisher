@@ -8,6 +8,7 @@ import { ASSET_PAYLOADS } from "./payloads/asset.ts";
 import { AUTH_PAYLOADS } from "./payloads/auth.ts";
 import { BRANCH_PAYLOADS } from "./payloads/branch.ts";
 import { CONSOLE_PAYLOADS } from "./payloads/console.ts";
+import { CUSTOMISE_PAYLOADS } from "./payloads/customise.ts";
 import { DIAGNOSTICS_PAYLOADS } from "./payloads/diagnostics.ts";
 import { ENV_PAYLOADS } from "./payloads/env.ts";
 import { EVAL_PAYLOADS } from "./payloads/eval.ts";
@@ -42,6 +43,7 @@ export const SAMPLE_PAYLOADS: { readonly [T in FinRpcTag]: Record<string, unknow
   ...AUTH_PAYLOADS,
   ...BRANCH_PAYLOADS,
   ...CONSOLE_PAYLOADS,
+  ...CUSTOMISE_PAYLOADS,
   ...DIAGNOSTICS_PAYLOADS,
   ...ENV_PAYLOADS,
   ...EVAL_PAYLOADS,

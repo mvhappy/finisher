@@ -1,7 +1,7 @@
 //! `contributes.ui` typed by surface, the five kinds 8K adds, the stability marks and the
 //! `preview` key (plan 8K Task 1; first-class spec §3.13, §3.14, §5).
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 
@@ -205,14 +205,14 @@ fn ui_surfaces_cards_is_its_own_kind() {
     let v = set(
         fixture("content-pack"),
         "/contributes/ui",
-        json!({ "surfaces": { "cards": [{ "for": "tidy" }] }, "railItems": [] }),
+        json!({ "surfaces": { "cards": [{ "for": "tidy", "tree": [], "state": { "type": "object", "additionalProperties": false, "properties": {} } }] }, "railItems": [] }),
     );
     let m: Manifest = serde_json::from_value(v).unwrap();
     let again: Manifest = serde_json::from_value(serde_json::to_value(&m).unwrap()).unwrap();
     assert_eq!(again, m);
     assert_eq!(
         serde_json::to_value(&m).unwrap()["contributes"]["ui"],
-        json!({ "surfaces": { "cards": [{ "for": "tidy" }] }, "railItems": [] })
+        json!({ "surfaces": { "cards": [{ "for": "tidy", "tree": [], "state": { "type": "object", "additionalProperties": false, "properties": {} } }] }, "railItems": [] })
     );
 }
 

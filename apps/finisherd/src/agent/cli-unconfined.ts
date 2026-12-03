@@ -18,11 +18,12 @@
 // - **Claude Code's CLI temporary directory** (`CLAUDE_CODE_TMPDIR`, `cli-tmp.ts`, judge
 //   2026-11-29): outside server data; its parent `fin-cli-<hash>/` is a root, the session's own
 //   folder read, written and a shell hole.
-// - Entries a CLI home's own rule already covers (`~/.claude`, `~/.claude.json`, `~/.codex`) are
-//   left to it, with its exceptions. `<server-data>/auth/` is listed for its keys' inodes.
+// - Entries a CLI home's own rule already covers (`~/.claude`, `~/.claude.json`, `~/.codex`: the
+//   profile's `cliHome` entries) are left to it, with its exceptions; any other kind of entry in
+//   that home (a secret file, a sensitive path) stays on the guard (#874). `<server-data>/auth/` is listed for its keys' inodes.
 import { dirname, join } from "node:path";
 import type { AgentInput } from "@finisher/core-types";
-import { sandboxAgentDenyRead } from "@finisher/fin-node";
+import { sandboxAgentDenyEntries } from "@finisher/fin-node";
 import { type CliHome, resolveNearest, type UnconfinedGuard } from "./cli-home.ts";
 import { hostEnv, within } from "./cli-paths.ts";
 
@@ -32,9 +33,9 @@ const SESSION_WRITE = ["tmp", "provider"] as const;
 /** What the session's shell reads of its own folder (`agent.rs` `SESSION_READ`, `fin`'s credential first): Claude Code's Bash holes (#189). */
 const SHELL_READ = ["credential.json", ...SESSION_READ] as const;
 
-/** The session's deny-read list (`sandboxAgentDenyRead`), each entry as written and resolved. */
-export async function denyRootsOf(input: AgentInput, os: string, platform: NodeJS.Platform, denyRead: typeof sandboxAgentDenyRead = sandboxAgentDenyRead): Promise<string[]> {
-  const listed = denyRead(os, input);
+/** The session's deny-read list (`sandboxAgentDenyEntries`), each entry as written and resolved. */
+export async function denyRootsOf(input: AgentInput, os: string, platform: NodeJS.Platform, denyEntries: typeof sandboxAgentDenyEntries = sandboxAgentDenyEntries): Promise<string[]> {
+  const listed = [...new Set(denyEntries(os, input).map((e) => e.path))];
   return [...new Set([...listed, ...(await Promise.all(listed.map((p) => resolveNearest(p, undefined, platform))))])];
 }
 
@@ -43,14 +44,15 @@ export async function denyRootsOf(input: AgentInput, os: string, platform: NodeJ
  * #189), its parent `fin-cli-<hash>/` joins the roots (other sessions' folders there are refused)
  * and the session's own folder its read, write and shell lists.
  */
-export async function unconfinedGuard(input: AgentInput, os: string, home: CliHome, platform: NodeJS.Platform, denyRead: typeof sandboxAgentDenyRead = sandboxAgentDenyRead, cliTmp?: string): Promise<UnconfinedGuard> {
+export async function unconfinedGuard(input: AgentInput, os: string, home: CliHome, platform: NodeJS.Platform, denyEntries: typeof sandboxAgentDenyEntries = sandboxAgentDenyEntries, cliTmp?: string): Promise<UnconfinedGuard> {
   const env = hostEnv(platform);
   const both = async (paths: readonly string[]) => [...new Set([...paths, ...(await Promise.all(paths.map((p) => resolveNearest(p, undefined, platform))))])];
   const tmp = cliTmp === undefined ? undefined : { parent: await both([dirname(cliTmp)]), own: await both([cliTmp]) };
   const inputs = home.home === input.home ? [input] : [input, { ...input, home: home.home }];
-  const listed = await both([...new Set(inputs.flatMap((i) => denyRead(os, i)))]);
   const cliOwn = [...home.guarded, ...home.prefixes];
-  const roots = listed.filter((r) => !cliOwn.some((c) => within(r, c, env)));
+  // Only a `cliHome` entry in the CLI's own home is the CLI-home rule's; every other entry stays.
+  const kept = inputs.flatMap((i) => denyEntries(os, i)).filter((e) => !(e.source === "cliHome" && cliOwn.some((c) => within(e.path, c, env))));
+  const roots = await both([...new Set(kept.map((e) => e.path))]);
   const own = (names: readonly string[]) => both(names.map((n) => join(input.sessionDir, n)));
   const auth = await both([join(input.serverData, "auth")]);
   const plus = async (names: readonly string[]) => [...(await own(names)), ...(tmp?.own ?? [])];

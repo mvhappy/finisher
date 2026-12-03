@@ -5,14 +5,15 @@
 // the params, read by every hook), and whole jobs through a real `fin-workers media` (lavapipe with
 // `FIN_GPU=software` on Linux, the OS adapter elsewhere; without one the worker tests skip unless
 // `FIN_REQUIRE_GPU=1`): a retry after a crash, cancel, a server stop, pause, dedupe.
-import { chmodSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
 import { type ExportReport, type FormatTemplate, type RenderParams, type RenderResult, SCHEMA_VERSION } from "@finisher/core-types";
 import { CommitCancel, commitJobOutput, Engine, exportCommitBound, exportFileMatches, probe, renderFactsDigest, testHooks, validateJobParams } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import { ORIGINAL_FS } from "../src/media/original-fs.ts";
 import { finError, toFinError } from "../src/errors.ts";
 import { DEFAULT_HOOK_TIMEOUT_S, hookTimeoutOf, runHook } from "../src/jobs/hooks.ts";
 import { type KindSpec, makeKindRegistry } from "../src/jobs/kinds.ts";
@@ -21,7 +22,8 @@ import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import { COMMIT_BASE_S, COMMIT_FLOOR_BYTES_PER_S, commitError, MEDIA_RENDER, mediaRenderKind, RENDER_STALL_S, RENDER_TIMEOUT_S, renderDedupe, renderHookTimeoutS, type RenderKindDeps } from "../src/jobs/kinds/media.render.ts";
 import type { RunnerEnv } from "../src/jobs/runner.ts";
 import { BATCH_MEMORY, BATCH_MEMORY_LARGE } from "../src/media/memory.ts";
-import { EXPORTS_RECORD, exportRecordSettler, MAX_EXPORT_RECORDS, readExportRecord, recordExport, settleExports, sweepExportTemporaries } from "../src/media/destination.ts";
+import { EXPORTS_RECORD, exportRecordSettler, MAX_EXPORT_RECORDS, readExportRecord, recordExport, settleExports } from "../src/media/destination.ts";
+import { sweepExportTemporaries } from "../src/media/export-sweep.ts";
 import { exportPreflightOf } from "../src/media/preflight.ts";
 import { RenderHooks } from "../src/media/render-hooks.ts";
 import type { ProjectRegistryShape } from "../src/projects.ts";
@@ -350,14 +352,14 @@ describe("hookTimeoutS as a function of the params (5C, Coordination)", () => {
     registerMediaKinds(r, { serverData: "/sd", projects: { prepareMediaJob: () => Effect.die("unused"), dirOf: () => undefined, onBranch: () => Effect.die("unused") } as never });
     for (const k of r.kinds()) {
       if (typeof k.hookTimeoutS === "function") continue;
-      expect(hookTimeoutOf(k, {}), k.kind).toBe(k.hookTimeoutS ?? DEFAULT_HOOK_TIMEOUT_S);
+      expect(hookTimeoutOf(k, {}, "onSucceeded"), k.kind).toBe(k.hookTimeoutS ?? DEFAULT_HOOK_TIMEOUT_S);
     }
-    expect(hookTimeoutOf({}, {})).toBe(DEFAULT_HOOK_TIMEOUT_S);
-    expect(hookTimeoutOf({ hookTimeoutS: 7 }, {})).toBe(7);
-    expect(hookTimeoutOf({ hookTimeoutS: (p: unknown) => (p as { s: number }).s }, { s: 9 })).toBe(9);
+    expect(hookTimeoutOf({}, {}, "onSucceeded")).toBe(DEFAULT_HOOK_TIMEOUT_S);
+    expect(hookTimeoutOf({ hookTimeoutS: 7 }, {}, "onSucceeded")).toBe(7);
+    expect(hookTimeoutOf({ hookTimeoutS: (p: unknown) => (p as { s: number }).s }, { s: 9 }, "onSucceeded")).toBe(9);
     // A function that throws or answers nonsense gives the default.
-    expect(hookTimeoutOf({ hookTimeoutS: () => Number.NaN }, {})).toBe(DEFAULT_HOOK_TIMEOUT_S);
-    expect(hookTimeoutOf({ hookTimeoutS: () => -1 }, {})).toBe(DEFAULT_HOOK_TIMEOUT_S);
+    expect(hookTimeoutOf({ hookTimeoutS: () => Number.NaN }, {}, "onSucceeded")).toBe(DEFAULT_HOOK_TIMEOUT_S);
+    expect(hookTimeoutOf({ hookTimeoutS: () => -1 }, {}, "onSucceeded")).toBe(DEFAULT_HOOK_TIMEOUT_S);
     expect(
       hookTimeoutOf(
         {
@@ -366,6 +368,7 @@ describe("hookTimeoutS as a function of the params (5C, Coordination)", () => {
           },
         },
         {},
+        "onSucceeded",
       ),
     ).toBe(DEFAULT_HOOK_TIMEOUT_S);
     // Through the engine: `prepare` and `onSucceeded` each run under the value the params give,
@@ -569,6 +572,7 @@ describe("a real export (fin-workers media)", () => {
     let held = false;
     const devOf = async (path: string): Promise<bigint> => {
       if (path !== dirname(dest)) return 1n;
+      mkdirSync(path, { recursive: true });
       writeFileSync(join(path, `.${basename(dest)}.fin-shm-${process.pid}-1.tmp`), "half a copy");
       held = true;
       return new Promise<bigint>(() => undefined);
@@ -629,8 +633,9 @@ describe("the commit (onSucceeded)", () => {
     expect(leftovers(dirname(c.dest))).toEqual([]);
     // render_commit_mode_0644: not the worker's 0600.
     expect(statSync(c.dest).mode & 0o777).toBe(publicMode());
-    // Recorded for the sweep, with the flag PostRender set.
-    expect((await readExportRecord(f.serverData)).find((e) => e.job === s.id)).toEqual({ job: s.id, path: c.dest, host: hostname(), pid: process.pid, postRender: true });
+    // Recorded for the sweep (with the pinned root and its identity), with PostRender set.
+    const pSt = statSync(f.p.dir, { bigint: true });
+    expect((await readExportRecord(f.serverData)).find((e) => e.job === s.id)).toEqual({ job: s.id, path: c.dest, root: f.p.dir, rootId: `${pSt.dev}:${pSt.ino}`, host: hostname(), pid: process.pid, postRender: true });
     expect(c.observed.calls).toHaveLength(1);
   });
 
@@ -776,7 +781,10 @@ describe("the commit (onSucceeded)", () => {
       let n = 0n;
       const c = commitRig(f, {
         devOf: async (path) => {
-          if (path === dirname(dest) && !existsSync(dest)) writeFileSync(dest, "late stranger");
+          if (path === dirname(dest) && !existsSync(dest)) {
+            mkdirSync(dirname(dest), { recursive: true });
+            writeFileSync(dest, "late stranger");
+          }
           return cross ? ++n : 1n;
         },
       });
@@ -788,13 +796,20 @@ describe("the commit (onSucceeded)", () => {
       expect(leftovers(dirname(c.dest))).toEqual([]);
       expect(c.observed.calls).toEqual([]);
     }
-    // With overwrite, the file there is replaced.
+    // With overwrite, the file there is replaced; on Windows it is refused until plan 6E Batch G (#1057 ruling).
     const c = commitRig(f);
     mkdirSync(dirname(c.dest), { recursive: true });
     writeFileSync(c.dest, "old");
     const s = stage(f.serverData, f.file);
-    expect((await commit(c.k, ctxOf(s, { ...c.params, overwrite: true }, f.report, f.sizeCap))).ok).toBe(true);
-    expect(readFileSync(c.dest).equals(readFileSync(f.file))).toBe(true);
+    const out = await commit(c.k, ctxOf(s, { ...c.params, overwrite: true }, f.report, f.sizeCap));
+    if (process.platform === "win32") {
+      expect(out).toMatchObject({ ok: false, error: { code: "EXPORT_DESTINATION", message: "an export does not replace a file on Windows yet", details: { reason: "exists" } } });
+      expect(readFileSync(c.dest, "utf8")).toBe("old");
+      expect(existsSync(s.out)).toBe(true);
+    } else {
+      expect(out.ok).toBe(true);
+      expect(readFileSync(c.dest).equals(readFileSync(f.file))).toBe(true);
+    }
   });
 
   test.skipIf(process.platform === "win32")("render_commit_confined_refuses_outside_the_project (review B1)", { timeout: 600_000 }, async () => {
@@ -884,6 +899,146 @@ describe("the commit (onSucceeded)", () => {
     expect(readFileSync(c.dest).equals(readFileSync(f.file))).toBe(true);
   });
 
+  test.skipIf(process.platform === "win32")("render_commit_person_swap_after_checks_refused_in_project (#1057)", { timeout: 600_000 }, async () => {
+    const f = await realExport();
+    if (f === undefined) return;
+    const assetsDir = join(f.p.dir, "assets");
+    mkdirSync(assetsDir, { recursive: true });
+    const assetsBefore = readdirSync(assetsDir).sort();
+    for (const [label, nested, overwrite] of [["direct", false, false], ["direct overwrite", false, true], ["nested", true, false]] as const) {
+      for (const cross of [false, true]) {
+        let n = 0n, deliver = "", folder = "";
+        const c = commitRig(f, {
+          devOf: async (path) => {
+            if (path === folder && !lstatSync(deliver).isSymbolicLink()) { rmSync(deliver, { recursive: true }); symlinkSync(assetsDir, deliver); }
+            return cross ? ++n : 1n;
+          },
+        });
+        deliver = dirname(c.dest);
+        const outRel = nested ? join(dirname(c.params.out!), "sub", "final.mp4") : c.params.out!;
+        folder = nested ? join(deliver, "sub") : deliver;
+        mkdirSync(folder, { recursive: true });
+        const s = stage(f.serverData, f.file);
+        const out = await commit(c.k, ctxOf(s, { ...c.params, out: outRel, ...(overwrite ? { overwrite: true } : {}) }, f.report, f.sizeCap));
+        const what = `${label} cross=${cross}`;
+        expect(out, what).toMatchObject({ ok: false, error: { code: "EXPORT_DESTINATION", details: { reason: "protected" } } });
+        expect(readdirSync(assetsDir).sort(), what).toEqual(assetsBefore);
+        expect(existsSync(s.out), what).toBe(true);
+        expect(c.observed.calls, what).toEqual([]);
+      }
+    }
+  });
+
+  test.skipIf(process.platform === "win32")("render_commit_person_swap_after_checks_refused_external (#1057)", { timeout: 600_000 }, async () => {
+    const f = await realExport();
+    if (f === undefined) return;
+    const assetsDir = join(f.p.dir, "assets");
+    mkdirSync(assetsDir, { recursive: true });
+    const assetsBefore = readdirSync(assetsDir).sort();
+    const extBase = realpathSync(mkdtempSync(join(work, "person-swap-")));
+    for (const [label, mode] of [["existing folder swapped", "existing"], ["missing subfolder becomes link", "missingSub"], ["ancestor swapped, target subfolder absent", "ancestorAbsent"], ["ancestor swapped, target subfolder exists in assets", "ancestorPresent"]] as const) {
+      for (const cross of [false, true]) {
+        let n = 0n;
+        const deliver = join(extBase, `${mode}-${cross}`), sub = join(deliver, "sub");
+        const destFile = mode === "existing" ? join(deliver, "ext-final.mp4") : join(sub, "ext-final.mp4");
+        const targetDir = dirname(destFile), assetsSub = join(assetsDir, "sub");
+        mkdirSync(mode === "missingSub" ? deliver : targetDir, { recursive: true });
+        if (mode === "ancestorPresent") mkdirSync(assetsSub, { recursive: true });
+        try {
+          const c = commitRig(f, {
+            devOf: async (path) => {
+              if (path === targetDir) {
+                if (mode === "missingSub") { if (!existsSync(sub)) symlinkSync(assetsDir, sub); }
+                else if (!lstatSync(deliver).isSymbolicLink()) { rmSync(deliver, { recursive: true }); symlinkSync(assetsDir, deliver); }
+              }
+              return cross ? ++n : 1n;
+            },
+          });
+          const s = stage(f.serverData, f.file);
+          const out = await commit(c.k, ctxOf(s, { ...c.params, out: destFile }, f.report, f.sizeCap));
+          const what = `${label} cross=${cross}`;
+          expect(out, what).toMatchObject({ ok: false, error: { code: "EXPORT_DESTINATION", details: { reason: "protected" } } });
+          if (mode === "ancestorPresent") expect(readdirSync(assetsSub), what).toEqual([]);
+          else expect(readdirSync(assetsDir).sort(), what).toEqual(assetsBefore);
+          expect(existsSync(s.out), what).toBe(true);
+          expect(c.observed.calls, what).toEqual([]);
+        } finally { if (mode === "ancestorPresent") rmSync(assetsSub, { recursive: true, force: true }); }
+      }
+    }
+  });
+
+  test.skipIf(process.platform === "win32")("render_commit_person_does_not_mkdir_by_path_before_commit (#1057)", { timeout: 600_000 }, async () => {
+    const f = await realExport();
+    if (f === undefined) return;
+    const createdInAssets = join(f.p.dir, "assets", "created-by-race");
+    let sawMissing = false, deliver = "", targetDir = "";
+    const c = commitRig(f, {
+      devOf: async (path) => {
+        if (path === targetDir) { sawMissing = !existsSync(targetDir); rmSync(deliver, { recursive: true }); symlinkSync(createdInAssets, deliver); }
+        return 1n;
+      },
+    });
+    deliver = dirname(c.dest);
+    mkdirSync(deliver, { recursive: true });
+    const outRel = join(dirname(c.params.out!), "newsub", "final.mp4");
+    targetDir = join(deliver, "newsub");
+    const s = stage(f.serverData, f.file);
+    expect(await commit(c.k, ctxOf(s, { ...c.params, out: outRel }, f.report, f.sizeCap))).toMatchObject({ ok: false, error: { code: "EXPORT_DESTINATION", details: { reason: "protected" } } });
+    expect(sawMissing).toBe(true);
+    expect(existsSync(createdInAssets)).toBe(false);
+    // Happy path: a person's export into missing nested external folders creates them safely and commits.
+    const extFile = join(realpathSync(mkdtempSync(join(work, "person-ok-"))), "a", "b", "final.mp4");
+    const okRig = commitRig(f);
+    expect(await commit(okRig.k, ctxOf(stage(f.serverData, f.file), { ...okRig.params, out: extFile }, f.report, f.sizeCap))).toMatchObject({ ok: true, value: { report: { file: { external: true, name: "final.mp4" } } } });
+    expect(readFileSync(extFile).equals(readFileSync(f.file))).toBe(true);
+  });
+
+  test.skipIf(process.platform === "win32")("render_commit_person_review_blockers_1_4_5 (#1057)", { timeout: 600_000 }, async () => {
+    const f = await realExport();
+    if (f === undefined) return;
+    const assetsDir = join(f.p.dir, "assets");
+    mkdirSync(assetsDir, { recursive: true });
+    // Blocker 1: ancestor of pinned external root moved into assets/ and linked (sub keeps dev:ino).
+    const deliver = join(realpathSync(mkdtempSync(join(work, "b1-"))), "deliver"), sub = join(deliver, "sub"), moved = join(assetsDir, "moved-deliver");
+    mkdirSync(sub, { recursive: true });
+    try {
+      const c1 = commitRig(f, { devOf: async (path) => { if (path === sub && !lstatSync(deliver).isSymbolicLink()) { renameSync(deliver, moved); symlinkSync(moved, deliver); } return 1n; } });
+      const s1 = stage(f.serverData, f.file);
+      expect(await commit(c1.k, ctxOf(s1, { ...c1.params, out: join(sub, "b1.mp4") }, f.report, f.sizeCap)), "blocker 1").toMatchObject({ ok: false, error: { code: "EXPORT_DESTINATION", details: { reason: "protected" } } });
+      expect(readdirSync(join(moved, "sub"))).toEqual([]);
+      expect(existsSync(s1.out)).toBe(true);
+    } finally { rmSync(moved, { recursive: true, force: true }); }
+    // Blocker 5A: idempotence check refuses a parent swapped for a link to assets/ holding a matching copy.
+    const idemDeliver = join(f.p.dir, "idem-deliver"), idemAsset = join(assetsDir, "idem.mp4");
+    mkdirSync(idemDeliver, { recursive: true });
+    copyFileSync(f.file, idemAsset);
+    const origLstat = ORIGINAL_FS.lstat.bind(ORIGINAL_FS);
+    let swapped = false;
+    const spy = vi.spyOn(ORIGINAL_FS, "lstat").mockImplementation(async (p) => {
+      try { return await origLstat(p); } finally {
+        if (!swapped && p === join(idemDeliver, "idem.mp4")) { swapped = true; rmSync(idemDeliver, { recursive: true }); symlinkSync(assetsDir, idemDeliver); }
+      }
+    });
+    try {
+      const c5 = commitRig(f), s5 = stage(f.serverData, f.file);
+      expect(await commit(c5.k, ctxOf(s5, { ...c5.params, out: "idem-deliver/idem.mp4" }, f.report, f.sizeCap)), "blocker 5A").toMatchObject({ ok: false, error: { code: "EXPORT_DESTINATION", details: { reason: "protected" } } });
+      expect(swapped).toBe(true);
+      expect(existsSync(s5.out)).toBe(true);
+      expect(c5.observed.calls).toEqual([]);
+    } finally { spy.mockRestore(); rmSync(idemDeliver, { recursive: true, force: true }); rmSync(idemAsset, { force: true }); }
+    // Blocker 4: person export through a search-only (0o111, no read) folder succeeds.
+    if (process.getuid?.() !== 0) {
+      const searchOnly = join(f.p.dir, "search-only"), writable = join(searchOnly, "deliver");
+      mkdirSync(writable, { recursive: true });
+      chmodSync(searchOnly, 0o111);
+      try {
+        const c4 = commitRig(f);
+        expect(await commit(c4.k, ctxOf(stage(f.serverData, f.file), { ...c4.params, out: "search-only/deliver/ok.mp4" }, f.report, f.sizeCap)), "blocker 4").toMatchObject({ ok: true });
+        expect(readFileSync(join(writable, "ok.mp4")).equals(readFileSync(f.file))).toBe(true);
+      } finally { chmodSync(searchOnly, 0o755); }
+    }
+  });
+
   test("a malformed confineRootId is refused, never a skipped identity check", async () => {
     const sd = realpathSync(mkdtempSync(join(work, "id-")));
     const out = join(sd, "out.mp4");
@@ -894,20 +1049,50 @@ describe("the commit (onSucceeded)", () => {
     expect(existsSync(out)).toBe(true);
   });
 
-  test("a confined export with --overwrite on Windows fails fast when a file is there (until Batch G)", { timeout: 600_000 }, async () => {
+  test("an export with --overwrite on Windows, an agent's or a person's, refuses existing and late-arriving files (#1057 ruling)", { timeout: 600_000 }, async () => {
     const f = await realExport();
     if (f === undefined) return;
-    const c = commitRig(f, { platform: "win32" });
-    mkdirSync(dirname(c.dest), { recursive: true });
-    writeFileSync(c.dest, "old");
-    const s = stage(f.serverData, f.file);
-    const out = await commit(c.k, ctxOf(s, { ...c.params, confine: "project", overwrite: true }, f.report, f.sizeCap));
-    expect(out).toMatchObject({ ok: false, error: { code: "EXPORT_DESTINATION", details: { reason: "exists" }, fix: "remove the existing file or export under a new name" } });
-    expect(readFileSync(c.dest, "utf8")).toBe("old");
-    expect(existsSync(s.out)).toBe(true);
-    // fin-shm's own refusal (the race past this check) maps the same way.
-    const mapped = commitError(finError("SHM_REFUSED", "no replace", { file: "out.mp4", reason: "replaceUnsupported" }), s.jobDir, { external: false, path: "cuts/x.mp4" });
-    expect(mapped).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "exists", file: { external: false, path: "cuts/x.mp4" } }, fix: "remove the existing file or export under a new name" });
+    const refused = { ok: false, error: { code: "EXPORT_DESTINATION", message: "an export does not replace a file on Windows yet", details: { reason: "exists" }, fix: "remove the existing file or export under a new name" } };
+    for (const confine of ["project", undefined] as const) {
+      // A file already there: refused before a temporary is written.
+      const c = commitRig(f, { platform: "win32" });
+      mkdirSync(dirname(c.dest), { recursive: true });
+      writeFileSync(c.dest, "old");
+      const s = stage(f.serverData, f.file);
+      expect(await commit(c.k, ctxOf(s, { ...c.params, ...(confine === undefined ? {} : { confine }), overwrite: true }, f.report, f.sizeCap)), String(confine)).toMatchObject(refused);
+      expect(readFileSync(c.dest, "utf8")).toBe("old");
+      expect(leftovers(dirname(c.dest))).toEqual([]);
+      expect(existsSync(s.out)).toBe(true);
+      // A file that arrives after that check: the commit is made with `noReplace`, so it is refused, not replaced.
+      let lateDest = "";
+      const cLate = commitRig(f, {
+        platform: "win32",
+        devOf: async (path) => {
+          if (path === dirname(lateDest) && !existsSync(lateDest)) {
+            mkdirSync(dirname(lateDest), { recursive: true });
+            writeFileSync(lateDest, "late stranger");
+          }
+          return 1n;
+        },
+      });
+      lateDest = cLate.dest;
+      const sLate = stage(f.serverData, f.file);
+      expect(await commit(cLate.k, ctxOf(sLate, { ...cLate.params, ...(confine === undefined ? {} : { confine }), overwrite: true }, f.report, f.sizeCap)), String(confine)).toMatchObject(refused);
+      expect(readFileSync(lateDest, "utf8")).toBe("late stranger");
+      expect(existsSync(sLate.out)).toBe(true);
+    }
+  });
+
+  test("an escape's wording follows fin-shm's structured cleanup detail, never the message text", () => {
+    const jobDir = join(work, "job-cleanup");
+    const at = { external: false, path: "cuts/x.mp4" } as const;
+    const failed = commitError(finError("SHM_REFUSED", "escaped; it was removed", { file: "out.mp4", reason: "escapes", cleanup: "failed" }), jobDir, at, false);
+    expect(failed.message).not.toContain("nothing was written");
+    expect(failed.message).toContain("may remain");
+    // The message alone (no detail) is not trusted to say a cleanup failed.
+    const clean = commitError(finError("SHM_REFUSED", "the copy's temporary could not be removed (EACCES); it may remain at C:\\x", { file: "out.mp4", reason: "escapes" }), jobDir, at, true);
+    expect(clean.message).toContain("nothing was written");
+    expect(clean.message).not.toContain("C:\\x");
   });
 
   test("render_commit_timeout_cancels_copy", { timeout: 600_000 }, async () => {

@@ -20,3 +20,24 @@ export function guardMs(ms: number): number {
 export function deadline(ms: number): number {
   return Date.now() + guardMs(ms);
 }
+
+/**
+ * One poll of a wait (`until`, `eventually`): calls `f` and fails when it returns the very promise (or other thenable)
+ * the previous poll got. The first poll still awaits it; only reuse on two polls in a row is refused. A stored promise
+ * has one settlement, so awaiting it again can't see a change and the wait would only spin until its deadline
+ * (#1045); a custom thenable could settle differently, but a wait doesn't rely on that. Await a stored promise in the
+ * test itself, or poll a condition that a fresh call recomputes.
+ */
+export function poll<A>(f: () => A, previous: { value?: unknown }): A {
+  const v = f();
+  if (v === previous.value && isThenable(v)) {
+    throw new Error("f returns the same promise on every poll; await it instead");
+  }
+  previous.value = v;
+  return v;
+}
+
+/** Whether `await v` would call `v.then`: an object or function with a callable `then` (never a primitive). */
+function isThenable(v: unknown): boolean {
+  return ((typeof v === "object" && v !== null) || typeof v === "function") && typeof (v as { then?: unknown }).then === "function";
+}

@@ -34,8 +34,7 @@
 // `Ingest-State: placing`) and starts the finish (`onPlacing`, Task 7). A session that ended
 // while a chunk held its staging (a cancel) has the staging removed once the request is over;
 // a staging file shorter than the committed offset, or progress the row could not record, fails
-// the session. The route is served, but `server.hello` lists `ingest.*` only once Task 7's
-// placement lands (`UNBUILT_RPCS`). Every answer is `Cache-Control: no-store`,
+// the session. Every answer is `Cache-Control: no-store`,
 // `X-Content-Type-Options: nosniff`; no token is ever answered or logged.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { INGEST_MIN_RATE, INGEST_STALL_MS, MAX_INGEST_STREAMS } from "@finisher/contracts";

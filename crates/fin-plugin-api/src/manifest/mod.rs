@@ -7,6 +7,7 @@ mod customise;
 mod file_commands;
 mod id;
 mod runtime;
+mod slots;
 pub mod ui;
 
 use schemars::JsonSchema;
@@ -18,8 +19,9 @@ pub use analyzers::{
     MAX_ANALYZER_THREADS, MediaKind, StageDecl,
 };
 pub use contributes::{
-    CaptionStyleContribution, CommandAlias, CommandAliasState, CommandContribution, Contributes,
-    FontCatalogContribution, FormatTemplateContribution, HookContribution, MAX_COMMAND_ALIASES,
+    COMMAND_CATEGORIES, CaptionStyleContribution, CommandAlias, CommandAliasState, CommandAudience,
+    CommandContribution, CommandInput, Contributes, FontCatalogContribution,
+    FormatTemplateContribution, HookContribution, MAX_COMMAND_ALIASES, is_command_category,
 };
 pub use customise::{
     CustomiseNames, CustomiseValues, PluginFilter, ProfileContribution, SettingContribution,
@@ -34,6 +36,7 @@ pub use id::{
     RESERVED_DEVICE_NAMES, RESERVED_PUBLISHERS,
 };
 pub use runtime::{Platform, Runtime};
+pub use slots::{MAX_SLOT_BYTES, SlotContribution, SlotOn};
 pub use ui::{UiContributions, UiOverlays, UiSurfaces};
 
 use crate::contribution::ContributionKind;

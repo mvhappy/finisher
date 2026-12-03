@@ -19,7 +19,7 @@ import { credentialPath } from "../src/agent/credentials.ts";
 import type { FakeScript } from "../src/agent/fake.ts";
 import { sessionAuthor } from "../src/agent/reach.ts";
 import type { BranchReady } from "../src/agent/review-link.ts";
-import { BUNDLED_ROLES, loadRoles, type Role } from "../src/agent/roles.ts";
+import { loadRoles, type Role } from "../src/agent/roles.ts";
 import { settingsPath } from "../src/config.ts";
 import { controlDbPath, openControlStore } from "../src/control/db.ts";
 import { ChainRegistry, CONTROL_CHAINS } from "../src/control/migrations.ts";
@@ -27,6 +27,7 @@ import type { JudgedVerdict, VerdictSource } from "../src/reviews/auto-merge.ts"
 import { agentEntries } from "./support/agent-journal.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { addAsset, commit, commitAtHead, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { BUNDLED_ROLES, ROLES_DIR as BUNDLED_DIR } from "./support/agents-pack.ts";
 
 // The triggers the server built (one per server start): a test calls one with an event directly.
 const built = vi.hoisted(() => [] as Array<(ev: BranchReady) => Effect.Effect<AutoMergeOutcome, unknown>>);
@@ -43,7 +44,6 @@ vi.mock("../src/agent/auto-merge.ts", async (importOriginal) => {
 });
 
 const PACK = "@test/agents";
-const BUNDLED_DIR = new URL("../src/agent/roles/", import.meta.url);
 
 let tmp: string;
 let serverData: string;
@@ -329,7 +329,7 @@ describe("what a session records", () => {
   test("an_older_agent_reader_refuses: minReaderVersion is 23, so a format-21 server refuses the database", async () => {
     const agent = CONTROL_CHAINS.get("agent")!;
     const core = CONTROL_CHAINS.get("core")!;
-    expect(agent).toMatchObject({ formatVersion: 23, minReaderVersion: 23 });
+    expect(agent).toMatchObject({ formatVersion: 24, minReaderVersion: 23 });
     const dir = join(tmp, "older");
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     await openControlStore(dir, { serverId: "sid-1", checkpoint: false }).close();

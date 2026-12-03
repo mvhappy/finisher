@@ -542,3 +542,31 @@ fn sops_age_keys_are_denied_and_never_granted_through_mise() {
         assert_eq!(strs(&got), ["/h/.config/mise/config.toml"], "{os:?}");
     }
 }
+
+/// A deny list that cannot be built (a link through a missing folder and `..`, #874) grants no
+/// toolchain at all: the session's policy refuses it anyway, and nothing is granted beside it.
+#[cfg(unix)]
+#[test]
+fn an_unresolvable_deny_grants_no_toolchain() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let home = root.join("h");
+    let bin = root.join("tools/bin");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    let mut i = input(Harness::Codex);
+    i.home = home.clone();
+    let path = [bin.to_string_lossy().into_owned()];
+    for os in [Os::Linux, Os::Macos] {
+        let got = user_toolchains(os, &i, &path);
+        assert!(got.iter().any(|g| bin.starts_with(g)), "{os:?}: {got:?}");
+    }
+    std::os::unix::fs::symlink("gone/../elsewhere", home.join(".ssh")).unwrap();
+    for os in [Os::Linux, Os::Macos] {
+        assert_eq!(
+            user_toolchains(os, &i, &path),
+            Vec::<PathBuf>::new(),
+            "{os:?}"
+        );
+    }
+}

@@ -209,10 +209,11 @@ impl Host {
             return;
         };
         let now = Instant::now();
+        let deadline_now = self.inner.deadline_now();
         let (gen_, stall, timeout) = {
             let mut st = p.state();
             st.watch_gen += 1;
-            st.last_progress = now;
+            st.last_progress = deadline_now;
             let (s, t) = w
                 .as_ref()
                 .map_or((None, None), |w| (w.stall_ms, w.timeout_ms));
@@ -221,7 +222,9 @@ impl Host {
         };
         if let Some(ms) = stall {
             self.inner
-                .arm(now + ms_(ms), proc, move |i, id| i.check_stall(id, gen_));
+                .arm_deadline(deadline_now + ms_(ms), proc, move |i, id| {
+                    i.check_stall(id, gen_)
+                });
         }
         if let Some(ms) = timeout {
             self.inner
@@ -293,6 +296,37 @@ impl Inner {
         self.post(Cmd::KillFor(proc, reason));
     }
 
+    /// The time the `hello`, hung and stall deadlines are measured on: real time, or the
+    /// test's clock.
+    pub(crate) fn deadline_now(&self) -> Instant {
+        #[cfg(feature = "test-hooks")]
+        if let Some(clock) = &self.opts.deadline_clock_for_test {
+            return clock();
+        }
+        Instant::now()
+    }
+
+    /// `real`, a time already passed, on the [`Inner::deadline_now`] clock: itself, or the
+    /// test clock's now.
+    fn deadline_since(&self, real: Instant) -> Instant {
+        #[cfg(feature = "test-hooks")]
+        if self.opts.deadline_clock_for_test.is_some() {
+            return self.deadline_now();
+        }
+        real
+    }
+
+    /// [`Inner::arm`] for `when` on the [`Inner::deadline_now`] clock.
+    fn arm_deadline(
+        self: &Arc<Self>,
+        when: Instant,
+        proc: ProcId,
+        f: impl FnOnce(&Arc<Inner>, ProcId) + Send + 'static,
+    ) {
+        let left = when.saturating_duration_since(self.deadline_now());
+        self.arm(Instant::now() + left, proc, f);
+    }
+
     /// Runs `f` on the timer thread at `when`, if the host and the process are still there.
     pub fn arm(
         self: &Arc<Self>,
@@ -320,14 +354,19 @@ impl Inner {
     }
 
     pub fn arm_hello(self: &Arc<Self>, p: &Proc) {
-        let at = p.started + ms_(self.opts.timing.hello_ms);
-        self.arm(at, p.id, |i, id| {
-            if let Some(p) = i.watched(id)
-                && !p.state().hello
-            {
-                i.kill_for(id, ExitReason::NoHello);
-            }
-        });
+        let at = self.deadline_since(p.started) + ms_(self.opts.timing.hello_ms);
+        self.arm_deadline(at, p.id, move |i, id| i.check_hello(id, at));
+    }
+
+    fn check_hello(self: &Arc<Self>, id: ProcId, at: Instant) {
+        let Some(p) = self.watched(id) else { return };
+        if p.state().hello {
+            return;
+        }
+        if self.deadline_now() < at {
+            return self.arm_deadline(at, id, move |i, id| i.check_hello(id, at));
+        }
+        self.kill_for(id, ExitReason::NoHello);
     }
 
     pub fn on_hello(self: &Arc<Self>, p: &Proc) {
@@ -366,15 +405,15 @@ impl Inner {
             return;
         }
         let hung = self.hung_limit(&p);
-        let now = Instant::now();
-        let next = match p.out.waiting_since() {
+        let now = self.deadline_now();
+        let next = match p.out.waiting_since_deadline() {
             Some(s) if now.saturating_duration_since(s) >= hung => {
                 return self.kill_for(id, ExitReason::Hung);
             }
             Some(s) => s + hung,
             None => now + hung,
         };
-        self.arm(next, id, move |i, id| i.check_hung(id, gen_));
+        self.arm_deadline(next, id, move |i, id| i.check_hung(id, gen_));
     }
 
     fn check_stall(self: &Arc<Self>, id: ProcId, gen_: u64) {
@@ -387,7 +426,7 @@ impl Inner {
             }
         };
         let Some(stall) = stall else { return };
-        let now = Instant::now();
+        let now = self.deadline_now();
         let next = if now.saturating_duration_since(last) < stall {
             last + stall
         } else if p.out.waiting_since().is_some() {
@@ -395,7 +434,7 @@ impl Inner {
         } else {
             now + RECHECK
         };
-        self.arm(next, id, move |i, id| i.check_stall(id, gen_));
+        self.arm_deadline(next, id, move |i, id| i.check_stall(id, gen_));
     }
 
     fn check_timeout(&self, id: ProcId, gen_: u64) {

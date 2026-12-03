@@ -42,14 +42,10 @@ pub fn sandbox_toolchain_base() -> Vec<String> {
     list
 }
 
-/// The `agent` profile's deny-read list for the session input `input` (`AgentInput` JSON) on
-/// `os` (`"linux"`, `"macos"`, `"windows"`; Node's `"darwin"`/`"win32"` too), before a CLI
-/// process's own home is lifted (`fin_sandbox::profile::agent_deny_read`). Finisher's guard
-/// refuses exactly this list while a session is unconfined (owner decision 2026-11-15), so the
-/// two cannot drift. An unknown OS or an input that does not parse is refused.
-#[napi]
-pub fn sandbox_agent_deny_read(os: String, input: String) -> Result<Vec<String>> {
-    let os = match os.as_str() {
+/// The OS name `os` (`"linux"`, `"macos"`, `"windows"`; Node's `"darwin"`/`"win32"` too),
+/// refused unless it is this host's: the deny list is checked against this host's file system.
+fn host_os(os: &str) -> Result<fin_sandbox::Os> {
+    let named = match os {
         "linux" => fin_sandbox::Os::Linux,
         "macos" | "darwin" => fin_sandbox::Os::Macos,
         "windows" | "win32" => fin_sandbox::Os::Windows,
@@ -60,13 +56,81 @@ pub fn sandbox_agent_deny_read(os: String, input: String) -> Result<Vec<String>>
             ));
         }
     };
-    let input: fin_sandbox::AgentInput = serde_json::from_str(&input)
-        .map_err(|e| Error::new(Status::InvalidArg, format!("not an agent input: {e}")))?;
-    Ok(fin_sandbox::profile::agent_deny_read(os, &input)
-        .map_err(|e| Error::new(Status::InvalidArg, e.to_string()))?
-        .into_iter()
-        .map(|p| p.to_string_lossy().into_owned())
-        .collect())
+    if named != fin_sandbox::Os::current() {
+        return Err(Error::new(
+            Status::InvalidArg,
+            format!("the deny list of {os:?} is not this host's"),
+        ));
+    }
+    Ok(named)
+}
+
+fn agent_input(input: &str) -> Result<fin_sandbox::AgentInput> {
+    serde_json::from_str(input)
+        .map_err(|e| Error::new(Status::InvalidArg, format!("not an agent input: {e}")))
+}
+
+/// The `agent` profile's deny-read list for the session input `input` (`AgentInput` JSON) on this
+/// host's `os`, before a CLI process's own home is lifted (`fin_sandbox::profile::agent_deny_read`).
+/// Finisher's guard refuses exactly this list while a session is unconfined (owner decision
+/// 2026-11-15), so the two cannot drift. Refused (`InvalidArg`): another OS, an input that does not
+/// parse, a path this host cannot name (relative, another OS's) or a deny that cannot be resolved.
+#[napi]
+pub fn sandbox_agent_deny_read(os: String, input: String) -> Result<Vec<String>> {
+    let os = host_os(&os)?;
+    Ok(
+        fin_sandbox::profile::agent_deny_read(os, &agent_input(&input)?)
+            .map_err(|e| Error::new(Status::InvalidArg, e.to_string()))?
+            .into_iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect(),
+    )
+}
+
+#[derive(serde::Serialize)]
+struct DenyEntry {
+    path: String,
+    source: fin_sandbox::profile::DenySource,
+}
+
+/// [`sandbox_agent_deny_read`] with each path's kind of entry, as JSON
+/// `[{path, source}]` (`fin_sandbox::profile::agent_deny_entries`): the unconfined guard leaves
+/// the CLI-home rule only the `cliHome` entries in the CLI's own home. Refused as that is.
+#[napi]
+pub fn sandbox_agent_deny_entries(os: String, input: String) -> Result<String> {
+    let os = host_os(&os)?;
+    let entries: Vec<DenyEntry> =
+        fin_sandbox::profile::agent_deny_entries(os, &agent_input(&input)?)
+            .map_err(|e| Error::new(Status::InvalidArg, e.to_string()))?
+            .into_iter()
+            .map(|(p, source)| DenyEntry {
+                path: p.to_string_lossy().into_owned(),
+                source,
+            })
+            .collect();
+    crate::encode(&entries)
+}
+
+/// `test-hooks` builds only: another OS's deny entries as written, nothing checked or resolved
+/// (a Windows list on a POSIX host), as JSON `[{path, source}]`, for tests that stub that OS.
+#[cfg(feature = "test-hooks")]
+#[napi]
+pub fn sandbox_agent_deny_entries_as_written_for_test(os: String, input: String) -> Result<String> {
+    let os = match os.as_str() {
+        "linux" => fin_sandbox::Os::Linux,
+        "macos" | "darwin" => fin_sandbox::Os::Macos,
+        "windows" | "win32" => fin_sandbox::Os::Windows,
+        other => return Err(Error::new(Status::InvalidArg, format!("no OS {other:?}"))),
+    };
+    let entries: Vec<DenyEntry> =
+        fin_sandbox::profile::agent_deny_entries_as_written(os, &agent_input(&input)?)
+            .into_iter()
+            .map(|(p, source)| DenyEntry {
+                path: p.to_string_lossy().into_owned(),
+                source,
+            })
+            .collect();
+    crate::encode(&entries)
 }
 
 /// The read roots the user's own toolchains add to the session input `input` (`AgentInput`

@@ -4,47 +4,46 @@
 // They come from the bundle, the owner's `agents.savedPrompts` and a trusted project's
 // `prompts/*.json`; expansion and validation are the server's (`agent/saved-prompts.ts`).
 import { Schema, SchemaTransformation } from "effect";
-import { BudgetSpec, Harness, Mode } from "./agent-events.ts";
+import { Harness } from "./agent-events.ts";
+import { SavedPromptParamSchema, SavedPromptSchema } from "./generated/schemas.ts";
 import { AgentSessionStartSuccess, BuiltinPreset } from "./agent.ts";
 import { ProjectRulesStatus, RulesHash } from "./rules.ts";
 
-const Slug = Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/), Schema.isMaxLength(64));
-const Text = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));
 const Id = Schema.String;
 const Whole = Schema.Number.check(Schema.isInt());
 
-/** The longest template, in characters, and most parameters and enum values. */
-export const PROMPT_TEMPLATE_MAX = 20_000;
-export const PROMPT_PARAMS_MAX = 16;
-export const PROMPT_VALUES_MAX = 32;
-/** The longest string parameter a run may give, in characters. */
+/**
+ * The longest string parameter a run may give, in characters: `fin_plugin_api::definitions`'
+ * `PROMPT_STRING_MAX`, which bounds a default at load (finisherd's run-time check uses this).
+ */
 export const PROMPT_STRING_MAX = 2_000;
 
-/** A typed parameter: `int` (optionally `min`/`max`), `string`, or `enum` (one of `values`). */
-export const SavedPromptParam = Schema.Struct({
-  name: Schema.String.check(Schema.isPattern(/^[a-z][A-Za-z0-9]{0,31}$/)),
-  type: Schema.Literals(["int", "string", "enum"]),
-  values: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64))).check(Schema.isMaxLength(PROMPT_VALUES_MAX))),
-  min: Schema.optionalKey(Whole),
-  max: Schema.optionalKey(Whole),
-  default: Schema.optionalKey(Schema.Union([Whole, Schema.String.check(Schema.isMaxLength(PROMPT_STRING_MAX))])),
-});
+/**
+ * A typed parameter: `int` (optionally `min`/`max`), `string`, or `enum` (one of `values`).
+ * Generated from `fin_plugin_api::definitions::SavedPromptParam` (8J Task 7).
+ */
+export const SavedPromptParam = SavedPromptParamSchema;
 export type SavedPromptParam = typeof SavedPromptParam.Type;
 
-export const SavedPrompt = Schema.Struct({
-  name: Slug,
-  title: Text,
-  role: Slug,
-  mode: Mode,
-  template: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(PROMPT_TEMPLATE_MAX)),
-  params: Schema.Array(SavedPromptParam).check(Schema.isMaxLength(PROMPT_PARAMS_MAX)),
-  budget: Schema.optionalKey(BudgetSpec),
-});
+/**
+ * A saved prompt as its file writes it, generated from `fin_plugin_api::definitions::SavedPrompt`
+ * (8J Task 7): the crate parses and checks a file (finisherd through fin-node's
+ * `parseSavedPrompt`); this schema types the lists.
+ */
+export const SavedPrompt = SavedPromptSchema;
 export type SavedPrompt = typeof SavedPrompt.Type;
 
-/** Where a prompt comes from; a clash resolves settings over project over bundle. */
-export const SavedPromptSource = Schema.Literals(["bundle", "settings", "project"]);
+/**
+ * Where a prompt comes from; a clash of short names resolves settings over project over bundle
+ * (the bundle being the host's files and the bundled packs' prompts), and a registry or developer
+ * pack's prompt (`pack`) never takes a short name at all (8J Task 10, plugins-first-class §4.4).
+ */
+export const SavedPromptSource = Schema.Literals(["bundle", "settings", "project", "pack"]);
 export type SavedPromptSource = typeof SavedPromptSource.Type;
+
+/** Where a pack comes from (a `pack` prompt's `packSource`): only a `bundled` pack's prompts can be named short. */
+export const PackSourceWord = Schema.Literals(["bundled", "registry", "dev"]);
+export type PackSourceWord = typeof PackSourceWord.Type;
 
 /**
  * A parameter as a list shows it (#571: one type per key): its default is `defaultInt` or
@@ -66,8 +65,13 @@ const ListedParam = ListedParamWire.pipe(
   ),
 );
 
-/** A prompt as a list shows it: its parameters are `parameters` on the wire (#571: `params` is a value map). */
-export const ListedSavedPrompt = Schema.Struct({ ...SavedPrompt.fields, params: Schema.Array(ListedParam), source: SavedPromptSource }).pipe(Schema.encodeKeys({ params: "parameters" }));
+/**
+ * A prompt as a list shows it: its parameters are `parameters` on the wire (#571: `params` is a
+ * value map). `id` is what a run and a record name it by: `@publisher/name:<local>` for a pack's
+ * prompt and for the host's bundle (which takes the id it will have in its pack, 8J Decision 7),
+ * the bare `name` for the owner's and a project's own. `packSource` is set for a `pack` prompt.
+ */
+export const ListedSavedPrompt = Schema.Struct({ ...SavedPrompt.fields, params: Schema.Array(ListedParam), id: Schema.String, source: SavedPromptSource, packSource: Schema.optionalKey(PackSourceWord) }).pipe(Schema.encodeKeys({ params: "parameters" }));
 export type ListedSavedPrompt = typeof ListedSavedPrompt.Type;
 
 /** `agent.savedPrompt.list`: the prompts a project can run (its own only once trusted). */
@@ -93,6 +97,7 @@ export const AgentSavedPromptListSuccess = Schema.Struct({
  */
 export const AgentSavedPromptRunPayload = Schema.Struct({
   projectId: Id,
+  /** A short name, or a pack prompt's qualified id (`@publisher/name:<local>`). */
   name: Schema.String,
   params: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Whole, Schema.String]))),
   harness: Schema.optionalKey(Harness),

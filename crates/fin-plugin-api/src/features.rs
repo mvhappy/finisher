@@ -163,12 +163,35 @@ pub const MODEL_LANGUAGES: Feature = Feature::Field("models[].languages");
 /// older host refuses the key rather than ignore it. Added after the freeze: no legacy row.
 pub const PREVIEW: Feature = Feature::Field("preview");
 
+/// A command's `audience` (`[agent, ui]`, default both; fc §5.15, plan 8K Task 5). Added after
+/// the freeze: no legacy row.
+pub const COMMAND_AUDIENCE: Feature = Feature::Field("commands[].audience");
+/// A command's `category`, from the host's closed category table (fc §3.8, plan 8K Task 5).
+/// Added after the freeze: no legacy row.
+pub const COMMAND_CATEGORY: Feature = Feature::Field("commands[].category");
+/// A command's `icon`, from the host's closed icon table (fc §3.8, plan 8K Task 5). Added after
+/// the freeze: no legacy row.
+pub const COMMAND_ICON: Feature = Feature::Field("commands[].icon");
+/// A command's `input` (`none | selection`; fc §3.8, plan 8K Task 5). Added after the freeze: no
+/// legacy row.
+pub const COMMAND_INPUT: Feature = Feature::Field("commands[].input");
+/// A pane's or panel's `revealable` flag (`ui.reveal` target; fc §5.15, plan 8K Task 5). Added
+/// after the freeze: no legacy row.
+pub const UI_SURFACE_REVEALABLE: Feature = Feature::Field("ui.surfaces[].revealable");
+
 /// The host reads a `tx` command result's `minSchemaVersion` (#720, owner ruling option 1): the
 /// reader floor beside the plugin's `schemaVersion`, which lets a host one additive model step
 /// behind the plugin read its ops strictly and commit them at the host's version. A host built
 /// before it refuses the key (`CommandOut` denies unknown fields), so the SDKs send the floor
 /// only to a host announcing this. Added after the freeze: no legacy row.
 pub const TX_FLOOR: Feature = Feature::Wire("tx.minSchemaVersion");
+
+/// A file command's `direction: publish` (8L Task 7, Decision 2): a publish sends a finished file
+/// through brokered egress, which the host serves from Task 10. Typed and validated now, so a
+/// manifest that sets it must `require` this id and is `PLUGIN_HOST_API {missing}` on a host that
+/// does not announce it (not in [`HOST_FEATURES`] until Task 10). Added after the freeze: no
+/// legacy row.
+pub const FILE_PUBLISH: Feature = Feature::Field("fileCommands[].direction.publish");
 
 /// The `field:` ids validation derives from a manifest (`featureUndeclared`, `validate::host_api`):
 /// a manifest setting one must `require` it. A field id is only enforced from this list, so every
@@ -182,6 +205,12 @@ pub const DERIVED_FIELDS: &[Feature] = &[
     COMMAND_ALIASES,
     MODEL_LANGUAGES,
     PREVIEW,
+    FILE_PUBLISH,
+    COMMAND_AUDIENCE,
+    COMMAND_CATEGORY,
+    COMMAND_ICON,
+    COMMAND_INPUT,
+    UI_SURFACE_REVEALABLE,
 ];
 
 /// The handbook's text for the rows whose subject has no schema to read it from (`field:`,
@@ -217,6 +246,30 @@ pub const FEATURE_SUMMARIES: &[(Feature, &str)] = &[
     (
         PREVIEW,
         "A manifest's `preview`: the preview contribution kinds it contributes (every `ui.*` kind), each once. The host may change a preview kind in a minor, and the install plan says so (`previewApi`).",
+    ),
+    (
+        FILE_PUBLISH,
+        "A file command's `direction: publish`: it sends a finished export through brokered egress. The host announces this id once it serves a publish; a pack that sets it requires it.",
+    ),
+    (
+        COMMAND_AUDIENCE,
+        "A command's `audience` (`[agent, ui]`, default both): listing only, never authority. `ui`-only commands must be read-only with no `net` permission.",
+    ),
+    (
+        COMMAND_CATEGORY,
+        "A command's `category`: palette and menu grouping from the host's closed category table.",
+    ),
+    (
+        COMMAND_ICON,
+        "A command's `icon`: a name from the host's closed icon table for palettes and menus.",
+    ),
+    (
+        COMMAND_INPUT,
+        "A command's `input` (`none` or `selection`): whether clients bind the current selection's ids into its arguments by name.",
+    ),
+    (
+        UI_SURFACE_REVEALABLE,
+        "A pane's or panel's `revealable` flag: whether commands and agents may ask clients to show the surface via `ui.reveal`.",
     ),
     (
         TX_FLOOR,
@@ -300,7 +353,7 @@ pub fn feature_summary(f: Feature) -> Option<&'static str> {
         .map(|(_, t)| *t)
 }
 
-/// Every feature this host has (first-class §3's Feature column for its built rows): the six
+/// Every feature this host has (first-class §3's Feature column for its built rows): the seven
 /// kinds it consumes, the seven fields, the nine methods it serves, the model step of host API
 /// 1.5 (`asset.update`, model schema 8, 7G Task 9) and model schema 9's and 10's members. It is the one availability set: what a
 /// manifest's `requires` is validated against ([`host_features`]) and what the host announces
@@ -313,6 +366,14 @@ pub const HOST_FEATURES: &[Feature] = &[
     Feature::Kind(ContributionKind::Hooks),
     Feature::Kind(ContributionKind::FormatTemplates),
     Feature::Kind(ContributionKind::Analyzers),
+    // 8J Task 9: a pack's roles, started by qualified id (`agent/definitions/roles.ts`).
+    Feature::Kind(ContributionKind::Roles),
+    // 8J Task 10: saved prompts from packs (`agent/definitions/prompts.ts`).
+    Feature::Kind(ContributionKind::Prompts),
+    // 8J Task 11: a manifest's `skills`, the pack's `fin guide` topics.
+    Feature::Kind(ContributionKind::Skills),
+    // 8L Task 7: file commands (import and export; publish waits for Task 10's field id).
+    Feature::Kind(ContributionKind::FileCommands),
     HOOK_ON_TIMEOUT,
     TEMPLATE_ENCODER,
     ANALYZER_QUALIFIED_KIND,
@@ -321,6 +382,12 @@ pub const HOST_FEATURES: &[Feature] = &[
     MODEL_LANGUAGES,
     // 8K Task 1: a manifest's `preview` list.
     PREVIEW,
+    // 8K Task 5: command placement/audience fields and surface `revealable`.
+    COMMAND_AUDIENCE,
+    COMMAND_CATEGORY,
+    COMMAND_ICON,
+    COMMAND_INPUT,
+    UI_SURFACE_REVEALABLE,
     Feature::Call(HostMethod::ProjectSnapshot),
     Feature::Call(HostMethod::ProjectView),
     Feature::Call(HostMethod::NetFetch),
@@ -372,8 +439,8 @@ pub const HOST_FEATURES: &[Feature] = &[
 /// (`tests/manifest_freeze.rs`). No method has been pending since 8C Task 16 served the analysis
 /// calls.
 pub const PENDING_FEATURES: &[(Feature, &str)] = &[
-    // File commands (8L Task 1 types them; Task 7 serves `plugin.file.run` and consumes them).
-    (Feature::Kind(ContributionKind::FileCommands), "8L Task 7"),
+    // Slots (8H Task 11 types them; Task 13 serves `slot.set` and `slot.remove` and consumes them).
+    (Feature::Kind(ContributionKind::Slots), "8H Task 13"),
 ];
 
 /// Whether `m` is a typed method the host does not serve yet ([`PENDING_FEATURES`]).

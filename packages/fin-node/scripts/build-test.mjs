@@ -20,6 +20,8 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { addonNames, cargoBuild, hostTriple, needsCopy, publish, stampIfCurrent, stampOf, sweepTemps } from "./addon-copy.mjs";
+import { SOURCES_STAMP } from "../source-stamp.js";
+import { sourcesNow, writeSourcesStamp } from "./sources-stamp.mjs";
 
 const pkg = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const env = process.env.CI ? process.env : { ...process.env, CARGO_BUILD_INCREMENTAL: "true" };
@@ -69,7 +71,7 @@ function addon() {
   const src = join(target, triple, "release", names.lib);
   const dest = join(outDir, names.out);
   mkdirSync(outDir, { recursive: true });
-  sweepTemps(outDir, [names.out, ".fin-node.stamp"]);
+  sweepTemps(outDir, [names.out, ".fin-node.stamp", SOURCES_STAMP]);
   const srcStat = statSync(src);
   if (!needsCopy(readStamp(), src, srcStat, statOrNull(dest))) return;
   let destStat;
@@ -83,5 +85,8 @@ function addon() {
   if (destStat) stampIfCurrent(stampPath, stampOf(src, srcStat, destStat), dest, destStat);
 }
 
+// The source stamp (#1103) is of the sources before the build: an edit made meanwhile reads as stale.
+const sources = sourcesNow();
 addon();
 run(process.execPath, [join(pkg, "scripts", "copy-workers.mjs"), "--test"]);
+writeSourcesStamp(outDir, sources);

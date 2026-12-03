@@ -222,7 +222,10 @@ pub fn has_entry(
     Ok(false)
 }
 
-/// Removes every explicit allow ACE of `sid` on `path`; the number removed.
+/// Removes every explicit allow ACE of `sid` on `path`; the number removed. Every other entry
+/// stays. Like any write here, it leaves a DACL that lacked the auto-inherited flag in the
+/// auto-inherit form (`D:AI`, the copies of the parent's inheritable entries marked inherited):
+/// the system converts it, and access stays the same.
 pub fn revoke(path: &Path, sid: &Sid) -> io::Result<usize> {
     let p = wide(path);
     let _held = super::dacl_lock::take()?;

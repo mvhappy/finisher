@@ -25,7 +25,7 @@ use crate::hooks;
 /// no such check, so a live writer could still change the moved file. For a writer that may
 /// still be alive (a warm worker) use [`commit_output_copy`].
 pub fn commit_output(from: &Path, to: &Path, cap: u64) -> Result<(), CoreError> {
-    commit(from, to, cap, &Plan::replacing(false))
+    commit(from, to, cap, &Plan::replacing(false), None).map(|_| ())
 }
 
 /// [`commit_output`] that never renames: the bytes of the checked handle are copied (bounded
@@ -35,7 +35,7 @@ pub fn commit_output(from: &Path, to: &Path, cap: u64) -> Result<(), CoreError> 
 /// other process holds, so a writer that outlives the call (a warm worker, spec §3.2) cannot
 /// change it afterwards.
 pub fn commit_output_copy(from: &Path, to: &Path, cap: u64) -> Result<(), CoreError> {
-    commit(from, to, cap, &Plan::replacing(true))
+    commit(from, to, cap, &Plan::replacing(true), None).map(|_| ())
 }
 
 /// A commit's cancel flag (plan 6E Decision 16): set from any thread, it stops a copy at its
@@ -106,8 +106,73 @@ pub fn commit_output_with(
         cancel: opts.cancel,
         confine: opts.confine,
         confine_id: opts.confine_id,
+        keep_source: false,
     };
-    commit(from, to, cap, &plan)
+    commit(from, to, cap, &plan, None).map(|_| ())
+}
+
+/// What [`commit_output_identified`] holds the source to once it is opened: its identity (`(dev,
+/// ino)`; Windows: the volume serial and the file id) and its size. Another file is `changed`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Expect {
+    pub id: (u64, u64),
+    pub size: u64,
+}
+
+/// [`commit_output_with`] answering the identity of the file now at `to`, taken from the handle
+/// that was moved (a rename keeps it) or written (a copy's), never from `to`'s path; with
+/// `expect`, the source opened must be that file (`changed` otherwise); with `keep_source`, a copy
+/// leaves the source where it was (plan 8L Task 6: an export's `out/` stays whole until its
+/// file is placed).
+pub fn commit_output_identified(
+    from: &Path,
+    to: &Path,
+    cap: u64,
+    opts: &CommitOptions,
+    keep_source: bool,
+    expect: Option<Expect>,
+) -> Result<(u64, u64), CoreError> {
+    let plan = Plan {
+        copy: opts.copy || (opts.public_mode && cfg!(windows)),
+        replace: opts.replace,
+        mode: if opts.public_mode {
+            os::public_mode()
+        } else {
+            None
+        },
+        cancel: opts.cancel,
+        confine: opts.confine,
+        confine_id: opts.confine_id,
+        keep_source,
+    };
+    commit(from, to, cap, &plan, expect)
+}
+
+/// Removes the regular files in the folder `dir` whose names `matches`, reaching `dir` (absolute,
+/// canonical: no link on its path) from the file system's root one component at a time without
+/// following a link or making anything, and listing and unlinking relative to the folder's handle
+/// (#939 review round 4: the start-up sweep of commit temporaries). A link anywhere on the way is
+/// `escapes`, nothing is removed through it; a missing folder removes nothing. Answers the names
+/// removed.
+pub fn remove_matching_confined(
+    dir: &Path,
+    matches: &dyn Fn(&std::ffi::OsStr) -> bool,
+) -> Result<Vec<std::ffi::OsString>, CoreError> {
+    os::remove_matching(dir, matches).map_err(|f| to_error(dir, f))
+}
+
+/// Removes the file `path` (absolute, below `root`) if it is still the file of identity `id`,
+/// reaching its folder from `root`'s handle one component at a time without following a link (as
+/// a confined commit does, making nothing) and unlinking it relative to that folder's handle:
+/// `true` when removed, `false` when nothing or another file is there. `root` itself is opened
+/// without following a link and, with `root_id`, must be that folder (`escapes`).
+pub fn remove_confined(
+    root: &Path,
+    root_id: Option<(u64, u64)>,
+    path: &Path,
+    id: (u64, u64),
+) -> Result<bool, CoreError> {
+    os::remove_confined(root, root_id, path, id).map_err(|f| to_error(path, f))
 }
 
 /// An export's commit (plan 6E Decision 16): never over an existing destination, landing
@@ -142,6 +207,8 @@ pub(crate) struct Plan<'a> {
     pub confine: Option<&'a Path>,
     /// [`CommitOptions::confine_id`].
     pub confine_id: Option<(u64, u64)>,
+    /// A copy leaves the source in place ([`commit_output_identified`]).
+    pub keep_source: bool,
 }
 
 impl Plan<'_> {
@@ -153,6 +220,7 @@ impl Plan<'_> {
             cancel: None,
             confine: None,
             confine_id: None,
+            keep_source: false,
         }
     }
 
@@ -168,7 +236,13 @@ impl Plan<'_> {
     }
 }
 
-fn commit(from: &Path, to: &Path, cap: u64, plan: &Plan) -> Result<(), CoreError> {
+fn commit(
+    from: &Path,
+    to: &Path,
+    cap: u64,
+    plan: &Plan,
+    expect: Option<Expect>,
+) -> Result<(u64, u64), CoreError> {
     // A copy reads a file a writer may hold open (Windows: `Commit` refuses that as `busy`), and
     // on Windows needs `DELETE` to remove it once copied: a public-mode commit there always
     // copies, and without it the job's file stayed behind (#489).
@@ -191,6 +265,13 @@ fn commit(from: &Path, to: &Path, cap: u64, plan: &Plan) -> Result<(), CoreError
         }
         r => r?,
     };
+    if expect.is_some_and(|e| e.id != src.facts.id || e.size != src.facts.size) {
+        return Err(refusal(
+            from,
+            Reason::Changed,
+            "the file is not the one recorded for this move",
+        ));
+    }
     let (Some(_), Some(_)) = (to.parent(), to.file_name()) else {
         return Err(refusal(
             to,
@@ -269,4 +350,78 @@ pub(crate) fn temp_name(name: &std::ffi::OsStr) -> std::ffi::OsString {
         N.fetch_add(1, Ordering::Relaxed)
     ));
     s
+}
+
+/// Whether `entry` has [`temp_name`]'s form for `file_name` and `pid`:
+/// `.<file_name>.fin-shm-<pid>-<digits>.tmp`.
+pub(crate) fn is_temp_name_for(
+    entry: &std::ffi::OsStr,
+    file_name: &std::ffi::OsStr,
+    pid: u32,
+) -> bool {
+    let (Some(e), Some(f)) = (entry.to_str(), file_name.to_str()) else {
+        return false;
+    };
+    let prefix = format!(".{f}.fin-shm-{pid}-");
+    let Some(rest) = e.strip_prefix(&prefix) else {
+        return false;
+    };
+    let Some(digits) = rest.strip_suffix(".tmp") else {
+        return false;
+    };
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Opens a regular file at `target` below the pinned `root` (verifying `root_id` and walking from
+/// the filesystem/volume root without following links) for reading (`Ok(None)` when missing or
+/// non-file; `SHM_REFUSED {reason: escapes}` if any parent folder is a link or changed).
+pub fn open_confined_for_read(
+    root: &Path,
+    root_id: Option<(u64, u64)>,
+    target: &Path,
+) -> Result<Option<File>, CoreError> {
+    if !target.is_absolute() || !root.is_absolute() {
+        return Err(refusal(
+            target,
+            Reason::NotAbsolute,
+            "the destination and confining folder must be absolute paths",
+        ));
+    }
+    os::open_confined_for_read(root, root_id, target).map_err(|f| to_error(target, f))
+}
+
+/// Whether any entry exists at `target` below the pinned `root` (refuses swapped parent folders
+/// as `SHM_REFUSED {reason: escapes}`; never follows a link at the leaf).
+pub fn confined_entry_exists(
+    root: &Path,
+    root_id: Option<(u64, u64)>,
+    target: &Path,
+) -> Result<bool, CoreError> {
+    if !target.is_absolute() || !root.is_absolute() {
+        return Err(refusal(
+            target,
+            Reason::NotAbsolute,
+            "the destination and confining folder must be absolute paths",
+        ));
+    }
+    os::confined_entry_exists(root, root_id, target).map_err(|f| to_error(target, f))
+}
+
+/// Lists and unlinks regular commit-temporary files for `target` and `pid` strictly through a
+/// no-follow folder handle walked from the filesystem/volume root (and verifying `root_id` at
+/// `root` when given). Returns the removed paths, sorted.
+pub fn sweep_export_temporaries(
+    target: &Path,
+    pid: u32,
+    root: Option<&Path>,
+    root_id: Option<(u64, u64)>,
+) -> Result<Vec<std::path::PathBuf>, CoreError> {
+    if !target.is_absolute() || root.is_some_and(|r| !r.is_absolute()) {
+        return Err(refusal(
+            target,
+            Reason::NotAbsolute,
+            "the destination (and confining folder) must be absolute paths",
+        ));
+    }
+    os::sweep_export_temporaries(target, pid, root, root_id).map_err(|f| to_error(target, f))
 }

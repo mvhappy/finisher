@@ -16,8 +16,7 @@
 //   the recorded pid, whose process is gone is removed (a `finisherd` killed mid-copy leaves one).
 //   Nothing else is: on a shared folder another host's temporary has another host's pid.
 import { constants } from "node:fs";
-import { access, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
-import { hostname } from "node:os";
+import { access, lstat, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { FinError, type JobView, type Scope, TERMINAL_JOB_STATES } from "@finisher/contracts";
 import { Effect } from "effect";
@@ -44,7 +43,7 @@ const PROTECTED_DIRS = PROJECT_STATE;
 
 /**
  * Whether names are compared case-folded (macOS, Windows). Protection errs towards refusing; it
- * never decides confinement, which asks the file system (`withinByIdentity`). A test-hooks build
+ * never decides confinement, which asks the file system (`guard`'s `within`, by file identity). A test-hooks build
  * can simulate it elsewhere (`FIN_TEST_FOLD_PATHS=1`, read at load).
  */
 const FOLD = process.platform === "win32" || process.platform === "darwin" || (testHooks !== undefined && process.env.FIN_TEST_FOLD_PATHS === "1");
@@ -53,7 +52,8 @@ const fold = (p: string): string => (FOLD ? p.toLowerCase() : p);
 /** Whether `path` is `dir` or below it (both absolute, the same spelling of the volume). */
 export function inside(path: string, dir: string): boolean {
   const rel = relative(fold(dir), fold(path));
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  // `..drop` is a name below `dir`, not its parent (#939 review round 8).
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 const errno = (e: unknown): unknown => (e as { code?: unknown }).code;
@@ -61,7 +61,7 @@ const errno = (e: unknown): unknown => (e as { code?: unknown }).code;
 const lookRefusal = (dir: string, why: string): FinError =>
   finError("EXPORT_DESTINATION", `cannot write frames to ${dir}: ${why}`, { dir, reason: why }, "name a folder of the project's workspace, outside .finisher/ and assets/");
 
-/** `dev:ino` of `path`, following links (a link answers its target's identity), or `undefined` when it does not exist. */
+/** `dev:ino` of `path`, following links (for guarded roots), or `undefined` when it does not exist. */
 async function identity(path: string): Promise<string | undefined> {
   try {
     const st = await ORIGINAL_FS.call(path, () => stat(path, { bigint: true }));
@@ -73,16 +73,19 @@ async function identity(path: string): Promise<string | undefined> {
 }
 
 /**
- * Whether the resolved folder `real` is `root` or below it by file identity (Task 14 review): one
- * of its existing ancestors has `root`'s `(dev, ino)` (Windows: the volume serial and the file
- * id, as Node's `stat` gives them). Never by comparing spellings, which a case-folding rule gets
- * wrong on a case-sensitive volume (`Project` beside `project`).
+ * `lstat` of `path` without following links (`{ id, isDir }` or `"link"`), or `undefined` when it
+ * does not exist: used on `realpath`-resolved ancestors so a folder swapped for a link after
+ * resolution is refused instead of followed into a protected descendant (#1057).
  */
-async function withinByIdentity(real: string, root: string): Promise<{ readonly at: string; readonly id: string } | undefined> {
-  const want = await identity(root);
-  if (want === undefined) return undefined;
-  for (const a of ancestors(real)) if ((await identity(a)) === want) return { at: a, id: want };
-  return undefined;
+async function noFollowIdentity(path: string): Promise<"link" | { readonly id: string; readonly isDir: boolean } | undefined> {
+  try {
+    const st = await ORIGINAL_FS.call(path, () => lstat(path, { bigint: true }));
+    if (st.isSymbolicLink()) return "link";
+    return { id: `${st.dev}:${st.ino}`, isDir: st.isDirectory() };
+  } catch (e) {
+    if ((e as { code?: unknown }).code === "ENOENT" || (e as { code?: unknown }).code === "ENOTDIR") return undefined;
+    throw e;
+  }
 }
 
 /** `dir` and every directory above it, nearest first. */
@@ -96,27 +99,50 @@ function ancestors(dir: string): string[] {
 
 /**
  * Whether the folder `base` (absolute) is protected: the reason, or the folder resolved through
- * links and the project's own resolved root. Throws what the file system throws (a path that
- * cannot be resolved: not writable).
+ * links, the project's own resolved root, the nearest existing ancestor of `real` with its
+ * identity, and `within` when `real` lies inside `root` by file identity (Task 14 review; #1057).
+ * Every ancestor of `real` is checked with `lstat` (never following links), so a swap between
+ * `resolveThroughLinks` and the identity scan is refused instead of capturing a protected
+ * descendant's identity. Throws what the file system throws (unresolvable path: not writable).
  */
-async function guard(projectDir: string, base: string, protect: ReadonlyArray<string>): Promise<{ readonly why: string } | { readonly real: string; readonly root: string }> {
+async function guard(
+  projectDir: string,
+  base: string,
+  protect: ReadonlyArray<string>,
+): Promise<
+  | { readonly why: string }
+  | {
+      readonly real: string;
+      readonly root: string;
+      readonly nearest?: { readonly dir: string; readonly id: string };
+      readonly within?: { readonly at: string; readonly id: string };
+    }
+> {
   const root = await ORIGINAL_FS.realpath(projectDir);
   const real = await resolveThroughLinks(base);
   for (const name of PROTECTED_DIRS) {
     if (inside(base, join(projectDir, name)) || inside(real, join(root, name))) return { why: `inside ${name}/` };
   }
+  const rootMeta = await noFollowIdentity(root);
+  if (rootMeta === "link" || rootMeta === undefined || !rootMeta.isDir) return { why: "project root changed during checks" };
   const guarded = new Map<string, string>();
   for (const [what, dir] of [...PROTECTED_DIRS.map((n) => [`${n}/`, join(root, n)] as const), ...protect.map((p) => ["the server's data", p] as const)]) {
     const id = await identity(dir);
     if (id !== undefined) guarded.set(id, what);
   }
+  let nearest: { readonly dir: string; readonly id: string } | undefined;
+  let within: { readonly at: string; readonly id: string } | undefined;
   for (const a of ancestors(real)) {
     if (basename(a).toLowerCase() === ".finisher") return { why: "inside a .finisher folder" };
-    const id = await identity(a);
-    const what = id === undefined ? undefined : guarded.get(id);
+    const meta = await noFollowIdentity(a);
+    if (meta === "link") return { why: "changed to a link during checks" };
+    if (meta === undefined) continue;
+    const what = guarded.get(meta.id);
     if (what !== undefined) return { why: `inside ${what}` };
+    if (nearest === undefined && meta.isDir) nearest = { dir: a, id: meta.id };
+    if (within === undefined && meta.id === rootMeta.id) within = { at: a, id: rootMeta.id };
   }
-  return { real, root };
+  return { real, root, ...(nearest === undefined ? {} : { nearest }), ...(within === undefined ? {} : { within }) };
 }
 
 /**
@@ -159,13 +185,21 @@ export interface ExportDestination {
   /** What stands in the way, when anything does (`EXPORT_DESTINATION`'s reason). */
   readonly problem?: DestinationProblem;
   /**
-   * A confined destination's commit (an agent's export, Task 14 review): the project's real
-   * `root`, its identity (`"<dev>:<ino>"`) and the file's `path` below it, rebuilt from the
-   * ancestor that has the root's identity (so another spelling of the folder on a
-   * case-insensitive volume still walks from the root). fin-shm walks from `root` to it.
+   * The pinned commit root (an agent's confined export, Task 14 review; or a person's pinned
+   * commit, #1057): the real `root` (the project's real root when inside the project, else the
+   * nearest existing folder of the checked destination), its identity (`"<dev>:<ino>"`) and the
+   * file's `path` below it, rebuilt from the ancestor that has the root's identity (so another
+   * spelling of the folder on a case-insensitive volume still walks from the root). fin-shm walks
+   * from `root` to it without following links and makes any missing folders relative to it.
    */
   readonly confined?: { readonly root: string; readonly rootId: string; readonly path: string };
+  /** A regular file is there and `overwrite` lets the export replace it (no `problem`). */
+  readonly replaces?: true;
 }
+
+/** Windows, any export with `--overwrite` and a file there: refused, at the preflight and again at the commit, until plan 6E Batch G runs the confined commit's replace on a host (#1057 ruling). */
+export const replaceUnsupported = (file: ExportFile): FinError =>
+  finError("EXPORT_DESTINATION", "an export does not replace a file on Windows yet", { reason: "exists", file }, "remove the existing file or export under a new name");
 
 /** C0 and C1 controls, DEL, and the bidirectional controls (a name that reads other than it is). */
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
@@ -237,9 +271,12 @@ function reported(path: string, root: string): ExportFile {
  *   this process may write, or (with `create`) it cannot be made;
  * - `exists`: something is there, unless it is a regular file and `overwrite` is set (a folder or
  *   a link is never replaced).
- * Without `create` nothing is made or changed (the preflight); with it the folder is made and the
- * rules checked again after (the commit, Task 13), so a folder swapped for a link between the
- * preflight and the commit is caught there.
+ * Preflight calls this without `create` or `pin`, making nothing. `media.render` commits pass
+ * `{ pin: true }` (with `confine: true` for agents/MCP, and never `create: true`, #1057): nothing
+ * is created by path here; `confined` returns the verified root (the project root inside the
+ * project, else the nearest existing folder) and its identity so `fin-shm` walks and creates
+ * missing folders relative to that handle without following links. `create` stays for direct
+ * callers/tests that explicitly ask to pre-create the folder.
  */
 export async function exportDestination(
   projectDir: string,
@@ -248,7 +285,7 @@ export async function exportDestination(
   name: string,
   overwrite: boolean,
   protect: ReadonlyArray<string> = [],
-  opts: { readonly create?: boolean; readonly confine?: boolean } = {},
+  opts: { readonly create?: boolean; readonly confine?: boolean; readonly pin?: boolean } = {},
 ): Promise<ExportDestination> {
   const file = out == null ? `${name}.mp4` : basename(resolve(projectDir, out));
   const asked = out == null ? join(projectDir, ...(purpose === "qaRender" ? QA_DIR : EXPORT_DIR), file) : resolve(projectDir, out);
@@ -256,13 +293,17 @@ export async function exportDestination(
   const nameOk = exportNameOk(file) && (out == null ? !/[/\\]/u.test(name) : outSpellingOk(out));
   if (!nameOk) return { path: asked, file: lexical, problem: "name" };
   const dir = dirname(asked);
-  type Checked = { readonly real: string; readonly root: string; readonly within?: { readonly at: string; readonly id: string } };
+  type Checked = {
+    readonly real: string;
+    readonly root: string;
+    readonly nearest?: { readonly dir: string; readonly id: string };
+    readonly within?: { readonly at: string; readonly id: string };
+  };
   const check = async (): Promise<ExportDestination | Checked> => {
     const g = await guard(projectDir, dir, protect);
     if ("why" in g) return { path: asked, file: lexical, problem: "protected" };
-    if (opts.confine !== true) return g;
-    const within = await withinByIdentity(g.real, g.root);
-    return within === undefined ? { path: asked, file: lexical, problem: "protected" } : { ...g, within };
+    if (opts.confine === true && g.within === undefined) return { path: asked, file: lexical, problem: "protected" };
+    return g;
   };
   let at: Checked;
   try {
@@ -281,18 +322,99 @@ export async function exportDestination(
     return { path: asked, file: lexical, problem: "notWritable" };
   }
   const path = join(at.real, file);
-  const confined = at.within === undefined ? undefined : { root: at.root, rootId: at.within.id, path: join(at.root, relative(at.within.at, at.real), file) };
+  const wantPin = opts.confine === true || opts.pin === true;
+  const confined = !wantPin
+    ? undefined
+    : at.within !== undefined
+      ? { root: at.root, rootId: at.within.id, path: join(at.root, relative(at.within.at, at.real), file) }
+      : at.nearest !== undefined
+        ? { root: at.nearest.dir, rootId: at.nearest.id, path }
+        : undefined;
   const found = { path, file: reported(path, at.root), ...(confined === undefined ? {} : { confined }) };
   if (!(await writable(at.real))) return { ...found, problem: "notWritable" };
   try {
     const st = await ORIGINAL_FS.lstat(path);
     if (!(st.isFile() && overwrite)) return { ...found, problem: "exists" };
+    return { ...found, replaces: true };
   } catch (e) {
     if (isBusy(e)) throw forClient(e);
     if (errno(e) !== "ENOENT" && errno(e) !== "ENOTDIR") return { ...found, problem: "notWritable" };
   }
   return found;
 }
+
+/** A folder of a file command's exports (8L Decision 6) as its run and its placement see it. */
+export interface ExportFolder {
+  /** The folder, resolved through links. */
+  readonly dir: string;
+  /** How a refusal names it: project-relative inside the project, its name outside it. */
+  readonly file: ExportFile;
+  readonly problem?: DestinationProblem;
+  /** The project's real root (what placed files are named relative to) and its identity as checked. */
+  readonly root?: string;
+  readonly rootId?: string;
+  /**
+   * Where a placement starts (8L Task 6 review): the nearest existing folder of `dir` (itself when
+   * it exists) and its identity (`"<dev>:<ino>"`) as these checks saw it. The placement walks from
+   * it to `dir` without following a link, making what is missing (fin-shm's confined commit), so
+   * nothing swapped in after the checks redirects it.
+   */
+  readonly boundary?: { readonly root: string; readonly rootId: string };
+  /** Whether `dir` is the project's own folder, where its state files' names are protected. */
+  readonly atRoot?: boolean;
+}
+
+/**
+ * Where a file command's export goes (8L Decision 6) under `exportDestination`'s rules for its
+ * folder: `out` (absolute, or relative to the project folder; a trailing separator is the
+ * folder's own), else `fallback` (absolute). The problems, the first that applies: `name` (`out`'s
+ * folders not spelled alike on every OS), `protected` (inside `.finisher`, `assets/` or one of
+ * `protect`; `confine`d, not inside the project's real folder), `notWritable`. Nothing is made:
+ * the placement makes the folder from `boundary`. The files' names are the caller's (`exists`
+ * and the state files' names are the placement's).
+ */
+export async function exportFolder(
+  projectDir: string,
+  out: string | null | undefined,
+  fallback: string,
+  protect: ReadonlyArray<string> = [],
+  opts: { readonly confine?: boolean } = {},
+): Promise<ExportFolder> {
+  const spelled = out == null ? undefined : out.replace(/(?<=.)[/\\]+$/u, "");
+  const asked = spelled === undefined ? fallback : resolve(projectDir, spelled);
+  const lexical = reported(asked, projectDir);
+  if (spelled !== undefined && !outSpellingOk(spelled)) return { dir: asked, file: lexical, problem: "name" };
+  try {
+    const g = await guard(projectDir, asked, protect);
+    if ("why" in g) return { dir: asked, file: lexical, problem: "protected" };
+    if (opts.confine === true && g.within === undefined) return { dir: asked, file: lexical, problem: "protected" };
+    let boundary: ExportFolder["boundary"];
+    for (const a of ancestors(g.real)) {
+      const id = await identity(a);
+      if (id === undefined) continue;
+      boundary = { root: a, rootId: id };
+      break;
+    }
+    if (boundary === undefined) return { dir: asked, file: lexical, problem: "notWritable" };
+    const rootId = await identity(g.root);
+    if (rootId === undefined) return { dir: asked, file: lexical, problem: "notWritable" };
+    const atRoot = boundary.root === g.real && boundary.rootId === rootId;
+    const found: ExportFolder = { dir: g.real, file: reported(g.real, g.root), root: g.root, rootId, boundary, atRoot };
+    return (await writable(g.real)) ? found : { ...found, problem: "notWritable" };
+  } catch (e) {
+    // A stalled volume (#218): retryable `MEDIA_BUSY`, naming no host path.
+    if (isBusy(e)) throw forClient(e);
+    return { dir: asked, file: lexical, problem: "notWritable" };
+  }
+}
+
+/** Whether `name` is the name of a project state file or folder (`PROJECT_STATE`), compared case-folded on every OS. */
+export function isStateName(name: string): boolean {
+  return PROTECTED_DIRS.some((n) => n.toLowerCase() === name.toLowerCase());
+}
+
+/** Decision 17's name of `path` (an export's placed file): project-relative under `root`, else its file name. */
+export const reportedFile = (path: string, root: string): ExportFile => reported(path, root);
 
 /** Whether the nearest existing ancestor of `dir` (resolved) is a folder this process may write into. */
 async function writable(dir: string): Promise<boolean> {
@@ -335,6 +457,8 @@ export interface ExportRecordEntry {
   readonly path: string;
   readonly host: string;
   readonly pid: number;
+  readonly root?: string;
+  readonly rootId?: string;
   readonly postRender?: boolean;
   readonly settled?: boolean;
 }
@@ -350,10 +474,21 @@ export async function readExportRecord(serverData: string): Promise<ExportRecord
   const list = typeof raw === "object" && raw !== null ? (raw as { exports?: unknown }).exports : undefined;
   if (!Array.isArray(list)) return [];
   return list.flatMap((e: unknown) => {
-    const { job, path, host, pid, postRender, settled } = (typeof e === "object" && e !== null ? e : {}) as Record<string, unknown>;
+    const { job, path, host, pid, root, rootId, postRender, settled } = (typeof e === "object" && e !== null ? e : {}) as Record<string, unknown>;
     if (typeof job !== "string" || typeof path !== "string" || !isAbsolute(path)) return [];
     if (typeof host !== "string" || typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) return [];
-    return [{ job, path, host, pid, ...(postRender === true ? { postRender: true } : {}), ...(settled === true ? { settled: true } : {}) }];
+    return [
+      {
+        job,
+        path,
+        host,
+        pid,
+        ...(typeof root === "string" && isAbsolute(root) ? { root } : {}),
+        ...(typeof rootId === "string" ? { rootId } : {}),
+        ...(postRender === true ? { postRender: true } : {}),
+        ...(settled === true ? { settled: true } : {}),
+      },
+    ];
   });
 }
 
@@ -425,56 +560,4 @@ export async function exportRecordSettler(
     if (got._tag === "Success" ? TERMINAL_JOB_STATES.includes(got.success.state) : got.failure.code === "JOB_NOT_FOUND") ended.add(e.job);
   }
   if (ended.size > 0) await settleExports(serverData, (id) => ended.has(id));
-}
-
-/** Whether process `pid` runs (`EPERM`: it does, as someone else). This process never counts: the sweep runs at start, before any commit. */
-function pidAlive(pid: number): boolean {
-  if (pid === process.pid) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return errno(e) === "EPERM";
-  }
-}
-
-const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-
-/**
- * Removes the commit temporaries of this host's recorded copies whose process no longer runs:
- * beside each destination this host recorded, the regular files named
- * `.<name>.fin-shm-<recorded pid>-<n>.tmp` (`fin_shm`'s form), and answers the paths removed. A
- * temporary with another pid (another host copying into a shared folder, or another process) is
- * never touched. Run once at start, before any export commits; a folder that is gone is skipped.
- */
-export async function sweepExportTemporaries(serverData: string, alive: (pid: number) => boolean = pidAlive): Promise<string[]> {
-  const removed: string[] = [];
-  const seen = new Set<string>();
-  const here = hostname();
-  for (const { path, host, pid } of await readExportRecord(serverData)) {
-    const key = `${pid}:${path}`;
-    if (host !== here || seen.has(key) || alive(pid)) continue;
-    seen.add(key);
-    const temp = new RegExp(`^\\.${escapeRe(basename(path))}\\.fin-shm-${pid}-\\d+\\.tmp$`, "u");
-    const dir = dirname(path);
-    let names: string[];
-    try {
-      // The destination's folder is the user's (a share, a NAS): under the shared limiter (#218).
-      names = await ORIGINAL_FS.call(dir, () => readdir(dir));
-    } catch {
-      continue;
-    }
-    for (const n of names.sort()) {
-      if (!temp.test(n)) continue;
-      const p = join(dir, n);
-      try {
-        if (!(await ORIGINAL_FS.lstat(p)).isFile()) continue;
-        await ORIGINAL_FS.call(p, () => unlink(p));
-        removed.push(p);
-      } catch {
-        // Gone meanwhile, or not ours to remove: left, and listed by Task 23's residual.
-      }
-    }
-  }
-  return removed;
 }

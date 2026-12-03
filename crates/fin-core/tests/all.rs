@@ -91,6 +91,8 @@ mod events_intent;
 mod events_media;
 #[path = "events_plugin.rs"]
 mod events_plugin;
+#[path = "events_plugin_file.rs"]
+mod events_plugin_file;
 #[path = "events_redact.rs"]
 mod events_redact;
 #[path = "events_review.rs"]
@@ -185,6 +187,8 @@ mod paper_edit;
 mod paper_left_behind;
 #[path = "params.rs"]
 mod params;
+#[path = "params_owned.rs"]
+mod params_owned;
 #[path = "patch.rs"]
 mod patch;
 #[path = "pick.rs"]

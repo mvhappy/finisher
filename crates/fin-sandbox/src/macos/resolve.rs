@@ -199,9 +199,21 @@ mod tests {
         }
     }
 
+    /// A temp folder whose real path `lexical` keeps: off macOS, `/tmp` and `/var` are not
+    /// macOS's links, so a temp folder there would be read through a `/private/…` that does not
+    /// exist; the crate's own folder is used instead.
+    fn plain_tempdir() -> tempfile::TempDir {
+        let t = tempfile::tempdir().unwrap();
+        let real = std::fs::canonicalize(t.path()).unwrap();
+        if lexical(&real) == real {
+            return t;
+        }
+        tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap()
+    }
+
     #[test]
     fn a_file_root_is_an_existing_regular_file_and_a_one_link_root_has_one_link() {
-        let t = tempfile::tempdir().unwrap();
+        let t = plain_tempdir();
         let root = std::fs::canonicalize(t.path()).unwrap();
         let bin = root.join("codex");
         std::fs::write(&bin, "").unwrap();

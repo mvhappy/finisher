@@ -39,6 +39,10 @@ Entry fields:
 
 - `aliases` (optional): Old names of the command (#550), at most 16 live ones (#727); host feature `field:commands[].aliases`.
 - `args` (required)
+- `audience` (optional): Where the command is listed (`[agent, ui]`, default both; fc §5.15). Listing only, never authority. Host feature `field:commands[].audience`.
+- `category` (optional): Palette and menu category from the host's closed command categories table (fc §3.8). Host feature `field:commands[].category`.
+- `icon` (optional): Icon name from the host's closed icon table (fc §3.8). Host feature `field:commands[].icon`.
+- `input` (optional): Selection context a client may bind to arguments by name (`none` or `selection`; fc §3.8). Defaults to `none`. Host feature `field:commands[].input`.
 - `name` (required): `[a-z0-9][a-z0-9-]{0,63}`, unique in the plugin.
 - `timeoutS` (optional): Seconds, 1 to 60; 10 when absent.
 - `title` (required): A message key in the `en` catalogue.
@@ -83,6 +87,72 @@ Entry fields:
 - `resources` (required)
 - `stage` (optional): A library stage (`analyze:<plugin>:<analyzer>`), when it runs over library files.
 - `version` (required): Semver, build metadata allowed (`@finisher/speech` writes `<semver>+s<SPEECH_VERSION>`); part of every recipe, so a new version re-keys every artifact.
+
+### `kind:roles`
+
+A role definition as its file writes it.
+
+To rely on it, add `"requires": ["kind:roles"]` to the manifest.
+
+Entry fields:
+
+- `budget` (required)
+- `critic` (optional): Declares the critic (8J Task 5): only ever `true`.
+- `defaultMode` (required)
+- `modeCeiling` (required)
+- `models` (required)
+- `name` (required): The local name (`<pack>:<name>` is its qualified id).
+- `prompt` (required)
+- `rules` (required)
+- `spawn` (optional)
+- `title` (required)
+- `tools` (required)
+
+### `kind:prompts`
+
+A saved prompt: a role and a mode, and a template whose `{{name}}` slots are typed parameters. A person starts one by its name, or a pack's by its qualified id; an agent never does.
+
+To rely on it, add `"requires": ["kind:prompts"]` to the manifest.
+
+Entry fields:
+
+- `budget` (optional)
+- `mode` (required)
+- `name` (required)
+- `params` (required): At most `PROMPT_PARAMS_MAX` (checked, not in the schema: an array bound would type it as tuples).
+- `role` (required): The role's local name.
+- `template` (required)
+- `title` (required)
+
+### `kind:skills`
+
+A pack's skill, a `fin guide` topic its roles and `fin guide` name by `@publisher/pack:slug`: a Markdown file whose front matter holds exactly `slug`, `title`, `summary` and `version`, the whole file at most 1,200 tokens. Agent-facing content: medium risk, never auto-updated.
+
+To rely on it, add `"requires": ["kind:skills"]` to the manifest.
+
+Entry fields:
+
+- `slug` (required): The local name, a lower-case slug; the file is named `<slug>.md`.
+- `summary` (required): One line, at most 120 characters: what `fin guide` lists and a role's prompt names.
+- `text` (required): The Markdown after the front matter, trimmed.
+- `title` (required): The topic's title.
+- `version` (required): The topic's revision, a positive integer.
+
+### `kind:fileCommands`
+
+One file command, run as `plugin:<id>/<name>` in the namespace of the plugin's `commands`.
+
+To rely on it, add `"requires": ["kind:fileCommands"]` to the manifest.
+
+Entry fields:
+
+- `accepts` (optional): The input's media types (`import`, `publish`: at least one, at most 16, each once, from the host's table); refused for `export`.
+- `args` (required)
+- `direction` (required)
+- `name` (required): `[a-z0-9][a-z0-9-]{0,63}`, unique in the plugin among file commands and the names and aliases of its `commands`.
+- `produces` (optional): The outputs' media types (`export`: at least one, at most 16, each once, from the host's table); refused for `import` and `publish`.
+- `timeoutS` (optional): Seconds, 1 to 3,600; 600 when absent.
+- `title` (required): A message key in the `en` catalogue.
 
 ## Fields
 
@@ -129,6 +199,36 @@ To rely on it, add `"requires": ["field:models[].languages"]` to the manifest.
 A manifest's `preview`: the preview contribution kinds it contributes (every `ui.*` kind), each once. The host may change a preview kind in a minor, and the install plan says so (`previewApi`).
 
 To rely on it, add `"requires": ["field:preview"]` to the manifest.
+
+### `field:commands[].audience`
+
+A command's `audience` (`[agent, ui]`, default both): listing only, never authority. `ui`-only commands must be read-only with no `net` permission.
+
+To rely on it, add `"requires": ["field:commands[].audience"]` to the manifest.
+
+### `field:commands[].category`
+
+A command's `category`: palette and menu grouping from the host's closed category table.
+
+To rely on it, add `"requires": ["field:commands[].category"]` to the manifest.
+
+### `field:commands[].icon`
+
+A command's `icon`: a name from the host's closed icon table for palettes and menus.
+
+To rely on it, add `"requires": ["field:commands[].icon"]` to the manifest.
+
+### `field:commands[].input`
+
+A command's `input` (`none` or `selection`): whether clients bind the current selection's ids into its arguments by name.
+
+To rely on it, add `"requires": ["field:commands[].input"]` to the manifest.
+
+### `field:ui.surfaces[].revealable`
+
+A pane's or panel's `revealable` flag: whether commands and agents may ask clients to show the surface via `ui.reveal`.
+
+To rely on it, add `"requires": ["field:ui.surfaces[].revealable"]` to the manifest.
 
 ## Host methods
 
@@ -358,4 +458,4 @@ To rely on it, add `"requires": ["wire:tx.minSchemaVersion"]` to the manifest.
 
 Typed but not served yet: a manifest requiring one is refused with `PLUGIN_HOST_API`, and a call answers `featureMissing`.
 
-- `kind:fileCommands`: reserved for batch 8L Task 7 (once served: `"requires": ["kind:fileCommands"]`). One file command, run as `plugin:<id>/<name>` in the namespace of the plugin's `commands`.
+- `kind:slots`: reserved for batch 8H Task 13 (once served: `"requires": ["kind:slots"]`). One slot a plugin declares: its own typed value on a project, timeline, track, item or asset, written only by the plugin (`slot.set`) and read by anyone who can read the project.

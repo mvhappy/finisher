@@ -164,12 +164,17 @@ describe("Registry", () => {
     expect(ok.ok).toBe(true);
     expect(ok.manifest?.id).toBe(ID);
     const bad = JSON.parse(
-      await validateManifest(tree("bad", manifest("1.0.0", { contributes: { skills: [{ file: "x" }] } }))),
+      await validateManifest(tree("bad", manifest("1.0.0", { contributes: { rubrics: [{ file: "x" }] } }))),
     ) as ValidationReport;
     expect(bad.ok).toBe(false);
     expect((bad.errors ?? []).map((e) => e.code)).toContain("PLUGIN_CONTRIBUTION_UNSUPPORTED");
     const missing = JSON.parse(await validateManifest(join(tmp, "nothing"))) as ValidationReport;
     expect(missing.errors?.[0]?.details.reason).toBe("missing");
+    // A manifest that is there but cannot be read (a folder in its place) rejects, never "missing" (8I Task 7).
+    const folder = join(tmp, "manifest-folder");
+    mkdirSync(join(folder, "finisher-plugin.json"), { recursive: true });
+    const unreadable = await rejection(validateManifest(folder));
+    expect([unreadable.code, unreadable.details.reason, unreadable.details.path]).toEqual(["IO_ERROR", "read", "finisher-plugin.json"]);
     // Reserved publishers are bundled-only.
     const reserved = tree("reserved", { ...manifest(), id: "@finisher/pack" });
     expect((JSON.parse(await validateManifest(reserved)) as ValidationReport).ok).toBe(false);

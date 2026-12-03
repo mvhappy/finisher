@@ -21,6 +21,7 @@ import { readAgentSettings } from "../src/agent/settings.ts";
 import { runConsole } from "../src/console/main.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
 import { FAKE_CODEX, installFakeCodex } from "./support/fake-codex.ts";
+import { until } from "./support/jobs.ts";
 import { detectionRefusal } from "../src/agent/codex/adapter.ts";
 import { checkInitialize } from "../src/agent/codex/probe-check.ts";
 import type { DeadlineTimer } from "../src/agent/codex/drift.ts";
@@ -315,7 +316,7 @@ describe("detection", () => {
     // Its deadline held (`heldDeadlines`): fired once armed, so the sandbox's open is never timed.
     const deadlines = heldDeadlines();
     const pending = failure(detectCodex(deps(join(slow, "codex"), { timeoutMs: 300, after: deadlines.after })));
-    while (deadlines.live().length === 0) await new Promise((r) => setTimeout(r, 20));
+    await until(() => deadlines.live().length > 0);
     expect(deadlines.live().map((d) => d.ms)).toEqual([300]);
     deadlines.live()[0]!.fire();
     expect(await pending).toMatchObject({ code: "PROVIDER_PROTOCOL", details: { reason: "timeout", step: "--version" } });
@@ -442,9 +443,8 @@ describe("detection", () => {
         return false; // The fake may be mid-write.
       }
     };
-    while (!asked() || deadlines.live().length === 0) await new Promise((r) => setTimeout(r, 20));
+    await until(() => asked() && deadlines.live().length > 0);
     // Asked, unanswered, and nothing but its deadline (the configured 500 ms) ends it.
-    await new Promise((r) => setTimeout(r, 50));
     expect(done).toBe(false);
     expect(deadlines.live().map((d) => d.ms)).toEqual([500]);
     deadlines.live()[0]!.fire();
@@ -471,8 +471,7 @@ describe("detection", () => {
         return false;
       }
     };
-    for (let i = 0; i < 400 && !reading(); i++) await new Promise((r) => setTimeout(r, 20));
-    expect(reading()).toBe(true);
+    await until(reading);
     // The app-server runs on the user's own Codex home (plan 7D Task 19: `finisherd`'s
     // `CODEX_HOME`), and nothing is linked into the host sandbox's directory.
     const homes: string[] = [];

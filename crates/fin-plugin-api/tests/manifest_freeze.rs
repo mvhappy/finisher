@@ -16,7 +16,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fin_plugin_api::Manifest;
-use fin_plugin_api::features::{DERIVED_FIELDS, Feature, HOST_FEATURES, PENDING_FEATURES};
+use fin_plugin_api::features::{
+    DERIVED_FIELDS, FILE_PUBLISH, Feature, HOST_FEATURES, PENDING_FEATURES,
+};
 use serde_json::Value;
 
 const FROZEN: &str = include_str!("fixtures/manifest-fields.txt");
@@ -250,9 +252,15 @@ fn a_field_id_that_names_a_manifest_field_is_derived() {
         "field ids naming manifest fields that validation does not derive (add them to \
          DERIVED_FIELDS with a use test): {underived:?}"
     );
-    // Every derived one is the host's (or pending).
+    // Every derived one is the host's (or pending), but for a field typed ahead of its batch
+    // (8L Task 7 types the publish direction; Task 10 announces it): derived so a manifest must
+    // require it, and `PLUGIN_HOST_API {missing}` on a host without it.
     let all = all_features();
-    assert!(DERIVED_FIELDS.iter().all(|f| all.contains(f)));
+    assert!(
+        DERIVED_FIELDS
+            .iter()
+            .all(|f| all.contains(f) || *f == FILE_PUBLISH)
+    );
 }
 
 #[test]
@@ -261,7 +269,7 @@ fn the_gate_catches_an_unlisted_field_or_value_and_accepts_one_with_an_id() {
     let mut entries = manifest_entries();
     // A new field of a first-release kind, a new top-level field, and a new runtime type.
     for e in [
-        "contributes.commands[].icon",
+        "contributes.commands[].badge",
         "screenshots",
         "screenshots[].file",
         "runtime.type=python",
@@ -273,7 +281,7 @@ fn the_gate_catches_an_unlisted_field_or_value_and_accepts_one_with_an_id() {
     assert_eq!(
         unlisted(&entries, &frozen, &roots),
         [
-            "contributes.commands[].icon",
+            "contributes.commands[].badge",
             "runtime.type=python",
             "screenshots",
             "screenshots[].file"
@@ -282,7 +290,7 @@ fn the_gate_catches_an_unlisted_field_or_value_and_accepts_one_with_an_id() {
     // Each with its derived `field:` id, it passes.
     let mut fields = DERIVED_FIELDS.to_vec();
     fields.extend([
-        Feature::Field("commands[].icon"),
+        Feature::Field("commands[].badge"),
         Feature::Field("screenshots"),
         Feature::Field("runtime.type.python"),
     ]);
@@ -342,5 +350,39 @@ fn a_value_outside_the_id_grammar_is_covered_by_its_encoded_id_exactly() {
         Feature::Field("permissions[].perm.media.write")
             .id()
             .is_valid()
+    );
+}
+
+#[test]
+fn slots_are_after_the_freeze_and_covered_by_their_kind_id() {
+    // `slots` (plan 8H Task 11) is typed ahead of the host serving it: its fields are not in the
+    // first release, and `kind:slots` (a `PENDING_FEATURES` row until 8H Task 13) covers them.
+    let entries = manifest_entries();
+    let frozen = frozen();
+    let slots: Vec<&String> = entries
+        .iter()
+        .filter(|e| e.starts_with("contributes.slots"))
+        .collect();
+    assert!(
+        slots
+            .iter()
+            .any(|e| e.as_str() == "contributes.slots[].maxBytes"),
+        "{slots:?}"
+    );
+    assert!(slots.iter().all(|e| !frozen.contains(*e)), "{slots:?}");
+    assert!(
+        slots
+            .iter()
+            .any(|e| e.starts_with("contributes.slots[].on="))
+    );
+    let roots = covered_roots(DERIVED_FIELDS, &all_features());
+    assert!(roots.contains("contributes.slots"));
+    assert!(unlisted(&entries, &frozen, &roots).is_empty());
+    // Without the kind id, they would be unlisted.
+    let none = covered_roots(DERIVED_FIELDS, &[]);
+    assert!(
+        unlisted(&entries, &frozen, &none)
+            .iter()
+            .any(|e| e == "contributes.slots")
     );
 }

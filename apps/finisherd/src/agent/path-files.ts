@@ -73,35 +73,129 @@ export function readFileAsk(ask: FileAsk, env: PathEnv, racyMs: number): FileGot
  * A rules file written in the path worker (`remember.ts`, #530 re-check): `bytes` over `path`
  * (null: the file removed) with `mode`, atomically (a temporary file beside it, then a rename),
  * only while the file is still what the main thread read (`before`: its `sha256:` hash, null for
- * none), never through a link.
+ * none), never through a link: the comparison reads the file through one descriptor opened
+ * `O_NOFOLLOW` (`fstat` and read on it), so a link swapped in after the `lstat` is refused, never
+ * compared by its target's bytes (8I Task 10 review).
  */
 export interface WriteAsk {
   readonly path: string;
   readonly bytes: Uint8Array | null;
   readonly mode: number;
   readonly before: string | null;
+  /**
+   * The folder must still be this project's (8I Task 10, `customise.set`): `path`'s
+   * `finisher.project.json` beside it must name `id`, read without following a link, in this job
+   * right before the comparison and again right before the rename (`anotherProject` otherwise).
+   */
+  readonly project?: { readonly file: string; readonly id: string; readonly max: number };
 }
 
-/** A write's outcome: done, refused because the file changed since it was read, or an error. */
-export type Wrote = { readonly ok: true } | { readonly changed: true } | { readonly error: string };
+/** A write's outcome: done, refused because the file changed since it was read (or its folder holds another project), or an error. */
+export type Wrote = { readonly ok: true } | { readonly changed: true } | { readonly anotherProject: true } | { readonly error: string };
 
-/** Writes `w` (`WriteAsk`). */
+/** A file's identity through one `O_NOFOLLOW` descriptor: its device, inode and `sha256:` hash; `null` when nothing is there. */
+interface Seen {
+  readonly dev: number;
+  readonly ino: number;
+  readonly hash: string;
+}
+
+/** `path` as it is now (`Seen`), `null` when absent, or `"notRegular"` for a link or anything not a regular file, through `env` (`at`). */
+function seenAt(path: string, env: PathEnv): Seen | null | "notRegular" {
+  return at(env, path, () => {
+    let fd: number;
+    try {
+      fd = openSync(path, constants.O_RDONLY | NONBLOCK | NOFOLLOW);
+    } catch (e) {
+      const code = codeOf(e);
+      if (code === "ENOENT" || code === "ENOTDIR") return null;
+      if (code === "ELOOP") return "notRegular";
+      throw e;
+    }
+    try {
+      const st = fstatSync(fd);
+      if (!st.isFile()) return "notRegular";
+      return { dev: Number(st.dev), ino: Number(st.ino), hash: `sha256:${createHash("sha256").update(readFileSync(fd)).digest("hex")}` };
+    } finally {
+      closeSync(fd);
+    }
+  });
+}
+
+const sameSeen = (a: Seen | null, b: Seen | null): boolean => (a === null || b === null ? a === b : a.dev === b.dev && a.ino === b.ino && a.hash === b.hash);
+
+/** Whether `file` (an `O_NOFOLLOW` read, at most `max` bytes) names project `id`; an unreadable or other file does not. */
+function namesProject(project: NonNullable<WriteAsk["project"]>, env: PathEnv): boolean {
+  return at(env, project.file, () => {
+    let fd: number;
+    try {
+      fd = openSync(project.file, constants.O_RDONLY | NONBLOCK | NOFOLLOW);
+    } catch {
+      return false;
+    }
+    try {
+      const st = fstatSync(fd);
+      if (!st.isFile() || st.size > project.max) return false;
+      return (JSON.parse(readFileSync(fd).toString("utf8")) as { id?: unknown } | null)?.id === project.id;
+    } catch {
+      return false;
+    } finally {
+      closeSync(fd);
+    }
+  });
+}
+
+/**
+ * Writes `w` (`WriteAsk`). The file is compared with what the main thread read (its hash), then
+ * checked again, through a fresh `O_NOFOLLOW` descriptor (device, inode, hash), immediately before
+ * the rename or the removal (8I Task 10 re-review): a save made meanwhile answers `changed` and is
+ * kept; a check that fails to read (`EACCES`, an I/O error) answers that error, never `changed`.
+ * With `project`, the folder's `finisher.project.json` is read just before each of the two checks.
+ *
+ * **What stays open** (no file system offers a compare-and-swap on a path): the last check opens
+ * the file, reads, hashes and closes it, then the rename runs; an edit (an editor's atomic save
+ * included) that lands anywhere from that final `open` to the `rename` is replaced, and a folder
+ * swapped after the last project check is written into. `remember` has always had that window.
+ * The same holds for the folders above the file: a `customise.set` path is the canonical folder
+ * captured and checked at resolution, so a link on the way retargeted later changes nothing; a
+ * parent folder renamed or swapped for another between the last check and the rename is that
+ * same window, and is not closed either.
+ */
 export function writeFileAsk(w: WriteAsk, env: PathEnv): Wrote {
   const { path } = w;
-  let now: string | null;
+  let first: Seen | null;
   try {
     // Every call on the path through the job's file system (`at`): traced, a dead mount blocks there.
     if (!at(env, path, () => lstatSync(path)).isFile()) return { error: "not a regular file" };
-    now = `sha256:${createHash("sha256").update(at(env, path, () => readFileSync(path))).digest("hex")}`;
+    const got = seenAt(path, env);
+    if (got === "notRegular") return { error: "not a regular file" };
+    first = got;
   } catch (e) {
     const code = codeOf(e);
+    if (code === "ELOOP") return { error: "not a regular file" };
     if (code !== "ENOENT" && code !== "ENOTDIR") return { error: String(code ?? "error") };
-    now = null;
+    first = null;
   }
-  if (now !== w.before) return { changed: true };
+  if (w.project !== undefined && !namesProject(w.project, env)) return { anotherProject: true };
+  if ((first?.hash ?? null) !== w.before) return { changed: true };
+  /** The file is still the one compared (`undefined`), or what to answer instead. */
+  const recheck = (): Wrote | undefined => {
+    if (w.project !== undefined && !namesProject(w.project, env)) return { anotherProject: true };
+    let now: Seen | null | "notRegular";
+    try {
+      now = seenAt(path, env);
+    } catch (e) {
+      return { error: String(codeOf(e) ?? "error") };
+    }
+    // A link or another kind of file in its place changed it; a read that failed is that error.
+    if (now === "notRegular") return { changed: true };
+    return sameSeen(now, first) ? undefined : { changed: true };
+  };
   try {
     sweepTemps(path, env);
     if (w.bytes === null) {
+      const refused = recheck();
+      if (refused !== undefined) return refused;
       at(env, path, () => rmSync(path, { force: true }));
       return { ok: true };
     }
@@ -112,8 +206,13 @@ export function writeFileAsk(w: WriteAsk, env: PathEnv): Wrote {
         writeFileSync(tmp, bytes, { flag: "wx", mode: w.mode });
         // The mode as it was, whatever the umask.
         chmodSync(tmp, w.mode);
-        renameSync(tmp, path);
       });
+      const refused = recheck();
+      if (refused !== undefined) {
+        at(env, path, () => rmSync(tmp, { force: true }));
+        return refused;
+      }
+      at(env, path, () => renameSync(tmp, path));
     } catch (e) {
       at(env, path, () => rmSync(tmp, { force: true }));
       throw e;

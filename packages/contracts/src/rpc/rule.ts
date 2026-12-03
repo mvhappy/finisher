@@ -22,6 +22,9 @@ import type { Scope } from "../scope-names.ts";
  * - `branch`: the payload's branch references (a name, an id or `name#id`), as ids through
  *   the store, when a policy reads them (5A: the write targets of `agent`/`mcp` principals
  *   with branch limits; 5E: protected branches);
+ * - `projectReach`: the payload's `projectId`, checked for reach as `project` checks it, but it
+ *   never reopens (no `reopens`, so no `project.write`): for a read that serves a closed project
+ *   from what is indexed without opening it (`customise.get`, `customise.names`; 8I Task 10 review);
  * - `jobProject`: the payload's `project` (a job's, 5C-2), checked for reach; unlike `project` it
  *   opens nothing, so it adds no reopen rule;
  * - `jobKind`: the payload's `kind` as that kind's own scopes (`RuleFacts.kindScopes`) and the
@@ -34,7 +37,7 @@ import type { Scope } from "../scope-names.ts";
  *   `protectedNeeds` also gets `RuleFacts.protectedTarget` from the project's policy;
  * - `pluginCommand`: `plugin.command.run`'s `name` as whether it writes (`RuleFacts.commandWrites`).
  */
-export type ResolverName = "project" | "openDir" | "createDir" | "probePath" | "importDir" | "outDir" | "outFile" | "libraryRoot" | "folderRoot" | "registryPaths" | "txPaths" | "branch" | "jobProject" | "jobKind" | "job" | "review" | "pluginCommand";
+export type ResolverName = "project" | "openDir" | "createDir" | "probePath" | "importDir" | "outDir" | "outFile" | "libraryRoot" | "folderRoot" | "registryPaths" | "txPaths" | "branch" | "projectReach" | "jobProject" | "jobKind" | "job" | "review" | "pluginCommand";
 
 /**
  * A payload field naming a branch the call acts on, read for command rules' `where.branch` only
@@ -55,6 +58,20 @@ export interface RuleFacts {
    * (taking its lease): that needs `project.write` whatever the RPC's own scopes (Decision 15).
    */
   readonly reopens?: boolean;
+  /**
+   * `projectReach`: a project the call names is not open here, so it is served from its indexed
+   * folder without a reopen. Adds no scope; the authoriser checks that folder against a device's
+   * allowed roots as it checks a reopened one's (8I Task 10 re-review).
+   */
+  readonly indexedDir?: boolean;
+  /**
+   * `projectReach`: the folder of each project the call names, captured at resolution as its
+   * canonical path (the open project's, else its indexed one, which the authoriser checks against
+   * a device's roots exactly as captured). The
+   * handler reads and writes that folder and never looks the project up again (the index may
+   * change while the call waits); a project with none captured is read as having no folder.
+   */
+  readonly projectDirs?: Readonly<Record<string, string>>;
   /** `jobs.submit`: the scopes of the kind named, a kind clients may submit (5C-2 Decision 5). */
   readonly kindScopes?: ReadonlyArray<Scope>;
   /**

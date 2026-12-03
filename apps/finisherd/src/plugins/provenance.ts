@@ -39,6 +39,8 @@ export const whatItIs = {
    * refusals" are decided in Rust, `fin-plugin-api::provenance`); passed through, never compared.
    */
   validateClass: <S extends string>(r: { readonly source: S }): S => r.source,
+  /** The source class a person's own packs (`@local/user`, `@local/server`) validate as: content only. */
+  personClass: "local" as const,
 } as const;
 
 /** fc §2.3 "Verified by": compiled-in tree hashes, TUF under a pinned root, or nothing. */
@@ -90,6 +92,14 @@ export const removable = {
   goneAtStop: (r: Sourced): boolean => r.source === "dev",
 } as const;
 
+/**
+ * The person's own scope (fin-plugin-api `LOCAL_PUBLISHER`): its two packs are named by the layer
+ * each sits at, `@local/<layer>` (`LOCAL_SERVER_PACK`, `LOCAL_USER_PACK`; fc §4.2, 8I Decided here
+ * 1), so their ids are derived here, never written out as pack ids in host code.
+ */
+const LOCAL_PUBLISHER = "local";
+type PersonLayer = "server" | "user";
+
 /** The publisher scope developer mode loads (`--plugin-dir`). */
 const DEV_SCOPE = "@dev/";
 
@@ -99,6 +109,8 @@ export const publisherScopes = {
   devId: (id: string): boolean => id.startsWith(DEV_SCOPE),
   /** Whether an installed row holds a bundled plugin's id from another source. */
   heldElsewhere: (r: Sourced): boolean => r.source !== "bundled",
+  /** The id of the person's own pack at `layer`: the only ids the `local` source class admits. */
+  personPack: (layer: PersonLayer): string => `@${LOCAL_PUBLISHER}/${layer}`,
 } as const;
 
 /** fc §2.3 "Named in diagnostics": bundled plugins by name, every other one by a keyed hash. */

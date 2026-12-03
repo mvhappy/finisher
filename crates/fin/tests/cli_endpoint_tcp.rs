@@ -6,7 +6,7 @@
 //! Connecting to `fin.sock` from inside the profile fails (`fin_sock_is_refused_inside_the_agent_profile`):
 //! the launcher's seccomp filter refuses `socket(AF_UNIX)` (plan 7C Task 4).
 
-mod support;
+use crate::support;
 
 use std::ffi::OsStr;
 

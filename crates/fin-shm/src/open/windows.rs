@@ -51,6 +51,7 @@ use super::{Mode, Opened, Plan, copy_exact, temp_name};
 
 pub(crate) mod anchor;
 mod confined;
+mod confined_nt;
 mod rename;
 mod spelling;
 use crate::checks::{Facts, Fail, Kind, Reason, check_file};
@@ -75,6 +76,7 @@ fn last_error() -> Fail {
             reason: Reason::Busy,
             message: "another handle has the file or a directory on its path open".into(),
             cause: Some(e),
+            cleanup_failed: false,
         };
     }
     Fail::io(e)
@@ -361,17 +363,31 @@ pub(crate) fn open(path: &Path, mode: Mode) -> Result<Opened, Fail> {
 }
 
 pub(crate) fn create(path: &Path) -> Result<Opened, Fail> {
+    create_with(path, GENERIC_READ | GENERIC_WRITE)
+}
+
+/// `create` for a host input (`write_input_from`) only: its handle also holds `DELETE`, so a
+/// refused input is discarded through it (`discard`). Every other caller keeps `create`'s
+/// access, which a reader or helper opening the file without `FILE_SHARE_DELETE` can share.
+pub(crate) fn create_input(path: &Path) -> Result<Opened, Fail> {
+    create_with(path, GENERIC_READ | GENERIC_WRITE | DELETE)
+}
+
+fn create_with(path: &Path, access: u32) -> Result<Opened, Fail> {
     let (held, full) = walk_anchored(path).1?;
     let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     let flags = FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT;
-    let h = create_file(
-        &full,
-        GENERIC_READ | GENERIC_WRITE,
-        share,
-        CREATE_NEW,
-        flags,
-    )?;
+    let h = create_file(&full, access, share, CREATE_NEW, flags)?;
     finish(h, &full, held)
+}
+
+/// Discards a file `create_input` made and the caller still holds: marked for deletion on its
+/// own handle, gone when the handle closes, never removed by path (a junction swapped in above
+/// it meanwhile cannot redirect the removal). `Err` when the mark failed: the file may remain.
+pub(crate) fn discard(created: Opened, _path: &Path) -> Result<(), Fail> {
+    let marked = delete_on_close(&created.file);
+    drop(created);
+    marked.map_err(Fail::io)
 }
 
 /// Makes the directory `path` names below the checked walk; one already there is kept when it
@@ -453,7 +469,10 @@ fn move_fail(e: io::Error) -> Fail {
     Fail::io(e)
 }
 
-pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(), Fail> {
+pub(crate) use confined::{remove as remove_confined, remove_matching};
+
+/// The move (`commit::commit`): answers the identity of the file now at `to`, from its handle.
+pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(u64, u64), Fail> {
     if let Some(root) = plan.confine {
         return confined::commit(src, root, to, cap, plan);
     }
@@ -464,9 +483,9 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(
                 // have been made since the checks.
                 let verdict = info(&src.file).and_then(|now| check_file(&now, cap));
                 if verdict.is_err() {
-                    delete_on_close(&src.file);
+                    let _ = delete_on_close(&src.file);
                 }
-                return verdict;
+                return verdict.map(|()| src.facts.id);
             }
             Err(e) if e.raw_os_error() == Some(ERROR_NOT_SAME_DEVICE as i32) => {}
             Err(e) => return Err(move_fail(e)),
@@ -485,7 +504,9 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(
         .create_new(true)
         .open(&tmp)
         .map_err(Fail::io)?;
+    let mut id = (0, 0);
     let done = copy_exact(&src.file, src.facts.size, &mut out, plan).and_then(|()| {
+        id = info(&out)?.id;
         drop(out);
         if plan.replace {
             std::fs::rename(&tmp, to).map_err(Fail::io)
@@ -497,6 +518,33 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(
         let _ = std::fs::remove_file(&tmp);
         return Err(f);
     }
-    delete_on_close(&src.file);
-    Ok(())
+    if !plan.keep_source {
+        let _ = delete_on_close(&src.file);
+    }
+    Ok(id)
+}
+
+pub(crate) fn open_confined_for_read(
+    root: &Path,
+    root_id: Option<(u64, u64)>,
+    target: &Path,
+) -> Result<Option<File>, Fail> {
+    confined_nt::open_for_read(root, root_id, target)
+}
+
+pub(crate) fn confined_entry_exists(
+    root: &Path,
+    root_id: Option<(u64, u64)>,
+    target: &Path,
+) -> Result<bool, Fail> {
+    confined_nt::entry_exists(root, root_id, target)
+}
+
+pub(crate) fn sweep_export_temporaries(
+    target: &Path,
+    pid: u32,
+    root: Option<&Path>,
+    root_id: Option<(u64, u64)>,
+) -> Result<Vec<std::path::PathBuf>, Fail> {
+    confined_nt::sweep_temps(target, pid, root, root_id)
 }

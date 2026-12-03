@@ -1,7 +1,8 @@
 // `media.templates` (6E plan Task 15): `fin render --list-templates`. The packs' templates by
 // their qualified ids (P0 Task 8: the kernel lists none of its own; a bare alias beside the ones
 // the bundled-name step reaches), each with whether this machine's encoders can produce it (the
-// static tables without a cached capability answer), and why not.
+// static tables without a cached capability answer), and why not. With `projectId` (8I Task 11a),
+// only the packs that project offers.
 import type { FormatTemplate } from "@finisher/core-types";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
@@ -34,6 +35,18 @@ describe("media.templates", () => {
         expect(by(`@acme/formats:${n}`).unsupported?.code).toBe("EXPORT_TEMPLATE_UNSUPPORTED");
       }
     }
+  });
+
+  test("templates_narrowed_by_project: a project lists only the packs it offers", async () => {
+    const t = first("av1-web");
+    const packs = () => Effect.succeed([{ id: "@acme/a", version: "1.0.0", ref: "@acme/a:web", template: t }, { id: "@acme/b", version: "1.0.0", ref: "@acme/b:web", template: t }]);
+    const asked: string[] = [];
+    const offered = (projectId: string) => Effect.sync(() => (asked.push(projectId), (id: string) => id !== "@acme/b"));
+    const names = async (req: { projectId?: string }) => (await Effect.runPromise(templates({ packs, offered }, req))).templates.map((x) => x.name);
+    expect(await names({ projectId: "01P00000000000000000000001" })).toEqual(["@acme/a:web"]);
+    // Without a project, every serving pack's, and the offer is not asked.
+    expect(await names({})).toEqual(["@acme/a:web", "@acme/b:web"]);
+    expect(asked).toEqual(["01P00000000000000000000001"]);
   });
 
   test("templates_show_a_software_encoder", async () => {

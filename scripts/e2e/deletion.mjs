@@ -11,10 +11,13 @@
 //      `fin style add --from @finisher/captions-basic:bold` is PLUGIN_DISABLED, the fix saying
 //      to enable the plugin; `fin render --check` (no template, and `--template av1-web`) is
 //      NAME_UNQUALIFIED naming `@finisher/formats` to enable (P0 Task 8: no kernel template);
+//      `fin guide timeline-basics` is NAME_UNQUALIFIED naming `@finisher/agents` to enable (P0
+//      Task 10: the host keeps no topic, role or prompt);
 //   4. each feature returns, no restart: captions-basic enabled, the same `style add` succeeds
 //      and the frame is the same; formats enabled, `fin render --check --template av1-web`
 //      checks `@finisher/formats:av1-web` and, with a GPU adapter, a second of the clip renders
-//      through it; speech's return is `speech.mjs` step 8 (analysis refused while
+//      through it; agents enabled, `fin guide timeline-basics` serves `@finisher/agents:timeline-basics`
+//      (P0 Task 11 widens this leg to sessions); speech's return is `speech.mjs` step 8 (analysis refused while
 //      it is off, a cache hit once it is on again), named here and not repeated;
 //   5. the server's pid is the same from step 2's restart onward.
 // Every bundled row needs a return leg in `deletion-lib.mjs` (`RETURN_LEGS`): a new bundled pack
@@ -37,6 +40,7 @@ const need = (cond, what) => {
 };
 const CAPTIONS = "@finisher/captions-basic";
 const FORMATS = "@finisher/formats";
+const AGENTS = "@finisher/agents";
 const GOLDEN = join(ROOT, "scripts", "e2e", "deletion-golden", "look.json");
 const WORDS = [
   { text: "Morning", start: "0", end: "0.6" },
@@ -148,6 +152,9 @@ export async function run() {
       assertEqual([e?.code, ...Object.keys(details).map((k) => e?.details?.[k])], ["NAME_UNQUALIFIED", ...Object.values(details)], `fin render --check ${args.join(" ")} with formats disabled`);
       need((e.fix ?? "").includes(`enable ${FORMATS}`), `the fix names enabling ${FORMATS}: ${JSON.stringify(e)}`);
     }
+    const guideOff = finRaw(sd, film, ["guide", "timeline-basics"]).json?.error;
+    assertEqual([guideOff?.code, guideOff?.details?.kind, guideOff?.details?.name], ["NAME_UNQUALIFIED", "skill", "timeline-basics"], "fin guide timeline-basics with agents disabled");
+    need((guideOff.fix ?? "").includes(`enable ${AGENTS}`), `the fix names enabling ${AGENTS}: ${JSON.stringify(guideOff)}`);
 
     step(4, "each feature returns with no restart");
     log(`${CAPTIONS}: ${RETURN_LEGS[CAPTIONS].text}`);
@@ -165,7 +172,10 @@ export async function run() {
       const done = f(["render", "--template", "av1-web", "--from", "1.5s", "--to", "2.5s", "--out", "formats-back.mp4", "--json"]);
       assertEqual([done.kind, done.templateRef.name === `${FORMATS}:av1-web`], ["report", true], "fin render with formats on");
     }
-    for (const r of plan.rows.filter((r) => r.id !== CAPTIONS && r.id !== FORMATS)) {
+    log(`${AGENTS}: ${RETURN_LEGS[AGENTS].text}`);
+    assertEqual((await consoleCall(server, "plugin.enable", { id: AGENTS })).installed.enabled, true, "agents enabled");
+    assertEqual(f(["guide", "timeline-basics"]).topic.slug, `${AGENTS}:timeline-basics`, "fin guide timeline-basics with agents on");
+    for (const r of plan.rows.filter((r) => r.id !== CAPTIONS && r.id !== FORMATS && r.id !== AGENTS)) {
       const leg = RETURN_LEGS[r.id];
       log(`${r.id}: its return is the ${leg.scenario} scenario${leg.step === undefined ? "" : `'s step ${leg.step}`} (${leg.scenario}.mjs), not repeated here`);
     }

@@ -10,10 +10,10 @@ import { type Registry, resolveCommand } from "@finisher/contracts/registry";
 import { describe, expect, it } from "vitest";
 import { MODE_SCOPES, NEVER_SESSION_SCOPES } from "../src/agent/credentials.ts";
 import { DEFAULT_RULES } from "../src/agent/default-rules.ts";
-import { BUNDLED_ROLES, loadRoles, MODE_RANK, roleModel } from "../src/agent/roles.ts";
+import { loadRoles, MODE_RANK, roleModel } from "../src/agent/roles.ts";
 import { ALIAS_REGISTRY } from "./support/alias-registry.ts";
+import { AGENTS_PACK, BUNDLED_ROLES, ROLES_DIR } from "./support/agents-pack.ts";
 
-const ROLES_DIR = new URL("../src/agent/roles/", import.meta.url);
 const AGENT_NAMES_RS = new URL("../../../crates/fin-core/src/events/agent_names.rs", import.meta.url);
 const NAMES = ["caption-stylist", "clip-finder", "colourist", "critic", "editor", "fixer", "mixer"];
 
@@ -30,7 +30,7 @@ function broken(file: string, edit: (role: Record<string, unknown>) => void): UR
 
 function invalid(dir: URL): { code?: string; details?: { file?: string; field?: string; reason?: string } } {
   try {
-    loadRoles(dir);
+    loadRoles(dir, AGENTS_PACK);
   } catch (e) {
     return e as { code?: string; details?: { file?: string; field?: string; reason?: string } };
   }
@@ -154,7 +154,8 @@ describe("role_invalid_fails_start", () => {
     const e = invalid(broken("editor.json", (r) => { r.rules = [{ id: "a", effect: "ask", command: "render" }, { id: "pricey", effect: "deny", command: "render", where: { mode: "draft", costOver: 5 } }]; }));
     expect(e.code).toBe("ROLE_INVALID");
     expect(e.details).toMatchObject({ file: "editor.json", field: "rules[1].where.costOver" });
-    expect(e.details?.reason).toMatch(/^notSupported: rule "pricey" names where.costOver/);
+    expect(e.details?.reason).toBe("notSupported");
+    expect((e as { message?: string }).message).toMatch(/rule "pricey" names where.costOver/);
     // No shipped role names it: the bundled roles load.
     for (const role of BUNDLED_ROLES.values()) for (const r of role.rules) expect(r.where?.costOver, `${role.name} ${r.id}`).toBeUndefined();
   });

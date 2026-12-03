@@ -9,6 +9,7 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { type Principal, type Rule, ruleOf, type Session } from "@finisher/contracts";
 import type { AnalyzerContribution } from "@finisher/core-types";
 import { Effect } from "effect";
@@ -67,20 +68,20 @@ beforeEach(() => {
 afterEach(() => restore());
 
 const source = (rules: readonly Rule[], lifts?: Lifts): RuleSource => ({ layers: () => ({ rules, projects: new Map(), ...(lifts === undefined ? {} : { lifts }) }) });
-const input = (tag: string, payload: Record<string, unknown>, host?: PolicyInput["host"]): PolicyInput => ({
+const input = (tag: string, payload: Record<string, unknown>, host?: PolicyInput["host"], principal: Principal = AGENT): PolicyInput => ({
   tag: tag as PolicyInput["tag"],
   rule: ruleOf(tag as PolicyInput["tag"]),
-  principal: AGENT,
+  principal,
   payload,
   projects: PROJECTS,
   projectIds: typeof payload.projectId === "string" ? [payload.projectId] : ["01P"],
   ...(host === undefined ? {} : { host }),
 });
 type Asked = { ask?: { rule: string; layer: string; command: string }; deny?: unknown } | undefined;
-async function decide(tag: string, payload: Record<string, unknown>, o: { rules?: readonly Rule[]; lifts?: Lifts; host?: PolicyInput["host"]; records?: PluginRecords | null } = {}): Promise<Asked> {
+async function decide(tag: string, payload: Record<string, unknown>, o: { rules?: readonly Rule[]; lifts?: Lifts; host?: PolicyInput["host"]; records?: PluginRecords | null; principal?: Principal } = {}): Promise<Asked> {
   const plugins = o.records === null ? {} : { plugins: o.records ?? RECORDS };
   const policy = commandRules(source(o.rules ?? DEFAULT_RULES, o.lifts), { get: (id) => (id === SESSION.id ? SESSION : undefined) }, plugins);
-  return (await Effect.runPromise(policy(input(tag, payload, o.host)))) as Asked;
+  return (await Effect.runPromise(policy(input(tag, payload, o.host, o.principal)))) as Asked;
 }
 const run = (name: string, projectId = "01P") => ({ projectId, name, args: {} });
 const analyze = (o: Record<string, unknown> = {}) => ({ projectId: "01P", asset: "a1", kind: "transcript", language: "en", ...o });
@@ -92,6 +93,21 @@ describe("default.plugin-egress asks for a call into a plugin that can send data
   test("egress_asks_for_net_plugin_command: plugin.command.run of a net plugin asks, naming the plugin command; a plugin with neither is not asked", async () => {
     expect(await decide("plugin.command.run", run("plugin:@acme/net/fetch"))).toEqual(egressAsk("plugin:@acme/net/fetch"));
     expect(lets(await decide("plugin.command.run", run("plugin:@acme/local/tidy")))).toBe(true);
+  });
+
+  test("egress_asks_for_net_plugin_file_command: plugin.file.run of a net plugin's file command asks, named plugin-first, for an agent and an MCP client alike; a local plugin's does not", async () => {
+    const file = (name: string) => ({ projectId: "01P", name, args: {}, from: "workspace/shared/a.srt" });
+    expect(commandsOf("plugin.file.run", file("plugin:@acme/net/import-srt"))[0]).toBe("plugin:@acme/net/import-srt");
+    expect(await decide("plugin.file.run", file("plugin:@acme/net/import-srt"))).toEqual(egressAsk("plugin:@acme/net/import-srt"));
+    expect(await decide("plugin.file.run", file("plugin:@acme/vault/export-edl"))).toEqual(egressAsk("plugin:@acme/vault/export-edl"));
+    expect(lets(await decide("plugin.file.run", file("plugin:@acme/local/import-srt")))).toBe(true);
+    expect(lets(await decide("plugin.file.run", file("plugin:@acme/ticked/import-srt")))).toBe(true);
+    // An MCP client is outside stage 5 (agent sessions only), as for a command: a file command
+    // answers it as `plugin.command.run` of the same name does.
+    const mcp: Principal = { ...AGENT, kind: "mcp", id: "01H000000000000000000000MC" };
+    for (const name of ["plugin:@acme/net/import-srt", "plugin:@acme/local/import-srt"]) {
+      expect(await decide("plugin.file.run", file(name), { principal: mcp })).toEqual(await decide("plugin.command.run", run(name), { principal: mcp }));
+    }
   });
 
   test("egress_asks_for_secrets_plugin", async () => {
@@ -185,8 +201,10 @@ describe("the rule's names and patterns", () => {
       "analysis/stage.ts": [],
       // The analyze kind reading its own manifest, and its submit helper for the server's stages.
       "jobs/kinds/analyze.ts": [],
+      // The file-command kind (8L): `plugin.file.run` submits it, and is listed.
+      "jobs/kinds/plugin.file.ts": ["plugin.file.run"],
     };
-    const src = new URL("../src/", import.meta.url).pathname;
+    const src = fileURLToPath(new URL("../src/", import.meta.url));
     const files = (d: string): string[] => readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirectory() ? files(join(d, f)) : f.endsWith(".ts") ? [join(d, f)] : []));
     const found = files(src).filter((f) => /via: \{ ?plugin/.test(readFileSync(f, "utf8"))).map((f) => relative(src, f).split("\\").join("/"));
     expect(found.sort()).toEqual(Object.keys(SITES).sort());

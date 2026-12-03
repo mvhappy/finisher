@@ -4,7 +4,7 @@
 //! on to the server (a `txId`, an `idemKey`, a `tx.get` lookup), where the dedupe hears it. A
 //! key a command accepts and then drops (review comment did: two runs, two comments) fails here.
 
-mod support;
+use crate::support;
 
 use std::io::Write;
 use std::process::Stdio;

@@ -16,7 +16,7 @@ import { Holds } from "./holds.ts";
 import { type KindRegistry, type KindSpec, type PoolName, resolveOrFn } from "./kinds.ts";
 import { closeEngine, crashEngine, recover } from "./restart.ts";
 import { submitJob, waitJobs } from "./submit.ts";
-import { runOnSucceeded } from "./hooks.ts";
+import { retryTerminalWrite, runOnSucceeded, type TerminalRetry } from "./hooks.ts";
 import type { RunControl } from "./run-control.ts";
 import { ALIVE_MS, type RunnerEnv } from "./runner.ts";
 import { QueueIndex, type QueuedJob, schedule } from "./schedule.ts";
@@ -340,12 +340,18 @@ export class Engine implements JobEngine {
     if (row !== undefined) await this.runHooks(row, kind, value, false);
   }
 
+  #terminalRetry: TerminalRetry = {
+    stopping: () => this.closing,
+    waiting: () => this.pump(),
+    // `transition` never counted the job finished: its row was unfinished (`phase: hooks`).
+    recovered: (v) => (this.unfinished--, this.countOwned(v.owner, -1)),
+  };
+
   /** `onSucceeded`, then the job's end (also a restart's re-run of a `phase: hooks` row, `rerun`). */
   async runHooks(row: JobRow, kind: KindSpec, value: unknown, rerun: boolean): Promise<void> {
     const out = await runOnSucceeded(this.env, row, kind, value, rerun);
     if (this.crashed) return;
-    if (out.ok) await this.end(row.id, "succeeded", { result: out.result, error: null });
-    else await this.end(row.id, "failed", { error: data(out.error) });
+    await (out.ok ? this.end(row.id, "succeeded", { result: out.result, error: null }, true) : this.end(row.id, "failed", { error: data(out.error) }, true));
   }
 
   /**
@@ -353,12 +359,14 @@ export class Engine implements JobEngine {
    * bus, listeners and waiters (9a review H2); then the directory deleted (a leftover is swept
    * at the next start).
    */
-  async end(id: string, to: JobState, patch: TransitionPatch): Promise<void> {
+  async end(id: string, to: JobState, patch: TransitionPatch, retry = false): Promise<void> {
     if (to === "failed" && patch.error != null) patch = { ...patch, error: this.#familyError(id, patch.error) };
     const stats = this.#stats.get(id) ?? newStats();
-    this.#stats.delete(id);
     // The stats go with the terminal row: a `job.done` re-sent at the next start carries them (9b review M5).
-    const view = this.transition(id, to, { ...patch, phase: "announce", stats: { ...stats } });
+    const write = (): JobView => this.transition(id, to, { ...patch, phase: "announce", stats: { ...stats } });
+    const view = retry ? await retryTerminalWrite(this.env, id, to, write, this.#terminalRetry) : write();
+    if (this.crashed || view === undefined) return;
+    this.#stats.delete(id);
     this.dropProgress(id);
     this.resources.delete(id);
     this.warmPools.forget(id);
@@ -489,6 +497,10 @@ export class Engine implements JobEngine {
 
   cancel(id: string): Effect.Effect<JobView, FinError> {
     return promise(() => cancelJob(this, id));
+  }
+
+  cancelRequested(id: string): boolean {
+    return this.runs.get(id)?.requested === "cancel";
   }
 
   failQueued(id: string, error: FinError): Effect.Effect<JobView, FinError> {

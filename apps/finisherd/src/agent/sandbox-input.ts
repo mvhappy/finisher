@@ -6,7 +6,7 @@ import { lstat, realpath } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
 import type { FinError, Harness } from "@finisher/contracts";
 import type { AgentInput, FinEndpoint } from "@finisher/core-types";
-import { sandboxAgentCheck, type sandboxAgentDenyRead, type sandboxAgentGrants } from "@finisher/fin-node";
+import { sandboxAgentCheck, type sandboxAgentDenyEntries, type sandboxAgentGrants } from "@finisher/fin-node";
 import type { Effect } from "effect";
 import { canonicalEndpoint } from "../auth/crypto.ts";
 import { finError } from "../errors.ts";
@@ -178,8 +178,8 @@ export interface SessionSandboxDeps extends UserToolchainDeps {
   readonly allowPipe?: (sid: string) => void;
   /** The ACEs a launch needs (default: fin-node's `sandboxAgentGrants`). */
   readonly agentGrants?: typeof sandboxAgentGrants;
-  /** The profile's deny-read list for the unconfined guard (default: fin-node's `sandboxAgentDenyRead`). */
-  readonly agentDenyRead?: typeof sandboxAgentDenyRead;
+  /** The profile's deny entries for the unconfined guard (default: fin-node's `sandboxAgentDenyEntries`). */
+  readonly agentDenyEntries?: typeof sandboxAgentDenyEntries;
   /** A container's SID by name (default: fin-node's `sandboxContainerSid`; tests). */
   readonly containerSid?: (name: string) => string | null;
   /** The open scopes per session owner (default: one per broker). */
