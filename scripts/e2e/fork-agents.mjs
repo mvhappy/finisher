@@ -12,7 +12,8 @@
 //   - with `fin-agent-fakes` (`fake-claude`), a session `--role @e2e/agents:editor` and one
 //     `--role @finisher/agents:editor` each list their own pack's skills in `# Skill topics`,
 //     hash to the same system prompt SHA-256 once those verified skill IDs are normalized, and
-//     receive identical non-empty `--tools` and `--disallowedTools` lists.
+//     receive identical non-empty `--tools` and `--disallowedTools` lists. Not on Windows
+//     (`editorSessionsSkip`), where the leg's other checks still run.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -34,6 +35,15 @@ export const FAKE_CLAUDE_SCRIPT = {
   steps: [{ expect: "user", cumulativeUsage: { inputTokens: 10, outputTokens: 5 } }],
 };
 
+/**
+ * Why the editor sessions (the only part of the leg that runs `fake-claude`) are skipped on
+ * `platform`, or `undefined` where they run. Windows: no fake-claude session has run there (the
+ * claude scenario and finisherd's Claude Code session suites skip it, and a session there needs Git
+ * Bash besides), so the fork leg would be the first to depend on it.
+ */
+export const editorSessionsSkip = (platform = process.platform) =>
+  platform === "win32" ? "SKIP fork agents sessions: fake-claude sessions are not run on Windows (as in the claude scenario); the profile, guide and saved-prompt checks ran" : undefined;
+
 const need = (cond, what) => {
   if (!cond) throw new Error(what);
 };
@@ -53,6 +63,7 @@ export function packDefinitions(dir = PACK_DIR) {
  * Forks `@finisher/agents` to `@e2e/agents`, runs `--profile content`, installs and enables the
  * fork, compares every `fin guide` list entry and topic plus `make-shorts`, and starts one
  * `fake-claude` session per pack (`--role <pack>:editor`) to compare the system prompt and tools.
+ * Without `fakeClaude` (where `editorSessionsSkip` names a reason) the sessions are skipped.
  */
 export async function agentsLeg({ server, sd, work, project, fakeClaude }) {
   const made = await installFork({ server, work, src: PACK_DIR, from: BUNDLED, to: FORK });
@@ -101,6 +112,11 @@ export async function agentsLeg({ server, sd, work, project, fakeClaude }) {
     assertEqual(savedPromptDiff(origPrompt, forkPrompt, { ...ids, name, requireParameters: true, paramNames: declaredParams }), [], `agent.savedPrompt.list ${name}: ${FORK} against ${BUNDLED}`);
   }
 
+  if (fakeClaude === undefined) {
+    log(editorSessionsSkip() ?? "SKIP fork agents sessions: no fake-claude installed");
+    log(`agents fork: ${defs.skills.length} guide topics and ${defs.prompts.length} saved prompts equal`);
+    return;
+  }
   // Sessions with `fin-agent-fakes` (`fake-claude`): each names its own pack's skills in `# Skill
   // topics`, hashes to the same system prompt SHA-256 after normalizing those verified IDs, and
   // gets identical non-empty `--tools` and `--disallowedTools`.

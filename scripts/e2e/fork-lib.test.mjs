@@ -5,6 +5,8 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, s
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fakeClaudePath, namesSessionDir } from "./claude-lib.mjs";
+import { editorSessionsSkip } from "./fork-agents.mjs";
 import { forkTree, installFork } from "./fork-lib.mjs";
 
 const FROM = "@finisher/captions-basic";
@@ -236,3 +238,24 @@ test(
     assert.deepEqual(calls.find((c) => c[2] === "plugin.install")[3].accept, {});
   }),
 );
+
+test("the agents leg's fake-claude: the platform's executable name, and its sessions skipped on Windows alone", () => {
+  assert.equal(fakeClaudePath("C:\\t", "win32"), "C:\\t\\release\\fake-claude.exe");
+  assert.equal(fakeClaudePath("/t", "linux"), "/t/release/fake-claude");
+  assert.equal(fakeClaudePath("/t", "darwin"), "/t/release/fake-claude");
+  assert.match(editorSessionsSkip("win32"), /^SKIP fork agents sessions: .*Windows/);
+  for (const platform of ["linux", "darwin"]) assert.equal(editorSessionsSkip(platform), undefined, platform);
+});
+
+test("a fake-claude record is the session's by its folder in any argv entry, whatever the separators", () => {
+  const id = "ses_1";
+  // POSIX, Windows, and a Windows path JSON-escaped inside an argument (`--settings {...}`).
+  assert.ok(namesSessionDir("--settings=/s/agents/ses_1/settings.json", "/s", id));
+  assert.ok(namesSessionDir("C:\\s\\agents\\ses_1\\prompt.md", "C:\\s", id));
+  assert.ok(namesSessionDir('{"path":"C:\\\\s\\\\agents\\\\ses_1\\\\x"}', "C:\\s", id));
+  assert.ok(namesSessionDir("C:/s/agents/ses_1/x", "C:\\s\\", id), "mixed separators and a trailing one on the server data");
+  // Another spelling of the server data still names the session's folder.
+  assert.ok(namesSessionDir("/private/var/s/agents/ses_1/x", "/var/s", id));
+  // Another session, a prefix of the id, or the folder itself without a path under it is not the session's.
+  for (const arg of ["/s/agents/ses_2/x", "C:\\s\\agents\\ses_10\\x", "/s/agents/ses_1", "ses_1"]) assert.equal(namesSessionDir(arg, "/s", id), false, arg);
+});

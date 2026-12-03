@@ -22,7 +22,7 @@
 //   5. `@finisher/agents` forked to `@e2e/agents` (`fork-agents.mjs`): `--profile content` passes,
 //      all `fin guide` topics and saved prompts match by content, and `fake-claude` sessions for
 //      `--role @finisher/agents:editor` and `--role @e2e/agents:editor` get the same system prompt
-//      hash and tool list;
+//      hash and tool list (those sessions are skipped on Windows, `editorSessionsSkip`);
 //   6. the journal names the bundled plugin and keys the fork, and holds no free text.
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -31,7 +31,7 @@ import { join } from "node:path";
 import { FIN, FIN_PLUGIN, ROOT, assertEqual, fin, live, log, removeTmp, scenarioTmp, socketCall, startServer, stopServer, storedEntries, waitFor } from "./lib.mjs";
 import { FAKE_CLAUDE, installFake, signIn } from "./claude-lib.mjs";
 import { filesUnder, leaks } from "./diagnostics-lib.mjs";
-import { EDITOR_PROMPT, FAKE_ACCOUNT, FAKE_CLAUDE_SCRIPT, FORK as AGENTS_FORK, agentsLeg } from "./fork-agents.mjs";
+import { EDITOR_PROMPT, FAKE_ACCOUNT, FAKE_CLAUDE_SCRIPT, FORK as AGENTS_FORK, agentsLeg, editorSessionsSkip } from "./fork-agents.mjs";
 import { styleRecordsDiff } from "./fork-cases.mjs";
 import { examplesLeg } from "./fork-examples.mjs";
 import { FORK as FORMATS_FORK, formatsLeg } from "./fork-formats.mjs";
@@ -114,8 +114,10 @@ export async function run() {
     const runExamples = examplesRunHere();
     let examplesNote = runExamples ? undefined : `SKIP fork: examples need a platform the example plugins list (not ${PLATFORM})`;
     if (runExamples && (await testHooksFinNode()).sandboxStatus().plugin.kind === "unavailable") examplesNote = "SKIP fork: the examples need the plugin profile, unavailable on this host";
-    // `fake-claude` (`fin-agent-fakes`) for the agents' leg, on its own temporary `CLAUDE_CONFIG_DIR`.
-    if (!existsSync(FAKE_CLAUDE)) throw new Error(`fake-claude is not built (${FAKE_CLAUDE}): cargo build --release -p fin-agent-fakes --bin fake-claude`);
+    // `fake-claude` (`fin-agent-fakes`) for the agents' leg, on its own temporary `CLAUDE_CONFIG_DIR`
+    // (not on Windows, where the leg skips its sessions).
+    const withSessions = editorSessionsSkip() === undefined;
+    if (withSessions && !existsSync(FAKE_CLAUDE)) throw new Error(`fake-claude is not built (${FAKE_CLAUDE}): cargo build --release -p fin-agent-fakes --bin fake-claude`);
     tmp = scenarioTmp("finisher-e2e-fork-");
     live.tmp = tmp;
     const sd = join(tmp, "s");
@@ -126,16 +128,14 @@ export async function run() {
     // (`FIN_FONTS_OFFLINE`); without it nothing is fetched.
     const cache = realCache();
     const claudeHome = join(tmp, "claude-home");
-    const fakeClaude = installFake(join(tmp, "cli"), { script: FAKE_CLAUDE_SCRIPT, home: claudeHome });
-    signIn(claudeHome, FAKE_ACCOUNT);
-    writeFileSync(
-      join(sd, "settings.json"),
-      `${JSON.stringify({ agents: { finPath: FIN, claudeCode: { enabled: true, path: fakeClaude.binary, autoMode: false }, codex: { enabled: false } }, fonts: { autoFetch: cache !== undefined } })}\n`,
-    );
+    const fakeClaude = withSessions ? installFake(join(tmp, "cli"), { script: FAKE_CLAUDE_SCRIPT, home: claudeHome }) : undefined;
+    if (withSessions) signIn(claudeHome, FAKE_ACCOUNT);
+    const claudeCode = withSessions ? { enabled: true, path: fakeClaude.binary, autoMode: false } : { enabled: false };
+    writeFileSync(join(sd, "settings.json"), `${JSON.stringify({ agents: { finPath: FIN, claudeCode, codex: { enabled: false } }, fonts: { autoFetch: cache !== undefined } })}\n`);
     if (cache) log(`seeded ${seedFonts(cache, join(sd, "fonts"))} font cache files from ${cache}`);
     const resolveFile = join(tmp, "resolve.json");
     writeFileSync(resolveFile, JSON.stringify(["127.0.0.1"]));
-    const env = { ...(cache ? { FIN_FONTS_OFFLINE: "1" } : {}), CLAUDE_CONFIG_DIR: claudeHome };
+    const env = { ...(cache ? { FIN_FONTS_OFFLINE: "1" } : {}), ...(withSessions ? { CLAUDE_CONFIG_DIR: claudeHome } : {}) };
     if (examplesNote === undefined) {
       origin = await startOrigin();
       server = await startServer(sd, { ...env, FIN_TEST_HOOKS: "1", FIN_NODE_BINARY_DIR: TEST_NATIVE_DIR, FIN_E2E_EGRESS: JSON.stringify({ host: API, port: origin.port, ca: origin.ca, resolveFile }) }, { entry: join(ROOT, "scripts", "e2e", "plugin-code-server.mjs") });
