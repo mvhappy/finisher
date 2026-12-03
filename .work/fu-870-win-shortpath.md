@@ -1,33 +1,27 @@
 # fu-870-win-shortpath
 
 ## Goal
-Windows CI `media_sandbox_windows::look_and_thumbs_…` green (#870): `SHM_REFUSED` on the job
-dir when `TEMP` is the 8.3 `C:\Users\RUNNER~1\…`.
+Windows CI `media_sandbox_windows` green (#870): `SHM_REFUSED … jobs\job-…: Access is denied`.
 
 ## Status
-- Trigger confirmed: 8.3 spellings handed to the contained worker. p3b (Win 11, TEMP aliased
-  FIN-8D~1): run A @088ddc6cb FAILS (ORIGINALS_MISSING, fin-library `link`: source final path
-  != handed alias path), run B @206159770 PASSES 2/2. finisherd already hands long paths.
-- Unconfirmed: CI's exact call (SHM_REFUSED io/5 on the job dir via RUNNER~1). The "listing
-  needed" guess is contradicted by p3b's run A (anchor passed there); comments corrected.
-  fin-shm now names a failed final-path query, so the next CI run shows it.
-- Merged origin/sp4c-edit-breadth (7c7842916).
-
-- Fix is test-side only; production already hands long paths (main.ts:133, vetted.ts:405,
-  open-project.ts:138, registry.ts:353). fin-library's 8.3 refusal is by design
-  (source_windows.rs:216) and unreachable via finisherd: no fin-library change.
+- Root cause (CI run 47142904866 @96c532362, step-named message): in the container the job dir
+  opens, but GetFinalPathNameByHandleW(FILE_NAME_NORMALIZED) on it is refused on GitHub's runner,
+  long paths too; p3b's PC answers it. 8.3 was not the cause.
+- e0a0c2eac: hook `deny_normalized_final_path` + test
+  `a_refused_normalised_final_path_still_anchors_and_checks` (anchor_windows.rs): expect FAIL.
+- c4b6ff810: fin-shm `final_path` falls back to FILE_NAME_OPENED on ERROR_ACCESS_DENIED only
+  (as fin-library leaf.rs `dos_path`); 8.3 hint removed.
+- Harness long temp kept: fin-library refuses an alias spelling by design (source_windows.rs:216);
+  production hands long paths (main.ts:133, vetted.ts:405, open-project.ts:138, registry.ts:353).
 
 ## Next step
-- Watch GitHub run 47142904866 `ci (windows-2025)` (head 96c532362); report to L3.
-  the profile level (RUNNER~1) without admin on p3b's PC.
+- p3b runs C (e0a0c2eac, expect fail) / D (c4b6ff810, green) - lane-msg 21457, results on #870.
+- Ask L3 to have orch re-push c4b6ff810 (or later head) to PR #2; read ci (windows-2025).
+- Re-run gates on pc-worker (claude-m) at the final head; then remove ~/.cache/fin-targets/l3-870.
 
 ## Blockers/questions
-- none
+- If the runner also refuses FILE_NAME_OPENED, the error now names both queries' failures.
 
 ## Last verification
-- pnpm gates on pc-worker @96c532362: 66/66 pass, exit 0 (claude-m delegate)
-- GitHub CI run 47142904866 (draft PR #2): sandbox jobs green; ci (windows-2025) pending
-- p3b Windows (#870 comment 21259): clippy fin-shm+fin-workers clean at A and B; A fails
-  (skipped ORIGINALS_MISSING link), B 2/2 pass, no SKIPs
-- clippy windows-gnu fin-shm clean; fin-shm Linux tests 85 passed; fin-workers can't
-  cross-build here (no mingw)
+- fin-shm: clippy windows-gnu + linux clean, Linux tests 85 passed (c4b6ff810)
+- pnpm gates @96c532362: 66/66 (pc-worker); fin-workers clippy windows clean on p3b @088ddc6cb
