@@ -13,7 +13,7 @@ import { finError, toFinError } from "../errors.ts";
 import { data, type Engine } from "./engine.ts";
 import { sweep, sweepLeftovers } from "./files.ts";
 import { releaseInputs } from "./materialiser.ts";
-import { awaitFiber } from "./hooks.ts";
+import { awaitFiber, stopTerminalRetries } from "./hooks.ts";
 import type { KindSpec } from "./kinds.ts";
 import { memoOf } from "./retry.ts";
 import type { JobRow, JobStore } from "./store.ts";
@@ -149,6 +149,7 @@ function stopTimers(e: Engine): void {
   e.stopKindGrace?.();
   e.held.stop();
   e.cancelWake();
+  stopTerminalRetries(e.env);
 }
 
 /**
@@ -166,8 +167,15 @@ export function closeEngine(e: Engine): Promise<void> {
 async function doClose(e: Engine): Promise<void> {
   stopTimers(e);
   for (const [id, control] of e.runs) {
-    const row = e.d.store.row(id);
-    if (row?.phase === "run") control.request("close", CLOSE_GRACE_MS);
+    // An unreadable row is asked to stop too: a run in its hook phase ignores the request, and the
+    // close goes on to drain its work and shut down whatever the store does (#1055).
+    let phase: string | undefined = "run";
+    try {
+      phase = e.d.store.row(id)?.phase;
+    } catch (err) {
+      e.d.log("warning", `job ${id}: its row could not be read at close: ${toFinError(err).message}`);
+    }
+    if (phase === "run") control.request("close", CLOSE_GRACE_MS);
   }
   while (e.active.size > 0) await Promise.allSettled([...e.active]);
   e.dropAllProgress();

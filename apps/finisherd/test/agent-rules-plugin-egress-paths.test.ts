@@ -25,7 +25,6 @@ import { commandRules } from "../src/agent/command-rules.ts";
 import { egressAdmission, egressTokens, type PluginAuthorization } from "../src/agent/egress-authorization.ts";
 import { grantPort } from "../src/agent/grant-port.ts";
 import { rememberNow } from "../src/agent/remember.ts";
-import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
 import { LayeredRules } from "../src/agent/rules.ts";
 import type { PluginRecord } from "../src/agent/rules-plugin-holds.ts";
@@ -40,6 +39,7 @@ import { pluginRecordsFor } from "../src/plugins/agent-access.ts";
 import { egressRefusal } from "../src/plugins/host/program.ts";
 import { enablerOf, enablerReach, enablersAfter, SYSTEM_ENABLER } from "../src/library/stage-enablers.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
+import { BUNDLED_ROLES } from "./support/agents-pack.ts";
 
 const P = "01P";
 const NET = "@acme/net";

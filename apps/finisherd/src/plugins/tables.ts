@@ -1,5 +1,5 @@
 // The `plugins` chain's tables (8A Task 9a, spec §5.1): the only module that touches
-// `registries`, `plugins`, `plugin_grants`, `plugin_plans` (`plugin_authority` is `host/authority.ts`'s, `models` and `model_uses` `analysis/models.ts`'s, `plugin_command_names` `command-names.ts`'s, `plugin_crash_loops` `crash-loops.ts`'s). Importing it registers the chain
+// `registries`, `plugins`, `plugin_grants`, `plugin_plans` (`plugin_authority` is `host/authority.ts`'s, `models` and `model_uses` `analysis/models.ts`'s, `plugin_command_names` `command-names.ts`'s, `plugin_crash_loops` `crash-loops.ts`'s, `plugin_project` `project-store.ts`'s). Importing it registers the chain
 // (`main.ts` imports it before it opens the control store). Statements are prepared once.
 import type { StatementSync } from "node:sqlite";
 import type { InstalledRow, RegistryEntry } from "@finisher/contracts";
@@ -20,6 +20,7 @@ import { plugins0010 } from "../control/migrations/plugins/0010.ts";
 import { plugins0011 } from "../control/migrations/plugins/0011.ts";
 import { plugins0012 } from "../control/migrations/plugins/0012.ts";
 import { plugins0013 } from "../control/migrations/plugins/0013.ts";
+import { plugins0014 } from "../control/migrations/plugins/0014.ts";
 
 // `minReaderVersion: 10`: a server before 0009 (8J Task 1) would run a project's or a library's
 // crash-looped plugin again (it never reads `plugin_crash_loops`); one before 0010 (8J Task 2)
@@ -33,8 +34,13 @@ import { plugins0013 } from "../control/migrations/plugins/0013.ts";
 // migration still holds its guards once this server runs again (fail closed); any other reads
 // `person`. An older reader lifts an advisory's guards while it runs, as it did before. 0013 (8J
 // Task 4 review) adds `agentsEpoch` with the triggers that renew it, which fire on an older
-// reader's writes too.
-registerChain("plugins", [plugins0001, plugins0002, plugins0003, plugins0004, plugins0005, plugins0006, plugins0007, plugins0008, plugins0009, plugins0010, plugins0011, plugins0012, plugins0013], { formatVersion: 13, minReaderVersion: 10 });
+// reader's writes too. 0014 (8I Task 11a, `plugin_project`) only adds a table an older reader leaves
+// alone: it offers a plugin a person switched off for a project in that project (it narrows only
+// what is offered, never a guard).
+/** The plugins chain, in order; its `formatVersion` is the last migration's number (tests pin by it). */
+export const PLUGINS_MIGRATIONS = [plugins0001, plugins0002, plugins0003, plugins0004, plugins0005, plugins0006, plugins0007, plugins0008, plugins0009, plugins0010, plugins0011, plugins0012, plugins0013, plugins0014] as const;
+export const PLUGINS_FORMAT_VERSION = PLUGINS_MIGRATIONS.length;
+registerChain("plugins", PLUGINS_MIGRATIONS, { formatVersion: PLUGINS_FORMAT_VERSION, minReaderVersion: 10 });
 
 /** Who disabled a row (8I Decision 7): only `advisory` keeps its guards (`plugins/host/hooks.ts`). */
 export type DisabledBy = NonNullable<InstalledRow["disabledBy"]>;

@@ -21,15 +21,17 @@
 //   through the path scrubber (fc §6.3 M2: pack-authored text reaches an agent with no location
 //   of this host in it), the host's own folders first, and the scrubbed topic is held to the same
 //   budget (a scrub can lengthen a short location): one past it is left out.
-// - **The bundle's build check** (§4.4 step 5): two bundled sources defining one slug, the host's
-//   files and the bundled packs' skills, is a build error at the server's start
-//   (`checkBundleTopicNames`); so is a role that comes with the app naming a bare slug neither
-//   defines (`checkBundleTopics`, once the packs are read).
+// - **The bundle's build check** (§4.4 step 5): two bundled packs defining one slug is a build
+//   error at the server's start (`checkBundleTopicNames`); so is a role that comes with the app
+//   (a bundled pack's) naming a bare slug no bundled pack defines (`checkRoleTopics`, the pack
+//   validation of the bundle, run by `checkBundleTopics` once the packs are installed and read,
+//   and by the build's check over the source tree). The app's own topics are `@finisher/agents`'s
+//   (P0 Task 10); the host keeps none.
 import { finError } from "../../errors.ts";
 import { hostRoots } from "../../plugins/host/log.ts";
 import { agentVisible } from "../../plugins/provenance.ts";
 import { rootStripper, stripDataPaths } from "../../plugins/scrub.ts";
-import { checkRoleTopics, SLUG, SUMMARY_MAX, TOPIC_MAX_TOKENS, tokensOf, type Topic } from "../guide.ts";
+import { isPackTopic, SLUG, SUMMARY_MAX, TOPIC_MAX_TOKENS, tokensOf, type Topic } from "../guide.ts";
 import type { Role } from "../roles.ts";
 import type { Skill } from "@finisher/core-types";
 import type { PackContent, PackDefinition, Viewer } from "./pack-content.ts";
@@ -78,22 +80,18 @@ export function packTopics(content: PackContent, viewer: Viewer = {}, roots: (te
   return topics;
 }
 
-/** Every topic a caller may ask for: the bundled ones (as they are, and first), then the packs'. */
-export function guideTopics(bundled: ReadonlyMap<string, Topic>, content: PackContent, viewer?: Viewer, roots?: (text: string) => string): ReadonlyMap<string, Topic> {
-  const merged = new Map(bundled);
-  for (const [k, t] of packTopics(content, viewer, roots)) if (!merged.has(k)) merged.set(k, t);
-  return merged;
+/** Every topic a caller may ask for: the enabled packs' (`packTopics`). */
+export function guideTopics(content: PackContent, viewer?: Viewer, roots?: (text: string) => string): ReadonlyMap<string, Topic> {
+  return packTopics(content, viewer, roots);
 }
 
 /**
- * The bundle's build check (fc §4.4 step 5): no two topics that come with the app, the host's
- * files (`host`, their slugs) and the bundled packs' (`shortName`), share a slug. Throws at the
- * server's start; a pack enabled later is not here, its bare slug is simply not served (the
- * first of a key wins).
+ * The bundle's build check (fc §4.4 step 5): no two topics that come with the app (the bundled
+ * packs', `shortName`) share a slug. Throws at the server's start; a pack enabled later is not
+ * here, its bare slug is simply not served (the first of a key wins).
  */
-export function checkBundleTopicNames(host: Iterable<string>, content: PackContent): void {
+export function checkBundleTopicNames(content: PackContent): void {
   const seen = new Map<string, string[]>();
-  for (const slug of host) seen.set(slug, [slug]);
   for (const d of content.skills()) if (d.shortName) seen.set(d.local, [...(seen.get(d.local) ?? []), d.id]);
   for (const [slug, ids] of seen) {
     if (ids.length > 1) throw finError("INTERNAL", `fin guide topic ${slug} is defined more than once by what comes with the app (${ids.join(", ")}): a build error`, { kind: "skill", name: slug, ids });
@@ -101,13 +99,29 @@ export function checkBundleTopicNames(host: Iterable<string>, content: PackConte
 }
 
 /**
- * The start's topic checks, once the packs are read (§4.4 step 5): the bundle's slugs are unique,
- * and every bare `prompt.skills` entry of a role that comes with the app (the host's files, a
- * bundled pack's) names a topic that comes with it too: a host file or a bundled pack's skill.
- * A registry pack's skill answers to its id only, so it never satisfies a bare slug.
+ * The bundle's role check (`checkRoleTopics`, P0 Task 10: the check a bad bundled role file once
+ * failed the start with, now the bundled packs' validation): every bare `prompt.skills` entry of
+ * `roles` names a topic in `topics`; else `ROLE_INVALID {file, field, reason}`. A pack topic
+ * (`@pub/pack:slug`) is checked at use.
  */
-export function checkBundleTopics(bundled: ReadonlyMap<string, Topic>, roles: ReadonlyMap<string, Role>, content: PackContent): void {
-  checkBundleTopicNames(bundled.keys(), content);
-  const packRoles = content.roles().filter((r) => r.shortName).map((r) => [r.id, { ...r.definition, name: r.id } as unknown as Role] as const);
-  checkRoleTopics(new Map([...roles, ...packRoles]), guideTopics(bundled, content));
+export function checkRoleTopics(roles: Iterable<{ readonly pack: string; readonly definition: Pick<Role, "name" | "prompt"> }>, topics: ReadonlyMap<string, Topic>): void {
+  for (const { pack, definition: role } of roles) {
+    role.prompt.skills.forEach((s, i) => {
+      if (isPackTopic(s) || topics.has(s)) return;
+      const file = `${role.name}.json`;
+      throw finError("ROLE_INVALID", `${pack} role file ${file}: prompt.skills[${i}]: no fin guide topic named ${s} comes with the app`, { file, field: `prompt.skills[${i}]`, reason: `no topic ${s}` }, `name a topic of a bundled pack, or add ${s}.md to ${pack}'s skills`);
+    });
+  }
+}
+
+/**
+ * The start's topic checks, once the packs are read (§4.4 step 5): the bundle's slugs are unique,
+ * and every bare `prompt.skills` entry of a role that comes with the app (a bundled pack's) names
+ * a bundled pack's skill. A registry pack's skill answers to its id only, so it never satisfies a
+ * bare slug.
+ */
+export function checkBundleTopics(content: PackContent): void {
+  checkBundleTopicNames(content);
+  const bundled: PackContent = { roles: () => content.roles().filter((r) => r.shortName), prompts: () => [], skills: () => content.skills().filter((r) => r.shortName) };
+  checkRoleTopics(bundled.roles(), guideTopics(bundled));
 }
