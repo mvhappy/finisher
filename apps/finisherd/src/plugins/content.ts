@@ -53,7 +53,7 @@
 import type { FinError, PluginContentGetRequest, PluginContentResult, PluginContentStyle, PluginContentTemplate } from "@finisher/contracts";
 import type { FormatTemplate } from "@finisher/core-types";
 import { Registry } from "@finisher/fin-node";
-import { Effect } from "effect";
+import { Effect, Semaphore } from "effect";
 import { attemptJson, finError } from "../errors.ts";
 import type { InstalledFull, PluginTables } from "./tables.ts";
 import type { Where } from "../customise/offered.ts";
@@ -170,9 +170,13 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
   // What the font manager has now: the packs and their folders, so an unchanged set costs nothing.
   let applied: string | undefined;
 
-  /** The font catalogs of the serving packs go to the font manager. Never fails: a damaged pack is a problem. */
-  const sync = (): Effect.Effect<void> =>
-    Effect.gen(function* () {
+  // One sync at a time, each reading what is forbidden once it holds the lock: an older sync
+  // never applies its set after a newer one (8I review: a stale allowed set restoring catalogs).
+  const syncing = Semaphore.makeUnsafe(1);
+
+  /** The font catalogs of the serving packs go to the font manager; fails only when the manager refuses the replacement (a damaged pack is a problem). */
+  const apply = (): Effect.Effect<void, FinError> =>
+    syncing.withPermits(1)(Effect.gen(function* () {
       if (fonts === undefined) return;
       const rows: InstalledFull[] = tables.installed().flatMap((r) => {
         const full = tables.installedFull(r.id);
@@ -194,15 +198,19 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
       }
       const sent = yield* Effect.result(fonts(packs));
       if (sent._tag === "Failure") {
-        yield* Effect.logWarning(`finisherd: plugin font catalogs could not be applied: ${sent.failure.code}`);
-        return;
+        // Not applied: the next sync tries again (`applied` stays the set the manager has).
+        applied = undefined;
+        return yield* Effect.fail(sent.failure);
       }
       for (const rej of sent.success) {
         found.push({ id: rej.id, version: rows.find((r) => r.id === rej.id)?.version ?? "", reason: "fontCatalogRejected", code: rej.code });
       }
       problems = found;
       applied = key;
-    });
+    }));
+
+  /** `apply` for a trigger with no caller to answer (a plugin change, the start): a failure is logged. */
+  const sync = (): Effect.Effect<void> => Effect.catch(apply(), (e) => Effect.logWarning(`finisherd: plugin font catalogs could not be applied: ${e.code}`));
 
   /** The serving content pack `req.id`, or why it serves nothing (8A's codes). */
   const servingPack = (req: PluginContentGetRequest): Effect.Effect<InstalledFull, FinError> =>
@@ -345,6 +353,8 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
 
   return {
     sync,
+    /** `sync` for a caller that reads the fonts next (`media/rpc.ts`): a replacement the manager refuses fails it. */
+    syncFonts: apply,
     get,
     templates,
     templateByRef,

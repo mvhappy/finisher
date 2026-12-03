@@ -2,6 +2,7 @@
 // answers, as a handler module over the server's one context (#230). `preview-rpc.ts` and
 // `asset-file-rpc.ts` beside it answer the rest of that contract's tags.
 import { testHooks } from "@finisher/fin-node";
+import type { FinError } from "@finisher/contracts";
 import { Effect } from "effect";
 import { mediaUrl } from "./cap-tokens.ts";
 import { listen as mediaListen } from "./listen.ts";
@@ -41,8 +42,9 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
   // #365: an agent's look answer names no file in the held folder.
   const heldRoots = serverData === undefined ? [] : heldFramesRoots(serverData);
   // 8I Task 11c review: the plugin packs' font catalogs are synced before a fonts read, so a
-  // `fontCatalogs` kind `managed` forbade since the last sync is gone from it (a no-op otherwise).
-  const freshFonts = <A, E>(read: Effect.Effect<A, E>): Effect.Effect<A, E> => Effect.andThen(plugins.content.sync(), read);
+  // `fontCatalogs` kind (or plugin) `managed` forbade since the last sync is gone from it (a no-op
+  // otherwise); a replacement the font manager refuses fails the read, never serves the old set.
+  const freshFonts = <A, E>(read: Effect.Effect<A, E>): Effect.Effect<A, E | FinError> => Effect.andThen(plugins.content.syncFonts(), read);
   return handlersOf({
     // Protocol 2, beneath the project's folder for a principal with roots, `as: "matte"`, an
     // SVG checked in `media.svgCheck`'s throwaway worker and its unpinned fonts refused (`handlers-asset.ts`).
