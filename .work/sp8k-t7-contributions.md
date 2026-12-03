@@ -13,4 +13,4 @@ Next step:
 Blockers/questions:
 - None.
 
-Last verification: 7f2944990 on t3code: new CLI test fails on 6c2ab9b9c and passes; cargo test fin-plugin-cli (4 suites), fin-registry lib 19/19, fin-node registry_host 8/8, fin-errors ok; clippy fin-plugin-cli, fin-registry, fin-node -D warnings ok; regen no drift; pnpm gates 66/66; land-plan test ok. Earlier (6544f1359): vitest 13 files/144 tests, bench cold p95 49.45 ms.
+Last verification: 12cc8f520 on t3code: vitest T7 13 files/144, customise 11/182, agent 193 files (+1 skipped)/4411 passed; 7f2944990: CLI test fails before the fix, cargo test fin-plugin-cli, fin-registry, fin-node registry_host, fin-errors ok, clippy -D warnings ok, regen no drift, pnpm gates 66/66, land-plan ok.
