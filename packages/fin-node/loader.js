@@ -31,8 +31,10 @@ export function nativeFileNames(platform, arch, getReport) {
  * Loads the napi binding from `dir` (ending in a separator): the first of `nativeFileNames` that
  * exists and loads. A binary that is present but does not load (the other libc) is skipped; when
  * none loads the first failure is thrown, and when none exists the error names what was looked for.
+ * `verify(dir)`, when given, runs once a binary is found and before any loads: it throws to refuse
+ * the directory (the dev checkout's source stamp, source-stamp.js).
  */
-export function loadNative({ dir, platform, arch, exists, load, getReport }) {
+export function loadNative({ dir, platform, arch, exists, load, getReport, verify }) {
   const base = `${platform}-${arch}`;
   const names = nativeFileNames(platform, arch, getReport);
   const files = names.map((n) => dir + n).filter((p) => exists(p));
@@ -42,6 +44,7 @@ export function loadNative({ dir, platform, arch, exists, load, getReport }) {
         "run `pnpm --filter @finisher/fin-node build`",
     );
   }
+  verify?.(dir);
   let failure;
   for (const file of files) {
     try {

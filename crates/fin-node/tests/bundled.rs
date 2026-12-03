@@ -237,3 +237,55 @@ fn formats_manifest_validates_as_bundled() {
     );
     assert!(compiled().iter().any(|e| e.id == "@finisher/formats"));
 }
+
+/// P0 Task 10: `@finisher/agents` is a bundled content pack contributing the seven roles, the
+/// saved prompt `make-shorts` and the twenty `fin guide` skills; every one passes 8J's install-time
+/// validation (which replaces "a bad bundled role fails the start"), as a bundled plugin.
+#[test]
+fn agents_manifest_validates_as_bundled() {
+    let dir = resources().join("agents");
+    let bytes = fs::read(dir.join("finisher-plugin.json")).expect("the agents pack ships");
+    let manifest: Manifest = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(manifest.id.to_string(), "@finisher/agents");
+    assert!(manifest.executables().is_empty(), "a content pack");
+    let ctx = ValidateCtx {
+        host_api: host_api(),
+        features: fin_plugin_api::host_features(),
+        platform: None,
+        source: SourceClass::Bundled,
+        node: None,
+        content_checks: &StructuralChecks,
+    };
+    validate(&bytes, &DirFiles(&dir), &ctx).unwrap_or_else(|e| panic!("agents: {e:?}"));
+    let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let listed = |key: &str| -> Vec<String> {
+        v["contributes"][key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f.as_str().unwrap().to_owned())
+            .collect()
+    };
+    let roles = listed("roles");
+    assert_eq!(
+        roles,
+        [
+            "caption-stylist",
+            "clip-finder",
+            "colourist",
+            "critic",
+            "editor",
+            "fixer",
+            "mixer"
+        ]
+        .map(|r| format!("roles/{r}.json"))
+    );
+    assert_eq!(listed("prompts"), ["prompts/make-shorts.json"]);
+    assert_eq!(listed("skills").len(), 20);
+    // Every file in the pack's folders is listed: nothing ships unvalidated.
+    for key in ["roles", "prompts", "skills"] {
+        let on_disk = fs::read_dir(dir.join(key)).unwrap().count();
+        assert_eq!(on_disk, listed(key).len(), "{key}");
+    }
+    assert!(compiled().iter().any(|e| e.id == "@finisher/agents"));
+}

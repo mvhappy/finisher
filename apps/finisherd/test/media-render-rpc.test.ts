@@ -16,7 +16,6 @@ import { Engine, probe } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { DEFAULT_RULES } from "../src/agent/default-rules.ts";
-import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import { commandRules } from "../src/agent/command-rules.ts";
 import { renderMinutes } from "../src/agent/render-minutes.ts";
 import type { HeadRead } from "../src/chain/policy.ts";
@@ -32,6 +31,7 @@ import { type PackTemplate, render, type RenderRpcDeps } from "../src/media/rend
 import { closeTestEngines, failure, OWNER, run, testEngine } from "./support/jobs.ts";
 import { makeAv1Fixture } from "./support/media.ts";
 import { packTemplate } from "./support/pack-templates.ts";
+import { BUNDLED_ROLES } from "./support/agents-pack.ts";
 
 const GPU_REQUIRED = process.env.FIN_REQUIRE_GPU === "1";
 const LOCAL = { kind: "local", id: "local", human: true, scopes: [] } as unknown as Principal;

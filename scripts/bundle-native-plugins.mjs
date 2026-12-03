@@ -54,12 +54,6 @@ export function packages(bundled) {
     .map((name) => ({ name, dir: join(bundled, name), manifest: readJson(join(bundled, name, MANIFEST)) }));
 }
 
-const AGENT = join(ROOT, "apps", "finisherd", "src", "agent");
-/** The host's own bundled prompts (`agent/prompts`), roles (`agent/roles`) and `fin guide` topics (`agent/skills`): a file is named for its definition. */
-const HOST_PROMPTS = join(AGENT, "prompts");
-const HOST_ROLES = join(AGENT, "roles");
-const HOST_TOPICS = join(AGENT, "skills");
-
 /** A skill file's `slug` (its front matter's, as `guide.ts` reads it), or none. */
 function slugOf(text) {
   const front = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text);
@@ -68,28 +62,18 @@ function slugOf(text) {
 
 /** Each kind the check covers: its `contributes` key, its word, and the local name of one of its files. */
 const KINDS = [
-  { kind: "prompts", what: "saved prompt", ext: ".json", nameOf: (text) => JSON.parse(text).name },
-  { kind: "roles", what: "role", ext: ".json", nameOf: (text) => JSON.parse(text).name },
-  { kind: "skills", what: "skill", ext: ".md", nameOf: slugOf },
+  { kind: "prompts", what: "saved prompt", nameOf: (text) => JSON.parse(text).name },
+  { kind: "roles", what: "role", nameOf: (text) => JSON.parse(text).name },
+  { kind: "skills", what: "skill", nameOf: slugOf },
 ];
 
-/** The host's names of one kind: each `ext` file in `dir`, named for its definition. */
-const hostNames = (dir, ext) =>
-  existsSync(dir)
-    ? readdirSync(dir)
-        .filter((n) => n.endsWith(ext))
-        .sort()
-        .map((n) => ({ name: n.slice(0, -ext.length), id: `host:${n.slice(0, -ext.length)}` }))
-    : [];
-
 /**
- * Throws when two definitions of one kind that come with the app share a local name: the host's
- * files (`hosts`, by kind) and the bundled packs'. Each kind has its own names.
+ * Throws when two definitions of one kind that come with the app (the bundled packs': the host
+ * keeps none since P0 Task 10) share a local name. Each kind has its own names.
  */
-export function checkBundleNames(bundled, hosts = {}) {
-  const dirs = { prompts: HOST_PROMPTS, roles: HOST_ROLES, skills: HOST_TOPICS, ...hosts };
-  for (const { kind, what, ext, nameOf } of KINDS) {
-    const names = hostNames(dirs[kind], ext);
+export function checkBundleNames(bundled) {
+  for (const { kind, what, nameOf } of KINDS) {
+    const names = [];
     for (const f of bundledFiles(bundled, kind)) {
       let name;
       try {
@@ -106,14 +90,14 @@ export function checkBundleNames(bundled, hosts = {}) {
 }
 
 /** Assembles `bundled` into `out` for `platform` with `exec` (see the header). */
-export function assemble({ bundled: bundleRoot, out, exec, platform, hostPrompts, hostRoles, hostTopics }) {
+export function assemble({ bundled: bundleRoot, out, exec, platform }) {
   // The bundle's root is configuration (`FIN_BUNDLED_PLUGINS_DIR`, a linked resources folder): resolved, not refused.
   const bundled = realpathSync(bundleRoot);
   if (existsSync(out) && readdirSync(out).length > 0) throw new Error(`${out} is not empty: assemble into a new folder`);
   // Before any copy or rewrite: a link would be copied pointing back into the source tree, and a
   // manifest rewrite would write through it.
   refuseBundledLinks(bundled);
-  checkBundleNames(bundled, { ...(hostPrompts === undefined ? {} : { prompts: hostPrompts }), ...(hostRoles === undefined ? {} : { roles: hostRoles }), ...(hostTopics === undefined ? {} : { skills: hostTopics }) });
+  checkBundleNames(bundled);
   const pkgs = packages(bundled);
   if (pkgs.some((p) => isNative(p.manifest)) && !existsSync(exec ?? "")) throw new Error(`no ${EXECUTABLE} at ${exec}`);
   mkdirSync(out, { recursive: true });
