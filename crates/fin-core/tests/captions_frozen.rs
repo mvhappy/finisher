@@ -306,14 +306,14 @@ fn registry_defaults_are_the_frozen_values() {
         if spec.path == "name" {
             continue;
         }
-        let advertised = match spec.default {
+        let advertised = match &spec.default {
             DefaultValue::None => None,
-            DefaultValue::Bool(b) => Some(ParamValue::Bool(b)),
-            DefaultValue::Number(x) => Some(ParamValue::Number(x)),
-            DefaultValue::Vec2(v) => Some(ParamValue::Vec2(v)),
-            DefaultValue::Text(s) => Some(ParamValue::Text(s.into())),
+            DefaultValue::Bool(b) => Some(ParamValue::Bool(*b)),
+            DefaultValue::Number(x) => Some(ParamValue::Number(*x)),
+            DefaultValue::Vec2(v) => Some(ParamValue::Vec2(*v)),
+            DefaultValue::Text(s) => Some(ParamValue::Text(s.to_string())),
         };
-        let frozen = params::get_style(&base, spec.path).unwrap();
+        let frozen = params::get_style(&base, &spec.path).unwrap();
         assert_eq!(advertised, frozen, "{}", spec.path);
         n += 1;
     }

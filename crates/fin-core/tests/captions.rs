@@ -295,10 +295,10 @@ fn check_tables(zones: &[SafeZone], presets: &[CaptionStyle], base: &CaptionStyl
             .iter()
             .filter(|x| x.scope == fin_core::params::Scope::Style)
         {
-            let found = find(&ScopeOf::Style, spec.path).unwrap();
-            if let Some(v) = get_style(s, spec.path).unwrap() {
-                check_shape(found, spec.path, &v).unwrap();
-                check_range(found, spec.path, &v).unwrap();
+            let found = find(&ScopeOf::Style, &spec.path).unwrap();
+            if let Some(v) = get_style(s, &spec.path).unwrap() {
+                check_shape(found, &spec.path, &v).unwrap();
+                check_range(found, &spec.path, &v).unwrap();
             }
         }
     }

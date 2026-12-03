@@ -1,0 +1,56 @@
+{
+  "manifestVersion": 1,
+  "id": "@finisher/agents",
+  "version": "1.0.0",
+  "kind": "content",
+  "hostApi": "^1.6",
+  "requires": [
+    "kind:roles",
+    "kind:prompts",
+    "kind:skills"
+  ],
+  "license": "MIT",
+  "publisher": {
+    "name": "Finisher"
+  },
+  "messages": "messages",
+  "locales": [
+    "en"
+  ],
+  "contributes": {
+    "roles": [
+      "roles/caption-stylist.json",
+      "roles/clip-finder.json",
+      "roles/colourist.json",
+      "roles/critic.json",
+      "roles/editor.json",
+      "roles/fixer.json",
+      "roles/mixer.json"
+    ],
+    "prompts": [
+      "prompts/make-shorts.json"
+    ],
+    "skills": [
+      "skills/captions-and-styles.md",
+      "skills/choosing-clips.md",
+      "skills/colour-matching.md",
+      "skills/dialogue-clarity.md",
+      "skills/ducking-and-fades.md",
+      "skills/fixing-from-review.md",
+      "skills/fonts-and-safe-areas.md",
+      "skills/history-and-diffs.md",
+      "skills/levels-and-loudness.md",
+      "skills/looks-and-effects.md",
+      "skills/reading-a-timeline.md",
+      "skills/reading-scopes.md",
+      "skills/reading-speed-and-line-length.md",
+      "skills/review-notes.md",
+      "skills/searching-media.md",
+      "skills/timeline-basics.md",
+      "skills/transcripts-and-detections.md",
+      "skills/trim-and-ripple.md",
+      "skills/undo-and-history.md",
+      "skills/working-with-children.md"
+    ]
+  }
+}

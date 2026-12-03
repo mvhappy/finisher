@@ -217,13 +217,20 @@ export class ProjectFiles {
     this.#d = d;
   }
 
-  #read(projectId: string): ProjectFileRead {
-    const dir = this.#d.dirOf(projectId);
+  #read(projectId: string, at?: string): ProjectFileRead {
+    const dir = at ?? this.#d.dirOf(projectId);
     return dir === undefined ? { kind: "none" } : readProjectFile(dir);
   }
 
-  state(projectId: string, packs: ReadonlyArray<SnapshotPack>): ProjectFileState {
-    return projectFileState(this.#read(projectId), this.#d.trustOf(projectId)?.customiseHash, packs);
+  /** The file (read from `at` when given, else the project's folder) against its trust. */
+  state(projectId: string, packs: ReadonlyArray<SnapshotPack>, at?: string): ProjectFileState {
+    return projectFileState(this.#read(projectId, at), this.#d.trustOf(projectId)?.customiseHash, packs);
+  }
+
+  /** The hash the project is trusted for now, when the file applies as it is (else `undefined`). */
+  trustedHash(projectId: string, packs: ReadonlyArray<SnapshotPack>, at?: string): string | undefined {
+    const s = this.state(projectId, packs, at);
+    return s.status === "trusted" ? s.customiseHash : undefined;
   }
 
   /**
@@ -231,8 +238,8 @@ export class ProjectFiles {
    * record (the packs a profile comes from are the snapshot's own key), `trusted` is the file when
    * it applies with those packs.
    */
-  layer(projectId: string): { readonly key: string; readonly trusted: (packs: ReadonlyArray<SnapshotPack>) => ProjectCustomise | null } {
-    const read = this.#read(projectId);
+  layer(projectId: string, dir?: string): { readonly key: string; readonly trusted: (packs: ReadonlyArray<SnapshotPack>) => ProjectCustomise | null } {
+    const read = this.#read(projectId, dir);
     const trustedHash = this.#d.trustOf(projectId)?.customiseHash;
     const file = read.kind === "file" ? sha256(read.bytes) : read.kind === "unreadable" ? `${read.reason}:${read.message}` : NO_FILE;
     return { key: JSON.stringify([read.kind, file, trustedHash ?? null]), trusted: (packs) => projectFileState(read, trustedHash, packs).trusted };

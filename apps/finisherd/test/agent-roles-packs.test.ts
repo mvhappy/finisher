@@ -23,14 +23,13 @@ import { RoleCatalogue } from "../src/agent/definitions/roles.ts";
 import type { FakeScript } from "../src/agent/fake.ts";
 import { LayeredRules } from "../src/agent/rule-layers.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
-import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import { settingsPath } from "../src/config.ts";
 import { controlDbPath, openControlStore } from "../src/control/db.ts";
 import { agentEntries } from "./support/agent-journal.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { type NdjsonClient, ok } from "./support/ndjson-client.ts";
+import { agentsPack, BUNDLED_ROLES, ROLES_DIR as BUNDLED_DIR } from "./support/agents-pack.ts";
 
-const BUNDLED_DIR = new URL("../src/agent/roles/", import.meta.url);
 const REGISTRY = "@test/pack";
 const OTHER = "@other/pack";
 
@@ -69,9 +68,9 @@ const role = (name: string, more: Record<string, unknown> = {}) => {
 };
 const pack = (id: string, roles: readonly unknown[], source: PackSource = "registry"): InMemoryPack => ({ pack: id, source, roles });
 
-/** `packs`' content, less the packs `off` holds (a disabled pack is not listed): `off` may change between calls. */
+/** `@finisher/agents` (as a real server has it) and `packs`' content, less the packs `off` holds (a disabled pack is not listed): `off` may change between calls. */
 function content(packs: readonly InMemoryPack[], off: ReadonlySet<string> = new Set()): PackContent {
-  const all = inMemoryPackContent(packs);
+  const all = inMemoryPackContent([agentsPack(), ...packs]);
   return { prompts: () => all.prompts(), roles: () => all.roles().filter((r) => !off.has(r.pack)), skills: () => all.skills() };
 }
 
@@ -163,7 +162,7 @@ describe("starting a session of a pack's role", () => {
     expect(e).toMatchObject({ code: "ROLE_UNKNOWN", details: { role: "@test/pack:scout" } });
     expect(e?.fix).toContain("fin plugin enable @test/pack");
     // Task 10's prompt check: a pack prompt naming the role finds none, so it is unavailable with `unknownRole`.
-    const catalogue = new RoleCatalogue({ host: BUNDLED_ROLES, packs });
+    const catalogue = new RoleCatalogue({ packs });
     expect(catalogue.ids()).not.toContain("@test/pack:scout");
     expect(catalogue.promptRoleOf(REGISTRY, "scout")).toBeUndefined();
     // Enabled again, it starts, and a prompt of its pack finds it by its local name.
@@ -198,12 +197,12 @@ describe("starting a session of a pack's role", () => {
   test("two_bundled_same_local_name_build_error: two bundled definitions of one local name fail the catalogue's build", () => {
     const a = (roles: readonly unknown[]) => pack("@finisher/extra", roles, "bundled");
     const c = (roles: readonly unknown[]) => pack("@finisher/more", roles, "bundled");
-    const clash = (packs: readonly InMemoryPack[]) => () => new RoleCatalogue({ host: BUNDLED_ROLES, packs: content(packs) });
+    const clash = (packs: readonly InMemoryPack[]) => () => new RoleCatalogue({ packs: content(packs) });
     expect(clash([a([role("scout")]), c([role("scout")])])).toThrow(expect.objectContaining({ code: "ROLE_INVALID", details: expect.objectContaining({ field: "name", reason: "bundledClash" }) }));
     // With the host's own bundled roles too.
     expect(clash([a([role("editor")])])).toThrow(expect.objectContaining({ code: "ROLE_INVALID", details: expect.objectContaining({ reason: "bundledClash" }) }));
     // A registry or developer pack's same name is no clash: it never gets the short name.
-    const fine = new RoleCatalogue({ host: BUNDLED_ROLES, packs: content([a([role("scout")]), pack(REGISTRY, [role("scout")]), pack("@dev/pack", [role("scout")], "dev")]) });
+    const fine = new RoleCatalogue({ packs: content([a([role("scout")]), pack(REGISTRY, [role("scout")]), pack("@dev/pack", [role("scout")], "dev")]) });
     expect(fine.resolve("scout").id).toBe("@finisher/extra:scout");
   });
 });
@@ -213,7 +212,7 @@ describe("who sees a developer pack's role", () => {
     const off = new Set(["@dev/pack"]);
     const lead = role("lead", { spawn: { roles: ["@dev/pack:scout", "helper"] } });
     const orphan = role("orphan", { spawn: { roles: ["@dev/pack:scout", "@gone/pack:fixer"] } });
-    const catalogue = new RoleCatalogue({ host: BUNDLED_ROLES, packs: content([pack("@dev/pack", [role("scout")], "dev"), pack(REGISTRY, [lead, orphan, role("helper")])], off) });
+    const catalogue = new RoleCatalogue({ packs: content([pack("@dev/pack", [role("scout")], "dev"), pack(REGISTRY, [lead, orphan, role("helper")])], off) });
     const refusal = (parent: string, ref: string, v: { agent?: boolean }) => {
       try {
         catalogue.child(catalogue.resolve(`@test/pack:${parent}`), ref, v);
@@ -243,7 +242,7 @@ describe("who sees a developer pack's role", () => {
     const dev = pack("@dev/pack", [role("scout")], "dev");
     const lead = pack(REGISTRY, [role("lead", { spawn: { roles: ["@dev/pack:scout", "helper"] } }), role("helper")]);
     const packs = content([dev, lead]);
-    const catalogue = new RoleCatalogue({ host: BUNDLED_ROLES, packs });
+    const catalogue = new RoleCatalogue({ packs });
     // The listing (fc §2.3 "Visible to agent and mcp principals").
     expect(catalogue.ids()).toContain("@dev/pack:scout");
     expect(catalogue.ids({ agent: true })).not.toContain("@dev/pack:scout");
@@ -332,7 +331,7 @@ describe("what a pack role brings", () => {
     const control = openControlStore(controlDir, { serverId: "sid-1", checkpoint: false });
     try {
       const recorded = new Map([["S-pack", "@test/pack:editor"], ["S-bundled", "@finisher/agents:editor"], ["S-gone", "@gone/pack:editor"]]);
-      const catalogue = new RoleCatalogue({ host: BUNDLED_ROLES, packs, recordOf: (id) => recorded.get(id) });
+      const catalogue = new RoleCatalogue({ packs, recordOf: (id) => recorded.get(id) });
       const layered = new LayeredRules({ serverData: tmp, store: new RuleStore(control.db), roles: catalogue, dirOf: () => undefined });
       const roleRules = (id: string) => layered.layers({ session: { id, role: "editor", projectId: "01P" } as Session }).rules.filter((r: Rule) => r.layer === "role");
       expect(roleRules("S-pack")).toEqual([{ ...deny, layer: "role", source: "role:@test/pack:editor", createdAt: 0 }]);

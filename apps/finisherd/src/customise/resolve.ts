@@ -20,7 +20,7 @@
 import { CAPABILITY_PATTERN } from "@finisher/contracts/customise-keys";
 import type { CustomiseDoc, KernelKey, SettingContribution } from "@finisher/core-types";
 import { findProfile } from "./packs.ts";
-import { kernelValueProblem, settingProjectProblem, settingValueOk } from "./values.ts";
+import { kernelValueProblem, settingProjectProblem, settingValueOk, valueTooLarge as tooLarge } from "./values.ts";
 import type { CustomiseLayer, Ignored, Overridden, Resolved, ResolveAsk, ResolvedValues, Snapshot } from "./types.ts";
 
 /** The value layers, weakest first (`folder` is in the order and never read). */
@@ -46,6 +46,7 @@ type KeySpec =
   | { readonly kind: "setting"; readonly plugin: string; readonly setting: SettingContribution; readonly home: CustomiseLayer };
 
 const PROVIDER_PREFIX = "defaults.provider.";
+
 const PROFILES_ACTIVE = "profiles.active";
 
 /** A deep-frozen copy: what callers receive may be shared and must not change the table. */
@@ -209,7 +210,8 @@ class Resolution {
         continue;
       }
       known.push(key);
-      const fits = spec.kind === "kernel" ? kernelValueProblem(spec.row, key, value) === undefined : settingValueOk(spec.setting, value);
+      // The shape first (never recursive), then the size: a lock that fails either locks at the default.
+      const fits = (spec.kind === "kernel" ? kernelValueProblem(spec.row, key, value) === undefined : settingValueOk(spec.setting, value)) && !tooLarge(value);
       if (!fits) {
         this.badLocks.add(key);
         this.ignored.push({ layer: "managed", key, reason: "invalidValue" });
@@ -263,7 +265,7 @@ class Resolution {
     if (spec.kind === "kernel") {
       if (layer === "project" && !spec.row.projectSettable) return refuse("notProjectSettable");
       const problem = kernelValueProblem(spec.row, key, value);
-      return problem === undefined ? true : refuse(problem);
+      return problem !== undefined ? refuse(problem) : tooLarge(value) ? refuse("tooLarge") : true;
     }
     // A plugin's own setting is set by its default and the layers, never by a profile (fc §4.7;
     // validation refuses one in every pack's profiles, a person's own too).
@@ -273,12 +275,14 @@ class Resolution {
     if (!inScope) return refuse("notInScope");
     if (!settingValueOk(spec.setting, value)) return refuse("invalidValue");
     const problem = layer === "project" ? settingProjectProblem(spec.setting, value) : undefined;
-    return problem === undefined ? true : refuse(problem);
+    return problem !== undefined ? refuse(problem) : tooLarge(value) ? refuse("tooLarge") : true;
   }
 
   private docLayer(layer: CustomiseLayer, doc: CustomiseDoc | undefined): void {
-    // `profiles.active` is a kernel value stored beside the others (Decided here 4).
-    if (doc?.profiles !== undefined && this.admits(PROFILES_ACTIVE, layer, undefined, doc.profiles.active)) {
+    // `profiles.active` is a kernel value stored beside the others (Decided here 4), set by a person
+    // in `user` or `local` only (fc §4.7): a `server` file's list is listed `notInScope`.
+    if (doc?.profiles !== undefined && layer === "server") this.ignored.push({ layer, key: PROFILES_ACTIVE, reason: "notInScope" });
+    else if (doc?.profiles !== undefined && this.admits(PROFILES_ACTIVE, layer, undefined, doc.profiles.active)) {
       this.offer(PROFILES_ACTIVE, { layer, value: doc.profiles.active });
     }
     for (const [key, value] of Object.entries(doc?.values ?? {})) {

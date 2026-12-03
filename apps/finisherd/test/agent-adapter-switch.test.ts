@@ -16,13 +16,13 @@ import { BUNDLED_CATALOGUE, Catalogue } from "../src/agent/catalogue/catalogue.t
 import { claudeProviderInfo } from "../src/agent/claude/detect.ts";
 import { codexProviderInfo } from "../src/agent/codex/detect.ts";
 import { sessionPlanner } from "../src/agent/planner.ts";
-import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import type { StartRequest } from "../src/agent/runtime-deps.ts";
 import type { SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { readAgentSettings } from "../src/agent/settings.ts";
 import { claudeWiring, codexWiring } from "../src/agent/wiring.ts";
 import { P1 } from "./support/agent-journal.ts";
 import { PEOPLE } from "./support/runtime-doubles.ts";
+import { BUNDLED_ROLES } from "./support/agents-pack.ts";
 
 type Adapter = "claudeCode" | "codex";
 const ADAPTERS: readonly Adapter[] = ["claudeCode", "codex"];
