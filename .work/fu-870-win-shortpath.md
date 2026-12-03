@@ -23,6 +23,7 @@ dir when `TEMP` is the 8.3 `C:\Users\RUNNER~1\…`.
 - none
 
 ## Last verification
-- p3b Windows: A fail / B 2/2 pass (lane-msg 21252, 21254)
+- p3b Windows (#870 comment 21259): clippy fin-shm+fin-workers clean at A and B; A fails
+  (skipped ORIGINALS_MISSING link), B 2/2 pass, no SKIPs
 - clippy windows-gnu fin-shm clean; fin-shm Linux tests 85 passed; fin-workers can't
   cross-build here (no mingw)
