@@ -8,6 +8,7 @@
 #![allow(clippy::disallowed_methods)]
 
 use std::io::{BufRead, BufReader};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -164,6 +165,47 @@ pub(crate) fn sleep_until_or_cancel(
         }
         std::thread::sleep(left.min(STEP));
     }
+}
+
+/// Validates a test gate's `releaseFile` name (a plain filename directly under the job's `tmp/`,
+/// no path separators and not `.` or `..`) and returns its path (#1027).
+pub(crate) fn release_gate(
+    ctx: &fin_jobs::worker::JobCtx<'_>,
+    name: Option<&str>,
+) -> Result<Option<PathBuf>, JobError> {
+    let Some(name) = name else {
+        return Ok(None);
+    };
+    let mut comps = Path::new(name).components();
+    let plain = !name.contains(['/', '\\', '\0'])
+        && matches!(comps.next(), Some(Component::Normal(_)))
+        && comps.next().is_none();
+    if !plain {
+        return Err(JobError::new(
+            "JOB_PARAMS_INVALID",
+            format!("releaseFile must be a plain filename under tmp/: {name:?}"),
+        ));
+    }
+    Ok(Some(ctx.dirs().tmp.join(name)))
+}
+
+/// Whether the gate `path` is a regular file in the job's `tmp/` (#1027).
+pub(crate) fn released(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+}
+
+/// Waits (checking cancel) until the gate `path` is [`released`]. `None` returns at once.
+pub(crate) fn wait_released(
+    ctx: &fin_jobs::worker::JobCtx<'_>,
+    path: Option<&Path>,
+) -> Result<(), JobError> {
+    let Some(path) = path else {
+        return Ok(());
+    };
+    while !released(path) {
+        sleep_or_cancel(&ctx.cancel_token(), 10)?;
+    }
+    Ok(())
 }
 
 /// Dies as `how` asks: a signal on Unix, an exception or `__fastfail` on Windows, `exit(3)`.

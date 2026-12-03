@@ -12,7 +12,10 @@ use fin_jobs::{FileMode, JobError, Progress, ProgressUnit, Retry, StartJob, Work
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{params, sleep_or_cancel, sleep_until_or_cancel, spawn_grandchild};
+use super::{
+    params, release_gate, released, sleep_or_cancel, sleep_until_or_cancel, spawn_grandchild,
+    wait_released,
+};
 
 fn out<T: Serialize>(v: T) -> Result<Value, JobError> {
     serde_json::to_value(v).map_err(|e| JobError::new("INTERNAL", e.to_string()))
@@ -95,7 +98,9 @@ pub(crate) fn run(job: &StartJob, ctx: &mut JobCtx<'_>, served: u64) -> Result<V
         }
         "test.helper" => {
             let p: HelperParams = params(job)?;
+            let gate = release_gate(ctx, p.release_file.as_deref())?;
             sleep_or_cancel(&ctx.cancel_token(), p.delay_ms.unwrap_or(0))?;
+            wait_released(ctx, gate.as_deref())?;
             out(HelperResult {
                 helpers: ctx.helpers().iter().map(|h| h.id.clone()).collect(),
             })
@@ -196,11 +201,28 @@ fn echo(job: &StartJob) -> Result<Value, JobError> {
 fn qos(job: &StartJob, ctx: &mut JobCtx<'_>) -> Result<Value, JobError> {
     use fin_jobs::qos::{QosClass, current};
     let p: QosParams = params(job)?;
+    let gate = release_gate(ctx, p.release_file.as_deref())?;
     let before = current();
     ctx.progress(Progress::new(0.0, ProgressUnit::Items));
-    let until = Instant::now() + Duration::from_millis(p.wait_ms.unwrap_or(120_000));
-    while current() != QosClass::Utility && Instant::now() < until {
-        sleep_or_cancel(&ctx.cancel_token(), 10)?;
+    if let Some(gate) = gate {
+        // Hold until the test creates the regular gate file, observing promotion the whole time
+        // so a late `promote` still reports progress 1 (#1027).
+        let mut raised = false;
+        loop {
+            if !raised && current() == QosClass::Utility {
+                ctx.progress(Progress::new(1.0, ProgressUnit::Items));
+                raised = true;
+            }
+            if released(&gate) {
+                break;
+            }
+            sleep_or_cancel(&ctx.cancel_token(), 10)?;
+        }
+    } else {
+        let until = Instant::now() + Duration::from_millis(p.wait_ms.unwrap_or(120_000));
+        while current() != QosClass::Utility && Instant::now() < until {
+            sleep_or_cancel(&ctx.cancel_token(), 10)?;
+        }
     }
     let hang = fin_codecs::scaled_hang_deadline(Duration::from_secs(2));
     out(QosResult {

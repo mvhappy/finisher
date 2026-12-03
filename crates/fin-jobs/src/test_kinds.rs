@@ -121,13 +121,19 @@ params! {
         #[schemars(with = "u32")]
         pub fail_until: Option<u32>,
     }
-    /// `test.qos`: reports its QoS class at the start (`before`), sends one progress, then
-    /// waits (checking cancel) until a `promote` raised it to utility or `waitMs` passed
-    /// (without it, 120 s: a hang backstop for a test that waits for its `promote`).
+    /// `test.qos`: reports its QoS class at the start (`before`) and sends a progress of 0.
+    /// Without `releaseFile`, waits (checking cancel) until a `promote` raised it to utility or
+    /// `waitMs` passed (default 120 s). With `releaseFile` (a plain filename under the job's
+    /// `tmp/`), waits (checking cancel) until that regular file exists and sends a progress of 1
+    /// once a `promote` raises it to utility at any point before release.
     QosParams as "TestQosParams" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(with = "u64")]
         pub wait_ms: Option<u64>,
+        /// A job-local plain filename under `tmp/`: the job cannot end before that regular file exists.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "String")]
+        pub release_file: Option<String>,
     }
     /// `test.hang`: stops `alive`, stops reading stdin (EOF unseen, the pipe fills) and blocks.
     HangParams as "TestHangParams" {}
@@ -203,6 +209,10 @@ params! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(with = "u64")]
         pub delay_ms: Option<u64>,
+        /// After `delayMs`, waits (checking cancel) until this plain filename exists as a regular file in the job's `tmp/`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "String")]
+        pub release_file: Option<String>,
     }
     /// `test.badHello` (family `testbad`): its `hello` claims another envelope.
     BadHelloParams as "TestBadHelloParams" {}

@@ -994,3 +994,126 @@ fn usage_lists_the_replay_flags() {
         assert!(replay.contains(flag), "{flag} missing from {replay}");
     }
 }
+
+/// #1027: a gated `test.qos` keeps observing `promote` (emitting progress 1) even after `waitMs`
+/// has already expired, until the regular gate file exists under `tmp/`.
+#[test]
+fn qos_observes_late_promotion_past_wait_ms_until_release() {
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = dir.path().join("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    // `waitMs: 0` expires immediately: a worker that stopped observing promotion after `waitMs`
+    // would sit in its release loop and never emit progress 1.
+    let mut s = start(
+        "j1",
+        "test.qos",
+        json!({ "waitMs": 0, "releaseFile": "release" }),
+    );
+    s.dirs = dirs(dir.path());
+    let mut p = run_start(s);
+    let WorkerMsg::Progress(pr) = p.recv() else {
+        panic!("expected initial progress 0");
+    };
+    assert_eq!(pr.done, 0.0);
+    p.send(&HostMsg::Promote {});
+    let WorkerMsg::Progress(pr) = p.recv() else {
+        panic!("expected raised progress 1 after late promote");
+    };
+    assert_eq!(pr.done, 1.0);
+    std::fs::write(tmp.join("release"), b"").unwrap();
+    let v = p.result();
+    assert_eq!(v["class"], "utility");
+    assert!(p.wait().success());
+}
+
+/// #1027: `releaseFile` accepts only a plain filename under `tmp/` and opens only on a regular
+/// file (never `""`, `.`, `..`, separators, absolute paths, directories, or symlinks).
+#[test]
+fn release_file_refuses_non_plain_names_and_non_regular_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = dir.path().join("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let outside = dir.path().join("outside");
+    std::fs::write(&outside, b"").unwrap();
+    let nested = tmp.join("sub");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::write(nested.join("gate"), b"").unwrap();
+    let abs = outside.to_string_lossy().into_owned();
+
+    for bad in [
+        "",
+        ".",
+        "..",
+        abs.as_str(),
+        "../outside",
+        "sub/gate",
+        "sub\\gate",
+    ] {
+        for (kind, params) in [
+            ("test.qos", json!({ "waitMs": 0, "releaseFile": bad })),
+            ("test.helper", json!({ "releaseFile": bad })),
+        ] {
+            let mut s = start("j1", kind, params);
+            s.dirs = dirs(dir.path());
+            let mut p = run_start(s);
+            let WorkerMsg::Error { error, .. } = p.recv() else {
+                panic!("{kind} should refuse releaseFile {bad:?}");
+            };
+            assert_eq!(error.code, "JOB_PARAMS_INVALID", "{kind} {bad:?}");
+            assert!(p.wait().success());
+        }
+    }
+
+    // A directory at `tmp/gate` must not open the gate; only replacing it with a regular file does.
+    let gate = tmp.join("gate");
+    std::fs::create_dir(&gate).unwrap();
+    let mut s = start(
+        "j1",
+        "test.qos",
+        json!({ "waitMs": 0, "releaseFile": "gate" }),
+    );
+    s.dirs = dirs(dir.path());
+    let mut p = run_start(s);
+    let WorkerMsg::Progress(pr) = p.recv() else {
+        panic!("expected progress 0 while gate is a directory");
+    };
+    assert_eq!(pr.done, 0.0);
+    p.send(&HostMsg::Promote {});
+    let WorkerMsg::Progress(pr) = p.recv() else {
+        panic!("directory must not release the gate before promote");
+    };
+    assert_eq!(pr.done, 1.0);
+    std::fs::remove_dir(&gate).unwrap();
+    std::fs::write(&gate, b"").unwrap();
+    let v = p.result();
+    assert_eq!(v["class"], "utility");
+    assert!(p.wait().success());
+
+    // A symlink to a regular file outside `tmp/` must not open the gate either.
+    #[cfg(unix)]
+    {
+        let link = tmp.join("link");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let mut s = start(
+            "j1",
+            "test.qos",
+            json!({ "waitMs": 0, "releaseFile": "link" }),
+        );
+        s.dirs = dirs(dir.path());
+        let mut p = run_start(s);
+        let WorkerMsg::Progress(pr) = p.recv() else {
+            panic!("expected progress 0 while gate is a symlink");
+        };
+        assert_eq!(pr.done, 0.0);
+        p.send(&HostMsg::Promote {});
+        let WorkerMsg::Progress(pr) = p.recv() else {
+            panic!("symlink must not release the gate before promote");
+        };
+        assert_eq!(pr.done, 1.0);
+        std::fs::remove_file(&link).unwrap();
+        std::fs::write(&link, b"").unwrap();
+        let v = p.result();
+        assert_eq!(v["class"], "utility");
+        assert!(p.wait().success());
+    }
+}
