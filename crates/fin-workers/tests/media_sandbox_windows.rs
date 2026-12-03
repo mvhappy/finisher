@@ -70,6 +70,25 @@ impl Drop for TempEnv {
     }
 }
 
+/// The temp folder in its long form for this test: what server data, jobs and sources are made
+/// in. `finisherd` hands a worker every path as the file system spells it (`canonicalServerData`,
+/// the native real path); a hosted runner's `TEMP` is the 8.3 `C:\Users\RUNNER~1\…`, which a
+/// contained worker can open but not resolve (its final path expands the alias by listing the
+/// folder above, which the container is never granted), so its `fin-shm` refused the job
+/// directory (#870). The same rule as the TS tests' `longTmpdir` (#228).
+fn long_temp() -> TempEnv {
+    let real = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+    let s = real
+        .to_str()
+        .expect("a UTF-16 temp path that is valid Unicode");
+    // `CreateProcessW` refuses a verbatim working directory: the drive form, as Node spells it.
+    let plain = s
+        .strip_prefix(r"\\?\")
+        .filter(|p| !p.starts_with(r"UNC\"))
+        .unwrap_or(s);
+    TempEnv::set(Path::new(plain))
+}
+
 /// `path` through its 8.3 aliases (`GetShortPathNameW`), when its own name has one.
 fn short_path(path: &Path) -> Option<PathBuf> {
     let w: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
@@ -347,6 +366,7 @@ fn look_and_thumbs_run_in_the_media_container_with_identical_bytes() {
         return;
     }
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let _temp = long_temp();
     let fx = Fixture::new();
     let look = serde_json::to_value(fx.params(&[r("0"), r("1")])).unwrap();
     same_bytes(&fx, None, "media.look", look);
@@ -385,9 +405,10 @@ fn look_and_thumbs_run_in_the_media_container_with_identical_bytes() {
     }
 }
 
-/// The CI failure of #870 on any PC: the temp folder reached through an 8.3 alias, so server
-/// data, the job and its sources are too. A contained worker cannot resolve that spelling
-/// (`fin-shm` refused its job directory, `SHM_REFUSED`, access denied).
+/// The CI failure of #870 on any PC: the temp folder reached through an 8.3 alias. The harness
+/// takes its long form (`long_temp`), as `finisherd` takes server data's, so the contained worker
+/// is handed no alias; without that its `fin-shm` refused the job directory (`SHM_REFUSED`,
+/// access denied on its final path).
 #[test]
 fn look_runs_in_the_media_container_when_temp_is_an_8dot3_alias() {
     let test = "look_runs_in_the_media_container_when_temp_is_an_8dot3_alias";
@@ -397,11 +418,9 @@ fn look_runs_in_the_media_container_when_temp_is_an_8dot3_alias() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let (_dir, short) = aliased_temp();
     let _alias = TempEnv::set(&short);
-    assert!(
-        std::env::temp_dir().starts_with(&short),
-        "{}",
-        short.display()
-    );
+    let _temp = long_temp();
+    let long = std::env::temp_dir();
+    assert!(!long.starts_with(&short), "{}", long.display());
     let fx = Fixture::new();
     let look = serde_json::to_value(fx.params(&[r("0"), r("1")])).unwrap();
     same_bytes(&fx, None, "media.look", look);
