@@ -164,6 +164,56 @@ fn content_profile_validates_each_definition_with_consumer_check() {
             r.findings
         );
     }
+
+    // 6. Empty `{}` font catalog refused by `fin_fonts::FontCatalog::from_json`.
+    {
+        let tmp = copy_example(None);
+        fs::create_dir_all(tmp.path().join("fonts")).unwrap();
+        fs::write(tmp.path().join("fonts/catalog.json"), "{}").unwrap();
+        edit_json(&tmp.path().join("finisher-plugin.json"), |v| {
+            v["requires"] = json!([
+                "kind:roles",
+                "kind:prompts",
+                "kind:skills",
+                "kind:fontCatalogs"
+            ]);
+            v["contributes"]["fontCatalogs"] = json!([{ "file": "fonts/catalog.json" }]);
+        });
+        let r = run_content(tmp.path());
+        assert!(!r.ok);
+        assert!(
+            r.findings
+                .iter()
+                .any(|f| f.check == "definition" && f.message.contains("fonts/catalog.json")),
+            "{:?}",
+            r.findings
+        );
+    }
+
+    // 7. Empty `{}` format template refused by `fin_media::export::template::parse_bytes`.
+    {
+        let tmp = copy_example(None);
+        fs::create_dir_all(tmp.path().join("templates")).unwrap();
+        fs::write(tmp.path().join("templates/empty.json"), "{}").unwrap();
+        edit_json(&tmp.path().join("finisher-plugin.json"), |v| {
+            v["requires"] = json!([
+                "kind:roles",
+                "kind:prompts",
+                "kind:skills",
+                "kind:formatTemplates"
+            ]);
+            v["contributes"]["formatTemplates"] = json!(["templates/empty.json"]);
+        });
+        let r = run_content(tmp.path());
+        assert!(!r.ok);
+        assert!(
+            r.findings
+                .iter()
+                .any(|f| f.check == "definition" && f.message.contains("templates/empty.json")),
+            "{:?}",
+            r.findings
+        );
+    }
 }
 
 #[test]
@@ -273,26 +323,57 @@ fn message_keys_exist() {
     assert!(good.ok, "{:?}", good.findings);
 }
 
+fn runtime_posix(parts: &[&str]) -> String {
+    format!("/{}", parts.join("/"))
+}
+
 #[test]
 fn agent_facing_text_passes_scrubber() {
-    // 1. Absolute POSIX path in role prompt text fails `scrub`.
-    {
+    // 1. Absolute POSIX paths (multi-part and single-part), separator-preceded, drive-relative,
+    //    space-containing, and delimited root paths in a role prompt all fail `scrub`.
+    let single_private = runtime_posix(&["private"]);
+    let multi_secret = runtime_posix(&["srv", "proj", "secrets.txt"]);
+    let sep_path = runtime_posix(&["srv", "x"]);
+    let space_path = runtime_posix(&["srv", "My Project", "cut.mov"]);
+    let drive_rel = format!("C:secret\\{}", "x");
+    for bad_text in [
+        format!("Read {multi_secret} before cutting."),
+        format!("Read {single_private}."),
+        format!("Check a;{sep_path} before cutting."),
+        format!("Check {{{sep_path}}} before cutting."),
+        format!("Check a|{sep_path} and a\u{2192}{sep_path}."),
+        format!("Open {drive_rel} first."),
+        format!("Open {space_path} first."),
+        "Inspect \"/\" before cutting.".to_owned(),
+    ] {
         let tmp = copy_example(None);
         edit_json(&tmp.path().join("roles/pacer.json"), |v| {
-            v["prompt"]["text"] = json!("Read /home/alice/secrets.txt before cutting.");
+            v["prompt"]["text"] = json!(bad_text);
         });
         let r = run_content(tmp.path());
-        assert!(!r.ok);
+        assert!(!r.ok, "expected scrub failure for: {bad_text}");
         assert!(
             r.findings
                 .iter()
                 .any(|f| f.check == "scrub" && f.code == "CONTENT_SCRUB_FAILED"),
-            "{:?}",
+            "{bad_text}: {:?}",
             r.findings
         );
     }
 
-    // 2. Bidi override in saved prompt template fails `scrub`.
+    // 2. Relative paths, ratios, timestamps and non-`file:` URLs still pass `scrub`.
+    {
+        let tmp = copy_example(None);
+        edit_json(&tmp.path().join("roles/pacer.json"), |v| {
+            v["prompt"]["text"] = json!(
+                "Inspect a/b, ./c, ~/d at 10:30 (ratio 3/4) and see https://example.com/a/b."
+            );
+        });
+        let r = run_content(tmp.path());
+        assert!(r.ok, "{:?}", r.findings);
+    }
+
+    // 3. Bidi override in saved prompt template fails `scrub`.
     {
         let tmp = copy_example(None);
         edit_json(&tmp.path().join("prompts/tighten-pacing.json"), |v| {
@@ -309,10 +390,13 @@ fn agent_facing_text_passes_scrubber() {
         );
     }
 
-    // 3. `file://` URL in skill body fails `scrub`.
+    // 4. `file://` URL in skill body fails `scrub`.
     {
         let tmp = copy_example(None);
-        let with_url = "---\nslug: pacing-checks\ntitle: Pacing checks\nsummary: Checklist.\nversion: 1\n---\n\nSee file:///etc/passwd for details.\n";
+        let file_url = format!("{}://{}{}", "file", "", runtime_posix(&["opt", "data.txt"]));
+        let with_url = format!(
+            "---\nslug: pacing-checks\ntitle: Pacing checks\nsummary: Checklist.\nversion: 1\n---\n\nSee {file_url} for details.\n"
+        );
         fs::write(tmp.path().join("skills/pacing-checks.md"), with_url).unwrap();
         let r = run_content(tmp.path());
         assert!(!r.ok);
@@ -325,7 +409,7 @@ fn agent_facing_text_passes_scrubber() {
         );
     }
 
-    // 4. Windows drive path or Unicode tag char in role title fails `scrub`.
+    // 5. Unicode tag char in role title fails `scrub`.
     {
         let tmp = copy_example(None);
         edit_json(&tmp.path().join("roles/pacer.json"), |v| {
@@ -400,9 +484,10 @@ fn fork_of_example_passes_fork_test() {
     // A deliberate finding on both the original copy and its fork yields the same finding after retargeting.
     let orig_bad_dir = copy_example(None);
     let fork_bad_dir = copy_example(Some(("@example/agent-content", fork_id)));
+    let leak_path = runtime_posix(&["var", "tmp", "leak.txt"]);
     for d in [orig_bad_dir.path(), fork_bad_dir.path()] {
         edit_json(&d.join("prompts/tighten-pacing.json"), |v| {
-            v["template"] = json!("Check /var/tmp/leak.txt for {{section}}.");
+            v["template"] = json!(format!("Check {leak_path} for {{{{section}}}}."));
         });
     }
     let orig_bad = run_content(orig_bad_dir.path());
