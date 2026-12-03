@@ -134,7 +134,8 @@ export async function startSkew(o: { cls?: StepClass; previous?: string; ahead?:
   try {
     const started = await startHarness({
       ...(composed === undefined ? {} : { dist: composed.dir }),
-      ...(o.cls === undefined ? {} : { binaryDir: skewNextAddon(o.cls) }),
+      // The skew-next build is reused across landings (land-skew-cache), so it is built from older Rust sources.
+      ...(o.cls === undefined ? {} : { binaryDir: skewNextAddon(o.cls), otherSources: true }),
     });
     return {
       ...started,

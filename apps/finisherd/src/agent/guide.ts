@@ -1,27 +1,30 @@
 // `fin guide [<topic>]` (plan 7G Task 8, Decision 16; owner decisions OD7 and OD9): the roles'
 // skill topics, served by `agent.guide`.
 //
-// - **Topics** are bundled Markdown files `skills/<slug>.md`, each with a front matter of exactly
-//   `slug`, `title`, `summary` (one line, at most 120 characters) and `version` (a positive
-//   integer), then the text: at most 1,200 tokens (chars/4) for the whole file. The set is
-//   versioned with the server (`serverVersion` in every answer). A bad file fails the server's
-//   start, as a bad role file does. A pack's topics are served under `@pub/pack:slug`
-//   (`definitions/skills.ts`, 8J Task 11; OD9 lifted); a bare slug is a bundled topic only.
+// - **Topics** are the enabled packs' `skills` (8J Task 11, `definitions/skills.ts`): the app's
+//   own twenty ship in the bundled pack `@finisher/agents` (P0 Task 10), served under
+//   `@pub/pack:slug` and, for a bundled pack's, also by the bare slug. A topic file is Markdown
+//   with a front matter of exactly `slug`, `title`, `summary` (one line, at most 120 characters)
+//   and `version` (a positive integer), then the text: at most 1,200 tokens (chars/4) for the
+//   whole file; install validation refuses a pack's that is not (fin-plugin-api `parse_skill`).
+//   `parseTopic` and `loadTopics` read such files from a folder (tests, tools).
 // - **`agent.guide {projectId, topic?}`**: without a topic, the caller's list, `{slug, title,
 //   summary}` each: a session's role's topics in the role's order, every topic for a person.
-//   With one, its text, whoever asks (topics are not secrets). A topic no file names is
-//   `GUIDE_TOPIC_UNKNOWN {topic, topics}` (exit 3), `topics` the caller's list.
+//   With one, its text, whoever asks (topics are not secrets). A topic nothing serves is
+//   `GUIDE_TOPIC_UNKNOWN {topic, topics}` (exit 3), `topics` the caller's list; a bare slug a
+//   disabled bundled pack holds is `NAME_UNQUALIFIED` whose fix names that pack.
 // - **The role prompt lists the role's topics, not their texts** (OD7): `rolePromptOf` appends one
 //   block naming each topic (slug and summary) and how to fetch one, the same block for every
 //   harness (`session-environment.ts` composes it; the CLIs receive it as their system text).
-//   A role naming a bare topic nothing bundled defines (a host file, a bundled pack's skill) fails the
-//   server's start (`checkRoleTopics`, run by `definitions/skills.ts` once the packs are read); one
-//   naming a pack's topic is checked at use: a pack gone leaves the topic unavailable, not the start failed.
+//   A bundled role naming a bare topic nothing bundled defines fails the start
+//   (`definitions/skills.ts` `checkRoleTopics`, once the packs are read); a pack topic is checked
+//   at use: a pack gone leaves the topic unavailable, not the start failed.
 import { readdirSync, readFileSync } from "node:fs";
 import type { FinError } from "@finisher/contracts";
 import { Effect } from "effect";
 import { SERVER_VERSION } from "../config.ts";
 import { finError } from "../errors.ts";
+import { unqualified } from "./definitions/names.ts";
 import type { Role } from "./roles.ts";
 
 export interface Topic {
@@ -74,8 +77,8 @@ export function parseTopic(file: string, raw: string): Topic {
   return { slug, title: fields.get("title") as string, summary, version, text };
 }
 
-/** The topics in `dir` (the bundled `skills/` by default), by slug, in name order. */
-export function loadTopics(dir: URL = new URL("./skills/", import.meta.url)): ReadonlyMap<string, Topic> {
+/** The topics in `dir` (a folder of topic files), by slug, in name order. */
+export function loadTopics(dir: URL): ReadonlyMap<string, Topic> {
   const topics = new Map<string, Topic>();
   for (const f of readdirSync(dir).filter((n) => n.endsWith(".md")).sort()) {
     const t = parseTopic(f, readFileSync(new URL(f, dir), "utf8"));
@@ -84,21 +87,8 @@ export function loadTopics(dir: URL = new URL("./skills/", import.meta.url)): Re
   return topics;
 }
 
-export const BUNDLED_TOPICS: ReadonlyMap<string, Topic> = loadTopics();
-
 /** A pack topic's id, `@pub/pack:slug`; a bare slug is a bundled topic's. */
 export const isPackTopic = (name: string): boolean => name.startsWith("@");
-
-/** Every role's bare `prompt.skills` names a bundled topic: else `ROLE_INVALID`, failing the server's start (a pack topic is checked at use). */
-export function checkRoleTopics(roles: ReadonlyMap<string, Role>, topics: ReadonlyMap<string, Topic>): void {
-  for (const role of roles.values()) {
-    role.prompt.skills.forEach((s, i) => {
-      if (isPackTopic(s) || topics.has(s)) return;
-      const file = `${role.name}.json`;
-      throw finError("ROLE_INVALID", `role file ${file}: prompt.skills[${i}]: no fin guide topic named ${s}`, { file, field: `prompt.skills[${i}]`, reason: `no topic ${s}` }, `name a topic in agent/skills/ or add ${s}.md there`);
-    });
-  }
-}
 
 /** The role's topics, in the role's order. */
 const topicsOf = (role: Role, topics: ReadonlyMap<string, Topic>): Topic[] => role.prompt.skills.flatMap((s) => topics.get(s) ?? []);
@@ -120,7 +110,7 @@ export function topicBlock(role: Role, topics: ReadonlyMap<string, Topic>): stri
 }
 
 /** The role's prompt as every harness receives it: its text, then its topic block (never a topic's text). */
-export function rolePromptOf(role: Role, topics: ReadonlyMap<string, Topic> = BUNDLED_TOPICS): string {
+export function rolePromptOf(role: Role, topics: ReadonlyMap<string, Topic>): string {
   const block = topicBlock(role, topics);
   return block === "" ? role.prompt.text : `${role.prompt.text}\n\n${block}`;
 }
@@ -133,7 +123,7 @@ export type GuideAnswer =
  * `agent.guide`: `role` is the calling session's role (undefined for a person, who lists every
  * topic). The chain has checked `project.read` and the project's reach.
  */
-export function guide(topics: ReadonlyMap<string, Topic>, role: Role | undefined, topic: string | undefined): Effect.Effect<GuideAnswer, FinError> {
+export function guide(topics: ReadonlyMap<string, Topic>, role: Role | undefined, topic: string | undefined, heldOff: (slug: string) => readonly string[] = () => []): Effect.Effect<GuideAnswer, FinError> {
   return Effect.suspend((): Effect.Effect<GuideAnswer, FinError> => {
     const listed = role === undefined ? [...new Set(topics.values())] : topicsOf(role, topics);
     if (topic === undefined) {
@@ -147,6 +137,9 @@ export function guide(topics: ReadonlyMap<string, Topic>, role: Role | undefined
       if (candidates.length > 0) {
         return Effect.fail(finError("NAME_UNQUALIFIED", `no fin guide topic is named ${topic} without its pack`, { kind: "skill", name: topic, candidates }, `name the topic by its id: ${candidates.join(", ")}`));
       }
+      // No kernel fallback hides a disabled pack (fc §2.5): a bare slug a disabled bundled pack holds names that pack.
+      const off = topic.startsWith("@") ? [] : heldOff(topic);
+      if (off.length > 0) return Effect.fail(unqualified("skill", topic, [], off));
       const slugs = listed.map((x) => x.slug);
       return Effect.fail(finError("GUIDE_TOPIC_UNKNOWN", `no guide topic named ${topic}`, { topic, topics: slugs }, "run `fin guide` for the list, then `fin guide <topic>` with one of its slugs"));
     }

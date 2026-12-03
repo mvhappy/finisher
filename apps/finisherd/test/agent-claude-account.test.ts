@@ -24,7 +24,6 @@ import { CLAUDE_CAPABILITIES, claudeProviderInfo, type ClaudeDetectDeps, invalid
 import { probe } from "../src/agent/claude/probe.ts";
 import { BUNDLED_CATALOGUE, Catalogue } from "../src/agent/catalogue/catalogue.ts";
 import { sessionPlanner } from "../src/agent/planner.ts";
-import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import type { SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { claudeWiring } from "../src/agent/wiring.ts";
 import { exitCodeOf } from "@finisher/contracts/errors";
@@ -39,6 +38,7 @@ import { cliHomeSpy, forbiddenTouches } from "./support/cli-home-spy.ts";
 import { PEOPLE } from "./support/runtime-doubles.ts";
 import { gitBashEnv } from "./support/git-bash-stub.ts";
 import { debugBin } from "./support/debug-bin.ts";
+import { BUNDLED_ROLES } from "./support/agents-pack.ts";
 
 // Every path finisherd's own code hands `node:fs` (first two arguments) and every `cwd` it
 // spawns in, for the CLI-home spy (`finisherd_never_opens_credential_files`).

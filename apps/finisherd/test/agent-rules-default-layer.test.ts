@@ -10,7 +10,7 @@ import { Effect, Exit } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { commandRules } from "../src/agent/command-rules.ts";
 import { DEFAULT_RULES } from "../src/agent/default-rules.ts";
-import { BUNDLED_ROLES, loadRoles } from "../src/agent/roles.ts";
+import { loadRoles } from "../src/agent/roles.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
 import { LAYER_ORDER, LayeredRules, NOTHING_RESOLVED, RuleSet } from "../src/agent/rules.ts";
 import "../src/agent/store.ts";
@@ -20,6 +20,7 @@ import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { pluginRecordsFor } from "../src/plugins/agent-access.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
 import { chainHarness } from "./support/chain-harness.ts";
+import { AGENTS_PACK, BUNDLED_ROLES, ROLES_DIR } from "./support/agents-pack.ts";
 
 const SESSION = { id: "01S0000000000000000000000S", projectId: "01P", role: "editor", mode: "draft", provider: "openrouter", rootBranch: "br1" } as unknown as Session;
 const AGENT: Principal = { kind: "agent", id: SESSION.id, scopes: ["project.read", "plugin.read"], projects: ["01P"], branches: ["br1"], human: false };
@@ -99,16 +100,16 @@ describe("role files and the default layer", () => {
   test("role_file_cannot_drop_or_redefine_default: a default.* id is ROLE_INVALID reservedId; a role without them still meets them", () => {
     const roles = join(dir, "roles");
     mkdirSync(roles);
-    const editor = JSON.parse(readFileSync(new URL("../src/agent/roles/editor.json", import.meta.url), "utf8")) as { name: string; rules: unknown[]; spawn?: unknown };
+    const editor = JSON.parse(readFileSync(new URL("editor.json", ROLES_DIR), "utf8")) as { name: string; rules: unknown[]; spawn?: unknown };
     const write = (rules: unknown[]) => writeFileSync(join(roles, "editor.json"), JSON.stringify({ ...editor, rules, spawn: undefined }));
     // Redefining one: refused.
     write([{ id: "default.plugin-install", effect: "allow", command: "render" }]);
-    expect(() => loadRoles(new URL(`file://${roles}/`))).toThrow(expect.objectContaining({ code: "ROLE_INVALID", details: expect.objectContaining({ field: "rules[0].id", reason: "reservedId" }) }));
+    expect(() => loadRoles(new URL(`file://${roles}/`), AGENTS_PACK)).toThrow(expect.objectContaining({ code: "ROLE_INVALID", details: expect.objectContaining({ field: "rules[0].id", reason: "reservedId" }) }));
     write([{ id: "default.other", effect: "ask", command: "render" }]);
-    expect(() => loadRoles(new URL(`file://${roles}/`))).toThrow(expect.objectContaining({ code: "ROLE_INVALID", details: expect.objectContaining({ reason: "reservedId" }) }));
+    expect(() => loadRoles(new URL(`file://${roles}/`), AGENTS_PACK)).toThrow(expect.objectContaining({ code: "ROLE_INVALID", details: expect.objectContaining({ reason: "reservedId" }) }));
     // Dropping them: the role holds none, the layer still applies to its sessions.
     write([]);
-    const own = loadRoles(new URL(`file://${roles}/`));
+    const own = loadRoles(new URL(`file://${roles}/`), AGENTS_PACK);
     const store = new RuleStore(control.db);
     const rules = new LayeredRules({ serverData: dir, store, roles: own, dirOf: () => undefined }).layers({ session: SESSION, projectIds: ["01P"] }).rules;
     expect(rules.find((r) => r.id === "default.plugin-install")).toMatchObject({ layer: "default", effect: "deny" });

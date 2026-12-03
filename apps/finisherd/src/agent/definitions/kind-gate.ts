@@ -32,5 +32,7 @@ export function kindGated(content: PackContent): KindGated {
     roles: () => gate("roles", content.roles()),
     prompts: () => gate("prompts", content.prompts()),
     skills: () => gate("skills", content.skills()),
+    // The packs that are off: an error's fix names them, whatever `managed` forbids.
+    ...(content.heldOff === undefined ? {} : { heldOff: (kind, local) => content.heldOff!(kind, local) }),
   };
 }
