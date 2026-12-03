@@ -542,6 +542,7 @@ fn validate_prints_naga_span() {
             "version": "1.0.0",
             "kind": "content",
             "hostApi": "^1.0",
+            "requires": ["kind:effects"],
             "license": "MIT",
             "publisher": { "name": "Acme" },
             "contributes": {
@@ -572,13 +573,10 @@ fn validate_prints_naga_span() {
             serde_json::from_slice::<Value>(&text).unwrap(),
         )
     };
-    // Without the kind announced, the host refuses the contribution itself.
+    // Without the kind announced, the host refuses the pack, naming the kind.
     let (code, doc) = run(&[]);
     assert_ne!(code, 0);
-    assert_eq!(
-        doc["details"]["problems"][0]["code"], "PLUGIN_CONTRIBUTION_UNSUPPORTED",
-        "{doc}"
-    );
+    assert!(doc.to_string().contains("kind:effects"), "{doc}");
     let (code, doc) = run(&["--features", "kind:effects"]);
     assert_ne!(code, 0);
     let d = problem(&doc);

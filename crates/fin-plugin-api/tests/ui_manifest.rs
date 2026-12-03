@@ -412,7 +412,9 @@ fn preview_needs_field_id() {
         .iter()
         .find(|e| e.reason() == Some("featureUndeclared"))
         .unwrap();
-    assert_eq!(undeclared.details["features"], json!(["field:preview"]));
+    // With every feature the host announces (`ctx.features`), the theme kind too.
+    let listed = undeclared.details["features"].as_array().unwrap();
+    assert!(listed.contains(&json!("field:preview")), "{listed:?}");
     // A host without the id refuses the pack as PLUGIN_HOST_API, naming it.
     let mut older = consuming(&[UiThemes]);
     older.features.remove(&PREVIEW.id());

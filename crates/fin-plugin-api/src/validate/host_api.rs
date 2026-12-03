@@ -22,7 +22,7 @@ use crate::features::{
     ANALYZER_ARTIFACT_SCHEMA, ANALYZER_QUALIFIED_KIND, COMMAND_ALIASES, COMMAND_AUDIENCE,
     COMMAND_CATEGORY, COMMAND_ICON, COMMAND_INPUT, DERIVED_FIELDS, Feature, FeatureId,
     HOOK_ON_TIMEOUT, LEGACY_MINORS, MODEL_LANGUAGES, PREVIEW, TEMPLATE_ENCODER,
-    UI_SURFACE_REVEALABLE, host_features,
+    UI_SURFACE_REVEALABLE,
 };
 use crate::manifest::{AnalyzerInputs, Manifest};
 
@@ -151,9 +151,14 @@ pub(crate) fn lowest_admitted_below(req: &VersionReq, below: u64) -> Option<Vers
     })
 }
 
-pub(super) fn check(m: &Manifest, files: &dyn PackageFiles, out: &mut Vec<Invalid>) {
+pub(super) fn check(
+    m: &Manifest,
+    files: &dyn PackageFiles,
+    host: &BTreeSet<FeatureId>,
+    out: &mut Vec<Invalid>,
+) {
     match &m.requires {
-        None => legacy(m, files, out),
+        None => legacy(m, files, host, out),
         Some(list) => requires(m, list, files, out),
     }
 }
@@ -191,10 +196,16 @@ fn requires(m: &Manifest, list: &[FeatureId], files: &dyn PackageFiles, out: &mu
     }
 }
 
-fn legacy(m: &Manifest, files: &dyn PackageFiles, out: &mut Vec<Invalid>) {
-    // The derivable features this host has that no 1.x minor had: listed in `requires` or not used.
+fn legacy(
+    m: &Manifest,
+    files: &dyn PackageFiles,
+    host: &BTreeSet<FeatureId>,
+    out: &mut Vec<Invalid>,
+) {
+    // The derivable features the host validated for has that no 1.x minor had (`ctx.features`:
+    // with `fin-plugin validate --features`, the ones it adds too): listed in `requires` or not
+    // used.
     let frozen: BTreeSet<FeatureId> = LEGACY_MINORS.iter().map(|(_, f)| f.id()).collect();
-    let host = host_features();
     let post_freeze: Vec<String> = used(m, files)
         .into_iter()
         .filter(|f| host.contains(f) && !frozen.contains(f))

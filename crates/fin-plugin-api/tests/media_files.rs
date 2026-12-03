@@ -1,6 +1,7 @@
 //! Reading a media pack's files at validation (plan 8H Tasks 2 and 3):
 //! a file that exists but cannot be read is refused, static textures are counted before any is
-//! read, and every texture is a whole, well-formed PNG.
+//! read, every texture is a whole, well-formed PNG, and a legacy manifest's features are judged
+//! against the host the caller validates for.
 
 use std::cell::RefCell;
 
@@ -185,4 +186,29 @@ fn texture_count_checked_before_reading() {
         .cloned()
         .collect();
     assert_eq!(read, Vec::<String>::new());
+}
+
+#[test]
+fn legacy_manifest_judged_against_announced_features() {
+    // No `requires`: a 1.x manifest using kinds a host announces after the freeze must list them.
+    let mut v = pack();
+    v.as_object_mut().unwrap().remove("requires");
+    let errs = check(&v, &files()).unwrap_err();
+    assert_eq!(
+        errs.iter()
+            .map(|e| (e.path().unwrap_or_default(), e.reason().unwrap_or_default()))
+            .collect::<Vec<_>>(),
+        [("/requires", "featureUndeclared")]
+    );
+    let listed = errs[0].details["features"].as_array().unwrap();
+    for kind in [
+        "kind:effects",
+        "kind:generators",
+        "kind:luts",
+        "kind:transitions",
+    ] {
+        assert!(listed.contains(&json!(kind)), "{kind}: {listed:?}");
+    }
+    // Listing them is enough.
+    assert_eq!(errors(check(&pack(), &files())), []);
 }

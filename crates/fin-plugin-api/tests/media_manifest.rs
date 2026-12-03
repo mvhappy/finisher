@@ -37,6 +37,7 @@ pub fn pack() -> Value {
         "version": "1.0.0",
         "kind": "content",
         "hostApi": "^1.0",
+        "requires": MEDIA_KINDS,
         "license": "MIT",
         "publisher": { "name": "Acme" },
         "contributes": {
