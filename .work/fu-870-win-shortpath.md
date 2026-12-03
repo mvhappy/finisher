@@ -13,11 +13,15 @@ dir when `TEMP` is the 8.3 `C:\Users\RUNNER~1\…`.
   fin-shm now names a failed final-path query, so the next CI run shows it.
 - Merged origin/sp4c-edit-breadth (7c7842916).
 
+- Fix is test-side only; production already hands long paths (main.ts:133, vetted.ts:405,
+  open-project.ts:138, registry.ts:353). fin-library's 8.3 refusal is by design
+  (source_windows.rs:216) and unreachable via finisherd: no fin-library change.
+
 ## Next step
 - Windows CI run of the head to confirm CI's mode (lead's call); repro can't place an alias at
   the profile level (RUNNER~1) without admin on p3b's PC.
-- `pnpm gates` on pc-worker: two delegate runs hit the claudeAgent rate limit; lead to pick
-  provider or retry. Then clean up.
+- `pnpm gates` on pc-worker via claude-m (claudeAgent_olhapi_m) only, one retry ~30 min after
+  16:30 CET; tell L3 if rate-limited again. Then clean up.
 
 ## Blockers/questions
 - none
