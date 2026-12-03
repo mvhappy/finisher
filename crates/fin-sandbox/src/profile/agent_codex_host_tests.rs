@@ -328,7 +328,7 @@ fn a_manifest_outside_the_home_is_one_file_read_and_never_in_another_denied_path
         assert!(p.read_roots().contains(&manifest), "{os:?}");
         // One regular file, never a folder's subtree (Codex review of 3bd3cfb15): a file root,
         // checked where the grant is made; a package store's hard links are accepted there.
-        assert_eq!(p.files, [manifest.clone()], "{os:?}");
+        assert_eq!(p.files, std::slice::from_ref(&manifest), "{os:?}");
         assert!(p.one_link.is_empty(), "{os:?}: {:?}", p.one_link);
         // An unrelated file named as it is no manifest of the program: refused.
         i.package_manifest = Some(root.join("etc/notes.json"));
