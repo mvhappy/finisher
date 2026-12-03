@@ -65,7 +65,7 @@ async function validated(dir: string, source: Parameters<typeof validateManifest
 /**
  * An installed pack's facts from its store folder `dir` (a developer plugin's own): the folder
  * itself no link, the validator reading what is below it through no link (fin-node
- * `validate_dir_with`), and its template names read through no link (`package-files.ts`). A
+ * `validate_read`), and its template names read through no link (`package-files.ts`). A
  * refusal is the pack's problem, `PLUGIN_MANIFEST_INVALID`.
  */
 export async function installedFacts(dir: string, validate: (dir: string) => Promise<ValidationReport>, id: string): Promise<PackFacts> {

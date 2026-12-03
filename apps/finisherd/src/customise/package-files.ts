@@ -3,7 +3,7 @@
 // developer plugin's own folder), whose files the native validator and `templateNames` open by path.
 //
 // - `packFolder`: the folder itself is there, a folder and no link. What the native validator
-//   reads below it, it reads through no link itself (fin-node `validate_dir_with`, over
+//   reads below it, it reads through no link itself (fin-node `validate_read`, over
 //   `LinkFreeDirFiles`), so a developer's folder may hold links nothing reads (a `node_modules`).
 // - `readPackageFile`: one package path, each component spelled exactly as its folder lists it
 //   (an alias a file system resolves, another case or a short name, is refused) and no link,
