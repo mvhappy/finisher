@@ -1,11 +1,12 @@
 # gem-1061-storage-commit-flake
 
 Goal: #1061, storage.test.ts without wall-clock latency bounds, review blockers 1-3 fixed.
-Status: hold probes, NODE-3 floor guard, rebuild-stop probe written; not yet compiled or run.
-Next step: build:test; prove each guard fails against its regression, then revert:
-- export under the mutex: in export/mod.rs run `io.run()` inside `access.with` -> "the commit did not answer" fails fast, no hang
-- 250 ms park: in fin-node with_store sleep 250 ms when Busy -> NODE-3 test fails its 8 s guard
-- no cancel: drop `running.cancel.cancel()` in stop_seed_rebuild -> seed-rebuild test sees "built"
-Then storage.test.ts 10x with FIN_STRICT_TIMING=1, then pnpm gates, all under heavy.
+Status: guards proven against their regressions; storage.test.ts green 10x under FIN_STRICT_TIMING=1.
+Next step: review and land (land submit not run yet).
 Blockers/questions: none.
-Last verification: none yet.
+Last verification (2026-12-03, under heavy):
+- export I/O under the store mutex: "the commit did not answer within 8000 ms" after 10.9 s; whole file 1 failed, 35 passed (no cascade)
+- 250 ms park on Busy: "256 short calls did not answer within 8000 ms" after 8.4 s
+- no cancel in stop_seed_rebuild: "expected 'built' to be 'cancelled'" after 63.6 s
+- storage.test.ts with FIN_STRICT_TIMING=1: 10/10 runs, 36/36 tests each
+- pnpm gates: all 66 passed
