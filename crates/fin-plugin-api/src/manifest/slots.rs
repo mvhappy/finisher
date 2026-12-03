@@ -33,6 +33,7 @@ pub enum SlotOn {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SlotContribution {
     /// `[a-z][A-Za-z0-9]{0,63}`, unique in the plugin; its identity is `@<publisher>/<name>:<slot>`.
+    #[schemars(regex(pattern = r"^[a-z][A-Za-z0-9]{0,63}$"))]
     pub name: String,
     /// The kind of target the value hangs on.
     pub on: SlotOn,
@@ -40,6 +41,7 @@ pub struct SlotContribution {
     // `$ref` makes the generated TypeScript repeat the type). The top is an object.
     pub schema: SchemaSubset,
     /// The most bytes of the serialised value, 1 to 16384.
+    #[schemars(range(min = 1, max = MAX_SLOT_BYTES))]
     pub max_bytes: u32,
 }
 

@@ -29561,11 +29561,13 @@
         "maxBytes": {
           "description": "The most bytes of the serialised value, 1 to 16384.",
           "format": "uint32",
-          "minimum": 0,
+          "maximum": 16384,
+          "minimum": 1,
           "type": "integer"
         },
         "name": {
           "description": "`[a-z][A-Za-z0-9]{0,63}`, unique in the plugin; its identity is `@<publisher>/<name>:<slot>`.",
+          "pattern": "^[a-z][A-Za-z0-9]{0,63}$",
           "type": "string"
         },
         "on": {

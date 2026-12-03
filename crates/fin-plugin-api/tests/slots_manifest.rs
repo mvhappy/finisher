@@ -118,6 +118,8 @@ fn slot_schema_budget_refused() {
     let e = one(&set(plugin(), "/contributes/slots/0/schema", schema));
     assert_eq!(e.reason(), Some("slotSchema"), "{e:?}");
     assert_eq!(e.path(), Some("/contributes/slots/0/schema"));
+    // The budget is what refused it, not another schema rule.
+    assert_eq!(e.details["problem"], json!("budget"), "{e:?}");
 }
 
 #[test]
@@ -222,16 +224,6 @@ fn slot_identity_is_qualified() {
 }
 
 #[test]
-fn foreign_slot_write_refused() {
-    // (Regression) a binding to another plugin's slot is refused whatever this plugin declares.
-    // The binding rules are in `ui_slot_own`; here the manifest-level fact: the qualified
-    // identity of a slot always names the declaring plugin.
-    let m = run(&plugin()).unwrap();
-    let ids = m.contributes.slot_ids(&m.id);
-    assert!(ids.iter().all(|s| s.starts_with("@acme/glue:")), "{ids:?}");
-}
-
-#[test]
 fn slots_unsupported_until_served() {
     // (Regression) the host as it ships has no `kind:slots`: the kind is refused by presence,
     // and the typed kind keeps its feature id.
@@ -250,4 +242,15 @@ fn slots_unsupported_until_served() {
             .any(|(f, _)| f.id().to_string() == KIND)
     );
     assert!(!host_features().contains(&FeatureId::parse(KIND).unwrap()));
+}
+
+#[test]
+fn generated_schema_carries_the_name_and_cap_rules() {
+    // The JSON Schema agrees with validation: a schema-validated manifest does not accept a
+    // name or a cap that `validate` refuses.
+    let schema = serde_json::to_value(schemars::schema_for!(SlotContribution)).unwrap();
+    let props = &schema["properties"];
+    assert_eq!(props["name"]["pattern"], json!("^[a-z][A-Za-z0-9]{0,63}$"));
+    assert_eq!(props["maxBytes"]["minimum"], json!(1));
+    assert_eq!(props["maxBytes"]["maximum"], json!(MAX_SLOT_BYTES));
 }
