@@ -24,7 +24,8 @@ export interface BuiltinEnvironmentDeps {
   readonly server: string;
   readonly projectDirOf: (projectId: string) => string | undefined;
   /** The role's prompt (its topic list included, `guide.ts`). */
-  readonly rolePrompt: (role: string) => string;
+  /** The session's role prompt (its role by the id it recorded). */
+  readonly rolePrompt: (s: Session) => string;
 }
 
 const maps = new Map<string, Promise<string>>();
@@ -60,7 +61,7 @@ export function builtinEnvironment(deps: BuiltinEnvironmentDeps): SessionEnviron
       const map = await finMap(deps.finPath).catch((e: unknown) => {
         throw finError("PROVIDER_UNAVAILABLE", "cannot run fin for its map", causeOf(e), "check agents.finPath");
       });
-      return { system: systemPrompt(deps.rolePrompt(s.role), map), cwd, env: childEnv({ FIN_SERVER: deps.server, FIN_SESSION: s.id, FIN_PROJECT_DIR: dir }) };
+      return { system: systemPrompt(deps.rolePrompt(s), map), cwd, env: childEnv({ FIN_SERVER: deps.server, FIN_SESSION: s.id, FIN_PROJECT_DIR: dir }) };
     },
   };
 }
