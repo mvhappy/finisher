@@ -9,6 +9,7 @@ import type { ProviderAdapter, ProviderRef } from "./adapter.ts";
 import type { AgentCore } from "./core.ts";
 import type { BranchRegistry } from "./credentials.ts";
 import type { ProviderRequests } from "./provider-requests.ts";
+import type { RoleCatalogue } from "./definitions/roles.ts";
 import type { Role } from "./roles.ts";
 import type { SessionSandboxes } from "./sandbox.ts";
 import type { SessionLimits } from "./settings.ts";
@@ -37,6 +38,16 @@ export interface SessionPlan {
   readonly roleRecord?: RoleRecord;
 }
 
+/** How a start is planned beyond its request and principal. */
+export interface PlanOptions {
+  readonly personPresent?: boolean;
+  /**
+   * The caller is an agent's whatever credential it presents (`isAgentCaller`: an agent or MCP
+   * principal, or a call from an agent session's process): it sees no developer pack's role (fc §2.3).
+   */
+  readonly agentCaller?: boolean;
+}
+
 export interface SessionPlanner {
   /**
    * Decision 15.1: role (`editor`), mode (`draft`, at most the role's ceiling), harness
@@ -49,7 +60,7 @@ export interface SessionPlanner {
    * call, which the caller decides from the chain's origin (`personPresent`, #242), never the
    * principal's kind alone. Only an agent session spawns a child today, so no caller sets it.
    */
-  plan(req: StartRequest, by: Principal, parent?: Session, options?: { readonly personPresent?: boolean }): Promise<SessionPlan>;
+  plan(req: StartRequest, by: Principal, parent?: Session, options?: PlanOptions): Promise<SessionPlan>;
 }
 
 /** What a provider instance is opened with (spec §4.1, §8.5). */
@@ -277,7 +288,7 @@ export interface RuntimeDeps {
   /** Start the hourly retention sweep and the budget check at `boot` (default true). */
   readonly timers?: boolean;
   /** The roles (a parent's `spawn.maxChildren`) and the session limits (7B Task 6, `settings.ts`). */
-  readonly roles?: ReadonlyMap<string, Role>;
+  readonly roles?: RoleCatalogue | ReadonlyMap<string, Role>;
   readonly limits?: Partial<SessionLimits>;
   /** Provider permission requests (7B Task 5); none: every request is declined by policy. */
   readonly requests?: ProviderRequests;

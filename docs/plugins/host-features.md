@@ -88,6 +88,56 @@ Entry fields:
 - `stage` (optional): A library stage (`analyze:<plugin>:<analyzer>`), when it runs over library files.
 - `version` (required): Semver, build metadata allowed (`@finisher/speech` writes `<semver>+s<SPEECH_VERSION>`); part of every recipe, so a new version re-keys every artifact.
 
+### `kind:roles`
+
+A role definition as its file writes it.
+
+To rely on it, add `"requires": ["kind:roles"]` to the manifest.
+
+Entry fields:
+
+- `budget` (required)
+- `critic` (optional): Declares the critic (8J Task 5): only ever `true`.
+- `defaultMode` (required)
+- `modeCeiling` (required)
+- `models` (required)
+- `name` (required): The local name (`<pack>:<name>` is its qualified id).
+- `prompt` (required)
+- `rules` (required)
+- `spawn` (optional)
+- `title` (required)
+- `tools` (required)
+
+### `kind:prompts`
+
+A saved prompt: a role and a mode, and a template whose `{{name}}` slots are typed parameters. A person starts one by its name, or a pack's by its qualified id; an agent never does.
+
+To rely on it, add `"requires": ["kind:prompts"]` to the manifest.
+
+Entry fields:
+
+- `budget` (optional)
+- `mode` (required)
+- `name` (required)
+- `params` (required): At most `PROMPT_PARAMS_MAX` (checked, not in the schema: an array bound would type it as tuples).
+- `role` (required): The role's local name.
+- `template` (required)
+- `title` (required)
+
+### `kind:skills`
+
+A pack's skill, a `fin guide` topic its roles and `fin guide` name by `@publisher/pack:slug`: a Markdown file whose front matter holds exactly `slug`, `title`, `summary` and `version`, the whole file at most 1,200 tokens. Agent-facing content: medium risk, never auto-updated.
+
+To rely on it, add `"requires": ["kind:skills"]` to the manifest.
+
+Entry fields:
+
+- `slug` (required): The local name, a lower-case slug; the file is named `<slug>.md`.
+- `summary` (required): One line, at most 120 characters: what `fin guide` lists and a role's prompt names.
+- `text` (required): The Markdown after the front matter, trimmed.
+- `title` (required): The topic's title.
+- `version` (required): The topic's revision, a positive integer.
+
 ## Fields
 
 Keys and values a later step added to a kind's entries.

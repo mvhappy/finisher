@@ -58,6 +58,7 @@ use crate::licence::{LicenceClass, classify};
 use crate::manifest::{Manifest, Platform};
 use crate::provenance;
 
+pub use agent_content::MAX_AGENT_CONTENT_BYTES;
 pub use command_text::{
     MAX_DESCRIPTION_BYTES, MAX_TITLE_CHARS, forbidden_char, property_name_ok, text_key_ok,
 };

@@ -160,11 +160,13 @@ function killSaysNoSuchProcess(pid: number): boolean {
   return false;
 }
 
-/** Polls `f` until it is truthy (≤ `ms`). */
-export async function until<A>(f: () => A | undefined | false, ms = WAIT_MS): Promise<A> {
+/** Polls `f` (sync, or async: a store read through the engine) until it is truthy (≤ `ms`, see `hang-guard.ts`). */
+export function until<A>(f: () => Promise<A | undefined | false>, ms?: number): Promise<A>;
+export function until<A>(f: () => A | undefined | false, ms?: number): Promise<A>;
+export async function until(f: () => unknown, ms = WAIT_MS): Promise<unknown> {
   const end = deadline(ms);
   for (;;) {
-    const v = f();
+    const v = await f();
     if (v !== undefined && v !== false) return v;
     if (Date.now() > end) throw new Error("condition not met in time");
     await new Promise((r) => setTimeout(r, 10));

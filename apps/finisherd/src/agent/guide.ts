@@ -5,7 +5,8 @@
 //   `slug`, `title`, `summary` (one line, at most 120 characters) and `version` (a positive
 //   integer), then the text: at most 1,200 tokens (chars/4) for the whole file. The set is
 //   versioned with the server (`serverVersion` in every answer). A bad file fails the server's
-//   start, as a bad role file does. Plugin `skills` packs are not read (OD9).
+//   start, as a bad role file does. A pack's topics are served under `@pub/pack:slug`
+//   (`definitions/skills.ts`, 8J Task 11; OD9 lifted); a bare slug is a bundled topic only.
 // - **`agent.guide {projectId, topic?}`**: without a topic, the caller's list, `{slug, title,
 //   summary}` each: a session's role's topics in the role's order, every topic for a person.
 //   With one, its text, whoever asks (topics are not secrets). A topic no file names is
@@ -13,7 +14,9 @@
 // - **The role prompt lists the role's topics, not their texts** (OD7): `rolePromptOf` appends one
 //   block naming each topic (slug and summary) and how to fetch one, the same block for every
 //   harness (`session-environment.ts` composes it; the CLIs receive it as their system text).
-//   A role naming a topic no file has fails the server's start (`checkRoleTopics`).
+//   A role naming a bare topic nothing bundled defines (a host file, a bundled pack's skill) fails the
+//   server's start (`checkRoleTopics`, run by `definitions/skills.ts` once the packs are read); one
+//   naming a pack's topic is checked at use: a pack gone leaves the topic unavailable, not the start failed.
 import { readdirSync, readFileSync } from "node:fs";
 import type { FinError } from "@finisher/contracts";
 import { Effect } from "effect";
@@ -37,7 +40,7 @@ export const BLOCK_MAX_TOKENS = 300;
 /** The repo's token estimate (chars/4), as the map's and `fin context`'s budgets count. */
 export const tokensOf = (s: string): number => Math.ceil(s.length / 4);
 
-const SLUG = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+export const SLUG = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 const KEYS = ["slug", "title", "summary", "version"] as const;
 
 function bad(file: string, field: string, reason: string): never {
@@ -83,11 +86,14 @@ export function loadTopics(dir: URL = new URL("./skills/", import.meta.url)): Re
 
 export const BUNDLED_TOPICS: ReadonlyMap<string, Topic> = loadTopics();
 
-/** Every role's `prompt.skills` names a topic: else `ROLE_INVALID`, failing the server's start. */
+/** A pack topic's id, `@pub/pack:slug`; a bare slug is a bundled topic's. */
+export const isPackTopic = (name: string): boolean => name.startsWith("@");
+
+/** Every role's bare `prompt.skills` names a bundled topic: else `ROLE_INVALID`, failing the server's start (a pack topic is checked at use). */
 export function checkRoleTopics(roles: ReadonlyMap<string, Role>, topics: ReadonlyMap<string, Topic>): void {
   for (const role of roles.values()) {
     role.prompt.skills.forEach((s, i) => {
-      if (topics.has(s)) return;
+      if (isPackTopic(s) || topics.has(s)) return;
       const file = `${role.name}.json`;
       throw finError("ROLE_INVALID", `role file ${file}: prompt.skills[${i}]: no fin guide topic named ${s}`, { file, field: `prompt.skills[${i}]`, reason: `no topic ${s}` }, `name a topic in agent/skills/ or add ${s}.md there`);
     });
@@ -97,11 +103,20 @@ export function checkRoleTopics(roles: ReadonlyMap<string, Role>, topics: Readon
 /** The role's topics, in the role's order. */
 const topicsOf = (role: Role, topics: ReadonlyMap<string, Topic>): Topic[] => role.prompt.skills.flatMap((s) => topics.get(s) ?? []);
 
-/** The prompt's topic block: each of the role's topics by slug and summary, and how to fetch one. None without topics. */
+/**
+ * The prompt's topic block: each of the role's topics by slug (a pack's, its qualified id) and
+ * summary, and how to fetch one. None without topics. At most `BLOCK_MAX_TOKENS`: topics that do
+ * not fit are counted in a last line that points to `fin guide`, which lists them all.
+ */
 export function topicBlock(role: Role, topics: ReadonlyMap<string, Topic>): string {
   const own = topicsOf(role, topics);
   if (own.length === 0) return "";
-  return ["# Skill topics", "", "Short guides to this role's work; fetch one with `fin guide <topic>`:", "", ...own.map((t) => `- ${t.slug}: ${t.summary}`)].join("\n");
+  const head = ["# Skill topics", "", "Short guides to this role's work; fetch one with `fin guide <topic>`:", ""];
+  const lines = own.map((t) => `- ${t.slug}: ${t.summary}`);
+  const shown = (k: number) => (k === own.length ? lines : [...lines.slice(0, k), `- … and ${own.length - k} more: \`fin guide\` lists them`]);
+  let k = own.length;
+  while (k > 0 && tokensOf([...head, ...shown(k)].join("\n")) > BLOCK_MAX_TOKENS) k--;
+  return [...head, ...shown(k)].join("\n");
 }
 
 /** The role's prompt as every harness receives it: its text, then its topic block (never a topic's text). */
@@ -120,12 +135,18 @@ export type GuideAnswer =
  */
 export function guide(topics: ReadonlyMap<string, Topic>, role: Role | undefined, topic: string | undefined): Effect.Effect<GuideAnswer, FinError> {
   return Effect.suspend((): Effect.Effect<GuideAnswer, FinError> => {
-    const listed = role === undefined ? [...topics.values()] : topicsOf(role, topics);
+    const listed = role === undefined ? [...new Set(topics.values())] : topicsOf(role, topics);
     if (topic === undefined) {
       return Effect.succeed({ kind: "list", serverVersion: SERVER_VERSION, topics: listed.map(({ slug, title, summary }) => ({ slug, title, summary })) });
     }
     const t = topics.get(topic);
     if (t === undefined) {
+      // §4.4 step 6: a bare slug only packs define (no bare key reaches them) names their qualified
+      // ids, from the topics this caller may see, so a developer pack's stays unknown to an agent.
+      const candidates = topic.startsWith("@") ? [] : [...topics.keys()].filter((k) => k.startsWith("@") && k.slice(k.indexOf(":") + 1) === topic).sort();
+      if (candidates.length > 0) {
+        return Effect.fail(finError("NAME_UNQUALIFIED", `no fin guide topic is named ${topic} without its pack`, { kind: "skill", name: topic, candidates }, `name the topic by its id: ${candidates.join(", ")}`));
+      }
       const slugs = listed.map((x) => x.slug);
       return Effect.fail(finError("GUIDE_TOPIC_UNKNOWN", `no guide topic named ${topic}`, { topic, topics: slugs }, "run `fin guide` for the list, then `fin guide <topic>` with one of its slugs"));
     }
