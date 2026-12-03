@@ -17,7 +17,7 @@ fn builtin_specs_serialise_unchanged() {
 use std::borrow::Cow;
 
 use fin_core::params::lookup::{
-    BuiltinSpecs, Lookup, PinnedSpecs, SpecSource, check_pack_spec, pack_param_type_ok,
+    BuiltinSpecs, Lookup, PinnedRole, PinnedSpecs, SpecSource, check_pack_spec, pack_param_type_ok,
 };
 use fin_core::params::{DefaultValue, ParamSpec, ParamType, Scope, ScopeOf, find, find_in, specs};
 use serde_json::json;
@@ -99,7 +99,10 @@ fn lookup_prefers_builtin_then_pinned() {
         ParamType::Number { min: 0.0, max: 1.0 },
         DefaultValue::Number(0.5),
     )];
-    let pins = PinnedSpecs::new([("blur", fake_blur.as_slice()), (GLOW, glow.as_slice())]);
+    let pins = PinnedSpecs::new([
+        ("blur", PinnedRole::Effect, fake_blur.as_slice()),
+        (GLOW, PinnedRole::Effect, glow.as_slice()),
+    ]);
     let lookup = Lookup::new(pins.clone());
     let radius = find_in(&lookup, &ScopeOf::Effect { kind: "blur" }, "radius").unwrap();
     assert_eq!(
@@ -132,7 +135,11 @@ fn lookup_prefers_builtin_then_pinned() {
 #[test]
 fn pinned_pack_param_found_by_qualified_kind() {
     let glow = glow_specs();
-    let lookup = Lookup::new(PinnedSpecs::new([(GLOW, glow.as_slice())]));
+    let lookup = Lookup::new(PinnedSpecs::new([(
+        GLOW,
+        PinnedRole::Effect,
+        glow.as_slice(),
+    )]));
     let scope = ScopeOf::Effect { kind: GLOW };
     for path in ["radius", "@a/looks:glow.radius"] {
         let spec = find_in(&lookup, &scope, path).unwrap();
@@ -153,7 +160,11 @@ fn pinned_pack_param_found_by_qualified_kind() {
 #[test]
 fn pinned_kind_never_matches_bare() {
     let glow = glow_specs();
-    let lookup = Lookup::new(PinnedSpecs::new([(GLOW, glow.as_slice())]));
+    let lookup = Lookup::new(PinnedSpecs::new([(
+        GLOW,
+        PinnedRole::Effect,
+        glow.as_slice(),
+    )]));
     for kind in ["glow", "@b/looks:glow", "@a/other:glow", "@a/looks:Glow"] {
         assert!(lookup.kind_specs(kind).is_none(), "{kind}");
         let e = find_in(&lookup, &ScopeOf::Effect { kind }, "radius").unwrap_err();
@@ -184,7 +195,12 @@ fn pack_spec_subset_enforced() {
     ];
     for ty in ok {
         assert!(pack_param_type_ok(&ty), "{ty:?}");
-        check_pack_spec(GLOW, &pack_spec(GLOW, "p", ty, none.clone())).unwrap();
+        check_pack_spec(
+            GLOW,
+            PinnedRole::Effect,
+            &pack_spec(GLOW, "p", ty, none.clone()),
+        )
+        .unwrap();
     }
     let refused = [
         ParamType::Time { min: None },
@@ -197,7 +213,12 @@ fn pack_spec_subset_enforced() {
     ];
     for ty in refused {
         assert!(!pack_param_type_ok(&ty), "{ty:?}");
-        let e = check_pack_spec(GLOW, &pack_spec(GLOW, "p", ty, none.clone())).unwrap_err();
+        let e = check_pack_spec(
+            GLOW,
+            PinnedRole::Effect,
+            &pack_spec(GLOW, "p", ty, none.clone()),
+        )
+        .unwrap_err();
         assert_eq!(e.code, "INVALID_OP");
         assert_eq!(e.details["reason"], json!("paramType"), "{e:?}");
         assert_eq!(e.details["path"], json!("@a/looks:glow.p"));
@@ -211,11 +232,11 @@ fn pack_spec_subset_enforced() {
     let mut item = pack_spec(GLOW, "p", number(), none.clone());
     item.scope = Scope::Track;
     for spec in [&other_kind, &misplaced, &dotted, &item] {
-        let e = check_pack_spec(GLOW, spec).unwrap_err();
+        let e = check_pack_spec(GLOW, PinnedRole::Effect, spec).unwrap_err();
         assert_eq!(e.details["reason"], json!("paramScope"), "{spec:?}");
     }
     other_kind.path = owned("@a/looks:glow.p");
-    assert!(check_pack_spec(GLOW, &other_kind).is_err());
+    assert!(check_pack_spec(GLOW, PinnedRole::Effect, &other_kind).is_err());
 }
 
 /// An unpinned pack kind keeps its answer: `PARAM_UNKNOWN {reason: notYet}`, from the
@@ -223,7 +244,11 @@ fn pack_spec_subset_enforced() {
 #[test]
 fn unpinned_pack_kind_still_not_yet() {
     let glow = glow_specs();
-    let lookup = Lookup::new(PinnedSpecs::new([(GLOW, glow.as_slice())]));
+    let lookup = Lookup::new(PinnedSpecs::new([(
+        GLOW,
+        PinnedRole::Effect,
+        glow.as_slice(),
+    )]));
     let scope = ScopeOf::Effect {
         kind: "@acme/fx:glow",
     };
@@ -251,7 +276,7 @@ fn pack_spec_cannot_declare_enabled() {
         ParamType::Number { min: 0.0, max: 1.0 },
         DefaultValue::Number(1.0),
     );
-    let e = check_pack_spec(GLOW, &spec).unwrap_err();
+    let e = check_pack_spec(GLOW, PinnedRole::Effect, &spec).unwrap_err();
     assert_eq!(e.code, "INVALID_OP");
     assert_eq!(e.details["reason"], json!("paramReserved"), "{e:?}");
     assert_eq!(e.details["path"], json!("@a/looks:glow.enabled"));
@@ -268,7 +293,11 @@ fn pinned_kind_enabled_is_kernel_switch() {
         ParamType::Number { min: 0.0, max: 1.0 },
         DefaultValue::Number(1.0),
     ));
-    let lookup = Lookup::new(PinnedSpecs::new([(GLOW, glow.as_slice())]));
+    let lookup = Lookup::new(PinnedSpecs::new([(
+        GLOW,
+        PinnedRole::Effect,
+        glow.as_slice(),
+    )]));
     let scope = ScopeOf::Effect { kind: GLOW };
     for path in ["enabled", "@a/looks:glow.enabled"] {
         let spec = find_in(&lookup, &scope, path).unwrap();
@@ -295,21 +324,25 @@ fn pack_param_name_follows_kind_param_rule() {
     for name in ["a#b", "a\u{7}b", "", long.as_str(), "a.b"] {
         let mut spec = pack_spec(GLOW, "p", number(), DefaultValue::None);
         spec.path = owned(&format!("{GLOW}.{name}"));
-        let e = check_pack_spec(GLOW, &spec).unwrap_err();
+        let e = check_pack_spec(GLOW, PinnedRole::Effect, &spec).unwrap_err();
         assert_eq!(e.code, "INVALID_OP", "{name:?}");
         assert_eq!(e.details["reason"], json!("paramScope"), "{name:?}");
     }
     let ok = "x".repeat(64);
     let mut spec = pack_spec(GLOW, "p", number(), DefaultValue::None);
     spec.path = owned(&format!("{GLOW}.{ok}"));
-    check_pack_spec(GLOW, &spec).unwrap();
+    check_pack_spec(GLOW, PinnedRole::Effect, &spec).unwrap();
 }
 
 /// One spec is found without listing the kind's: built-in and pinned answer alike.
 #[test]
 fn find_spec_answers_one_param() {
     let glow = glow_specs();
-    let lookup = Lookup::new(PinnedSpecs::new([(GLOW, glow.as_slice())]));
+    let lookup = Lookup::new(PinnedSpecs::new([(
+        GLOW,
+        PinnedRole::Effect,
+        glow.as_slice(),
+    )]));
     assert_eq!(
         BuiltinSpecs
             .find_spec("blur", "radius")
@@ -320,4 +353,39 @@ fn find_spec_answers_one_param() {
     assert_eq!(lookup.find_spec(GLOW, "nope"), None);
     assert_eq!(lookup.find_spec("glow", "mode"), None);
     assert!(lookup.has_kind(GLOW) && lookup.has_kind("blur") && !lookup.has_kind("glow"));
+}
+
+const WIPE: &str = "@a/looks:wipe";
+const BARS: &str = "@a/looks:bars";
+
+/// A boolean `enabled` param of a pack kind of `role` (its own, not the effect switch).
+fn own_enabled(kind: &str) -> ParamSpec {
+    pack_spec(kind, "enabled", ParamType::Bool, DefaultValue::Bool(false))
+}
+
+/// Only an effect has the kernel's switch: a transition may declare its own `enabled`, which
+/// the lookup serves and lists as declared.
+#[test]
+fn pinned_transition_may_declare_enabled() {
+    declares_enabled(WIPE, PinnedRole::Transition);
+}
+
+/// As [`pinned_transition_may_declare_enabled`], for a generator.
+#[test]
+fn pinned_generator_may_declare_enabled() {
+    declares_enabled(BARS, PinnedRole::Generator);
+}
+
+fn declares_enabled(kind: &str, role: PinnedRole) {
+    let specs = vec![own_enabled(kind)];
+    check_pack_spec(kind, role, &specs[0]).unwrap();
+    let lookup = Lookup::new(PinnedSpecs::new([(kind, role, specs.as_slice())]));
+    assert_eq!(lookup.find_spec(kind, "enabled"), Some(&specs[0]));
+    assert_eq!(lookup.kind_specs(kind).unwrap(), [&specs[0]]);
+    let found = find_in(&lookup, &ScopeOf::Effect { kind }, "enabled").unwrap();
+    assert_eq!(
+        found.default,
+        DefaultValue::Bool(false),
+        "the pack's own spec"
+    );
 }

@@ -12,6 +12,8 @@
 //! `bool`, `enum`, `color`, `vec2` and `assetRef`; `time`, `rational`, `size` and `text` stay
 //! the kernel's own until a pack needs them.
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::error::CoreError;
@@ -59,25 +61,41 @@ impl SpecSource for BuiltinSpecs {
 /// The specs of pinned pack kinds, each a qualified kind and its owned specs.
 #[derive(Debug, Clone, Default)]
 pub struct PinnedSpecs<'a> {
-    kinds: Vec<(&'a str, &'a [ParamSpec])>,
+    kinds: Vec<(&'a str, PinnedRole, &'a [ParamSpec])>,
+}
+
+/// What a pinned kind is used as (a pin's `kinds[].role`). Only an effect has the kernel's
+/// `enabled` switch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum PinnedRole {
+    Effect,
+    Transition,
+    Generator,
 }
 
 impl<'a> PinnedSpecs<'a> {
-    /// The pinned kinds `kinds`, each `(qualified kind, its specs)`. An entry whose kind is not
-    /// qualified is never served (module docs).
-    pub fn new(kinds: impl IntoIterator<Item = (&'a str, &'a [ParamSpec])>) -> Self {
+    /// The pinned kinds `kinds`, each `(qualified kind, its role, its specs)`. An entry whose
+    /// kind is not qualified is never served (module docs).
+    pub fn new(kinds: impl IntoIterator<Item = (&'a str, PinnedRole, &'a [ParamSpec])>) -> Self {
         PinnedSpecs {
             kinds: kinds.into_iter().collect(),
         }
     }
 
-    /// The specs of qualified kind `kind` but its (refused) `enabled`.
+    /// The specs of qualified kind `kind`; an effect's but its (refused) `enabled`, which is
+    /// the kernel's switch.
     fn of(&self, kind: &str) -> Option<impl Iterator<Item = &ParamSpec>> {
         if !matches!(parse_kind_name(kind), Ok(KindNameParts::Qualified { .. })) {
             return None;
         }
-        let (_, specs) = self.kinds.iter().find(|(k, _)| *k == kind)?;
-        Some(specs.iter().filter(|s| param_of(s) != ENABLED))
+        let (_, role, specs) = self.kinds.iter().find(|(k, _, _)| *k == kind)?;
+        let effect = *role == PinnedRole::Effect;
+        Some(
+            specs
+                .iter()
+                .filter(move |s| !(effect && param_of(s) == ENABLED)),
+        )
     }
 }
 
@@ -144,9 +162,10 @@ pub fn pack_param_type_ok(ty: &ParamType) -> bool {
 /// `INVALID_OP {kind, path}` for a spec pack kind `kind` may not declare: `reason:
 /// paramScope` when it is not scoped to `kind` at a path `<kind>.<param>` whose `<param>` is a
 /// kind-param name (1 to 64 bytes, no `.`, `#` or control character:
-/// `ops::util::kind_params`); `reason: paramReserved` for `enabled`, every effect's own
-/// switch; `reason: paramType` for a type outside the pack subset (Decision 2).
-pub fn check_pack_spec(kind: &str, spec: &ParamSpec) -> Result<(), CoreError> {
+/// `ops::util::kind_params`); `reason: paramReserved` for an effect's `enabled`, every
+/// effect's own switch (a transition or generator may declare one); `reason: paramType` for a
+/// type outside the pack subset (Decision 2).
+pub fn check_pack_spec(kind: &str, role: PinnedRole, spec: &ParamSpec) -> Result<(), CoreError> {
     let path = spec.path.as_ref();
     let param = path.strip_prefix(kind).and_then(|p| p.strip_prefix('.'));
     let scoped = matches!(&spec.scope, Scope::Effect { kind: k } if k == kind)
@@ -160,7 +179,7 @@ pub fn check_pack_spec(kind: &str, spec: &ParamSpec) -> Result<(), CoreError> {
                 )),
         );
     }
-    if param == Some(ENABLED) {
+    if role == PinnedRole::Effect && param == Some(ENABLED) {
         return Err(CoreError::new(
             "INVALID_OP",
             format!("{path}: enabled is every effect's own switch"),

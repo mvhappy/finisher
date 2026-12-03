@@ -230,12 +230,13 @@ pub(super) fn find<'s>(
         .strip_prefix(kind)
         .and_then(|p| p.strip_prefix('.'))
         .unwrap_or(param);
-    if name == "enabled" && !is_kind(kind) {
-        // A pinned kind's switch is the kernel's, never a spec its pack declares.
-        return Ok(&PACK_ENABLED);
-    }
     if let Some(s) = src.find_spec(kind, name) {
         return Ok(s);
+    }
+    if name == "enabled" {
+        // A pinned effect's switch is the kernel's, never a spec its pack declares (the
+        // lookup serves none); a transition or generator without its own has this one.
+        return Ok(&PACK_ENABLED);
     }
     let specs = src.kind_specs(kind).unwrap_or_default();
     let candidates: Vec<String> = specs.iter().map(|s| show(param_of(s))).collect();
