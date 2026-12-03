@@ -146,6 +146,22 @@ describe("layer sources", () => {
     expect(offer.get("@acme/off")?.narrowedBy).toEqual([{ by: "server" }, { by: "managed", kind: "captionStyles" }]);
   });
 
+  test("an off plugin's manifest that did not read is read again at the next build (8I review)", async () => {
+    const rows = [row("@acme/brand", "registry"), row("@acme/off", "registry", { enabled: false })];
+    let failing = true;
+    const { s } = sources({
+      rows: () => rows,
+      factsOfRow: async (r) => {
+        if (r.id === "@acme/off" && failing) throw Object.assign(new Error("store busy"), { code: "PLUGIN_MANIFEST_INVALID" });
+        return facts({ kinds: ["captionStyles"] });
+      },
+    });
+    writeJson(join(sd, "managed-settings.json"), { customise: { forbid: { kinds: ["captionStyles"] } } });
+    expect((await s.build()).snapshot.offKinds).toBeUndefined();
+    failing = false;
+    expect((await s.build()).snapshot.offKinds).toEqual({ "@acme/off": ["captionStyles"] });
+  });
+
   test("saved_prompts_and_trusted_project_prompts", async () => {
     const { s } = sources({ prompts: (projectId, dir) => ({ settings: ["mine"], project: projectId === "p1" && dir === "/p1" ? ["theirs"] : [], bundle: ["rough-cut"] }) });
     const plain = (await s.build()).snapshot;

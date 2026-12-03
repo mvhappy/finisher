@@ -282,6 +282,8 @@ export class LayerSources {
     if ((managedNow.forbid?.kinds?.length ?? 0) > 0 && managedNow.unreadable !== true) {
       for (const r of rows.filter((x) => !x.enabled || x.state === "revoked")) {
         const facts = await this.#factsOf(r, installedBy.byApp(r) ? "bundled" : "plugin", []);
+        // Not read now: this snapshot is not kept, so the next build reads it again (as a pack above).
+        if (facts === undefined) failed = true;
         if (facts?.kinds !== undefined) offKinds[r.id] = facts.kinds;
       }
     }
