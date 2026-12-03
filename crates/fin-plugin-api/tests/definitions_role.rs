@@ -3,7 +3,7 @@
 //! sees (`test/agent-roles-rust.test.ts` reads the same table), the hash is RFC 8785's, and the
 //! type exports a JSON Schema for `@finisher/core-types`.
 
-mod definitions_corpus;
+use crate::definitions_corpus;
 
 use definitions_corpus::{Kind, bundled, cases};
 use fin_plugin_api::canonical_sha256;

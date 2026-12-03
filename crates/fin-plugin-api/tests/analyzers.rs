@@ -1,6 +1,6 @@
 //! The `analyzers` contribution (plan 8C Task 4; pl §4.2, §8.1; Decisions 13, 19, 21, 24).
 
-mod support;
+use crate::support;
 
 use fin_core::analysis::BuiltinArtifactKind;
 use fin_plugin_api::features::legacy_features;

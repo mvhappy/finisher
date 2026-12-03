@@ -3,7 +3,7 @@
 //! they show, in a fenced block or in backticks, is a real invocation, parsed against
 //! `fin schema commands` (as finisherd's fix strings are, readiness audit CLI-5).
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 

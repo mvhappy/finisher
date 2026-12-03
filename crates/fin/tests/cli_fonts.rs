@@ -3,7 +3,7 @@
 //! a finisherd — the built-in catalog for `ls`'s budget, and test catalogs over a loopback
 //! font server (test-hooks build) for fetching, catalog pins and repins. No internet.
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use support::fontserver::{self, CatalogFile, FontServer, sha256};

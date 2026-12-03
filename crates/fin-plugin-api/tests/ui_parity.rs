@@ -3,7 +3,7 @@
 //! cannot call is `UI_AGENT_PARITY {surface, command}`, for every source; op targets (handles,
 //! inspectors, editors) never breach.
 
-mod support;
+use crate::support;
 
 use fin_plugin_api::{Invalid, SourceClass};
 use serde_json::{Value, json};

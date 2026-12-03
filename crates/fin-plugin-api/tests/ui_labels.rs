@@ -2,7 +2,7 @@
 //! tool, a handle or a rail item without a `label` key is `UI_LABEL_MISSING {surface}`; an
 //! overlay mapping without a `label` projection is a warning (`overlayUnlabelled {surface}`).
 
-mod support;
+use crate::support;
 
 use fin_plugin_api::validate::ui::labels::warnings;
 use serde_json::{Value, json};

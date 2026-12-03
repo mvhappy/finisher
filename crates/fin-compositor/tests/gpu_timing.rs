@@ -7,7 +7,7 @@
 
 #![cfg(not(target_os = "wasi"))]
 
-mod common;
+use crate::common;
 
 use common::pictures::picture_cases;
 use fin_compositor::testing::Driver;

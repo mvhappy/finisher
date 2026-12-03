@@ -2,7 +2,7 @@
 //! `settings`, `profiles` and `suggestions` contributions, the layer document and the project
 //! file, and the checks validation runs on them once a host consumes the kinds.
 
-mod support;
+use crate::support;
 
 use fin_plugin_api::customise::{CustomiseDoc, ProjectCustomise};
 use fin_plugin_api::features::Feature;

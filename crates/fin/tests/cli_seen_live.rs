@@ -6,7 +6,7 @@
 //! same write commits. A person's write is judged the same way (Task 8): from the cursor its
 //! reads keep in `fin-config.json`, sent as `seenRev`; `fin log` is one of those reads (#688).
 
-mod support;
+use crate::support;
 
 use std::path::Path;
 
