@@ -73,7 +73,8 @@ describe("the shipped resources", () => {
     const before = f.snapshot();
     await run(s.plugins.syncBundled());
     expect(f.snapshot()).toEqual(before);
-    expect(s.rows().length).toBe(2);
+    // One install row per bundled pack, from the first start only.
+    expect(s.rows().length).toBe(status.plugins.length);
     expect(f.storeDirs(ID).length).toBe(1);
   });
 
