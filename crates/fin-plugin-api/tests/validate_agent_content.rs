@@ -4,14 +4,12 @@
 //! refuses the key (`PLUGIN_CONTRIBUTION_UNSUPPORTED`). `rubrics` stay unsupported until
 //! sub-project 10.
 
-mod definitions_corpus;
-mod support;
+use crate::definitions_corpus;
+use crate::support;
 
 use definitions_corpus::{Kind, with_patch};
 use fin_plugin_api::features::Feature;
-use fin_plugin_api::{
-    ContributionKind as K, Invalid, Manifest, SourceClass, ValidateCtx, host_features,
-};
+use fin_plugin_api::{ContributionKind as K, Invalid, Manifest, SourceClass, ValidateCtx};
 use serde_json::{Value, json};
 use support::{MemFiles, check_with, ctx, fixture, reasons, set};
 
@@ -89,17 +87,14 @@ fn rubrics_still_unsupported() {
 
 #[test]
 fn kinds_still_unsupported_without_feature() {
-    // This host has no `kind:roles|prompts|skills` yet (Tasks 9 to 11 add them): the keys are
-    // refused by presence, and their files are not read.
+    // A host without `kind:roles|prompts|skills` (an older one, or this one before Tasks 9 to 11
+    // added each): the keys are refused by presence, and their files are not read.
+    let mut older = ctx(SourceClass::Registry);
     for k in KINDS {
-        assert!(
-            !host_features().contains(&Feature::Kind(k).id()),
-            "{}",
-            k.key()
-        );
+        older.features.remove(&Feature::Kind(k).id());
     }
     let (v, files) = pack();
-    let errs = errors(&v, &files, &ctx(SourceClass::Registry));
+    let errs = errors(&v, &files, &older);
     let unsupported: Vec<_> = errs
         .iter()
         .filter(|e| e.code == "PLUGIN_CONTRIBUTION_UNSUPPORTED")
@@ -116,7 +111,7 @@ fn kinds_still_unsupported_without_feature() {
     // A bad role in it is not reported: the kind is not consumed.
     let files = files.with("roles/editor.json", b"{");
     assert!(
-        errors(&v, &files, &ctx(SourceClass::Registry))
+        errors(&v, &files, &older)
             .iter()
             .all(|e| e.code != "PLUGIN_MANIFEST_INVALID")
     );

@@ -4,7 +4,7 @@
 //! session reaches its own children only. Against a real `finisherd` whose sessions run on the
 //! scripted `fake` harness (`support::agent_host`, the test-hooks fin-node binary).
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use support::agent_host::AgentHost;

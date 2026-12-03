@@ -1,7 +1,7 @@
 //! Menus, keybindings, keymaps, chords, reserved chords and trust actions (plan 8K Task 5;
 //! first-class spec §3.8, §5.5, §5.16).
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 

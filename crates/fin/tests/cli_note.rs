@@ -5,7 +5,7 @@
 //! server writes the file); a note is no project write, so `--idem-key` and `--dry-run` are the
 //! flag guard's `USAGE`. The notes show in `fin context`.
 
-mod support;
+use crate::support;
 
 use std::io::Write;
 use std::path::Path;

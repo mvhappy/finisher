@@ -302,7 +302,10 @@ fn a_sandboxed_worker_cannot_exec() {
 #[test]
 fn media_look_renders_under_the_worker_profile_and_finds_no_gpu_on_a_vm() {
     let test = "media_look_renders_under_the_worker_profile_and_finds_no_gpu_on_a_vm";
-    if !seatbelt(test) || !gpu_or_skip(test) {
+    // On a VM the confined result is asserted whether or not the unconfined control has an
+    // adapter (#228: the degraded result is required there).
+    let vm = on_a_vm();
+    if !seatbelt(test) || (!vm && !gpu_or_skip(test)) {
         return;
     }
     let fx = Fixture::new();
@@ -334,7 +337,7 @@ fn media_look_renders_under_the_worker_profile_and_finds_no_gpu_on_a_vm() {
     );
     p.send(&HostMsg::Start(start));
     let run = p.drive(no_calls);
-    if on_a_vm() {
+    if vm {
         let e = run.error();
         assert_eq!(e.code, "GPU_UNAVAILABLE", "{e:?}");
         assert!(!e.message.contains("Operation not permitted"), "{e:?}");
@@ -570,11 +573,13 @@ fn a_confined_media_worker_keeps_videotoolbox_on_hardware_and_loses_it_on_a_vm()
     let job = server.job();
     let open = capabilities(&server, &job, false, &worker_env());
     let vt = |c: &serde_json::Value| c["codecs"].to_string().contains("\"videotoolbox\"");
-    if !vt(&open) {
-        eprintln!("{test}: skipped, no VideoToolbox here");
-        return;
-    }
+    // On a VM the confined report is asserted whatever the unconfined one lists (#228: the
+    // degraded result is required there).
     if !on_a_vm() {
+        if !vt(&open) {
+            eprintln!("{test}: skipped, no VideoToolbox here");
+            return;
+        }
         let confined = capabilities(&server, &job, true, &worker_env());
         assert!(
             vt(&confined),
@@ -686,7 +691,9 @@ fn h264_proxy(
 #[test]
 fn videotoolbox_proxies_under_the_worker_profile_on_hardware_and_is_absent_on_a_vm() {
     let test = "videotoolbox_proxies_under_the_worker_profile_on_hardware_and_is_absent_on_a_vm";
-    if !seatbelt(test) || !gpu_or_skip(test) {
+    // On a VM the confined result is asserted whatever the unconfined control does (#228).
+    let vm = on_a_vm();
+    if !seatbelt(test) || (!vm && !gpu_or_skip(test)) {
         return;
     }
     // A real H.264 clip, made by the OS encoder (VideoToolbox) outside the sandbox.
@@ -701,12 +708,7 @@ fn videotoolbox_proxies_under_the_worker_profile_on_hardware_and_is_absent_on_a_
     };
     std::fs::write(&clip, fin_codecs::fixture::pattern_clip(&spec).unwrap()).unwrap();
     let server = Server::new();
-    let open = h264_proxy(&clip, &server, false, &[]).expect("the unconfined proxy");
-    if open.backend != "videotoolbox" {
-        eprintln!("{test}: skipped, {open:?}");
-        return;
-    }
-    if on_a_vm() {
+    if vm {
         match h264_proxy(&clip, &server, true, &vm_env()) {
             Err(code) => assert_eq!(code, "CODEC_UNAVAILABLE"),
             Ok(r) => {
@@ -717,6 +719,11 @@ fn videotoolbox_proxies_under_the_worker_profile_on_hardware_and_is_absent_on_a_
                 assert!(!r.fell_back.is_empty(), "{r:?}");
             }
         }
+        return;
+    }
+    let open = h264_proxy(&clip, &server, false, &[]).expect("the unconfined proxy");
+    if open.backend != "videotoolbox" {
+        eprintln!("{test}: skipped, {open:?}");
         return;
     }
     let confined = h264_proxy(&clip, &server, true, &[]).expect("the confined proxy");

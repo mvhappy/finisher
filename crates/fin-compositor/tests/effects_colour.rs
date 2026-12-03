@@ -3,7 +3,7 @@
 //! as it is. The 4C defaults render bit-identically to no effect; the GPU is within T1 of the
 //! reference over a sweep of each parameter.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

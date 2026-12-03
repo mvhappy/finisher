@@ -5,8 +5,8 @@
 //! `SKIPPED <test>: <reason>` and pass when Node or fin-node is missing, unless
 //! `FIN_REQUIRE_SERVER=1`.
 
-mod support;
-mod tagged;
+use crate::support;
+use crate::tagged;
 
 use std::path::{Path, PathBuf};
 

@@ -4,7 +4,7 @@
 //! plan checks the signed range against the manifest's strictly, and a listing carries
 //! `nodeExcluded` exactly as the plan's `PLUGIN_NODE_VERSION` details.
 
-mod support;
+use crate::support;
 
 use fin_plugin_api::{Manifest, PluginId, SourceClass};
 use fin_registry::plan::{InstallPlan, PlanInput, PlanRequest, make_plan};
