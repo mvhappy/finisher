@@ -327,8 +327,8 @@ impl Store {
                 .map_err(|e| RegistryError::io("stat", &hidden, e))?
                 .file_type()
                 .is_symlink();
-            remove_tree(&hidden);
-            if linked {
+            // Either check seeing a link fails the removal before any purge.
+            if remove_tree(&hidden) || linked {
                 return Err(RegistryError::io(
                     "remove",
                     dir,
@@ -535,20 +535,23 @@ fn tree_hash_of(p: &Path) -> Option<String> {
 }
 
 /// Deletes the directory `p`, never following a symbolic link: a link is unlinked and what it
-/// points at stays as it was.
-pub(super) fn remove_tree(p: &Path) {
+/// points at stays as it was. Returns whether `p` was a link (callers that only clean up may
+/// ignore it).
+pub(super) fn remove_tree(p: &Path) -> bool {
     match fs::symlink_metadata(p) {
         Ok(m) if m.file_type().is_symlink() => {
             // A link to a directory is a directory entry on Windows, a file elsewhere.
             if fs::remove_file(p).is_err() {
                 let _ = fs::remove_dir(p);
             }
+            true
         }
         Ok(_) => {
             let _ = set_read_only(p, false);
             let _ = fs::remove_dir_all(p);
+            false
         }
-        Err(_) => {}
+        Err(_) => false,
     }
 }
 

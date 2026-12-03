@@ -36,3 +36,20 @@ fn cleanup_never_follows_a_link() {
         assert_eq!(mode(&target.join(f)), 0o444, "{f} keeps its mode");
     }
 }
+
+/// Re-review 5: the delete says when what it was given was a link it unlinked (a folder swapped
+/// for one after the removal's own check), so the removal fails instead of reporting it gone.
+#[test]
+fn cleanup_reports_an_unlinked_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let target = tmp.path().join("target");
+    fs::create_dir_all(&target).unwrap();
+    let link = tmp.path().join(".tmp-rm-x");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    assert!(remove_tree(&link), "a link is reported");
+    assert!(target.is_dir());
+    let real = tmp.path().join(".tmp-rm-y");
+    fs::create_dir_all(real.join("sub")).unwrap();
+    assert!(!remove_tree(&real), "a folder is not");
+    assert!(!real.exists());
+}
