@@ -128,7 +128,7 @@ export function customiseWiring(d: CustomiseWiringDeps): Customise {
   // An analysis resolves the open project (`project`): its project file is read from the open folder.
   setAnalyzerOffer((projectId) => Effect.map(enablement.offer(projectId, "open"), (o) => (id: string) => (o.kindForbidden("analyzers") ? kindRefused(projectId, bareId(id), "analyzers") : refusal(projectId, o.get(id)))));
   // A kind `managed` forbids, where it is served without an offer (Task 11c): font catalogs (from the
-  // next sync: this one, then each plugin change) and the agents' roles, prompts and skills.
+  // next sync: this one, each plugin change and each `fonts.*` read) and the agents' roles, prompts and skills.
   const forbiddenNow = (kind: string): boolean => kindForbidden({ managed: sources.managedNow() }, kind);
   d.plugins.content.useForbiddenKinds(forbiddenNow);
   Effect.runFork(d.plugins.content.sync());

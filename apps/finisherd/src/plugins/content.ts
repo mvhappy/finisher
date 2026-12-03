@@ -358,7 +358,7 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
     useOffer: (check: OfferCheck): void => {
       offer = check;
     },
-    /** Serves no font catalog while `kind` says `fontCatalogs` is forbidden, from the next sync (`customise/wiring.ts`). */
+    /** Serves no font catalog while `kind` says `fontCatalogs` is forbidden, from the next sync (`customise/wiring.ts`; the `fonts.*` RPCs sync first, `media/rpc.ts`). */
     useForbiddenKinds: (kind: (k: string) => boolean): void => {
       forbidden = kind;
     },

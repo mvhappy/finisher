@@ -40,6 +40,9 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
   const serverData = admin.control.serverData;
   // #365: an agent's look answer names no file in the held folder.
   const heldRoots = serverData === undefined ? [] : heldFramesRoots(serverData);
+  // 8I Task 11c review: the plugin packs' font catalogs are synced before a fonts read, so a
+  // `fontCatalogs` kind `managed` forbade since the last sync is gone from it (a no-op otherwise).
+  const freshFonts = <A, E>(read: Effect.Effect<A, E>): Effect.Effect<A, E> => Effect.andThen(plugins.content.sync(), read);
   return handlersOf({
     // Protocol 2, beneath the project's folder for a principal with roots, `as: "matte"`, an
     // SVG checked in `media.svgCheck`'s throwaway worker and its unpinned fonts refused (`handlers-asset.ts`).
@@ -100,12 +103,12 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
         "asset.reprobe",
         withMeta(options, (m) => reprobe({ ...mediaDeps, registry, capabilities: capabilitiesOf, projects, mediaProbes }, chainOf(options)?.principal, ownerOf(options), m, req)),
       ),
-    "fonts.catalog": () => guard("fonts.catalog", fonts.catalog()),
-    "fonts.status": () => guard("fonts.status", fonts.status()),
+    "fonts.catalog": () => guard("fonts.catalog", freshFonts(fonts.catalog())),
+    "fonts.status": () => guard("fonts.status", freshFonts(fonts.status())),
     // `pinned` needs the project open (its pins are the engine's): opened on demand.
     "fonts.fetch": (req) =>
-      guard("fonts.fetch", Effect.andThen(req.pinned === undefined ? Effect.void : registry.ensure(req.pinned), fonts.fetch(req))),
+      guard("fonts.fetch", freshFonts(Effect.andThen(req.pinned === undefined ? Effect.void : registry.ensure(req.pinned), fonts.fetch(req)))),
     "fonts.plan": ({ projectId, branch, ops, schemaVersion, minSchemaVersion }) =>
-      guard("fonts.plan", registry.fontsPlan(projectId, branch, ops, { schemaVersion, minSchemaVersion })),
+      guard("fonts.plan", freshFonts(registry.fontsPlan(projectId, branch, ops, { schemaVersion, minSchemaVersion }))),
   });
 };
