@@ -3,7 +3,7 @@
 //! sent again with `expect` from the dry run. Without a terminal and without `--yes` it refuses;
 //! under an agent credential `fin` refuses first (exit 7) and sends nothing.
 
-mod support;
+use crate::support;
 
 use std::io::Write as _;
 use std::process::Stdio;

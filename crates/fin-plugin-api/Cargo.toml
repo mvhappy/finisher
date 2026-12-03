@@ -4,6 +4,9 @@ version = "0.0.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+# The integration tests are one binary, tests/all.rs (#1047); scripts/check-test-binaries.mjs
+# fails a tests/*.rs that no [[test]] below compiles.
+autotests = false
 publish = false
 description = "Plugin manifests, permissions, risks, licence classes, the plugin protocol types and their validation (pure: no I/O, clock or randomness; builds for wasm32)."
 
@@ -23,3 +26,12 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 # A model file set's digest (plan 8C Decision 10); pure Rust, already in the tree.
 sha2 = "0.11"
 spdx = { version = "0.13", default-features = false }
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+# Its own binary: scripts/gates.mjs runs it by name (`--test manifest_freeze`).
+[[test]]
+name = "manifest_freeze"
+path = "tests/manifest_freeze.rs"

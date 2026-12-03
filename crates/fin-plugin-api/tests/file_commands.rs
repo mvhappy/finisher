@@ -5,7 +5,7 @@
 //! needs its permission. The kind is consumable only once the host announces
 //! `kind:fileCommands` (Task 7), so these tests validate against a feature set holding it.
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 

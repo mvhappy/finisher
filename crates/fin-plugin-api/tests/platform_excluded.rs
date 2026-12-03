@@ -1,7 +1,7 @@
 //! #481: whether a package's platforms exclude this host, the one check behind the validator's
 //! `PLUGIN_PLATFORM {platforms, platform}` and registry search's `Listing.platformExcluded`.
 
-mod support;
+use crate::support;
 
 use fin_plugin_api::{Platform, PluginKind, SourceClass, ValidateCtx, platform_excluded};
 use serde_json::json;

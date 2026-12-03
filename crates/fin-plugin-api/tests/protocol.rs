@@ -3,7 +3,7 @@
 //! the manifest's `commands` (host API 1.1), `hooks` (1.2, 7F Task 9) and `formatTemplates`
 //! (1.3, 6E Task 2b) contributions parse and validate; `@pub/pack:name` references parse.
 
-mod support;
+use crate::support;
 
 use std::fmt::Debug;
 

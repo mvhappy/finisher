@@ -4,7 +4,7 @@
 //! A second `--undo` goes one refresh further back; with none left the server's
 //! `nothingToUndo` is the answer. Under an agent credential `fin` refuses first (exit 7).
 
-mod support;
+use crate::support;
 
 use std::io::Write as _;
 use std::process::Stdio;

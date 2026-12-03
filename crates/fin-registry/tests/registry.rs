@@ -1,7 +1,7 @@
 //! Local-folder registries (8A Task 7): roots at add time, search, yanks, kept trust,
 //! staleness and rolled-back folders.
 
-mod support;
+use crate::support;
 
 use std::path::{Path, PathBuf};
 

@@ -4,8 +4,8 @@
 //! refuses the key (`PLUGIN_CONTRIBUTION_UNSUPPORTED`). `rubrics` stay unsupported until
 //! sub-project 10.
 
-mod definitions_corpus;
-mod support;
+use crate::definitions_corpus;
+use crate::support;
 
 use definitions_corpus::{Kind, with_patch};
 use fin_plugin_api::features::Feature;
