@@ -26,9 +26,12 @@ pub(super) fn first_duplicate(text: &str) -> Option<String> {
 /// parent, and everything not listed is guarded (review of 196194109: a menu's `action`, a
 /// tool's `keybinding` and a button's `url` deep in a declarative tree are all read by checks).
 /// - schemas: a command's and a file command's `args`, an analyzer's `params` and
-///   `artifactSchema`, a slot's `schema`, a UI surface's `state` (status items, panes, cards);
-/// - free values: an analyzer's `defaults`, a setting's `default`, one setting's value in a
-///   profile's or a suggestion's `values` (the setting keys themselves are guarded).
+///   `artifactSchema`, a slot's `schema`, the `state` of a status item, a pane and a card (by
+///   name, so another or a later surface stays guarded);
+/// - free values: an analyzer's `defaults`, a setting's `default`.
+///
+/// A profile's or suggestion's `values` are not opaque: a structured value there is read by
+/// name (`defaults.provider.<capability>`'s `provider` and `model`).
 pub const DUPLICATE_KEY_OPAQUE: &[&str] = &[
     "/contributes/commands/*/args",
     "/contributes/fileCommands/*/args",
@@ -37,9 +40,9 @@ pub const DUPLICATE_KEY_OPAQUE: &[&str] = &[
     "/contributes/analyzers/*/defaults",
     "/contributes/slots/*/schema",
     "/contributes/settings/*/default",
-    "/contributes/profiles/*/values/*",
-    "/contributes/suggestions/*/values/*",
-    "/contributes/ui/surfaces/*/*/state",
+    "/contributes/ui/surfaces/statusItems/*/state",
+    "/contributes/ui/surfaces/panes/*/state",
+    "/contributes/ui/surfaces/cards/*/state",
 ];
 
 /// Whether `at`'s segments start with `pattern`'s (`*` matching any one).

@@ -653,6 +653,28 @@ fn duplicate_trust_fields_in_contributions_refused() {
             r#"{"formatTemplates":[],"formatTemplates":["a.json"]}"#,
             "/contributes/formatTemplates",
         ),
+        // Re-review 3: a structured setting value read by name (a provider default).
+        (
+            r#"{"profiles":[{"name":"a","title":"t","values":{"defaults.provider.generate:image":{"provider":"@acme/a:gen","provider":"@acme/b:gen","model":"m"}}}]}"#,
+            "/contributes/profiles/0/values/defaults.provider.generate:image/provider",
+        ),
+        (
+            r#"{"profiles":[{"name":"a","title":"t","values":{"defaults.provider.generate:image":{"provider":"@acme/a:gen","model":"m","model":"n"}}}]}"#,
+            "/contributes/profiles/0/values/defaults.provider.generate:image/model",
+        ),
+        (
+            r#"{"suggestions":[{"title":"t","values":{"defaults.provider.generate:image":{"provider":"@acme/a:gen","provider":"@acme/b:gen","model":"m"}}}]}"#,
+            "/contributes/suggestions/0/values/defaults.provider.generate:image/provider",
+        ),
+        (
+            r#"{"suggestions":[{"title":"t","values":{"defaults.provider.generate:image":{"provider":"@acme/a:gen","model":"m","model":"n"}}}]}"#,
+            "/contributes/suggestions/0/values/defaults.provider.generate:image/model",
+        ),
+        // A UI surface without a state schema stays guarded (only the listed `state`s are opaque).
+        (
+            r#"{"ui":{"surfaces":{"badges":[{"id":"b","for":"asset","state":{"x":1,"x":2}}]}}}"#,
+            "/contributes/ui/surfaces/badges/0/state/x",
+        ),
     ] {
         let got = duplicate_at(&with_contributes(c));
         if got.as_deref() != Some(at) {
@@ -671,8 +693,7 @@ fn duplicate_trust_fields_in_contributions_refused() {
         r#"{"slots":[{"name":"a","on":"item","maxBytes":1,"schema":{"type":"string","type":"object"}}]}"#,
         r#"{"analyzers":[{"id":"a","params":{"type":"string","type":"object"},"artifactSchema":{"x":1,"x":2},"defaults":{"y":1,"y":2}}]}"#,
         r#"{"settings":[{"key":"a","default":{"z":1,"z":2}}]}"#,
-        r#"{"profiles":[{"name":"a","title":"t","values":{"k":{"z":1,"z":2}}}]}"#,
-        r#"{"ui":{"surfaces":{"panes":[{"id":"p","title":"t","tree":[],"state":{"type":"string","type":"object"}}],"cards":[{"for":"a","tree":[],"state":{"type":"string","type":"object"}}]}}}"#,
+        r#"{"ui":{"surfaces":{"statusItems":[{"id":"s","label":"l","state":{"type":"string","type":"object"}}],"panes":[{"id":"p","title":"t","tree":[],"state":{"type":"string","type":"object"}}],"cards":[{"for":"a","tree":[],"state":{"type":"string","type":"object"}}]}}}"#,
     ] {
         assert_eq!(duplicate_at(&with_contributes(c)), None, "{c}");
     }
