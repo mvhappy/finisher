@@ -13,6 +13,8 @@
     "./images": "./src/images.ts",
     "./errors": "./src/error-catalogue.ts",
     "./error-class": "./src/generated/error-class.ts",
+    "./customise-keys": "./src/generated/customise-keys.ts",
+    "./panel": "./src/panel/index.ts",
     "./errors.json": "./errors.json"
   },
   "engines": {

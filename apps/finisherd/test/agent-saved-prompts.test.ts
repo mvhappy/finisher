@@ -275,7 +275,7 @@ describe("saved prompts", () => {
 
   test("param names are not Object.prototype members; inherited values are not given", () => {
     for (const name of ["constructor", "toString", "valueOf", "hasOwnProperty"]) {
-      expect(() => loadPrompt(prompt("t", { template: `{{${name}}}`, params: [{ name, type: "string" }] }), "test", BUNDLED_ROLES), name).toThrow(expect.objectContaining({ details: expect.objectContaining({ field: `params.${name}` }) }));
+      expect(() => loadPrompt(prompt("t", { template: `{{${name}}}`, params: [{ name, type: "string" }] }), "test", BUNDLED_ROLES), name).toThrow(expect.objectContaining({ details: expect.objectContaining({ field: "params[0].name", problem: "prototypeName" }) }));
     }
     const p = loadPrompt(prompt("t", { template: "{{count}}", params: [{ name: "count", type: "int" }] }), "test", BUNDLED_ROLES);
     expect(() => expand(p, Object.create({ count: 3 }))).toThrow(expect.objectContaining({ details: expect.objectContaining({ field: "count", reason: "required" }) }));

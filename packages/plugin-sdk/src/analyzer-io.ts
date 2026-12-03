@@ -23,7 +23,7 @@ export const ANALYZE_KIND_VERSION = 1;
 export const MAX_OUTPUT_BYTES = 64 << 20;
 
 /** Windows device names (`fin_plugin_api::manifest::RESERVED_DEVICE_NAMES`): no output's stem. */
-const DEVICE_NAMES: ReadonlySet<string> = new Set(["con", "prn", "aux", "nul", ...[1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((n) => [`com${n}`, `lpt${n}`])]);
+export const DEVICE_NAMES: ReadonlySet<string> = new Set(["con", "prn", "aux", "nul", ...[1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((n) => [`com${n}`, `lpt${n}`])]);
 
 /**
  * Whether `name` is a plain output name (`fin_plugin_api::protocol::output_name_ok`):
@@ -136,6 +136,11 @@ export function readWhole(files: Files, handle: string, path: string, cap: numbe
 export function writeOutput(files: Files, name: string, bytes: Uint8Array): void {
   if (!outputNameOk(name)) throw outputError("name", name, `${JSON.stringify(name)} is not a plain output name`);
   if (bytes.length > MAX_OUTPUT_BYTES) throw outputError("size", name, `an output of ${bytes.length} bytes passes ${MAX_OUTPUT_BYTES}`, { bytes: bytes.length, max: MAX_OUTPUT_BYTES });
+  writeWhole(files, name, bytes);
+}
+
+/** `out/<name>` written whole and synced, an earlier file or a link there replaced; the name and size are the caller's to check (a file command's own rules). */
+export function writeWhole(files: Files, name: string, bytes: Uint8Array): void {
   // `out/` is the job's, not the attempt's: an earlier attempt's file is replaced, a link
   // unlinked (never followed).
   if (files.list("out", "").some((e) => e.name === name)) files.remove("out", name);

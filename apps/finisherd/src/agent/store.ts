@@ -35,7 +35,7 @@ import { DbLedger, type SessionBranchState, SessionReviews, SessionRoleRecords, 
 import { storedForm, ToolCallSource } from "./tool-call.ts";
 export type { Appended, Applied, NewApproval, NewNode, NewSession, OutboxEffect, OutboxItem, Recovery, RunStart, SessionQuery } from "./store-rows.ts";
 export type { SessionBranchState, SessionTx, SessionTryRow, TxOutcome } from "./store-tables.ts";
-registerChain("agent", [...AGENT_MIGRATIONS], { formatVersion: 22, minReaderVersion: 22 });
+registerChain("agent", [...AGENT_MIGRATIONS], { formatVersion: 24, minReaderVersion: 23 });
 
 const DAY_MS = 86_400_000;
 /** `agents.retentionDays` default (Decision 4). */

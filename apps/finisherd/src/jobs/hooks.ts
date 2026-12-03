@@ -1,6 +1,6 @@
 // A kind's hooks (5C-1 plan Decision 40; 9b review B1, M3): `prepare` before any process and
 // `onSucceeded` after the whole group is gone. Each runs as a fiber of the engine's context,
-// bounded by `hookTimeoutS` (60 s, or a function of the params: `hookTimeoutOf`) and interrupted by a stop request (`prepare`) or a
+// bounded by `hookTimeoutS` (60 s, or a function of the params: `hookTimeoutOf`; `Infinity`: no bound) and interrupted by a stop request (`prepare`) or a
 // simulated crash. A hook reaches the job's files only through `ctx.open` (`openMapped`: no
 // link, FIFO or hard link is ever opened), and before `onSucceeded` the job directory is
 // checked for anything a worker planted (`checkNoLinks`, then `checkTree`).
@@ -9,6 +9,7 @@ import { Cause, Effect, Exit, Fiber } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import { checkNoLinks, type JobDirs, jobDirs } from "./files.ts";
 import { checkTree, openMapped } from "./fsafe.ts";
+import { plantedError } from "./planted.ts";
 import { helperNames } from "./helpers.ts";
 import { type KindSpec, resolveOrFn } from "./kinds.ts";
 import type { RunControl } from "./run-control.ts";
@@ -19,18 +20,20 @@ import { materialiseJobOf } from "./materialiser.ts";
 export const DEFAULT_HOOK_TIMEOUT_S = 60;
 
 /**
- * A kind's hook bound for a job of `params` (`KindSpec.hookTimeoutS`, a number or a function of
- * the params; 6E Task 13): what `prepare`, `onSucceeded` and `resourceHealthy` run under. A
- * function that throws or answers anything but a positive finite number gives the default.
+ * A kind's bound of `hook` for a job of `params` (`KindSpec.hookTimeoutS`, a number or a function
+ * of the params; 6E Task 13). Per hook (`{prepare, onSucceeded}`, 8L #938: a file job stages its
+ * input under a bound and commits under none), `resourceHealthy` takes `prepare`'s. A function
+ * that throws or answers anything but a positive number gives the default; `Infinity` is no bound.
  */
-export function hookTimeoutOf(kind: Pick<KindSpec, "hookTimeoutS">, params: unknown): number {
+export function hookTimeoutOf(kind: Pick<KindSpec, "hookTimeoutS">, params: unknown, hook: "prepare" | "onSucceeded" | "resourceHealthy"): number {
   let v: unknown;
   try {
     v = resolveOrFn(kind.hookTimeoutS ?? DEFAULT_HOOK_TIMEOUT_S, params as never);
   } catch {
     return DEFAULT_HOOK_TIMEOUT_S;
   }
-  return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : DEFAULT_HOOK_TIMEOUT_S;
+  if (v !== null && typeof v === "object") v = (v as Record<string, unknown>)[hook === "onSucceeded" ? "onSucceeded" : "prepare"];
+  return typeof v === "number" && v > 0 ? v : DEFAULT_HOOK_TIMEOUT_S;
 }
 
 export type HookOutcome<A> = { ok: true; value: A } | { ok: false; error: FinError };
@@ -42,8 +45,8 @@ export function awaitFiber<A, E>(fiber: Fiber.Fiber<A, E>): Promise<Exit.Exit<A,
 
 /**
  * Runs one of a kind's hooks: its value, or its failure as a `FinError` (a defect is
- * `INTERNAL`; past `timeoutS`, `JOB_TIMEOUT {hook, timeoutS}`). A stop request of `control`
- * interrupts it (`JOB_CANCELLED`).
+ * `INTERNAL`; past `timeoutS`, `JOB_TIMEOUT {hook, timeoutS}`; an infinite `timeoutS` is no
+ * bound). A stop request of `control` interrupts it (`JOB_CANCELLED`).
  */
 export async function runHook<A>(
   env: RunnerEnv,
@@ -52,12 +55,14 @@ export async function runHook<A>(
   timeoutS: number,
   control?: RunControl,
 ): Promise<HookOutcome<A>> {
-  const bounded = effect.pipe(
-    Effect.timeoutOrElse({
-      duration: Math.max(0, timeoutS * 1000),
-      orElse: () => Effect.fail(finError("JOB_TIMEOUT", `the kind's ${hook} hook ran past ${timeoutS} s`, { hook, timeoutS })),
-    }),
-  );
+  const bounded = !Number.isFinite(timeoutS)
+    ? effect
+    : effect.pipe(
+        Effect.timeoutOrElse({
+          duration: Math.max(0, timeoutS * 1000),
+          orElse: () => Effect.fail(finError("JOB_TIMEOUT", `the kind's ${hook} hook ran past ${timeoutS} s`, { hook, timeoutS })),
+        }),
+      );
   const fiber = env.run(Effect.suspend(() => bounded)) as Fiber.Fiber<unknown, unknown>;
   env.hooks.add(fiber);
   const unbind = control?.bind(() => void env.run(Fiber.interrupt(fiber)));
@@ -97,7 +102,8 @@ function layout(kind: KindSpec, row: JobRow): { files: ReadonlyArray<MappedFile>
  * job ended with `ready`) and still holds whatever it opened, `out/` files included, so a hook
  * that moves a file out of the directory must copy it (`commitJobOutput(…, copy)`), never rename
  * it into the worker's reach. The directory is checked first (a link, FIFO or hard link a
- * worker planted fails the job, `JOB_FAILED`, and the hook never runs); then `onSucceeded`. Answers the final result (the hook's replacement,
+ * worker planted fails the job, `JOB_FAILED` or its kind's reading of it, `planted.ts`, and the
+ * hook never runs); then `onSucceeded`. Answers the final result (the hook's replacement,
  * if any) or the failure. A restart's re-run (`rerun`) goes the same way.
  */
 export async function runOnSucceeded(
@@ -117,17 +123,17 @@ export async function runOnSucceeded(
     await checkNoLinks(dirs.job, ["tmp/", ...files.map((f) => f.name), ...helperNames(l.helpers)]);
     await checkTree(dirs.job, files);
   } catch (e) {
-    return { ok: false, error: toFinError(e) };
+    return { ok: false, error: plantedError(kind.kind, toFinError(e), row as JobView, result) };
   }
   // `out/` back on this host before the hook reads it (#327: the local materialiser's is nothing).
   const m = env.registry.family(kind.family)?.materialiser;
   if (m !== undefined) {
     const job = materialiseJobOf(row, kind, dirs);
-    const collected = await runHook(env, "onSucceeded", Effect.suspend(() => m.collect(job)), hookTimeoutOf(kind, row.params));
+    const collected = await runHook(env, "onSucceeded", Effect.suspend(() => m.collect(job)), hookTimeoutOf(kind, row.params, "onSucceeded"));
     if (!collected.ok) return collected;
   }
   const ctx = { ...hookCtx(row, dirs, files, row.attempts), result: result as never, items: env.store.items(row.id), rerun, extra: row.extra };
-  const out = await runHook(env, "onSucceeded", Effect.suspend(() => hook(ctx)), hookTimeoutOf(kind, row.params));
+  const out = await runHook(env, "onSucceeded", Effect.suspend(() => hook(ctx)), hookTimeoutOf(kind, row.params, "onSucceeded"));
   if (!out.ok) return out;
   return { ok: true, result: out.value === undefined ? result : out.value };
 }

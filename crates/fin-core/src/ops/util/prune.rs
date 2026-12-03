@@ -119,9 +119,12 @@ fn carried(project: &Project, own: &Diff, inverse: &[Op]) -> Vec<(String, Transi
         .collect()
 }
 
-/// A copy of `project` holding, of its timelines' contents, only the `touched` tracks (an
-/// inverse touches only the tracks its op touched; assets and styles stay, for the structural
-/// checks), so the dry run does not clone every track of a large project.
+/// A copy of `project` holding, of its timelines' contents, only the `touched` tracks whole
+/// (an inverse touches only the tracks its op touched; assets and styles stay, for the
+/// structural checks), so the dry run does not clone every track of a large project. Every
+/// other track stays as an empty shell, in place: a restored item's track matte names a track
+/// the op need not touch, and the track-matte graph check refuses a matte track that is not
+/// there (#1056); an empty track adds no edge, so it finds no cycle the project lacks.
 fn touched_only(project: &Project, touched: &[TrackAt]) -> Project {
     let timelines = project
         .timelines
@@ -133,10 +136,21 @@ fn touched_only(project: &Project, touched: &[TrackAt]) -> Project {
             rate: tl.rate,
             resolution: tl.resolution,
             markers: Vec::new(),
-            tracks: touched
+            tracks: tl
+                .tracks
                 .iter()
-                .filter(|t| t.timeline == i)
-                .map(|t| t.get(project).clone())
+                .enumerate()
+                .map(|(j, t)| {
+                    let at = TrackAt {
+                        timeline: i,
+                        track: j,
+                    };
+                    if touched.contains(&at) {
+                        t.clone()
+                    } else {
+                        untouched(t)
+                    }
+                })
                 .collect(),
         })
         .collect();
@@ -152,6 +166,21 @@ fn touched_only(project: &Project, touched: &[TrackAt]) -> Project {
         fonts: project.fonts.clone(),
         #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
         skew_probe: project.skew_probe,
+    }
+}
+
+/// `track` as an empty shell: its id, kind and settings, with no items or transitions.
+fn untouched(track: &Track) -> Track {
+    Track {
+        id: track.id.clone(),
+        kind: track.kind,
+        name: track.name.clone(),
+        mute: track.mute,
+        solo: track.solo,
+        lock: track.lock,
+        gain: track.gain,
+        items: Vec::new(),
+        transitions: Vec::new(),
     }
 }
 

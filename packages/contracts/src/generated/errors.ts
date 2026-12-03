@@ -307,14 +307,10 @@ export interface ErrorDetails {
   EXPORT_QUALITY_LOW: ExportQualityLow;
   EXPORT_TEMPLATE_UNSUPPORTED: ExportTemplateUnsupported;
   FILE_CHANGED: FileChanged;
-  FILE_CLOUD_ONLY: {
-    [k: string]: unknown;
-  };
+  FILE_CLOUD_ONLY: FileCloudOnly;
   FILE_INPUT_TOO_LARGE: FileInputTooLarge;
   FILE_NOT_FOUND: FileNotFound;
-  FILE_NOT_LISTED: {
-    [k: string]: unknown;
-  };
+  FILE_NOT_LISTED: FileNotListed;
   FILE_OUTPUT_INVALID: FileOutputInvalid;
   FILE_TOO_LARGE: FileTooLarge;
   FILE_TYPE_REFUSED: FileTypeRefused;
@@ -423,9 +419,7 @@ export interface ErrorDetails {
   LEASE_TAKEOVER_REFUSED: LeaseTakeoverRefused;
   LEVEL_RAISED: LevelRaised;
   LIBRARY_BATCH_INVALID: LibraryBatchInvalid;
-  LIBRARY_BATCH_REFUSED: {
-    [k: string]: unknown;
-  };
+  LIBRARY_BATCH_REFUSED: LibraryBatchRefused;
   LIBRARY_ID_TAKEN: LibraryIdTaken;
   LIBRARY_METADATA_ONLY: LibraryMetadataOnly;
   LIBRARY_NAME_TAKEN: LibraryNameTaken;
@@ -710,6 +704,7 @@ export interface ErrorDetails {
   SRT_INVALID: SrtInvalid;
   SRT_OVERLAP_TRIMMED: SrtOverlapTrimmed;
   SRT_SHORT_CUE: SrtShortCue;
+  STAGE_HELD: StageHeld;
   STORAGE_OVERRIDE: {
     [k: string]: unknown;
   };
@@ -764,6 +759,8 @@ export interface ErrorDetails {
   TUF_THRESHOLD: TufThreshold;
   TX_SET_ASIDE: TxSetAside;
   TX_TOO_LARGE: TxTooLarge;
+  UI_AGENT_PARITY: UiAgentParity;
+  UI_LABEL_MISSING: UiLabelMissing;
   UI_SPACE_UNKNOWN: UiSpaceUnknown;
   UI_TOOL_GESTURE_UNSUPPORTED: UiToolGestureUnsupported;
   UNAUTHENTICATED: Unauthenticated;
@@ -2076,6 +2073,7 @@ export interface CodecUnavailable {
   guidance?: unknown;
   height?: number | null;
   hresult?: number | null;
+  index?: number | null;
   items?: SkipOfFrame[] | null;
   job?: string | null;
   /**
@@ -2104,6 +2102,10 @@ export interface CodecUnavailable {
   refusals?: ReportError[] | null;
   shift?: number[] | null;
   status?: number | null;
+  /**
+   * The browser preview names the proxy `tier` and the frame `index` too.
+   */
+  tier?: string | null;
   warnings?: ReportError[] | null;
   where?: string | null;
   width?: number | null;
@@ -2531,13 +2533,19 @@ export interface CodecAdapter {
  * `missingReference` with its `slot`, `afterCorrupt`, `asyncMft`, `bufferTooSmall` with the
  * `buffer`'s `bytes` and `size`, `bitstream`, `panic`, or libopus's error text); a surface's
  * (`surface`, `count`, `asked`, `got`, `pitch`, `rows`, `bytes`); an audio decoder's `codec`,
- * `direction`, `during`, `channels` and `rate`. Some sites send no details. An export's
- * refusal, and an export's audio mix (`asset`), add the module's frame keys.
+ * `direction`, `during`, `channels` and `rate`. D3D11VA's guards add the texture array's
+ * (`count`, `max`, `arrayWidth`, `arrayHeight`) and its decoder configs' (`config`, `configs`),
+ * the staging texture's (`staging`, `extent`, `lumaRows`, `chromaRows`, `row`) and a VP9
+ * frame's `headers`; the browser preview its `tier`, `index` and `where: client`. Some sites
+ * send no details. An export's refusal, and an export's audio mix (`asset`), add the module's
+ * frame keys.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "DecodeFailed".
  */
 export interface DecodeFailed {
+  arrayHeight?: number | null;
+  arrayWidth?: number | null;
   asked?: number | null;
   asset?: string | null;
   at?: string | null;
@@ -2547,12 +2555,19 @@ export interface DecodeFailed {
   bytes?: number | null;
   call?: string | null;
   channels?: number | null;
+  chromaRows?: number | null;
   codec?: string | null;
+  config?: number | null;
+  configs?: number | null;
   count?: number | null;
   detail?: string | null;
   direction?: string | null;
   during?: string | null;
   error?: number | null;
+  /**
+   * A mapped staging texture's bytes (`extent`: what its layout needs; `bytes`: what it holds), and its rows: `lumaRows` and `chromaRows` held, each `row` bytes long (the first luma row's).
+   */
+  extent?: number | null;
   fix?: string | null;
   /**
    * A fourcc.
@@ -2560,11 +2575,21 @@ export interface DecodeFailed {
   format?: string | null;
   frame?: number | null;
   got?: number | null;
+  /**
+   * A VP9 frame's headers' declared bytes, past the frame's own `bytes`.
+   */
+  headers?: number | null;
   height?: number | null;
   hr?: string | null;
   hresult?: number | null;
+  index?: number | null;
   items?: SkipOfFrame[] | null;
   job?: string | null;
+  lumaRows?: number | null;
+  /**
+   * D3D11VA's texture-array guards: the most slices a texture array has (`max`), the coded size the array holds (`arrayWidth`, `arrayHeight`; `width` and `height` are the picture's), and a decoder config's index (`config`) past the `configs` the device listed.
+   */
+  max?: number | null;
   maxPixels?: number | null;
   message?: string | null;
   name?: string | null;
@@ -2573,11 +2598,21 @@ export interface DecodeFailed {
   pixels?: number | null;
   rate?: number | null;
   reason?: string | null;
+  row?: number | null;
   rows?: number | null;
   size?: number | null;
   slot?: number | null;
+  /**
+   * The staging texture's state (`Empty`, `Copying(n)`, `Copied(n)`), when a read of a surface found no completed copy of it.
+   */
+  staging?: string | null;
   status?: number | null;
   surface?: number | null;
+  /**
+   * The browser preview's (`where: client`): the proxy's `tier` and the frame's `index`.
+   */
+  tier?: string | null;
+  where?: string | null;
   width?: number | null;
 }
 /**
@@ -2849,7 +2884,10 @@ export interface ExportViewport {
  * names every problem (`reasons`; `reason` the first: `exists`, `protected`, `notWritable`,
  * `name`, `space` with the `space` rows) and the `file`; the commit (`media.render.ts`) one
  * `reason` and the `file`; a look's frames folder `dir` with the guard's `reason` (or an errno),
- * or `reason: framesWithheld` with the agent's `session` or the unverified peer's `cause`.
+ * or `reason: framesWithheld` with the agent's `session` or the unverified peer's `cause`; a file
+ * command's export (8L Task 6) a `reason` and the `file`, `changed` when a re-run cannot prove
+ * the file placed is still this job's, `linkedFolder` for a link in agent-writable space on the
+ * way, `shortName` with the `dir` named by a Windows 8.3 short name.
  * `file` and `dir` are locations a plugin caller does not see (`plugins/scrub.ts`).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -2995,6 +3033,23 @@ export interface FileChanged {
   reason?: string | null;
 }
 /**
+ * `FILE_CLOUD_ONLY`: a placeholder whose data is not on this machine. A media job's opener names
+ * the file's `library` (`media/job_sources.rs` `open_library`); `asset.probe`'s own refusal
+ * sends none.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FileCloudOnly".
+ */
+export interface FileCloudOnly {
+  asset?: string | null;
+  fix?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  library?: string | null;
+}
+/**
  * `FILE_INPUT_TOO_LARGE` (8L Decision 4): an input file over the host's limit (2 GiB).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -3025,6 +3080,18 @@ export interface FileNotFound {
   reason?: string | null;
 }
 /**
+ * `FILE_NOT_LISTED`: a library job's item has no line in the batch file. Raised with no details
+ * of its own; a job's error carries the job relays' keys (`jobs/lifecycle.rs`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FileNotListed".
+ */
+export interface FileNotListed {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+}
+/**
  * `FILE_OUTPUT_INVALID` (8L Decision 6): an export's output in `out/` that the host refuses
  * after the plugin exited; nothing of the export is placed.
  *
@@ -3032,17 +3099,25 @@ export interface FileNotFound {
  * via the `definition` "FileOutputInvalid".
  */
 export interface FileOutputInvalid {
+  asset?: string | null;
   /**
    * The output's name as the plugin declared it (a plain name, never a server path), or
    * `#<index>` (its 0-based place in the answer's `files`) when the name fails the grammar
    * (reason `name`): such a name is never echoed.
    */
   file: string;
+  fix?: string | null;
   /**
-   * Why (Task 6): `name` (not `[A-Za-z0-9._-]{1,128}`), `extension` (no declared `produces`
-   * type has it), `missing` (declared but not in `out/`), `notRegular` (a link or not a
-   * regular file, `fin-shm` rule 1), `size` (not the declared bytes), `tooMany` (over 16
-   * files), `tooLarge` (over 1 GiB together), `duplicate` (declared twice).
+   * Relayed when a job ends with this code (its id, the asset it stood on, the fix).
+   */
+  job?: string | null;
+  /**
+   * Why (Tasks 2, 6): `name` (not `[A-Za-z0-9._-]{1,128}`), `extension` (no declared
+   * `produces` type has it), `missing` (declared but not in `out/`), `link` (a link at any
+   * component, `fin-shm` rule 1), `notRegular` (not a regular file), `linked` (more than one
+   * link), `size` (not the declared bytes), `undeclared` (in `out/` but not declared; a name
+   * that is not plain is `#out`), `changed` (its bytes changed while it was placed), `tooMany` (over 16 files), `tooLarge` (over 1 GiB
+   * together), `duplicate` (declared twice).
    */
   reason: string;
 }
@@ -3073,6 +3148,12 @@ export interface FileTypeRefused {
    * The command's `accepts`, as declared.
    */
   accepts: string[];
+  asset?: string | null;
+  fix?: string | null;
+  /**
+   * Relayed when a job ends with this code (its id, the asset it stood on, the fix).
+   */
+  job?: string | null;
 }
 /**
  * `FONTS_DAMAGED`: the error that made the cache or catalog unusable, whole.
@@ -3617,7 +3698,13 @@ export interface IngestExpired {
  */
 export interface IngestHashMismatch {
   actual: string;
+  asset?: string | null;
   expected: string;
+  fix?: string | null;
+  /**
+   * The job relays' keys (`job_codes.rs`): fin-probe, which a worker links, names this code.
+   */
+  job?: string | null;
 }
 /**
  * `INGEST_NOT_FOUND`: the session the caller named (as sent, whatever the reason).
@@ -3626,6 +3713,12 @@ export interface IngestHashMismatch {
  * via the `definition` "IngestNotFound".
  */
 export interface IngestNotFound {
+  asset?: string | null;
+  fix?: string | null;
+  /**
+   * The job relays' keys (`job_codes.rs`): fin-probe, which a worker links, names this code.
+   */
+  job?: string | null;
   session: string;
 }
 /**
@@ -4399,6 +4492,18 @@ export interface LibraryBatchInvalid {
   line?: number | null;
   reason: string;
   row?: number | null;
+}
+/**
+ * `LIBRARY_BATCH_REFUSED`: a library scan stopped because the host refused a batch. Raised with no
+ * details of its own; a job's error carries the job relays' keys (`jobs/lifecycle.rs`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "LibraryBatchRefused".
+ */
+export interface LibraryBatchRefused {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
 }
 /**
  * `LIBRARY_ID_TAKEN` (arch D40): a library or linked-folder id this server already holds.
@@ -6163,6 +6268,11 @@ export interface PluginManifestInvalid {
    * twice (`duplicateMediaType`).
    */
   mediaType?: string | null;
+  /**
+   * 8K Task 6: a panel's bridge method (`panelMethod`, `panelDoc`), an editor's target
+   * (`editorTarget`) and a panel's or pane's dock zone (`panelPlacement`, `duplicateZone`).
+   */
+  method?: string | null;
   model?: string | null;
   /**
    * A template, alias, command or file command name.
@@ -6199,11 +6309,13 @@ export interface PluginManifestInvalid {
   slot?: string | null;
   source?: unknown;
   surface?: string | null;
+  target?: string | null;
   value?: string | null;
   /**
    * `versionMismatch`: the version asked for; the host's refusal: the plugin's version.
    */
   version?: string | null;
+  zone?: string | null;
 }
 /**
  * `PLUGIN_NODE_VERSION` (#535): the plugin's Node range (`wanted`) does not admit the `node`
@@ -6245,9 +6357,15 @@ export interface PluginNotEnabledForProject {
  * via the `definition` "PluginNotFound".
  */
 export interface PluginNotFound {
+  asset?: string | null;
   available?: string[] | null;
+  fix?: string | null;
   id?: string | null;
   installed?: string | null;
+  /**
+   * Relayed when a job ends with this code (its id, the asset it stood on, the fix).
+   */
+  job?: string | null;
   name?: string | null;
   path?: string | null;
   plugin?: string | null;
@@ -6307,8 +6425,14 @@ export interface PluginRevoked {
  * via the `definition` "PluginRuntimeUnavailable".
  */
 export interface PluginRuntimeUnavailable {
+  asset?: string | null;
   exec?: string | null;
+  fix?: string | null;
   id?: string | null;
+  /**
+   * Relayed when a job ends with this code (its id, the asset it stood on, the fix).
+   */
+  job?: string | null;
   kind?: string | null;
   method?: string | null;
   need?: string | null;
@@ -8027,6 +8151,22 @@ export interface SrtShortCue {
   line: number;
 }
 /**
+ * `STAGE_HELD`: the library stage held and why (an open string: `needsPerson` today).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "StageHeld".
+ */
+export interface StageHeld {
+  /**
+   * Why it is held: `needsPerson` (no person who reaches the library turned it on).
+   */
+  reason: string;
+  /**
+   * The stage's name.
+   */
+  stage: string;
+}
+/**
  * `STYLE_IN_USE` (`style.remove`): the captions that use the style.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -8555,6 +8695,40 @@ export interface TxTooLarge {
   limit: number;
   line?: number | null;
   txId: string;
+}
+/**
+ * `UI_AGENT_PARITY` (fc §5.1 U7; 8K Task 6, Decision 4): a surface, tool, menu entry, card,
+ * panel or keybinding (`surface`: its id, or its pointer under `contributes.ui` when it has
+ * none) reaches `command`, which writes and which an agent cannot call; `path` is the JSON
+ * pointer of the command's name. Refused at validation, for every source.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UiAgentParity".
+ */
+export interface UiAgentParity {
+  command: string;
+  dir?: string | null;
+  errors?: ManifestProblem[] | null;
+  path?: string | null;
+  plugin?: string | null;
+  problems?: ManifestProblem[] | null;
+  surface: string;
+}
+/**
+ * `UI_LABEL_MISSING` (fc §5.16; 8K Task 6): a button, tool, handle or rail item without a
+ * `label` message key, at JSON pointer `path`; `surface` is the control's id, or the pane's or
+ * card's that holds the button. Refused at validation (the accessibility lint).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UiLabelMissing".
+ */
+export interface UiLabelMissing {
+  dir?: string | null;
+  errors?: ManifestProblem[] | null;
+  path?: string | null;
+  plugin?: string | null;
+  problems?: ManifestProblem[] | null;
+  surface: string;
 }
 /**
  * `UI_SPACE_UNKNOWN` (fc §5.12; 8K Task 3): a handle, tool or overlay names a coordinate space
@@ -9682,6 +9856,7 @@ export const CodecUnavailableSchema = Schema.Struct({
   guidance: Schema.optionalKey(Schema.Unknown),
   height: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   hresult: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  index: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(SkipOfFrameSchema)))),
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   lines: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
@@ -9701,6 +9876,7 @@ export const CodecUnavailableSchema = Schema.Struct({
   refusals: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
   shift: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))))),
   status: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  tier: Schema.optionalKey(Schema.NullOr(Schema.String)),
   warnings: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
   where: Schema.optionalKey(Schema.NullOr(Schema.String)),
   width: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
@@ -9892,6 +10068,8 @@ export const DbTooNewSchema = Schema.Struct({
 });
 export const dbTooNewMatches: Same<typeof DbTooNewSchema.Type, DbTooNew> = true;
 export const DecodeFailedSchema = Schema.Struct({
+  arrayHeight: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  arrayWidth: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   asked: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   at: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -9901,21 +10079,29 @@ export const DecodeFailedSchema = Schema.Struct({
   bytes: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   call: Schema.optionalKey(Schema.NullOr(Schema.String)),
   channels: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  chromaRows: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   codec: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  config: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  configs: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   count: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   detail: Schema.optionalKey(Schema.NullOr(Schema.String)),
   direction: Schema.optionalKey(Schema.NullOr(Schema.String)),
   during: Schema.optionalKey(Schema.NullOr(Schema.String)),
   error: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  extent: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   format: Schema.optionalKey(Schema.NullOr(Schema.String)),
   frame: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   got: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  headers: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   height: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   hr: Schema.optionalKey(Schema.NullOr(Schema.String)),
   hresult: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  index: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(SkipOfFrameSchema)))),
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  lumaRows: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  max: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   maxPixels: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   message: Schema.optionalKey(Schema.NullOr(Schema.String)),
   name: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -9924,11 +10110,15 @@ export const DecodeFailedSchema = Schema.Struct({
   pixels: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   rate: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  row: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   rows: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   size: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   slot: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  staging: Schema.optionalKey(Schema.NullOr(Schema.String)),
   status: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
   surface: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  tier: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  where: Schema.optionalKey(Schema.NullOr(Schema.String)),
   width: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
 });
 export const decodeFailedMatches: Same<typeof DecodeFailedSchema.Type, DecodeFailed> = true;
@@ -10204,6 +10394,13 @@ export const FileChangedSchema = Schema.Struct({
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const fileChangedMatches: Same<typeof FileChangedSchema.Type, FileChanged> = true;
+export const FileCloudOnlySchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  library: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const fileCloudOnlyMatches: Same<typeof FileCloudOnlySchema.Type, FileCloudOnly> = true;
 export const FileInputTooLargeSchema = Schema.Struct({
   max: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
@@ -10218,8 +10415,17 @@ export const FileNotFoundSchema = Schema.Struct({
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const fileNotFoundMatches: Same<typeof FileNotFoundSchema.Type, FileNotFound> = true;
+export const FileNotListedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const fileNotListedMatches: Same<typeof FileNotListedSchema.Type, FileNotListed> = true;
 export const FileOutputInvalidSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   file: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.String,
 });
 export const fileOutputInvalidMatches: Same<typeof FileOutputInvalidSchema.Type, FileOutputInvalid> = true;
@@ -10234,6 +10440,9 @@ export const FileTooLargeSchema = Schema.Struct({
 export const fileTooLargeMatches: Same<typeof FileTooLargeSchema.Type, FileTooLarge> = true;
 export const FileTypeRefusedSchema = Schema.Struct({
   accepts: Schema.mutable(Schema.Array(Schema.String)),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const fileTypeRefusedMatches: Same<typeof FileTypeRefusedSchema.Type, FileTypeRefused> = true;
 export const FontCatalogInvalidSchema = Schema.Struct({
@@ -10528,10 +10737,16 @@ export const IngestExpiredSchema = Schema.Struct({
 export const ingestExpiredMatches: Same<typeof IngestExpiredSchema.Type, IngestExpired> = true;
 export const IngestHashMismatchSchema = Schema.Struct({
   actual: Schema.String,
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   expected: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const ingestHashMismatchMatches: Same<typeof IngestHashMismatchSchema.Type, IngestHashMismatch> = true;
 export const IngestNotFoundSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   session: Schema.String,
 });
 export const ingestNotFoundMatches: Same<typeof IngestNotFoundSchema.Type, IngestNotFound> = true;
@@ -11000,6 +11215,12 @@ export const LibraryBatchInvalidSchema = Schema.Struct({
   row: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
 });
 export const libraryBatchInvalidMatches: Same<typeof LibraryBatchInvalidSchema.Type, LibraryBatchInvalid> = true;
+export const LibraryBatchRefusedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const libraryBatchRefusedMatches: Same<typeof LibraryBatchRefusedSchema.Type, LibraryBatchRefused> = true;
 export const LibraryIdTakenSchema = Schema.Struct({
   id: Schema.String,
 });
@@ -11925,6 +12146,7 @@ export const PluginManifestInvalidSchema = Schema.Struct({
   license: Schema.optionalKey(Schema.NullOr(Schema.String)),
   max: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   mediaType: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  method: Schema.optionalKey(Schema.NullOr(Schema.String)),
   model: Schema.optionalKey(Schema.NullOr(Schema.String)),
   name: Schema.optionalKey(Schema.NullOr(Schema.String)),
   needs: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -11943,8 +12165,10 @@ export const PluginManifestInvalidSchema = Schema.Struct({
   slot: Schema.optionalKey(Schema.NullOr(Schema.String)),
   source: Schema.optionalKey(Schema.Unknown),
   surface: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  target: Schema.optionalKey(Schema.NullOr(Schema.String)),
   value: Schema.optionalKey(Schema.NullOr(Schema.String)),
   version: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  zone: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const pluginManifestInvalidMatches: Same<typeof PluginManifestInvalidSchema.Type, PluginManifestInvalid> = true;
 export const PluginNodeVersionSchema = Schema.Struct({
@@ -11965,9 +12189,12 @@ export const PluginNotEnabledForProjectSchema = Schema.Struct({
 });
 export const pluginNotEnabledForProjectMatches: Same<typeof PluginNotEnabledForProjectSchema.Type, PluginNotEnabledForProject> = true;
 export const PluginNotFoundSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   available: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   id: Schema.optionalKey(Schema.NullOr(Schema.String)),
   installed: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   name: Schema.optionalKey(Schema.NullOr(Schema.String)),
   path: Schema.optionalKey(Schema.NullOr(Schema.String)),
   plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -11998,8 +12225,11 @@ export const PluginRevokedSchema = Schema.Struct({
 });
 export const pluginRevokedMatches: Same<typeof PluginRevokedSchema.Type, PluginRevoked> = true;
 export const PluginRuntimeUnavailableSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   exec: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
   method: Schema.optionalKey(Schema.NullOr(Schema.String)),
   need: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -12921,6 +13151,11 @@ export const SrtShortCueSchema = Schema.Struct({
   line: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
 export const srtShortCueMatches: Same<typeof SrtShortCueSchema.Type, SrtShortCue> = true;
+export const StageHeldSchema = Schema.Struct({
+  reason: Schema.String,
+  stage: Schema.String,
+});
+export const stageHeldMatches: Same<typeof StageHeldSchema.Type, StageHeld> = true;
 export const StyleInUseSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   baseRev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
@@ -13236,6 +13471,25 @@ export const TxTooLargeSchema = Schema.Struct({
   txId: Schema.String,
 });
 export const txTooLargeMatches: Same<typeof TxTooLargeSchema.Type, TxTooLarge> = true;
+export const UiAgentParitySchema = Schema.Struct({
+  command: Schema.String,
+  dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  errors: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  problems: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
+  surface: Schema.String,
+});
+export const uiAgentParityMatches: Same<typeof UiAgentParitySchema.Type, UiAgentParity> = true;
+export const UiLabelMissingSchema = Schema.Struct({
+  dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  errors: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  problems: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
+  surface: Schema.String,
+});
+export const uiLabelMissingMatches: Same<typeof UiLabelMissingSchema.Type, UiLabelMissing> = true;
 export const UiSpaceUnknownSchema = Schema.Struct({
   dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
   errors: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
@@ -13565,8 +13819,10 @@ export const ERROR_DETAILS_SCHEMA = {
   EXPORT_QUALITY_LOW: ExportQualityLowSchema,
   EXPORT_TEMPLATE_UNSUPPORTED: ExportTemplateUnsupportedSchema,
   FILE_CHANGED: FileChangedSchema,
+  FILE_CLOUD_ONLY: FileCloudOnlySchema,
   FILE_INPUT_TOO_LARGE: FileInputTooLargeSchema,
   FILE_NOT_FOUND: FileNotFoundSchema,
+  FILE_NOT_LISTED: FileNotListedSchema,
   FILE_OUTPUT_INVALID: FileOutputInvalidSchema,
   FILE_TOO_LARGE: FileTooLargeSchema,
   FILE_TYPE_REFUSED: FileTypeRefusedSchema,
@@ -13636,6 +13892,7 @@ export const ERROR_DETAILS_SCHEMA = {
   LEASE_TAKEOVER_REFUSED: LeaseTakeoverRefusedSchema,
   LEVEL_RAISED: LevelRaisedSchema,
   LIBRARY_BATCH_INVALID: LibraryBatchInvalidSchema,
+  LIBRARY_BATCH_REFUSED: LibraryBatchRefusedSchema,
   LIBRARY_ID_TAKEN: LibraryIdTakenSchema,
   LIBRARY_METADATA_ONLY: LibraryMetadataOnlySchema,
   LIBRARY_NAME_TAKEN: LibraryNameTakenSchema,
@@ -13827,6 +14084,7 @@ export const ERROR_DETAILS_SCHEMA = {
   SRT_INVALID: SrtInvalidSchema,
   SRT_OVERLAP_TRIMMED: SrtOverlapTrimmedSchema,
   SRT_SHORT_CUE: SrtShortCueSchema,
+  STAGE_HELD: StageHeldSchema,
   STYLE_IN_USE: StyleInUseSchema,
   SVG_INVALID: SvgInvalidSchema,
   SVG_UNCHECKED: SvgUncheckedSchema,
@@ -13860,6 +14118,8 @@ export const ERROR_DETAILS_SCHEMA = {
   TUF_THRESHOLD: TufThresholdSchema,
   TX_SET_ASIDE: TxSetAsideSchema,
   TX_TOO_LARGE: TxTooLargeSchema,
+  UI_AGENT_PARITY: UiAgentParitySchema,
+  UI_LABEL_MISSING: UiLabelMissingSchema,
   UI_SPACE_UNKNOWN: UiSpaceUnknownSchema,
   UI_TOOL_GESTURE_UNSUPPORTED: UiToolGestureUnsupportedSchema,
   UNAUTHENTICATED: UnauthenticatedSchema,

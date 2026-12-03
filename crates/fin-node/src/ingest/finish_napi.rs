@@ -1,5 +1,7 @@
 //! The placement's bindings (plan 2026-11-28-remote-ingest Task 3): `ingestFinish`,
-//! `ingestPlacedName` and `ingestSweepTemps` over [`super::finish`], on the libuv pool.
+//! `ingestPlacedName`, `ingestSweepTemps`, `ingestFinishFromTemp` and `ingestRemovePlaced`
+//! (Task 7) over
+//! [`super::finish`], on the libuv pool.
 
 use fin_core::CoreError;
 use fin_probe::create::FolderId;
@@ -13,6 +15,7 @@ use crate::create_beneath::{RootIdentity, folder_id};
 
 ingest_task!(IngestFinishTask, finish_task, IngestPlaced);
 ingest_task!(IngestNamesTask, names_task, Vec<String>);
+ingest_task!(IngestRemovedTask, removed_task, bool);
 
 /// What `ingestFinish` asks for.
 #[napi(object)]
@@ -42,6 +45,25 @@ pub struct IngestPlaced {
     pub bytes: f64,
     /// The staging file was moved (same volume), not copied.
     pub moved: bool,
+    /// The placed file's mtime (ns since the epoch), device and file id, decimal, read from the
+    /// handle it was placed through.
+    pub mtime_ns: String,
+    pub dev: String,
+    pub ino: String,
+}
+
+fn answer(placed: fin_probe::ingest_place::Placed) -> IngestPlaced {
+    IngestPlaced {
+        name: placed.name,
+        created: placed.created,
+        fingerprint: placed.fingerprint,
+        content_hash: placed.content_hash,
+        bytes: placed.bytes as f64,
+        moved: placed.moved,
+        mtime_ns: placed.mtime_ns.to_string(),
+        dev: placed.id.dev.to_string(),
+        ino: placed.id.ino.to_string(),
+    }
 }
 
 /// A root identity from JS, checked on the pool (a bad one rejects the promise).
@@ -84,14 +106,44 @@ pub fn ingest_finish(request: IngestFinishRequest) -> AsyncTask<IngestFinishTask
                 temp: &temp_name,
             },
         )?;
-        Ok(IngestPlaced {
-            name: placed.name,
-            created: placed.created,
-            fingerprint: placed.fingerprint,
-            content_hash: placed.content_hash,
-            bytes: placed.bytes as f64,
-            moved: placed.moved,
-        })
+        Ok(answer(placed))
+    })
+}
+
+/// What `ingestFinishFromTemp` asks for: a placing session's row after a restart.
+#[napi(object)]
+pub struct IngestLeftRequest {
+    /// The project folder, canonical, and its identity recorded at begin.
+    pub project_root: String,
+    pub root_identity: RootIdentity,
+    /// The declared `blake3:` content hash.
+    pub expected: String,
+    /// The client's file name.
+    pub name: String,
+    /// The temporary's name recorded in the session row.
+    pub temp_name: String,
+}
+
+/// Places what a finish cut off after its same-volume move left in the project's `sources/`.
+#[napi(catch_unwind)]
+pub fn ingest_finish_from_temp(request: IngestLeftRequest) -> AsyncTask<IngestFinishTask> {
+    let IngestLeftRequest {
+        project_root,
+        root_identity,
+        expected,
+        name,
+        temp_name,
+    } = request;
+    let expect = identity(root_identity);
+    finish_task(move || {
+        let placed = finish::recover(
+            project_root.as_ref(),
+            expect()?,
+            &expected,
+            &name,
+            &temp_name,
+        )?;
+        Ok(answer(placed))
     })
 }
 
@@ -111,4 +163,18 @@ pub fn ingest_sweep_temps(
 ) -> AsyncTask<IngestNamesTask> {
     let expect = identity(root_identity);
     names_task(move || finish::sweep_temps(project_root.as_ref(), expect()?, &keep))
+}
+
+/// Removes `name` from the project's `sources/` only while it is the file `placed` (its identity
+/// from `ingestFinish`): a finish whose session ended meanwhile takes back what it created.
+#[napi(catch_unwind)]
+pub fn ingest_remove_placed(
+    project_root: String,
+    root_identity: RootIdentity,
+    name: String,
+    placed: RootIdentity,
+) -> AsyncTask<IngestRemovedTask> {
+    let expect = identity(root_identity);
+    let id = identity(placed);
+    removed_task(move || finish::remove_placed(project_root.as_ref(), expect()?, &name, id()?))
 }

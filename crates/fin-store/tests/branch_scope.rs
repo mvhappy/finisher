@@ -10,7 +10,7 @@
 //! at the same epoch, writes `z` on `one` without importing first: F sees two lines of `one`
 //! at one epoch (`CHAIN_FORK` on `one`).
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -2,7 +2,9 @@
 // `finisher.rules.json` applies only once a person trusts it, and stops again when the file
 // changes; local rules apply with no trust; trusting is human-only with the typed code. Its
 // remembered rules (`finisher.remembered.json`, #678) apply with any trust row. Also the console's
-// `agent rules` and `project trust`, and agent migration 0004.
+// `agent rules` and `project trust`, and agent migration 0004. The project file
+// `finisher.customise.json` under its own `customiseHash` (8I Task 8; the pure parts are in
+// `customise-project-file.test.ts`).
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -17,6 +19,7 @@ import { agent0004 } from "../src/control/migrations/agent/0004.ts";
 import "../src/agent/store.ts";
 import { REMEMBERED_FILE } from "../src/agent/remembered-file.ts";
 import { RULES_FILE } from "../src/agent/trust.ts";
+import { PROJECT_CUSTOMISE_FILE } from "../src/customise/project-file.ts";
 import { CONTROL_CHAINS } from "../src/control/migrations.ts";
 import { runConsole } from "../src/console/main.ts";
 import type { Prompt } from "../src/console/prompt.ts";
@@ -296,6 +299,49 @@ async function run(argv: string[], prompt: Prompt = NOT_A_TERMINAL) {
   return { exit, out, err };
 }
 
+describe("finisher.customise.json (8I Task 8)", () => {
+  type Listed = { rulesHash: string; projectCustomise?: { status: string; customiseHash?: string; fileText?: string; namedProfile?: { id: string } } };
+  const writeCustomise = (dir: string, value: unknown) => writeFileSync(join(dir, PROJECT_CUSTOMISE_FILE), JSON.stringify(value));
+  const FILE = { values: { "defaults.captions.style": "@acme/brand:lower-third" }, plugins: { recommend: ["@acme/looks"] }, profile: "@acme/brand:client-x" };
+
+  test("trust_binds_expected_customise_hash", async () => {
+    const { local, owner, projectId, dir, a } = await setUp();
+    writeCustomise(dir, FILE);
+    const seen = ok<Listed>(await owner.call("agent.rules.list", { projectId }));
+    // Listed to people: the file as written, the profile it names, the hash to bind.
+    expect(seen.projectCustomise).toMatchObject({ status: "untrusted", customiseHash: expect.stringMatching(/^sha256:[0-9a-f]{64}$/), fileText: JSON.stringify(FILE), namedProfile: { id: "@acme/brand:client-x" } });
+    // An agent session cannot list the rules at all (its scopes; `projectCustomise` is for people only besides).
+    expect(code(await a.call("agent.rules.list", { projectId }))).toBe("SCOPE_DENIED");
+    // The file changes between the listing and the typed code: refused, nothing trusted (the rules neither).
+    writeCustomise(dir, { ...FILE, values: {} });
+    const e = await confirmed(owner, "agent.project.trust", { projectId, expectedHash: seen.rulesHash, expectedCustomiseHash: seen.projectCustomise!.customiseHash });
+    expect(e.ok ? undefined : [e.error.code, e.error.details]).toEqual(["INVALID_REQUEST", expect.objectContaining({ field: "expectedCustomiseHash", reason: "changed" })]);
+    expect(ok<{ projectRules: string }>(await local.call("agent.rules.list", { projectId })).projectRules).toBe("none");
+    // Trusted as shown now.
+    const now = ok<Listed>(await owner.call("agent.rules.list", { projectId }));
+    const trusted = ok<{ customiseHash?: string }>(await confirmed(owner, "agent.project.trust", { projectId, expectedHash: now.rulesHash, expectedCustomiseHash: now.projectCustomise!.customiseHash }));
+    expect(trusted.customiseHash).toBe(now.projectCustomise!.customiseHash);
+    // Audited with every hash it bound, never `{}` (the strict schema takes customiseHash).
+    const { entries } = ok<{ entries: Array<{ kind: string; details: Record<string, unknown> }> }>(await owner.call("auth.audit.list", {}));
+    expect(entries.find((x) => x.kind === "agent.project.trust")?.details).toEqual({ rpc: "agent.project.trust", projectId, rulesHash: now.rulesHash, customiseHash: trusted.customiseHash, rememberedHash: "none", adopted: 0 });
+    expect(ok<Listed>(await owner.call("agent.rules.list", { projectId })).projectCustomise?.status).toBe("trusted");
+    // Trusting the rules alone leaves it as it was; a change stops it applying.
+    writeRules(dir, [{ id: "p1", effect: "deny", command: "checkpoint" }]);
+    ok(await trust(owner, projectId));
+    expect(ok<Listed>(await owner.call("agent.rules.list", { projectId })).projectCustomise?.status).toBe("trusted");
+    writeCustomise(dir, FILE);
+    expect(ok<Listed>(await owner.call("agent.rules.list", { projectId })).projectCustomise?.status).toBe("changed");
+    // A link is refused, never followed: no hash, so it cannot be bound.
+    unlinkSync(join(dir, PROJECT_CUSTOMISE_FILE));
+    writeFileSync(join(tmp, "elsewhere.json"), JSON.stringify(FILE));
+    symlinkSync(join(tmp, "elsewhere.json"), join(dir, PROJECT_CUSTOMISE_FILE));
+    const linked = ok<Listed>(await owner.call("agent.rules.list", { projectId }));
+    expect(linked.projectCustomise).toMatchObject({ status: "unreadable" });
+    expect(linked.projectCustomise?.customiseHash).toBeUndefined();
+    expect(code(await confirmed(owner, "agent.project.trust", { projectId, expectedHash: linked.rulesHash, expectedCustomiseHash: "none" }))).toBe("INVALID_REQUEST");
+  });
+});
+
 describe("the console", () => {
   test("agent rules ls|add|rm and project trust", async () => {
     const { projectId, dir, session, a } = await setUp();
@@ -319,13 +365,21 @@ describe("the console", () => {
     expect(p.shown.some((t) => t.includes("p1  project  deny checkpoint"))).toBe(true);
     expect(p.asked).toEqual(["Type the project id's first 8 characters to confirm: "]);
     expect(code(await checkpoint(a, projectId, session.rootBranch!))).toBe("RULE_DENIED");
+    // The project file is printed in full and bound (8I Task 8); a profile not installed here is said.
+    writeFileSync(join(dir, PROJECT_CUSTOMISE_FILE), JSON.stringify({ values: { "defaults.captions.style": "@acme/brand:bold" }, profile: "@acme/brand:client-x" }));
+    const q = person();
+    const again = await run(["project", "trust", dir], q);
+    expect(again.exit).toBe(0);
+    expect(q.shown.some((t) => t.startsWith(`${PROJECT_CUSTOMISE_FILE} (only its project-settable values and aliases apply`) && t.includes('"defaults.captions.style":"@acme/brand:bold"'))).toBe(true);
+    expect(q.shown.some((t) => t.includes("It names profile @acme/brand:client-x, which is not installed here"))).toBe(true);
+    expect(again.out).toContain(`, ${PROJECT_CUSTOMISE_FILE} sha256:`);
   });
 });
 
 describe("agent migration 0004", () => {
   test("a server before 0004 refuses the database (it would enforce no rules)", () => {
-    // Readers from 22 since agent 0022 (8J Task 5).
-    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 22, minReaderVersion: 22 });
+    // Readers from 23 since agent 0023 (8J Task 4 review); 0024 (8I Task 8) is additive.
+    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 24, minReaderVersion: 23 });
   });
 
   test("rootSession and depth: rows before it are their own root at depth 0; new rows too", () => {

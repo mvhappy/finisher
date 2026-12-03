@@ -99,8 +99,9 @@ const codeOf = async (e: Effect.Effect<unknown, FinError>) => (await failure(e))
 function service(options: MakePluginsOptions = {}) {
   const native = Registry.open(serverData);
   const tables = new PluginTables(control);
-  const plugins = makePlugins(serverData, native, tables, () => now, options);
   const audit = new Audit(control, () => now);
+  // Revocations are audited where they are applied, in the plugins service (`advisories.ts`).
+  const plugins = makePlugins(serverData, native, tables, () => now, { audit, ...options });
   const h = pluginHandlers({ plugins, audit, guard: (_tag, self) => self });
   const rows = () =>
     (control.db.prepare("SELECT kind, principalKind, outcome, code, details FROM audit WHERE kind LIKE 'plugin.%' OR kind LIKE 'registry.%' ORDER BY id").all() as Array<{ kind: string; principalKind: string; outcome: string; code: string | null; details: string }>).map((r) => ({
@@ -678,7 +679,11 @@ describe("updates", () => {
     publish(s.reg, { packages: [code("@acme/tool", "1.1.0", [{ perm: "project:read" }, NET])] });
     // A person's refresh installs nothing that widens; the old version keeps running.
     const refreshed = await run(s.h["registry.refresh"]({ id: "team" }, as(CONSOLE)));
-    expect(refreshed.applied).toEqual({ revocations: [], updates: [] });
+    expect(refreshed.applied).toMatchObject({ revocations: [], updates: [] });
+    // It waits for a person, with the diff (owner decision 2026-11-30, #877).
+    expect(refreshed.applied.pending).toEqual([
+      { id: "@acme/tool", from: "1.0.0", version: "1.1.0", registryId: "team", added: [NET], widened: [], riskUp: true, foundAt: expect.any(Number) },
+    ]);
     expect(s.tables.installedOne("@acme/tool")?.version).toBe("1.0.0");
     const plan = await run(s.h["plugin.plan"]({ id: "@acme/tool", update: true }, as(CONSOLE)));
     expect([plan.action, plan.from]).toEqual(["update", "1.0.0"]);
@@ -792,7 +797,7 @@ describe("updates", () => {
     expect(await codeOf(s.h["registry.refresh"]({ id: "team" }, as(CONSOLE)))).toMatch(/^(TUF_|REGISTRY_)/);
     const all = await run(s.h["registry.refresh"]({}, as(CONSOLE)));
     expect(all.results[0]?.kind).toBe("failed");
-    expect(all.applied).toEqual({ revocations: [], updates: [] });
+    expect(all.applied).toEqual({ revocations: [], updates: [], pending: [] });
     expect(snapshot()).toEqual(before);
     expect(s.tables.installedOne("@acme/pack")).toMatchObject({ enabled: true, state: "active" });
     // A plan from it fails with the refresh's error.
@@ -872,7 +877,7 @@ describe("audit and suggestions", () => {
 
   test("fresh_control_db_has_no_plugin_suggestions_table", () => {
     expect(control.db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'plugin_suggestions%'").all()).toEqual([]);
-    expect(control.db.prepare("SELECT n FROM migrations WHERE chain = 'plugins' ORDER BY n").all()).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }, { n: 4 }, { n: 5 }, { n: 6 }, { n: 7 }, { n: 8 }, { n: 9 }, { n: 10 }, { n: 11 }, { n: 12 }]);
+    expect(control.db.prepare("SELECT n FROM migrations WHERE chain = 'plugins' ORDER BY n").all()).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }, { n: 4 }, { n: 5 }, { n: 6 }, { n: 7 }, { n: 8 }, { n: 9 }, { n: 10 }, { n: 11 }, { n: 12 }, { n: 13 }]);
   });
 });
 

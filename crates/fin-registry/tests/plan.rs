@@ -297,10 +297,12 @@ fn plan_refuses_incompatible_host_api_platform_and_node() {
 fn plan_refuses_unconsumable_kind() {
     let fx = Fx::new();
     let mut m = content("@acme/pack", "1.0.0");
-    m["contributes"]["skills"] = json!([{ "file": "styles/bold.json" }]);
+    // `rubrics` stays unconsumable until sub-project 10 (fc §8.1); `skills`, `roles` and
+    // `prompts` are typed manifest fields since 8J Task 8.
+    m["contributes"]["rubrics"] = json!([{ "file": "styles/bold.json" }]);
     let e = fx.plan_target(fx.target(&m, &default_files())).unwrap_err();
     assert_eq!(e.code, "PLUGIN_CONTRIBUTION_UNSUPPORTED");
-    assert_eq!(e.details["kind"], json!("skills"));
+    assert_eq!(e.details["kind"], json!("rubrics"));
 }
 
 #[test]
@@ -739,4 +741,89 @@ fn plan_warns_preview_api() {
     let t = fx.target(&m, &default_files());
     let e = fx.plan_target(t).unwrap_err();
     assert_eq!(e.code, "PLUGIN_HOST_API", "{e:?}");
+}
+
+#[test]
+fn plan_warns_low_contrast() {
+    // fc §5.6, §9 (plan 8K Task 4): a theme whose resolved tokens fall below WCAG AA emits a
+    // `lowContrast {theme, roles}` plan warning; an AA-compliant theme emits none.
+    use fin_plugin_api::ContributionKind;
+    use fin_plugin_api::features::Feature;
+    let fx = Fx::new();
+    let mut c = ctx(fin_plugin_api::SourceClass::Registry);
+    c.features
+        .insert(Feature::Kind(ContributionKind::UiThemes).id());
+    let req = PlanRequest {
+        id: "@acme/pack".into(),
+        ..Default::default()
+    };
+
+    let mut bad = content("@acme/pack", "1.0.0");
+    bad["contributes"]["ui"] = json!({
+        "themes": [{
+            "name": "murky",
+            "base": "dark",
+            "tokens": { "bg-surface": "#181b22", "fg-primary": "#333845" }
+        }]
+    });
+    bad["preview"] = json!(["ui.themes"]);
+    bad["requires"] = json!(["kind:captionStyles", "kind:ui.themes", "field:preview"]);
+    let t = fx.target(&bad, &default_files());
+    let plan = fx
+        .plan_with(PlanInput::Registry(Box::new(t)), &req, &c)
+        .unwrap();
+    let lc = plan
+        .warnings
+        .iter()
+        .find(|w| w.code == "lowContrast")
+        .expect("lowContrast warning present");
+    assert_eq!(lc.details["theme"], json!("murky"));
+    let roles = lc.details["roles"].as_array().unwrap();
+    assert!(roles.contains(&json!("fg-primary")), "{roles:?}");
+
+    // An AA-compliant theme emits only `previewApi`, no `lowContrast`.
+    let mut good = bad.clone();
+    good["contributes"]["ui"] = json!({
+        "themes": [{
+            "name": "crisp",
+            "base": "dark",
+            "tokens": { "bg-surface": "#181b22", "fg-primary": "#f0f2f7" }
+        }]
+    });
+    let t = fx.target(&good, &default_files());
+    let plan = fx
+        .plan_with(PlanInput::Registry(Box::new(t)), &req, &c)
+        .unwrap();
+    assert_eq!(codes(&plan), ["previewApi"]);
+}
+
+#[test]
+fn plan_warns_ui_only_sole() {
+    // Plan 8K Decision 5 / fc §5.15: a read-only no-net `ui`-only command emits `uiOnlySole
+    // {command}` in the install plan when no analyzer or slot exposes its data.
+    let fx = Fx::new();
+    let mut m = code("@acme/tool", "1.0.0", json!([]));
+    m["contributes"] = json!({
+        "commands": [{
+            "name": "inspect-ui",
+            "title": "cmd.title",
+            "args": { "type": "object", "additionalProperties": false },
+            "writes": false,
+            "audience": ["ui"]
+        }]
+    });
+    m["hostApi"] = json!("^1.6");
+    m["requires"] = json!(["kind:commands", "field:commands[].audience"]);
+    m["messages"] = json!("i18n");
+    m["locales"] = json!(["en"]);
+    let mut files = default_files();
+    files.push(("i18n/en.json", br#"{"cmd.title": "Inspect"}"#.to_vec()));
+    let t = fx.target(&m, &files);
+    let plan = fx.plan_target(t).unwrap();
+    let sole = plan
+        .warnings
+        .iter()
+        .find(|w| w.code == "uiOnlySole")
+        .expect("uiOnlySole warning");
+    assert_eq!(sole.details["command"], json!("inspect-ui"));
 }

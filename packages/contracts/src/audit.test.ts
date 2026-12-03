@@ -13,6 +13,19 @@ describe("audit details", () => {
     }
   });
 
+  test("ingest_rows_take_ids_and_a_size_never_a_name (remote ingest)", () => {
+    const row = { sessionId: "01jdq00000000000000000000a", deviceId: "01device00000000000000000a", projectId: "01project0000000000000000p", bytes: 1 << 30 };
+    for (const kind of ["ingest.begin", "ingest.done", "ingest.failed", "ingest.expired", "ingest.cancel"] as const) {
+      expect(AUDIT_KINDS, kind).toContain(kind);
+      expect(auditDetailsValid(kind, row), kind).toBe(true);
+      expect(auditDetailsValid(kind, { ...row, reason: "disk", code: "INGEST_QUOTA" }), kind).toBe(true);
+    }
+    for (const bad of [{ name: "clip.mp4" }, { path: "sources/x.mp4" }, { token: "x" }, { sessionId: "../x" }, { bytes: 1.5 }]) {
+      expect(auditDetailsValid("ingest.begin", bad), JSON.stringify(bad)).toBe(false);
+    }
+    expect(auditDetailsValid("consent.change", { sessionId: row.sessionId })).toBe(false);
+  });
+
   test("workspace_gc_takes_counts_never_a_path (7G Task 11)", () => {
     expect(auditDetailsValid("workspace.gc", { projectId: "01project0000000000000000p", count: 3, bytes: 4096, skipped: 1, folders: 2, transport: "socket" })).toBe(true);
     for (const bad of [{ path: "workspace/s1/a.png" }, { paths: ["a"] }, { bytes: 1.5 }, { hash: "sha256:00" }]) {
@@ -66,6 +79,15 @@ describe("audit details", () => {
       }
     }
     expect(auditDetailsValid("settings.write", { ruleId: id })).toBe(false);
+  });
+
+  test("a_trust_row_keeps_every_hash_it_bound: the project file's customiseHash too (8I Task 8)", () => {
+    const id = "01m6yfjx51brn5wdjt6gsrsq7g";
+    const h = `sha256:${"b".repeat(64)}`;
+    const row = { rpc: "agent.project.trust", projectId: id, rulesHash: h, promptsHash: h, hooksHash: "none", customiseHash: h, rememberedHash: "none", adopted: 0 };
+    expect(auditDetailsValid("agent.project.trust", row)).toBe(true);
+    expect(auditDetailsValid("agent.project.trust", { ...row, customiseHash: "none" })).toBe(true);
+    expect(auditDetailsValid("agent.project.trust", { ...row, customiseHash: "abc" })).toBe(false);
   });
 
   test("hook_block_details_are_closed", () => {

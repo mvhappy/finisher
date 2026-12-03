@@ -84,6 +84,13 @@ export const AUDIT_KINDS = [
   // A workspace gc that deleted (7G Task 11, Decision 13): its project, how many files and bytes
   // went and how many were skipped; never a path.
   "workspace.gc",
+  // Remote ingest (plan 2026-11-28-remote-ingest): an upload session began, was placed, failed,
+  // expired or was cancelled; its id, device, project and declared size, never a file name.
+  "ingest.begin",
+  "ingest.done",
+  "ingest.failed",
+  "ingest.expired",
+  "ingest.cancel",
 ] as const;
 
 export const AuditKindSchema = Schema.Literals(AUDIT_KINDS);
@@ -191,6 +198,12 @@ const FOLDER = {
   folderId: Schema.optional(Id),
   moved: Schema.optional(Schema.Literal(true)),
 };
+// `ingest.*` (remote ingest): the session's id and declared size, beside `COMMON`'s
+// `deviceId`, `projectId` and `code`; never the file's name or a path.
+const INGEST = {
+  sessionId: Schema.optional(Schema.String.check(Schema.isPattern(/^[a-z0-9_-]{1,64}$/))),
+  bytes: Schema.optional(Schema.Int),
+};
 const NAMES = { deviceName: Schema.optional(Name), label: Schema.optional(Name) };
 /** A plugin id (`@publisher/name`), a registry id and a version (8A Decision 28). */
 const PluginIdWord = Schema.String.check(Schema.isPattern(/^@[a-z0-9][a-z0-9-]{1,38}\/[a-z0-9][a-z0-9-]{1,63}$/));
@@ -229,7 +242,7 @@ const ADDRESS = { address: Schema.optional(Address), peer: Schema.optional(Peer)
 /**
  * What `agent.rule.*` and `agent.project.trust` rows may say: the rule's id and layer, the
  * session it is scoped to, the approval it was remembered from (`adopt`: adopted at a trust,
- * #687 P2), a trusted file's hash, the remembered file's hash and how many allows a trust adopted,
+ * #687 P2), a trusted file's hash (the rules, prompts, hooks and project file's), the remembered file's hash and how many allows a trust adopted,
  * and whether a removal declined an adopted allow. Never the command pattern or a path (the
  * effect is `value`, the project `projectId`).
  */
@@ -246,6 +259,8 @@ const RULE_FIELDS = {
   declined: Schema.optional(Schema.Literal(true)),
   promptsHash: Schema.optional(Schema.String.check(Schema.isPattern(/^(?:sha256:[0-9a-f]{64}|none)$/))),
   hooksHash: Schema.optional(Schema.String.check(Schema.isPattern(/^(?:sha256:[0-9a-f]{64}|none)$/))),
+  /** The project's `finisher.customise.json` and the profile it names, when the trust bound it (8I Task 8). */
+  customiseHash: Schema.optional(Schema.String.check(Schema.isPattern(/^(?:sha256:[0-9a-f]{64}|none)$/))),
 };
 
 /**
@@ -374,20 +389,25 @@ const SandboxDetails = Schema.Struct({ ...COMMON, ...SANDBOX });
 const HookDetails = Schema.Struct({ ...COMMON_BUT_REASON, ...HOOK_FIELDS });
 const LibraryDetails = Schema.Struct({ ...COMMON, ...LIBRARY });
 const FolderDetails = Schema.Struct({ ...COMMON, ...FOLDER });
+const IngestDetails = Schema.Struct({ ...COMMON, ...INGEST });
 const ReviewDetails = Schema.Struct({ ...COMMON, ...REVIEW_FIELDS });
 const WorkspaceDetails = Schema.Struct({ ...COMMON, ...WORKSPACE_FIELDS });
 const NamedDetails = Schema.Struct({ ...COMMON, ...SERVER, ...NAMES });
 const AddressedDetails = Schema.Struct({ ...COMMON, ...SERVER, ...NAMES, ...ADDRESS });
-type DetailsSchema = typeof WorkspaceDetails | typeof PlainDetails | typeof LibraryDetails | typeof FolderDetails | typeof NamedDetails | typeof AddressedDetails | typeof PluginDetails | typeof RuleDetails | typeof DenialDetails | typeof SandboxDetails | typeof ReviewDetails | typeof HookDetails;
+type DetailsSchema = typeof IngestDetails | typeof WorkspaceDetails | typeof PlainDetails | typeof LibraryDetails | typeof FolderDetails | typeof NamedDetails | typeof AddressedDetails | typeof PluginDetails | typeof RuleDetails | typeof DenialDetails | typeof SandboxDetails | typeof ReviewDetails | typeof HookDetails;
 
 /** Kinds whose details may name a plugin, a registry and a version. */
 export const AUDIT_PLUGIN_KINDS: ReadonlySet<AuditKind> = new Set<AuditKind>(AUDIT_KINDS.filter((k) => k.startsWith("plugin.") || k.startsWith("registry.")));
+
+/** Kinds whose details name an upload session (remote ingest). */
+export const AUDIT_INGEST_KINDS: ReadonlySet<AuditKind> = new Set<AuditKind>(AUDIT_KINDS.filter((k) => k.startsWith("ingest.")));
 
 /** Kinds whose details name a command rule or a trusted rules file. */
 export const AUDIT_RULE_KINDS: ReadonlySet<AuditKind> = new Set<AuditKind>(["agent.rule.add", "agent.rule.remove", "agent.project.trust"]);
 
 function detailsSchema(kind: AuditKind): DetailsSchema {
   if (kind === "workspace.gc") return WorkspaceDetails;
+  if (AUDIT_INGEST_KINDS.has(kind)) return IngestDetails;
   if (kind === "sandbox.violation") return SandboxDetails;
   if (kind === "hook.block") return HookDetails;
   if (kind === "auth.denied") return DenialDetails;
@@ -407,6 +427,7 @@ export const AUDIT_DETAILS: { readonly [K in AuditKind]: DetailsSchema } = Objec
 
 const DECODE = {
   workspace: Schema.decodeUnknownExit(WorkspaceDetails),
+  ingest: Schema.decodeUnknownExit(IngestDetails),
   sandbox: Schema.decodeUnknownExit(SandboxDetails),
   hook: Schema.decodeUnknownExit(HookDetails),
   rule: Schema.decodeUnknownExit(RuleDetails),
@@ -424,6 +445,8 @@ const DECODE = {
 export function auditDetailsValid(kind: AuditKind, details: unknown): boolean {
   const decode = kind === "workspace.gc"
     ? DECODE.workspace
+    : AUDIT_INGEST_KINDS.has(kind)
+    ? DECODE.ingest
     : kind === "sandbox.violation"
     ? DECODE.sandbox
     : kind === "hook.block"

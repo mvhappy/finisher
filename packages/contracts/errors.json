@@ -3314,6 +3314,14 @@
             "null"
           ]
         },
+        "index": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "items": {
           "items": {
             "$ref": "#/$defs/SkipOfFrame"
@@ -3452,6 +3460,13 @@
           "format": "int64",
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "tier": {
+          "description": "The browser preview names the proxy `tier` and the frame `index` too.",
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -4354,8 +4369,24 @@
     },
     "DecodeFailed": {
       "additionalProperties": false,
-      "description": "`DECODE_FAILED`: a video or audio decoder failed (`fin-codecs`), or the encoder quality\ncheck could not read its stream back. Each backend names its own facts: the `backend`; the\npacket (`frame`, `packet`) and the OS's or library's status (`hresult`, Media Foundation's;\n`status`, Apple's and libopus's; `error`, dav1d's and libvpx's with its `name` and `detail`;\n`hr` and the failed `call`, D3D11VA's); `reason` (`pixelFormat` with the buffer's `format`,\n`maxPixels` / `size` with `pixels`, `width`, `height`, `maxPixels`, `bufferBytes`,\n`missingReference` with its `slot`, `afterCorrupt`, `asyncMft`, `bufferTooSmall` with the\n`buffer`'s `bytes` and `size`, `bitstream`, `panic`, or libopus's error text); a surface's\n(`surface`, `count`, `asked`, `got`, `pitch`, `rows`, `bytes`); an audio decoder's `codec`,\n`direction`, `during`, `channels` and `rate`. Some sites send no details. An export's\nrefusal, and an export's audio mix (`asset`), add the module's frame keys.",
+      "description": "`DECODE_FAILED`: a video or audio decoder failed (`fin-codecs`), or the encoder quality\ncheck could not read its stream back. Each backend names its own facts: the `backend`; the\npacket (`frame`, `packet`) and the OS's or library's status (`hresult`, Media Foundation's;\n`status`, Apple's and libopus's; `error`, dav1d's and libvpx's with its `name` and `detail`;\n`hr` and the failed `call`, D3D11VA's); `reason` (`pixelFormat` with the buffer's `format`,\n`maxPixels` / `size` with `pixels`, `width`, `height`, `maxPixels`, `bufferBytes`,\n`missingReference` with its `slot`, `afterCorrupt`, `asyncMft`, `bufferTooSmall` with the\n`buffer`'s `bytes` and `size`, `bitstream`, `panic`, or libopus's error text); a surface's\n(`surface`, `count`, `asked`, `got`, `pitch`, `rows`, `bytes`); an audio decoder's `codec`,\n`direction`, `during`, `channels` and `rate`. D3D11VA's guards add the texture array's\n(`count`, `max`, `arrayWidth`, `arrayHeight`) and its decoder configs' (`config`, `configs`),\nthe staging texture's (`staging`, `extent`, `lumaRows`, `chromaRows`, `row`) and a VP9\nframe's `headers`; the browser preview its `tier`, `index` and `where: client`. Some sites\nsend no details. An export's refusal, and an export's audio mix (`asset`), add the module's\nframe keys.",
       "properties": {
+        "arrayHeight": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "arrayWidth": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "asked": {
           "format": "uint64",
           "minimum": 0,
@@ -4418,9 +4449,33 @@
             "null"
           ]
         },
+        "chromaRows": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "codec": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "config": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "configs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -4457,6 +4512,15 @@
             "null"
           ]
         },
+        "extent": {
+          "description": "A mapped staging texture's bytes (`extent`: what its layout needs; `bytes`: what it holds), and its rows: `lumaRows` and `chromaRows` held, each `row` bytes long (the first luma row's).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "fix": {
           "type": [
             "string",
@@ -4486,6 +4550,15 @@
             "null"
           ]
         },
+        "headers": {
+          "description": "A VP9 frame's headers' declared bytes, past the frame's own `bytes`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "height": {
           "format": "uint64",
           "minimum": 0,
@@ -4507,6 +4580,14 @@
             "null"
           ]
         },
+        "index": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "items": {
           "items": {
             "$ref": "#/$defs/SkipOfFrame"
@@ -4519,6 +4600,23 @@
         "job": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "lumaRows": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max": {
+          "description": "D3D11VA's texture-array guards: the most slices a texture array has (`max`), the coded size the array holds (`arrayWidth`, `arrayHeight`; `width` and `height` are the picture's), and a decoder config's index (`config`) past the `configs` the device listed.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -4580,6 +4678,14 @@
             "null"
           ]
         },
+        "row": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "rows": {
           "format": "uint64",
           "minimum": 0,
@@ -4604,6 +4710,13 @@
             "null"
           ]
         },
+        "staging": {
+          "description": "The staging texture's state (`Empty`, `Copying(n)`, `Copied(n)`), when a read of a surface found no completed copy of it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "status": {
           "format": "int64",
           "type": [
@@ -4616,6 +4729,19 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "tier": {
+          "description": "The browser preview's (`where: client`): the proxy's `tier` and the frame's `index`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "where": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -5389,7 +5515,7 @@
     },
     "ExportDestination": {
       "additionalProperties": false,
-      "description": "`EXPORT_DESTINATION`: a look's or an export's destination it may not write. The preflight\nnames every problem (`reasons`; `reason` the first: `exists`, `protected`, `notWritable`,\n`name`, `space` with the `space` rows) and the `file`; the commit (`media.render.ts`) one\n`reason` and the `file`; a look's frames folder `dir` with the guard's `reason` (or an errno),\nor `reason: framesWithheld` with the agent's `session` or the unverified peer's `cause`.\n`file` and `dir` are locations a plugin caller does not see (`plugins/scrub.ts`).",
+      "description": "`EXPORT_DESTINATION`: a look's or an export's destination it may not write. The preflight\nnames every problem (`reasons`; `reason` the first: `exists`, `protected`, `notWritable`,\n`name`, `space` with the `space` rows) and the `file`; the commit (`media.render.ts`) one\n`reason` and the `file`; a look's frames folder `dir` with the guard's `reason` (or an errno),\nor `reason: framesWithheld` with the agent's `session` or the unverified peer's `cause`; a file\ncommand's export (8L Task 6) a `reason` and the `file`, `changed` when a re-run cannot prove\nthe file placed is still this job's, `linkedFolder` for a link in agent-writable space on the\nway, `shortName` with the `dir` named by a Windows 8.3 short name.\n`file` and `dir` are locations a plugin caller does not see (`plugins/scrub.ts`).",
       "properties": {
         "asset": {
           "type": [
@@ -6200,6 +6326,38 @@
       },
       "type": "object"
     },
+    "FileCloudOnly": {
+      "additionalProperties": false,
+      "description": "`FILE_CLOUD_ONLY`: a placeholder whose data is not on this machine. A media job's opener names\nthe file's `library` (`media/job_sources.rs` `open_library`); `asset.probe`'s own refusal\nsends none.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "library": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "FileInputTooLarge": {
       "additionalProperties": false,
       "description": "`FILE_INPUT_TOO_LARGE` (8L Decision 4): an input file over the host's limit (2 GiB).",
@@ -6266,16 +6424,60 @@
       },
       "type": "object"
     },
+    "FileNotListed": {
+      "additionalProperties": false,
+      "description": "`FILE_NOT_LISTED`: a library job's item has no line in the batch file. Raised with no details\nof its own; a job's error carries the job relays' keys (`jobs/lifecycle.rs`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "FileOutputInvalid": {
       "additionalProperties": false,
       "description": "`FILE_OUTPUT_INVALID` (8L Decision 6): an export's output in `out/` that the host refuses\nafter the plugin exited; nothing of the export is placed.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "file": {
           "description": "The output's name as the plugin declared it (a plain name, never a server path), or\n`#<index>` (its 0-based place in the answer's `files`) when the name fails the grammar\n(reason `name`): such a name is never echoed.",
           "type": "string"
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "Relayed when a job ends with this code (its id, the asset it stood on, the fix).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "reason": {
-          "description": "Why (Task 6): `name` (not `[A-Za-z0-9._-]{1,128}`), `extension` (no declared `produces`\ntype has it), `missing` (declared but not in `out/`), `notRegular` (a link or not a\nregular file, `fin-shm` rule 1), `size` (not the declared bytes), `tooMany` (over 16\nfiles), `tooLarge` (over 1 GiB together), `duplicate` (declared twice).",
+          "description": "Why (Tasks 2, 6): `name` (not `[A-Za-z0-9._-]{1,128}`), `extension` (no declared\n`produces` type has it), `missing` (declared but not in `out/`), `link` (a link at any\ncomponent, `fin-shm` rule 1), `notRegular` (not a regular file), `linked` (more than one\nlink), `size` (not the declared bytes), `undeclared` (in `out/` but not declared; a name\nthat is not plain is `#out`), `changed` (its bytes changed while it was placed), `tooMany` (over 16 files), `tooLarge` (over 1 GiB\ntogether), `duplicate` (declared twice).",
           "type": "string"
         }
       },
@@ -6340,6 +6542,25 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "Relayed when a job ends with this code (its id, the asset it stood on, the fix).",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -7831,8 +8052,27 @@
         "actual": {
           "type": "string"
         },
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "expected": {
           "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' keys (`job_codes.rs`): fin-probe, which a worker links, names this code.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -7845,6 +8085,25 @@
       "additionalProperties": false,
       "description": "`INGEST_NOT_FOUND`: the session the caller named (as sent, whatever the reason).",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' keys (`job_codes.rs`): fin-probe, which a worker links, names this code.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "session": {
           "type": "string"
         }
@@ -10331,6 +10590,31 @@
       "required": [
         "reason"
       ],
+      "type": "object"
+    },
+    "LibraryBatchRefused": {
+      "additionalProperties": false,
+      "description": "`LIBRARY_BATCH_REFUSED`: a library scan stopped because the host refused a batch. Raised with no\ndetails of its own; a job's error carries the job relays' keys (`jobs/lifecycle.rs`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "LibraryIdTaken": {
@@ -15344,6 +15628,13 @@
             "null"
           ]
         },
+        "method": {
+          "description": "8K Task 6: a panel's bridge method (`panelMethod`, `panelDoc`), an editor's target\n(`editorTarget`) and a panel's or pane's dock zone (`panelPlacement`, `duplicateZone`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "model": {
           "type": [
             "string",
@@ -15458,6 +15749,12 @@
             "null"
           ]
         },
+        "target": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "value": {
           "type": [
             "string",
@@ -15466,6 +15763,12 @@
         },
         "version": {
           "description": "`versionMismatch`: the version asked for; the host's refusal: the plugin's version.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "zone": {
           "type": [
             "string",
             "null"
@@ -15557,12 +15860,24 @@
       "additionalProperties": false,
       "description": "`PLUGIN_NOT_FOUND`: no such plugin, version, command or package. A registry lists no `id`\n(`version`) in `registryId`, or no trusted `target`; a request names no plugin (`reason`:\n`noVia`, `noVersion`, `pluginId`, `notBundled`, or a plugin id's parse error); a plugin's\nfolder or store package is gone (`plugin`, `reason`: `devDir`, `storeDir`, `manifest`; `path`\nfor developer mode); a job names a `version` that is not the `installed` one; a command\n`name` no enabled plugin serves (`fin` adds the commands or plugin ids `available`).",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "available": {
           "items": {
             "type": "string"
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -15573,6 +15888,13 @@
           ]
         },
         "installed": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "Relayed when a job ends with this code (its id, the asset it stood on, the fix).",
           "type": [
             "string",
             "null"
@@ -15723,13 +16045,32 @@
       "additionalProperties": false,
       "description": "`PLUGIN_RUNTIME_UNAVAILABLE`: no runtime for this plugin here. A code plugin (`id`, `kind:\ncode`) on a server without one; a plugin that is not a code plugin or names a `runtime` this\nhost does not run (`plugin`, `reason: notCode`); a folder `path` Node's permission flags\ncannot take (`reason: pathCharacter`, `runtime: node`); a retired process holding its\ntemporary directory (`reason: tmpInUse`); a server that serves no plugin calls (`method`) or\ncommands (`{}`). `fin-plugin test` adds why it cannot start one (`reason`, `need`, `exec`).",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "exec": {
           "type": [
             "string",
             "null"
           ]
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "Relayed when a job ends with this code (its id, the asset it stood on, the fix).",
           "type": [
             "string",
             "null"
@@ -20232,6 +20573,25 @@
       ],
       "type": "object"
     },
+    "StageHeld": {
+      "additionalProperties": false,
+      "description": "`STAGE_HELD`: the library stage held and why (an open string: `needsPerson` today).",
+      "properties": {
+        "reason": {
+          "description": "Why it is held: `needsPerson` (no person who reaches the library turned it on).",
+          "type": "string"
+        },
+        "stage": {
+          "description": "The stage's name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "stage",
+        "reason"
+      ],
+      "type": "object"
+    },
     "StyleInUse": {
       "additionalProperties": false,
       "description": "`STYLE_IN_USE` (`style.remove`): the captions that use the style.",
@@ -21968,6 +22328,108 @@
         "txId",
         "bytes",
         "limit"
+      ],
+      "type": "object"
+    },
+    "UiAgentParity": {
+      "additionalProperties": false,
+      "description": "`UI_AGENT_PARITY` (fc §5.1 U7; 8K Task 6, Decision 4): a surface, tool, menu entry, card,\npanel or keybinding (`surface`: its id, or its pointer under `contributes.ui` when it has\nnone) reaches `command`, which writes and which an agent cannot call; `path` is the JSON\npointer of the command's name. Refused at validation, for every source.",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problems": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "surface": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "surface",
+        "command"
+      ],
+      "type": "object"
+    },
+    "UiLabelMissing": {
+      "additionalProperties": false,
+      "description": "`UI_LABEL_MISSING` (fc §5.16; 8K Task 6): a button, tool, handle or rail item without a\n`label` message key, at JSON pointer `path`; `surface` is the control's id, or the pane's or\ncard's that holds the button. Refused at validation (the accessibility lint).",
+      "properties": {
+        "dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problems": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "surface": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "surface"
       ],
       "type": "object"
     },
@@ -24249,8 +24711,7 @@
       "class": "conflict",
       "code": "FILE_CLOUD_ONLY",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/FileCloudOnly"
       },
       "feature": "library"
     },
@@ -24274,8 +24735,7 @@
       "class": "internal",
       "code": "FILE_NOT_LISTED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/FileNotListed"
       },
       "feature": "library"
     },
@@ -24952,8 +25412,7 @@
       "class": "internal",
       "code": "LIBRARY_BATCH_REFUSED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/LibraryBatchRefused"
       },
       "feature": "library"
     },
@@ -26765,6 +27224,14 @@
       "feature": "core"
     },
     {
+      "class": "unavailable",
+      "code": "STAGE_HELD",
+      "details": {
+        "$ref": "#/$defs/StageHeld"
+      },
+      "feature": "library"
+    },
+    {
       "class": "internal",
       "code": "STORAGE_OVERRIDE",
       "details": {
@@ -27090,6 +27557,22 @@
         "$ref": "#/$defs/TxTooLarge"
       },
       "feature": "store"
+    },
+    {
+      "class": "validation",
+      "code": "UI_AGENT_PARITY",
+      "details": {
+        "$ref": "#/$defs/UiAgentParity"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "UI_LABEL_MISSING",
+      "details": {
+        "$ref": "#/$defs/UiLabelMissing"
+      },
+      "feature": "plugins"
     },
     {
       "class": "validation",

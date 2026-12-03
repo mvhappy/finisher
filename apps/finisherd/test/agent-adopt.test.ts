@@ -389,8 +389,8 @@ describe("agent migration 0018 (#687 P2)", () => {
     expect(() => db.prepare("UPDATE agent_remembered SET origin = 'other'").run()).toThrow();
     db.prepare("INSERT INTO agent_adoption_declined (projectId, ruleId, command, by, at) VALUES ('P', 'a', 'checkpoint', 'console:owner', 1)").run();
     expect(() => db.prepare("INSERT INTO agent_adoption_declined (projectId, ruleId, command, by, at) VALUES ('P', 'a', 'checkpoint', 'console:owner', 2)").run()).toThrow();
-    // Readers from 22 since agent 0022 (8J Task 5).
-    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 22, minReaderVersion: 22 });
+    // Readers from 23 since agent 0023 (8J Task 4 review); 0024 (8I Task 8) is additive.
+    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 24, minReaderVersion: 23 });
     db.close();
   });
 });

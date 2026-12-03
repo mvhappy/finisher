@@ -313,14 +313,14 @@ const broken = (path, env = {}) => {
 };
 const MACHINE = (t) => new RegExp(`^land-check: ${t} not found on PATH \\(.*\\): the queue machine's environment is broken, not this branch$`, "m");
 
-test("a tool missing from PATH fails at once, exit 2, before any step, blaming the machine, not the branch", { skip: SKIP }, () => {
+test("a tool missing from PATH fails at once, exit 75, before any step, blaming the machine, not the branch", { skip: SKIP }, () => {
   const r = broken(onlyTools(["git"]));
-  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.equal(r.status, 75, r.stdout + r.stderr);
   for (const t of ["node", "cargo", "rustc", "pnpm", "cargo-deny"]) assert.match(r.stderr, MACHINE(t), t);
   assert.doesNotMatch(r.stdout, /===/, "no step ran");
   // The plan alone needs node and cargo only.
   const p = broken(onlyTools(["git", "node"]), { LAND_CHECK_PLAN: "1" });
-  assert.equal(p.status, 2);
+  assert.equal(p.status, 75);
   assert.match(p.stderr, MACHINE("cargo"));
   assert.doesNotMatch(p.stderr, /pnpm not found/);
 });
@@ -332,13 +332,88 @@ test("cargo-deny is not needed with FIN_SKIP_DENY=1; cargo-nextest only with LAN
   const skip = broken(onlyTools(base), { ...env, FIN_SKIP_DENY: "1" });
   assert.doesNotMatch(skip.stderr, /not found on PATH/, skip.stderr);
   const deny = broken(onlyTools(base), env);
-  assert.equal(deny.status, 2);
+  assert.equal(deny.status, 75);
   assert.match(deny.stderr, MACHINE("cargo-deny"));
   const nx = broken(onlyTools([...base, "cargo-deny"]), { ...env, LAND_RUST_RUNNER: "nextest" });
-  assert.equal(nx.status, 2);
+  assert.equal(nx.status, 75);
   assert.match(nx.stderr, MACHINE("cargo-nextest"));
   const auto = broken(onlyTools([...base, "cargo-deny"]), env);
   assert.doesNotMatch(auto.stderr, /cargo-nextest not found/, "without the demand a missing nextest falls back");
+});
+
+test("too little free disk fails the disk step first with exit 75, naming the machine, not the branch", { skip: SKIP }, () => {
+  const s = setup();
+  const r = check(s, [["x", "-", "true", "-"]], { LAND_CHECK_SKIP_SETUP: "0", LAND_CACHE_DIR: join(fixtureRoot({}), "cache"), LAND_MIN_FREE_GB: "99999999" });
+  assert.equal(r.status, 75, r.stdout + r.stderr);
+  assert.match(r.stderr, /^land-check: the machine has only \d+ GB free where \. is \(need 99999999\): .*the landing itself is not at fault$/m);
+  assert.match(r.stdout, /disk +FAILED \(exit 75\)/);
+  assert.match(r.stdout, /^land-check: FAILED \(exit 75\)/m);
+  assert.doesNotMatch(r.stdout, /=== land-check: x:/, "no later step ran");
+  // With room, the same check goes on past the disk step.
+  const ok = check(s, [["x", "-", "true", "-"]], { LAND_CHECK_SKIP_SETUP: "0", LAND_CACHE_DIR: join(fixtureRoot({}), "cache"), LAND_MIN_FREE_GB: "0" });
+  assert.match(ok.stdout, /--- land-check: disk ok/, ok.stdout + ok.stderr);
+});
+
+test("a step that exits 75 with the others passing exits the check 75, naming the step: the machine, not the branch", { skip: SKIP }, () => {
+  const s = setup();
+  const r = check(s, [["first", "-", "true"], ["skew builds", "-", "echo no room; exit 75"], ["last", "-", "true"]]);
+  assert.equal(r.status, 75, r.stdout + r.stderr);
+  assert.match(summary(r), /skew builds +FAILED \(exit 75\)/);
+  assert.match(summary(r), /last +ok/, "the other steps still ran");
+  assert.match(r.stdout, /^land-check: FAILED \(exit 75\)/m);
+  assert.match(r.stdout, /^land-check: the machine is not fit for a check: skew builds \(/m);
+});
+
+test("a 75 step beside a step that exits 1 fails the check 1: the branch is at fault too", { skip: SKIP }, () => {
+  const s = setup();
+  const r = check(s, [["skew builds", "-", "exit 75"], ["gates", "-", "exit 1"]]);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.doesNotMatch(r.stdout, /the machine is not fit/);
+  // Whatever the order, and for any other non-zero status.
+  for (const steps of [[["gates", "-", "exit 1"], ["skew builds", "-", "exit 75"]], [["skew builds", "-", "exit 75"], ["other", "-", "exit 2"]]]) {
+    assert.equal(check(s, steps).status, 1, JSON.stringify(steps));
+  }
+});
+
+test("a step killed by a signal is not a machine fault, even beside a 75 step", { skip: SKIP }, () => {
+  const s = setup();
+  const r = check(s, [["skew builds", "-", "exit 75"], ["killed", "-", "exec sh -c 'kill -KILL $$'"]]);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(summary(r), /killed +FAILED \(exit 137\)/);
+  assert.doesNotMatch(r.stdout, /the machine is not fit/);
+});
+
+test("a parallel group where one member exits 75 and the rest pass exits the check 75; with a failing member, 1", { skip: SKIP }, () => {
+  const s = setup();
+  const r = check(s, [["client gates", "tests", "exit 75", "-"], ["vitest", "tests", "true", "-"]]);
+  assert.equal(r.status, 75, r.stdout + r.stderr);
+  assert.match(summary(r), /client gates +FAILED \(exit 75\)/);
+  assert.match(summary(r), /vitest +ok/);
+  assert.match(r.stdout, /^land-check: the machine is not fit for a check: client gates \(/m);
+  const mixed = check(s, [["client gates", "tests", "exit 75", "-"], ["vitest", "tests", "exit 1", "-"]]);
+  assert.equal(mixed.status, 1, mixed.stdout + mixed.stderr);
+  // Serial, as CI runs a group: the same verdicts.
+  assert.equal(check(s, [["client gates", "tests", "exit 75", "-"], ["vitest", "tests", "true", "-"]], { LAND_CHECK_SERIAL: "1" }).status, 75);
+});
+
+test("a 75 step is never rerun (a machine fault is not a flake); a flaky one beside it still passes its rerun", { skip: SKIP }, () => {
+  const s = setup();
+  const count = join(s.target, "count");
+  const r = check(s, [["rust tests", "tests", `echo x >> ${count}; exit 75`, `echo rerun >> ${count}`], ["other", "tests", "true", "-"]]);
+  assert.equal(r.status, 75, r.stdout + r.stderr);
+  assert.equal(readFileSync(count, "utf8"), "x\n", "ran once, no rerun");
+  assert.doesNotMatch(r.stdout, /rerun of what failed/);
+  // Beside a test step that fails then passes alone, the verdict is still the 75.
+  testsList(s.root, s.target, [["t", binary(s.target, "flaky", 1, s.log)]]);
+  const both = check(s, [RUST, ["skew builds", "tests", "exit 75", "-"]]);
+  assert.equal(both.status, 75, both.stdout + both.stderr);
+  assert.match(summary(both), /rust tests +ok \(1 failed then passed on rerun/);
+});
+
+test("LAND_CHECK_FAIL_FAST=1: the first failing step ends the check with its own verdict, 75 or 1", { skip: SKIP }, () => {
+  const s = setup();
+  assert.equal(check(s, [["a", "-", "exit 75"], ["b", "-", "true"]], { LAND_CHECK_FAIL_FAST: "1" }).status, 75);
+  assert.equal(check(s, [["a", "-", "exit 1"], ["b", "-", "true"]], { LAND_CHECK_FAIL_FAST: "1" }).status, 1);
 });
 
 test("land-plan.mjs without cargo says so instead of `cargo metadata failed: undefined`", { skip: process.platform === "win32" && "/dev/null and a PATH-only environment (land runs on POSIX queue machines)" }, () => {
@@ -448,10 +523,10 @@ test("LAND_FAILURES_OUT names the vitest files that failed twice", { skip: SKIP 
 
 test("a step of a parallel group killed by a signal, its row never written, fails the check and is named", { skip: SKIP }, () => {
   const s = setup();
-  // Kills the group's job that runs the step (the parent of the step's own subshell), as a signal would.
-  // sh's $PPID is the step's subshell (its parent is the group's job). Not $BASHPID: bash 3.2 (macOS) lacks it,
-  // and not $(...) in the step, which would name a subshell that has already exited.
-  const kill = `sh -c 'kill -TERM "$(ps -o ppid= -p "$PPID" | tr -d " ")"'; sleep 1`;
+  // Kills the group's job that runs the step (the parent of the step's own shell), as a signal would. `exec sh`
+  // takes over the step's process, so sh's $PPID is that job, however many subshells this bash nests (3.2 on
+  // macOS forks fewer than 5.x); no $BASHPID, which bash 3.2 lacks.
+  const kill = "exec sh -c 'kill -TERM $PPID; sleep 1'";
   const r = check(s, [["slow", "tests", kill, "-"], ["fast", "tests", "true", "-"]]);
   assert.notEqual(r.status, 0, r.stdout + r.stderr);
   assert.match(summary(r), /slow +FAILED: killed before it finished/);
@@ -484,4 +559,76 @@ test("a signal to the whole check (a timeout, a watchdog) fails it with 128+n, n
   assert.match(out, /=== land-check: cut short, the log so far:\n\n=== land-check: slow: touch /, "the killed group's logs are printed");
   assert.match(tail, /land-check: FAILED \(exit 143\)/);
   assert.doesNotMatch(out, /land-check: passed/);
+});
+
+// The tests group holds the host: land-runner passes LAND_TESTS_ACTIVE_FILE, `heavy` reads it.
+const markerSteps = (seen) => [
+  ["before", "-", `test ! -e "$LAND_TESTS_ACTIVE_FILE" && echo before-none >> ${seen}`],
+  ["vitest", "tests", `p=$(cat "$LAND_TESTS_ACTIVE_FILE") && kill -0 "$p" && echo "in-group $p" >> ${seen}`, "-"],
+  ["client gates", "tests", `test -s "$LAND_TESTS_ACTIVE_FILE" && echo in-group-2 >> ${seen}`, "-"],
+  ["after", "-", `test ! -e "$LAND_TESTS_ACTIVE_FILE" && echo after-none >> ${seen}`],
+];
+
+test("the tests group's marker holds the check's PID while the group runs, and only then", { skip: SKIP }, () => {
+  const s = setup();
+  const dir = fixtureRoot({});
+  const marker = join(dir, "heavy", "land-tests.active");
+  const seen = join(dir, "seen");
+  const r = check(s, markerSteps(seen), { LAND_TESTS_ACTIVE_FILE: marker, LAND_ENTRIES: "1" });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const lines = readFileSync(seen, "utf8").trim().split("\n");
+  assert.ok(lines.includes("before-none") && lines.includes("after-none") && lines.includes("in-group-2"), lines.join("|"));
+  assert.match(lines.find((l) => l.startsWith("in-group ")) ?? "", /^in-group [1-9][0-9]*$/);
+  assert.equal(existsSync(marker), false, "removed after the check");
+});
+
+test("the marker is removed after a failing tests group, and never written for another group or without the env", { skip: SKIP }, () => {
+  const s = setup();
+  const dir = fixtureRoot({});
+  const marker = join(dir, "land-tests.active");
+  const failed = check(s, [["vitest", "tests", "exit 1", "-"], ["after", "-", `test ! -e "${marker}"`]], { LAND_TESTS_ACTIVE_FILE: marker, LAND_ENTRIES: "1", LAND_CHECK_NO_RERUN: "1" });
+  assert.equal(failed.status, 1, failed.stdout + failed.stderr);
+  assert.match(summary(failed), /after +ok/);
+  assert.equal(existsSync(marker), false);
+  const other = check(s, [["a", "builds", `test ! -e "${marker}"`, "-"], ["b", "builds", "true", "-"]], { LAND_TESTS_ACTIVE_FILE: marker, LAND_ENTRIES: "1" });
+  assert.equal(other.status, 0, other.stdout + other.stderr);
+  const off = check(s, [["vitest", "tests", 'test -z "${LAND_TESTS_ACTIVE_FILE:-}"', "-"], ["b", "tests", "true", "-"]]);
+  assert.equal(off.status, 0, off.stdout + off.stderr);
+});
+
+test("a check killed while its tests group runs removes its marker", { skip: SKIP }, () => {
+  const s = setup();
+  const marker = join(fixtureRoot({}), "land-tests.active");
+  // The step signals the check itself (the marker's PID), as a timeout would.
+  const r = check(s, [["vitest", "tests", `kill -TERM "$(cat "$LAND_TESTS_ACTIVE_FILE")"; sleep 5`, "-"], ["b", "tests", "sleep 5", "-"]], { LAND_TESTS_ACTIVE_FILE: marker, LAND_ENTRIES: "1" });
+  assert.equal(r.status, 143, r.stdout + r.stderr);
+  assert.equal(existsSync(marker), false, "removed on the way out");
+});
+
+test("a presubmit never writes the marker, and a live check's marker is neither taken nor removed", { skip: SKIP }, () => {
+  const s = setup();
+  const marker = join(fixtureRoot({}), "land-tests.active");
+  const pre = check(s, [["vitest", "tests", `test ! -e "${marker}"`, "-"], ["b", "tests", "true", "-"]], { LAND_TESTS_ACTIVE_FILE: marker, LAND_ENTRIES: "1", LAND_PRESUBMIT_RESULT: join(fixtureRoot({}), "r") });
+  assert.equal(pre.status, 0, pre.stdout + pre.stderr);
+  const other = spawn("sleep", ["30"]);
+  try {
+    writeFileSync(marker, `${other.pid}\n`);
+    const r = check(s, [["vitest", "tests", `test "$(cat "${marker}")" = ${other.pid}`, "-"], ["b", "tests", "true", "-"]], { LAND_TESTS_ACTIVE_FILE: marker, LAND_ENTRIES: "1" });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stderr, /another check \(pid \d+\) holds the tests-group marker/);
+    assert.equal(readFileSync(marker, "utf8").trim(), String(other.pid), "the other check's marker stays");
+  } finally {
+    other.kill();
+  }
+});
+
+test("a serial tests group killed leaves at most a marker whose PID is gone (heavy ignores it)", { skip: SKIP }, () => {
+  const s = setup();
+  const marker = join(fixtureRoot({}), "land-tests.active");
+  const r = check(s, [["vitest", "tests", `kill -TERM "$(cat "$LAND_TESTS_ACTIVE_FILE")"; sleep 1`, "-"], ["b", "tests", "true", "-"]], { LAND_TESTS_ACTIVE_FILE: marker, LAND_ENTRIES: "1", LAND_CHECK_SERIAL: "1" });
+  assert.notEqual(r.status, 0, r.stdout + r.stderr);
+  if (existsSync(marker)) {
+    const pid = Number(readFileSync(marker, "utf8").trim());
+    assert.throws(() => process.kill(pid, 0), "a leftover names a process that is gone");
+  }
 });

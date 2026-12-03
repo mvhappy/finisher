@@ -1,23 +1,36 @@
-// `ingest.*` (remote ingest, arch §20; plan 2026-11-28-remote-ingest). Task 1 declares the
-// contract; the generated handler index wants one handler per RPC, so these answer `INTERNAL`
-// ("not built") until Task 5 replaces this module with the session store's. `server.hello` would
-// list them by tag, and a client turns import on when `ingest.begin` is listed, so they are left
-// out of its capabilities (`UNBUILT_RPCS`) until then.
+// `ingest.*` (remote ingest, arch §20; plan 2026-11-28-remote-ingest Task 5): a paired device
+// opens, resumes, inspects, lists and cancels its upload sessions (`api.ts`). The chain admits
+// only a paired device (`only: "pairedDevices"`, Decision 5); `ingest.begin` checks the caller
+// is a live device, then the project's folder against the device's roots (`projectFolder`). A
+// server without the sessions wired (no server data) answers `SERVER_UNAVAILABLE`. Task 6's
+// chunk route takes the bytes, Task 7's finish places them and Task 8's sweeper ends abandoned
+// sessions, so `server.hello` lists these RPCs: a client turns import on when `ingest.begin` is
+// listed.
 import type { FinError } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
-import type { HandlerCtx } from "../handler-ctx.ts";
+import { type HandlerCtx, handlersOf } from "../handler-ctx.ts";
+import { type IngestApi, projectFolder } from "./api.ts";
 
-/** The RPCs `server.hello` does not advertise: these stubs. Task 5 deletes this set with them. */
-export const UNBUILT_RPCS: ReadonlySet<string> = new Set(["ingest.begin", "ingest.resume", "ingest.status", "ingest.list", "ingest.cancel"]);
-
-const notBuilt = (tag: string): Effect.Effect<never, FinError> => Effect.fail(finError("INTERNAL", `${tag} is not built yet (remote ingest, Task 5)`));
+const unavailable = (): FinError => finError("SERVER_UNAVAILABLE", "uploads are not served here", { feature: "ingest" });
 
 /** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
-export const rpcHandlers = (_ctx: HandlerCtx) => ({
-  "ingest.begin": () => notBuilt("ingest.begin"),
-  "ingest.resume": () => notBuilt("ingest.resume"),
-  "ingest.status": () => notBuilt("ingest.status"),
-  "ingest.list": () => notBuilt("ingest.list"),
-  "ingest.cancel": () => notBuilt("ingest.cancel"),
-});
+export const rpcHandlers = (ctx: HandlerCtx) => {
+  const { guard, principalOf } = ctx;
+  const projects = { ...ctx.projects, ensure: ctx.registry.ensure };
+  const withApi = <A>(tag: string, f: (api: IngestApi) => Effect.Effect<A, FinError>) => guard(tag, ctx.ingest === undefined ? Effect.fail(unavailable()) : f(ctx.ingest));
+  return handlersOf({
+    "ingest.begin": (req, options) =>
+      withApi("ingest.begin", (api) => {
+        const p = principalOf(options);
+        return api.device("ingest.begin", p).pipe(
+          Effect.flatMap(() => projectFolder(p, req.projectId, projects)),
+          Effect.flatMap((dir) => api.begin(p, req, { id: req.projectId, dir })),
+        );
+      }),
+    "ingest.resume": ({ session }, options) => withApi("ingest.resume", (api) => api.resume(principalOf(options), session)),
+    "ingest.status": ({ session }, options) => withApi("ingest.status", (api) => api.status(principalOf(options), session)),
+    "ingest.list": ({ projectId }, options) => withApi("ingest.list", (api) => api.list(principalOf(options), projectId)),
+    "ingest.cancel": ({ session }, options) => withApi("ingest.cancel", (api) => api.cancel(principalOf(options), session)),
+  });
+};

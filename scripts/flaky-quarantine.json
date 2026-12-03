@@ -1,32 +1,12 @@
 [
   {
-    "id": "apps/finisherd/test/agent-scope-marker.test.ts > crash recovery sweeps what a crashed sandbox left a marked escapee survives the crash and is swept by the next boot, before anything resumes",
-    "issue": 1029,
-    "added": "2026-12-01"
-  },
-  {
     "id": "apps/finisherd/test/analysis-stage.test.ts > the re-check's fixes a prioritized file whose feed was evicted keeps its priority (finding 5)",
     "issue": 1028,
     "added": "2026-12-01"
   },
   {
-    "id": "apps/finisherd/test/asset-url.test.ts > asset URLs asset_url_late_original_open: an original opened past the deadline is closed, and a retry works",
-    "issue": 1038,
-    "added": "2026-12-01"
-  },
-  {
     "id": "apps/finisherd/test/jobs/qos-promote.test.ts > promotion on join a_promoted_job_resumes_at_utility",
     "issue": 1027,
-    "added": "2026-12-01"
-  },
-  {
-    "id": "apps/finisherd/test/plugins-crash-loop-project.test.ts > runtime library_loop_leaves_system_jobs_running: only the processes that served the library stop",
-    "issue": 1040,
-    "added": "2026-12-01"
-  },
-  {
-    "id": "apps/finisherd/test/reviews-rederive.test.ts > re-derivation rederive_makes_at_most_64_per_load",
-    "issue": 1023,
     "added": "2026-12-01"
   },
   {
@@ -48,5 +28,10 @@
     "id": "fin-workers::host_common progress_keeps_a_job_from_stalling",
     "issue": 1001,
     "added": "2026-12-01"
+  },
+  {
+    "id": "packages/eval/src/check.test.ts > the oracle and the null solution, on the fake harness oracle_must_pass and null_must_fail: a sound task passes; a task whose oracle fails, or whose null passes, is refused",
+    "issue": 1051,
+    "added": "2026-12-02"
   }
 ]

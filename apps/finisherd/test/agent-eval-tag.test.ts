@@ -277,6 +277,6 @@ describe("agent migration 0014", () => {
     db.close();
     expect(AGENT_MIGRATIONS[13]).toBe(agent0014);
     const { CONTROL_CHAINS } = await import("../src/control/migrations.ts");
-    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 22, minReaderVersion: 22 });
+    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 24, minReaderVersion: 23 });
   });
 });

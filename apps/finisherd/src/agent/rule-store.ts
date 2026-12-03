@@ -18,17 +18,24 @@
 //   A record of a `${folder:<id>}` or `${library:<id>}` allow keeps `rootBinding` (agent 0020, #687
 //   P5, `portable-roots.ts`): the digest of the root's mapping it was given under; one bound to
 //   another mapping lifts nothing, and a trust adopting the line again replaces it (`adopt`).
+//   A record of an allow remembered from a call into a plugin that can send data out keeps
+//   `egressBinding` (agent 0023, 8J Task 4 review): the plugin, the egress it was approved for and
+//   the tick's epoch then (plugins 0013); it lifts that plugin's egress ask only while the plugin
+//   reaches no more and its tick is unchanged (`rules.ts`). A binding without an epoch lifts nothing.
 // - **Declined adoptions** (`agent_adoption_declined`, agent 0018): an adopted allow a person took
 //   back on this server only (`decline`); no trust adopts that id with that command again while
 //   the file holds the line (`keepDeclined` drops the row once it does not).
 // - **Trust** records the hash of a project's `finisher.rules.json` a person trusted
 //   (`trust.ts`), so a changed file stops applying until it is trusted again; with it, that of
-//   its saved prompts (`promptsHash`) and its `finisher.hooks.json` (`hooksHash`, 7F), each
-//   recorded only when the person trusted it too.
+//   its saved prompts (`promptsHash`), its `finisher.hooks.json` (`hooksHash`, 7F) and its
+//   `finisher.customise.json` (`customiseHash`, 8I Task 8), each recorded only when the person
+//   trusted it too.
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { type Rule, RuleWhere } from "@finisher/contracts";
 import { Schema } from "effect";
 import { REMEMBERED_FILE } from "./remembered-file.ts";
+import type { EgressBinding } from "./rules.ts";
+import { egressBindingOf } from "./egress-authorization.ts";
 
 /** A local rule as it is added: the store fills `layer` and keeps the rest. */
 export interface NewLocalRule {
@@ -67,6 +74,8 @@ export interface RememberedRule {
   readonly adoptedBy?: string;
   /** A root allow's binding (agent 0020, #687 P5): the root's mapping it was given under. */
   readonly rootBinding?: string;
+  /** The plugin egress it was approved for (agent 0023, 8J Task 4 review; `rules.ts` `EgressBinding`). */
+  readonly egressBinding?: EgressBinding;
   readonly command: string;
   readonly approvalId: string;
   readonly createdAt: number;
@@ -87,6 +96,8 @@ export interface ProjectTrust {
   readonly hooksHash?: string;
   /** The trusted `prompts/*.json` as a whole (7B Task 10); absent: the project's prompt files are not trusted. */
   readonly promptsHash?: string;
+  /** The trusted `finisher.customise.json` and the profile it names (8I Task 8, agent 0024); absent: it applies not at all. */
+  readonly customiseHash?: string;
   readonly trustedAt: number;
   readonly by: string;
 }
@@ -109,7 +120,8 @@ const decodeWhere = Schema.decodeUnknownSync(RuleWhere);
 const SQL = {
   insert: `INSERT INTO agent_rules (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   remove: "DELETE FROM agent_rules WHERE id = ?",
-  record: "INSERT INTO agent_remembered (ruleId, layer, projectId, sessionId, effect, command, approvalId, createdAt, file, origin, adoptedBy, rootBinding) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  record: "INSERT INTO agent_remembered (ruleId, layer, projectId, sessionId, effect, command, approvalId, createdAt, file, origin, adoptedBy, rootBinding, egressBinding) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  egressOf: "SELECT egressBinding FROM agent_remembered WHERE layer = ? AND projectId = ? AND ruleId = ? AND egressBinding IS NOT NULL LIMIT 1",
   adopt: `INSERT INTO agent_remembered (ruleId, layer, projectId, sessionId, effect, command, approvalId, createdAt, file, origin, adoptedBy, rootBinding)
     VALUES (?, 'project', ?, NULL, 'allow', ?, ?, ?, 'remembered', 'adopt', ?, ?) ON CONFLICT DO NOTHING`,
   recordOf: "SELECT file, origin, command, rootBinding FROM agent_remembered WHERE layer = 'project' AND projectId = ? AND ruleId = ?",
@@ -128,9 +140,10 @@ const SQL = {
   get: `SELECT ${COLUMNS} FROM agent_rules WHERE id = ?`,
   all: `SELECT ${COLUMNS} FROM agent_rules ORDER BY createdAt, id`,
   applicable: `SELECT ${COLUMNS} FROM agent_rules WHERE (projectId IS NULL OR projectId = ?) AND (sessionId IS NULL OR sessionId = ?) ORDER BY createdAt, id`,
-  trustOf: "SELECT projectId, rulesHash, hooksHash, promptsHash, trustedAt, by FROM project_trust WHERE projectId = ?",
+  trustOf: "SELECT projectId, rulesHash, hooksHash, promptsHash, customiseHash, trustedAt, by FROM project_trust WHERE projectId = ?",
   trustPrompts: "UPDATE project_trust SET promptsHash = ? WHERE projectId = ?",
   trustHooks: "UPDATE project_trust SET hooksHash = ? WHERE projectId = ?",
+  trustCustomise: "UPDATE project_trust SET customiseHash = ? WHERE projectId = ?",
   trust: `INSERT INTO project_trust (projectId, rulesHash, trustedAt, by) VALUES (?, ?, ?, ?)
     ON CONFLICT (projectId) DO UPDATE SET rulesHash = excluded.rulesHash, trustedAt = excluded.trustedAt, by = excluded.by`,
 } as const;
@@ -188,21 +201,32 @@ export class RuleStore {
    * transaction, so the rule never stands without the record that proves it (or the reverse).
    * Only an `allow` has a record (only an allow lifts).
    */
-  add(r: NewLocalRule, from?: string): LocalRule {
+  add(r: NewLocalRule, from?: string, egressBinding?: EgressBinding): LocalRule {
     if (from === undefined) return this.#insert(r);
     if (r.effect !== "allow") throw new Error("only a remembered allow is recorded");
     if (r.projectId === undefined) throw new Error("a remembered rule names its project");
     const projectId = r.projectId;
     return this.#atomic(() => {
       const rule = this.#insert(r);
-      this.remembered({ ruleId: r.id, layer: "local", projectId, ...(r.sessionId === undefined ? {} : { sessionId: r.sessionId }), effect: "allow", command: r.command, approvalId: from, createdAt: r.createdAt });
+      this.remembered({ ruleId: r.id, layer: "local", projectId, ...(r.sessionId === undefined ? {} : { sessionId: r.sessionId }), effect: "allow", command: r.command, approvalId: from, createdAt: r.createdAt, ...(egressBinding === undefined ? {} : { egressBinding }) });
       return rule;
     });
   }
 
   /** Records a rule a `remember` wrote (a project file's, or through `add`). */
   remembered(m: RememberedRule): void {
-    this.#s.record.run(m.ruleId, m.layer, m.projectId, m.sessionId ?? null, m.effect, m.command, m.approvalId, m.createdAt, m.file ?? "rules", m.origin ?? "remember", m.adoptedBy ?? null, m.rootBinding ?? null);
+    this.#s.record.run(m.ruleId, m.layer, m.projectId, m.sessionId ?? null, m.effect, m.command, m.approvalId, m.createdAt, m.file ?? "rules", m.origin ?? "remember", m.adoptedBy ?? null, m.rootBinding ?? null, m.egressBinding === undefined ? null : JSON.stringify(m.egressBinding));
+  }
+
+  /** The egress binding of a remembered record (`undefined`: none, or a record that cannot be read). */
+  egressOf(layer: "local" | "project", projectId: string, ruleId: string): EgressBinding | undefined {
+    const row = this.#s.egressOf.get(layer, projectId, ruleId) as { egressBinding: string } | undefined;
+    if (row === undefined) return undefined;
+    try {
+      return egressBindingOf(JSON.parse(row.egressBinding));
+    } catch {
+      return undefined;
+    }
   }
 
   /**
@@ -390,9 +414,10 @@ export class RuleStore {
   }
 
   trustOf(projectId: string): ProjectTrust | undefined {
-    const r = this.#s.trustOf.get(projectId) as { projectId: string; rulesHash: string; hooksHash: string | null; promptsHash: string | null; trustedAt: number; by: string } | undefined;
+    const r = this.#s.trustOf.get(projectId) as { projectId: string; rulesHash: string; hooksHash: string | null; promptsHash: string | null; customiseHash: string | null; trustedAt: number; by: string } | undefined;
     if (r === undefined) return undefined;
-    return { projectId: r.projectId, rulesHash: r.rulesHash, ...(r.hooksHash === null ? {} : { hooksHash: r.hooksHash }), ...(r.promptsHash === null ? {} : { promptsHash: r.promptsHash }), trustedAt: r.trustedAt, by: r.by };
+    const optional = { ...(r.hooksHash === null ? {} : { hooksHash: r.hooksHash }), ...(r.promptsHash === null ? {} : { promptsHash: r.promptsHash }), ...(r.customiseHash === null ? {} : { customiseHash: r.customiseHash }) };
+    return { projectId: r.projectId, rulesHash: r.rulesHash, ...optional, trustedAt: r.trustedAt, by: r.by };
   }
 
   trust(projectId: string, rulesHash: string, by: string, at: number): ProjectTrust {
@@ -409,6 +434,12 @@ export class RuleStore {
   /** Records the trusted hooks file's hash on the project's trust record (made by `trust`; 7F). */
   trustHooks(projectId: string, hooksHash: string): ProjectTrust {
     this.#s.trustHooks.run(hooksHash, projectId);
+    return this.trustOf(projectId)!;
+  }
+
+  /** Records the trusted project file's hash on the project's trust record (made by `trust`; 8I Task 8). */
+  trustCustomise(projectId: string, customiseHash: string): ProjectTrust {
+    this.#s.trustCustomise.run(customiseHash, projectId);
     return this.trustOf(projectId)!;
   }
 }

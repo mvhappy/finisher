@@ -303,9 +303,12 @@ impl Handle {
         &self,
         source: Source,
         ctx: Option<Ctx>,
-        p: AnyPayload,
+        mut p: AnyPayload,
         word: u64,
     ) -> Pending {
+        // The one write boundary: a payload the tolerant stored read built may hold a name
+        // outside the tables; it is written as `other`, like the wire path (arch D51).
+        p.scrub_names();
         Pending {
             ts: self.sh.opts.clock.now_ms(),
             session: None,

@@ -1,6 +1,6 @@
 // Agent rules (sub-project 7B Decisions 3-5; spec §7.2): who may run which `fin` command.
 // A rule names a command glob, an effect, and optionally the conditions it applies under.
-// Rules come from five layers; evaluation (a `deny` anywhere wins, then `ask`, then `allow`) is
+// Rules come from six layers (8J Task 4 added the server's `default`); evaluation (a `deny` anywhere wins, then `ask`, then `allow`) is
 // the server's (`agent/rules.ts`); this file is only the shape, shared by the roles' data, the
 // settings files and the admin RPCs.
 import { Schema } from "effect";
@@ -13,8 +13,12 @@ const Count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(
 export const RuleEffect = Schema.Literals(["allow", "ask", "deny"]);
 export type RuleEffect = typeof RuleEffect.Type;
 
-/** Where a rule lives, from the one that cannot be overridden down to a role's own. */
-export const RuleLayer = Schema.Literals(["managed", "local", "project", "user", "role"]);
+/**
+ * Where a rule lives, from the one that cannot be overridden down to a role's own, then the
+ * server's compiled-in `default` layer (8J Task 4), which binds every agent principal and is last
+ * in the tie-break order.
+ */
+export const RuleLayer = Schema.Literals(["managed", "local", "project", "user", "role", "default"]);
 export type RuleLayer = typeof RuleLayer.Type;
 
 /**
@@ -113,6 +117,17 @@ const RuleWhereFields = Schema.Struct({
   costOver: Schema.optionalKey(Count),
   /** A render's output minutes (its range, or the whole timeline). */
   minutesOver: Schema.optionalKey(Count),
+  /**
+   * The permissions of the plugin the call would run (8J Task 4, plugins-first-class §6.3 M5),
+   * resolved by the server: holds when that plugin's grants include one of these and its record
+   * "agents may call this plugin unasked" is not set, or when the plugin cannot be resolved; never
+   * for a call that runs no plugin code. The grants that can send data out only, each once.
+   */
+  pluginHolds: Schema.optionalKey(
+    Schema.Array(Schema.Literals(["net", "secrets"]))
+      .check(Schema.isMinLength(1))
+      .check(Schema.makeFilter((ps: readonly string[]) => new Set(ps).size === ps.length || "pluginHolds names each permission once")),
+  ),
 });
 const WHERE_KEYS: ReadonlySet<string> = new Set(Object.keys(RuleWhereFields.fields));
 
@@ -215,6 +230,41 @@ export const AgentRulesListPayload = Schema.Struct({
 /** The hash a person trusts: `sha256:<hex>` of the project file's bytes, `none` for no file. */
 export const RulesHash = Schema.String.check(Schema.isPattern(/^(?:sha256:[0-9a-f]{64}|none)$/));
 
+/**
+ * The project's `finisher.customise.json` as the trust screen shows it (8I Task 8, plugins-first-class
+ * §4.6): its state against `project_trust.customiseHash` (`unreadable`: a link, a FIFO, past the cap,
+ * or not the file's shape, with `reason`; such a file has no hash and cannot be trusted), the hash
+ * `agent.project.trust`'s `expectedCustomiseHash` binds (covering the profile it names), the file as
+ * written (`fileText`), the profile expanded (`namedProfile`), the plugin settings it sets, every entry that would not apply
+ * (`ignored`: not project-settable, a path, an unknown key or alias kind) and, while it applies, its
+ * `recommend` as suggestions labelled `projectFile` (never a plan). Listed to people only.
+ */
+export const ProjectCustomiseListing = Schema.Struct({
+  status: Schema.Literals(["none", "untrusted", "trusted", "changed", "unreadable"]),
+  customiseHash: Schema.optionalKey(RulesHash),
+  reason: Schema.optionalKey(Schema.String),
+  /** The file as written (its UTF-8 text). */
+  fileText: Schema.optionalKey(Schema.String),
+  /** The profile its `profile` key names: its content hash and definition (two-space JSON) when installed here. */
+  namedProfile: Schema.optionalKey(Schema.Struct({ id: Schema.String, sha256: Schema.optionalKey(Schema.String), definitionJson: Schema.optionalKey(Schema.String) })),
+  /** The plugin settings (`@pub/name:<key>`) it sets that apply, each value as JSON. */
+  pluginSettings: Schema.optionalKey(Schema.Array(Schema.Struct({ key: Schema.String, valueJson: Schema.String }))),
+  ignored: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        key: Schema.optionalKey(Schema.String),
+        kind: Schema.optionalKey(Schema.String),
+        name: Schema.optionalKey(Schema.String),
+        /** The profile the entry comes from (the one the file names). */
+        fromProfile: Schema.optionalKey(Schema.String),
+        reason: Schema.String,
+      }),
+    ),
+  ),
+  suggestions: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String, projectId: Schema.String, reason: Schema.String, from: Schema.Literal("projectFile") }))),
+});
+export type ProjectCustomiseListing = typeof ProjectCustomiseListing.Type;
+
 export const AgentRulesListSuccess = Schema.Struct({
   rules: Schema.Array(ListedRule),
   /** The project's file, when a project is named (by `projectId` or the session's). */
@@ -251,6 +301,8 @@ export const AgentRulesListSuccess = Schema.Struct({
    * `expectedRootsHash` binds.
    */
   rootsHash: Schema.optionalKey(RulesHash),
+  /** The project's `finisher.customise.json` (8I Task 8), to a person, when a project is named. */
+  projectCustomise: Schema.optionalKey(ProjectCustomiseListing),
 });
 
 /** `agent.rules.add`: a `local` rule for every agent call, one project's or one session's. */
@@ -349,6 +401,13 @@ export const AgentProjectTrustPayload = Schema.Struct({
    * {field: expectedRootsHash, reason: changed}` and nothing changes. Absent (an older client): no root line is adopted.
    */
   expectedRootsHash: Schema.optionalKey(RulesHash),
+  /**
+   * Also trust `finisher.customise.json` as the person saw it (`agent.rules.list`'s
+   * `projectCustomise.customiseHash`, which covers the profile it names; 8I Task 8): a file or
+   * profile changed since is `INVALID_REQUEST {field: expectedCustomiseHash, reason: changed}` and
+   * nothing changes. Absent: its trust stays as it was.
+   */
+  expectedCustomiseHash: Schema.optionalKey(RulesHash),
   challenge: ChallengeField,
 });
 export const AgentProjectTrustSuccess = Schema.Struct({
@@ -364,5 +423,7 @@ export const AgentProjectTrustSuccess = Schema.Struct({
   adoptedTotal: Schema.optionalKey(Count),
   /** `finisher.remembered.json`'s hash as read by the trust (`none`: no file); absent when it cannot be read, or from an older server. */
   rememberedHash: Schema.optionalKey(RulesHash),
+  /** The project file's hash, when `expectedCustomiseHash` trusted it. */
+  customiseHash: Schema.optionalKey(Schema.String),
   trustedAt: Count,
 });

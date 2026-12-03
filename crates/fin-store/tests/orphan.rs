@@ -9,7 +9,7 @@
 //! Setup as `tests/integration_rewind.rs`: A (epoch 1) writes, pauses, B takes over (epoch 2);
 //! A's late files reach the follower F before B's.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::collections::BTreeSet;
 use std::fs;

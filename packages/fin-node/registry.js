@@ -67,6 +67,10 @@ export class Registry {
     return call(this.#native.packTemplate(dir, name));
   }
 
+  uiSelection(requestJson) {
+    return call(this.#native.uiSelection(requestJson));
+  }
+
   static parseContentRef(text) {
     try {
       return native.Registry.parseContentRef(text);
@@ -75,9 +79,43 @@ export class Registry {
     }
   }
 
+  /** A caption style file's bytes as an installed pack's style is served (8I Task 7). */
+  static canonicalStyle(bytes) {
+    try {
+      return native.Registry.canonicalStyle(bytes);
+    } catch (e) {
+      throw toFinError(e);
+    }
+  }
+
+  /** A format template file's bytes as an installed pack's template is served (8I Task 7). */
+  static canonicalTemplate(bytes) {
+    try {
+      return native.Registry.canonicalTemplate(bytes);
+    } catch (e) {
+      throw toFinError(e);
+    }
+  }
+
   bundledList() {
     try {
       return this.#native.bundledList();
+    } catch (e) {
+      throw toFinError(e);
+    }
+  }
+
+  permissionDiff(oldJson, newJson) {
+    try {
+      return this.#native.permissionDiff(oldJson, newJson);
+    } catch (e) {
+      throw toFinError(e);
+    }
+  }
+
+  permissionsDigest(permsJson) {
+    try {
+      return this.#native.permissionsDigest(permsJson);
     } catch (e) {
       throw toFinError(e);
     }
@@ -133,6 +171,6 @@ export class Registry {
   }
 }
 
-export function validateManifest(dir, source) {
-  return call(native.validateManifest(dir, source ?? null));
+export function validateManifest(dir, source, serverData) {
+  return call(native.validateManifest(dir, source ?? null, serverData ?? null));
 }
