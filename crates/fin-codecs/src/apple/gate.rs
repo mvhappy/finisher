@@ -104,37 +104,74 @@ pub(super) fn check_config() -> EncoderConfig {
 }
 
 /// One session check on a detached thread, waited for up to the hang deadline: past it,
-/// `ENCODER_HUNG` (the thread runs on and drops its session whenever its open returns).
+/// `ENCODER_HUNG` (the thread runs on and drops its session whenever its open returns). The
+/// check is counted (`testing`) here, before its thread starts, so a count read after the ask
+/// returns does not depend on when that thread runs.
 fn bounded_check() -> Result<(), CoreError> {
+    #[cfg(feature = "testing")]
+    hooks::CHECKS.fetch_add(1, Ordering::SeqCst);
     let cfg = check_config();
-    let deadline = deadline(&cfg);
-    let (tx, rx) = sync_channel(1);
-    let spawned = thread::Builder::new()
-        .name("videotoolbox-gate".into())
-        .spawn(move || {
-            let _ = tx.send(vt_session_check(&cfg));
-        });
-    if let Err(e) = spawned {
-        let details = json!({ "backend": "videotoolbox", "reason": "thread" });
-        let message = format!("VideoToolbox gate thread: {e}");
-        return Err(CoreError::new("ENCODE_FAILED", message).with_details(details));
-    }
-    match rx.recv_timeout(deadline) {
+    let deadline = vm_check_deadline();
+    match bounded("videotoolbox-gate", deadline, move || {
+        vt_session_check(&cfg)
+    }) {
         Ok(result) => result,
-        Err(RecvTimeoutError::Timeout) => {
+        Err(Unanswered::Hung) => {
             let details = json!({ "backend": "videotoolbox", "deadlineMs": deadline.as_millis() });
             let message = "VideoToolbox's gate session did not open in time";
             Err(CoreError::new("ENCODER_HUNG", message).with_details(details))
         }
-        Err(RecvTimeoutError::Disconnected) => {
-            let details = json!({ "backend": "videotoolbox", "reason": "noAnswer" });
+        Err(Unanswered::Failed(reason)) => {
+            let details = json!({ "backend": "videotoolbox", "reason": reason });
             let message = "VideoToolbox's gate check ended without an answer";
             Err(CoreError::new("ENCODE_FAILED", message).with_details(details))
         }
     }
 }
 
-fn deadline(cfg: &EncoderConfig) -> Duration {
+/// Why a [`bounded`] check gave no answer.
+pub(super) enum Unanswered {
+    /// It did not answer by its deadline.
+    Hung,
+    /// Its thread did not start (`"thread"`) or ended without answering (`"noAnswer"`).
+    Failed(&'static str),
+}
+
+/// Runs `check` on a detached thread named `name` and waits for its answer no longer than
+/// `deadline`; past it the thread is abandoned (it runs on and drops whatever it made). Shared
+/// by the VideoToolbox gate and, in a VM, the AV1 decoder gate (`av1_decode_available`). In
+/// `testing` builds a stall set by `stall_videotoolbox_session_probe` holds the thread first.
+pub(super) fn bounded<T: Send + 'static>(
+    name: &str,
+    deadline: Duration,
+    check: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, Unanswered> {
+    #[cfg(feature = "testing")]
+    let stall = hooks::STALL
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    let (tx, rx) = sync_channel(1);
+    let spawned = thread::Builder::new().name(name.into()).spawn(move || {
+        #[cfg(feature = "testing")]
+        if let Some(release) = stall {
+            let _ = release.recv();
+        }
+        let _ = tx.send(check());
+    });
+    if spawned.is_err() {
+        return Err(Unanswered::Failed("thread"));
+    }
+    match rx.recv_timeout(deadline) {
+        Ok(answer) => Ok(answer),
+        Err(RecvTimeoutError::Timeout) => Err(Unanswered::Hung),
+        Err(RecvTimeoutError::Disconnected) => Err(Unanswered::Failed("noAnswer")),
+    }
+}
+
+/// How long a VM gate check is waited for: the gate encoder's hang deadline, QoS-scaled (or
+/// the `testing` override, `set_videotoolbox_gate_deadline`).
+pub(super) fn vm_check_deadline() -> Duration {
     #[cfg(feature = "testing")]
     if let Some(d) = *hooks::DEADLINE
         .lock()
@@ -142,21 +179,13 @@ fn deadline(cfg: &EncoderConfig) -> Duration {
     {
         return d;
     }
-    scaled_hang_deadline(cfg.hang_deadline())
+    scaled_hang_deadline(check_config().hang_deadline())
 }
 
 /// Opens the gate's H.264 encoder (dropped at once): the error it failed with, if any.
 fn vt_session_check(cfg: &EncoderConfig) -> Result<(), CoreError> {
     #[cfg(feature = "testing")]
     {
-        hooks::CHECKS.fetch_add(1, Ordering::SeqCst);
-        let stall = hooks::STALL
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if let Some(release) = stall {
-            let _ = release.recv();
-        }
         match hooks::STATUS.load(Ordering::SeqCst) {
             0 => {}
             hooks::MADE => return Ok(()),
@@ -171,7 +200,7 @@ fn vt_session_check(cfg: &EncoderConfig) -> Result<(), CoreError> {
 
 /// Whether this process runs in a macOS VM (`kern.hv_vmm_present` = 1; an unreadable sysctl is
 /// a real Mac). `testing` builds also count `FIN_TEST_MAC_VM=1` (`testing::VM_ENV`).
-fn in_vm() -> bool {
+pub(super) fn in_vm() -> bool {
     #[cfg(feature = "testing")]
     if super::testing::vm_forced() {
         return true;
@@ -205,21 +234,23 @@ pub(super) mod hooks {
         VT_GATE.load(Ordering::SeqCst) == UNKNOWN
     }
 
-    /// Makes the gate's next session check stall, as a wedged VM codec service would, until the
-    /// returned sender sends or is dropped (then it goes on as it would have).
+    /// Makes the next bounded VM gate check (the VideoToolbox gate's session check, or the AV1
+    /// gate's in a VM) stall, as a wedged VM codec service would, until the returned sender
+    /// sends or is dropped (then it goes on as it would have).
     pub fn stall_videotoolbox_session_probe() -> Sender<()> {
         let (tx, rx) = channel();
         *STALL.lock().unwrap_or_else(PoisonError::into_inner) = Some(rx);
         tx
     }
 
-    /// Waits for each session check no longer than `deadline` (`None`: the encoder hang
-    /// deadline again). `Duration::ZERO` times out any check that has not answered already.
+    /// Waits for each VM gate check (VideoToolbox's, and AV1's in a VM) no longer than
+    /// `deadline` (`None`: the encoder hang deadline again). `Duration::ZERO` times out any check that has not answered already.
     pub fn set_videotoolbox_gate_deadline(deadline: Option<Duration>) {
         *DEADLINE.lock().unwrap_or_else(PoisonError::into_inner) = deadline;
     }
 
-    /// Session checks the VideoToolbox gate has made so far in this process (forced ones too).
+    /// Session checks the VideoToolbox gate has made so far in this process (forced ones too),
+    /// each counted when its ask starts it, before its thread runs.
     pub fn videotoolbox_session_checks() -> u64 {
         CHECKS.load(Ordering::SeqCst)
     }

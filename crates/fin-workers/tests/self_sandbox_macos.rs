@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use fin_jobs::sandbox::{ENV, SelfSandbox};
 use fin_jobs::{EXIT_SELF_SANDBOX, FileGrant, FileMode, HostMsg, Start};
+use fin_media::backend::VendorClass;
 use fin_media::jobs::LookResult;
 use fin_media::testing::{Rect, read_id_rgba};
 use fin_sandbox::{WorkerInput, WorkerScope};
@@ -608,10 +609,12 @@ fn a_confined_media_worker_keeps_videotoolbox_on_hardware_and_loses_it_on_a_vm()
     );
 }
 
-/// One `media.proxy` of the H.264 clip `clip` to an H.264 proxy, confined or not (with `extra`
-/// in a confined worker's environment): its result, or the code the item failed with.
+/// One `media.proxy` of `clip` to an H.264 proxy, its decoder planned as `class`, confined or
+/// not (with `extra` in a confined worker's environment): its result, or the code the item
+/// failed with.
 fn h264_proxy(
     clip: &Path,
+    class: fin_media::backend::VendorClass,
     server: &Server,
     confined: bool,
     extra: &[(&'static str, String)],
@@ -633,7 +636,7 @@ fn h264_proxy(
     };
     let b = support::binding([(asset.input.clone(), support::bound_file(clip))]);
     support::write_manifest(&job, &manifest, &b);
-    let (tier, class) = (ProxyTier::Scrub, fin_media::backend::VendorClass::Os);
+    let tier = ProxyTier::Scrub;
     let audio = ProxySourceAudio::None;
     let params = ProxyParams {
         fingerprint: "fp-h264".into(),
@@ -686,7 +689,7 @@ fn h264_proxy(
 
 /// VideoToolbox decodes the H.264 original and encodes the H.264 proxy inside the `worker`
 /// profile as it does outside (#189): the same backends, frames and size. On a VM (#228) the
-/// confined worker has no VideoToolbox: the proxy ends as the OS codec's absence does
+/// confined worker has no VideoToolbox: an H.264 proxy of a software-made AV1 original ends as the OS codec's absence does
 /// (`CODEC_UNAVAILABLE`, or another backend that says it fell back), never `ENCODE_FAILED`.
 #[test]
 fn videotoolbox_proxies_under_the_worker_profile_on_hardware_and_is_absent_on_a_vm() {
@@ -696,11 +699,18 @@ fn videotoolbox_proxies_under_the_worker_profile_on_hardware_and_is_absent_on_a_
     if !seatbelt(test) || (!vm && !gpu_or_skip(test)) {
         return;
     }
-    // A real H.264 clip, made by the OS encoder (VideoToolbox) outside the sandbox.
+    // A real clip made outside the sandbox: H.264 by the OS encoder (VideoToolbox) on a Mac;
+    // on a VM, where the gate may offer no VideoToolbox, AV1 by SVT-AV1 (software), decoded by
+    // dav1d, so the confined H.264 proxy's encoder is what is asserted.
     let dir = tempfile::tempdir().unwrap();
     let clip = std::fs::canonicalize(dir.path()).unwrap().join("clip.mp4");
+    let (codec, class) = if vm {
+        (fin_media::VideoCodec::Av1, VendorClass::Software)
+    } else {
+        (fin_media::VideoCodec::H264, VendorClass::Os)
+    };
     let spec = fin_codecs::fixture::ClipSpec {
-        codec: fin_media::VideoCodec::H264,
+        codec,
         frames: 12,
         size: fin_media::Size::new(320, 180),
         keyint: 6,
@@ -709,7 +719,7 @@ fn videotoolbox_proxies_under_the_worker_profile_on_hardware_and_is_absent_on_a_
     std::fs::write(&clip, fin_codecs::fixture::pattern_clip(&spec).unwrap()).unwrap();
     let server = Server::new();
     if vm {
-        match h264_proxy(&clip, &server, true, &vm_env()) {
+        match h264_proxy(&clip, class, &server, true, &vm_env()) {
             Err(code) => assert_eq!(code, "CODEC_UNAVAILABLE"),
             Ok(r) => {
                 assert!(
@@ -721,12 +731,12 @@ fn videotoolbox_proxies_under_the_worker_profile_on_hardware_and_is_absent_on_a_
         }
         return;
     }
-    let open = h264_proxy(&clip, &server, false, &[]).expect("the unconfined proxy");
+    let open = h264_proxy(&clip, class, &server, false, &[]).expect("the unconfined proxy");
     if open.backend != "videotoolbox" {
         eprintln!("{test}: skipped, {open:?}");
         return;
     }
-    let confined = h264_proxy(&clip, &server, true, &[]).expect("the confined proxy");
+    let confined = h264_proxy(&clip, class, &server, true, &[]).expect("the confined proxy");
     assert_eq!(
         (confined.backend.as_str(), confined.decoder.as_str()),
         (open.backend.as_str(), open.decoder.as_str()),
@@ -830,15 +840,20 @@ fn look_run(
 /// records it (unconfined, as `finisherd` runs it; no input read); a confined look given it read-only builds its pipelines
 /// without compiling them (well under the same look without it, which compiles every one: the
 /// profile reaches none of the user's Metal caches); the worker cannot write it; and the user's
-/// own `com.apple.metal` cache is refused to it. On a VM (#228) the recording still runs
-/// unconfined, but a confined look finds no GPU (`GPU_UNAVAILABLE`, not a file denial).
+/// own `com.apple.metal` cache is refused to it. On a VM (#228) a confined look given the
+/// archive's path finds no GPU (`GPU_UNAVAILABLE`, not a file denial) whatever the unconfined
+/// GPU or recording does there, and the user's cache is still refused.
 #[test]
 fn a_confined_media_worker_uses_finishers_metal_archive_and_not_the_users_cache() {
     let test = "a_confined_media_worker_uses_finishers_metal_archive_and_not_the_users_cache";
-    if !seatbelt(test) || !gpu_or_skip(test) {
+    let vm = on_a_vm();
+    if !seatbelt(test) || (!vm && !gpu_or_skip(test)) {
         return;
     }
     let server = Server::new();
+    if vm {
+        return confined_look_on_a_vm(&server);
+    }
     // The recording, as `finisherd` runs it: unconfined, no input, one new file.
     let rec = tempfile::tempdir().unwrap();
     let recorded = std::fs::canonicalize(rec.path())
@@ -882,16 +897,6 @@ fn a_confined_media_worker_uses_finishers_metal_archive_and_not_the_users_cache(
     let bytes = std::fs::read(&archive).unwrap();
 
     let fx = Fixture::new();
-    if on_a_vm() {
-        let mut env = vec![("FIN_METAL_ARCHIVE", archive.display().to_string())];
-        env.extend(vm_env());
-        let (run, _) = look_run(&server, &fx, true, vec![archive.clone()], &env);
-        let e = run.error();
-        assert_eq!(e.code, "GPU_UNAVAILABLE", "{e:?}");
-        assert!(!e.message.contains("Operation not permitted"), "{e:?}");
-        assert_eq!(std::fs::read(&archive).unwrap(), bytes, "never written");
-        return;
-    }
     let env = [("FIN_METAL_ARCHIVE", archive.display().to_string())];
     // `FIN_TEST_LOOK_RUNS` (default 3) of each, interleaved: confined with the archive, confined
     // without it (every pipeline compiled), unconfined (the user's own Metal cache, warm).
@@ -934,10 +939,50 @@ fn a_confined_media_worker_uses_finishers_metal_archive_and_not_the_users_cache(
     p.send(&HostMsg::Start(start));
     assert_denied(&p.drive(no_calls), "a write to the archive");
 
-    // The user's own Metal cache: refused (read only; nothing of it is written).
+    users_metal_cache_is_refused(&server);
+}
+
+/// [`a_confined_media_worker_uses_finishers_metal_archive_and_not_the_users_cache`] on a VM:
+/// the archive is recorded unconfined where the VM's GPU can (its paravirtual GPU may have
+/// none, or fail the archive's readback); where not, the path `finisherd` would grant holds an
+/// unrecorded (empty) file. Either way the confined look given it finds no GPU, never writes it,
+/// and the user's cache is refused.
+fn confined_look_on_a_vm(server: &Server) {
+    let generation = server.root.join("gpu-shader-cache/g-test");
+    std::fs::create_dir_all(&generation).unwrap();
+    let archive = generation.join("metal.archive");
+    let recorded = std::process::Command::new(support::BIN)
+        .args(["media", "--metal-archive"])
+        .arg(&archive)
+        .envs(worker_env())
+        .output()
+        .unwrap();
+    if !recorded.status.success() {
+        eprintln!(
+            "no archive recorded on this VM: {}",
+            String::from_utf8_lossy(&recorded.stderr)
+        );
+        let _ = std::fs::remove_file(&archive);
+        std::fs::write(&archive, b"").unwrap();
+    }
+    let bytes = std::fs::read(&archive).unwrap();
+    let fx = Fixture::new();
+    let mut env = vec![("FIN_METAL_ARCHIVE", archive.display().to_string())];
+    env.extend(vm_env());
+    let (run, _) = look_run(server, &fx, true, vec![archive.clone()], &env);
+    let e = run.error();
+    assert_eq!(e.code, "GPU_UNAVAILABLE", "{e:?}");
+    assert!(!e.message.contains("Operation not permitted"), "{e:?}");
+    assert_eq!(std::fs::read(&archive).unwrap(), bytes, "never written");
+    users_metal_cache_is_refused(server);
+}
+
+/// The user's own Metal cache (`com.apple.metal`): refused to a confined worker (read only;
+/// nothing of it is written), readable unconfined. Nothing to ask where it holds no file.
+fn users_metal_cache_is_refused(server: &Server) {
     if let Some(file) = users_metal_cache().as_deref().and_then(a_file_in) {
         let run = run_files(
-            &server,
+            server,
             &server.job(),
             vec![grant("x", &file, FileMode::Read)],
         );
