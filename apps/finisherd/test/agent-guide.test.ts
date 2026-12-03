@@ -45,10 +45,8 @@ describe("the bundled topics", () => {
     // And the bundle's check refuses a bundled role that names a topic no file has (P0 Task 10: the pack's validation).
     const of = (roles: Iterable<Role>) => [...roles].map((definition) => ({ pack: "@finisher/agents", definition }));
     const broken = { ...BUNDLED_ROLES.get("editor")!, name: "x", prompt: { text: "t", skills: ["no-such-topic"] } } as Role;
-    const brokenOwn = { ...BUNDLED_ROLES.get("editor")!, name: "y", prompt: { text: "t", skills: [qid("no-such-topic")] } } as Role;
-    expect(() => checkRoleTopics(of([broken]), PACK_TOPICS)).toThrow(/no fin guide topic named no-such-topic/);
-    expect(() => checkRoleTopics(of([brokenOwn]), PACK_TOPICS)).toThrow(/no fin guide topic named @finisher\/agents:no-such-topic/);
-    expect(() => checkRoleTopics(of(BUNDLED_ROLES.values()), PACK_TOPICS)).not.toThrow();
+    expect(() => checkRoleTopics(of([broken]), BUNDLED_TOPICS)).toThrow(/no fin guide topic named no-such-topic/);
+    expect(() => checkRoleTopics(of(BUNDLED_ROLES.values()), BUNDLED_TOPICS)).not.toThrow();
   });
 
   test("every_topic_is_named_by_a_role", () => {

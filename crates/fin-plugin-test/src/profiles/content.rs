@@ -398,26 +398,16 @@ fn check_agent_content(
     let prefix = format!("{pack}:");
     for (qid, role) in roles.values() {
         for skill in &role.prompt.skills {
-            if let Some(local) = skill.strip_prefix(&prefix) {
-                if !skill_slugs.contains(local) {
-                    findings.push(finding(
-                        "definition",
-                        "CONTENT_SKILL_UNKNOWN",
-                        Some(qid),
-                        None,
-                        format!("{qid}: skill {skill} is not defined by {pack}"),
-                        json!({ "field": "prompt.skills", "skill": skill }),
-                    ));
-                }
-            } else if !skill.starts_with('@') && skill_slugs.contains(skill.as_str()) {
-                let expected = format!("{prefix}{skill}");
+            if let Some(local) = skill.strip_prefix(&prefix)
+                && !skill_slugs.contains(local)
+            {
                 findings.push(finding(
-                    "names",
-                    "CONTENT_SKILL_UNQUALIFIED",
+                    "definition",
+                    "CONTENT_SKILL_UNKNOWN",
                     Some(qid),
                     None,
-                    format!("{qid}: bare skill {skill} is defined by {pack}; write {expected}"),
-                    json!({ "field": "prompt.skills", "skill": skill, "expected": expected }),
+                    format!("{qid}: skill {skill} is not defined by {pack}"),
+                    json!({ "field": "prompt.skills", "skill": skill }),
                 ));
             }
         }

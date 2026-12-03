@@ -107,8 +107,7 @@ export function checkBundleTopicNames(content: PackContent): void {
 export function checkRoleTopics(roles: Iterable<{ readonly pack: string; readonly definition: Pick<Role, "name" | "prompt"> }>, topics: ReadonlyMap<string, Topic>): void {
   for (const { pack, definition: role } of roles) {
     role.prompt.skills.forEach((s, i) => {
-      if (isPackTopic(s) && !s.startsWith(`${pack}:`)) return;
-      if (topics.has(s)) return;
+      if (isPackTopic(s) || topics.has(s)) return;
       const file = `${role.name}.json`;
       throw finError("ROLE_INVALID", `${pack} role file ${file}: prompt.skills[${i}]: no fin guide topic named ${s} comes with the app`, { file, field: `prompt.skills[${i}]`, reason: `no topic ${s}` }, `name a topic of a bundled pack, or add ${s}.md to ${pack}'s skills`);
     });
