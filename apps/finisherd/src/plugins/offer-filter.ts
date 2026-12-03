@@ -29,14 +29,18 @@ export function offeredAnalyzers(rows: ReadonlyArray<AnalyzerRow>, offered: Offe
   return rows.filter((r) => offered(r.plugin.id));
 }
 
+/** The contribution kind (`managed`'s `forbid.kinds`) a content read serves. */
+const CONTENT_KINDS: Readonly<Record<string, string>> = { captionStyle: "captionStyles", formatTemplate: "formatTemplates" };
+
 /**
  * A content read first asks whether the pack is offered (`check` fails
  * `PLUGIN_NOT_ENABLED_FOR_PROJECT`): in the project it names, else on the server (`managed`
- * alone, Task 11b).
+ * alone, Task 11b); with the contribution kind it serves (Task 11c: a forbidden kind is served
+ * from no pack).
  */
-export function offeredContent<R extends { readonly id: string; readonly projectId?: string | undefined }, A>(
+export function offeredContent<R extends { readonly id: string; readonly projectId?: string | undefined; readonly kind?: string }, A>(
   get: (req: R) => Effect.Effect<A, FinError>,
-  check: (projectId: string | undefined, pluginId: string) => Effect.Effect<void, FinError>,
+  check: (projectId: string | undefined, pluginId: string, kind?: string) => Effect.Effect<void, FinError>,
 ): (req: R) => Effect.Effect<A, FinError> {
-  return (req) => Effect.andThen(check(req.projectId, req.id), get(req));
+  return (req) => Effect.andThen(check(req.projectId, req.id, req.kind === undefined ? undefined : CONTENT_KINDS[req.kind]), get(req));
 }

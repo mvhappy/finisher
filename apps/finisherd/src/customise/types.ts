@@ -40,6 +40,8 @@ export interface SnapshotPack {
   readonly titles?: Readonly<Partial<Record<AliasKind, Readonly<Record<string, string>>>>>;
   readonly settings: ReadonlyArray<SettingContribution>;
   readonly profiles: ReadonlyArray<ProfileContribution>;
+  /** The contribution kinds its manifest contributes (ContributionKind keys; Task 11c's `forbid.kinds`). */
+  readonly kinds?: ReadonlyArray<string>;
 }
 
 /** A profile switched on in `profiles.active` (§4.7), in the person's order: later entries win. */

@@ -7,7 +7,9 @@
 // layer writer `customise.set` uses (Task 10, `write.ts`), and what each project offers (Task 11a,
 // `offered.ts`): the command handlers, the content packs and the analyzers ask it; and what stops a
 // plugin's hooks (Task 11b, `hook-stops.ts`: `managed` and a person's per-project off), installed
-// in the plugin layer, with the processes `plugin.project.set` stops.
+// in the plugin layer, with the processes `plugin.project.set` stops; and `managed`'s `forbid.kinds`
+// (Task 11c) at the surfaces that serve a kind: content reads and font catalogs, the agents' pack
+// content, analyzers (commands and templates ask the offer by kind).
 
 import { join } from "node:path";
 import type { FormatTemplate, ValidationReport } from "@finisher/core-types";
@@ -31,8 +33,11 @@ import { realPathNative } from "../real-path.ts";
 import type { ReviewStore } from "../reviews/store.ts";
 import { projectFileSuggestions } from "../reviews/suggestions.ts";
 import { Effect } from "effect";
+import type { KindGated } from "../agent/definitions/kind-gate.ts";
+import { bareId } from "../plugins/offer-filter.ts";
+import { kindForbidden } from "./enablement.ts";
 import { hookStops } from "./hook-stops.ts";
-import { Enablement, notEnabled, refusal, staleRecommendations } from "./offered.ts";
+import { Enablement, kindRefused, notEnabled, refusal, staleRecommendations } from "./offered.ts";
 import { stagingDir } from "./confined.ts";
 import { factsOf, LocalPacks, type PackRow, templateNames } from "./local-packs.ts";
 import { layerFiles } from "./paths.ts";
@@ -48,7 +53,13 @@ export interface CustomiseWiringDeps {
   /** The plugin registries' service (`PluginsTag`): its rows and its content packs. */
   readonly plugins: { readonly tables: PluginTables; readonly content: Content };
   /** The agent runtime's roles and project trust (saved prompts, `agent/saved-prompts.ts`). */
-  readonly agent: { readonly rules: { readonly serverData: string }; readonly roles: ReadonlyMap<string, Role>; readonly ruleStore: { trustOf(projectId: string): ProjectTrust | undefined; moveCustomiseTrust(projectId: string, from: string, to: string): boolean } };
+  readonly agent: {
+    readonly rules: { readonly serverData: string };
+    readonly roles: ReadonlyMap<string, Role>;
+    readonly ruleStore: { trustOf(projectId: string): ProjectTrust | undefined; moveCustomiseTrust(projectId: string, from: string, to: string): boolean };
+    /** The agents' pack content, gated by a forbidden kind (Task 11c, `agent/definitions/kind-gate.ts`). */
+    readonly packContent?: Pick<KindGated, "useForbidden">;
+  };
   readonly projects: { dirOf(projectId: string): string | undefined; indexedDirOf(projectId: string): string | undefined };
   readonly log: (message: string) => void;
   /** The review store (the project file's recommendations, Task 11a); absent: none are recorded. */
@@ -112,10 +123,16 @@ export function customiseWiring(d: CustomiseWiringDeps): Customise {
     ...(recommendations === undefined ? {} : { stale: staleRecommendations(recommendations, projectFiles) }),
     log: d.log,
   });
-  // Content and analyzers of a project ask what it offers (hooks never do).
-  d.plugins.content.useOffer((projectId, pluginId, where) => enablement.check(projectId, pluginId, where));
+  // Content and analyzers of a project ask what it offers (hooks never do), a content read by its kind.
+  d.plugins.content.useOffer((projectId, pluginId, where, kind) => enablement.check(projectId, pluginId, where, kind));
   // An analysis resolves the open project (`project`): its project file is read from the open folder.
-  setAnalyzerOffer((projectId) => Effect.map(enablement.offer(projectId, "open"), (o) => (id: string) => refusal(projectId, o.get(id))));
+  setAnalyzerOffer((projectId) => Effect.map(enablement.offer(projectId, "open"), (o) => (id: string) => (o.kindForbidden("analyzers") ? kindRefused(projectId, bareId(id), "analyzers") : refusal(projectId, o.get(id)))));
+  // A kind `managed` forbids, where it is served without an offer (Task 11c): font catalogs (from the
+  // next sync: this one, then each plugin change) and the agents' roles, prompts and skills.
+  const forbiddenNow = (kind: string): boolean => kindForbidden({ managed: sources.managedNow() }, kind);
+  d.plugins.content.useForbiddenKinds(forbiddenNow);
+  Effect.runFork(d.plugins.content.sync());
+  d.agent.packContent?.useForbidden(forbiddenNow);
   // A person's per-project off and `managed` stop hook handlers (never a profile or a project file).
   const host = d.host;
   host?.pluginHooks.useStops(hookStops({ managed: () => sources.managedNow(), person: (projectId, pluginId) => people.get(projectId, pluginId) }));

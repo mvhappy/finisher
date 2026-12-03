@@ -18,6 +18,12 @@
 //
 // **Without a project** (Task 11b) a call is narrowed by the server's switch and `managed` alone
 // (`serverInputOf`): profiles, a project file and a person's records are a project's terms.
+//
+// **A kind `managed` forbids** (`forbid.kinds`, Task 11c; fc §4.2) is served from no pack, bundled
+// and `@local` included, with or without a project (`kindForbidden`): each surface asks for its
+// kind (`offered.ts` `offeredKind`, `check(…, kind)`). It does not make a plugin unoffered: its
+// other kinds still are. An entry lists `{by: managed, kind}` for each forbidden kind the plugin
+// contributes, after its own terms; `offered` follows the terms without a kind.
 
 import type { PluginFilter } from "@finisher/core-types";
 import type { PluginNotEnabledBy } from "@finisher/contracts/errors";
@@ -44,6 +50,10 @@ export interface EnablementInput {
   readonly rows: ReadonlyArray<OfferRow>;
   /** `managed`'s `forbid.plugins`: ids or `@publisher/*`. */
   readonly forbidden?: ReadonlyArray<string>;
+  /** `managed`'s `forbid.kinds` (Task 11c). */
+  readonly forbiddenKinds?: ReadonlyArray<string>;
+  /** The contribution kinds each plugin's manifest contributes (the kinds its entry lists). */
+  readonly kindsOf?: ReadonlyMap<string, ReadonlyArray<string>>;
   /** The switched-on profiles that narrow, in the person's order. */
   readonly profiles: ReadonlyArray<ProfileFilter>;
   /** The trusted project file's terms; absent while it does not apply. */
@@ -51,10 +61,11 @@ export interface EnablementInput {
   readonly person: ReadonlyArray<PersonSwitch>;
 }
 
-/** One term that keeps a plugin out; `profileId` names the profile whose list did. */
+/** One term that keeps a plugin out; `profileId` names the profile whose list did; `kind`, the one kind `managed` forbids (the rest is offered). */
 export interface Narrowed {
   readonly by: OfferTerm;
   readonly profileId?: string;
+  readonly kind?: string;
 }
 
 /** A plugin as one project sees it. */
@@ -93,14 +104,29 @@ export function enablementOf(input: EnablementInput): ReadonlyMap<string, Offer>
     if (file?.profile !== undefined && !admits(file.profile.plugins, r.id)) narrowed.push({ by: "projectFile", profileId: file.profile.id });
     const mine = people.get(r.id);
     if (mine?.enabled === false) narrowed.push({ by: "person" });
+    const whole = narrowed.length === 0;
+    for (const kind of input.kindsOf?.get(r.id) ?? []) if ((input.forbiddenKinds ?? []).includes(kind)) narrowed.push({ by: "managed", kind });
     out.set(r.id, {
       id: r.id,
-      offered: narrowed.length === 0,
+      offered: whole,
       narrowedBy: narrowed,
       ...(mine === undefined ? {} : { person: { enabled: mine.enabled, setBy: mine.by, setAt: mine.at } }),
     });
   }
   return out;
+}
+
+/** Whether `managed` forbids contribution kind `kind` (a ContributionKind key: `commands`, `captionStyles`, …); an unreadable file forbids none. */
+export function kindForbidden(snapshot: Pick<Snapshot, "managed">, kind: string): boolean {
+  const m = snapshot.managed;
+  return m.unreadable !== true && (m.forbid?.kinds ?? []).includes(kind);
+}
+
+/** `managed`'s kind terms over the snapshot's packs (`kindsOf` from each pack's manifest). */
+function kindTerms(snapshot: Snapshot): Pick<EnablementInput, "forbiddenKinds" | "kindsOf"> {
+  const kinds = snapshot.managed.unreadable === true ? undefined : snapshot.managed.forbid?.kinds;
+  if (kinds === undefined || kinds.length === 0) return {};
+  return { forbiddenKinds: kinds, kindsOf: new Map(snapshot.packs.map((p) => [p.id, p.kinds ?? []])) };
 }
 
 /** The profile `id` names, as a filter, when it is in reach and has a plugin list. */
@@ -124,11 +150,11 @@ export function inputOf(snapshot: Snapshot, rows: ReadonlyArray<OfferRow>, perso
   const named = trusted?.profile === undefined ? undefined : filterOf(snapshot, trusted.profile);
   const disable = trusted?.plugins?.disable;
   const projectFile = trusted === null ? undefined : { ...(disable === undefined ? {} : { disable }), ...(named === undefined ? {} : { profile: named }) };
-  return { rows, ...(forbidden === undefined ? {} : { forbidden }), profiles, ...(projectFile === undefined ? {} : { projectFile }), person };
+  return { rows, ...(forbidden === undefined ? {} : { forbidden }), ...kindTerms(snapshot), profiles, ...(projectFile === undefined ? {} : { projectFile }), person };
 }
 
 /** The terms that apply where a call names no project: the server's switch and `managed` (module docs). */
 export function serverInputOf(snapshot: Snapshot, rows: ReadonlyArray<OfferRow>): EnablementInput {
   const forbidden = snapshot.managed.forbid?.plugins;
-  return { rows, ...(forbidden === undefined ? {} : { forbidden }), profiles: [], person: [] };
+  return { rows, ...(forbidden === undefined ? {} : { forbidden }), ...kindTerms(snapshot), profiles: [], person: [] };
 }

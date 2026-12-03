@@ -138,11 +138,11 @@ export function serverPluginCommands(d: { readonly serverData: string; readonly 
   };
 }
 
-/** The offer as the command handlers ask it: the list from the captured folder (`projectReach`), a run from the open one (`project`). */
+/** The offer as the command handlers ask it, for the `commands` kind (Task 11c): the list from the captured folder (`projectReach`), a run from the open one (`project`). */
 function offerOf(e: Enablement): NonNullable<CommandHandlerDeps["offer"]> {
   return {
-    offered: (projectId, dir) => Effect.map(e.offer(projectId, { captured: dir }), (o) => o.offered),
-    check: (projectId, pluginId) => e.check(projectId, pluginId, "open"),
+    offered: (projectId, dir) => Effect.map(e.offer(projectId, { captured: dir }), (o) => (id: string) => o.offeredKind(id, "commands")),
+    check: (projectId, pluginId) => e.check(projectId, pluginId, "open", "commands"),
   };
 }
 

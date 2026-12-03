@@ -2,8 +2,9 @@
 // terms of enablement that may lift a guard, and nothing else. Read by the plugin layer at every
 // handler's run (`plugins/host/hooks.ts` `useStops`), installed by `wiring.ts`.
 //
-// - **`managed`** (`managed-settings.json`'s `customise.forbid.plugins`): everywhere, a project's
-//   events and the server's alike, blocking guards included. Only a file that reads: an unreadable
+// - **`managed`** (`managed-settings.json`'s `customise.forbid.plugins`, or the `hooks` kind in its
+//   `forbid.kinds`, Task 11c: every plugin's): everywhere, a project's events and the server's
+//   alike, blocking guards included (owner-confirmed 2026-12-02). Only a file that reads: an unreadable
 //   `managed` hides every non-bundled plugin's offer (`sources.ts`), but a file anyone could
 //   corrupt never lifts a guard.
 // - **A person's own off for the event's project** (`plugin.project.set`, `plugin_project`): that
@@ -13,7 +14,7 @@
 // server's own switch is the plugin layer's (`held`), not a stop.
 import type { HookStop } from "../plugins/host/hooks.ts";
 import type { PersonSwitch } from "../plugins/project-store.ts";
-import { namesPlugin } from "./enablement.ts";
+import { kindForbidden, namesPlugin } from "./enablement.ts";
 import type { ManagedDoc } from "./types.ts";
 
 export interface HookStopDeps {
@@ -27,6 +28,7 @@ export function hookStops(d: HookStopDeps): HookStop {
   return (pluginId, projectId) => {
     const managed = d.managed();
     if (managed.unreadable !== true && (managed.forbid?.plugins ?? []).some((e) => namesPlugin(e, pluginId))) return "managed-settings.json forbids the plugin";
+    if (kindForbidden({ managed }, "hooks")) return "managed-settings.json forbids the hooks kind";
     if (projectId !== undefined && d.person(projectId, pluginId)?.enabled === false) return "a person switched the plugin off for this project";
     return undefined;
   };

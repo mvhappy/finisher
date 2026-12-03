@@ -32,7 +32,9 @@
 //   {projectId}`, its project file read from the folder the chain captured; a render's
 //   `@pub/pack:name` template, from the open folder) first asks whether the project offers the
 //   pack (`useOffer`, installed by `customise/wiring.ts`); one it does not answers
-//   `PLUGIN_NOT_ENABLED_FOR_PROJECT {by}`. A person's own packs are no plugins and are not narrowed.
+//   `PLUGIN_NOT_ENABLED_FOR_PROJECT {by}`. A person's own packs are no plugins and are not narrowed,
+//   except by a kind `managed` forbids (Task 11c): every read is asked with its kind, a person's
+//   pack's too, and the font catalogs of a sync go nowhere while `fontCatalogs` is forbidden.
 //
 // Everything is read from the pack's store folder by fin-node, which validates each file again
 // as the install did: `Registry.packContent` for the font catalogs of a sync, and
@@ -155,10 +157,13 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
   let local: LocalContent | undefined;
   /** Whether a project offers a pack (`customise/offered.ts`); none installed, nothing is narrowed. */
   let offer: OfferCheck | undefined;
+  /** Whether `managed` forbids a contribution kind now (Task 11c); none installed, none is. */
+  let forbidden: ((kind: string) => boolean) | undefined;
   const checkedAt =
     (where: Where) =>
-    (projectId: string | undefined, pluginId: string): Effect.Effect<void, FinError> =>
-      offer === undefined || tables.installedFull(pluginId) === undefined ? Effect.void : offer(projectId, pluginId, where);
+    (projectId: string | undefined, pluginId: string, kind?: string): Effect.Effect<void, FinError> =>
+      // A plugin no row holds (a person's pack) is asked only for its kind.
+      offer === undefined || (kind === undefined && tables.installedFull(pluginId) === undefined) ? Effect.void : offer(projectId, pluginId, where, kind);
   // `<store folder>\n<style name>` → the style, least recently used first.
   const served = new Map<string, PluginContentStyle>();
   // What the font manager has now: the packs and their folders, so an unchanged set costs nothing.
@@ -173,7 +178,8 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
         return full !== undefined && serving(full) ? [full] : [];
       });
       rows.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-      const key = JSON.stringify(rows.map((r) => [r.id, r.version, r.dir]));
+      const fontsForbidden = forbidden?.("fontCatalogs") === true;
+      const key = JSON.stringify([fontsForbidden, rows.map((r) => [r.id, r.version, r.dir])]);
       if (key === applied) return;
       const found: ContentProblem[] = [];
       const packs: FontPack[] = [];
@@ -183,7 +189,7 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
           found.push({ id: r.id, version: r.version, reason: "contentInvalid", code: read.failure.code });
           continue;
         }
-        if (read.success.fontCatalogs.length > 0) packs.push({ id: r.id, catalogs: read.success.fontCatalogs });
+        if (read.success.fontCatalogs.length > 0 && !fontsForbidden) packs.push({ id: r.id, catalogs: read.success.fontCatalogs });
       }
       const sent = yield* Effect.result(fonts(packs));
       if (sent._tag === "Failure") {
@@ -352,10 +358,14 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
     useOffer: (check: OfferCheck): void => {
       offer = check;
     },
+    /** Serves no font catalog while `kind` says `fontCatalogs` is forbidden, from the next sync (`customise/wiring.ts`). */
+    useForbiddenKinds: (kind: (k: string) => boolean): void => {
+      forbidden = kind;
+    },
   };
 }
 
 export type Content = ReturnType<typeof makeContent>;
 
 /** Whether a project offers a pack, its project file read from `where` (`customise/offered.ts`). */
-export type OfferCheck = (projectId: string | undefined, pluginId: string, where: Where) => Effect.Effect<void, FinError>;
+export type OfferCheck = (projectId: string | undefined, pluginId: string, where: Where, kind?: string) => Effect.Effect<void, FinError>;

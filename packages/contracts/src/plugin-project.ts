@@ -27,8 +27,12 @@ const ProjectId = Schema.String.check(Schema.isPattern(AUDIT_ID_PATTERN));
 export const PluginProjectSetPayload = Schema.Struct({ projectId: ProjectId, id: PluginIdSchema, enabled: Schema.Boolean, challenge: ChallengeField });
 export type PluginProjectSetRequest = typeof PluginProjectSetPayload.Type;
 
-/** One term that keeps a plugin out of a project; `profileId` names the profile whose list did. */
-export const PluginProjectNarrowed = Schema.Struct({ by: PluginNotEnabledBySchema, profileId: Schema.optionalKey(Schema.String) });
+/**
+ * One term that keeps a plugin out of a project; `profileId` names the profile whose list did;
+ * `kind`, a contribution kind `managed` forbids (Task 11c): that kind alone is served from no pack,
+ * so a term with a `kind` leaves `offered` as the other terms decide it.
+ */
+export const PluginProjectNarrowed = Schema.Struct({ by: PluginNotEnabledBySchema, profileId: Schema.optionalKey(Schema.String), kind: Schema.optionalKey(Schema.String) });
 export type PluginProjectNarrowed = typeof PluginProjectNarrowed.Type;
 
 /** The person's own record for a plugin in a project. */

@@ -54,6 +54,7 @@ import { fakeAllowed, fakeScriptsOf } from "./fake-scripts.ts";
 import { sessionPlanner } from "./planner.ts";
 import type { PackContent } from "./definitions/pack-content.ts";
 import { pluginPackContent } from "./definitions/plugin-pack-content.ts";
+import { type KindGated, kindGated } from "./definitions/kind-gate.ts";
 import { RoleCatalogue } from "./definitions/roles.ts";
 import { checkBundleNames } from "./definitions/prompts.ts";
 import { loadBundled } from "./saved-prompts.ts";
@@ -148,8 +149,8 @@ export interface AgentRuntimeParts {
   /** The hook engine (7F Task 4) and what the chain takes from it; closed on shutdown. */
   readonly hookWiring: HooksWiring;
   readonly roles: ReadonlyMap<string, Role>;
-  /** The enabled packs' content (8J Tasks 9 to 11). */
-  readonly packContent: PackContent;
+  /** The enabled packs' content (8J Tasks 9 to 11), gated by `managed`'s `forbid.kinds` (8I Task 11c). */
+  readonly packContent: KindGated;
   /** The host's roles and every enabled pack's, by qualified id (8J Task 9). */
   readonly roleCatalogue: RoleCatalogue;
   /** Reads the enabled packs' content and checks it as a build would: `main.ts` calls it once the plugins are settled at start, and a throw stops the start. */
@@ -278,7 +279,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const roles = d.options?.roles ?? BUNDLED_ROLES;
     // The enabled plugins' validated `contributes.roles`, `prompts` and `skills` (8J Tasks 9 to 11), read once the plugins are settled (`checkPackContent`).
     const live = d.options?.packContent === undefined ? pluginPackContent(d.control, serverData, log) : undefined;
-    const packContent = d.options?.packContent ?? live!;
+    const packContent = kindGated(d.options?.packContent ?? live!);
     const roleCatalogue = new RoleCatalogue({ host: roles, packs: packContent, recordOf: (id) => core.store.roleRecords.of(id)?.id });
     const read = readAgentSettings(serverData);
     if (read.error !== undefined) log(`settings.json agents: ${read.error} (defaults used)`);
@@ -544,8 +545,8 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const checkPackContent = (): void => {
       live?.refresh();
       roleCatalogue.check();
-      checkBundleNames(loadBundled(roles).keys(), packContent);
-      checkBundleTopics(BUNDLED_TOPICS, roles, packContent);
+      checkBundleNames(loadBundled(roles).keys(), packContent.ungated);
+      checkBundleTopics(BUNDLED_TOPICS, roles, packContent.ungated);
     };
     return { runtime, admin, adapters, lookup: new AgentLookup(d.db), catalogue, rules, ruleStore, hooks, hookWiring, roles, packContent, roleCatalogue, checkPackContent, approvals: made, approvalKey: key, grants, lifts, permissions, requests, attribution, naming, pluginRecords: pluginRecordsFor(d.control) };
   });

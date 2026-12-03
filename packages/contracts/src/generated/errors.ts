@@ -6336,13 +6336,15 @@ export interface PluginNodeVersion {
  * `PLUGIN_NOT_ENABLED_FOR_PROJECT` (fc §4.6, 8I Task 4): a call to a command, surface or content
  * of `plugin` in project `projectId`, where `by` does not enable it (the first term, in the
  * order of [`PluginNotEnabledBy`], that narrows it out); pins and renders are untouched. A call
- * that names no project has no `projectId`: only `managed` narrows it (8I Task 11b).
+ * that names no project has no `projectId`: only `managed` narrows it (8I Task 11b). `kind`: the
+ * contribution kind `managed` forbids, served from no pack (8I Task 11c).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "PluginNotEnabledForProject".
  */
 export interface PluginNotEnabledForProject {
   by: PluginNotEnabledBy;
+  kind?: string | null;
   plugin: string;
   projectId?: string | null;
 }
@@ -12185,6 +12187,7 @@ export const PluginNotEnabledBySchema = Schema.Literals(["server", "managed", "p
 export const pluginNotEnabledByMatches: Same<typeof PluginNotEnabledBySchema.Type, PluginNotEnabledBy> = true;
 export const PluginNotEnabledForProjectSchema = Schema.Struct({
   by: PluginNotEnabledBySchema,
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
   plugin: Schema.String,
   projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });

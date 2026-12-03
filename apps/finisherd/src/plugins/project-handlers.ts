@@ -15,8 +15,8 @@
 //   Once written and audited it answers success: the plugin's entry read again, or, when that
 //   read fails (or the plugin was removed meanwhile), the record as written (logged).
 // - **`list`** answers every installed plugin with `offered` and every term that narrowed it, in
-//   the order they are checked, the person's own record, and `blockingHooks` when it declares a
-//   handler on a blocking event.
+//   the order they are checked (a kind `managed` forbids as `{by: managed, kind}`, Task 11c), the
+//   person's own record, and `blockingHooks` when it declares a handler on a blocking event.
 // - **The project file** is read from the folder the chain captured (`projectReach`); none
 //   captured, none read (it narrows nothing then).
 
@@ -56,7 +56,7 @@ export interface ProjectHandlerDeps {
 const entryOf = (o: Offer, guards: boolean) => ({
   id: o.id,
   offered: o.offered,
-  narrowedBy: o.narrowedBy.map((n) => ({ by: n.by, ...(n.profileId === undefined ? {} : { profileId: n.profileId }) })),
+  narrowedBy: o.narrowedBy.map((n) => ({ by: n.by, ...(n.profileId === undefined ? {} : { profileId: n.profileId }), ...(n.kind === undefined ? {} : { kind: n.kind }) })),
   ...(o.person === undefined ? {} : { person: { ...o.person } }),
   ...(guards ? { blockingHooks: true as const } : {}),
 });

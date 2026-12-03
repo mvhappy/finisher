@@ -306,6 +306,16 @@ describe("managed forbid.plugins", () => {
     expect(submitted).toEqual([]);
   });
 
+  test("forbidden_hooks_kind_stops_handlers: at the run, guards included (8I Task 11c)", async () => {
+    const { hooks, submitted } = layer([devPlugin(GATE, [{ event: "PreCommand", handler: "guard" }]), devPlugin(NOTE, [{ event: "PreCommand", handler: "note" }], "revoked")]);
+    hooks.useStops(stopsOf({ forbid: { kinds: ["hooks"] } }));
+    for (const where of [at(P), AT_SERVER]) {
+      expect(notReceived(await hooks.run(hookRow(GATE, "guard"), REQ, where))).toBe(true);
+      expect(notReceived(await hooks.run(hookRow(NOTE, "note"), REQ, where))).toBe(true);
+    }
+    expect(submitted).toEqual([]);
+  });
+
   test("an unreadable managed hides offers but keeps every guard", async () => {
     const { hooks, submitted } = layer([devPlugin(GATE, [{ event: "PreCommand", handler: "guard" }])]);
     hooks.useStops(stopsOf({ forbid: { plugins: [GATE] }, unreadable: true }));
