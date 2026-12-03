@@ -11,6 +11,7 @@ import type { PluginCommandList, RoleDefinition, SavedPrompt, Skill } from "@fin
 import { Effect, Exit } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { kindGated } from "../src/agent/definitions/kind-gate.ts";
+import { agentContent } from "../src/agent/content-wiring.ts";
 import type { PackContent, PackDefinition } from "../src/agent/definitions/pack-content.ts";
 import { plugins0014 } from "../src/control/migrations/plugins/0014.ts";
 import { enablementOf, inputOf, kindForbidden, managedForbids } from "../src/customise/enablement.ts";
@@ -163,6 +164,25 @@ describe("the surfaces", () => {
     expect(gated.prompts()).toEqual([]);
     expect(gated.skills()).toHaveLength(1);
     expect(gated.ungated.roles()).toHaveLength(2);
+  });
+
+  test("managed_forbids_roles_hides_the_bundled_agents_pack: through the agent content the runtime reads (P0 Task 10)", () => {
+    const AGENTS = "@finisher/agents";
+    const def = <T>(pack: string, local: string): PackDefinition<T> => ({ id: `${pack}:${local}`, pack, local, source: "bundled", shortName: true, sha256: "", definition: { name: local, rules: [] } as T });
+    const raw: PackContent = { roles: () => [def<RoleDefinition>(AGENTS, "editor")], prompts: () => [def<SavedPrompt>(AGENTS, "make-shorts")], skills: () => [def<Skill>(AGENTS, "cuts")] };
+    const content = agentContent({ control: {} as never, serverData: "/nowhere", store: { roleRecords: { of: () => undefined } } as never, log: () => {}, packContent: raw });
+    expect(content.packContent.roles().map((d) => d.id)).toEqual([`${AGENTS}:editor`]);
+    // `customise/wiring.ts` installs the gate; `managed` forbids the roles kind: no pack serves a role, the bundled one included.
+    let managed: ManagedDoc = { forbid: { kinds: ["roles"] } };
+    content.packContent.useForbidden((kind, pack) => managedForbids(managed, kind, pack));
+    expect(content.packContent.roles()).toEqual([]);
+    expect(content.roleCatalogue.all()).toEqual([]);
+    expect(content.packContent.prompts()).toHaveLength(1);
+    // The build checks read it ungated.
+    expect(content.packContent.ungated.roles()).toHaveLength(1);
+    // Forbidding the pack itself hides every kind of it.
+    managed = { forbid: { plugins: [AGENTS] } };
+    expect([content.packContent.roles(), content.packContent.prompts(), content.packContent.skills()]).toEqual([[], [], []]);
   });
 
   test("managedForbids: the kind, or the plugin (a `/*` entry too); an unreadable file neither", () => {
