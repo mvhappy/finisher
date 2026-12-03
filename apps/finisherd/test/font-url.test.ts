@@ -447,11 +447,15 @@ describe("faces pinned from a font asset", () => {
         });
       },
     });
-    const late = await stalled.fail(LOCAL, sha(FROM_ASSET));
-    expect(late.code).toBe("SERVER_TIMEOUT");
-    expect(late.details).toEqual({ key: ASSET_KEY, waitedMs: 50 });
-    expect(closed).toBe(0);
-    unstall();
+    // The deadline may fire before the copy reaches the read (a slow open on a loaded host), and
+    // the copy then closes the handle itself; either way it is closed exactly once.
+    try {
+      const late = await stalled.fail(LOCAL, sha(FROM_ASSET));
+      expect(late.code).toBe("SERVER_TIMEOUT");
+      expect(late.details).toEqual({ key: ASSET_KEY, waitedMs: 50 });
+    } finally {
+      unstall(); // a failed assert must not leave the copy holding its handles for the leak check
+    }
     await until(() => closed === 1);
     expect(stagedIn(stalled)).toEqual([]);
   });
@@ -479,9 +483,12 @@ describe("faces pinned from a font asset", () => {
         });
       },
     });
-    expect((await lateStat.fail(LOCAL, sha(FROM_ASSET))).details).toEqual({ key: ASSET_KEY, waitedMs: 50 });
-    expect(closed).toBe(0);
-    statLate();
+    // As above: a slow open may let the deadline fire first; the handle is closed exactly once.
+    try {
+      expect((await lateStat.fail(LOCAL, sha(FROM_ASSET))).details).toEqual({ key: ASSET_KEY, waitedMs: 50 });
+    } finally {
+      statLate();
+    }
     await until(() => closed === 1);
     expect(stagedIn(lateStat)).toEqual([]);
   });
