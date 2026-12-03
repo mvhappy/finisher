@@ -41,6 +41,10 @@ export const MAX_EXPORT_BYTES = 2 ** 30;
 /** The most bytes a publish receipt's text holds, `url`, `id` and `message` together. */
 export const MAX_RECEIPT_TEXT_BYTES = 4096;
 
+/** A receipt `url` a host UI may render as a link (the host's `receipt_url_ok`): `https://`, a non-empty authority, no whitespace, control character or backslash. */
+export const receiptUrlOk = (url: string): boolean =>
+  url.startsWith("https://") && /^[^/?#]+/.test(url.slice(8)) && !/[\s\p{Cc}\\]/u.test(url);
+
 const DIRECTIONS: ReadonlySet<string> = new Set(["import", "export", "publish"]);
 
 /**
@@ -151,9 +155,11 @@ export function toFileOut(r: unknown, run: FileRun, stamp: (tx: FileTx) => FileT
     }
     default: {
       const receipt = o.receipt as { url?: string; id?: string; message?: string } | undefined;
-      if (typeof receipt !== "object" || receipt === null) throw protocolError("a publish returned no {receipt}", { reason: "badResult" });
+      if (typeof receipt !== "object" || receipt === null || Array.isArray(receipt)) throw protocolError("a publish returned no {receipt}", { reason: "badResult" });
+      if ([receipt.url, receipt.id, receipt.message].some((t) => t !== undefined && typeof t !== "string")) throw schema("receipt", "the publish target's receipt holds text only");
       const text = [receipt.url, receipt.id, receipt.message].reduce((n, t) => n + (typeof t === "string" ? Buffer.byteLength(t) : 0), 0);
       if (text > MAX_RECEIPT_TEXT_BYTES) throw schema("receipt", "the publish target's receipt is over 4 KiB of text");
+      if (receipt.url !== undefined && !receiptUrlOk(receipt.url)) throw schema("receiptUrl", "the publish target's receipt url is not an https link");
       return { direction: "publish", receipt };
     }
   }

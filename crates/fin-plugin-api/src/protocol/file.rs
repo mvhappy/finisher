@@ -34,6 +34,20 @@ pub const MAX_EXPORT_BYTES: u64 = 1 << 30;
 /// The most bytes a publish receipt's text holds, `url`, `id` and `message` together (4 KiB).
 pub const MAX_RECEIPT_TEXT_BYTES: usize = 4096;
 
+/// Whether a publish receipt's `url` is one a host UI may render as a link: `https://` (lower
+/// case), a non-empty authority, and no whitespace, control character or backslash anywhere, so
+/// no `javascript:`, `data:`, `file:` or look-alike reaches a client.
+pub fn receipt_url_ok(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    !authority.is_empty()
+        && !url
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+}
+
 /// The file the host staged in this job's `in/` before the process started.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -156,7 +170,9 @@ pub struct FileOutput {
 }
 
 /// What a publish target answered: data shown to the invoker (scrubbed for agents, M2).
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+// Read from a JSON object only (the `Deserialize` below): serde would take a struct from an
+// array too, `[]` an empty receipt.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FileReceipt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -165,6 +181,29 @@ pub struct FileReceipt {
     pub id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for FileReceipt {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct Fields {
+            #[serde(default)]
+            url: Option<String>,
+            #[serde(default)]
+            id: Option<String>,
+            #[serde(default)]
+            message: Option<String>,
+        }
+        let object = serde_json::Map::<String, serde_json::Value>::deserialize(d)?;
+        let f: Fields = serde_json::from_value(serde_json::Value::Object(object))
+            .map_err(serde::de::Error::custom)?;
+        Ok(FileReceipt {
+            url: f.url,
+            id: f.id,
+            message: f.message,
+        })
+    }
 }
 
 /// Where the host placed an export's file (Decision 6), as `fin_media::jobs::ExportFile` names
@@ -218,7 +257,8 @@ pub enum FileResult {
 impl FileResult {
     /// The answer fits `run` (its direction) and, for an export, the command's `produces` (each
     /// file's type is one of them and its name's extension that type's) and Decision 6's
-    /// limits; a receipt is at most [`MAX_RECEIPT_TEXT_BYTES`]. `Err` is the host's refusal:
+    /// limits; a receipt is at most [`MAX_RECEIPT_TEXT_BYTES`] and its `url` passes
+    /// [`receipt_url_ok`]. `Err` is the host's refusal:
     /// `FILE_OUTPUT_INVALID {file, reason}` for an export's file, otherwise
     /// `PLUGIN_OUTPUT_INVALID {reason: schema, rule}`; no message repeats the plugin's text.
     pub fn check(&self, run: &FileRun, produces: &[String]) -> Result<(), PluginError> {
@@ -241,6 +281,12 @@ impl FileResult {
                     return Err(schema(
                         "receipt",
                         "the publish target's receipt is over 4 KiB of text",
+                    ));
+                }
+                if receipt.url.as_deref().is_some_and(|u| !receipt_url_ok(u)) {
+                    return Err(schema(
+                        "receiptUrl",
+                        "the publish target's receipt url is not an https link",
                     ));
                 }
                 Ok(())

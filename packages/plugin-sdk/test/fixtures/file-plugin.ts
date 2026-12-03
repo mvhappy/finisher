@@ -32,5 +32,8 @@ defineFileCommands({
   "too-large": () => ({ direction: "export", files: [{ name: "a.edl", mediaType: "text/x-edl", bytes: 2 ** 29 + 1 }, { name: "b.edl", mediaType: "text/x-edl", bytes: 2 ** 29 }] }),
   "negative-bytes": () => ({ direction: "export", files: [{ name: "a.edl", mediaType: "text/x-edl", bytes: -1 }] }),
   "long-receipt": () => ({ direction: "publish", receipt: { message: "x".repeat(4097) } }),
+  "script-receipt": () => ({ direction: "publish", receipt: { url: "javascript:alert(1)" } }),
+  "array-receipt": () => ({ direction: "publish", receipt: [] as never }),
+  "https-receipt": () => ({ direction: "publish", receipt: { url: "https://example.com/v/1", id: "1" } }),
   "empty-export": () => ({ direction: "export", files: [] }),
 });
