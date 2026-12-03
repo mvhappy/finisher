@@ -1558,6 +1558,7 @@ dependencies = [
  "blake3",
  "fin-core",
  "fin-schema-subset",
+ "naga",
  "schemars",
  "semver",
  "serde",

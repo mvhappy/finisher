@@ -6,7 +6,10 @@
 //!   (`stageAbi`), its parameters against the pack subset (`paramName`, `duplicateParam`,
 //!   `paramType`, `paramBounds`, `paramDefault`; plan 8H Decision 2), its asset inputs
 //!   (`assetInput`: at most 4, each a distinct `assetRef` parameter), and a transition's every
-//!   pass `same` (`stagePasses`);
+//!   pass `same` (`stagePasses`); then stage ABI 1 (plan 8H Task 3, [`crate::stage_abi`]): its
+//!   WGSL through `naga` (`stageSource`, `stageBinding`, with the file's line and column), its
+//!   passes (`stagePasses`), uniform block (`stageUniform`), textures (`stageTextures`) and an
+//!   effect's pad (`stageBounds`);
 //! - `luts`: a content name once per pack (`lutName`, `duplicateLut`) and the `.cube` file through
 //!   [`ContentChecks::lut_cube`](super::ContentChecks::lut_cube) (`lut`).
 //!
@@ -21,7 +24,7 @@ use crate::contribution::{ContributionKind, consumable};
 use crate::effect_kinds::{reserved_by, transition_reserved_by};
 use crate::manifest::Manifest;
 use crate::manifest::media::{PassSize, ShaderEntry, qualified_kind};
-use crate::stage_abi::STAGE_ABI;
+use crate::stage_abi::{STAGE_ABI, StageProblem, StageRole, check_entry};
 
 /// The most asset inputs a shader entry declares (pl §10.4 point 3).
 pub const MAX_ASSET_INPUTS: usize = 4;
@@ -36,7 +39,11 @@ pub(super) fn check(
     let mut kinds = BTreeSet::new();
     for (key, i, e) in m.contributes.media.shaders() {
         if eaten.contains(&key) {
+            let before = out.len();
             shader(m, key, i, e, &mut kinds, out);
+            if out.len() == before {
+                stage(m, files, key, i, e, out);
+            }
         }
     }
     if eaten.contains(&ContributionKind::Luts) {
@@ -108,6 +115,81 @@ fn shader(
             }
         }
     }
+}
+
+/// Stage ABI 1's rules for an entry whose manifest fields passed; a missing file is the files
+/// rule's.
+fn stage(
+    m: &Manifest,
+    files: &dyn PackageFiles,
+    key: ContributionKind,
+    i: usize,
+    e: &dyn ShaderEntry,
+    out: &mut Vec<Invalid>,
+) {
+    let at = format!("/contributes/{}/{i}", key.key());
+    let (role, bounds) = match key {
+        ContributionKind::Effects => (
+            StageRole::Effect,
+            m.contributes
+                .media
+                .effects
+                .as_ref()
+                .and_then(|v| v[i].bounds.as_ref()),
+        ),
+        ContributionKind::Transitions => (StageRole::Transition, None),
+        _ => (StageRole::Generator, None),
+    };
+    let Some(bytes) = files.read(e.wgsl()) else {
+        return;
+    };
+    let file = e.wgsl().to_string();
+    let Ok(source) = String::from_utf8(bytes) else {
+        out.push(
+            Invalid::manifest(
+                &format!("{at}/wgsl"),
+                "stageSource",
+                format!("{file}: not UTF-8"),
+            )
+            .with("file", file),
+        );
+        return;
+    };
+    let textures: Vec<Option<Vec<u8>>> = e.textures().iter().map(|t| files.read(&t.file)).collect();
+    if let Err(problems) = check_entry(role, e, bounds, &textures, &source) {
+        out.extend(
+            problems
+                .into_iter()
+                .map(|p| stage_invalid(&at, &file, e.kind(), p)),
+        );
+    }
+}
+
+fn stage_invalid(at: &str, file: &str, kind: &str, p: StageProblem) -> Invalid {
+    let path = format!("{at}{}", p.pointer);
+    let message = if p.pointer == "/wgsl" {
+        format!(
+            "{file}:{}",
+            if p.line.is_some() {
+                p.message.clone()
+            } else {
+                format!(" {}", p.message)
+            }
+        )
+    } else {
+        p.message.clone()
+    };
+    let mut inv = Invalid::manifest(&path, p.reason, message).with("kind", kind);
+    if p.pointer == "/wgsl" {
+        inv = inv.with("file", file);
+    }
+    if let (Some(line), Some(column)) = (p.line, p.column) {
+        inv = inv.with("line", line).with("column", column);
+    }
+    if let Some(entry) = p.entry {
+        inv = inv.with("entry", entry);
+    }
+    inv
 }
 
 fn params(m: &Manifest, at: &str, e: &dyn ShaderEntry, out: &mut Vec<Invalid>) {

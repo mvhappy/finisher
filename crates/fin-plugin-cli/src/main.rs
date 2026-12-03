@@ -16,7 +16,7 @@ const HELP: &str = "fin-plugin: scaffold, validate, pack and publish Finisher pl
 
 USAGE:
   fin-plugin new content|code <dir>
-  fin-plugin validate <dir> [--plugins <server-data>/plugins]
+  fin-plugin validate <dir> [--plugins <server-data>/plugins] [--features <id>…]
   fin-plugin pack <dir> -o <file.finpkg>
   fin-plugin test <dir> [--profile command|hook] [--fixture <snapshot.json>] [--exec <path>] [--node <path>]
         runs the plugin through a conformance profile on a fake host (`command`: every

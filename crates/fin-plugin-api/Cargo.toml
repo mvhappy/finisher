@@ -18,6 +18,9 @@ fin-core = { path = "../fin-core" }
 fin-schema-subset = { path = "../fin-schema-subset" }
 # Stage ABI 1's seed (arch D48, #315); the version fin-core and fin-compositor already lock.
 blake3 = "1"
+# Stage ABI 1's validation of pack shaders (pl §10.4, §20 "WGSL validation"; MIT OR Apache-2.0):
+# the version `wgpu` already locks, WGSL input only.
+naga = { version = "30.0.1", default-features = false, features = ["wgsl-in"] }
 schemars = { version = "1", features = ["semver1"] }
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }

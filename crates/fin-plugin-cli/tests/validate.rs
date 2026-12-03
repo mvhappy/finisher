@@ -525,3 +525,68 @@ fn fin_plugin_validate_prints_lint_warnings() {
     assert_eq!(code, 0, "{doc}");
     assert!(doc.get("warnings").is_none(), "{doc}");
 }
+
+/// 8H Task 3: a pack shader's `naga` error is printed at its file, line and column, with the
+/// shader kinds announced by `--features` (no host draws them yet).
+#[test]
+fn validate_prints_naga_span() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("glow");
+    std::fs::create_dir_all(dir.join("shaders")).unwrap();
+    write_json(
+        &dir,
+        "finisher-plugin.json",
+        &json!({
+            "manifestVersion": 1,
+            "id": "@acme/glow",
+            "version": "1.0.0",
+            "kind": "content",
+            "hostApi": "^1.0",
+            "license": "MIT",
+            "publisher": { "name": "Acme" },
+            "contributes": {
+                "effects": [{ "kind": "glow", "wgsl": "shaders/glow.wgsl", "stageAbi": 1 }]
+            }
+        }),
+    );
+    std::fs::write(
+        dir.join("shaders/glow.wgsl"),
+        "@fragment\nfn main(@builtin(position) p: vec4f) -> @location(0) vec4f {\n    return nope;\n}\n",
+    )
+    .unwrap();
+    let run = |extra: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_fin-plugin"))
+            .arg("validate")
+            .arg(&dir)
+            .args(extra)
+            .env("FIN_SERVER_DATA", dir.join("no-server"))
+            .output()
+            .unwrap();
+        let text = if o.status.success() {
+            o.stdout
+        } else {
+            o.stderr
+        };
+        (
+            o.status.code().unwrap(),
+            serde_json::from_slice::<Value>(&text).unwrap(),
+        )
+    };
+    // Without the kind announced, the host refuses the contribution itself.
+    let (code, doc) = run(&[]);
+    assert_ne!(code, 0);
+    assert_eq!(
+        doc["details"]["problems"][0]["code"], "PLUGIN_CONTRIBUTION_UNSUPPORTED",
+        "{doc}"
+    );
+    let (code, doc) = run(&["--features", "kind:effects"]);
+    assert_ne!(code, 0);
+    let d = problem(&doc);
+    assert_eq!(d["reason"], "stageSource", "{doc}");
+    assert_eq!(
+        (d["file"].as_str(), d["line"].as_u64(), d["column"].as_u64()),
+        (Some("shaders/glow.wgsl"), Some(3), Some(12))
+    );
+    let message = doc["message"].as_str().unwrap();
+    assert!(message.contains("shaders/glow.wgsl:3:12: "), "{message}");
+}

@@ -7,7 +7,7 @@ pub mod validate;
 
 use std::path::Path;
 
-use fin_plugin_api::{Manifest, ValidateCtx, host_api};
+use fin_plugin_api::{FeatureId, Manifest, ValidateCtx, host_api};
 use fin_registry::package::DirFiles;
 use serde_json::json;
 
@@ -25,15 +25,28 @@ pub fn load_valid_with_plugins(
     dir: &Path,
     plugins_dir: Option<&Path>,
 ) -> Result<(Manifest, Vec<u8>), CliError> {
+    load_valid_with(dir, plugins_dir, &[])
+}
+
+/// [`load_valid_with_plugins`] as a host that also announces `extra` feature ids (`fin-plugin
+/// validate --features`): a publisher checks a kind a newer host serves, such as 8H's shader
+/// kinds before a host draws them, against the same rules.
+pub fn load_valid_with(
+    dir: &Path,
+    plugins_dir: Option<&Path>,
+    extra: &[FeatureId],
+) -> Result<(Manifest, Vec<u8>), CliError> {
     let path = dir.join(fin_plugin_api::MANIFEST_FILE);
     let bytes = std::fs::read(&path).map_err(|e| CliError::io("read", &path, e))?;
     let host_checks = match plugins_dir {
         Some(p) => checks::HostChecks::from_plugins_dir(p),
         None => checks::HostChecks::builtin(),
     };
+    let mut features = fin_plugin_api::host_features();
+    features.extend(extra.iter().cloned());
     let ctx = ValidateCtx {
         host_api: host_api(),
-        features: fin_plugin_api::host_features(),
+        features,
         platform: None,
         source: fin_plugin_api::provenance::publishable(),
         node: None,

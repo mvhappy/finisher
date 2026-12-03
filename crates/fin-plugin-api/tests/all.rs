@@ -64,6 +64,8 @@ mod protocol;
 mod provenance;
 #[path = "stage_abi.rs"]
 mod stage_abi;
+#[path = "stage_abi_validate.rs"]
+mod stage_abi_validate;
 mod support;
 #[path = "ui_editors_cards.rs"]
 mod ui_editors_cards;

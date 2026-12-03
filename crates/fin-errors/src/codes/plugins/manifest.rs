@@ -29,7 +29,8 @@ pub struct ManifestProblem {
 }
 
 /// `PLUGIN_MANIFEST_INVALID` (8A Tasks 2–3): a manifest or package that breaks a rule, at JSON
-/// pointer `path` for `reason`; the rest name what the rule is about. Every key is optional: the
+/// pointer `path` for `reason` (8H's pack shaders add `stageAbi`, `stageSource`,
+/// `stageBinding`, `stagePasses`, `stageTextures`, `stageUniform` and `stageBounds`); the rest name what the rule is about. Every key is optional: the
 /// host's own refusals (a command's args schema that does not compile, a store folder's manifest
 /// gone) carry only some, `fin-node`'s args compile carries none when the schema is not JSON.
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -144,6 +145,12 @@ pub struct PluginManifestInvalid {
     pub target: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zone: Option<String>,
+    /// A pack shader's problem (8H Task 3: `stageSource`, `stageBinding`) at a 1-based `line`
+    /// and `column` of its WGSL `file`, as `naga` reports it; a stage pass's `entry`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<u64>,
     /// Developer mode's `devPublisherRequired`: the id the manifest gives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
