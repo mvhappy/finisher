@@ -564,3 +564,10 @@ fn bundled_names_include_formats() {
     assert!(BUNDLED_PLUGINS.entries().contains(&"finisher/formats"));
     assert!(bundled_plugin_name("@finisher/formats").is_some());
 }
+
+/// P0 Task 10 (fc §2.5): `@finisher/agents` ships, so the journal names it in the clear.
+#[test]
+fn bundled_names_include_agents() {
+    assert!(BUNDLED_PLUGINS.entries().contains(&"finisher/agents"));
+    assert!(bundled_plugin_name("@finisher/agents").is_some());
+}

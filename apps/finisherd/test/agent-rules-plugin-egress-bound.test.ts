@@ -32,7 +32,6 @@ import { DEFAULT_RULES } from "../src/agent/default-rules.ts";
 import { egressRefusal } from "../src/plugins/host/program.ts";
 import { agentJobPolicy } from "../src/agent/job-policy.ts";
 import { rememberNow } from "../src/agent/remember.ts";
-import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
 import { type Lifts, LayeredRules, RuleSet, type RuleSource } from "../src/agent/rules.ts";
 import type { PluginRecord, PluginRecords } from "../src/agent/rules-plugin-holds.ts";
@@ -50,6 +49,7 @@ import { pluginRecordsFor } from "../src/plugins/agent-access.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
 import { chainHarness } from "./support/chain-harness.ts";
 import { type CommandRig, commandRig, errorOf, value } from "./support/plugin-command-rig.ts";
+import { BUNDLED_ROLES } from "./support/agents-pack.ts";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "plugins", "probe");
 const ID = "@test/probe";

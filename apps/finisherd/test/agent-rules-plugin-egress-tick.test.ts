@@ -24,7 +24,6 @@ import { commandRules } from "../src/agent/command-rules.ts";
 import { DEFAULT_RULES } from "../src/agent/default-rules.ts";
 import { grantPort } from "../src/agent/grant-port.ts";
 import { rememberNow } from "../src/agent/remember.ts";
-import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
 import { LayeredRules } from "../src/agent/rules.ts";
 import type { PluginRecord, PluginRecords } from "../src/agent/rules-plugin-holds.ts";
@@ -47,6 +46,7 @@ import { PluginTables } from "../src/plugins/tables.ts";
 import { closeColdRigs, coldRig, GRANTS, ID as PROBE, VERSION } from "./support/plugin-cold-rig.ts";
 import { closeLiveRigs, liveRig, liveRoots } from "./library/support/live.ts";
 import { tree } from "./library/support/kinds.ts";
+import { BUNDLED_ROLES } from "./support/agents-pack.ts";
 
 const P = "01P";
 const NET = "@acme/net";

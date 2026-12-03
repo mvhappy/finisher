@@ -53,16 +53,27 @@ export function shortIndex<T extends Named>(defs: readonly T[], clash: (name: st
 /**
  * Steps 5 and 6 for a short `name` of `kind`: the one definition a short name reaches, else
  * `NAME_UNQUALIFIED` whose candidates are every enabled pack's qualified id of that local name
- * (sorted).
+ * (sorted); with none, the fix names a disabled bundled pack that holds it (`heldOff`).
  */
-export function resolveShort<T extends Named>(kind: string, name: string, short: ReadonlyMap<string, T>, all: readonly T[]): T {
+export function resolveShort<T extends Named>(kind: string, name: string, short: ReadonlyMap<string, T>, all: readonly T[], heldOff: (name: string) => readonly string[] = () => []): T {
   const found = short.get(name);
   if (found !== undefined) return found;
   const candidates = [...new Set(all.filter((d) => d.local === name).map((d) => d.id))].sort();
-  throw finError(
-    "NAME_UNQUALIFIED",
-    `no ${kind} is called ${name} without its pack`,
-    { kind, name, candidates },
-    candidates.length === 0 ? `name a ${kind} by its qualified id (@publisher/pack:${name})` : `name it qualified: ${candidates.join(", ")}`,
-  );
+  throw unqualified(kind, name, candidates, candidates.length === 0 ? heldOff(name) : []);
+}
+
+/**
+ * `NAME_UNQUALIFIED {kind, name, candidates}` (step 6). With no candidate and a disabled pack that
+ * would serve the bare name (`off`: bundled packs installed but off, from the installed rows,
+ * `PackContent.heldOff`), the fix names that pack to enable: no kernel fallback hides a disabled
+ * pack (fc §2.5, P0 Decision 8).
+ */
+export function unqualified(kind: string, name: string, candidates: readonly string[], off: readonly string[] = []) {
+  const fix =
+    candidates.length > 0
+      ? `name it qualified: ${candidates.join(", ")}`
+      : off.length > 0
+        ? `an owner can enable ${off.join(" or ")} (fin plugin enable ${off[0]}), or name a ${kind} by its qualified id`
+        : `name a ${kind} by its qualified id (@publisher/pack:${name})`;
+  return finError("NAME_UNQUALIFIED", `no ${kind} is called ${name} without its pack`, { kind, name, candidates: [...candidates] }, fix);
 }
