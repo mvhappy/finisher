@@ -14,7 +14,10 @@ use serde_json::json;
 
 use crate::error::CoreError;
 use crate::params::check::{spec_only, unknown};
-use crate::params::{DefaultValue, ParamSpec, ParamType, Scope, audio_effects};
+use crate::params::lookup::SpecSource;
+use crate::params::{
+    DefaultValue, ParamSpec, ParamType, Scope, audio_effects, borrowed, borrowed_opt, names,
+};
 
 const VISUAL: &[&str] = &["colorAdjust", "lut", "blur"];
 const KINDS: &[&str] = &[
@@ -62,13 +65,15 @@ pub(super) const fn spec(
     fix: &'static str,
 ) -> ParamSpec {
     ParamSpec {
-        path,
-        scope: Scope::Effect { kind },
+        path: borrowed(path),
+        scope: Scope::Effect {
+            kind: borrowed(kind),
+        },
         ty,
         animatable,
         default,
-        unit,
-        fix,
+        unit: borrowed_opt(unit),
+        fix: borrowed(fix),
     }
 }
 
@@ -158,7 +163,9 @@ pub(super) const SPECS: &[ParamSpec] = &[
     spec(
         "lut.asset",
         "lut",
-        ParamType::AssetRef { kinds: &["lut"] },
+        ParamType::AssetRef {
+            kinds: names!["lut"],
+        },
         false,
         DefaultValue::None,
         None,
@@ -189,12 +196,7 @@ pub(super) const SPECS: &[ParamSpec] = &[
 pub(crate) fn of(kind: &str) -> impl Iterator<Item = &'static ParamSpec> + '_ {
     super::specs()
         .iter()
-        .filter(move |s| matches!(s.scope, Scope::Effect { kind: k } if k == kind))
-}
-
-/// The param names of effect kind `kind` (`enabled` included).
-pub(super) fn params_of(kind: &str) -> impl Iterator<Item = &'static str> + '_ {
-    of(kind).map(|s| s.path.split_once('.').map_or(s.path, |(_, p)| p))
+        .filter(move |s| matches!(&s.scope, Scope::Effect { kind: k } if k == kind))
 }
 
 /// Whether `kind` is a registry effect.
@@ -202,16 +204,18 @@ pub(crate) fn is_kind(kind: &str) -> bool {
     KINDS.contains(&kind)
 }
 
-/// The spec of `param` (`radius` or `blur.radius`) of effect kind `kind`. `show` turns a param
-/// name into the path the caller addresses it by (for alternatives).
-pub(super) fn find(
+/// The spec of `param` (`radius` or `blur.radius`) of effect kind `kind`, from `src` (the
+/// built-ins, or built-ins ∪ pinned). `show` turns a param name into the path the caller
+/// addresses it by (for alternatives). A kind `src` lacks has only its `enabled` switch.
+pub(super) fn find<'s>(
+    src: &'s dyn SpecSource,
     kind: &str,
     param: &str,
     show: impl Fn(&str) -> String,
-) -> Result<&'static ParamSpec, CoreError> {
-    if !is_kind(kind) {
-        // Every effect has its switch; a pack kind's other params have no spec until 8H pins
-        // the pack (`reason: notYet`, which a copy of a newer record maps to `NEWER_FORMAT`).
+) -> Result<&'s ParamSpec, CoreError> {
+    let Some(specs) = src.kind_specs(kind) else {
+        // Every effect has its switch; an unpinned pack kind's other params have no spec
+        // (`reason: notYet`, which a copy of a newer record maps to `NEWER_FORMAT`).
         if param == "enabled" {
             return Ok(&PACK_ENABLED);
         }
@@ -221,19 +225,30 @@ pub(super) fn find(
                                       "alternatives": KINDS }))
                 .with_fix(format!("use an effect kind: {}", KINDS.join(", "))),
         ));
-    }
+    };
     let name = param
         .strip_prefix(kind)
         .and_then(|p| p.strip_prefix('.'))
         .unwrap_or(param);
-    if let Some(s) = of(kind).find(|s| s.path.split_once('.').is_some_and(|(_, p)| p == name)) {
+    if let Some(s) = specs.iter().find(|s| param_of(s) == name) {
         return Ok(s);
     }
-    let candidates: Vec<String> = params_of(kind).map(&show).collect();
+    if name == "enabled" {
+        // A pinned kind that declares no switch still has one.
+        return Ok(&PACK_ENABLED);
+    }
+    let candidates: Vec<String> = specs.iter().map(|s| show(param_of(s))).collect();
     Err(spec_only(unknown(
         format!("a {kind} effect has no parameter {name}"),
         &show(name),
         json!({ "kind": kind }),
         &candidates,
     )))
+}
+
+/// The param name of an effect spec: its path after `<kind>.`.
+pub(super) fn param_of(spec: &ParamSpec) -> &str {
+    spec.path
+        .split_once('.')
+        .map_or(spec.path.as_ref(), |(_, p)| p)
 }

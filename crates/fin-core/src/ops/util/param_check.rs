@@ -31,7 +31,7 @@ pub(crate) fn check_value(
             .ok()
             .and_then(|k| k.as_str().map(str::to_string))
             .unwrap_or_default();
-        if !kinds.contains(&kind.as_str()) {
+        if !kinds.iter().any(|k| *k == kind) {
             return Err(CoreError::new(
                 "PARAM_TYPE",
                 format!(

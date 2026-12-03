@@ -51,7 +51,7 @@ pub fn parse_style_file(bytes: &[u8]) -> Result<CaptionStyle, String> {
         crate::model::check_style_origin(origin).map_err(|e| e.message)?;
     }
     for spec in specs().iter().filter(|s| s.scope == Scope::Style) {
-        let value = get_style(&style, spec.path).map_err(|e| e.message)?;
+        let value = get_style(&style, &spec.path).map_err(|e| e.message)?;
         if let Some(v) = value {
             validate(spec, &v).map_err(|e| e.message)?;
         }
