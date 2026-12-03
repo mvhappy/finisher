@@ -15,9 +15,9 @@ Built on lane gem's c8a0ddce3.
   preflight test waits for the lease beat, #1044's race).
 - Merged sp4c-edit-breadth (#939): its remove/sweep run on this branch's walks.
 - Review F1: dead pluginFileSweep removed (096fd138f). Opus re-review: SHIP.
-- p3b Windows run at 8b45d9b3b (fresh fin-node build): all pass (commit_confined_windows 9/9,
-  confined commitJobOutput matrix, clippy, plugin-file-export 32/32). No Windows bug: the
-  earlier access-denied report came from a stale fin-node binary.
+- Fixes integration's Windows confined commit: on d9bfc47fa every confined commitJobOutput
+  fails SHM_REFUSED {io, cause 5} (agent and plugin exports); at 8b45d9b3b all pass on the PC
+  (p3b, fresh builds both sides), covered by the 32-case commit_confined_windows test.
 
 ## Next step
 - Final gates on pc-worker at the pushed SHA; report to L3, who submits. Do not land.
