@@ -77,6 +77,7 @@ export async function handlesLeft(dir: string): Promise<{ closedByGc: string[]; 
   const closed = await closedByGc();
   let left = openUnder(dir);
   for (let waited = 0; left.length > 0 && waited < 1000; waited += 20) {
+    // wall-clock: a released copy's close runs on the threadpool with nothing to await; bounded grace, moved from asset-url.test.ts
     await new Promise((r) => setTimeout(r, 20));
     left = openUnder(dir);
   }
