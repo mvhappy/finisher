@@ -351,8 +351,7 @@ export class Engine implements JobEngine {
   async runHooks(row: JobRow, kind: KindSpec, value: unknown, rerun: boolean): Promise<void> {
     const out = await runOnSucceeded(this.env, row, kind, value, rerun);
     if (this.crashed) return;
-    if (out.ok) await this.end(row.id, "succeeded", { result: out.result, error: null }, true);
-    else await this.end(row.id, "failed", { error: data(out.error) }, true);
+    await (out.ok ? this.end(row.id, "succeeded", { result: out.result, error: null }, true) : this.end(row.id, "failed", { error: data(out.error) }, true));
   }
 
   /**
