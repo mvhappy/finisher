@@ -22,9 +22,14 @@ rtk pnpm e2e    # slow: builds fin and fin-node, then runs the end-to-end check
 Vitest: run it from the repository root. The root `vitest.config.ts` builds the `test-hooks`
 addon into `packages/fin-node/test/native/` first and points `FIN_NODE_BINARY_DIR` there; a
 per-package run or a config of your own must set `FIN_NODE_BINARY_DIR=packages/fin-node/test/native/`
-(after `pnpm --filter @finisher/fin-node build:test`), or it loads whatever older
-`packages/fin-node/fin-node.*.node` is lying around (a stale one fails, for example, the
-`media-svg-check` tests: it still parsed SVGs in-process). CI builds both fresh. The same setup
+(after `pnpm --filter @finisher/fin-node build:test`), or it loads `packages/fin-node/fin-node.*.node`
+from `pnpm --filter @finisher/fin-node build`. Every fin-node build writes a stamp of the Rust
+sources it was built from (`.fin-node.sources.json` beside the binary), and in a checkout fin-node
+refuses to load a binary whose stamp is missing or differs from the checkout's committed and
+uncommitted Rust sources (`crates/`, `third_party/`, the Cargo files): the error names the binary's
+directory and the build to rerun. This holds for any `FIN_NODE_BINARY_DIR` too;
+`FIN_NODE_ALLOW_STALE=1` loads a stale binary anyway. An installed package has no `crates/` beside
+it and checks nothing. CI builds both fresh. The same setup
 also builds (in debug, under `CARGO_TARGET_DIR` or `target/`) any of `fin`, `fin-eval` and the agent
 fakes the tests run that is built nowhere yet, and rebuilds the copy the tests would run otherwise
 (`apps/finisherd/test/support/fresh-bins.ts`), so a fresh checkout needs no build first.
