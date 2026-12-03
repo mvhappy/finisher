@@ -19,6 +19,7 @@ import type { HostCommit } from "../host/commit-channel.ts";
 import type { PluginHost } from "../host/processes.ts";
 import type { SessionReach } from "../host/rights.ts";
 import type { PluginTables } from "../tables.ts";
+import { type FileJournal, type FileRunEventLike, fileRunOf, journalPluginFile } from "./journal.ts";
 import { type FileRegistry, makeFileRegistry } from "./registry.ts";
 import { type FileRunner, makeFileRun } from "./run.ts";
 
@@ -35,6 +36,8 @@ export interface FileCaller {
 export interface PluginFilesService {
   readonly registry: FileRegistry;
   readonly runner: FileRunner;
+  /** Records one finished `plugin.file.run` to the diagnostics journal (8L Task 8, Decision 8). */
+  readonly onRun?: (e: FileRunEventLike) => void;
   /** Binds the handlers' side (module docs); the first call wins. */
   bindCaller(c: FileCaller): void;
 }
@@ -51,6 +54,9 @@ export interface ServerFilesDeps {
   readonly projects: Pick<ProjectRegistryShape, "resolveBranch" | "snapshot" | "txGet" | "dirOf">;
   /** The start-up sweep of export commit temporaries (the media wiring's), awaited before an export's record changes. */
   readonly swept?: PromiseLike<unknown> | undefined;
+  /** Diagnostics journal for `plugin.file` v1 entries (Decision 8). */
+  readonly journal?: FileJournal | undefined;
+  readonly log?: ((level: "debug" | "warning", message: string) => void) | undefined;
 }
 
 const unbound = () => finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not run file commands yet", { kind: "plugin.file", reason: "engineNotBound" });
@@ -99,6 +105,14 @@ export function serverPluginFiles(d: ServerFilesDeps) {
       return {
         registry,
         runner: r,
+        ...(d.journal === undefined
+          ? {}
+          : {
+              onRun(e: FileRunEventLike): void {
+                if (d.journal?.enabled !== true) return;
+                journalPluginFile(d.journal, fileRunOf(e), (m) => d.log?.("warning", m));
+              },
+            }),
         bindCaller(c) {
           if (caller.authorOf === undefined && caller.sessionRootOf === undefined && caller.seenOf === undefined) caller = c;
         },
