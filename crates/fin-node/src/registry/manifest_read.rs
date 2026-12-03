@@ -5,9 +5,10 @@
 //! error (`EIO`) is not "no manifest" and a caller that keeps reports (a person's packs) does
 //! not keep it. The bytes read are the bytes validated.
 //!
-//! Residual: the check and the open are by path (on Unix the open follows no final link and
-//! never blocks); a folder on the way swapped and swapped back between them is not seen, which
-//! needs write access to the package folder (fc §5.8, pl §24.4).
+//! Residual: the check and the open are by path (the open follows no final link, and on Unix
+//! never blocks); a folder on the way swapped and swapped back between them is not seen. That
+//! needs write access to the package folder or a folder above it, the user's own (fc §5.8, pl
+//! §24.4).
 
 use std::io::ErrorKind;
 use std::path::Path;
@@ -26,17 +27,19 @@ pub(crate) enum ManifestFile {
 pub(crate) fn manifest_file(root: &Path) -> std::io::Result<ManifestFile> {
     let path = root.join(MANIFEST_FILE);
     match std::fs::symlink_metadata(&path) {
-        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-            return Ok(ManifestFile::Missing);
-        }
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(ManifestFile::Missing),
         Err(e) => return Err(e),
         Ok(m) if m.file_type().is_symlink() => return Ok(ManifestFile::Link),
         Ok(_) => {}
     }
-    if !std::fs::read_dir(root)?
-        .flatten()
-        .any(|e| e.file_name() == MANIFEST_FILE)
-    {
+    let mut spelt = false;
+    for entry in std::fs::read_dir(root)? {
+        if entry?.file_name() == MANIFEST_FILE {
+            spelt = true;
+            break;
+        }
+    }
+    if !spelt {
         return Ok(ManifestFile::Missing);
     }
     read_no_follow(&path).map(ManifestFile::Bytes)
@@ -59,10 +62,25 @@ fn read_no_follow(path: &Path) -> std::io::Result<Vec<u8>> {
     Ok(out)
 }
 
-#[cfg(not(unix))]
+/// Windows: opened as the reparse point itself, never followed (`FILE_FLAG_OPEN_REPARSE_POINT`),
+/// and refused unless the handle is a plain file.
+#[cfg(windows)]
 #[allow(clippy::disallowed_methods)] // a plugin source directory, never a library path
 fn read_no_follow(path: &Path) -> std::io::Result<Vec<u8>> {
-    std::fs::read(path)
+    use std::io::Read;
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+    let mut f = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let m = f.metadata()?;
+    if m.file_type().is_symlink() || !m.is_file() {
+        return Err(std::io::Error::other("not a file"));
+    }
+    let mut out = Vec::new();
+    f.read_to_end(&mut out)?;
+    Ok(out)
 }
 
 #[cfg(test)]

@@ -65,11 +65,9 @@ impl StoreChecks {
     }
 
     pub(crate) fn from_plugins_dir(plugins_dir: &Path) -> Self {
-        // A pack whose manifest is a link (or not spelt exactly) lends no fonts: what validating
-        // it would refuse is not read here either.
+        // A pack whose manifest is a link lends no fonts (`installed_manifests_in` skips it).
         let others = Store::installed_manifests_in(plugins_dir)
             .into_iter()
-            .filter(|(dir, _)| matches!(manifest_file(dir), Ok(ManifestFile::Bytes(_))))
             .filter(|(_, m)| m.kind == PluginKind::Content)
             .map(|(dir, m)| (m.id.clone(), pack_catalogs(&dir, &m)))
             .collect();
@@ -209,14 +207,18 @@ pub(crate) fn validate_read(root: &Path, ctx: &ValidateCtx) -> std::io::Result<V
     })
 }
 
-/// A `fileMissing` whose file is there through a link: the linked part named (above).
+/// A `fileMissing` (or a `panelEntry`) whose file is there through a link: the linked part
+/// named (above), the error otherwise as it was.
 fn through_link(root: &Path, mut e: fin_plugin_api::Invalid) -> fin_plugin_api::Invalid {
-    let file = match (e.reason(), e.details.get("file").and_then(|f| f.as_str())) {
-        (Some("fileMissing"), Some(f)) => Some(f.to_owned()),
-        _ => None,
+    let key = match e.reason() {
+        Some("fileMissing") => "file",
+        Some("panelEntry") => "entry",
+        _ => return e,
     };
-    let Some(file) = file else {
-        return e;
+    // Only a package path is walked: nothing outside the package (a `C:` prefix) is probed.
+    let file = match e.details.get(key).and_then(|f| f.as_str()) {
+        Some(f) if fin_plugin_api::validate::is_package_path(f) => f.to_owned(),
+        _ => return e,
     };
     let mut at = root.to_path_buf();
     let mut parts = Vec::new();
