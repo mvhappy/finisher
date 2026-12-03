@@ -536,12 +536,19 @@ fn a_plugin_with_finisherds_grants_starts_native_and_node() {
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["errno"], serde_json::Value::Null, "{v}");
     // Node: `node -e` under the same grants plus Node itself.
-    // The Node Finisher runs (`FIN_TEST_NODE`, D35's runtime), else the first on `PATH`, by
-    // its own `process.execPath`: a version manager's shim (mise links `node` to `mise`, which
-    // picks the tool by its argv[0]) canonicalises to the manager, not to Node.
+    // The Node Finisher runs (`FIN_TEST_NODE`, D35's runtime, a real binary), else the first
+    // on `PATH`, by its own `process.execPath`: a version manager's shim on `PATH` (mise links
+    // `node` to `mise`, which picks the tool by its argv[0]) canonicalises to the manager, not
+    // to Node.
     let node = std::env::var_os("FIN_TEST_NODE")
         .and_then(|n| std::fs::canonicalize(n).ok())
-        .or_else(|| which("node").and(node_exec_path()));
+        .or_else(|| {
+            which("node").map(|shim| {
+                node_exec_path().unwrap_or_else(|| {
+                    panic!("{} did not report its process.execPath", shim.display())
+                })
+            })
+        });
     let Some(node) = node else {
         eprintln!(
             "a_plugin_with_finisherds_grants_starts_native_and_node: skipped node, no node on PATH"

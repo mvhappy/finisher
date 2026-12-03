@@ -7,9 +7,9 @@ Status:
 - Windows hook: two p3b runs miss #190 (p95 229.5, 187.9 ms); row stays off. Recorded in status.rs, tests/status.rs, spec 7 §25.3/§27.6.
 - spawner_linux: node case resolved by process.execPath (mise shim fix).
 
-Next step: merge integration, final verification (gates, land-plan test, fin-errors, fin-sandbox on Linux), independent review, report to lane a.
+Next step: report to lane a (no land submit here).
 
 Blockers/questions:
 - Owner: does `hook` stay on by default on macOS (#189)? Not decided here.
 
-Last verification: macOS/Linux suites 2026-12-03 (see #189 summary).
+Last verification: 9946397cb: gates 66/66, land-plan 43/43, fin-errors 36/36 (macOS); suites on #189 c20952.

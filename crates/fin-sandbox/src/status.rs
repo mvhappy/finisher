@@ -170,7 +170,7 @@ pub struct LauncherProbe {
 /// #190's p95 of 100 ms although its suites pass: a blocking hook's start (the fake `node` hook
 /// through `runCommandHook`, 200 interleaved runs) was p95 167.5 ms on 2026-11-28 and, on
 /// 2026-12-03, 229.5 ms at 54–76% CPU and 187.9 ms (p50 174.1 ms) at 17–23% CPU against 57 ms
-/// direct: the launcher adds ~120 ms there.
+/// direct: the launcher adds ~120–145 ms there.
 pub const READY: &[(Profile, Os)] = &[
     (Profile::Plugin, Os::Linux),
     (Profile::Plugin, Os::Macos),
