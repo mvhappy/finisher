@@ -89,6 +89,26 @@ async function until<T>(f: () => T | undefined | Promise<T | undefined>, ms: num
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * `p`, or a failure naming `what` once `ms` pass: a deadlock guard for a call made while a test
+ * holds a tick, which must fail (so its `finally` releases the hold) well before Vitest's
+ * timeout rather than wait on the hold. Not a latency budget.
+ */
+async function within<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} did not answer within ${ms} ms while the hold lasted`)), ms);
+  });
+  try {
+    return await Promise.race([p, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** How long a call made during a held tick may take before it counts as waiting on the hold. */
+const HELD_GUARD_MS = 8_000;
+
 /** The engine's daily backups. */
 function dailies(engine: Engine): string[] {
   try {
@@ -236,8 +256,9 @@ describe("storage", { timeout: storageTimeout }, () => {
     try {
       await until(() => (b.tickHungForTest() ? true : undefined), 10_000, "the tick to stop in its import");
       // The store mutex is free: reads answer while the tick stays held in its import I/O.
-      expect(JSON.parse(await b.status()).branches[0].readOnly.reason).toBe("LEASE_HELD");
-      expect(await b.head("main")).toBe(0);
+      const st = JSON.parse(await within(b.status(), HELD_GUARD_MS, "status"));
+      expect(st.branches[0].readOnly.reason).toBe("LEASE_HELD");
+      expect(await within(b.head("main"), HELD_GUARD_MS, "head")).toBe(0);
       expect(b.tickHungForTest()).toBe(true);
       await a.commit(tx("tx-1", 0, [addAsset]));
     } finally {
@@ -253,7 +274,11 @@ describe("storage", { timeout: storageTimeout }, () => {
     try {
       await a.commit(tx("tx-1", 0, [addAsset]));
       await until(() => (a.tickHungForTest() ? true : undefined), 10_000, "the tick to stop before its write");
-      const c = JSON.parse(await a.commit(tx("tx-2", 1, [addAsset]))) as { rev: number };
+      // Probing and releasing the hold never take the store mutex, so a tick that kept the mutex
+      // through its write fails here (and `finally` lets it go) instead of freezing Vitest.
+      const c = JSON.parse(await within(a.commit(tx("tx-2", 1, [addAsset])), HELD_GUARD_MS, "the commit")) as {
+        rev: number;
+      };
       expect(c.rev).toBe(2);
       // The commit answered while the tick stayed held before writing the first segment.
       expect(a.tickHungForTest()).toBe(true);
@@ -381,8 +406,12 @@ describe("storage", { timeout: storageTimeout }, () => {
     try {
       await until(() => (engine.longCallHeldForTest() ? true : undefined), 3_000, "verify to hold");
       await busyStatus(engine, "verify");
-      // All 128 short calls answer ENGINE_BUSY while verify stays held (none waits for the long call).
-      const answers = await Promise.all(Array.from({ length: 128 }, () => rejection(engine.head("main"))));
+      // A short call that parked for the store (the 250 ms wait NODE-3 removed) would hold one of
+      // the pool's threads for 250 ms each: 64 calls a thread take 16 s at the least that way, and
+      // fail the guard at half that; answered at once they take milliseconds even under load.
+      const pool = Math.max(1, Number(process.env.UV_THREADPOOL_SIZE) || 4);
+      const calls = Array.from({ length: 64 * pool }, () => rejection(engine.head("main")));
+      const answers = await within(Promise.all(calls), 8_000, `${calls.length} short calls`);
       expect(answers.every((e) => e.code === "ENGINE_BUSY")).toBe(true);
       expect(engine.longCallHeldForTest()).toBe(true);
     } finally {
@@ -511,6 +540,8 @@ describe("storage", { timeout: storageTimeout }, () => {
     engine.setAutoIdleForTest(0);
     await until(() => (engine.autoSeedRebuildRunningForTest() ? true : undefined), 10_000, "the rebuild to start");
     await engine.verify();
+    // Cancelled, not waited out: the 60 s pause would end in a finished rebuild verify drops.
+    expect(engine.autoSeedRebuildStopForTest()).toBe("cancelled");
     expect(engine.autoSeedRebuildRunningForTest()).toBe(false);
     const dir = join(serverData, "projects", engine.projectId);
     expect(readdirSync(dir).filter((n) => n.startsWith("project.fdb.rebuild-"))).toEqual([]);
@@ -652,8 +683,9 @@ describe("storage", { timeout: storageTimeout }, () => {
       a.setAutoIdleForTest(0);
       await until(() => (a.tickHungForTest() ? true : undefined), 10_000, "the step to stop in its read");
       // The store mutex is free: calls answer while the step stays held in its folder read.
-      expect(JSON.parse(await a.status()).compaction.pending).toHaveLength(1);
-      expect(JSON.parse(await a.commit(tx("tx-3", 2, [addAsset]))).rev).toBe(3);
+      expect(JSON.parse(await within(a.status(), HELD_GUARD_MS, "status")).compaction.pending).toHaveLength(1);
+      const c = JSON.parse(await within(a.commit(tx("tx-3", 2, [addAsset])), HELD_GUARD_MS, "the commit"));
+      expect(c.rev).toBe(3);
       expect(a.tickHungForTest()).toBe(true);
     } finally {
       a.releaseTickForTest();
@@ -810,13 +842,8 @@ describe("storage", { timeout: storageTimeout }, () => {
     try {
       await until(() => (engine.longCallHeldForTest() ? true : undefined), 3_000, "verify to hold");
       await busyStatus(engine, "verify");
-      let closed = false;
-      closing = Promise.all([engine.close(), engine.close()]).then((r) => {
-        closed = true;
-        return r;
-      });
+      closing = Promise.all([engine.close(), engine.close()]);
       expect(engine.longCallHeldForTest()).toBe(true);
-      expect(closed).toBe(false);
     } finally {
       engine.releaseLongCallForTest();
     }
