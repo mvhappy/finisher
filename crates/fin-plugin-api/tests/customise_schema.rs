@@ -562,7 +562,7 @@ fn behaviour_changing_kinds() {
     for key in ["settings", "skills", "ui.themes", "nope"] {
         assert!(!behaviour_changing_key(key), "{key}");
     }
-    assert_eq!(ContributionKind::ALL.len(), 44);
+    assert_eq!(ContributionKind::ALL.len(), 45);
     for (k, key) in [
         (ContributionKind::Settings, "settings"),
         (ContributionKind::Profiles, "profiles"),

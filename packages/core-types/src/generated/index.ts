@@ -1990,6 +1990,7 @@ export type ContributionKind =
       | "fileCommands"
       | "embedders"
     )
+  | "generators"
   | "settings"
   | "profiles"
   | "suggestions";
@@ -2113,6 +2114,26 @@ export type DropAccept = "asset" | "item" | "track" | "mark";
  * via the `definition` "ExclusionReason".
  */
 export type ExclusionReason = "openFailed" | "failed" | "hung";
+/**
+ * A bound: a number's, or a `vec2`'s per component.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PackParamBound".
+ */
+export type PackParamBound = number | [number, number];
+/**
+ * The size a pass writes, relative to the stage's input (an effect), the frame (a transition
+ * or generator): `same`, or `{"level": k}`, `k` box levels below it. A pass is never finer
+ * than any picture it reads (stage validation, `stagePasses`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PassSize".
+ */
+export type PassSize =
+  | "same"
+  | {
+      level: number;
+    };
 /**
  * What an effect kind processes: pictures (on items of video tracks) or sound (on clips of
  * audio tracks).
@@ -7329,6 +7350,19 @@ export interface ArgTarget {
   pointer: string;
 }
 /**
+ * An asset input (pl §10.4 point 3): names one of the entry's `assetRef` parameters, whose
+ * asset is bound as `texture_2d<f32>` after the static textures.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AssetInput".
+ */
+export interface AssetInput {
+  /**
+   * The `assetRef` parameter's name; the WGSL binding is `asset_<i>`, by declaration order.
+   */
+  name: string;
+}
+/**
  * `attach`: a helper's job, its files only, and its directories.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -9344,6 +9378,133 @@ export interface DroppedDecoder {
   reason: ExclusionReason;
 }
 /**
+ * How far an effect draws past its layer, in timeline pixels per side (pl §10.4): `pad`, or
+ * `padParam`, a `number` parameter whose value is the pad. At most 512 either way.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "EffectBounds".
+ */
+export interface EffectBounds {
+  pad?: number;
+  padParam?: string;
+}
+/**
+ * An `effects` entry.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "EffectContribution".
+ */
+export interface EffectContribution {
+  /**
+   * Output larger than the layer: a fixed pad, or the `number` parameter that gives it.
+   */
+  bounds?: EffectBounds;
+  /**
+   * At most 4, each naming an `assetRef` parameter.
+   */
+  inputs?: AssetInput[];
+  /**
+   * The bare kind, `[a-z][A-Za-z0-9]{0,63}`, not a built-in reserved at the lowest host the pack admits; unique among the pack's shader kinds.
+   */
+  kind: string;
+  /**
+   * Its parameters, one `vec4f` slot each from byte 64 of binding 0, in this order.
+   */
+  params?: PackParam[];
+  /**
+   * At most 8, each `same` or `{"level": k}`; one `same` pass at `main` when absent.
+   */
+  passes?: StagePassContribution[];
+  /**
+   * `1`: stage ABI 1.
+   */
+  stageAbi: number;
+  /**
+   * At most 4 PNGs, 4,096² each and 64 MiB decoded in all.
+   */
+  textures?: StaticTexture[];
+  /**
+   * The package path of the WGSL module, written against `stage_abi_1.wgsl`.
+   */
+  wgsl: string;
+}
+/**
+ * One parameter of a pack effect, transition or generator.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PackParam".
+ */
+export interface PackParam {
+  /**
+   * Whether keyframes may animate it: `true` for `number`, `color` and `vec2` when absent,
+   * `false` otherwise.
+   */
+  animatable?: boolean;
+  /**
+   * Required for every type but `assetRef`, which has none.
+   */
+  default?: ParamValue;
+  /**
+   * An `assetRef`'s asset kinds.
+   */
+  kinds?: string[];
+  max?: PackParamBound;
+  /**
+   * A `number`'s or `vec2`'s inclusive bounds.
+   */
+  min?: PackParamBound;
+  /**
+   * 1 to 64 bytes, no `.`, `#` or control character, not `enabled`; unique in the entry.
+   */
+  name: string;
+  /**
+   * `number`, `bool`, `enum`, `color`, `vec2` or `assetRef` (the pack subset).
+   */
+  type: string;
+  /**
+   * A unit shown beside the value.
+   */
+  unit?: string;
+  /**
+   * An `enum`'s values.
+   */
+  values?: string[];
+}
+/**
+ * One pass of a shader entry: a fragment entry point of its WGSL module and the size it
+ * writes. Passes run in declaration order; the last writes the stage's result.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "StagePassContribution".
+ */
+export interface StagePassContribution {
+  /**
+   * The `@fragment` function's name.
+   */
+  entry: string;
+  /**
+   * `same` when absent.
+   */
+  size?: PassSize;
+}
+/**
+ * A static texture in the package: a PNG (8 or 16 bit), read as raw values with no colour
+ * conversion (pl §10.4), bound after the host's inputs and the passes, in declaration order.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "StaticTexture".
+ */
+export interface StaticTexture {
+  /**
+   * The package path of the PNG.
+   */
+  file: string;
+  /**
+   * A label for diagnostics; the WGSL binding is `texture_<i>`, by declaration order.
+   */
+  name: string;
+}
+/**
  * One enabled effect with its parameters resolved at the plan's time. `params` holds the
  * effect's stored and keyframed parameters (the registry's defaults fill the rest).
  *
@@ -11173,6 +11334,42 @@ export interface FramesResult {
    */
   toneMapped: boolean;
   width: number;
+}
+/**
+ * A `generators` entry.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "GeneratorContribution".
+ */
+export interface GeneratorContribution {
+  /**
+   * At most 4, each naming an `assetRef` parameter.
+   */
+  inputs?: AssetInput[];
+  /**
+   * The bare kind, `[a-z][A-Za-z0-9]{0,63}`; unique among the pack's shader kinds.
+   */
+  kind: string;
+  /**
+   * Its parameters, one `vec4f` slot each from byte 64 of binding 0, in this order.
+   */
+  params?: PackParam[];
+  /**
+   * At most 8, each `same` or `{"level": k}`; one `same` pass at `main` when absent.
+   */
+  passes?: StagePassContribution[];
+  /**
+   * `1`: stage ABI 1.
+   */
+  stageAbi: number;
+  /**
+   * At most 4 PNGs, 4,096² each and 64 MiB decoded in all.
+   */
+  textures?: StaticTexture[];
+  /**
+   * The package path of the WGSL module, written against `stage_abi_1.wgsl`.
+   */
+  wgsl: string;
 }
 /**
  * The GPU adapter frames were composited on (numeric ids, spec §21 decision 7).
@@ -13217,6 +13414,22 @@ export interface LowContrastWarning {
    */
   roles: string[];
   theme: string;
+}
+/**
+ * A `luts` entry.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LutContribution".
+ */
+export interface LutContribution {
+  /**
+   * The package path of the `.cube` file.
+   */
+  file: string;
+  /**
+   * `[a-z0-9][a-z0-9-]{0,63}`, unique in the pack.
+   */
+  name: string;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -17740,6 +17953,42 @@ export interface TranscriptWord {
   startMs: number;
   text: string;
   timing: WordTiming;
+}
+/**
+ * A `transitions` entry.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TransitionContribution".
+ */
+export interface TransitionContribution {
+  /**
+   * At most 4, each naming an `assetRef` parameter.
+   */
+  inputs?: AssetInput[];
+  /**
+   * The bare kind, `[a-z][A-Za-z0-9]{0,63}`, not `crossfade` or `dissolve`; unique among the pack's shader kinds.
+   */
+  kind: string;
+  /**
+   * Its parameters, one `vec4f` slot each from byte 64 of binding 0, in this order.
+   */
+  params?: PackParam[];
+  /**
+   * At most 8, every one `same`; one `same` pass at `main` when absent.
+   */
+  passes?: StagePassContribution[];
+  /**
+   * `1`: stage ABI 1.
+   */
+  stageAbi: number;
+  /**
+   * At most 4 PNGs, 4,096² each and 64 MiB decoded in all.
+   */
+  textures?: StaticTexture[];
+  /**
+   * The package path of the WGSL module, written against `stage_abi_1.wgsl`.
+   */
+  wgsl: string;
 }
 /**
  * `tx.get` for a transaction that is not (or no longer) on its branch.

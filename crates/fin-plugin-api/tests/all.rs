@@ -44,6 +44,8 @@ mod host_api_pre_read;
 mod licence;
 #[path = "manifest.rs"]
 mod manifest;
+#[path = "media_manifest.rs"]
+mod media_manifest;
 #[path = "model_languages.rs"]
 mod model_languages;
 #[path = "models_gate.rs"]

@@ -18,6 +18,8 @@
 //! - `analyzers`: the analyzer contributions, whenever listed (8C Task 4);
 //! - [`customise`]: `settings`, `profiles` and `suggestions` once consumed (8I Task 2): the
 //!   settings' types, bounds, scopes and worst-case size, the fragments' kernel keys and aliases;
+//! - [`media`]: `effects`, `transitions`, `generators` and `luts` once consumed (plan 8H Task 2):
+//!   kinds, reservations, duplicates, parameters against the pack subset, asset inputs, LUT files;
 //! - `ui`: the UI contributions and the `preview` key (plan 8K);
 //! - licences (here): `nonCommercial` refused; `unknown`, `copyleft` and `weakCopyleft`
 //!   refused for bundled plugins (installed with no one to accept them); a model off the
@@ -39,6 +41,7 @@ mod file_commands;
 mod files;
 pub(crate) mod host_api;
 mod kind;
+mod media;
 mod messages;
 pub mod models;
 mod permissions;
@@ -87,6 +90,12 @@ pub trait ContentChecks {
     fn format_template(&self, bytes: &[u8]) -> Result<(), String> {
         json_object(bytes)
     }
+    /// A pack LUT's `.cube` file (plan 8H Task 2): `fin-compositor`'s `parse_cube` where the
+    /// caller links it (8H Task 25 serves `luts`), else structural: UTF-8 text with a
+    /// `LUT_3D_SIZE` line.
+    fn lut_cube(&self, bytes: &[u8]) -> Result<(), String> {
+        cube_structural(bytes)
+    }
     /// Font family names available in the host's installed font catalogs (built-in plus
     /// installed packs), for checking theme font tokens (fc §5.6; plan 8K Task 4).
     fn font_families(&self) -> Vec<String> {
@@ -94,6 +103,19 @@ pub trait ContentChecks {
             .iter()
             .map(|s| (*s).to_string())
             .collect()
+    }
+}
+
+/// A `.cube` file's structural check: UTF-8 with a `LUT_3D_SIZE` line.
+pub fn cube_structural(bytes: &[u8]) -> Result<(), String> {
+    let text = std::str::from_utf8(bytes).map_err(|e| format!("not UTF-8: {e}"))?;
+    if text
+        .lines()
+        .any(|l| l.trim_start().starts_with("LUT_3D_SIZE"))
+    {
+        Ok(())
+    } else {
+        Err("no LUT_3D_SIZE line: not a 3D .cube LUT".into())
     }
 }
 
@@ -252,6 +274,7 @@ pub fn validate(
     files::check(&manifest, files, &mut out);
     messages::check(&manifest, files, &mut out);
     content::check(&manifest, files, ctx, &mut out);
+    media::check(&manifest, files, ctx, &mut out);
     customise::check(&manifest, ctx, &mut out);
     analyzers::check(&manifest, &mut out);
     ui::check(&manifest, files, ctx, &mut out);

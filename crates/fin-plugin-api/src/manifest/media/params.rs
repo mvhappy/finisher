@@ -1,0 +1,256 @@
+//! A shader entry's parameter as a manifest writes it, and the `fin-core` [`ParamSpec`] a pin
+//! stores for it (plan 8H Decisions 1 and 2): `{name, type, min?, max?, values?, kinds?,
+//! default?, animatable?, unit?}`. The type is read as text so a type outside the pack subset is
+//! `paramType`, not a schema error. Each parameter is one `vec4f` slot of binding 0, in
+//! declaration order (stage ABI 1).
+
+use std::borrow::Cow;
+use std::collections::BTreeSet;
+
+use fin_core::model::ParamValue;
+use fin_core::params::{DefaultValue, ParamSpec, ParamType, Scope};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// The longest parameter name, in bytes (`fin-core`'s structural limit for kind parameters).
+pub const MAX_PACK_PARAM_NAME_BYTES: usize = 64;
+
+/// The name no pack parameter may take: `fin-core`'s switch of every effect.
+pub const RESERVED_PARAM: &str = "enabled";
+
+/// A bound: a number's, or a `vec2`'s per component.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum PackParamBound {
+    Number(f64),
+    Vec2([f64; 2]),
+}
+
+/// One parameter of a pack effect, transition or generator.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PackParam {
+    /// 1 to 64 bytes, no `.`, `#` or control character, not `enabled`; unique in the entry.
+    pub name: String,
+    /// `number`, `bool`, `enum`, `color`, `vec2` or `assetRef` (the pack subset).
+    #[serde(rename = "type")]
+    pub ty: String,
+    /// A `number`'s or `vec2`'s inclusive bounds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<PackParamBound>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<PackParamBound>,
+    /// An `enum`'s values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub values: Option<Vec<String>>,
+    /// An `assetRef`'s asset kinds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kinds: Option<Vec<String>>,
+    /// Required for every type but `assetRef`, which has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<ParamValue>,
+    /// Whether keyframes may animate it: `true` for `number`, `color` and `vec2` when absent,
+    /// `false` otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animatable: Option<bool>,
+    /// A unit shown beside the value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+}
+
+/// Why a [`PackParam`] does not make a spec: `PLUGIN_MANIFEST_INVALID`'s `reason` and the
+/// message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackParamError {
+    pub reason: &'static str,
+    pub message: String,
+}
+
+fn err(reason: &'static str, message: impl Into<String>) -> PackParamError {
+    PackParamError {
+        reason,
+        message: message.into(),
+    }
+}
+
+/// Whether `name` is a pack parameter's name (`fin-core`'s parameter name rule, less `enabled`).
+pub fn pack_param_name_ok(name: &str) -> bool {
+    (1..=MAX_PACK_PARAM_NAME_BYTES).contains(&name.len())
+        && !name.contains(['.', '#'])
+        && !name.chars().any(char::is_control)
+        && name != RESERVED_PARAM
+}
+
+impl PackParam {
+    /// The spec a pin stores for qualified pack kind `kind` (`<kind>.<name>`, scoped to it),
+    /// after the name, type, bounds and default checks; `fin-core`'s `check_pack_spec` last.
+    pub fn to_spec(&self, kind: &str) -> Result<ParamSpec, PackParamError> {
+        if !pack_param_name_ok(&self.name) {
+            return Err(err(
+                "paramName",
+                format!(
+                    "{:?} is not a parameter name: 1 to {MAX_PACK_PARAM_NAME_BYTES} bytes, no \
+                     '.', '#' or control character, not {RESERVED_PARAM:?}",
+                    self.name
+                ),
+            ));
+        }
+        let (ty, fix) = self.param_type()?;
+        let animatable = self.animatable.unwrap_or(matches!(
+            ty,
+            ParamType::Number { .. } | ParamType::Color | ParamType::Vec2 { .. }
+        ));
+        let spec = ParamSpec {
+            path: Cow::Owned(format!("{kind}.{}", self.name)),
+            scope: Scope::Effect {
+                kind: Cow::Owned(kind.to_string()),
+            },
+            ty,
+            animatable,
+            default: DefaultValue::None,
+            unit: self.unit.clone().map(Cow::Owned),
+            fix: Cow::Owned(fix),
+        };
+        let spec = ParamSpec {
+            default: self.default_value(&spec)?,
+            ..spec
+        };
+        fin_core::params::lookup::check_pack_spec(kind, &spec).map_err(|e| {
+            let reason = match e.details.get("reason").and_then(|r| r.as_str()) {
+                Some("paramScope") => "paramScope",
+                Some("paramName") => "paramName",
+                _ => "paramType",
+            };
+            err(reason, e.message)
+        })?;
+        Ok(spec)
+    }
+
+    fn no_extra(&self, allowed: &[&str]) -> Result<(), PackParamError> {
+        let present = [
+            ("min", self.min.is_some()),
+            ("max", self.max.is_some()),
+            ("values", self.values.is_some()),
+            ("kinds", self.kinds.is_some()),
+        ];
+        match present
+            .iter()
+            .find(|(k, there)| *there && !allowed.contains(k))
+        {
+            Some((k, _)) => Err(err(
+                "paramBounds",
+                format!("{}: a {} parameter has no `{k}`", self.name, self.ty),
+            )),
+            None => Ok(()),
+        }
+    }
+
+    fn param_type(&self) -> Result<(ParamType, String), PackParamError> {
+        let bounds = |what: &str| err("paramBounds", format!("{}: {what}", self.name));
+        Ok(match self.ty.as_str() {
+            "number" => {
+                self.no_extra(&["min", "max"])?;
+                let (Some(PackParamBound::Number(min)), Some(PackParamBound::Number(max))) =
+                    (self.min, self.max)
+                else {
+                    return Err(bounds("a number has a numeric `min` and `max`"));
+                };
+                if !(min.is_finite() && max.is_finite() && min <= max) {
+                    return Err(bounds("`min` and `max` are finite, `min` ≤ `max`"));
+                }
+                (
+                    ParamType::Number { min, max },
+                    "use a value from {min} to {max}".into(),
+                )
+            }
+            "vec2" => {
+                self.no_extra(&["min", "max"])?;
+                let (Some(PackParamBound::Vec2(min)), Some(PackParamBound::Vec2(max))) =
+                    (self.min, self.max)
+                else {
+                    return Err(bounds("a vec2 has `min` and `max` of two numbers each"));
+                };
+                if !(0..2).all(|i| min[i].is_finite() && max[i].is_finite() && min[i] <= max[i]) {
+                    return Err(bounds(
+                        "`min` and `max` are finite, `min` ≤ `max` per component",
+                    ));
+                }
+                (
+                    ParamType::Vec2 { min, max },
+                    "use values from {min} to {max}".into(),
+                )
+            }
+            "bool" => {
+                self.no_extra(&[])?;
+                (ParamType::Bool, "use true or false".into())
+            }
+            "color" => {
+                self.no_extra(&[])?;
+                (ParamType::Color, "use a colour #rrggbb or #rrggbbaa".into())
+            }
+            "enum" => {
+                self.no_extra(&["values"])?;
+                let values = self.values.clone().unwrap_or_default();
+                let distinct: BTreeSet<&String> = values.iter().collect();
+                if values.is_empty() || distinct.len() != values.len() {
+                    return Err(bounds("an enum lists one or more distinct `values`"));
+                }
+                let fix = format!("use one of {}", values.join(", "));
+                (
+                    ParamType::Enum {
+                        values: Cow::Owned(values.into_iter().map(Cow::Owned).collect()),
+                    },
+                    fix,
+                )
+            }
+            "assetRef" => {
+                self.no_extra(&["kinds"])?;
+                let kinds = self.kinds.clone().unwrap_or_default();
+                if kinds.is_empty() {
+                    return Err(bounds("an assetRef lists its asset `kinds`"));
+                }
+                let fix = format!("use an asset of kind {}", kinds.join(" or "));
+                (
+                    ParamType::AssetRef {
+                        kinds: Cow::Owned(kinds.into_iter().map(Cow::Owned).collect()),
+                    },
+                    fix,
+                )
+            }
+            other => {
+                return Err(err(
+                    "paramType",
+                    format!(
+                        "{}: type {other:?} is not a pack parameter type (number, bool, enum, \
+                         color, vec2, assetRef)",
+                        self.name
+                    ),
+                ));
+            }
+        })
+    }
+
+    /// The default, checked against the spec's shape and range by `fin-core`.
+    fn default_value(&self, spec: &ParamSpec) -> Result<DefaultValue, PackParamError> {
+        let asset = matches!(spec.ty, ParamType::AssetRef { .. });
+        let bad = |what: String| err("paramDefault", format!("{}: {what}", self.name));
+        let Some(value) = &self.default else {
+            return if asset {
+                Ok(DefaultValue::None)
+            } else {
+                Err(bad("a default is required".into()))
+            };
+        };
+        if asset {
+            return Err(bad("an assetRef has no default".into()));
+        }
+        fin_core::params::validate(spec, value).map_err(|e| bad(e.message))?;
+        Ok(match value {
+            ParamValue::Bool(b) => DefaultValue::Bool(*b),
+            ParamValue::Number(x) => DefaultValue::Number(*x),
+            ParamValue::Vec2(v) => DefaultValue::Vec2(*v),
+            ParamValue::Text(s) => DefaultValue::Text(Cow::Owned(s.clone())),
+            ParamValue::Asset { .. } => unreachable!("an asset default was refused"),
+        })
+    }
+}

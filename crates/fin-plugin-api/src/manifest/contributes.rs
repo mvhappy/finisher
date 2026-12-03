@@ -14,6 +14,7 @@ use serde_json::Value;
 use super::analyzers::AnalyzerContribution;
 use super::customise::{ProfileContribution, SettingContribution, SuggestionContribution};
 use super::file_commands::FileCommandContribution;
+use super::media::MediaContributions;
 use super::ui::UiContributions;
 use crate::contribution::ContributionKind;
 use crate::protocol::{HookEvent, HookOnTimeout};
@@ -261,6 +262,9 @@ pub struct Contributes {
     /// Skill files (8J Task 8): package paths of `fin guide` Markdown files, named by their own
     /// `slug`. `Some` whenever the key is present.
     pub skills: Option<Vec<String>>,
+    /// `effects`, `transitions`, `generators` and `luts` (plan 8H Task 2), each `Some` whenever
+    /// its key is present; refused until the task that draws each adds its feature row.
+    pub media: MediaContributions,
     unsupported: Vec<String>,
 }
 
@@ -312,6 +316,7 @@ impl Contributes {
         if self.file_commands.is_some() {
             v.push(ContributionKind::FileCommands);
         }
+        v.extend(self.media.kinds());
         if let Some(ui) = &self.ui {
             v.extend(ui.kinds());
         }
@@ -364,6 +369,9 @@ impl Serialize for Contributes {
         }
         if let Some(f) = &self.file_commands {
             m.serialize_entry(ContributionKind::FileCommands.key(), f)?;
+        }
+        for (key, value) in self.media.entries() {
+            m.serialize_entry(key, &value)?;
         }
         if let Some(ui) = &self.ui {
             m.serialize_entry("ui", ui)?;
@@ -464,7 +472,12 @@ impl<'de> Deserialize<'de> for Contributes {
                             .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
                     );
                 }
-                _ => c.unsupported.push(key),
+                _ => match c.media.take(&key, value) {
+                    Some(parsed) => {
+                        parsed.map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?;
+                    }
+                    None => c.unsupported.push(key),
+                },
             }
         }
         Ok(c)

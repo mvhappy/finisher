@@ -6,6 +6,7 @@ mod contributes;
 mod customise;
 mod file_commands;
 mod id;
+pub mod media;
 mod runtime;
 pub mod ui;
 

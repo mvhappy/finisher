@@ -169,6 +169,12 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<MenuEntry>();
     g.subschema_for::<Keybinding>();
     g.subschema_for::<Keymap>();
+    // 8H Task 2: the pack shader and LUT entries (typed, not consumed until 8H Tasks 22–25, so
+    // not yet in `Contributes`' schema).
+    g.subschema_for::<crate::manifest::media::EffectContribution>();
+    g.subschema_for::<crate::manifest::media::TransitionContribution>();
+    g.subschema_for::<crate::manifest::media::GeneratorContribution>();
+    g.subschema_for::<crate::manifest::media::LutContribution>();
     // 8K Task 6: editors, cards and panels (panels typed, still unconsumed).
     g.subschema_for::<crate::manifest::ui::Editor>();
     g.subschema_for::<crate::manifest::ui::Card>();

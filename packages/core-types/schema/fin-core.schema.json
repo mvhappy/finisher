@@ -1898,6 +1898,20 @@
       ],
       "type": "object"
     },
+    "AssetInput": {
+      "additionalProperties": false,
+      "description": "An asset input (pl §10.4 point 3): names one of the entry's `assetRef` parameters, whose\nasset is bound as `texture_2d<f32>` after the static textures.",
+      "properties": {
+        "name": {
+          "description": "The `assetRef` parameter's name; the WGSL binding is `asset_<i>`, by declaration order.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "AssetKind": {
       "description": "What an asset is: `media` (video and/or audio; every pre-4C asset), `image`, `svg`,\n`lottieTemplate` (a dotLottie template with replaceable slots), `font`, `lut` (a `.cube`\ncolour lookup table), or `matte` (schema 7: a greyscale video whose luma is a mask's alpha,\ncarrying `duration` and `video` like `media`; sub-project 6 spec §11.3).",
       "enum": [
@@ -5240,6 +5254,11 @@
           "type": "string"
         },
         {
+          "const": "generators",
+          "description": "Generator items' shaders (fc §3.3, arch D47; plan 8H Task 2).",
+          "type": "string"
+        },
+        {
           "const": "settings",
           "description": "A plugin's own settings (first-class §3.12, 8I).",
           "type": "string"
@@ -6151,6 +6170,82 @@
         "item",
         "id",
         "kind"
+      ],
+      "type": "object"
+    },
+    "EffectBounds": {
+      "additionalProperties": false,
+      "description": "How far an effect draws past its layer, in timeline pixels per side (pl §10.4): `pad`, or\n`padParam`, a `number` parameter whose value is the pad. At most 512 either way.",
+      "properties": {
+        "pad": {
+          "format": "double",
+          "type": "number"
+        },
+        "padParam": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "EffectContribution": {
+      "additionalProperties": false,
+      "description": "An `effects` entry.",
+      "properties": {
+        "bounds": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/EffectBounds"
+            }
+          ],
+          "description": "Output larger than the layer: a fixed pad, or the `number` parameter that gives it."
+        },
+        "inputs": {
+          "description": "At most 4, each naming an `assetRef` parameter.",
+          "items": {
+            "$ref": "#/$defs/AssetInput"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "description": "The bare kind, `[a-z][A-Za-z0-9]{0,63}`, not a built-in reserved at the lowest host the pack admits; unique among the pack's shader kinds.",
+          "type": "string"
+        },
+        "params": {
+          "description": "Its parameters, one `vec4f` slot each from byte 64 of binding 0, in this order.",
+          "items": {
+            "$ref": "#/$defs/PackParam"
+          },
+          "type": "array"
+        },
+        "passes": {
+          "description": "At most 8, each `same` or `{\"level\": k}`; one `same` pass at `main` when absent.",
+          "items": {
+            "$ref": "#/$defs/StagePassContribution"
+          },
+          "type": "array"
+        },
+        "stageAbi": {
+          "description": "`1`: stage ABI 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "textures": {
+          "description": "At most 4 PNGs, 4,096² each and 64 MiB decoded in all.",
+          "items": {
+            "$ref": "#/$defs/StaticTexture"
+          },
+          "type": "array"
+        },
+        "wgsl": {
+          "description": "The package path of the WGSL module, written against `stage_abi_1.wgsl`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "wgsl",
+        "stageAbi"
       ],
       "type": "object"
     },
@@ -10721,6 +10816,60 @@
       "required": [
         "incarnation",
         "n"
+      ],
+      "type": "object"
+    },
+    "GeneratorContribution": {
+      "additionalProperties": false,
+      "description": "A `generators` entry.",
+      "properties": {
+        "inputs": {
+          "description": "At most 4, each naming an `assetRef` parameter.",
+          "items": {
+            "$ref": "#/$defs/AssetInput"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "description": "The bare kind, `[a-z][A-Za-z0-9]{0,63}`; unique among the pack's shader kinds.",
+          "type": "string"
+        },
+        "params": {
+          "description": "Its parameters, one `vec4f` slot each from byte 64 of binding 0, in this order.",
+          "items": {
+            "$ref": "#/$defs/PackParam"
+          },
+          "type": "array"
+        },
+        "passes": {
+          "description": "At most 8, each `same` or `{\"level\": k}`; one `same` pass at `main` when absent.",
+          "items": {
+            "$ref": "#/$defs/StagePassContribution"
+          },
+          "type": "array"
+        },
+        "stageAbi": {
+          "description": "`1`: stage ABI 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "textures": {
+          "description": "At most 4 PNGs, 4,096² each and 64 MiB decoded in all.",
+          "items": {
+            "$ref": "#/$defs/StaticTexture"
+          },
+          "type": "array"
+        },
+        "wgsl": {
+          "description": "The package path of the WGSL module, written against `stage_abi_1.wgsl`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "wgsl",
+        "stageAbi"
       ],
       "type": "object"
     },
@@ -17096,6 +17245,25 @@
       ],
       "type": "object"
     },
+    "LutContribution": {
+      "additionalProperties": false,
+      "description": "A `luts` entry.",
+      "properties": {
+        "file": {
+          "description": "The package path of the `.cube` file.",
+          "type": "string"
+        },
+        "name": {
+          "description": "`[a-z0-9][a-z0-9-]{0,63}`, unique in the pack.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "file"
+      ],
+      "type": "object"
+    },
     "LutInfo": {
       "description": "A `.cube` LUT: its edge size.",
       "properties": {
@@ -20591,6 +20759,84 @@
       ],
       "type": "object"
     },
+    "PackParam": {
+      "additionalProperties": false,
+      "description": "One parameter of a pack effect, transition or generator.",
+      "properties": {
+        "animatable": {
+          "description": "Whether keyframes may animate it: `true` for `number`, `color` and `vec2` when absent,\n`false` otherwise.",
+          "type": "boolean"
+        },
+        "default": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ParamValue"
+            }
+          ],
+          "description": "Required for every type but `assetRef`, which has none."
+        },
+        "kinds": {
+          "description": "An `assetRef`'s asset kinds.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "max": {
+          "$ref": "#/$defs/PackParamBound"
+        },
+        "min": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/PackParamBound"
+            }
+          ],
+          "description": "A `number`'s or `vec2`'s inclusive bounds."
+        },
+        "name": {
+          "description": "1 to 64 bytes, no `.`, `#` or control character, not `enabled`; unique in the entry.",
+          "type": "string"
+        },
+        "type": {
+          "description": "`number`, `bool`, `enum`, `color`, `vec2` or `assetRef` (the pack subset).",
+          "type": "string"
+        },
+        "unit": {
+          "description": "A unit shown beside the value.",
+          "type": "string"
+        },
+        "values": {
+          "description": "An `enum`'s values.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ],
+      "type": "object"
+    },
+    "PackParamBound": {
+      "anyOf": [
+        {
+          "format": "double",
+          "type": "number"
+        },
+        {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      ],
+      "description": "A bound: a number's, or a `vec2`'s per component."
+    },
     "PaintBox": {
       "description": "The box behind each line: its colour, its padding around the line's ink box and its corner\nradius, in px.",
       "properties": {
@@ -21254,6 +21500,31 @@
         }
       ],
       "description": "A parameter value: finite numbers round-trip bit for bit through stored JSON (serde_json's\n`float_roundtrip`). Times, rationals, colours (`#rrggbb[aa]`) and enum values are text; an\nasset reference is `{\"asset\": id}`, so every id a value carries is found without the\nregistry (plan 4C Decision 24)."
+    },
+    "PassSize": {
+      "description": "The size a pass writes, relative to the stage's input (an effect), the frame (a transition\nor generator): `same`, or `{\"level\": k}`, `k` box levels below it. A pass is never finer\nthan any picture it reads (stage validation, `stagePasses`).",
+      "oneOf": [
+        {
+          "enum": [
+            "same"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "level": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "level"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "PatchKind": {
       "description": "The kinds of entity a patch upserts or removes, in the order a patch lists them.",
@@ -29764,6 +30035,28 @@
       ],
       "type": "object"
     },
+    "StagePassContribution": {
+      "additionalProperties": false,
+      "description": "One pass of a shader entry: a fragment entry point of its WGSL module and the size it\nwrites. Passes run in declaration order; the last writes the stage's result.",
+      "properties": {
+        "entry": {
+          "description": "The `@fragment` function's name.",
+          "type": "string"
+        },
+        "size": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/PassSize"
+            }
+          ],
+          "description": "`same` when absent."
+        }
+      },
+      "required": [
+        "entry"
+      ],
+      "type": "object"
+    },
     "Start": {
       "description": "`start`: the job, its limits, its mapped files, its helpers and directories.",
       "properties": {
@@ -29837,6 +30130,25 @@
         "kindVersion",
         "params",
         "attempt"
+      ],
+      "type": "object"
+    },
+    "StaticTexture": {
+      "additionalProperties": false,
+      "description": "A static texture in the package: a PNG (8 or 16 bit), read as raw values with no colour\nconversion (pl §10.4), bound after the host's inputs and the passes, in declaration order.",
+      "properties": {
+        "file": {
+          "description": "The package path of the PNG.",
+          "type": "string"
+        },
+        "name": {
+          "description": "A label for diagnostics; the WGSL binding is `texture_<i>`, by declaration order.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "file"
       ],
       "type": "object"
     },
@@ -32814,6 +33126,60 @@
         "between",
         "kind",
         "duration"
+      ],
+      "type": "object"
+    },
+    "TransitionContribution": {
+      "additionalProperties": false,
+      "description": "A `transitions` entry.",
+      "properties": {
+        "inputs": {
+          "description": "At most 4, each naming an `assetRef` parameter.",
+          "items": {
+            "$ref": "#/$defs/AssetInput"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "description": "The bare kind, `[a-z][A-Za-z0-9]{0,63}`, not `crossfade` or `dissolve`; unique among the pack's shader kinds.",
+          "type": "string"
+        },
+        "params": {
+          "description": "Its parameters, one `vec4f` slot each from byte 64 of binding 0, in this order.",
+          "items": {
+            "$ref": "#/$defs/PackParam"
+          },
+          "type": "array"
+        },
+        "passes": {
+          "description": "At most 8, every one `same`; one `same` pass at `main` when absent.",
+          "items": {
+            "$ref": "#/$defs/StagePassContribution"
+          },
+          "type": "array"
+        },
+        "stageAbi": {
+          "description": "`1`: stage ABI 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "textures": {
+          "description": "At most 4 PNGs, 4,096² each and 64 MiB decoded in all.",
+          "items": {
+            "$ref": "#/$defs/StaticTexture"
+          },
+          "type": "array"
+        },
+        "wgsl": {
+          "description": "The package path of the WGSL module, written against `stage_abi_1.wgsl`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "wgsl",
+        "stageAbi"
       ],
       "type": "object"
     },
