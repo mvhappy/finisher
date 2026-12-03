@@ -12,10 +12,23 @@
 //
 // A profile and a trusted project file narrow what is offered and never stop a hook (§4.6). The
 // server's own switch is the plugin layer's (`held`), not a stop.
+import type { Effect } from "effect";
 import type { HookStop } from "../plugins/host/hooks.ts";
+import type { PluginHostHooks } from "../plugins/host/processes.ts";
 import type { PersonSwitch } from "../plugins/project-store.ts";
 import { kindForbidden, namesPlugin } from "./enablement.ts";
+import { notEnabled } from "./offered.ts";
 import type { ManagedDoc } from "./types.ts";
+
+/**
+ * Stops the processes that served `projectId` for plugin `id` (a person's per-project off,
+ * `plugin.project.set`): a project's crash-loop scope is its id (`jobs/job-scope.ts`), so only
+ * that project's warm workers retire; its in-flight jobs end with the person's refusal.
+ */
+export const projectStop =
+  (host: Pick<PluginHostHooks, "stop">) =>
+  (id: string, projectId: string): Effect.Effect<void> =>
+    host.stop(id, { scope: projectId, fail: notEnabled(projectId, { id, offered: false, narrowedBy: [{ by: "person" }] }) });
 
 export interface HookStopDeps {
   /** `managed` as it reads now (`LayerSources.managedNow`). */

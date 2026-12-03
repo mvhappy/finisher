@@ -36,8 +36,8 @@ import { Effect } from "effect";
 import type { KindGated } from "../agent/definitions/kind-gate.ts";
 import { bareId } from "../plugins/offer-filter.ts";
 import { kindForbidden } from "./enablement.ts";
-import { hookStops } from "./hook-stops.ts";
-import { Enablement, kindRefused, notEnabled, refusal, staleRecommendations } from "./offered.ts";
+import { hookStops, projectStop } from "./hook-stops.ts";
+import { Enablement, kindRefused, refusal, staleRecommendations } from "./offered.ts";
 import { stagingDir } from "./confined.ts";
 import { factsOf, LocalPacks, type PackRow, templateNames } from "./local-packs.ts";
 import { layerFiles } from "./paths.ts";
@@ -141,8 +141,7 @@ export function customiseWiring(d: CustomiseWiringDeps): Customise {
       ? undefined
       : {
           guards: (id: string) => host.pluginHooks.guards(id),
-          // A project's crash-loop scope is its id (`jobs/job-scope.ts`): the processes that served it.
-          stop: (id: string, projectId: string) => host.hooks.stop(id, { scope: projectId, fail: notEnabled(projectId, { id, offered: false, narrowedBy: [{ by: "person" }] }) }),
+          stop: projectStop(host.hooks),
         };
   return {
     store,

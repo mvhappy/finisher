@@ -30,9 +30,11 @@ import type { ConfiguredHook } from "../src/hooks/config.ts";
 import type { HookAt } from "../src/hooks/engine.ts";
 import { makePluginHooks } from "../src/plugins/host/hooks.ts";
 import { MANIFEST_FILE } from "../src/plugins/host/program.ts";
+import { rpcHandlers as mediaHandlers } from "../src/media/rpc.ts";
 import { projectHandlers } from "../src/plugins/project-handlers.ts";
 import { PluginProjects } from "../src/plugins/project-store.ts";
 import "../src/plugins/tables.ts"; // registers the `plugins` chain (`plugin_project`) for a real control store
+import { packTemplate } from "./support/pack-templates.ts";
 import { person } from "./support/person.ts";
 
 const P = "01P00000000000000000000001";
@@ -365,6 +367,13 @@ describe("managed forbid.plugins", () => {
     expect(why.code).toBe("PLUGIN_NOT_ENABLED_FOR_PROJECT");
     expect(why.details).toEqual({ plugin: GATE, by: "managed" });
     await Effect.runPromise(e.check(undefined, NOTE, { captured: undefined }));
+    // Through a real RPC with no project (`media.templates` over this enablement): the forbidden pack's templates are left out.
+    const t = packTemplate("av1-web")!;
+    const packs = () => Effect.succeed([GATE, NOTE].map((id) => ({ id, version: "1.0.0", ref: `${id}:web`, template: t })));
+    const h = mediaHandlers({ plugins: { content: { definers: () => Effect.succeed([]), templates: packs } }, admin: { control: {} }, customise: { enablement: e }, guard: (_t: string, x: unknown) => x } as never);
+    const listed = await Effect.runPromise(h["media.templates"]({}, {} as never));
+    expect(listed.templates.map((x) => x.name)).toEqual([`${NOTE}:web`]);
+    expect(built.at(-1)).toBeUndefined();
   });
 
   test("managed_forbid_stops_hooks_everywhere", async () => {
