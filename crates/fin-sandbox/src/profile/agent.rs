@@ -586,3 +586,7 @@ mod tests {
 #[cfg(test)]
 #[path = "agent_install_tests.rs"]
 mod install_tests;
+
+#[cfg(test)]
+#[path = "agent_codex_host_tests.rs"]
+mod codex_host_tests;
