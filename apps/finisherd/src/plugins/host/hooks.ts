@@ -34,7 +34,8 @@
 //   then manifest order (`config.ts`).
 // - **Stops** (8I Task 11b, `customise/hook-stops.ts`, checked at every run before anything
 //   else): a person's own per-project off (`plugin.project.set`) stops the plugin's handlers for
-//   that project's events, and `managed`'s `forbid.plugins` everywhere; a stopped handler neither
+//   that project's events, and `managed`'s `forbid.plugins` (or its `forbid.kinds` naming `hooks`,
+//   Task 11c: every plugin's) everywhere; a stopped handler neither
 //   runs nor blocks, a guard of a plugin that cannot run included. A profile or a project file
 //   never stops one. A stop that cannot be read stops nothing.
 // - **Who receives an event** (checked at every run, since grants change): the plugin is still
