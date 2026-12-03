@@ -115,8 +115,10 @@ export function resolveKeymapSelection(
   if (requested.startsWith("@")) {
     targetId = requested;
   } else if (resolveKeymapName !== undefined) {
+    // An external resolver answers `"default"` for the built-in keymap; a miss (`null`) is a
+    // failed lookup even for the spelling `default` (a dangling alias of that name), never a match.
     const hit = resolveKeymapName(requested);
-    if (hit === "default" || ((hit === null || hit === undefined) && requested === "default")) {
+    if (hit === "default") {
       return { info: { selected: "default", requested, layer }, chain: null, inheritsKernelDefault: true };
     }
     targetId = typeof hit === "string" ? hit : undefined;

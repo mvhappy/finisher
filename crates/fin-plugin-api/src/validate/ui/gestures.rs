@@ -217,7 +217,7 @@ fn tool(
 ) {
     when(t.when.as_ref(), &format!("{at}/when"), out);
     if let Some(kb) = &t.keybinding {
-        super::keys::check_chord(kb, &format!("{at}/keybinding"), None, seen_chords, out);
+        super::keys::check_chord(kb, &format!("{at}/keybinding"), None, false, seen_chords, out);
     }
     let sp = space(&t.space, t.on, &format!("{at}/space"), out);
     let geometry = t.gesture.geometry(t.on);

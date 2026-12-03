@@ -2,10 +2,9 @@
 // §5.5, §5.16; plan 8K Task 11). Pure, zero I/O, deterministic across input order.
 import type { Keybinding, MenuEntry } from "@finisher/core-types";
 import type { CustomiseLayer } from "../generated/errors.ts";
-import { evalExpr, truthy, type ExprHostContext, type ExprJson } from "../ui-expr.ts";
+import type { ExprJson } from "../ui-expr.ts";
 import { SEED_SHELL_ACTIONS, defaultKernelKeybindings, type ShellAction, type WhileInPanel } from "./actions.ts";
 import {
-  PANEL_ESCAPE_CHORD,
   canonicalizeChord,
   isMenuLocation,
   isReservedChord,
@@ -14,14 +13,11 @@ import {
   parseChord,
 } from "./chords.ts";
 import { type KeymapEntry, resolveKeymapSelection } from "./keymap-chain.ts";
+import { LAYER_ORDER, cmpBinding, cmpContender, cmpStr, contenderOf, targetKeyOf } from "./order.ts";
 import type {
   BindingTarget,
   CommandDescriptor,
   ConflictContender,
-  ContextBindingMatch,
-  KeyDispatchResult,
-  KeyFocusTarget,
-  MatchKeyOptions,
   ResolveUiKeysInput,
   ResolvedKeybinding,
   ResolvedMenuEntry,
@@ -31,36 +27,9 @@ import type {
 } from "./types.ts";
 
 export type * from "./types.ts";
+export { lookupBinding, matchKey, resolveContextBinding } from "./dispatch.ts";
 
 const CONTENT_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
-const LAYER_ORDER: Readonly<Record<CustomiseLayer, number>> = {
-  kernel: 0, bundled: 1, plugin: 2, server: 3, user: 4, folder: 5, project: 6, local: 7, managed: 8,
-};
-
-const cmpStr = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-
-/** Effective keybinding precedence for lookup (Decision C3: kernel beats plugin proposals). */
-function bindingRank(b: ResolvedKeybinding): number {
-  if (b.keymap !== undefined) {
-    if (b.layer === "local") return 8;
-    if (b.layer === "user") return 6;
-    if (b.layer === "managed") return 5;
-    return 4;
-  }
-  switch (b.layer) {
-    case "plugin": return 1;
-    case "bundled": return 2;
-    case "kernel": return 3;
-    case "server": return 5;
-    case "user": return 7;
-    case "local": return 9;
-    default: return 0;
-  }
-}
-
-const isProposalBinding = (b: ResolvedKeybinding): boolean =>
-  b.keymap === undefined && (b.layer === "plugin" || b.layer === "bundled");
-
 function canonicalJson(v: ExprJson): string {
   if (v === null || typeof v !== "object") return JSON.stringify(v);
   if (Array.isArray(v)) return `[${v.map(canonicalJson).join(",")}]`;
@@ -70,7 +39,6 @@ function canonicalJson(v: ExprJson): string {
 
 const whenKeyOf = (when: ExprJson | undefined): string => (when === undefined ? "" : canonicalJson(when));
 const slotKeyOf = (chord: string, whenKey: string): string => `${chord}\0${whenKey}`;
-const targetKeyOf = (t: BindingTarget): string => (t.kind === "action" ? `action:${t.action}` : `command:${t.command}`);
 
 function parseQualifiedPlugin(cmd: string): string | null {
   if (!cmd.startsWith("plugin:")) return null;
@@ -306,62 +274,67 @@ export function resolveUiKeys(input: ResolveUiKeysInput = {}): ResolvedUiKeys {
     }
   }
 
-  // Stage 3: Base slots (`kernel` reserved always; non-reserved kernel if default inherited) + plugin proposals.
+  // Stage 3: Base slots (`kernel` reserved always; non-reserved kernel if default inherited), then
+  // plugin proposals (fc §4.5). A proposal is refused (`chordTaken`) only where the default keymap,
+  // the selected keymap or an accepted bundled proposal holds the same chord unconditionally or
+  // under the same condition, since it could then never dispatch. Every other proposal is kept as a
+  // candidate, including two packs' identical ones (`contested`): which one dispatches, or whether
+  // overlapping proposals conflict, is decided per context (`resolveContextBinding`).
   const slots = new Map<string, ResolvedKeybinding>();
   for (const [k, b] of kernelSlots) {
     if (kmRes.inheritsKernelDefault || b.reserved) slots.set(k, b);
   }
+  const proposals: ResolvedKeybinding[] = [];
+  const contested: ResolvedKeybinding[] = [];
+  const bundledBase = new Map<string, ResolvedKeybinding>();
 
-  const baseWinnerFor = (chord: string, whenKey: string): ResolvedKeybinding | undefined =>
-    selectedKeymapSlots.get(slotKeyOf(chord, whenKey)) ??
-    selectedKeymapSlots.get(slotKeyOf(chord, "")) ??
-    slots.get(slotKeyOf(chord, whenKey)) ??
-    slots.get(slotKeyOf(chord, ""));
+  const baseWinnerFor = (chord: string, whenKey: string): ResolvedKeybinding | undefined => {
+    for (const base of [selectedKeymapSlots, slots, bundledBase]) {
+      const hit = base.get(slotKeyOf(chord, whenKey)) ?? base.get(slotKeyOf(chord, ""));
+      if (hit !== undefined) return hit;
+    }
+    return undefined;
+  };
 
   function applyPluginProposals(targetLayer: "bundled" | "plugin"): void {
-    const proposals = new Map<string, Array<{ source: string; binding: ValidatedBinding }>>();
+    const bySlot = new Map<string, ResolvedKeybinding[]>();
     for (const p of plugins) {
-      if (p.layer !== targetLayer) continue;
-      for (const kb of p.keybindings ?? []) {
-        const valid = validateBinding(kb, targetLayer, p.pluginId, p.pluginId, false, false);
-        if (valid === null) continue;
-        const sk = slotKeyOf(valid.chord, valid.whenKey);
-        const list = proposals.get(sk);
-        if (list === undefined) proposals.set(sk, [{ source: p.pluginId, binding: valid }]);
-        else list.push({ source: p.pluginId, binding: valid });
+      if (p.layer !== targetLayer || (p.keybindings?.length ?? 0) === 0) continue;
+      // Exact canonical duplicates within one pack are `duplicateKeybinding` before packs are compared.
+      for (const [sk, b] of collectScopeBindings(p.keybindings!, targetLayer, p.pluginId, p.pluginId, false, false)) {
+        const list = bySlot.get(sk);
+        if (list === undefined) bySlot.set(sk, [b]);
+        else list.push(b);
       }
     }
-    for (const sk of [...proposals.keys()].sort(cmpStr)) {
-      const list = proposals.get(sk)!;
-      const sample = list[0]!.binding;
+    for (const sk of [...bySlot.keys()].sort(cmpStr)) {
+      const list = bySlot.get(sk)!.sort(cmpBinding);
+      const sample = list[0]!;
       const winner = baseWinnerFor(sample.chord, sample.whenKey);
       if (winner !== undefined) {
-        const sorted = [...list].sort(
-          (a, b) => cmpStr(a.source, b.source) || cmpStr(targetKeyOf(a.binding.target), targetKeyOf(b.binding.target)),
-        );
-        for (const item of sorted) {
+        for (const item of list) {
           conflicts.push({
             reason: "chordTaken", layer: targetLayer, source: item.source,
-            chord: item.binding.chord, whenKey: item.binding.whenKey, target: item.binding.target,
-            winner: { layer: winner.layer, source: winner.source, target: winner.target },
-            message: `chord ${item.binding.chord} is already bound by ${winner.source}`,
+            chord: item.chord, whenKey: item.whenKey, target: item.target,
+            winner: contenderOf(winner),
+            message: `chord ${item.chord} is already bound by ${winner.source}`,
           });
         }
         continue;
       }
       if (list.length > 1) {
-        const contenders: ConflictContender[] = list
-          .map((item) => ({ layer: targetLayer, source: item.source, target: item.binding.target }))
-          .sort((a, b) => cmpStr(a.source, b.source) || cmpStr(targetKeyOf(a.target), targetKeyOf(b.target)));
+        const contenders: ConflictContender[] = list.map(contenderOf).sort(cmpContender);
         conflicts.push({
           reason: "pluginConflict", layer: targetLayer,
           source: contenders.map((c) => c.source).join(", "),
           chord: sample.chord, whenKey: sample.whenKey, contenders,
           message: `multiple plugins proposed chord ${sample.chord}; left unbound until resolved`,
         });
+        contested.push(...list);
         continue;
       }
-      slots.set(sk, makeBinding(list[0]!.binding, targetLayer, list[0]!.source));
+      proposals.push(sample);
+      if (targetLayer === "bundled") bundledBase.set(sk, sample);
     }
   }
 
@@ -394,8 +367,9 @@ export function resolveUiKeys(input: ResolveUiKeysInput = {}): ResolvedUiKeys {
   const applyPersonPackBindings = (layer: "server" | "user"): void => {
     for (const p of plugins) {
       if (p.layer !== layer || (p.keybindings?.length ?? 0) === 0) continue;
-      // Pack proposals obey the own-command rule and never rebind reserved chords (fc §5.5).
-      const perPack = collectScopeBindings(p.keybindings!, layer, p.pluginId, p.pluginId, false, false);
+      // A person's pack names its own commands or shell actions (fc §5.5); only `@local/user` may
+      // rebind a reserved chord, never `@local/server` (the workspace pack, fc §2.3).
+      const perPack = collectScopeBindings(p.keybindings!, layer, p.pluginId, p.pluginId, false, layer === "user");
       for (const [sk, b] of perPack) slots.set(sk, b);
     }
   };
@@ -456,7 +430,9 @@ export function resolveUiKeys(input: ResolveUiKeysInput = {}): ResolvedUiKeys {
     for (const entry of p.menus ?? []) addMenu(entry, p.layer, p.pluginId, p.pluginId);
   }
 
-  const keybindings = [...slots.values()].sort((a, b) => cmpStr(a.chord, b.chord) || cmpStr(a.whenKey, b.whenKey));
+  // A proposal whose exact (chord, condition) a later layer bound can never dispatch: dropped.
+  const unshadowed = (b: ResolvedKeybinding): boolean => !slots.has(slotKeyOf(b.chord, b.whenKey));
+  const keybindings = [...slots.values(), ...proposals.filter(unshadowed)].sort(cmpBinding);
   menus.sort((a, b) =>
     cmpStr(a.where, b.where) ||
     ((a.group === undefined ? 1 : 0) - (b.group === undefined ? 1 : 0)) ||
@@ -485,113 +461,5 @@ export function resolveUiKeys(input: ResolveUiKeysInput = {}): ResolvedUiKeys {
     cmpStr(a.chord ?? a.where ?? "", b.chord ?? b.where ?? ""),
   );
 
-  return { keymap: kmRes.info, keybindings, menus, conflicts, warnings };
-}
-
-/**
- * Evaluates all bindings for `rawChord` against `context`, returning the winning binding or an
- * explicit `pluginConflict` (leaving the chord unbound) when multiple top-rank plugin proposals
- * match the active context simultaneously (fc §4.5).
- */
-export function resolveContextBinding(
-  resolved: ResolvedUiKeys,
-  rawChord: string,
-  context: ExprHostContext = {},
-): ContextBindingMatch {
-  const canon = canonicalizeChord(rawChord);
-  if (canon === null) return {};
-  let topRank = -1;
-  let topMatches: ResolvedKeybinding[] = [];
-  for (const b of resolved.keybindings) {
-    if (b.chord !== canon) continue;
-    if (b.when !== undefined && !truthy(evalExpr(b.when, context))) continue;
-    const rank = bindingRank(b);
-    if (rank > topRank) {
-      topRank = rank;
-      topMatches = [b];
-    } else if (rank === topRank) {
-      topMatches.push(b);
-    }
-  }
-  if (topMatches.length === 0) return {};
-  if (topMatches.length === 1) return { binding: topMatches[0]! };
-  if (topMatches.every(isProposalBinding)) {
-    const contenders: ConflictContender[] = topMatches
-      .map((b) => ({ layer: b.layer, source: b.source, target: b.target }))
-      .sort((a, b) => cmpStr(a.source, b.source) || cmpStr(targetKeyOf(a.target), targetKeyOf(b.target)));
-    return {
-      conflict: {
-        reason: "pluginConflict",
-        layer: topMatches[0]!.layer,
-        source: contenders.map((c) => c.source).join(", "),
-        chord: canon,
-        contenders,
-        message: `multiple plugin proposals match chord ${canon} in the active context; left unbound`,
-      },
-    };
-  }
-  // Non-proposal layers: conditional beats unconditional, then deterministic `whenKey` order.
-  let best = topMatches[0]!;
-  for (let i = 1; i < topMatches.length; i++) {
-    const b = topMatches[i]!;
-    const specDiff = (b.when !== undefined ? 1 : 0) - (best.when !== undefined ? 1 : 0);
-    if (specDiff > 0 || (specDiff === 0 && cmpStr(b.whenKey, best.whenKey) < 0)) best = b;
-  }
-  return { binding: best };
-}
-
-/** Looks up the active resolved binding for `rawChord` in `context` (`undefined` if unbound or conflicted). */
-export function lookupBinding(
-  resolved: ResolvedUiKeys,
-  rawChord: string,
-  context: ExprHostContext = {},
-): ResolvedKeybinding | undefined {
-  return resolveContextBinding(resolved, rawChord, context).binding;
-}
-
-/**
- * Decides how `rawChord` routes for `focus` (`host` or `panel`) against a resolved keymap (fc §5.16).
- */
-export function matchKey(
-  resolved: ResolvedUiKeys,
-  rawChord: string,
-  options: MatchKeyOptions = {},
-): KeyDispatchResult {
-  const canon = canonicalizeChord(rawChord);
-  if (canon === null) return { to: "ignored", reason: "invalidChord" };
-  const { binding, conflict } = resolveContextBinding(resolved, canon, options.context ?? {});
-  const reserved = isReservedChord(canon);
-  const escapeFocus = canon === PANEL_ESCAPE_CHORD;
-
-  if (options.forwardedFromPanel === true) {
-    if (conflict !== undefined) return { to: "ignored", reason: "conflict", conflict };
-    if (binding === undefined) return { to: "ignored", reason: "unbound" };
-    if (binding.target.kind === "action" && binding.whileInPanel === "host" && !binding.writes) {
-      return { to: "host", binding, reserved, escapeFocus };
-    }
-    return { to: "ignored", reason: "forwardedNotAllowed", binding };
-  }
-
-  const focus: KeyFocusTarget = options.focus ?? "host";
-  if (focus === "panel") {
-    if (escapeFocus || reserved) {
-      return { to: "host", ...(binding === undefined ? {} : { binding }), reserved: true, escapeFocus };
-    }
-    if (binding !== undefined && binding.whileInPanel === "host") {
-      return { to: "host", binding, reserved: false, escapeFocus: false };
-    }
-    return {
-      to: "panel",
-      ...(binding === undefined ? {} : { binding }),
-      ...(conflict === undefined ? {} : { conflict }),
-      reserved: false,
-      escapeFocus: false,
-    };
-  }
-
-  if (conflict !== undefined && !reserved) return { to: "ignored", reason: "conflict", conflict };
-  if (binding !== undefined || reserved) {
-    return { to: "host", ...(binding === undefined ? {} : { binding }), reserved, escapeFocus };
-  }
-  return { to: "ignored", reason: "unbound" };
+  return { keymap: kmRes.info, keybindings, contested: contested.filter(unshadowed).sort(cmpBinding), menus, conflicts, warnings };
 }

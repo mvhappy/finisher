@@ -44,7 +44,11 @@ export interface UiKeymapSelection {
   readonly locked?: boolean;
 }
 
-/** Resolves a short (unqualified) `ui.keymap` name to a qualified id (`@pub/pack:name`) or `"default"`. */
+/**
+ * Resolves a short (unqualified) `ui.keymap` name to a qualified id (`@pub/pack:name`) or
+ * `"default"` (the built-in keymap); `null`/`undefined` is a failed lookup, reported as
+ * `keymapUnknown`, including for the spelling `default` when an alias of that name dangles.
+ */
 export type KeymapNameResolver = (shortName: string) => string | null | undefined;
 
 export interface ResolveUiKeysInput {
@@ -155,7 +159,14 @@ export interface ResolvedKeymapInfo {
 
 export interface ResolvedUiKeys {
   readonly keymap: ResolvedKeymapInfo;
+  /** Bindings that can dispatch: which one does is decided per chord in the active context. */
   readonly keybindings: ReadonlyArray<ResolvedKeybinding>;
+  /**
+   * Plugin proposals left unbound by a `pluginConflict` (same chord and condition from two packs):
+   * they never dispatch, but still contend in any context where they match, so a third proposal
+   * matching there conflicts too instead of dispatching.
+   */
+  readonly contested: ReadonlyArray<ResolvedKeybinding>;
   readonly menus: ReadonlyArray<ResolvedMenuEntry>;
   readonly conflicts: ReadonlyArray<UiKeyConflict>;
   readonly warnings: ReadonlyArray<UiKeyWarning>;

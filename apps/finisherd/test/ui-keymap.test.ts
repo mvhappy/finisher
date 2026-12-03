@@ -134,4 +134,23 @@ describe("ui.keymap through 8I value and name resolvers", () => {
     expect(unaliased.conflicts).toContainEqual(expect.objectContaining({ reason: "keymapUnknown", ref: "premiere" }));
     expect(lookupBinding(unaliased, "space")?.target).toEqual({ kind: "action", action: "transport.play" });
   });
+
+  test("dangling_alias_named_default_reports_its_conflict", () => {
+    // Plain `default` is the built-in keymap, answered by 8I's name resolver as a kernel name.
+    const plain = resolveUiKeysFromSnapshot(snapshot({ packs: SNAPSHOT_PACKS, user: { values: { "ui.keymap": "default" } } }), { plugins: PLUGINS });
+    expect(plain.conflicts).toEqual([]);
+    expect(plain.keymap).toEqual({ selected: "default", requested: "default", layer: "user" });
+
+    // A person's alias named `default` wins over the built-in name (fc §4.4 step 1)...
+    const aliasUser = (target: string) => ({ values: { "ui.keymap": "default" }, names: { keymap: { default: target } } });
+    const live = resolveUiKeysFromSnapshot(snapshot({ packs: SNAPSHOT_PACKS, user: aliasUser("@acme/keys:premiere") }), { plugins: PLUGINS });
+    expect(live.keymap).toEqual({ selected: "@acme/keys:premiere", requested: "default", layer: "user" });
+    expect(lookupBinding(live, "space")?.target).toEqual({ kind: "action", action: "transport.stop" });
+
+    // ...and a dangling one is refused by 8I: the fallback to the host keymap lists the conflict.
+    const dangling = resolveUiKeysFromSnapshot(snapshot({ packs: SNAPSHOT_PACKS, user: aliasUser("@acme/keys:gone") }), { plugins: PLUGINS });
+    expect(dangling.keymap).toEqual({ requested: "default", layer: "user", fallback: "unknownRef" });
+    expect(dangling.conflicts).toContainEqual(expect.objectContaining({ reason: "keymapUnknown", ref: "default" }));
+    expect(lookupBinding(dangling, "space")?.target).toEqual({ kind: "action", action: "transport.play" });
+  });
 });
