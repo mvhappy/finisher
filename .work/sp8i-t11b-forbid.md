@@ -1,19 +1,19 @@
 # sp8i-t11b-forbid
 
 ## Goal
-8I Tasks 11b (a person's per-project hook stop, warm stop, typed-back id; `managed` `forbid.plugins` without a project) and 11c (`managed` `forbid.kinds`), one branch.
+8I Tasks 11b and 11c, plus the Codex review's fixes (B1–B4, S5–S7).
 
 ## Status
-- 11b, 11c: committed and pushed; awaiting the Linux run.
+- 11b, 11c and all seven review findings: committed and pushed; awaiting the Linux run.
 
 ## Next step
-- Linux: cargo (fin-errors `projectId`/`kind` optional), `check-generated-types`, the native tests below; fix what fails in `fix(…)` commits.
+- Linux: cargo test -p fin-errors and regenerate errors.json/errors.ts from the export (`check-generated-types`); run the native tests below; fix what fails in `fix(…)` commits.
 
 ## Blockers/questions
 - none
 
 ## Last verification
-- pure vitest (archive config): 184 pass, 1 native-only failure (pre-existing, local_pack_styles_served_by_content_get).
-- plugins-project-hooks.test.ts: 15/15 with a fin-node stub (archive/vitest.t11b.config.ts); its real run is Linux.
-- tsc finisherd + contracts, biome, private-door, principal-kind, file-size, test-waits, registries, envelopes, flaky-quarantine, commit-messages: pass.
-- Linux to run: plugins-project-hooks, plugins-project-offer, media-templates, customise-local-packs, console-plugin, plugins-hooks*, agent tests over pack content; cargo test -p fin-errors; pnpm gates.
+- pure vitest (archive config): 185 pass, 1 native-only failure (pre-existing, local_pack_styles_served_by_content_get).
+- plugins-project-hooks + plugins-forbid-analyzers: 21/21 with a fin-node stub (archive/vitest.t11b.config.ts).
+- contracts audit.test 15/15; tsc finisherd; biome; file-size, commit-messages, test-waits, private-door, principal-kind: pass.
+- Linux only (native): analysis-stage (forbidden_analyzer_has_no_library_stage), plugins-content (forbidden_font_catalogs_leave_the_catalog_rpc), plugins-crash-loop-project (warm_process_stopped_for_project), plugins-project-hooks, plugins-project-offer, media-templates, console-plugin, plugins-hooks*; pnpm gates.
