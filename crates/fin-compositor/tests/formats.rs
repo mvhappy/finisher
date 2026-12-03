@@ -5,7 +5,7 @@
 //! full-range HDR, where scaling by 4 is inexact and the curves magnify it); the GPU
 //! is within T1 of the reference for both (`FIN_GPU`, `FIN_REQUIRE_GPU` as in `gpu.rs`).
 
-mod common;
+use crate::common;
 
 use std::collections::HashMap;
 

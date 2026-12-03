@@ -2,7 +2,7 @@
 //! the refusal corpus is refused with finisherd's field and reason, a template names declared
 //! parameters only, and the type exports a JSON Schema.
 
-mod definitions_corpus;
+use crate::definitions_corpus;
 
 use definitions_corpus::{Kind, bundled, cases, with_patch};
 use fin_plugin_api::canonical_sha256;

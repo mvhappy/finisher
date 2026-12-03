@@ -6,7 +6,7 @@
 //! frame cap (a backstop) and keeps at most the retained cap between frames, least recently
 //! used evicted first; the provider is back in the root's frame after a panic inside a group.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

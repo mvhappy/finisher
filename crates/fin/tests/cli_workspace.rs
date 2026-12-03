@@ -6,7 +6,7 @@
 //! `MODE_FORBIDS`; neither command takes `--idem-key`. The server's rules, races and history are
 //! `apps/finisherd/test/workspace-*.test.ts`'s.
 
-mod support;
+use crate::support;
 
 use std::path::Path;
 

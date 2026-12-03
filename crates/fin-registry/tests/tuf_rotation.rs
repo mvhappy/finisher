@@ -1,6 +1,6 @@
 //! Root chains, key rotation and fast-forward recovery (8A Task 4b, spec §6.2, §6.5).
 
-mod support;
+use crate::support;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;

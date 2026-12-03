@@ -128,7 +128,7 @@ describe("restart", () => {
     const opts = { serverData: data, testKinds: { overrides: { "test.echo": { onSucceeded: onSucceeded as never, files } } } };
     first = await testEngine(opts);
     const v = await first.submit("test.echo", { value: 1 });
-    await until(() => crashed);
+    await until(() => crashed !== undefined);
     await crashed;
     expect(first.sink.done).toEqual([]);
     const second = await testEngine(opts);

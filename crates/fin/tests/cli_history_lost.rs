@@ -4,7 +4,7 @@
 //! (`details.txId`) and the exact `--idem-key` retry, and never says to start a server that is
 //! running. A fake finisherd does the real handshake and drops the connection on the write.
 
-mod support;
+use crate::support;
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;

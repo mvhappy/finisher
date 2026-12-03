@@ -5,7 +5,7 @@
 //! with no server. Libraries are added through the console connection, as `finisherd library
 //! add` does (the CLI never adds or removes one).
 
-mod support;
+use crate::support;
 
 use std::path::Path;
 

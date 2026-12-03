@@ -2,8 +2,8 @@
 //! tone on an audio track, measured for the mix and per track (`--json` and the summary lines),
 //! the range resolved and echoed, a range past the end refused, and `--no-wait`.
 
-mod minted;
-mod support;
+use crate::minted;
+use crate::support;
 
 use std::path::Path;
 

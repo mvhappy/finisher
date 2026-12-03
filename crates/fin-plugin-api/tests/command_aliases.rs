@@ -4,7 +4,7 @@
 //! a command lists at most 16 live ones (retired ones do not count, #727); the field is the host feature `field:commands[].aliases`, so a
 //! host without it refuses the pack instead of dropping the aliases.
 
-mod support;
+use crate::support;
 
 use fin_plugin_api::features::{COMMAND_ALIASES, LEGACY_MINORS, legacy_features};
 use fin_plugin_api::{

@@ -3,7 +3,7 @@
 //! `PLUGIN_HOST_API` (the details of the one compatibility check), not as a schema error. A
 //! missing feature beats a schema error; with `requires` met the schema error stands.
 
-mod support;
+use crate::support;
 
 use fin_plugin_api::{SourceClass, ValidateCtx, host_features};
 use serde_json::{Value, json};

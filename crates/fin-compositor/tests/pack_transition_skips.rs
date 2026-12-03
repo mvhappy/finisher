@@ -4,7 +4,7 @@
 //! transition's one skip and reports no part of itself; a side that draws reports its parts
 //! and the transition's skip (`drawn: true`).
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

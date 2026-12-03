@@ -4,7 +4,7 @@
 //! a `secrets` name added, `secrets` `brokered` → `raw`). The answer is the person's, so it is not
 //! part of the digest.
 
-mod support;
+use crate::support;
 
 use fin_registry::plan::{
     AgentAccess, AgentsBase, InstallPlan, InstalledPlugin, PlanInput, PlanRequest, SourceKind,

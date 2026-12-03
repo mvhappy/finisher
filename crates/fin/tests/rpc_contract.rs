@@ -5,8 +5,8 @@
 //! project's device tag (spec 4 §4.9.1, random per project and server) as `fxtg`; requests get
 //! this run's tag in its place.
 
-mod minted;
-mod support;
+use crate::minted;
+use crate::support;
 
 use std::io::{BufRead, BufReader, Write};
 use std::time::Duration;
