@@ -14,7 +14,7 @@ use crate::contribution::ContributionKind;
 use crate::features::{Feature, FeatureId, HOST_FEATURES, PENDING_FEATURES, feature_summary};
 use crate::manifest::{
     AnalyzerContribution, CaptionStyleContribution, CommandContribution, FileCommandContribution,
-    FontCatalogContribution, FormatTemplateContribution, HookContribution,
+    FontCatalogContribution, FormatTemplateContribution, HookContribution, SlotContribution,
 };
 use crate::protocol::HostMethod;
 use crate::protocol::calls::{Log, NetFetch, NetRead, ProjectSnapshot, ProjectView};
@@ -54,6 +54,8 @@ fn kind_schema(k: ContributionKind) -> Option<Value> {
         ContributionKind::Analyzers => schema_of::<AnalyzerContribution>(),
         // Typed, not served yet (`PENDING_FEATURES`, 8L Task 7): its row is a reserved one.
         ContributionKind::FileCommands => schema_of::<FileCommandContribution>(),
+        // Typed, not served yet (`PENDING_FEATURES`, 8H Task 13).
+        ContributionKind::Slots => schema_of::<SlotContribution>(),
         _ => return None,
     })
 }

@@ -16,6 +16,7 @@
 //! - [`models`]: each model's source (`url` xor a file set with its digest) and the model
 //!   licence gate's list;
 //! - `analyzers`: the analyzer contributions, whenever listed (8C Task 4);
+//! - `slots`: the slot contributions, whenever listed (8H Task 11): names, unique, byte cap, schema;
 //! - [`customise`]: `settings`, `profiles` and `suggestions` once consumed (8I Task 2): the
 //!   settings' types, bounds, scopes and worst-case size, the fragments' kernel keys and aliases;
 //! - `ui`: the UI contributions and the `preview` key (plan 8K);
@@ -42,6 +43,7 @@ mod kind;
 mod messages;
 pub mod models;
 mod permissions;
+mod slots;
 pub mod ui;
 
 use std::collections::BTreeSet;
@@ -253,6 +255,7 @@ pub fn validate(
     content::check(&manifest, files, ctx, &mut out);
     customise::check(&manifest, ctx, &mut out);
     analyzers::check(&manifest, &mut out);
+    slots::check(&manifest, &mut out);
     ui::check(&manifest, files, ctx, &mut out);
     if out.is_empty() {
         Ok(manifest)

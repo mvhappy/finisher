@@ -393,3 +393,5 @@ To rely on it, add `"requires": ["wire:tx.minSchemaVersion"]` to the manifest.
 Typed but not served yet: a manifest requiring one is refused with `PLUGIN_HOST_API`, and a call answers `featureMissing`.
 
 - `kind:fileCommands`: reserved for batch 8L Task 7 (once served: `"requires": ["kind:fileCommands"]`). One file command, run as `plugin:<id>/<name>` in the namespace of the plugin's `commands`.
+
+- `kind:slots`: reserved for batch 8H Task 13 (once served: `"requires": ["kind:slots"]`). One slot a plugin declares: its own typed value on a project, timeline, track, item or asset, written only by the plugin (`slot.set`) and read by anyone who can read the project.
