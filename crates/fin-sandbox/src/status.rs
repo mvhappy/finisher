@@ -163,6 +163,14 @@ pub struct LauncherProbe {
 ///   average ~3.5; with the user's caches it was 103/149 against 88/169 ms); #810's warm scrub (`FIN_STRICT_TIMING=1 pnpm
 ///   --filter @finisher/preview harness budgets`, load 8 falling to 5) p95 89.0 / 90.1 / 87.4 ms
 ///   (Chromium / Electron / open-codecs; 102.8 / 97.1 / 112.8 ms before), within §14's 120 ms.
+///
+/// Not in it on Windows 11 (#189, spec 7 §25.3): `worker`, until a confined media job can open
+/// its files (#870); `agent`, by the owner's decision (2026-11-28; the restricted CLI tree is
+/// defence in depth, not the boundary); `hook`, whose start under the AppContainer launcher misses
+/// #190's p95 of 100 ms although its suites pass: a blocking hook's start (the fake `node` hook
+/// through `runCommandHook`, 200 interleaved runs) was p95 167.5 ms on 2026-11-28 and, on
+/// 2026-12-03, 229.5 ms at 54–76% CPU and 187.9 ms (p50 174.1 ms) at 17–23% CPU against 57 ms
+/// direct: the launcher adds ~120–145 ms there.
 pub const READY: &[(Profile, Os)] = &[
     (Profile::Plugin, Os::Linux),
     (Profile::Plugin, Os::Macos),

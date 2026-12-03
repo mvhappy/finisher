@@ -106,14 +106,16 @@ describe("blocker 2: an agent-enabled stage whose plugin gains net later", () =>
     expect(held(w)).toEqual([]);
     // An update grants the plugin `net`: the stage the agent enabled is held, the next file waits.
     w.egress = true;
+    const before = jobs(w).length;
     write(w.root, ["b.png"], 1_700_000_100);
     const scan = await scanLibrary(w.rig.svc, w.lib, { full: true });
     expect((await w.rig.t.wait(scan.id, WAIT)).state).toBe("succeeded");
-    await eventually(async () => (await exec(w.rig.catalogs.reader.files(w.lib, { limit: 500 }))).files.filter((f) => f.fp != null).length === 2);
-    const before = jobs(w).length;
+    // `t.other` is not held and runs on `b.png` once fingerprinted; wait for it so its `test.stage`
+    // submit does not race with `settle(w)`, then assert only that one job was submitted (none for `t.net`).
+    await eventually(async () => (await exec(w.rig.catalogs.reader.stageRows(w.lib, { stage: "t.other" }))).rows.filter((r) => r.state === "done").length === 2);
     await settle(w);
-    expect(jobs(w)).toHaveLength(before);
-    expect((await rows(w)).filter((r) => r.state === "done")).toHaveLength(1);
+    expect(jobs(w)).toHaveLength(before + 1);
+    expect((await rows(w)).filter((r) => r.state === "done" || r.state === "queued")).toHaveLength(1);
     const [warning] = held(w);
     expect(warning).toMatchObject({ code: "STAGE_HELD", details: { stage: "t.net", reason: "needsPerson" } });
     expect(warning!.message).toContain("finisherd library set");

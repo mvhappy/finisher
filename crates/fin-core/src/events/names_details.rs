@@ -112,6 +112,7 @@ const A_L: &[&str] = &[
     "chromaRows",
     "chunk",
     "class",
+    "cleanup",
     "clearsAt",
     "cliHome",
     "client",

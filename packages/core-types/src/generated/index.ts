@@ -17434,6 +17434,10 @@ export interface TestHelperParams {
    * The test helper's behaviour (`fin-workers --helper test:<behaviour>`).
    */
   helper?: "ok" | "exitEarly" | "hang" | "spawn" | "call";
+  /**
+   * After `delayMs`, waits (checking cancel) until this plain filename exists as a regular file in the job's `tmp/`.
+   */
+  releaseFile?: string;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -17527,14 +17531,21 @@ export interface TestProgressFloodParams {
   stderrBytes?: number;
 }
 /**
- * `test.qos`: reports its QoS class at the start (`before`), sends one progress, then
- * waits (checking cancel) until a `promote` raised it to utility or `waitMs` passed
- * (without it, 120 s: a hang backstop for a test that waits for its `promote`).
+ * `test.qos`: reports its QoS class at the start (`before`) and sends a progress of 0.
+ * Without `releaseFile`, waits (checking cancel) until a `promote` raised it to utility or
+ * `waitMs` passed (default 120 s). With `releaseFile` (a plain filename under the job's
+ * `tmp/`), samples its class, sends a progress of 0 in phase `waiting_release` and waits
+ * (checking cancel) until that regular file exists, sending a progress of 1 once a `promote`
+ * raised it to utility by the time the file is seen (`class` is that last sample).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TestQosParams".
  */
 export interface TestQosParams {
+  /**
+   * A job-local plain filename under `tmp/`: the job cannot end before that regular file exists.
+   */
+  releaseFile?: string;
   waitMs?: number;
 }
 /**

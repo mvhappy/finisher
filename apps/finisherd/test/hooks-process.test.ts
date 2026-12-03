@@ -757,20 +757,38 @@ describe("Windows grants (Decision 12)", () => {
     expect(existsSync(elsewhere) || existsSync(planted)).toBe(false);
   });
 
-  test.skipIf(!WIN)("windows_timeout_kills_tree_in_appcontainer", async () => {
+  test.skipIf(!WIN)("windows_timeout_kills_tree_in_appcontainer", { timeout: 60_000 }, async () => {
     if (!enforced("windows_timeout_kills_tree_in_appcontainer")) return;
     const f = fixture();
     const marker = `hook-sleeper-${process.pid}-${Math.random().toString(36).slice(2)}`;
-    const h = userHook(f, ["--fork-sleeper", marker, "--sleep", "60000"], { timeoutS: 2 });
-    expect(await run(h, request(f), await contained(f))).toMatchObject({ kind: "timeout" });
-    // The forked sleeper went with the tree (the container's job), found by the marker in its
-    // command line.
-    const alive = () =>
+    // A deadline well past the alive check below (the pid file within 10 s, a PowerShell look of a
+    // second or two), so a slow container start cannot let the deadline kill the sleeper first.
+    const h = userHook(f, ["--fork-sleeper", marker, "--sleep", "60000"], { timeoutS: 20 });
+    const pending = run(h, request(f), await contained(f));
+    // Processes whose command line holds the marker (`pid`: only that one), PowerShell aside.
+    const count = (pid?: number) =>
       Number(
-        execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `@(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${marker}*' -and $_.Name -ne 'powershell.exe' }).Count`], { encoding: "utf8" }).trim(),
+        execFileSync(
+          "powershell.exe",
+          ["-NoProfile", "-NonInteractive", "-Command", `@(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${marker}*' -and $_.Name -ne 'powershell.exe'${pid === undefined ? "" : ` -and $_.ProcessId -eq ${pid}`} }).Count`],
+          { encoding: "utf8" },
+        ).trim(),
       );
-    await until(() => (alive() === 0 ? true : undefined));
-    expect(alive()).toBe(0);
+    // The sleeper the hook forked in the container is running before the deadline: its pid (the
+    // fixture's `sleeper.pid` in the hook's temp) is a live process with the marker.
+    const runDir = join(f.serverData, "hooks", "run");
+    const pid = await until(() => {
+      const d = existsSync(runDir) ? readdirSync(runDir)[0] : undefined;
+      const p = d === undefined ? undefined : join(runDir, d, "sleeper.pid");
+      return p !== undefined && existsSync(p) && readFileSync(p, "utf8") !== "" ? Number(readFileSync(p, "utf8")) : undefined;
+    }, 10_000);
+    expect(count(pid)).toBe(1);
+    const r = await pending;
+    // The whole result on a mismatch: an early `exit` carries the hook's stderr (its cause).
+    expect(r, JSON.stringify(r)).toMatchObject({ kind: "timeout" });
+    // The sleeper went with the tree (the container's job).
+    await until(() => (count() === 0 ? true : undefined), 10_000);
+    expect(count(pid)).toBe(0);
   });
 });
 

@@ -138,8 +138,17 @@ export function catalogPin(f: CatalogFile): { key: string; fonts: string } {
 /** Polls `f` until it returns a value (not `undefined`) or `ms` pass. */
 export async function waitFor<T>(f: () => Promise<T | undefined> | T | undefined, ms = 10_000, what = "condition"): Promise<T> {
   const deadline = Date.now() + ms;
+  let previous: unknown;
   for (;;) {
-    const v = await f();
+    const p = f();
+    // The same promise (or thenable, never a primitive) on two polls in a row is refused; the first poll still awaits
+    // it. A stored promise has one settlement, so awaiting it again can't see a change and the wait would spin (#1045).
+    const thenable = (typeof p === "object" && p !== null) || typeof p === "function";
+    if (p === previous && thenable && typeof (p as { then?: unknown }).then === "function") {
+      throw new Error("f returns the same promise on every poll; await it instead");
+    }
+    previous = p;
+    const v = await p;
     if (v !== undefined) return v;
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
     await new Promise((r) => setTimeout(r, 25));
