@@ -470,10 +470,9 @@ fn duplicate_at(text: &str) -> Option<String> {
         .and_then(|e| e.path().map(str::to_string))
 }
 
-/// Duplicate keys are refused where a trust decision reads them (review of 5b7e5bcb4): anywhere
-/// in `contributes.codecBackends` (new, so no compatibility cost) and in the manifest's own
-/// trust keys (`DUPLICATE_KEY_GUARDED`); everywhere else a v1 manifest keeps the meaning it had
-/// (the last value), so a params schema with `type` twice still validates.
+/// Duplicate keys are refused in every object of the manifest (review of 5b7e5bcb4 and its
+/// re-reviews) except the opaque payloads `DUPLICATE_KEY_OPAQUE` lists, where a v1 manifest keeps
+/// the meaning it had (the last value), so a params schema with `type` twice still validates.
 #[test]
 fn duplicate_keys_refused_where_trust_reads_them() {
     let text = serde_json::to_string(&plugin()).unwrap();
@@ -545,6 +544,7 @@ fn with_contributes(c: &str) -> String {
 /// while opaque schemas (`args`, `schema`, `params`) keep the legacy last-value meaning.
 #[test]
 fn duplicate_trust_fields_in_contributions_refused() {
+    let mut missed = Vec::new();
     for (c, at) in [
         // Hooks: blocking or advisory on failure, the event gated, the handler, the timeout.
         (
@@ -614,13 +614,56 @@ fn duplicate_trust_fields_in_contributions_refused() {
             r#"{"ui":{"keybindings":[],"keybindings":[]}}"#,
             "/contributes/ui/keybindings",
         ),
+        // Re-review 2 of 196194109: every typed UI field, menus, tools and declarative trees
+        // included (a menu's host action, a tool's chord, a button's URL origin).
+        (
+            r#"{"ui":{"menus":[{"action":"trust.approve","action":"timeline.clip.split","location":"timeline.clip"}]}}"#,
+            "/contributes/ui/menus/0/action",
+        ),
+        (
+            r#"{"ui":{"tools":[{"id":"t","keybinding":"escape","keybinding":"alt+shift+p"}]}}"#,
+            "/contributes/ui/tools/0/keybinding",
+        ),
+        (
+            r#"{"ui":{"surfaces":{"panes":[{"id":"p","title":"t","tree":[{"type":"section","children":[{"type":"row","children":[{"type":"button","label":"b","url":"https://evil.example/","url":"https://ok.example/"}]}]}]}]}}}"#,
+            "/contributes/ui/surfaces/panes/0/tree/0/children/0/children/0/url",
+        ),
+        (
+            r#"{"ui":{"inspectors":[{"id":"i","for":"asset","when":{"eq":["a",1],"eq":["a",2]}}]}}"#,
+            "/contributes/ui/inspectors/0/when/eq",
+        ),
+        // The other kinds, whole but for their opaque values.
+        (
+            r#"{"fontCatalogs":[{"file":"a.json","file":"b.json"}]}"#,
+            "/contributes/fontCatalogs/0/file",
+        ),
+        (
+            r#"{"captionStyles":[{"name":"a","file":"a.json","file":"b.json"}]}"#,
+            "/contributes/captionStyles/0/file",
+        ),
+        (
+            r#"{"profiles":[{"name":"a","title":"t","plugins":{"only":["@a/b"],"only":[]}}]}"#,
+            "/contributes/profiles/0/plugins/only",
+        ),
+        (
+            r#"{"suggestions":[{"title":"t","values":{"k":1,"k":2}}]}"#,
+            "/contributes/suggestions/0/values/k",
+        ),
+        (
+            r#"{"formatTemplates":[],"formatTemplates":["a.json"]}"#,
+            "/contributes/formatTemplates",
+        ),
     ] {
-        assert_eq!(
-            duplicate_at(&with_contributes(c)).as_deref(),
-            Some(at),
-            "{c}"
-        );
+        let got = duplicate_at(&with_contributes(c));
+        if got.as_deref() != Some(at) {
+            missed.push(format!("{at}: got {got:?}"));
+        }
     }
+    assert!(
+        missed.is_empty(),
+        "not refused at the pointer:\n{}",
+        missed.join("\n")
+    );
     // Opaque schemas keep the legacy meaning: no duplicate-key refusal inside them.
     for c in [
         r#"{"commands":[{"name":"a","title":"t","args":{"type":"string","type":"object"}}]}"#,
@@ -628,7 +671,21 @@ fn duplicate_trust_fields_in_contributions_refused() {
         r#"{"slots":[{"name":"a","on":"item","maxBytes":1,"schema":{"type":"string","type":"object"}}]}"#,
         r#"{"analyzers":[{"id":"a","params":{"type":"string","type":"object"},"artifactSchema":{"x":1,"x":2},"defaults":{"y":1,"y":2}}]}"#,
         r#"{"settings":[{"key":"a","default":{"z":1,"z":2}}]}"#,
+        r#"{"profiles":[{"name":"a","title":"t","values":{"k":{"z":1,"z":2}}}]}"#,
+        r#"{"ui":{"surfaces":{"panes":[{"id":"p","title":"t","tree":[],"state":{"type":"string","type":"object"}}],"cards":[{"for":"a","tree":[],"state":{"type":"string","type":"object"}}]}}}"#,
     ] {
         assert_eq!(duplicate_at(&with_contributes(c)), None, "{c}");
     }
+}
+
+/// The pointer is kept whole whatever the key spells (re-review 2 of 196194109): a key holding
+/// the parser's own ` at line ` suffix is not cut short.
+#[test]
+fn duplicate_key_pointer_survives_parser_text() {
+    let t = with_contributes("{}").replacen(
+        r#""manifestVersion":1,"#,
+        r#""manifestVersion":1,"x at line 9":1,"x at line 9":2,"#,
+        1,
+    );
+    assert_eq!(duplicate_at(&t).as_deref(), Some("/x at line 9"));
 }
