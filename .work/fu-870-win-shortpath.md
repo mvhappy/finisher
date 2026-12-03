@@ -18,15 +18,15 @@ dir when `TEMP` is the 8.3 `C:\Users\RUNNER~1\…`.
   (source_windows.rs:216) and unreachable via finisherd: no fin-library change.
 
 ## Next step
-- Windows CI run of the head to confirm CI's mode (lead's call); repro can't place an alias at
+- Watch GitHub run 47142904866 `ci (windows-2025)` (head 96c532362); report to L3.
   the profile level (RUNNER~1) without admin on p3b's PC.
-- `pnpm gates` on pc-worker via claude-m (claudeAgent_olhapi_m) only, one retry ~30 min after
-  16:30 CET; tell L3 if rate-limited again. Then clean up.
 
 ## Blockers/questions
 - none
 
 ## Last verification
+- pnpm gates on pc-worker @96c532362: 66/66 pass, exit 0 (claude-m delegate)
+- GitHub CI run 47142904866 (draft PR #2): sandbox jobs green; ci (windows-2025) pending
 - p3b Windows (#870 comment 21259): clippy fin-shm+fin-workers clean at A and B; A fails
   (skipped ORIGINALS_MISSING link), B 2/2 pass, no SKIPs
 - clippy windows-gnu fin-shm clean; fin-shm Linux tests 85 passed; fin-workers can't
