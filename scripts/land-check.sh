@@ -227,7 +227,9 @@ finish() {
   done
   # The disk the check left, beside the disk step's "free:" line at its start: the build growth that
   # LAND_BUILD_GROWTH_GB estimates.
-  [ ! -d "${CARGO_TARGET_DIR:-}" ] || echo "land-check: free at the end: $(free_gb "$CARGO_TARGET_DIR") GB at the target dir"
+  local left=""
+  [ ! -d "${CARGO_TARGET_DIR:-}" ] || left=$(free_gb "$CARGO_TARGET_DIR" 2>/dev/null) || left=""
+  [ -z "$left" ] || echo "land-check: free at the end: $left GB at the target dir"
   if [ "$rc" = 0 ]; then echo "land-check: passed in $(fmt $(( $(date +%s) - t0 )))"
   else echo "land-check: FAILED (exit $rc) after $(fmt $(( $(date +%s) - t0 )))"; fi
   if [ "$rc" = 75 ]; then
@@ -255,7 +257,7 @@ finish() {
   # Each started step is one summary line: count the files.
   set -- "$results"/*.name
   [ -e "$1" ] || set --
-  budget=$(( 60 - $# - 3 ))
+  budget=$(( 60 - $# - 4 ))   # the summary header, the free-at-end and verdict lines, one spare
   fcap=$(( flaky_n > 10 ? 10 : flaky_n ))
   nfail=$(grep -c . "$failed_list" || true)
   cap=$(( budget - (flaky_n > 0 ? fcap + 2 + qn : 0) - 2 ))
@@ -355,11 +357,14 @@ disk() {
   # The skew builds run in <target>/client-gates after the check's other builds have grown the
   # target dir: their floor plus that growth, now, or a requeue (land-runner backs off and retries).
   if grep -q $'^client gates\t' <<< "$plan"; then
-    local floor=${FIN_SKEW_MIN_FREE_GB:-25} growth=${LAND_BUILD_GROWTH_GB:-20} cg
-    [[ $floor =~ ^[0-9]+$ && $growth =~ ^[0-9]+$ ]] || machine "FIN_SKEW_MIN_FREE_GB ($floor) and LAND_BUILD_GROWTH_GB ($growth) must be whole GB: fix the host's settings"
+    # Unset: the skew builds' default; empty: 0, as their own Number() reads it. Decimal, never octal.
+    local floor=${FIN_SKEW_MIN_FREE_GB-25} growth=${LAND_BUILD_GROWTH_GB:-20} cg
+    floor=${floor:-0}
+    [[ $floor =~ ^[0-9]{1,6}$ && $growth =~ ^[0-9]{1,6}$ ]] || machine "FIN_SKEW_MIN_FREE_GB ($floor) and LAND_BUILD_GROWTH_GB ($growth) must be whole GB (at most 6 digits): fix the host's settings"
+    floor=$((10#$floor)) growth=$((10#$growth))
     cg=$(( floor + growth )) gb=$(free_gb "$dir")
     [ "$gb" -ge "$cg" ] || machine "the machine has only ${gb} GB free at the target dir, needed ${cg} for a check with client gates (the skew builds' ${floor} after the check's builds grow it by about ${growth}, LAND_BUILD_GROWTH_GB): free space on it (old target dirs, archive/ scratch); the landing itself is not at fault"
-    need=$cg
+    [ "$cg" -le "$need" ] || need=$cg
   fi
   echo "free: $(free_gb .) GB here, $(free_gb "$dir") GB at the target dir (need $need); target dir ${size:-0} GB"
 }
