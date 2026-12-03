@@ -3,7 +3,7 @@
 //! (every write a dry run, which still names its txId) and against a real `finisherd` for the
 //! dedupe of a retried call and for a shell that runs several `fin`s under one call id.
 
-mod support;
+use crate::support;
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};

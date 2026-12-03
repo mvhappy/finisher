@@ -9,7 +9,9 @@ use crate::error::CoreError;
 use crate::model::{Item, mask_path};
 use crate::params::check::unknown;
 use crate::params::item::{ALL, MASK_CHOKE};
-use crate::params::{DefaultValue, ParamSpec, ParamType, Scope};
+use crate::params::{
+    DefaultValue, Names, ParamSpec, ParamType, Scope, borrowed, borrowed_opt, names,
+};
 
 const fn spec(
     path: &'static str,
@@ -20,18 +22,18 @@ const fn spec(
     fix: &'static str,
 ) -> ParamSpec {
     ParamSpec {
-        path,
+        path: borrowed(path),
         scope: Scope::Item { kinds: ALL },
         ty,
         animatable,
         default,
-        unit,
-        fix,
+        unit: borrowed_opt(unit),
+        fix: borrowed(fix),
     }
 }
 
 /// The mask modes, as a parameter's values.
-pub(crate) const MODES: &[&str] = &["add", "subtract", "intersect"];
+pub(crate) const MODES: Names = names!["add", "subtract", "intersect"];
 
 pub(super) const MASKS: &[ParamSpec] = &[
     spec(
@@ -76,7 +78,7 @@ pub(super) const MASKS: &[ParamSpec] = &[
         "masks.<id>.mode",
         ParamType::Enum { values: MODES },
         false,
-        DefaultValue::Text("intersect"),
+        DefaultValue::text("intersect"),
         None,
         "use add, subtract or intersect",
     ),

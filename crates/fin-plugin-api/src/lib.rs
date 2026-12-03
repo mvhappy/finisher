@@ -56,7 +56,7 @@ pub use manifest::{
     HookContribution, IdError, LOCAL_SERVER_PACK, LOCAL_USER_PACK, MANIFEST_FILE,
     MAX_COMMAND_ALIASES, Manifest, ModelFile, ModelRef, Platform, PluginFilter, PluginId,
     PluginKind, ProfileContribution, Publisher, Runtime, SettingContribution, SettingScope,
-    SettingType, SuggestionContribution, is_command_category,
+    SettingType, SlotContribution, SlotOn, SuggestionContribution, is_command_category,
 };
 pub use model_info::{ModelChoiceEvent, ModelEvent, ModelInfo, ModelState};
 pub use permission::{

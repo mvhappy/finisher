@@ -1,7 +1,7 @@
 //! Models: one file or a file set (plan 8C Decision 10) and the model licence gate
 //! (Decision 9; pl §18.2).
 
-mod support;
+use crate::support;
 
 use fin_plugin_api::manifest::ModelFile;
 use fin_plugin_api::validate::models::{MODEL_LICENCES, licence_ok, licence_warnings, set_digest};

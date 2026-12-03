@@ -193,7 +193,7 @@ fn sample(spec: &ParamSpec) -> ParamValue {
         (DefaultValue::Number(d), ParamValue::Number(x)) => d.to_bits() != x.to_bits(),
         _ => true,
     };
-    match spec.ty {
+    match spec.ty.clone() {
         ParamType::Number { min, max } => {
             let v = ParamValue::Number(max);
             if differs(v.clone()) {
@@ -203,14 +203,14 @@ fn sample(spec: &ParamSpec) -> ParamValue {
             }
         }
         ParamType::Bool => ParamValue::Bool(!matches!(spec.default, DefaultValue::Bool(true))),
-        ParamType::Enum { values } => ParamValue::Text(values[values.len() - 1].into()),
+        ParamType::Enum { values } => ParamValue::Text(values[values.len() - 1].to_string()),
         ParamType::Color => ParamValue::Text("#11223344".into()),
         ParamType::Vec2 { max, .. } => ParamValue::Vec2(max),
         ParamType::Time { .. } => ParamValue::Text("1/2".into()),
-        ParamType::Rational { min, .. } => ParamValue::Text(min.into()),
+        ParamType::Rational { min, .. } => ParamValue::Text(min.to_string()),
         ParamType::Size { min, .. } => ParamValue::Vec2([f64::from(min), f64::from(min)]),
         ParamType::Text { .. } => ParamValue::Text("x".into()),
-        ParamType::AssetRef { kinds } => asset_ref(match kinds[0] {
+        ParamType::AssetRef { kinds } => asset_ref(match kinds[0].as_ref() {
             "lut" => "a4",
             _ => "a3",
         }),
@@ -219,22 +219,24 @@ fn sample(spec: &ParamSpec) -> ParamValue {
 
 /// The value a spec's default stands for.
 fn default_value(spec: &ParamSpec) -> Option<ParamValue> {
-    match spec.default {
+    match &spec.default {
         DefaultValue::None => None,
-        DefaultValue::Bool(b) => Some(ParamValue::Bool(b)),
-        DefaultValue::Number(x) => Some(ParamValue::Number(x)),
-        DefaultValue::Vec2(v) => Some(ParamValue::Vec2(v)),
-        DefaultValue::Text(s) => Some(ParamValue::Text(s.into())),
+        DefaultValue::Bool(b) => Some(ParamValue::Bool(*b)),
+        DefaultValue::Number(x) => Some(ParamValue::Number(*x)),
+        DefaultValue::Vec2(v) => Some(ParamValue::Vec2(*v)),
+        DefaultValue::Text(s) => Some(ParamValue::Text(s.to_string())),
     }
 }
 
 /// The item path that addresses `spec` on `library()`'s items: an effect param through `c1`'s
 /// effect of that kind, a slot through `g1`.
 fn item_target(spec: &ParamSpec) -> Option<(&'static str, String)> {
-    match spec.scope {
-        Scope::Item { kinds } if kinds.contains(&"clip") => Some(("c1", on_mk1(spec.path))),
+    match &spec.scope {
+        Scope::Item { kinds } if kinds.iter().any(|k| k == "clip") => {
+            Some(("c1", on_mk1(&spec.path)))
+        }
         Scope::Item { .. } => {
-            let slot = match spec.ty {
+            let slot = match &spec.ty {
                 ParamType::Text { .. } => "title",
                 ParamType::Color => "tint",
                 ParamType::AssetRef { .. } => "logo",
@@ -244,7 +246,7 @@ fn item_target(spec: &ParamSpec) -> Option<(&'static str, String)> {
             Some(("g1", format!("slots.{slot}")))
         }
         Scope::Effect { kind } => {
-            let fx = match kind {
+            let fx = match kind.as_ref() {
                 "blur" => "fx9",
                 "lut" => "fx10",
                 _ => return None,
@@ -263,7 +265,7 @@ fn every_spec_path_gets_and_sets() {
     for spec in specs() {
         let value = sample(spec);
         validate(spec, &value).unwrap_or_else(|e| panic!("{}: {e:?}", spec.path));
-        match spec.scope {
+        match &spec.scope {
             Scope::Item { .. } | Scope::Effect { .. } => {
                 let Some((id, path)) = item_target(spec) else {
                     // colorAdjust: through an effect of that kind on a fresh item.
@@ -296,24 +298,24 @@ fn every_spec_path_gets_and_sets() {
             }
             Scope::Track => {
                 let mut t = Track::new("t9", TrackKind::Audio, "A9");
-                let old = params::set_track(&mut t, spec.path, Some(value.clone())).unwrap();
+                let old = params::set_track(&mut t, &spec.path, Some(value.clone())).unwrap();
                 if spec.default != DefaultValue::None {
                     assert_eq!(old, default_value(spec), "{}", spec.path);
                 }
-                assert_eq!(params::get_track(&t, spec.path).unwrap(), Some(value));
+                assert_eq!(params::get_track(&t, &spec.path).unwrap(), Some(value));
                 seen += 1;
             }
             Scope::Timeline => {
                 let mut tl = p.timelines[0].clone();
                 tl.tracks.iter_mut().for_each(|t| t.items.clear());
-                params::set_timeline(&mut tl, spec.path, Some(value.clone())).unwrap();
-                assert_eq!(params::get_timeline(&tl, spec.path).unwrap(), Some(value));
+                params::set_timeline(&mut tl, &spec.path, Some(value.clone())).unwrap();
+                assert_eq!(params::get_timeline(&tl, &spec.path).unwrap(), Some(value));
                 seen += 1;
             }
             Scope::Marker => {
                 let mut m = p.timelines[0].markers[0].clone();
-                params::set_marker(&mut m, spec.path, Some(value.clone())).unwrap();
-                assert_eq!(params::get_marker(&m, spec.path).unwrap(), Some(value));
+                params::set_marker(&mut m, &spec.path, Some(value.clone())).unwrap();
+                assert_eq!(params::get_marker(&m, &spec.path).unwrap(), Some(value));
                 seen += 1;
             }
             Scope::Style => {
@@ -321,15 +323,15 @@ fn every_spec_path_gets_and_sets() {
                 // reads back; a reset is the default again (or nothing, for optional parts).
                 let base = fin_core::CaptionStyle::default();
                 let mut st = base.clone();
-                let was = params::get_style(&base, spec.path).unwrap();
+                let was = params::get_style(&base, &spec.path).unwrap();
                 if spec.path != "name" {
                     assert_eq!(was, default_value(spec), "{} default", spec.path);
                 }
-                let old = params::set_style(&mut st, spec.path, Some(value.clone())).unwrap();
+                let old = params::set_style(&mut st, &spec.path, Some(value.clone())).unwrap();
                 assert_eq!(old, was, "{}", spec.path);
-                assert_eq!(params::get_style(&st, spec.path).unwrap(), Some(value));
+                assert_eq!(params::get_style(&st, &spec.path).unwrap(), Some(value));
                 if spec.path != "name" {
-                    params::set_style(&mut st, spec.path, None).unwrap();
+                    params::set_style(&mut st, &spec.path, None).unwrap();
                     assert_eq!(st, base, "{} reset", spec.path);
                 }
                 seen += 1;
@@ -362,31 +364,31 @@ fn defaults_match_model_defaults() {
     };
     for spec in specs() {
         let want = default_value(spec);
-        let got = match spec.scope {
-            Scope::Item { kinds } if kinds.contains(&"clip") => {
+        let got = match &spec.scope {
+            Scope::Item { kinds } if kinds.iter().any(|k| k == "clip") => {
                 if spec.path.starts_with("audio.") {
                     // No audio params: nothing stored; the default ones read as the default.
-                    assert_eq!(params::get(&clip, spec.path).unwrap(), None);
-                    params::get(&voiced, spec.path).unwrap()
+                    assert_eq!(params::get(&clip, &spec.path).unwrap(), None);
+                    params::get(&voiced, &spec.path).unwrap()
                 } else {
-                    params::get(&clip, &on_mk1(spec.path)).unwrap()
+                    params::get(&clip, &on_mk1(&spec.path)).unwrap()
                 }
             }
             // A track's name is per track.
             Scope::Track if spec.path == "name" => continue,
-            Scope::Track => params::get_track(&track, spec.path).unwrap(),
+            Scope::Track => params::get_track(&track, &spec.path).unwrap(),
             Scope::Timeline => {
                 // A timeline's name and rate are the project's; only the resolution defaults.
                 if spec.path != "resolution" {
                     continue;
                 }
-                params::get_timeline(&p.timelines[0], spec.path).unwrap()
+                params::get_timeline(&p.timelines[0], &spec.path).unwrap()
             }
             Scope::Marker => {
                 if spec.path == "at" || spec.path == "label" {
                     continue;
                 }
-                params::get_marker(&marker, spec.path).unwrap()
+                params::get_marker(&marker, &spec.path).unwrap()
             }
             // Slots and effect params are sparse: nothing stored reads as absent, and the
             // spec's default is what evaluation uses.
@@ -827,7 +829,7 @@ fn specs_serialise_deterministically() {
     keys.dedup();
     assert_eq!(keys.len(), n);
     // The built-in effects (Decision 27) and the scopes Task 11 lists.
-    let paths: Vec<&str> = specs().iter().map(|s| s.path).collect();
+    let paths: Vec<&str> = specs().iter().map(|s| s.path.as_ref()).collect();
     for want in [
         "colorAdjust.exposure",
         "colorAdjust.contrast",
@@ -889,7 +891,10 @@ fn find_by_scope() {
     let e = find(&scope, "mask.feather").unwrap_err();
     assert_eq!(e.code, "PARAM_UNKNOWN");
     assert_eq!(e.message, "item c1 has no mask");
-    assert_eq!(find(&ScopeOf::Track, "gain").unwrap().unit, Some("dB"));
+    assert_eq!(
+        find(&ScopeOf::Track, "gain").unwrap().unit.as_deref(),
+        Some("dB")
+    );
     assert_eq!(
         find(&ScopeOf::Effect { kind: "lut" }, "intensity")
             .unwrap()

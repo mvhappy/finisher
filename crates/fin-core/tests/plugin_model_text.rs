@@ -213,11 +213,11 @@ fn registry_values_colours_and_times_are_fixed_points() {
     let roots = Roots::with_case_folding([HOME, "/home/al", "C:\\Users\\x"], true);
     let mut values: Vec<String> = Vec::new();
     for s in specs() {
-        if let ParamType::Enum { values: v } = s.ty {
-            values.extend(v.iter().map(|v| (*v).to_owned()));
+        if let ParamType::Enum { values: v } = &s.ty {
+            values.extend(v.iter().map(|v| v.to_string()));
         }
-        if let DefaultValue::Text(t) = s.default {
-            values.push(t.to_owned());
+        if let DefaultValue::Text(t) = &s.default {
+            values.push(t.to_string());
         }
     }
     assert!(values.len() > 20, "the registry is walked: {values:?}");

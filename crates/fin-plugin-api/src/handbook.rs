@@ -11,10 +11,11 @@ use schemars::JsonSchema;
 use serde_json::Value;
 
 use crate::contribution::ContributionKind;
+use crate::definitions::{RoleDefinition, SavedPrompt, Skill};
 use crate::features::{Feature, FeatureId, HOST_FEATURES, PENDING_FEATURES, feature_summary};
 use crate::manifest::{
     AnalyzerContribution, CaptionStyleContribution, CommandContribution, FileCommandContribution,
-    FontCatalogContribution, FormatTemplateContribution, HookContribution,
+    FontCatalogContribution, FormatTemplateContribution, HookContribution, SlotContribution,
 };
 use crate::protocol::HostMethod;
 use crate::protocol::calls::{Log, NetFetch, NetRead, ProjectSnapshot, ProjectView};
@@ -52,8 +53,16 @@ fn kind_schema(k: ContributionKind) -> Option<Value> {
         ContributionKind::Hooks => schema_of::<HookContribution>(),
         ContributionKind::FormatTemplates => schema_of::<FormatTemplateContribution>(),
         ContributionKind::Analyzers => schema_of::<AnalyzerContribution>(),
+        // A `roles` entry is a package path; what it contributes is the role file (8J Task 9).
+        ContributionKind::Roles => schema_of::<RoleDefinition>(),
+        // A `prompts` entry is a package path; what it contributes is the saved-prompt file (8J Task 10).
+        ContributionKind::Prompts => schema_of::<SavedPrompt>(),
+        // A `skills` entry is a package path; what it contributes is the skill file (8J Task 11).
+        ContributionKind::Skills => schema_of::<Skill>(),
         // Typed, not served yet (`PENDING_FEATURES`, 8L Task 7): its row is a reserved one.
         ContributionKind::FileCommands => schema_of::<FileCommandContribution>(),
+        // Typed, not served yet (`PENDING_FEATURES`, 8H Task 13).
+        ContributionKind::Slots => schema_of::<SlotContribution>(),
         _ => return None,
     })
 }

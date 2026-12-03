@@ -6,6 +6,11 @@
 // `where.costOver` is logged once per load (#185, `rules-unknown-where.ts` `UnknownWhereLog`): the
 // server's own layers at start (`sayUnknownWhere`), and whatever a call's layers bring after.
 //
+// The `role` layer is the session's role by the id it recorded (8J Task 9, `definitions/roles.ts`
+// `ofSession`), a pack's or the host's, never the bundled role of its local name; a recorded role
+// that is not here now (its pack removed or disabled) denies every call (`role.unreadable`), as an
+// unreadable file does, so its rules are never silently dropped.
+//
 // `${folder:<id>}` and `${library:<id>}` lines (#687 P5, `portable-roots.ts`): a deny is bound to
 // its root's registered folder, or (its root not mapped here) applies to nothing and is kept apart
 // (`Layered.inert`, listed `unmapped`); an allow counts as remembered only when its record is
@@ -17,6 +22,7 @@ import type { PathWorker } from "./path-worker.ts";
 import { bindPortable, isPortable, isWorkspaceDeny } from "./portable-names.ts";
 import { bindingFor, isRootCommand, type MappedRoot, type RootRegistry, rootOf } from "./portable-roots.ts";
 import { DEFAULT_RULES } from "./default-rules.ts";
+import { RoleCatalogue } from "./definitions/roles.ts";
 import type { Role } from "./roles.ts";
 import type { LocalRule, RuleStore } from "./rule-store.ts";
 import { UnknownWhereLog } from "./rules-unknown-where.ts";
@@ -61,7 +67,8 @@ const idsOf = (ctx: RuleContext): string[] => [...new Set([...(ctx.session === u
 export interface LayeredRulesDeps {
   readonly serverData: string;
   readonly store: RuleStore;
-  readonly roles: ReadonlyMap<string, Role>;
+  /** The role catalogue, or the host's role files alone. */
+  readonly roles: RoleCatalogue | ReadonlyMap<string, Role>;
   /** The folder of a project (open, else indexed), for its `finisher.rules.json`. */
   readonly dirOf: (projectId: string) => string | undefined;
   /** The server's linked folders and libraries (#687 P5); none: no root line applies or lifts. */
@@ -76,9 +83,11 @@ export interface LayeredRulesDeps {
 export class LayeredRules implements RuleSource {
   readonly #d: LayeredRulesDeps;
   readonly #unknownWhere: UnknownWhereLog | undefined;
+  readonly #roles: RoleCatalogue;
 
   constructor(d: LayeredRulesDeps) {
     this.#d = d;
+    this.#roles = RoleCatalogue.of(d.roles);
     this.#unknownWhere = d.log === undefined ? undefined : new UnknownWhereLog(d.log);
   }
 
@@ -158,10 +167,17 @@ export class LayeredRules implements RuleSource {
     return egress === undefined ? {} : { egress };
   }
 
+  /** The `role` layer of `s` (module docs). */
+  #roleRules(s: Session): readonly Rule[] {
+    const { id, role, recorded } = this.#roles.ofSession(s);
+    if (role !== undefined) return role.rules;
+    return recorded ? [unreadable("role", `role:${id}`)] : [];
+  }
+
   #layers(ctx: RuleContext): Layered {
     const ids = idsOf(ctx);
     const projects = new Map(ids.map((id) => [id, this.project(id, ctx.files)]));
-    const role = ctx.session === undefined ? [] : (this.#d.roles.get(ctx.session.role)?.rules ?? []);
+    const role = ctx.session === undefined ? [] : this.#roleRules(ctx.session);
     // The local rules of each project (those naming none come back for each: kept once).
     const local = new Map<string, LocalRule>();
     for (const id of ids.length === 0 ? [undefined] : ids) for (const r of this.#d.store.applicable(id, ctx.session?.id)) local.set(r.id, r);

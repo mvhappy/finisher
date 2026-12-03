@@ -4,7 +4,7 @@
 //! download. An unknown platform matches no host and, like an unknown kind, needs a newer host. The
 //! writer lists no first-release key, so today's targets are unchanged.
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 
