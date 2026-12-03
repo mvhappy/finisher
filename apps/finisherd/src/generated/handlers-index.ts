@@ -9,6 +9,7 @@ import { rpcHandlers as m_analysis$rpc } from "../analysis/rpc.ts";
 import { rpcHandlers as m_auth$device_rpc } from "../auth/device-rpc.ts";
 import { rpcHandlers as m_auth$rpc } from "../auth/rpc.ts";
 import { rpcHandlers as m_branch_seen_rpc } from "../branch-seen-rpc.ts";
+import { rpcHandlers as m_customise$rpc } from "../customise/rpc.ts";
 import { rpcHandlers as m_diagnostics_rpc } from "../diagnostics-rpc.ts";
 import { rpcHandlers as m_env$rpc } from "../env/rpc.ts";
 import { rpcHandlers as m_history_rpc } from "../history-rpc.ts";
@@ -21,6 +22,7 @@ import { rpcHandlers as m_media$preview_rpc } from "../media/preview-rpc.ts";
 import { rpcHandlers as m_media$rpc } from "../media/rpc.ts";
 import { rpcHandlers as m_net$settings_rpc } from "../net/settings-rpc.ts";
 import { rpcHandlers as m_plugins$host$command_rpc } from "../plugins/host/command-rpc.ts";
+import { rpcHandlers as m_plugins$project_rpc } from "../plugins/project-rpc.ts";
 import { rpcHandlers as m_plugins$rpc } from "../plugins/rpc.ts";
 import { rpcHandlers as m_presence_rpc } from "../presence-rpc.ts";
 import { rpcHandlers as m_project_list_rpc } from "../project-list-rpc.ts";
@@ -39,6 +41,7 @@ export const HANDLER_MODULES = [
   ["auth/device-rpc.ts", m_auth$device_rpc],
   ["auth/rpc.ts", m_auth$rpc],
   ["branch-seen-rpc.ts", m_branch_seen_rpc],
+  ["customise/rpc.ts", m_customise$rpc],
   ["diagnostics-rpc.ts", m_diagnostics_rpc],
   ["env/rpc.ts", m_env$rpc],
   ["history-rpc.ts", m_history_rpc],
@@ -51,6 +54,7 @@ export const HANDLER_MODULES = [
   ["media/rpc.ts", m_media$rpc],
   ["net/settings-rpc.ts", m_net$settings_rpc],
   ["plugins/host/command-rpc.ts", m_plugins$host$command_rpc],
+  ["plugins/project-rpc.ts", m_plugins$project_rpc],
   ["plugins/rpc.ts", m_plugins$rpc],
   ["presence-rpc.ts", m_presence_rpc],
   ["project-list-rpc.ts", m_project_list_rpc],

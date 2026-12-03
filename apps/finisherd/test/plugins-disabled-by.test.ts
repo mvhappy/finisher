@@ -12,7 +12,7 @@ import { openControlStore } from "../src/control/db.ts";
 import { ChainRegistry, CONTROL_CHAINS } from "../src/control/migrations.ts";
 import { makePluginHooks } from "../src/plugins/host/hooks.ts";
 import { reconcileStore } from "../src/plugins/store-sync.ts";
-import { PluginTables } from "../src/plugins/tables.ts";
+import { PLUGINS_FORMAT_VERSION, PluginTables } from "../src/plugins/tables.ts";
 import type { HookEvent } from "@finisher/contracts";
 import type { PluginHookRequest } from "@finisher/core-types";
 import type { ConfiguredHook } from "../src/hooks/config.ts";
@@ -88,7 +88,7 @@ describe("plugins 0012", () => {
         "@a/on": null,
       });
       expect(() => now.db.prepare("UPDATE plugins SET disabledBy = 'agent'").run()).toThrow(/CHECK/);
-      expect(now.db.prepare("SELECT value FROM meta WHERE key = 'formatVersion.plugins'").get()).toMatchObject({ value: "13" });
+      expect(now.db.prepare("SELECT value FROM meta WHERE key = 'formatVersion.plugins'").get()).toMatchObject({ value: String(PLUGINS_FORMAT_VERSION) });
     } finally {
       await now.close();
     }

@@ -78,6 +78,9 @@ interface Version {
   readonly args: Map<string, PluginCommandArgs>;
 }
 
+/** A command list's digest: BLAKE3 of its canonical JSON (a project's filtered list has its own, 8I Task 11a). */
+export const commandsDigest = (commands: ReadonlyArray<PluginCommandInfo>): string => blake3Hex(Buffer.from(canonicalJson(commands), "utf8"));
+
 export function makeCommandRegistry(d: CommandRegistryDeps) {
   /** Each installed version's commands, read once (`<id>@<version>`). */
   const versions = new Map<string, Promise<Version>>();
@@ -168,7 +171,7 @@ export function makeCommandRegistry(d: CommandRegistryDeps) {
     list: (principal: Pick<Principal, "kind">): Effect.Effect<PluginCommandList> =>
       Effect.map(entries(principal), (es) => {
         const commands = es.map((e) => e.info);
-        return { digest: blake3Hex(Buffer.from(canonicalJson(commands), "utf8")), commands };
+        return { digest: commandsDigest(commands), commands };
       }),
     /** The chain's `pluginCommand` resolver: whether `name` writes, for a command `principal` may run. */
     writes: (principal: Principal, name: string): Effect.Effect<boolean | undefined> =>
