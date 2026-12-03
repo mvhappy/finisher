@@ -8,7 +8,7 @@
 import { Exit, Schema } from "effect";
 import { ERROR_CLASS, ERROR_DETAILS_SCHEMA, type ErrorClass, type ErrorCode, type ErrorDetails } from "./generated/errors.ts";
 
-export { type CustomiseLayer, ERROR_CLASS, type ErrorClass, type ErrorCode, type ErrorDetails } from "./generated/errors.ts";
+export { type CustomiseLayer, ERROR_CLASS, type ErrorClass, type ErrorCode, type ErrorDetails, type PluginNotEnabledBy } from "./generated/errors.ts";
 
 /** `fin`'s exit code of each class (`crates/fin-errors/src/class.rs` `Class::exit`). */
 export const EXIT = { ok: 0, usage: 2, validation: 3, conflict: 4, unavailable: 5, internal: 6, denied: 7, pending: 8 } as const;

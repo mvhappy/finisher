@@ -119,7 +119,8 @@ export const RULES: RulesFor<typeof RPCS> = {
   "media.listen": { branchDefault: "main", scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
   // 6E Task 14: reads and submits a job; `out` or `overwrite` writes: `project.write` (`exportScopes`).
   "media.render": { branchDefault: "main", scopes: ["project.read", "jobs.submit"], resolve: [...BRANCH, "outFile"], escalate: (p) => (p.out === undefined && p.overwrite !== true ? [] : ["project.write"]) },
-  "media.templates": { scopes: ["server.read"] }, // 6E Task 15: the templates, what this machine produces.
+  // 6E Task 15: the templates, what this machine produces; with `projectId`, the packs it offers (8I Task 11a).
+  "media.templates": { scopes: ["server.read"], resolve: ["projectReach"] },
   // 6D Task 17: a write of the branch (one `asset.add` of a matte, committed by the job it runs).
   "media.matte.encode": { scopes: ["project.write", "jobs.submit"], resolve: BRANCH, writes: ["branch"] },
   // 6F Task 10: a verdict read; a miss starts the server's own check.

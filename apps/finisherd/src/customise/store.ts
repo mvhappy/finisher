@@ -14,7 +14,8 @@ registerChain("customise", [customise0001], { formatVersion: 1, minReaderVersion
 /** A project's `local` layer as stored: its document, or why it does not read. */
 export type LocalRow = { readonly text: string; readonly doc: CustomiseDoc } | { readonly text: string; readonly invalid: string };
 
-const isEmpty = (d: CustomiseDoc): boolean => Object.keys(d.values ?? {}).length === 0 && Object.keys(d.names ?? {}).length === 0 && d.profiles === undefined;
+/** A document with no field at all (the writer drops the containers an edit empties; a field it does not know is kept). */
+const isEmpty = (d: CustomiseDoc): boolean => Object.keys(d).length === 0;
 
 export class CustomiseStore {
   readonly #control: Pick<ControlStore, "db" | "tx">;

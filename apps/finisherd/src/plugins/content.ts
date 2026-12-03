@@ -28,6 +28,12 @@
 //   served through `useLocal` (`customise/local-packs.ts`), asked only for an id no row holds, so
 //   `fin style add --from @local/user:bold` works as for an installed pack.
 //
+// - **Per project (8I Task 11a, fc §4.6):** a read that names a project (`plugin.content.get
+//   {projectId}`, its project file read from the folder the chain captured; a render's
+//   `@pub/pack:name` template, from the open folder) first asks whether the project offers the
+//   pack (`useOffer`, installed by `customise/wiring.ts`); one it does not answers
+//   `PLUGIN_NOT_ENABLED_FOR_PROJECT {by}`. A person's own packs are no plugins and are not narrowed.
+//
 // Everything is read from the pack's store folder by fin-node, which validates each file again
 // as the install did: `Registry.packContent` for the font catalogs of a sync, and
 // `Registry.packStyle` for `plugin.content.get`, which parses only the style it serves. A
@@ -47,6 +53,8 @@ import { Registry } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { attemptJson, finError } from "../errors.ts";
 import type { InstalledFull, PluginTables } from "./tables.ts";
+import type { Where } from "../customise/offered.ts";
+import { offeredContent } from "./offer-filter.ts";
 import { shortName, verifiedBy } from "./provenance.ts";
 
 /** A pack's font catalogs, as the font manager takes them. */
@@ -145,6 +153,12 @@ export interface LocalContent {
 export function makeContent({ native, tables, fonts }: ContentDeps) {
   let problems: ReadonlyArray<ContentProblem> = [];
   let local: LocalContent | undefined;
+  /** Whether a project offers a pack (`customise/offered.ts`); none installed, nothing is narrowed. */
+  let offer: OfferCheck | undefined;
+  const checkedAt =
+    (where: Where) =>
+    (projectId: string, pluginId: string): Effect.Effect<void, FinError> =>
+      offer === undefined || tables.installedFull(pluginId) === undefined ? Effect.void : offer(projectId, pluginId, where);
   // `<store folder>\n<style name>` → the style, least recently used first.
   const served = new Map<string, PluginContentStyle>();
   // What the font manager has now: the packs and their folders, so an unchanged set costs nothing.
@@ -224,8 +238,10 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
       return templateOf(pack.id, pack.version, pack.found);
     });
 
-  /** `plugin.content.get`: why a pack serves nothing, or the style or template (an installed pack's, else a person's own). */
-  const get = (req: PluginContentGetRequest): Effect.Effect<PluginContentResult, FinError> => {
+  /** `plugin.content.get`: why a pack serves nothing, or the style or template (an installed pack's, else a person's own); with `projectId`, only a pack that project offers. */
+  const get = (req: PluginContentGetRequest, where: Where = { captured: undefined }): Effect.Effect<PluginContentResult, FinError> => offeredContent(readContent, checkedAt(where))(req);
+
+  const readContent = (req: PluginContentGetRequest): Effect.Effect<PluginContentResult, FinError> => {
     const installed = () => (req.kind === "formatTemplate" ? getTemplate(req) : getStyle(req));
     if (local === undefined || tables.installedFull(req.id) !== undefined) return installed();
     return Effect.flatMap(local.get(req), (got) => (got === undefined ? installed() : Effect.succeed(got)));
@@ -309,12 +325,15 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
       return Effect.fail(finError("INTERNAL", `format template ${name} is defined by more than one plugin that comes with the app (${ids.join(", ")}): a build error`, { kind: "formatTemplate", name, ids }));
     });
 
-  /** The template a `@pub/pack:name` reference names; a bare name is refused (`INVALID_OP {reason: refShape}`): it goes through the bundled-name step. */
-  const templateByRef = (ref: string): Effect.Effect<PluginContentTemplate, FinError> =>
+  /**
+   * The template a `@pub/pack:name` reference names; a bare name is refused (`INVALID_OP {reason:
+   * refShape}`): it goes through the bundled-name step. With `projectId`, only a pack it offers.
+   */
+  const templateByRef = (ref: string, projectId?: string): Effect.Effect<PluginContentTemplate, FinError> =>
     Effect.flatMap(
       Effect.try({ try: () => JSON.parse(Registry.parseContentRef(ref)) as { readonly id: string; readonly name: string }, catch: (e) => e as FinError }),
       // A person's own pack too (`get`): a `formatTemplate` request answers a template.
-      ({ id, name }) => Effect.map(get({ id, kind: "formatTemplate", name }), (t) => t as PluginContentTemplate),
+      ({ id, name }) => Effect.map(get({ id, kind: "formatTemplate", name, ...(projectId === undefined ? {} : { projectId }) }, "open"), (t) => t as PluginContentTemplate),
     );
 
   return {
@@ -329,7 +348,14 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
     useLocal: (l: LocalContent): void => {
       local = l;
     },
+    /** Narrows reads that name a project to the packs it offers from now on (`customise/wiring.ts`). */
+    useOffer: (check: OfferCheck): void => {
+      offer = check;
+    },
   };
 }
 
 export type Content = ReturnType<typeof makeContent>;
+
+/** Whether a project offers a pack, its project file read from `where` (`customise/offered.ts`). */
+export type OfferCheck = (projectId: string, pluginId: string, where: Where) => Effect.Effect<void, FinError>;
