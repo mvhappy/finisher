@@ -36,29 +36,28 @@ async function measure(name: string, runs: number, ask: () => Promise<unknown>, 
   }
   ms.sort((a, b) => a - b);
   const median = ms[Math.floor(runs / 2)]!;
-  const p95 = ms[Math.floor(runs * 0.95)]!;
+  const p95 = ms[Math.ceil(runs * 0.95) - 1]!; // nearest rank
   process.stdout.write(`${name}: median ${median.toFixed(2)} ms, p95 ${p95.toFixed(2)} ms (budget ${BUDGET_MS} ms)\n`);
   return median <= BUDGET_MS;
 }
 
 // 50 packs in a real store, each with a theme and a layout, read through the production reader.
 const tmp = mkdtempSync(join(tmpdir(), "fin-ui-bench-"));
-const serverData = join(tmp, "server-data");
-const ui = { themes: [{ name: "midnight", base: "dark", tokens: {} }], layouts: [{ name: "edit", docks: [{ zone: "left", surfaces: ["inspector"] }] }] };
-const stored = NAMES.map((n) => placePack(serverData, n, ui, ["ui.themes", "ui.layouts"]));
-const readStored = storedUi(serverData);
-const cold = () => {
-  // A new service each run: a server just started, nothing kept.
-  const s = makeUiContributions({ rows: () => stored, looped: () => false, readUi: readStored, served: SERVED });
-  return Effect.runPromise(s.forProject("p", () => true, CONSOLE)).then((a) => {
-    if (a.plugins.length !== 50) throw new Error(`cold: ${a.plugins.length} plugins served, not 50`);
-  });
-};
-
-const fresh = service(0);
-const kept = service(64);
-let ok: boolean;
+let ok = false;
 try {
+  const serverData = join(tmp, "server-data");
+  const ui = { themes: [{ name: "midnight", base: "dark", tokens: {} }], layouts: [{ name: "edit", docks: [{ zone: "left", surfaces: ["inspector"] }] }] };
+  const stored = NAMES.map((n) => placePack(serverData, n, ui, ["ui.themes", "ui.layouts"]));
+  const readStored = storedUi(serverData);
+  const cold = () => {
+    // A new service each run: a server just started, nothing kept.
+    const s = makeUiContributions({ rows: () => stored, looped: () => false, readUi: readStored, served: SERVED });
+    return Effect.runPromise(s.forProject("p", () => true, CONSOLE)).then((a) => {
+      if (a.plugins.length !== 50) throw new Error(`cold: ${a.plugins.length} plugins served, not 50`);
+    });
+  };
+  const fresh = service(0);
+  const kept = service(64);
   ok = [
     await measure("cold", 20, cold, false),
     // Nothing kept to answer from (keep 0): the answer is built each time from manifests already read.

@@ -19,9 +19,9 @@
 //   whose gesture it does not draw is cut (`UI_TOOL_GESTURE_UNSUPPORTED {tool, gesture}`, fc
 //   §5.12), and a layout's docked surface that is not served here is cut from the layout
 //   (`surfaceAbsent`, fc §5.7: a ref to a plugin not offered, to no dockable surface (a pane, a
-//   panel or an editor), or to one cut for this client; a bare name that names none of the
-//   layout's own plugin's contributions is a kernel surface and stays). Each cut is listed in
-//   `skipped`.
+//   panel or an editor), or to one cut for this client; a bare name is the layout's own
+//   plugin's dockable surface when it declares one by that id, else a kernel surface, which
+//   stays). Each cut is listed in `skipped`.
 // - Not here: managed `forbid.kinds` (8I Task 11c will narrow by kind), panels (8K Task 17).
 import type { FinError } from "@finisher/contracts";
 import { UI_TABLES } from "@finisher/contracts/ui-tables";
@@ -265,7 +265,8 @@ export function serve(read: ReadonlyArray<ReadPlugin>, client: ClientUi, served:
 
   // Layouts last: they name surfaces of every plugin served here, and only dockable ones stay.
   const available = new Set(kept.flatMap((p) => surfaceRefs(p.id, p.ui, DOCKABLE)));
-  const named = new Set([...cut, ...kept.flatMap((p) => surfaceRefs(p.id, p.ui))]);
+  // What each plugin declares dockable, served or cut: a bare name resolves against it only.
+  const declared = new Set(read.flatMap((p) => (p.ui === undefined ? [] : surfaceRefs(p.id, p.ui, DOCKABLE))));
   const plugins: PluginUi[] = [];
   for (const p of kept) {
     let ui = p.ui;
@@ -276,8 +277,8 @@ export function serve(read: ReadonlyArray<ReadPlugin>, client: ClientUi, served:
           ...dock,
           surfaces: dock.surfaces.filter((ref) => {
             const q = qualified(p.id, ref);
-            // A bare name is the layout's own contribution when it names one, else a kernel surface.
-            const absent = (ref.startsWith("@") || named.has(q)) && !available.has(q);
+            // A bare name is the layout's own dockable surface when it declares one, else a kernel surface.
+            const absent = (ref.startsWith("@") || declared.has(q)) && !available.has(q);
             if (absent) skipped.push({ plugin: p.id, surface: ref, reason: "surfaceAbsent", layout: layout.name });
             return !absent;
           }),

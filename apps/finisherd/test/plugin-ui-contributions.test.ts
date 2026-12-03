@@ -241,8 +241,9 @@ describe("plugin.ui.contributions", () => {
     } as unknown as UiContributions;
     const r = rig([row("@a/look"), row("@b/look"), row("@l/lay")], new Map([...uisOf("@a/look", "@b/look"), ["@l/lay", own]]));
     r.people.set(P, "@b/look", false, "console:owner");
-    // A client without inspectors: the layout's own `grade` (bare and qualified) goes (an
-    // inspector is not docked in any case: only panes, panels and editors are).
+    // A client without inspectors: the qualified ref to the layout's own inspector `grade` goes
+    // (an inspector is never docked: only panes, panels and editors are); bare `grade` names no
+    // dockable surface of the pack, so it is a kernel surface and stays.
     const a = await r.ask(P, { surfaces: SERVED.filter((k) => k !== "ui.inspectors"), gestures: UI_TABLES.gestures });
     const lay = a.plugins.find((p) => p.id === "@l/lay")!;
     expect(lay.ui.layouts).toEqual([
@@ -250,30 +251,33 @@ describe("plugin.ui.contributions", () => {
         name: "edit",
         docks: [
           { zone: "left", surfaces: ["@a/look:looks", "inspector"], sizeFraction: 0.25 },
-          { zone: "right", surfaces: ["mine"] },
+          { zone: "right", surfaces: ["mine", "grade"] },
         ],
       },
     ]);
     expect(a.skipped.filter((s) => s.reason === "surfaceAbsent")).toEqual([
       { plugin: "@l/lay", surface: "@gone/pack:ghost", reason: "surfaceAbsent", layout: "edit" },
       { plugin: "@l/lay", surface: "@b/look:looks", reason: "surfaceAbsent", layout: "edit" },
-      { plugin: "@l/lay", surface: "grade", reason: "surfaceAbsent", layout: "edit" },
       { plugin: "@l/lay", surface: "@l/lay:grade", reason: "surfaceAbsent", layout: "edit" },
     ]);
   });
 
   test("a layout docks only panes, panels and editors", async () => {
+    // The pack's own inspector is named `inspector`, as the kernel's dock target is.
     const lay = {
-      layouts: [{ name: "edit", docks: [{ zone: "left", surfaces: ["@a/look:looks", "@a/look:crop-tool", "@a/look:grade", "@a/look:status", "inspector"] }] }],
+      inspectors: [{ id: "inspector", title: "inspector.own", for: "item:clip", entries: [] }],
+      layouts: [{ name: "edit", docks: [{ zone: "left", surfaces: ["@a/look:looks", "@a/look:crop-tool", "@a/look:grade", "@a/look:status", "inspector", "@l/lay:inspector"] }] }],
     } as unknown as UiContributions;
     const r = rig([row("@a/look"), row("@l/lay")], new Map([...uisOf("@a/look"), ["@l/lay", lay]]));
-    // The console's set: the tool, the inspector and the status item are all served, yet none docks.
+    // The console's set: the tool, the inspectors and the status item are all served, yet none
+    // docks; bare `inspector` is still the kernel's.
     const a = await r.ask(P);
     expect(a.plugins.find((p) => p.id === "@l/lay")!.ui.layouts![0]!.docks[0]!.surfaces).toEqual(["@a/look:looks", "inspector"]);
     expect(a.skipped.map((s) => [s.surface, s.reason])).toEqual([
       ["@a/look:crop-tool", "surfaceAbsent"],
       ["@a/look:grade", "surfaceAbsent"],
       ["@a/look:status", "surfaceAbsent"],
+      ["@l/lay:inspector", "surfaceAbsent"],
     ]);
   });
 
