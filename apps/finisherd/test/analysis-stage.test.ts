@@ -2,8 +2,11 @@
 // registered once its analyzer's models are ready, versioned by the effective recipe, after
 // `pcm16m`, unregistered on disable (its jobs cancelled on the free path, its rows kept),
 // fetching models for default stages, and the `transcripts` catalog extension kept in step.
-import { rmSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { TRANSCRIPTS_EXTENSION, type TranscriptMatch } from "../src/analysis/catalog-ext.ts";
@@ -14,7 +17,7 @@ import { scanLibrary, setLibrary } from "../src/library/admin.ts";
 import { FREE_CODES, itemFates } from "../src/library/stage-outcome.ts";
 import { type TestStageKnobs, testStage } from "./library/support/stages.ts";
 import {
-  ACTOR, closeStageRigs, eventually, ID, MODEL, MODEL_B, pcmEntry, sleeping, writeWav, STAGE, STAGE_ANALYZER, type StageRig, stageRig, VERSION, WAIT,
+  ACTOR, closeStageRigs, eventually, holding, ID, MODEL, MODEL_B, pcmEntry, writeWav, STAGE, STAGE_ANALYZER, type StageRig, stageRig, VERSION, WAIT,
 } from "./support/analysis-stage-rig.ts";
 
 afterEach(closeStageRigs, 60_000);
@@ -380,14 +383,14 @@ describe("disable and removal", () => {
   test(
     "disable_mid_job_spends_no_attempt",
     async () => {
-      const rig = await stageRig({ analyzers: [{ ...STAGE_ANALYZER, defaults: sleeping(20_000, "released") }], files: ["a.wav"] });
+      const rig = await stageRig({ analyzers: [{ ...STAGE_ANALYZER, defaults: holding("released") }], files: ["a.wav"] });
       await rig.stages.start();
       const fa = await rig.fp("a.wav");
       const job = await eventually(() => jobsOf(rig, fa).find((j) => j.state === "running"));
       rig.setEnabled(false);
       const ended = await rig.live.t.wait(job.id, WAIT);
       expect(ended.state).toBe("cancelled");
-      // The job caught running is over: the next one need not sleep.
+      // The job caught running is over: the next one need not wait.
       rig.release("released");
       // Back to pending, no attempt spent.
       const pending = await eventually(async () => {
@@ -433,14 +436,14 @@ describe("disable and removal", () => {
     async () => {
       // `b.wav`'s job is caught running at the disable; registered again at another version, it resumes.
       let version = "1.31.0";
-      const rig = await stageRig({ analyzers: [{ ...STAGE_ANALYZER, models: [MODEL.id], defaults: sleeping(15_000, "released") }], models: [MODEL], ready: [MODEL.sha256], files: ["b.wav"], ort: () => version });
+      const rig = await stageRig({ analyzers: [{ ...STAGE_ANALYZER, models: [MODEL.id], defaults: holding("released") }], models: [MODEL], ready: [MODEL.sha256], files: ["b.wav"], ort: () => version });
       await rig.stages.start();
       const fb = await rig.fp("b.wav");
       const caught = await eventually(() => jobsOf(rig, fb).find((j) => j.state === "running"));
       rig.setEnabled(false);
       await eventually(async () => (await rig.row(fb))?.state === "stale");
       // Once the job caught running is over (cancelled by the disable, not finished), the resumed
-      // one need not sleep.
+      // one need not wait.
       const ended = await rig.live.t.wait(caught.id, WAIT);
       expect(ended.state).toBe("cancelled");
       rig.release("released");
@@ -727,7 +730,7 @@ describe("the re-check's fixes", () => {
       const evicted = new Set<string>();
       const runs = new Map<string, number>();
       const rig = await stageRig({
-        analyzers: [{ ...STAGE_ANALYZER, defaults: sleeping(T, "held") }],
+        analyzers: [{ ...STAGE_ANALYZER, defaults: holding("held") }],
         files: ["a.wav"],
         entriesFor: (fp) => (evicted.has(fp) ? [] : [pcmEntry(fp)]),
         pcm16m: (files) => {
@@ -778,4 +781,106 @@ describe("the re-check's fixes", () => {
     },
     T,
   );
+});
+
+describe("probe held() gate (#1028)", () => {
+  type HeldFn = (
+    ms: number | undefined,
+    release: string | undefined,
+    opts?: {
+      dir?: URL;
+      watchDir?: (dir: URL, opts: { signal: AbortSignal }, listener: () => void) => EventEmitter & { close?: () => void };
+    },
+  ) => Promise<void>;
+
+  const loadHeld = async (): Promise<HeldFn> => {
+    const mod = (await import(new URL("./fixtures/plugins/probe/main.mjs", import.meta.url).href)) as { held: HeldFn };
+    return mod.held;
+  };
+
+  const withTmpDir = async (f: (dir: string, dirUrl: URL) => Promise<void>) => {
+    const dir = mkdtempSync(join(tmpdir(), "fin-probe-held-"));
+    try {
+      await f(dir, pathToFileURL(`${dir}/`));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  test("returns at once when the release marker already exists without arming fs.watch", async () => {
+    const held = await loadHeld();
+    await withTmpDir(async (dir, dirUrl) => {
+      writeFileSync(join(dir, "released"), "");
+      let watchCalls = 0;
+      await held(undefined, "released", {
+        dir: dirUrl,
+        watchDir: () => {
+          watchCalls++;
+          throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
+        },
+      });
+      expect(watchCalls).toBe(0);
+    });
+  });
+
+  test("catches a release marker written while arming the watcher and closes it", async () => {
+    const held = await loadHeld();
+    await withTmpDir(async (dir, dirUrl) => {
+      let closed = 0;
+      await held(undefined, "released", {
+        dir: dirUrl,
+        watchDir: () => {
+          writeFileSync(join(dir, "released"), "");
+          return Object.assign(new EventEmitter(), { close: () => closed++ });
+        },
+      });
+      expect(closed).toBe(1);
+    });
+  });
+
+  test("falls back and opens when watcher setup throws ENOSPC", async () => {
+    const held = await loadHeld();
+    await withTmpDir(async (dir, dirUrl) => {
+      let opened = false;
+      const gate = held(undefined, "released", {
+        dir: dirUrl,
+        watchDir: () => {
+          throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
+        },
+      }).then(() => {
+        opened = true;
+      });
+      await new Promise<void>((r) => setImmediate(r));
+      expect(opened).toBe(false);
+      writeFileSync(join(dir, "released"), "");
+      await gate;
+      expect(opened).toBe(true);
+    });
+  });
+
+  test("falls back, cleans up, and opens when the watcher emits an error later", async () => {
+    const held = await loadHeld();
+    await withTmpDir(async (dir, dirUrl) => {
+      let closed = 0;
+      let watcher: (EventEmitter & { close: () => void }) | undefined;
+      let opened = false;
+      const gate = held(undefined, "released", {
+        dir: dirUrl,
+        watchDir: () => {
+          watcher = Object.assign(new EventEmitter(), { close: () => closed++ });
+          return watcher;
+        },
+      }).then(() => {
+        opened = true;
+      });
+      expect(watcher).toBeDefined();
+      watcher!.emit("error", Object.assign(new Error("ENOSPC"), { code: "ENOSPC" }));
+      expect(closed).toBe(1);
+      await new Promise<void>((r) => setImmediate(r));
+      expect(opened).toBe(false);
+      writeFileSync(join(dir, "released"), "");
+      await gate;
+      expect(opened).toBe(true);
+    });
+  });
 });
