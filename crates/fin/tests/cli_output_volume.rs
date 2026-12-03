@@ -3,7 +3,7 @@
 //! `--track` header that names only that track, effect ids in view lines, capped `NOT_FOUND`
 //! alternatives, `fin status` as a summary, and the scoped reads `fin track|asset|bin|effect ls`.
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use support::{assert_error, offline};

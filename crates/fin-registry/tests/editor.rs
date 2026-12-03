@@ -1,6 +1,6 @@
 //! The repository editor (8A Task 4a): publishing, immutability, rotation and keys.
 
-mod support;
+use crate::support;
 
 use fin_registry::editor::{PublicKey, RepoBuilder, Role, SigningKey};
 use support::tuf::Reg;

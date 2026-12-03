@@ -5,8 +5,8 @@
 //! `budget_200.txt` (refused under `CI`). The online tests run a test-hooks finisherd with
 //! `FIN_FONTS_OFFLINE=1`, so planned pins stay missing.
 
-mod minted;
-mod support;
+use crate::minted;
+use crate::support;
 
 use std::ffi::OsString;
 use std::path::PathBuf;

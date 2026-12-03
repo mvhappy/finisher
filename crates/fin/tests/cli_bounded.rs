@@ -5,7 +5,7 @@
 //! out, and the fix never re-runs `fin listen` (no finished-result cache: it would measure
 //! again). Against a scripted fake server.
 
-mod support;
+use crate::support;
 
 use std::time::Duration;
 

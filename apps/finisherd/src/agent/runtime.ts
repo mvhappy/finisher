@@ -230,10 +230,10 @@ export class Runtime extends RuntimeEngine {
    * 2–5 in Task 7's `openSession` (the root branch `agent.<role>-<n>` created as the starter,
    * whose actor and guard `meta` carries; the record; the credential; `idle`), then the first run.
    */
-  start(req: StartRequest, by: Principal, meta: CallMeta, parent?: Session, trigger?: "savedPrompt", reads?: ReadAt): Effect.Effect<{ session: Session; run?: Run; warnings: AgentWarning[] }, FinError> {
+  start(req: StartRequest, by: Principal, meta: CallMeta, parent?: Session, trigger?: "savedPrompt", reads?: ReadAt, agentCaller?: boolean): Effect.Effect<{ session: Session; run?: Run; warnings: AgentWarning[] }, FinError> {
     return attempt(async () => {
       this.#guard();
-      const plan = await this.deps.planner.plan(req, by, parent);
+      const plan = await this.deps.planner.plan(req, by, parent, agentCaller === true ? { agentCaller } : undefined);
       const child: ChildOpen | undefined = parent === undefined ? undefined : this.subagents.childOf(parent, { coWriter: req.coWriter === true, mode: plan.mode });
       // A child's budget is carved from its parent's remaining (7B Decision 22, `carve.ts`); the
       // parent's `Budget` puts its limits in the ledger first. Re-checked as the child is recorded.

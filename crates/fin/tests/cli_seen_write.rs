@@ -9,7 +9,7 @@
 //! (`MOVED_SINCE_SEEN`) is planned again once. The loop against a real server is
 //! `cli_seen_live.rs`.
 
-mod support;
+use crate::support;
 
 use std::io::Write;
 use std::process::Stdio;

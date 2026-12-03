@@ -3,7 +3,7 @@
 //! details type declares is a key the journal keeps (fin-core's `DETAIL_KEYS`; any other key is
 //! scrubbed to `other`).
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 use std::process::{ExitStatus, Output};

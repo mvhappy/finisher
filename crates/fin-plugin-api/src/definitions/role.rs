@@ -170,9 +170,10 @@ pub fn parse_role(json: &str) -> Result<Parsed<RoleDefinition>, Problem> {
     })
 }
 
-/// A spawnable role: a local name (a slug, resolved by the reader) or a qualified id
-/// (`@<publisher>/<pack>:<name>`, a role of another pack, checked at use, fc §3.2).
-fn spawn_name(v: &Value, at: &str) -> Check<()> {
+/// A name another definition gives (`spawn.roles`, `prompt.skills`): a local name (a slug: the
+/// role's own pack's role, or a topic that comes with the app) or a qualified id
+/// (`@<publisher>/<pack>:<name>`, another pack's, checked at use, fc §3.2).
+fn name_ref(v: &Value, at: &str) -> Check<()> {
     if v.as_str().is_some_and(|s| s.starts_with('@')) {
         let s = string(v, at, 1, 200)?;
         return match crate::content_ref::ContentRef::parse(s) {
@@ -198,7 +199,7 @@ fn check_role(v: &Value) -> Check<()> {
         .iter()
         .enumerate()
     {
-        slug(s, &index("prompt.skills", i))?;
+        name_ref(s, &index("prompt.skills", i))?;
     }
     let ceiling = one_of(&m["modeCeiling"], "modeCeiling", MODES)?;
     let default = one_of(&m["defaultMode"], "defaultMode", MODES)?;
@@ -250,7 +251,7 @@ fn check_role(v: &Value) -> Check<()> {
             .iter()
             .enumerate()
         {
-            spawn_name(r, &index("spawn.roles", i))?;
+            name_ref(r, &index("spawn.roles", i))?;
         }
         if let Some(n) = s.get("maxChildren") {
             int(n, "spawn.maxChildren", 1, 8)?;

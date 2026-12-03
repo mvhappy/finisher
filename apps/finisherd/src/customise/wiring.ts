@@ -89,7 +89,7 @@ export function customiseWiring(d: CustomiseWiringDeps): Customise {
       }
       return factsOf(report.manifest, templateNames(dir, report.manifest));
     },
-    prompts: (projectId, dir): PromptNames => promptNames(prompts.list(projectId, dir)),
+    prompts: (projectId, dir): PromptNames => promptNames(prompts.list(projectId, undefined, dir)),
     project: (projectId, dir) => projectFiles.layer(projectId, dir),
   });
   d.plugins.content.useLocal(packs.content());

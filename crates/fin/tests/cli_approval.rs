@@ -4,7 +4,7 @@
 //! deny or expiry; the allowed command then goes through once. Against a real `finisherd`
 //! (`support::agent_host`).
 
-mod support;
+use crate::support;
 
 use serde_json::json;
 use support::agent_host::AgentHost;

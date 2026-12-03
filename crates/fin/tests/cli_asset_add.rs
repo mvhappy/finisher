@@ -5,7 +5,7 @@
 //! `--licence` do not exist (no provenance); `fin asset update` commits `asset.update` and its
 //! refusals are `ASSET_UPDATE_INVALID` with Decision 11's reasons.
 
-mod support;
+use crate::support;
 
 use std::path::{Path, PathBuf};
 

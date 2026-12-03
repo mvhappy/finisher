@@ -1,7 +1,7 @@
 //! The plugin store (8A plan Task 8): commit re-checks the staged plan and tree, installs
 //! read-only and runs nothing; remove and the staging sweep.
 
-mod support;
+use crate::support;
 
 use std::fs;
 
