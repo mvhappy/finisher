@@ -55,7 +55,7 @@ export function receiptUrlOk(url: string): boolean {
   return m[3] === undefined || Number(m[3]) <= 65535;
 }
 
-const REFUSED_IN_URL = /[\s\p{Cc}\\\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/u;
+const REFUSED_IN_URL = /[\s\p{Cc}\\\u00AD\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\uFFF9-\uFFFB\u{E0000}-\u{E007F}]/u;
 
 const RECEIPT_KEYS: ReadonlySet<string> = new Set(["url", "id", "message"]);
 const DIRECTIONS: ReadonlySet<string> = new Set(["import", "export", "publish"]);
@@ -171,12 +171,12 @@ export function toFileOut(r: unknown, run: FileRun, stamp: (tx: FileTx) => FileT
       if (typeof receipt !== "object" || receipt === null || Array.isArray(receipt)) throw protocolError("a publish returned no {receipt}", { reason: "badResult" });
       const proto = Object.getPrototypeOf(receipt);
       if ((proto !== Object.prototype && proto !== null) || Object.keys(receipt).some((k) => !RECEIPT_KEYS.has(k))) throw schema("receipt", "the publish target's receipt is a plain object of url, id and message");
-      if ([receipt.url, receipt.id, receipt.message].some((t) => t !== undefined && typeof t !== "string")) throw schema("receipt", "the publish target's receipt holds text only");
-      const text = [receipt.url, receipt.id, receipt.message].reduce((n, t) => n + (typeof t === "string" ? Buffer.byteLength(t) : 0), 0);
-      if (text > MAX_RECEIPT_TEXT_BYTES) throw schema("receipt", "the publish target's receipt is over 4 KiB of text");
-      if (receipt.url !== undefined && !receiptUrlOk(receipt.url)) throw schema("receiptUrl", "the publish target's receipt url is not an https link");
-      // A copy of the checked fields: what is sent is what was checked.
+      // Each field read once (a getter or a proxy answers the check and the copy alike): what is sent is what was checked.
       const { url, id, message } = receipt;
+      if ([url, id, message].some((t) => t !== undefined && typeof t !== "string")) throw schema("receipt", "the publish target's receipt holds text only");
+      const text = [url, id, message].reduce((n, t) => n + (typeof t === "string" ? Buffer.byteLength(t) : 0), 0);
+      if (text > MAX_RECEIPT_TEXT_BYTES) throw schema("receipt", "the publish target's receipt is over 4 KiB of text");
+      if (url !== undefined && !receiptUrlOk(url)) throw schema("receiptUrl", "the publish target's receipt url is not an https link");
       return { direction: "publish", receipt: { ...(url === undefined ? {} : { url }), ...(id === undefined ? {} : { id }), ...(message === undefined ? {} : { message }) } };
     }
   }

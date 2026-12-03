@@ -243,13 +243,14 @@ describe("plugin.file v1", () => {
     expect(got).toHaveLength(1);
     // The refused answer stays on the row (a restart replays the hook), but no client is shown it.
     expect(wrong.result).toBeDefined();
-    const client = rpc({ engine: f.rig.engine } as TestEngine).as({ ...PERSON, scopes: [...SCOPES], projects: "*" } as Principal);
+    const client = rpc({ engine: f.rig.engine } as TestEngine).as({ ...PERSON, kind: "local", scopes: [...SCOPES], projects: "*", branches: "*", human: true } as Principal);
     for (const j of [wrong, garbled]) expect((await client.ok("jobs.get", { job: j.id })).result).toBeUndefined();
     expect((await client.ok("jobs.get", { job: ok.id })).result).toEqual({ committed: true });
     const raw = { ...wrong, state: "running" as const, result: { direction: "publish", receipt: { url: "javascript:x" } } };
     expect(checkedOnly(raw).result).toBeUndefined();
     expect(checkedOnly({ ...raw, state: "succeeded" }).result).toBeDefined();
-    expect(checkedOnly({ ...raw, family: "media", via: undefined } as JobView).result).toBeDefined();
+    const { via: _via, ...notPlugin } = raw;
+    expect(checkedOnly({ ...notPlugin, family: "media" }).result).toBeDefined();
   });
 
   test("link_or_non_regular_source_refused", async () => {

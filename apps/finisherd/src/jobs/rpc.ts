@@ -276,7 +276,7 @@ export function jobHandlers({ engine, guard, slots = new CallSlots(), heldRoots 
         Effect.flatMap(visible(engine, principalOf(options), job), () =>
           Effect.flatMap(engine.cancel(job), (v) =>
             v.state === "cancelled"
-              ? Effect.succeed(v)
+              ? shown(options)(v)
               : Effect.fail(finError("JOB_ENDED", `job ${job} had already ${v.state === "running" ? "passed its last cancellable phase" : `ended (${v.state})`}`, { job, state: v.state }, `fin job show ${job} shows how it ended`)),
           ),
         ),

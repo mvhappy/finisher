@@ -1,9 +1,10 @@
-// `plugin.file` v1 (8L Task 8, Decision 8): one diagnostics entry per `plugin.file.run`, whatever
-// its outcome. The plugin and the command go to fin-node raw (`recordPlugin`): it names the plugin
+// `plugin.file` v1 (8L Task 8, Decision 8): one diagnostics entry per `plugin.file.run` whose
+// command resolved, whatever its outcome (a run refused before, an unknown command or a chain
+// refusal, has none). The plugin and the command go to fin-node raw (`recordPlugin`): it names the plugin
 // by its `PluginRef` (named in the clear only when bundled, else keyed hash), keys the command as
 // the hash of `<plugin id>/<command>`, turns `txId` into an `IdRef`, and sizes go as log₂ buckets
 // (`log2Bucket`). No file names, no paths, no receipt text and no arguments ever reach the
-// journal. Nothing is built while the journal is off; a refused entry is logged, never thrown.
+// journal. No entry is built while the journal is off (the run's summary is, cheaply, by the caller); a refused entry is logged, never thrown.
 import type { PluginFileDirection, PluginFileOutcome } from "@finisher/core-types";
 import type { Journal } from "@finisher/fin-node";
 import { log2Bucket, pluginIdOf } from "../host/stats.ts";

@@ -77,7 +77,7 @@ fn refused_in_url(c: char) -> bool {
     c.is_whitespace()
         || c.is_control()
         || c == '\\'
-        || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+        || matches!(c, '\u{AD}' | '\u{61C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}' | '\u{E0000}'..='\u{E007F}')
 }
 
 /// The file the host staged in this job's `in/` before the process started.
@@ -227,7 +227,8 @@ impl<'de> Deserialize<'de> for FileReceipt {
             #[serde(default)]
             message: Option<String>,
         }
-        // A map only (no `visit_seq`), read field by field so a repeated key stays an error.
+        // A map only (no `visit_seq`), read field by field so a repeated key stays an error for a
+        // raw-JSON reader (the host's own path re-serializes a parsed object, one value a key).
         struct Object;
         impl<'de> serde::de::Visitor<'de> for Object {
             type Value = Fields;
