@@ -3,14 +3,13 @@
 Goal: #189 (7C Task 16): fill `fin_sandbox::status::READY` for the rows the cross-platform evidence supports.
 
 Status:
-- macOS: fin-sandbox tests, sandbox:suite, e2e hooks running (expect all four rows confirmed).
-- Linux: same suites to run on the Linux build host (rows confirmed only).
-- Windows: hook row needs p3b's Windows 11 run; worker waits on #870 (lane b); agent stays off (owner).
+- macOS 27 and Linux (kernel 6.8) suites all pass at 021103ad2; READY unchanged (all rows confirmed).
+- Windows hook: two p3b runs miss #190 (p95 229.5, 187.9 ms); row stays off. Recorded in status.rs, tests/status.rs, spec 7 §25.3/§27.6.
+- spawner_linux: node case resolved by process.execPath (mise shim fix).
 
-Next step: Linux run; send p3b the Windows hook recipe at the pushed SHA.
+Next step: merge integration, final verification (gates, land-plan test, fin-errors, fin-sandbox on Linux), independent review, report to lane a.
 
 Blockers/questions:
-- Owner: does `hook` stay on by default on macOS (#189 body)? Not decided here.
-- Windows hook: last run p95 167.5 ms vs #190's 100 ms; no launcher speed-up has landed since.
+- Owner: does `hook` stay on by default on macOS (#189)? Not decided here.
 
-Last verification: none yet on this branch.
+Last verification: macOS/Linux suites 2026-12-03 (see #189 summary).
