@@ -320,3 +320,34 @@ fn a_full_spelling_declared_removed_is_told_to_use_the_bare_name() {
     assert_eq!(r.details["changes"][0]["reason"], "notRemoved");
     assert!(r.fix.contains("bare command name"), "{}", r.fix);
 }
+
+#[test]
+fn file_commands_join_the_name_history() {
+    // File commands share the command namespace (8L Decision 1): the host's and the registry's
+    // record of a plugin's names holds them, without aliases, beside its commands.
+    let manifest = json!({
+        "version": "1.2.0",
+        "contributes": {
+            "commands": [{ "name": "tidy", "title": "t", "args": { "type": "object" } }],
+            "fileCommands": [
+                { "name": "import-srt", "title": "t", "direction": "import",
+                  "accepts": ["application/x-subrip"], "args": { "type": "object" } },
+                { "name": "export-edl", "title": "t", "direction": "export",
+                  "produces": ["text/x-edl"], "args": { "type": "object" } }
+            ]
+        }
+    });
+    let (version, commands) =
+        fin_plugin_api::command_history::commands_of_manifest(manifest.to_string().as_bytes())
+            .unwrap();
+    assert_eq!(version, v("1.2.0"));
+    let names: Vec<&str> = commands.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["tidy", "import-srt", "export-edl"]);
+    assert!(commands.iter().all(|c| c.aliases.is_empty()));
+    // Their names form sets as a command's do: a later version offering `import-srt` as the
+    // alias of another command would merge two sets, which is refused.
+    let sets = sets_of([commands.as_slice()]);
+    let next = cmds(&[("tidy", &[("import-srt", "live")])]);
+    let moved = repointed(&sets, &next);
+    assert_eq!(moved.len(), 1, "{moved:?}");
+}

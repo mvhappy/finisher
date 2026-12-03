@@ -60,6 +60,8 @@ pub mod models;
 pub mod param;
 #[path = "plugin.rs"]
 pub mod plugin;
+#[path = "plugin_file.rs"]
+pub mod plugin_file;
 #[path = "project.rs"]
 pub mod project;
 #[path = "read.rs"]
@@ -123,6 +125,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (fonts::ORDER, fonts::COMMANDS),
     (diagnostics::ORDER, diagnostics::COMMANDS),
     (plugin::ORDER, plugin::COMMANDS),
+    (plugin_file::ORDER, plugin_file::COMMANDS),
     (registry::ORDER, registry::COMMANDS),
     (job::ORDER, job::COMMANDS),
     (library::ORDER, library::COMMANDS),
@@ -169,6 +172,7 @@ pub const ROWS: &[&[Row]] = &[
     fonts::ROWS,
     diagnostics::ROWS,
     plugin::ROWS,
+    plugin_file::ROWS,
     registry::ROWS,
     job::ROWS,
     library::ROWS,
