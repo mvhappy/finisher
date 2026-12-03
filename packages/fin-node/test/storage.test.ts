@@ -1,10 +1,12 @@
 // Storage bindings (plan 4A Task 14): status, takeover, verify, rebuild, compact, txGet, the
 // maintenance thread and its events. Real clocks: a local folder polls every 2 s and exports
 // after 2 s, so a follower sees a commit within ~4–6 s.
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
 import { SCHEMA_VERSION } from "@finisher/core-types";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { Engine, type FinNodeError, type PatchesPage } from "../index.js";
@@ -399,26 +401,46 @@ describe("storage", { timeout: storageTimeout }, () => {
     expect(JSON.parse(await engine.commit(tx("tx-1", 0, [addAsset]))).rev).toBe(1);
   });
 
-  test("short calls during a long call answer ENGINE_BUSY at once, parking no pool thread (NODE-3)", async () => {
-    const engine = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
-    engine.holdNextLongCallForTest();
-    const verifying = engine.verify();
-    try {
-      await until(() => (engine.longCallHeldForTest() ? true : undefined), 3_000, "verify to hold");
-      await busyStatus(engine, "verify");
-      // A short call that parked for the store (the 250 ms wait NODE-3 removed) would hold one of
-      // the pool's threads for 250 ms each: 64 calls a thread take 16 s at the least that way, and
-      // fail the guard at half that; answered at once they take milliseconds even under load.
-      const pool = Math.max(1, Number(process.env.UV_THREADPOOL_SIZE) || 4);
-      const calls = Array.from({ length: 64 * pool }, () => rejection(engine.head("main")));
-      const answers = await within(Promise.all(calls), 8_000, `${calls.length} short calls`);
-      expect(answers.every((e) => e.code === "ENGINE_BUSY")).toBe(true);
-      expect(engine.longCallHeldForTest()).toBe(true);
-    } finally {
-      engine.releaseLongCallForTest();
-    }
-    expect(JSON.parse(await verifying).ok).toBe(true);
-  }, 30_000);
+  test("short calls during a long call answer ENGINE_BUSY at once, parking no pool thread (NODE-3)", () => {
+    // A short call that parked for the store (the 250 ms wait NODE-3 removed) would hold one of
+    // the pool's threads for 250 ms each: with the pool pinned to 2 threads (libuv reads
+    // UV_THREADPOOL_SIZE once per process, so the check runs in a child), 128 calls take 16 s at
+    // the least that way and fail the guard at half that; answered at once they take
+    // milliseconds even under load.
+    const script = `
+      const { Engine } = await import(${JSON.stringify(pathToFileURL(join(import.meta.dirname, "..", "index.js")).href)});
+      const engine = await Engine.create(process.env.SD, process.env.PD, "Demo", "30");
+      engine.holdNextLongCallForTest();
+      const verifying = engine.verify();
+      const out = {};
+      try {
+        const end = Date.now() + 3_000;
+        while (!engine.longCallHeldForTest() && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+        const calls = Array.from({ length: 128 }, () => engine.head("main").then(() => "answered", (e) => e.code));
+        let timer;
+        const late = new Promise((r) => (timer = setTimeout(() => r("late"), 8_000)));
+        out.codes = await Promise.race([Promise.all(calls), late]);
+        clearTimeout(timer);
+        out.held = engine.longCallHeldForTest();
+      } finally {
+        engine.releaseLongCallForTest();
+      }
+      out.verified = JSON.parse(await verifying).ok;
+      await engine.close();
+      console.log(JSON.stringify(out));
+    `;
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+      encoding: "utf8",
+      env: { ...process.env, UV_THREADPOOL_SIZE: "2", SD: serverData, PD: projectDir },
+      timeout: 60_000,
+    });
+    expect(r.status, r.stderr).toBe(0);
+    const out = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "");
+    expect(out.codes, "128 short calls did not answer within 8000 ms while verify was held").not.toBe("late");
+    expect(new Set(out.codes)).toEqual(new Set(["ENGINE_BUSY"]));
+    expect(out.held).toBe(true);
+    expect(out.verified).toBe(true);
+  }, 90_000);
 
   test("the daily backup due at open never makes a call ENGINE_BUSY", async () => {
     const engine = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
