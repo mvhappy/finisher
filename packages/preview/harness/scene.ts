@@ -1,4 +1,5 @@
-// Spec §14's playback scene for the harness (#860, `specs/scene.spec.ts`): a 1080p30 timeline of
+// Spec §14's playback scene for the harness (#860, `specs/scene.spec.ts`): a 1080p timeline (30 fps, or
+// 60 for the reference column's 60 fps row, #810) of
 // a 1080p clip read from its `1080` proxy, a second instance of it at half opacity over it, a
 // PNG, a checked SVG, a dotLottie graphic, and measured captions, built by `fin` alone against
 // the run's server. Every fixture is generated: the clip by `fin-codecs`' `make_fixture` (an AV1
@@ -17,7 +18,8 @@ import { e2e } from "./reel.ts";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 export const SCENE_SECONDS = 10;
-const FPS = 30;
+/** The scene's frame rates: 30, and the reference column's 60 (#810). */
+export type SceneFps = 30 | 60;
 
 /** The badge: a gradient, a stroked shape and text-free paths (an SVG the check passes). */
 const BADGE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="240" viewBox="0 0 480 240">
@@ -86,6 +88,7 @@ function storedZip(members: Array<[string, string]>): Buffer {
 const WORDS = Array.from({ length: SCENE_SECONDS * 2.5 }, (_, i) => ({ text: ["Morning", "light", "on", "the", "water"][i % 5]!, start: `${(i * 2) / 5}`, end: `${(i * 2 + 2) / 5}` }));
 
 export interface Scene {
+  fps: SceneFps;
   projectId: string;
   timeline: string;
   dir: string;
@@ -95,16 +98,17 @@ export interface Scene {
 
 const scenes = new Map<string, Promise<Scene>>();
 
-/** The scene, built once per server. */
-export function scene(h: RunningHarness): Promise<Scene> {
-  let s = scenes.get(h.origin);
-  if (s === undefined) scenes.set(h.origin, (s = buildScene(h)));
+/** The scene at `fps`, built once per server and rate. */
+export function scene(h: RunningHarness, fps: SceneFps = 30): Promise<Scene> {
+  const key = `${h.origin} ${fps}`;
+  let s = scenes.get(key);
+  if (s === undefined) scenes.set(key, (s = buildScene(h, fps)));
   return s;
 }
 
-/** The 1080p shot: `make_fixture` (AV1, 1920×1080, 30 fps) with a stereo tone. */
-function writeShot(path: string): void {
-  const args = ["run", "-q", "--locked", "--release", "-p", "fin-codecs", "--features", "testing", "--example", "make_fixture", "--", path, "--frames", String(SCENE_SECONDS * FPS), "--size", "1920x1080", "--rate", String(FPS), "--audio"];
+/** The 1080p shot: `make_fixture` (AV1, 1920×1080, at `fps`) with a stereo tone. */
+function writeShot(path: string, fps: SceneFps): void {
+  const args = ["run", "-q", "--locked", "--release", "-p", "fin-codecs", "--features", "testing", "--example", "make_fixture", "--", path, "--frames", String(SCENE_SECONDS * fps), "--size", "1920x1080", "--rate", String(fps), "--audio"];
   execFileSync("cargo", args, { cwd: repo, stdio: ["ignore", "ignore", "inherit"], timeout: 900_000 });
 }
 
@@ -115,18 +119,18 @@ function writeTestFont(name: string, path: string): void {
   execFileSync(process.execPath, ["--input-type=module", "-e", script, fixture, name, path], { stdio: ["ignore", "ignore", "inherit"], timeout: 120_000 });
 }
 
-async function buildScene(h: RunningHarness): Promise<Scene> {
+async function buildScene(h: RunningHarness, fps: SceneFps): Promise<Scene> {
   // No network: background font fetching off (the face is the project's own asset).
   const settingsPath = join(h.serverData, "settings.json");
   const settings = JSON.parse(readFileSync(settingsPath, "utf8")) as Record<string, unknown>;
   writeFileSync(settingsPath, JSON.stringify({ ...settings, fonts: { autoFetch: false } }));
   const { writeFixtureOf } = await e2e();
-  const dir = join(h.projectRoot, "scene");
-  h.fin(["project", "create", dir, "--name", "Scene"], { cwd: h.projectRoot });
+  const dir = join(h.projectRoot, fps === 30 ? "scene" : `scene-${fps}`);
+  h.fin(["project", "create", dir, "--name", `Scene ${fps}`, "--rate", String(fps)], { cwd: h.projectRoot });
   const f = (args: string[]) => h.fin(args, { cwd: dir }) as Record<string, any>;
   const tracks = ["caption", "video", "video", "video", "video"].map((kind) => f(["track", "add", "--kind", kind]).bindings.$track as string);
   const [captionTrack, pip, pngTrack, svgTrack, lottieTrack] = tracks as [string, string, string, string, string];
-  writeShot(join(dir, "shot.mp4"));
+  writeShot(join(dir, "shot.mp4"), fps);
   await writeFixtureOf("png", join(dir, "logo.png"));
   writeFileSync(join(dir, "spinner.lottie"), storedZip([["manifest.json", JSON.stringify({ version: "1.0", generator: "finisher harness", animations: [{ id: "main" }] })], ["animations/main.json", JSON.stringify(SPINNER)]]));
   writeFileSync(join(dir, "badge.svg"), BADGE_SVG);
@@ -157,5 +161,5 @@ async function buildScene(h: RunningHarness): Promise<Scene> {
   if (captions.length === 0) throw new Error(`the caption import made no caption items: ${JSON.stringify(imported)}`);
   // The shot's proxies (the player reads `1080`; its Opus track is the `540`'s), made before playing.
   f(["media", "proxy", shot]);
-  return { projectId, timeline: tl.id, dir, items: { clips: [clip1, clip2], png: image, svg: badge, graphic, captions } };
+  return { fps, projectId, timeline: tl.id, dir, items: { clips: [clip1, clip2], png: image, svg: badge, graphic, captions } };
 }
