@@ -86,7 +86,7 @@ describe("an installed pack's facts", () => {
     mkdirSync(dir);
     mkdirSync(outside);
     writeFileSync(join(outside, "reel.json"), JSON.stringify({ name: "planted" }));
-    writeFileSync(join(dir, "finisher-plugin.json"), "{}");
+    writeFileSync(join(dir, "finisher-plugin.json"), JSON.stringify({ contributes: { formatTemplates: ["templates/reel.json"] } }));
     linkDir(outside, join(dir, "templates"));
     const v = validated();
     await expect(installedFacts(dir, v.validate, "@acme/pack")).rejects.toThrow(/templates is a link/);
@@ -97,6 +97,7 @@ describe("an installed pack's facts", () => {
     const real = join(tmp, "real-store");
     mkdirSync(join(real, "templates"), { recursive: true });
     writeFileSync(join(real, "templates", "reel.json"), JSON.stringify({ name: "reel" }));
+    writeFileSync(join(real, "finisher-plugin.json"), JSON.stringify({ contributes: { formatTemplates: ["templates/reel.json"] } }));
     const dir = join(tmp, "store");
     linkDir(real, dir);
     const v = validated();
@@ -105,5 +106,24 @@ describe("an installed pack's facts", () => {
     // The same folder reached without a link: read, the template named.
     await expect(installedFacts(real, v.validate, "@acme/pack")).resolves.toBeDefined();
     expect(v.calls).toEqual([real]);
+  });
+
+  test("a link the manifest never names (a developer's node_modules) is left alone", async () => {
+    const dir = join(tmp, "dev");
+    mkdirSync(join(dir, "templates"), { recursive: true });
+    mkdirSync(join(tmp, "elsewhere"));
+    writeFileSync(join(dir, "templates", "reel.json"), JSON.stringify({ name: "reel" }));
+    writeFileSync(join(dir, "finisher-plugin.json"), JSON.stringify({ contributes: { formatTemplates: ["templates/reel.json"] } }));
+    linkDir(join(tmp, "elsewhere"), join(dir, "node_modules"));
+    const v = validated();
+    const facts = await installedFacts(dir, v.validate, "@acme/dev");
+    expect(v.calls).toEqual([dir]);
+    expect(JSON.stringify(facts)).toContain("reel");
+  });
+
+  test("a store folder that is not there is the pack's problem, PLUGIN_MANIFEST_INVALID", async () => {
+    const v = validated();
+    await expect(installedFacts(join(tmp, "gone"), v.validate, "@acme/pack")).rejects.toMatchObject({ code: "PLUGIN_MANIFEST_INVALID", message: expect.stringMatching(/pack folder is not there/) });
+    expect(v.calls).toEqual([]);
   });
 });

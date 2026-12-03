@@ -30,7 +30,7 @@ import { Effect } from "effect";
 import { Enablement, refusal, staleRecommendations } from "./offered.ts";
 import { stagingDir } from "./confined.ts";
 import { factsOf, LocalPacks, type PackFacts, type PackRow, templateNames } from "./local-packs.ts";
-import { linkFreeTree } from "./package-files.ts";
+import { referencedTree } from "./package-files.ts";
 import { layerFiles } from "./paths.ts";
 import { ProjectFiles } from "./project-file.ts";
 import { LayerSources, type PromptNames } from "./sources.ts";
@@ -57,20 +57,21 @@ async function validated(dir: string, source: Parameters<typeof validateManifest
 }
 
 /**
- * An installed pack's facts from its store folder `dir`: no link anywhere in the folder (the
- * folder itself included) before the validator reads it, its template names read through no link,
- * and the folder unchanged after (`package-files.ts`). The native validator opens files by path
- * and follows a link, so a linked `templates/` or pack folder is refused before it runs.
+ * An installed pack's facts from its store folder `dir`: what the validator reads there (the
+ * folder, its manifest and the paths the manifest names) is no link before it runs, its template
+ * names are read through no link, and that is unchanged after (`package-files.ts`). The native
+ * validator opens files by path and follows a link, so a linked `templates/` or pack folder is
+ * refused before it runs. A refusal is the pack's problem, `PLUGIN_MANIFEST_INVALID`.
  */
 export async function installedFacts(dir: string, validate: (dir: string) => Promise<ValidationReport>, id: string): Promise<PackFacts> {
-  const before = linkFreeTree(dir);
+  const before = referencedTree(dir);
   const report = await validate(dir);
   if (!report.ok || report.manifest == null) {
     const first = (report.errors ?? [])[0];
     throw Object.assign(new Error(first?.message ?? `${id}'s manifest does not validate`), { code: first?.code ?? "PLUGIN_MANIFEST_INVALID" });
   }
   const facts = factsOf(report.manifest, templateNames(dir, report.manifest));
-  if (linkFreeTree(dir) !== before) throw new Error(`${id}'s store folder changed while read`);
+  if (referencedTree(dir) !== before) throw Object.assign(new Error(`${id}'s package changed while read`), { code: "PLUGIN_MANIFEST_INVALID" });
   return facts;
 }
 
