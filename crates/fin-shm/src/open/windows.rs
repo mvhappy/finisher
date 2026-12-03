@@ -35,15 +35,15 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Component, Path, Prefix};
 
 use windows_sys::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, ERROR_NOT_SAME_DEVICE, ERROR_SHARING_VIOLATION, GENERIC_READ,
-    GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
+    ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_NOT_SAME_DEVICE, ERROR_SHARING_VIOLATION,
+    GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateDirectoryW, CreateFileW, DELETE,
     FILE_ATTRIBUTE_DEVICE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FILE_TYPE_DISK, GetFileInformationByHandle, GetFileType,
+    FILE_NAME_NORMALIZED, FILE_NAME_OPENED, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TYPE_DISK, GetFileInformationByHandle, GetFileType,
     GetFinalPathNameByHandleW, MOVEFILE_WRITE_THROUGH, MoveFileExW, OPEN_EXISTING,
 };
 
@@ -291,9 +291,30 @@ fn check_final_path(h: &OwnedHandle, walked: &[u16]) -> Result<(), Fail> {
     }
 }
 
-/// The handle's final path (`GetFinalPathNameByHandleW`, normalised, with the DOS volume name).
+/// The handle's final path (`GetFinalPathNameByHandleW`, with the DOS volume name): normalised,
+/// or, where that query is refused (`ERROR_ACCESS_DENIED`), the name the file was opened by.
+///
+/// A contained worker on GitHub's Windows runner opened its job directory but was refused the
+/// normalised name (#870), which a Windows 11 PC answers. The opened name serves every check
+/// here: it is the name after Windows followed any reparse point on the way (a junction or
+/// symlink above the file gives its target's path, `Link` as before) and is spelled as on disk
+/// (measured on Windows 11, `spelling.rs`); it is taken at the open, so a rename after it is
+/// not seen, which the normalised name taken a moment later would see only by luck. Any other
+/// failure stands, and so does the opened query's own refusal.
 fn final_path(h: &impl AsRawHandle) -> Result<Vec<u16>, Fail> {
-    final_path_with(h, FILE_NAME_NORMALIZED)
+    match final_path_with(h, FILE_NAME_NORMALIZED) {
+        Err(f) if denied(&f) => final_path_with(h, FILE_NAME_OPENED).map_err(|g| Fail {
+            message: format!("normalised: {}; as opened: {}", f.message, g.message),
+            ..g
+        }),
+        r => r,
+    }
+}
+
+fn denied(f: &Fail) -> bool {
+    f.cause
+        .as_ref()
+        .is_some_and(|e| e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32))
 }
 
 /// [`final_path`] with `flags` (`FILE_NAME_NORMALIZED` or `FILE_NAME_OPENED`; the DOS volume

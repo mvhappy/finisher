@@ -73,9 +73,8 @@ impl Drop for TempEnv {
 /// The temp folder in its long form for this test: what server data, jobs and sources are made
 /// in. `finisherd` hands a worker every path as the file system spells it (`canonicalServerData`,
 /// the native real path); a hosted runner's `TEMP` is the 8.3 `C:\Users\RUNNER~1\…`. A contained
-/// worker handed that spelling fails (#870): on the runner `fin-shm` refused the job directory
-/// (access denied), on a PC `fin-library` refused a source whose final path is not the path it
-/// was handed (`link`). The same rule as the TS tests' `longTmpdir` (#228).
+/// worker handed that spelling fails: `fin-library` refuses a source whose final path is not the
+/// path it was handed (`link`, by design). The same rule as the TS tests' `longTmpdir` (#228).
 fn long_temp() -> TempEnv {
     let real = std::fs::canonicalize(std::env::temp_dir()).unwrap();
     let s = real
@@ -405,7 +404,7 @@ fn look_and_thumbs_run_in_the_media_container_with_identical_bytes() {
     }
 }
 
-/// The CI failure of #870 on any PC: the temp folder reached through an 8.3 alias. The harness
+/// A hosted runner's `TEMP` on any PC: the temp folder reached through an 8.3 alias. The harness
 /// takes its long form (`long_temp`), as `finisherd` takes server data's, so the contained worker
 /// is handed no alias; without it the run failed (on a Windows 11 PC, a source refused as a
 /// link, `ORIGINALS_MISSING`).

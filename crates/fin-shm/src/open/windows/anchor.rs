@@ -124,20 +124,11 @@ fn open_dir(full: &[u16]) -> Result<(OwnedHandle, (u64, u64)), Fail> {
     }
 }
 
-/// `f`, the failed final-path query of the job directory `full`, saying so (an open that fails
-/// keeps its own message, so a report tells the two apart). A path through an 8.3 alias
-/// (`RUNNER~1`, a hosted runner's `TEMP`) gets a hint: the host hands a worker every path in its
-/// long form, which a contained worker cannot look up itself (#870).
-fn unresolved(f: Fail, full: &[u16]) -> Fail {
-    let alias = full.contains(&u16::from(b'~'));
-    let hint = if alias {
-        "; a path through an 8.3 short name cannot be resolved inside an AppContainer: the host \
-         must hand the worker its long form"
-    } else {
-        ""
-    };
+/// `f`, the failed final-path query of the job directory, saying so: an open that fails keeps
+/// its own message, so a report tells the two apart (#870).
+fn unresolved(f: Fail) -> Fail {
     Fail {
-        message: format!("its final path: {}{hint}", f.message),
+        message: format!("its final path: {}", f.message),
         ..f
     }
 }
@@ -152,7 +143,7 @@ pub(crate) fn record(root: &Path) -> Result<PathBuf, Fail> {
     }
     let full = segments.iter().fold(volume, |acc, s| join(&acc, s));
     let (h, id) = open_dir(&full)?;
-    let canonical = final_path(&h).map_err(|f| unresolved(f, &full))?;
+    let canonical = final_path(&h).map_err(unresolved)?;
     let k = key(&canonical);
     let mut anchors = ANCHORS.lock().unwrap_or_else(|e| e.into_inner());
     anchors.retain(|a| a.key != k);
