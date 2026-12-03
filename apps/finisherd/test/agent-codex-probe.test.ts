@@ -8,7 +8,8 @@
 // plugins, apps and MCP servers pass; only what the agent could have written, Finisher's flags
 // and the `off` features are checked. Processes are
 // `fake-codex` through a host sandbox (`direct`); `real_binary_passes_predicate` runs the pinned
-// binary unsigned when `.cache/codex` holds it.
+// binary unsigned when `.cache/codex` holds it (`pnpm codex:pin`, a dev/CI tool: CI sets
+// FIN_REQUIRE_CODEX_PIN=1, and nothing else fetches it, #874).
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1216,8 +1217,8 @@ describe("review fixes", () => {
 // ---- the real binary ----
 
 describe("the pinned binary", () => {
-  // Skipped without the cached binary, unless FIN_REQUIRE_SERVER=1 (then a missing binary fails).
-  test.skipIf(!existsSync(REAL) && !REQUIRE_FAKE)(
+  // Skipped without the cached binary, unless FIN_REQUIRE_CODEX_PIN=1 (CI: then a missing binary fails).
+  test.skipIf(!existsSync(REAL) && process.env.FIN_REQUIRE_CODEX_PIN !== "1")(
     "real_binary_passes_predicate",
     async () => {
       // Unsigned: a throwaway host home, no auth.json, the parent environment PATH and LANG only.

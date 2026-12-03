@@ -289,7 +289,8 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
         // The CLI process alone runs on the user's own home (plan 7D Task 19, spec §8.6.3).
         // Again just before the spawn, after the probe's and the policy's awaits (spec 7 §4.5).
         yield* attempt(() => checkProbed(CLAUDE_SPEC, binary, d.identity));
-        const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead, cliHome: true });
+        // And as the spawn's last step before the exec, after its own awaits (review of ec8451e37).
+        const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead, cliHome: true, beforeExec: () => void checkProbed(CLAUDE_SPEC, binary, d.identity) });
         // Decision 17: recorded before the instance takes any work, or killed and refused.
         const child = yield* tracked(dir, instance, spawned, () => ({ cli: usage.cliTotals(), offset: usage.offset, charged }), () => usage.lastIsError());
         pid = child.pid;

@@ -81,8 +81,8 @@ export function codexSpec(arch: string = process.arch, readHead: (p: string) => 
     shimNative: (shim, isFile) => codexPackageNative(win32.join(win32.dirname(shim), "node_modules", "@openai", "codex"), "win32", arch, isFile),
     // `…/@openai/codex/bin/codex.js`, resolved from `bin/codex` (a link), or a shell shim that
     // starts it (pnpm's and mise's `node_modules/.bin/codex`); any other file is native.
-    posixNative: (real, isFile) => {
-      const os = process.platform === "win32" ? "linux" : process.platform;
+    // The search's platform, not this process's (a test searching a Linux layout on macOS).
+    posixNative: (real, isFile, os) => {
       if (posix.extname(real) === ".js") {
         if (posix.basename(posix.dirname(real)) !== "bin") return undefined;
         return codexPackageNative(posix.dirname(posix.dirname(real)), os, arch, isFile);

@@ -12,6 +12,7 @@ import * as m_jobs from "../rpc/jobs.ts";
 import * as m_library from "../rpc/library.ts";
 import * as m_media from "../rpc/media.ts";
 import * as m_models from "../rpc/models.ts";
+import * as m_plugin_files from "../rpc/plugin-files.ts";
 import * as m_plugins from "../rpc/plugins.ts";
 import * as m_presence from "../rpc/presence.ts";
 import * as m_project from "../rpc/project.ts";
@@ -34,6 +35,7 @@ export const FEATURE_RPCS = [
   ...m_library.RPCS,
   ...m_media.RPCS,
   ...m_models.RPCS,
+  ...m_plugin_files.RPCS,
   ...m_plugins.RPCS,
   ...m_presence.RPCS,
   ...m_project.RPCS,
@@ -57,6 +59,7 @@ export const FEATURE_RULES = {
   ...m_library.RULES,
   ...m_media.RULES,
   ...m_models.RULES,
+  ...m_plugin_files.RULES,
   ...m_plugins.RULES,
   ...m_presence.RULES,
   ...m_project.RULES,
@@ -80,6 +83,7 @@ export const FEATURE_STREAMS: ReadonlyArray<string> = [
   ...m_library.STREAMS,
   ...m_media.STREAMS,
   ...m_models.STREAMS,
+  ...m_plugin_files.STREAMS,
   ...m_plugins.STREAMS,
   ...m_presence.STREAMS,
   ...m_project.STREAMS,

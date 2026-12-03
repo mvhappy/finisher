@@ -55,6 +55,7 @@ import type { ReachAsk } from "./analysis/reach.ts";
 import { analysisRunsOf } from "./analysis/run-wiring.ts";
 import { analysisRpcsLive, modelsLive } from "./analysis/wiring.ts";
 import { cataloguedIn, fingerprintReach, liveMatchIn } from "./analysis/reach.ts";
+import { PluginFilesTag } from "./plugins/files/service.ts";
 import { PluginCommandsTag } from "./plugins/host/command-rpc.ts";
 import { SvgChecksTag } from "./media/svg-check.ts";
 import { TemplateChecksTag } from "./media/template-check.ts";
@@ -105,6 +106,8 @@ export const makeHandlerCtx = Effect.gen(function* () {
   const capTokens = yield* CapTokensTag;
   // Plugin commands (sp8b Task 9): served only where the plugin host runs.
   const pluginCommands = Option.getOrUndefined(yield* Effect.serviceOption(PluginCommandsTag));
+  // File commands (8L Task 7), served where the plugin host runs too.
+  const pluginFiles = Option.getOrUndefined(yield* Effect.serviceOption(PluginFilesTag));
   // `media.svgCheck`'s verdicts (6D Decision 13): served where the job engine runs media checks.
   const svgChecks = Option.getOrUndefined(yield* Effect.serviceOption(SvgChecksTag));
   const templateChecks = Option.getOrUndefined(yield* Effect.serviceOption(TemplateChecksTag)); // 6D Decision 17
@@ -252,7 +255,7 @@ export const makeHandlerCtx = Effect.gen(function* () {
   const analysis = yield* analysisRpcsLive({ guard, reach: reachOf, runsOf, assets: (projectId, branch) => Effect.map(registry.snapshot(projectId, branch), (s) => ((s.project as { assets?: Record<string, { fingerprint?: unknown }> } | null)?.assets ?? {})) });
   return {
     registry, fonts, diagnostics, connections, handshake, audit, plugins, engine, tickets, everyConnection, credentials, library, jobEngine, agents,
-    agentRuntime, reviews, environment, pairing, deviceAccess, remoteListener, mediaCache, capTokens, pluginCommands, svgChecks, templateChecks, customise,
+    agentRuntime, reviews, environment, pairing, deviceAccess, remoteListener, mediaCache, capTokens, pluginCommands, pluginFiles, svgChecks, templateChecks, customise,
     placing, admin, principalOf, guard, withMeta, withCredential, auditAs, ownerRevoke, mediaDeps, mediaProxy, vetted, capabilitiesOf, proxiesOf,
     ownerOf, projects, reach, workspace, hooks, policies, agentAsk, defaultBranchOf, chained, models, analysis, ingest,
   };

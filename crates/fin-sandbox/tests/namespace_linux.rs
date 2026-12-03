@@ -93,6 +93,7 @@ impl Tree {
             cli_home: vec![],
             secret_files: vec![],
             cli_tmp: None,
+            program: None,
             toolchains: self.toolchains(),
             server_data: self.p("data"),
             home: self.p("home"),

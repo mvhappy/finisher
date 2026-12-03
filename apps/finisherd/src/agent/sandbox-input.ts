@@ -6,7 +6,7 @@ import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
 import type { FinError, Harness } from "@finisher/contracts";
 import type { AgentInput, FinEndpoint } from "@finisher/core-types";
-import { sandboxAgentCheck, type sandboxAgentDenyRead, type sandboxAgentGrants } from "@finisher/fin-node";
+import { sandboxAgentCheck, type sandboxAgentDenyEntries, type sandboxAgentGrants } from "@finisher/fin-node";
 import type { Effect } from "effect";
 import { canonicalEndpoint } from "../auth/crypto.ts";
 import { finError } from "../errors.ts";
@@ -45,6 +45,12 @@ export interface SpawnOptions {
    * A sandbox without a CLI home (the probe's, a built-in harness) refuses it.
    */
   readonly cliHome?: true;
+  /**
+   * Called as the last step before the process is started, after every await of the spawn (the
+   * cwd, the extra reads and their grants): a throw refuses the start (review of ec8451e37, #874:
+   * the CLI file is the one detection checked; `checkProbed`).
+   */
+  readonly beforeExec?: () => void;
 }
 
 export interface SessionSandbox {
@@ -147,8 +153,8 @@ export interface SessionSandboxDeps extends UserToolchainDeps {
   readonly allowPipe?: (sid: string) => void;
   /** The ACEs a launch needs (default: fin-node's `sandboxAgentGrants`). */
   readonly agentGrants?: typeof sandboxAgentGrants;
-  /** The profile's deny-read list for the unconfined guard (default: fin-node's `sandboxAgentDenyRead`). */
-  readonly agentDenyRead?: typeof sandboxAgentDenyRead;
+  /** The profile's deny entries for the unconfined guard (default: fin-node's `sandboxAgentDenyEntries`). */
+  readonly agentDenyEntries?: typeof sandboxAgentDenyEntries;
   /** A container's SID by name (default: fin-node's `sandboxContainerSid`; tests). */
   readonly containerSid?: (name: string) => string | null;
   /** The open scopes per session owner (default: one per broker). */

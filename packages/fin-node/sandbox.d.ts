@@ -34,14 +34,47 @@ export declare function sandboxToolchainBase(): string[];
  * home, the project or a denied path (`fin_sandbox::profile::user_toolchains`). Empty off Linux.
  */
 export declare function sandboxUserToolchains(input: AgentInput, path: readonly string[]): string[];
+/** One entry of a path's own extended ACL, as read. */
+export interface PathAclEntry {
+  /** `ACL_EXTENDED_ALLOW` 1, `ACL_EXTENDED_DENY` 2; anything else as read. */
+  readonly tag: number;
+  /** The principal's UUID (upper case), `null` when the entry names none. */
+  readonly qualifier: string | null;
+  /** The entry's whole `acl_permset_mask_t`: 1<<2 write/add a file, 1<<4 delete, 1<<5 append/add a folder, 1<<6 delete a child, 1<<12 write the ACL, 1<<13 change the owner, … */
+  readonly perms: number;
+}
+
+/** A path's own node and its extended ACL, read from one open descriptor. */
+export interface PathAclRead {
+  readonly dev: number;
+  readonly ino: number;
+  readonly entries: PathAclEntry[];
+}
+
+/**
+ * The node `path` names itself (a link's own) and its extended ACL, both from one descriptor
+ * (`O_EVTONLY|O_SYMLINK`, `fstat`, `acl_get_fd_np`): no entries only when it has none; throws
+ * when it cannot be opened or its ACL read. macOS only: throws elsewhere.
+ */
+export declare function pathAcl(path: string): PathAclRead;
+
 /**
  * Every mount point of this host (macOS: `getfsstat(MNT_NOWAIT)`'s `f_mntonname`), for the
  * CLI-home guard's search check (review 7D codexo-16 A1). Throws where the table cannot be read,
  * and on any OS but macOS (finisherd reads Linux's table itself; Windows needs none).
  */
 export declare function mountPoints(): string[];
-/** The `agent` profile's deny-read list for a session input on `os` ("linux"/"macos"/"windows", or Node's "darwin"/"win32"), before a CLI's own home is lifted; throws for any other OS (owner 2026-11-15). */
+/** The `agent` profile's deny-read list for a session input on this host's `os` ("linux"/"macos"/"windows", or Node's "darwin"/"win32"), before a CLI's own home is lifted. Throws (`InvalidArg`) for another OS, a path this host cannot name (relative, another OS's) or a deny that cannot be resolved (owner 2026-11-15, #874). */
 export declare function sandboxAgentDenyRead(os: string, input: AgentInput): string[];
+
+/** The kind of entry a deny path comes from (`fin_sandbox::profile::DenySource`). */
+export type DenySource = "serverData" | "sensitive" | "cliHome" | "secretFile" | "claudeProject";
+
+/** `sandboxAgentDenyRead` with each path's kind of entry, each `(path, source)` once: the unconfined guard leaves the CLI-home rule only `cliHome` entries (#874). Throws as that does. */
+export declare function sandboxAgentDenyEntries(os: string, input: AgentInput): { path: string; source: DenySource }[];
+
+/** @internal `test-hooks` builds only: another OS's deny entries as written, nothing checked against this host nor resolved (a stubbed Windows on a POSIX host). */
+export declare const sandboxAgentDenyEntriesAsWrittenForTest: typeof sandboxAgentDenyEntries | undefined;
 
 /** `null` when `fin-sandbox` builds an `agent` policy from `input`, else why not. Plan 7C Task 11. */
 export declare function sandboxAgentCheck(input: AgentInput): string | null;
