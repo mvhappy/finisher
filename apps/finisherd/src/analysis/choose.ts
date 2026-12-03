@@ -150,6 +150,14 @@ export function offeredFor(projectId: string | undefined): Effect.Effect<{ reado
   });
 }
 
+/**
+ * Why a plugin's analyzer may not run for `projectId` now (the installed offer; none installed:
+ * nothing is refused). The library stage (no project) and a plugin's own `job.submit` ask it.
+ */
+export function analyzerRefusal(projectId: string | undefined): Effect.Effect<(pluginId: string) => FinError | undefined, FinError> {
+  return Effect.suspend(() => (offer === undefined ? Effect.succeed(() => undefined) : offer(projectId)));
+}
+
 /** Decision 19's choice for `projectId`'s analyzers (frozen interface; `named`: the request's `analyzer`). */
 export function chooseAnalyzer(kind: string, language: string | undefined, projectId?: string, named?: string): Effect.Effect<AnalyzerRow, FinError> {
   return Effect.flatMap(offeredFor(projectId), ({ rows, refused }) => {
