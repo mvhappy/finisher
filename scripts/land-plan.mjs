@@ -94,6 +94,7 @@ export const CLIENT_GATE_ENTRIES = ["land-client-gates", "check-client-gates", "
 /** The plugin tooling, tested as one cargo call (one feature resolution) and two conformance runs. */
 export const PLUGIN_CRATES = ["fin-plugin-test", "fin-plugin-cli", "example-rust-tools", "fin-plugin-sdk"];
 export const PLUGIN_TS_DIR = "examples/plugins/ts-tools/";
+export const PLUGIN_CONTENT_DIR = "examples/plugins/agent-content/";
 export const PLUGIN_TS_PACKAGE = "@finisher/plugin-sdk";
 /** CI's own lines for crates whose `test-hooks`/`testing` must not unify into the default members' build. */
 export const SEPARATE_LINES = {
@@ -247,6 +248,7 @@ export function select({ changed, crates, packages, refs = [], patched = {}, sub
       flags.plugins = true;
       ts.add(PLUGIN_TS_PACKAGE);
     }
+    if (under(f, PLUGIN_CONTENT_DIR)) flags.plugins = true;
     const c = owner(f, crates);
     if (c) rust.add(c.name);
     if (c && lintInput(f)) flags.rustChanged = true;
@@ -411,6 +413,7 @@ export function steps(sel, { crates, packages, changed = [], typed = [] }, { sco
       `cargo test --release ${PLUGIN_CRATES.map((n) => `-p ${n}`).join(" ")}`,
       '"$CARGO_TARGET_DIR/release/fin-plugin" test examples/plugins/rust-tools --profile command --exec "$CARGO_TARGET_DIR/release/rust-tools"',
       '"$CARGO_TARGET_DIR/release/fin-plugin" test examples/plugins/ts-tools --profile command',
+      '"$CARGO_TARGET_DIR/release/fin-plugin" test examples/plugins/agent-content --profile content',
     ].join(" && "));
   }
   return out.map((s) => ({ ...s, run: s.run.replaceAll("cargo test --release", "cargo test --no-fail-fast --release") }));

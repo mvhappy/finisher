@@ -169,6 +169,7 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then exe=".exe"; fi
           target/release/fin-plugin$exe test examples/plugins/rust-tools --profile command --exec target/release/rust-tools$exe
           target/release/fin-plugin$exe test examples/plugins/ts-tools --profile command
+          target/release/fin-plugin$exe test examples/plugins/agent-content --profile content
       - name: Codecs and platform codecs (the fixture writers behind the `testing` feature; needs cmake, nasm on x86_64, the submodules)
         if: ${{ !cancelled() }}
         # The OS backends' tests (VideoToolbox on macOS, Media Foundation on Windows) are compiled

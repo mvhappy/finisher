@@ -299,10 +299,11 @@ test("CI's separate lines, clippy's test-hooks lines and the plugin tooling run 
   assert.equal(cmd(run(["crates/fin-jobhost/src/lib.rs"]), "clippy"), [...CLIPPY_LINES, CLIPPY_HOOK_LINES["fin-jobhost"]].join(" && "));
   const reg = run(["crates/fin-registry/src/atomic.rs"]);
   assert.deepEqual(names(reg).slice(-3), ["rust tests", "doc tests", "rust fin-registry"]);
-  for (const f of ["crates/fin-plugin-sdk/src/lib.rs", "examples/plugins/rust-tools/src/main.rs", "examples/plugins/ts-tools/src/plugin.ts", "packages/plugin-sdk/src/index.ts"]) {
+  for (const f of ["crates/fin-plugin-sdk/src/lib.rs", "examples/plugins/rust-tools/src/main.rs", "examples/plugins/ts-tools/src/plugin.ts", "examples/plugins/agent-content/roles/pacer.json", "packages/plugin-sdk/src/index.ts"]) {
     const p = run([f]);
     assert.ok(names(p).includes("plugin conformance"), f);
     assert.match(cmd(p, "plugin conformance"), /cargo test --no-fail-fast --release -p fin-plugin-test -p fin-plugin-cli -p example-rust-tools -p fin-plugin-sdk/);
+    assert.match(cmd(p, "plugin conformance"), /examples\/plugins\/agent-content --profile content/);
   }
 });
 

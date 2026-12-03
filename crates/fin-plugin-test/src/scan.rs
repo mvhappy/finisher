@@ -10,7 +10,22 @@ fn part_char(c: char) -> bool {
 }
 
 fn lead(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '"' | '\'' | '(' | '=' | ':' | ',')
+    c.is_whitespace() || matches!(c, '"' | '\'' | '(' | '=' | ':' | ',' | '`' | '[')
+}
+
+/// `file://…`.
+fn file_url_at(s: &[char]) -> bool {
+    const PREFIX: &[char] = &['f', 'i', 'l', 'e', ':', '/', '/'];
+    s.len() >= PREFIX.len()
+        && s[..PREFIX.len()]
+            .iter()
+            .zip(PREFIX)
+            .all(|(a, b)| a.to_ascii_lowercase() == *b)
+}
+
+/// `\\?\…` verbatim Windows path.
+fn verbatim_at(s: &[char]) -> bool {
+    s.len() >= 4 && s[0] == '\\' && s[1] == '\\' && s[2] == '?' && s[3] == '\\'
 }
 
 /// `/a/…`: a part, then at least one more `/`.
@@ -44,7 +59,11 @@ pub fn has_path(text: &str) -> bool {
     let chars: Vec<char> = text.chars().collect();
     (0..chars.len()).any(|i| {
         (i == 0 || lead(chars[i - 1]))
-            && (posix_at(&chars[i..]) || drive_at(&chars[i..]) || unc_at(&chars[i..]))
+            && (file_url_at(&chars[i..])
+                || posix_at(&chars[i..])
+                || drive_at(&chars[i..])
+                || verbatim_at(&chars[i..])
+                || unc_at(&chars[i..]))
     })
 }
 
