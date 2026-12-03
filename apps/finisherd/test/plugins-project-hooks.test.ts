@@ -20,7 +20,8 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { plugin as pluginCommand } from "../src/console/plugin.ts";
 import { parseArgs } from "../src/console/format.ts";
 import type { ConsoleConnection } from "../src/console/client.ts";
-import type { AuditInput } from "../src/control/audit.ts";
+import { Audit, type AuditInput } from "../src/control/audit.ts";
+import { openControlStore } from "../src/control/db.ts";
 import { plugins0014 } from "../src/control/migrations/plugins/0014.ts";
 import { hookStops } from "../src/customise/hook-stops.ts";
 import { Enablement } from "../src/customise/offered.ts";
@@ -31,6 +32,7 @@ import { makePluginHooks } from "../src/plugins/host/hooks.ts";
 import { MANIFEST_FILE } from "../src/plugins/host/program.ts";
 import { projectHandlers } from "../src/plugins/project-handlers.ts";
 import { PluginProjects } from "../src/plugins/project-store.ts";
+import "../src/plugins/tables.ts"; // registers the `plugins` chain (`plugin_project`) for a real control store
 import { person } from "./support/person.ts";
 
 const P = "01P00000000000000000000001";
@@ -180,6 +182,32 @@ describe("plugin.project.set with hooks", () => {
     // Switching it back on is a plain enable.
     await Effect.runPromise(h["plugin.project.set"]({ projectId: P, id: GATE, enabled: true }, {}));
     expect(audit[1]).toMatchObject({ kind: "plugin.enable", details: { rpc: "plugin.project.set", pluginId: GATE, projectId: P } });
+  });
+
+  test("the audit row keeps its details through the real audit (hooks: true)", async () => {
+    const control = openControlStore(mkdtempSync(join(tmp, "control-")), { serverId: "sid", checkpoint: false });
+    try {
+      const audit = new Audit(control);
+      const store = new PluginProjects(control);
+      const snapshot: Snapshot = { kernel: KERNEL_KEYS, packs: [], server: {}, user: {}, managed: {}, activeProfiles: [] };
+      const enablement = new Enablement({ sources: { build: async () => ({ snapshot, problems: [] }) }, rows: () => [{ id: GATE, enabled: true, state: "active" }], people: store });
+      const h = projectHandlers({
+        guard: (_t, self) => self,
+        enablement,
+        people: store,
+        installed: () => true,
+        principalOf: () => OWNER,
+        presentOf: () => true,
+        authorizedDir: () => undefined,
+        audit,
+        hooks: { guards: () => true, stop: () => Effect.void },
+      });
+      await Effect.runPromise(h["plugin.project.set"]({ projectId: P, id: GATE, enabled: false }, {}));
+      const [row] = audit.list({ kind: "plugin.project.disable" }).entries;
+      expect(row?.details).toEqual({ rpc: "plugin.project.set", pluginId: GATE, projectId: P, hooks: true });
+    } finally {
+      await control.close();
+    }
   });
 
   test("a plugin with no blocking handler: plugin.disable, as before", async () => {
