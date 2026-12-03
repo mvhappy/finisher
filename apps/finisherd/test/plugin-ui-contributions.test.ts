@@ -179,25 +179,19 @@ describe("plugin.ui.contributions", () => {
   });
 
   test("fifty_plugins_start_no_process", async () => {
-    // fc §6.4: 50 enabled plugins add at most 50 ms (the reference machines' bench,
-    // `bench/plugin-ui-contributions.bench.ts`); here only a generous bound. The service has no
-    // plugin host to start: each version's manifest is read once, and a repeated ask is answered
-    // from the kept answer behind its digest.
+    // fc §6.4: 50 enabled plugins add at most 50 ms, measured by the reference machines' bench
+    // (`bench/plugin-ui-contributions.bench.ts`), never asserted here (no wall-clock waits in
+    // tests). The service has no plugin host to start: each version's manifest is read once, and
+    // a repeated ask is answered from the kept answer behind its digest.
     const names = Array.from({ length: 50 }, (_, i) => `@pub/plugin-${String(i).padStart(2, "0")}`);
     const r = rig(names.map((n) => row(n)), uisOf(...names));
-    const t0 = performance.now();
     const first = await r.ask(P);
-    const firstMs = performance.now() - t0;
     expect(first.plugins).toHaveLength(50);
     expect([...r.reads.values()].every((n) => n === 1)).toBe(true);
-    const t1 = performance.now();
     const again = await r.ask(P);
-    const againMs = performance.now() - t1;
     expect(again).toBe(first);
     expect(r.reads.size).toBe(50);
     expect([...r.reads.values()].every((n) => n === 1)).toBe(true);
-    expect(firstMs).toBeLessThanOrEqual(500);
-    expect(againMs).toBeLessThanOrEqual(500);
   });
 
   test("only_people_read_ui_contributions", async () => {
