@@ -92,9 +92,9 @@ pub trait ContentChecks {
     fn format_template(&self, bytes: &[u8]) -> Result<(), String> {
         json_object(bytes)
     }
-    /// A pack LUT's `.cube` file (plan 8H Task 2): `fin-compositor`'s `parse_cube` where the
-    /// caller links it (8H Task 25 serves `luts`), else structural: UTF-8 text with a
-    /// `LUT_3D_SIZE` line.
+    /// A pack LUT's `.cube` file (plan 8H Task 2): `fin-node` and `fin-plugin` run `fin-media`'s
+    /// `parse_cube` (`colour::lut_cube::check_cube_file`); this default, for a caller that links
+    /// neither, is structural only: UTF-8 text with a `LUT_3D_SIZE` line.
     fn lut_cube(&self, bytes: &[u8]) -> Result<(), String> {
         cube_structural(bytes)
     }

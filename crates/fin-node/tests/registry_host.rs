@@ -323,3 +323,17 @@ fn ui_selection_reads_offered_packs_from_the_store() {
     );
     assert_eq!(bad.layout.fallback, Some(LayoutFallbackReason::InvalidRef));
 }
+
+#[test]
+fn lut_cube_uses_the_real_parser() {
+    // `LUT_3D_SIZE 2` with no table passes a keyword check, not the `.cube` parser.
+    let short = b"LUT_3D_SIZE 2\n";
+    let cube = b"LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n";
+    let tmp = tempfile::tempdir().unwrap();
+    let store = host::StoreChecks::from_plugins_dir(tmp.path());
+    for checks in [&host::Checks as &dyn ContentChecks, &store] {
+        assert_eq!(checks.lut_cube(cube), Ok(()));
+        let why = checks.lut_cube(short).unwrap_err();
+        assert!(why.contains("LUT_INVALID rowCount"), "{why}");
+    }
+}
