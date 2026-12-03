@@ -336,19 +336,29 @@ fn resolve(list: &PluginCommandList, inv: &Invocation, command: &str) -> Result<
 
 /// How long fin waits for a run beyond the command's own timeout (the server cancels the job
 /// at that timeout, counted from its submit).
-const RUN_SLACK_S: u64 = 15;
+pub(super) const RUN_SLACK_S: u64 = 15;
 
 /// A run's failure, and whether its request was sent: a connection that never opened (or never
 /// proved itself) ran nothing, whatever the code says.
-struct RunFailure {
+pub(super) struct RunFailure {
     /// Boxed: a `CoreError` and the flag beside it pass clippy's `result_large_err` size.
-    error: Box<CoreError>,
-    sent: bool,
+    pub(super) error: Box<CoreError>,
+    pub(super) sent: bool,
 }
 
 /// `plugin.command.run` on a connection of its own that waits `wait`, outside the run's overall
 /// deadline (as `fin wait`): an ordinary call gives up after 30 s, a command may take 60.
 fn long_call(backend: &dyn Backend, payload: Value, wait: Duration) -> Result<Value, RunFailure> {
+    long_call_of(backend, "plugin.command.run", payload, wait)
+}
+
+/// [`long_call`] of any run RPC (`plugin.file.run`, whose file command may take an hour).
+pub(super) fn long_call_of(
+    backend: &dyn Backend,
+    method: &str,
+    payload: Value,
+    wait: Duration,
+) -> Result<Value, RunFailure> {
     let sent = |error| RunFailure {
         error: Box::new(error),
         sent: true,
@@ -358,21 +368,19 @@ fn long_call(backend: &dyn Backend, payload: Value, wait: Duration) -> Result<Va
         sent: false,
     };
     if backend.dry_run_only() {
-        return backend
-            .server_call("plugin.command.run", payload)
-            .map_err(sent);
+        return backend.server_call(method, payload).map_err(sent);
     }
     let endpoint = crate::endpoint::resolve().map_err(unsent)?;
     crate::client::Client::connect(&endpoint, wait)
         .map_err(unsent)?
         .without_deadline()
-        .call("plugin.command.run", payload)
+        .call(method, payload)
         .map_err(sent)
 }
 
 /// What fin answers when the run's answer was lost: a writing run whose request was sent may
 /// have committed.
-fn lost(failure: RunFailure, name: &str, writes: bool, dry_run: bool) -> CoreError {
+pub(super) fn lost(failure: RunFailure, name: &str, writes: bool, dry_run: bool) -> CoreError {
     let RunFailure { error, sent } = failure;
     let mut e = *error;
     if !sent || !writes || dry_run || !crate::client::IN_FLIGHT_CODES.contains(&e.code.as_str()) {

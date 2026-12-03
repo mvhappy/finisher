@@ -133,6 +133,8 @@ export interface FileExportRequest {
   readonly args: unknown;
   /** A folder for the files (absolute, or relative to the project folder; Decision 6). */
   readonly out?: string;
+  /** The folders the caller may write in (`ExportTargetRequest.roots`); absent: any. */
+  readonly roots?: ReadonlyArray<string>;
   /**
    * What the command rules decided for this call, as for an import (`FileImportRequest.decided`):
    * the plugin is checked again before any job (`drift`), the call's one-time grant is spent at
@@ -425,7 +427,7 @@ export function makeFileRun(d: FileRunDeps) {
       if (serverData === undefined) return yield* Effect.fail(exportUnserved());
       const projectDir = d.projects.dirOf?.(r.projectId);
       if (projectDir === undefined) return yield* Effect.fail(finError("PROJECT_NOT_FOUND", `project ${r.projectId} is not open`, { projectId: r.projectId }));
-      const out = yield* exportTarget({ principal, projectDir, pluginId: r.plugin.id, ...(r.out === undefined ? {} : { out: r.out }), protect: [serverData] });
+      const out = yield* exportTarget({ principal, projectDir, pluginId: r.plugin.id, ...(r.out === undefined ? {} : { out: r.out }), ...(r.roots === undefined ? {} : { roots: r.roots }), protect: [serverData] });
       const branchName = r.branch ?? "main";
       const branch = yield* d.projects.resolveBranch(r.projectId, branchName);
       // An agent's rights reach its session's subtree, as for an import.

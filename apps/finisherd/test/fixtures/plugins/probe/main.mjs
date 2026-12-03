@@ -242,7 +242,8 @@ const AFTER = Symbol("after");
 async function run(job) {
   if (job.kind === "plugin.hook") return hook(job);
   if (job.kind.endsWith("analyze")) return cold(job, job.params?.params?.probe ?? {});
-  if (job.kind === "plugin.file") return file(job, job.params?.args?.probe ?? {});
+  // `args.script` (a JSON string) is the probe for a file command installed through manifest validation, whose argument schema cannot hold an open object.
+  if (job.kind === "plugin.file") return file(job, job.params?.args?.probe ?? (typeof job.params?.args?.script === "string" ? JSON.parse(job.params.args.script) : {}));
   if (job.params?.value?.op === "cold") return cold(job, job.params.value);
   // `test.echo` carries the op in `value`, a `plugin.command` in its `args`.
   const v = job.params?.value ?? job.params?.args ?? {};

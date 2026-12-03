@@ -37,7 +37,7 @@ __pycache__/
 /packages/**/.napi-rs-filesystem-*
 /packages/**/.*.prepared.tmp
 
-# The pinned Codex binary and its schema (7E Task 2): fetched into .cache/codex by `pnpm codex:pin`.
+# The pinned Codex binary (7E Task 2; a dev/CI tool, #874): fetched into .cache/codex by `pnpm codex:pin`.
 /.cache/codex/
 # 8C Task 1: ONNX Runtime archives and speech fixtures fetched by hash, and the placed libraries.
 /.cache/onnxruntime/

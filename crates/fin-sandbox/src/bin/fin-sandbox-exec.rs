@@ -56,7 +56,7 @@ fn main() {
     }
     let bytes = read_fd(args.policy_fd)
         .unwrap_or_else(|e| fail(EXIT_UNAVAILABLE, "SANDBOX_UNAVAILABLE", None, &e));
-    let (req, policy) = launch::read_request(&bytes)
+    let (req, policy) = launch::read_request(&bytes, &args.argv[0])
         .unwrap_or_else(|e| fail(EXIT_UNAVAILABLE, "SANDBOX_UNAVAILABLE", None, &e));
     let profile = Some(req.profile());
     // Before the restriction (Landlock does not reach descriptors opened before it), in every
@@ -414,15 +414,15 @@ mod os {
     }
 
     /// Replaces the process with `argv`, without [`launch::SOCKET_ENV`] (the policy is
-    /// already applied to this process). Returns only on failure.
+    /// already applied to this process), as `LaunchRequest::exec_path`. Returns only on failure.
     pub fn exec(
-        _req: &fin_sandbox::launch::LaunchRequest,
+        req: &fin_sandbox::launch::LaunchRequest,
         _policy: &SandboxPolicy,
         _confine: bool,
         argv: &[std::ffi::OsString],
     ) -> std::io::Error {
-        let mut cmd = std::process::Command::new(&argv[0]);
-        cmd.args(&argv[1..]);
+        let mut cmd = std::process::Command::new(req.exec_path(&argv[0]));
+        cmd.arg0(&argv[0]).args(&argv[1..]);
         for v in fin_sandbox::launch::SOCKET_ENV {
             cmd.env_remove(v);
         }

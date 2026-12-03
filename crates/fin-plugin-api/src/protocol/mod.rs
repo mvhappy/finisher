@@ -17,7 +17,8 @@
 //! - [`FileRun`] and [`FileResult`] ([`file`]): a `plugin.file` v1 job's params and answer (8L:
 //!   a file command's import, export or publish; the params refuse unknown fields, as analyze's);
 //! - [`JobRights`] ([`rights`]): a plugin job's invoker ∩ grants (Decision 8);
-//! - the client RPCs of commands ([`rpc`]): `plugin.commands`, `plugin.command.run`;
+//! - the client RPCs of commands ([`rpc`]): `plugin.commands`, `plugin.command.run`, and of file
+//!   commands ([`file_rpc`]): `plugin.file.list`, `plugin.file.run`;
 //! - [`PluginError`] ([`errors`]): the `{code, message, details, fix?}` a failed call, job or
 //!   command answers.
 //!
@@ -35,6 +36,7 @@ pub mod command;
 pub mod context;
 pub mod errors;
 pub mod file;
+pub mod file_rpc;
 pub mod handles;
 pub mod hook;
 pub mod rights;
@@ -52,6 +54,9 @@ pub use file::{
     FILE_KIND, FILE_KIND_VERSION, FileExported, FileInput, FileOutput, FilePlaced, FilePlacedAt,
     FileReceipt, FileResult, FileRun, FileSnapshot, FileTx, MAX_EXPORT_BYTES, MAX_EXPORT_FILES,
     MAX_FILE_INPUT_BYTES, MAX_FILE_NAME_BYTES, MAX_RECEIPT_TEXT_BYTES, file_name_ok,
+};
+pub use file_rpc::{
+    PluginFileImported, PluginFileInfo, PluginFileList, PluginFileRunRequest, PluginFileRunResult,
 };
 pub use handles::{FileRef, Handle, HandleAccess, HandleInfo, HandleKind};
 pub use hook::{

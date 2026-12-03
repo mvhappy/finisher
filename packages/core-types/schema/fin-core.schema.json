@@ -378,6 +378,10 @@
         "mode": {
           "$ref": "#/$defs/AgentMode"
         },
+        "program": {
+          "description": "The program this launch starts, resolved (links followed; Linux and macOS): the launcher\nrefuses an `argv[0]` that resolves to anything else, and execs this path. Only this file,\na regular file with one link, may be granted inside its harness's own denied CLI home\n(`toolchains`; Codex's standalone install in `~/.codex`, #874).",
+          "type": "string"
+        },
         "projectDir": {
           "type": "string"
         },
@@ -23106,6 +23110,206 @@
         "mode"
       ],
       "type": "object"
+    },
+    "PluginFileImported": {
+      "additionalProperties": false,
+      "description": "An import's commit as `plugin.file.run` answers it: a command run's answer less what only a\ncommand's data and a conflict carry (a conflict is the error `CONFLICT`, with the store's\ndetails).",
+      "properties": {
+        "dryRun": {
+          "description": "A dry run: nothing was committed.",
+          "type": "boolean"
+        },
+        "ops": {
+          "description": "The proposed ops (a dry run, an empty transaction: `[]`).",
+          "items": {
+            "$ref": "#/$defs/Op"
+          },
+          "type": "array",
+          "x-stored": true
+        },
+        "outcome": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/CommandOutcome"
+            }
+          ],
+          "description": "`accepted` (committed on the revision the plugin saw), `rebased` (the branch had moved\non and fin-core rebased it), or `data` (a dry run validated its transaction, or the\ntransaction had no ops: nothing was committed)."
+        },
+        "rev": {
+          "description": "The committed revision; for a dry run or an empty transaction, the revision the plugin saw.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "txId": {
+          "description": "The committed transaction's id: the job's.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "outcome"
+      ],
+      "type": "object"
+    },
+    "PluginFileInfo": {
+      "additionalProperties": false,
+      "description": "One file command as `plugin.file.list` lists it.",
+      "properties": {
+        "accepts": {
+          "description": "The media types an import (or publish) takes; omitted for an export.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "args": {
+          "$ref": "#/$defs/SchemaSubset"
+        },
+        "command": {
+          "description": "The command's name in its manifest.",
+          "type": "string"
+        },
+        "direction": {
+          "$ref": "#/$defs/FileDirection"
+        },
+        "name": {
+          "description": "The registry name, `plugin:<id>/<command>`.",
+          "type": "string"
+        },
+        "plugin": {
+          "description": "`<id>@<version>` of the enabled plugin that serves it.",
+          "type": "string"
+        },
+        "produces": {
+          "description": "The media types an export makes; omitted for an import (or publish).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "timeoutS": {
+          "description": "Its timeout in seconds (the manifest's, 600 when absent, at most 3,600).",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "title": {
+          "description": "A message key in the plugin's `en` catalogue.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "plugin",
+        "command",
+        "title",
+        "direction",
+        "args",
+        "timeoutS"
+      ],
+      "type": "object"
+    },
+    "PluginFileList": {
+      "additionalProperties": false,
+      "description": "`plugin.file.list`: `digest` is the BLAKE3 of the canonical JSON of `commands`, so a client\ncaches the list per server and digest.",
+      "properties": {
+        "commands": {
+          "items": {
+            "$ref": "#/$defs/PluginFileInfo"
+          },
+          "type": "array"
+        },
+        "digest": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "digest",
+        "commands"
+      ],
+      "type": "object"
+    },
+    "PluginFileRunRequest": {
+      "additionalProperties": false,
+      "description": "`plugin.file.run`'s request.",
+      "properties": {
+        "args": {
+          "default": null
+        },
+        "branch": {
+          "description": "A branch name, id or `name#id`; `main` when absent.",
+          "type": "string"
+        },
+        "dryRun": {
+          "description": "An import: validate the returned transaction against the snapshot the plugin saw and\ncommit nothing. `true` is refused for an export, which has no dry run; `false` is the default.",
+          "type": "boolean"
+        },
+        "from": {
+          "description": "An import's file: a location on the server (relative to the project folder or absolute;\nan agent's only under its workspace). Required for an import, refused for an export.",
+          "type": "string"
+        },
+        "name": {
+          "description": "`plugin:<id>/<command>`.",
+          "type": "string"
+        },
+        "out": {
+          "description": "An export's folder for its files (a person's; absolute or relative to the project\nfolder); the shared exports folder when absent. Refused for an import. Naming one\ntakes `project.write`, as `media.render`'s `out` does; an export without `out` needs\n`project.read` only.",
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "name"
+      ],
+      "type": "object"
+    },
+    "PluginFileRunResult": {
+      "description": "What a file command's run answered, by direction.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "An import's commit.",
+          "properties": {
+            "direction": {
+              "const": "import",
+              "type": "string"
+            },
+            "result": {
+              "$ref": "#/$defs/PluginFileImported"
+            }
+          },
+          "required": [
+            "direction",
+            "result"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An export's files as placed, in the plugin's order.",
+          "properties": {
+            "direction": {
+              "const": "export",
+              "type": "string"
+            },
+            "files": {
+              "items": {
+                "$ref": "#/$defs/FilePlaced"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "direction",
+            "files"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "PluginFilter": {
       "additionalProperties": false,

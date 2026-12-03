@@ -50,6 +50,7 @@ import type { FinError, JobOwner } from "@finisher/contracts";
 import type { GpuAdapter, ShaderCacheResult, WorkerInfo } from "@finisher/core-types";
 import { Effect } from "effect";
 import { finError, toFinError } from "../errors.ts";
+import { readBytesOnce } from "../agent/file-cache.ts";
 import { type KindSpec, NO_EXTRAS, type SpawnExtras } from "../jobs/kinds.ts";
 import type { MediaKindRegister } from "../jobs/kinds/media.look.ts";
 import type { JobEngine } from "../jobs/api.ts";
@@ -467,9 +468,10 @@ export class ShaderCache {
         if (!this.#metal || v.metal !== METAL_ARCHIVE || dbs.length > 0 || typeof v.sha256 !== "string") return;
         const gen = join(root, v.generation);
         const file = join(gen, METAL_ARCHIVE);
-        const st = lstatSync(file);
-        if (!lstatSync(gen).isDirectory() || !st.isFile() || st.size > METAL_ARCHIVE_CAP) return;
-        if (createHash("sha256").update(readFileSync(file)).digest("hex") !== v.sha256) return;
+        if (!lstatSync(gen).isDirectory()) return;
+        const read = readBytesOnce(file, METAL_ARCHIVE_CAP);
+        if (!("bytes" in read)) return;
+        if (createHash("sha256").update(read.bytes).digest("hex") !== v.sha256) return;
         this.#current = { generation: v.generation, dbs, metal: METAL_ARCHIVE, sha256: v.sha256 };
       } else if (dbs.length > 0) {
         const gen = join(root, v.generation);

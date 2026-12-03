@@ -31,7 +31,7 @@
 // at boot.
 import { join } from "node:path";
 import { checkProbed, type CliSearch } from "../cli/locate.ts";
-import { codexInstallRead } from "./install.ts";
+import { binaryDeniedRefusal, codexInstallRead } from "./install.ts";
 import { CODEX_SPEC } from "./locate.ts";
 import type { FinError, Node, ProviderEvent, Session } from "@finisher/contracts";
 import { Effect } from "effect";
@@ -267,12 +267,13 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       // The app server alone runs on the user's own home (`cliHome`, plan 7D Task 19).
       // Again just before the spawn, after the probe's and the policy's awaits (spec 7 §4.5).
       yield* attempt(() => checkProbed(CODEX_SPEC, binary, d.identity));
-      const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead: codexInstallRead(binary, os), cliHome: true });
+      // And as the spawn's last step before the exec, after its own awaits (review of ec8451e37).
+      const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead: codexInstallRead(binary, os), cliHome: true, beforeExec: () => void checkProbed(CODEX_SPEC, binary, d.identity) }).pipe(Effect.mapError((e) => binaryDeniedRefusal(e, binary)));
       const child = yield* tracked(dir, instance, spawned, () => ({ cli: usage.totals(), offset: usage.offset, charged }));
       pid = child.pid;
       const notices: ProviderEvent[] = [
         ...codexInstanceNotices({ mode, codexSandbox: plan.codexSandbox }),
-        ...(d.untested === true ? untested(d.version, d.pinned) : []),
+        ...(d.untested === true ? untested(d.version, d.pinned, d.added) : []),
         ...(frames.send ? [] : [{ type: "notice", name: "framesWithheld", details: { harness: "codex", reason: frames.reason } } satisfies ProviderEvent]),
         ...(toolRules > 0 ? [{ type: "notice", name: "rulesAdvisory", details: { harness: "codex", count: toolRules, message: "in auto mode, tool rules apply only to calls Codex escalates" } } satisfies ProviderEvent] : []),
         ...(advise ? [execPolicyAdvisory(allows)] : []),

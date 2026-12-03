@@ -127,6 +127,8 @@ pub(super) const CLI_COMMAND_NAMES: &[&str] = &[
     "plugin.commands",
     "plugin.disable",
     "plugin.enable",
+    "plugin.file",
+    "plugin.files",
     "plugin.info",
     "plugin.install",
     "plugin.ls",

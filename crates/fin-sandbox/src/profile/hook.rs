@@ -60,6 +60,7 @@ pub fn hook_on(os: Os, i: &HookInput) -> Result<SandboxPolicy, PolicyError> {
         write: vec![i.tmp.clone()],
         read: ReadPolicy::Only(read),
         files: vec![],
+        one_link: vec![],
         protect: vec![],
         deny_read: deny,
         unix_sockets,
