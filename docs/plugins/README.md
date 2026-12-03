@@ -32,3 +32,31 @@ code outside the provenance modules and `scripts/private-door-allow.json` (first
 - **Counts.** An entry's `sites` bounds the matching lines of its rule in its file: a site may
   move within an allowed file, but a new one never fits, so adding a site means a new reviewed
   entry. An entry that matches nothing is stale and fails.
+
+## Reference implementations
+
+Finisher's bundled plugins are the reference implementations of the public contract (first-class
+design §7.4). Each lives unpacked under `resources/plugins/bundled/` and passes the fork test
+(`pnpm e2e -- fork`; `pnpm e2e -- speech` step 9 for `@finisher/speech`), so every bundled feature
+has a copyable example in the repository:
+
+- **`@finisher/captions-basic`** (`resources/plugins/bundled/captions-basic/`): content pack
+  contributing `captionStyles` (`bold`, `clean`, `punch`); requires `kind:captionStyles`.
+- **`@finisher/formats`** (`resources/plugins/bundled/formats/`): content pack contributing
+  `formatTemplates` (`social-9x16-1080p`, `master-16x9-1080p`, `master-16x9-2160p`, `av1-web`);
+  requires `kind:formatTemplates` and `field:formatTemplates[].video.encoder`.
+- **`@finisher/agents`** (`resources/plugins/bundled/agents/`): content pack contributing seven
+  `roles`, the saved prompt `make-shorts` (`prompts`) and twenty `fin guide` `skills`; requires
+  `kind:roles`, `kind:prompts` and `kind:skills`.
+- **`@finisher/speech`** (`resources/plugins/bundled/speech/`): native code plugin over
+  `fin-analyze` contributing `analyzers` (`speech`) with declared ONNX `models` and `media:read`;
+  requires `kind:analyzers`, `call:media.pcm` and `field:models[].languages`.
+
+To adapt a bundled pack into a third-party plugin, copy its folder and rewrite its `@finisher/` id
+(and any intra-pack qualified references such as `@finisher/agents:<slug>` in role files) to your
+own publisher scope, then run `fin-plugin validate` or `fin-plugin test --profile <profile>` and
+`fin-plugin pack`. Running `fin-plugin` directly on a bundled folder is refused because `@finisher`
+is a reserved publisher scope (first-class design §2.3).
+
+Runnable third-party examples that already use a non-reserved scope (`@example/`) live under
+`examples/plugins/` (`ts-tools`, `rust-tools` and `agent-content`).
