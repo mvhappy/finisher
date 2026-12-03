@@ -353,7 +353,7 @@ describe.skipIf(!posix)("fin tool", () => {
 describe.skipIf(!posix)("session environment", () => {
   test("system_prompt_is_role_and_map_only_and_the_env_is_the_allow_list", async () => {
     const fin = fakeFin();
-    const e = builtinEnvironment({ finPath: fin, server: "/run/f.sock", projectDirOf: () => project, rolePrompt: (r) => `You are the ${r}.` });
+    const e = builtinEnvironment({ finPath: fin, server: "/run/f.sock", projectDirOf: () => project, rolePrompt: (s) => `You are the ${s.role}.` });
     const session = (id: string) => ({ id, projectId: "P1", role: "editor" }) as Parameters<typeof e.prepare>[0];
     const [a, b] = [await e.prepare(session("S1")), await e.prepare(session("S2"))];
     expect(a.system).toBe(b.system);

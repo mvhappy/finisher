@@ -33,9 +33,17 @@ export type SavedPromptParam = typeof SavedPromptParam.Type;
 export const SavedPrompt = SavedPromptSchema;
 export type SavedPrompt = typeof SavedPrompt.Type;
 
-/** Where a prompt comes from; a clash resolves settings over project over bundle. */
-export const SavedPromptSource = Schema.Literals(["bundle", "settings", "project"]);
+/**
+ * Where a prompt comes from; a clash of short names resolves settings over project over bundle
+ * (the bundle being the host's files and the bundled packs' prompts), and a registry or developer
+ * pack's prompt (`pack`) never takes a short name at all (8J Task 10, plugins-first-class §4.4).
+ */
+export const SavedPromptSource = Schema.Literals(["bundle", "settings", "project", "pack"]);
 export type SavedPromptSource = typeof SavedPromptSource.Type;
+
+/** Where a pack comes from (a `pack` prompt's `packSource`): only a `bundled` pack's prompts can be named short. */
+export const PackSourceWord = Schema.Literals(["bundled", "registry", "dev"]);
+export type PackSourceWord = typeof PackSourceWord.Type;
 
 /**
  * A parameter as a list shows it (#571: one type per key): its default is `defaultInt` or
@@ -57,8 +65,13 @@ const ListedParam = ListedParamWire.pipe(
   ),
 );
 
-/** A prompt as a list shows it: its parameters are `parameters` on the wire (#571: `params` is a value map). */
-export const ListedSavedPrompt = Schema.Struct({ ...SavedPrompt.fields, params: Schema.Array(ListedParam), source: SavedPromptSource }).pipe(Schema.encodeKeys({ params: "parameters" }));
+/**
+ * A prompt as a list shows it: its parameters are `parameters` on the wire (#571: `params` is a
+ * value map). `id` is what a run and a record name it by: `@publisher/name:<local>` for a pack's
+ * prompt and for the host's bundle (which takes the id it will have in its pack, 8J Decision 7),
+ * the bare `name` for the owner's and a project's own. `packSource` is set for a `pack` prompt.
+ */
+export const ListedSavedPrompt = Schema.Struct({ ...SavedPrompt.fields, params: Schema.Array(ListedParam), id: Schema.String, source: SavedPromptSource, packSource: Schema.optionalKey(PackSourceWord) }).pipe(Schema.encodeKeys({ params: "parameters" }));
 export type ListedSavedPrompt = typeof ListedSavedPrompt.Type;
 
 /** `agent.savedPrompt.list`: the prompts a project can run (its own only once trusted). */
@@ -84,6 +97,7 @@ export const AgentSavedPromptListSuccess = Schema.Struct({
  */
 export const AgentSavedPromptRunPayload = Schema.Struct({
   projectId: Id,
+  /** A short name, or a pack prompt's qualified id (`@publisher/name:<local>`). */
   name: Schema.String,
   params: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Whole, Schema.String]))),
   harness: Schema.optionalKey(Harness),
