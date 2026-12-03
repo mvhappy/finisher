@@ -32,18 +32,6 @@ export function forkTree(src, dest, { from, to, editManifest }) {
     [from, to],
     [from.slice(1), to.slice(1)],
   ];
-  // Bare `prompt.skills` entries in a bundled role resolve via §4.4 step 5 to the bundled pack;
-  // qualify intra-pack bare skills in forked role files so the fork uses its own pack's skills.
-  let roleFiles = new Set();
-  let packSkills = new Set();
-  const manifestPath = join(src, MANIFEST);
-  if (existsSync(manifestPath)) {
-    try {
-      const m = JSON.parse(readFileSync(manifestPath, "utf8"));
-      roleFiles = new Set(m?.contributes?.roles ?? []);
-      packSkills = new Set((m?.contributes?.skills ?? []).map((p) => p.replace(/^skills\//, "").replace(/\.md$/, "")));
-    } catch {}
-  }
   const changed = [];
   for (const rel of filesOf(src)) {
     const bytes = readFileSync(join(src, rel));
@@ -61,19 +49,6 @@ export function forkTree(src, dest, { from, to, editManifest }) {
         if (editManifest !== undefined) {
           m = editManifest(m) ?? m;
           t = `${JSON.stringify(m, null, 2)}\n`;
-        }
-      } else if (roleFiles.has(rel) && packSkills.size > 0) {
-        const role = JSON.parse(t);
-        if (Array.isArray(role?.prompt?.skills)) {
-          let qualified = false;
-          role.prompt.skills = role.prompt.skills.map((s) => {
-            if (typeof s === "string" && !s.startsWith("@") && packSkills.has(s)) {
-              qualified = true;
-              return `${to}:${s}`;
-            }
-            return s;
-          });
-          if (qualified) t = `${JSON.stringify(role, null, 2)}\n`;
         }
       }
       out = Buffer.from(t, "utf8");

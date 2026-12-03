@@ -71,8 +71,10 @@ test(
 );
 
 test(
-  "qualifies_bare_role_skills_to_fork_pack",
+  "leaves_bare_role_skills_untouched",
   sandbox((tmp) => {
+    // Gate 1 (fc §2.4): forkTree is a pure plugin-id rewrite; qualified self-references rewrite,
+    // bare names stay bare so a bundled pack relying on short-name aliases fails the fork test.
     const src = join(tmp, "src");
     mkdirSync(join(src, "roles"), { recursive: true });
     mkdirSync(join(src, "skills"), { recursive: true });
@@ -82,15 +84,15 @@ test(
     );
     writeFileSync(
       join(src, "roles", "editor.json"),
-      `${JSON.stringify({ name: "editor", prompt: { text: "Edit.", skills: ["timeline-basics", "trim-and-ripple", "@other/pack:extra", "external-skill"] } }, null, 2)}\n`,
+      `${JSON.stringify({ name: "editor", prompt: { text: "Edit.", skills: ["@finisher/agents:timeline-basics", "trim-and-ripple", "@other/pack:extra"] } }, null, 2)}\n`,
     );
     writeFileSync(join(src, "skills", "timeline-basics.md"), "---\nslug: timeline-basics\n---\nBasics.\n");
     writeFileSync(join(src, "skills", "trim-and-ripple.md"), "---\nslug: trim-and-ripple\n---\nTrim.\n");
     const dest = join(tmp, "fork");
     const out = forkTree(src, dest, { from: "@finisher/agents", to: "@e2e/agents" });
     const role = JSON.parse(readFileSync(join(dest, "roles", "editor.json"), "utf8"));
-    assert.deepEqual(role.prompt.skills, ["@e2e/agents:timeline-basics", "@e2e/agents:trim-and-ripple", "@other/pack:extra", "external-skill"]);
-    assert.ok(out.changed.includes("roles/editor.json"), `roles/editor.json should be reported changed: ${JSON.stringify(out.changed)}`);
+    assert.deepEqual(role.prompt.skills, ["@e2e/agents:timeline-basics", "trim-and-ripple", "@other/pack:extra"]);
+    assert.deepEqual(out.changed, ["finisher-plugin.json", "roles/editor.json"]);
   }),
 );
 

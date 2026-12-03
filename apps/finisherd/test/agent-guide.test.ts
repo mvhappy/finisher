@@ -39,19 +39,21 @@ const ROLE_SKILLS = [...BUNDLED_ROLES.values()].flatMap((r) => r.prompt.skills);
 
 describe("the bundled topics", () => {
   test("every_role_skill_has_a_topic", () => {
-    const slugs = new Set(FILES.map((f) => f.slice(0, -3)));
+    const slugs = new Set(FILES.map((f) => qid(f.slice(0, -3))));
     expect(ROLE_SKILLS.filter((s) => !slugs.has(s))).toEqual([]);
     expect(ROLE_SKILLS.length).toBeGreaterThanOrEqual(20);
     // And the bundle's check refuses a bundled role that names a topic no file has (P0 Task 10: the pack's validation).
     const of = (roles: Iterable<Role>) => [...roles].map((definition) => ({ pack: "@finisher/agents", definition }));
     const broken = { ...BUNDLED_ROLES.get("editor")!, name: "x", prompt: { text: "t", skills: ["no-such-topic"] } } as Role;
-    expect(() => checkRoleTopics(of([broken]), BUNDLED_TOPICS)).toThrow(/no fin guide topic named no-such-topic/);
-    expect(() => checkRoleTopics(of(BUNDLED_ROLES.values()), BUNDLED_TOPICS)).not.toThrow();
+    const brokenOwn = { ...BUNDLED_ROLES.get("editor")!, name: "y", prompt: { text: "t", skills: [qid("no-such-topic")] } } as Role;
+    expect(() => checkRoleTopics(of([broken]), PACK_TOPICS)).toThrow(/no fin guide topic named no-such-topic/);
+    expect(() => checkRoleTopics(of([brokenOwn]), PACK_TOPICS)).toThrow(/no fin guide topic named @finisher\/agents:no-such-topic/);
+    expect(() => checkRoleTopics(of(BUNDLED_ROLES.values()), PACK_TOPICS)).not.toThrow();
   });
 
   test("every_topic_is_named_by_a_role", () => {
     const named = new Set(ROLE_SKILLS);
-    expect(FILES.filter((f) => !named.has(f.slice(0, -3)))).toEqual([]);
+    expect(FILES.filter((f) => !named.has(qid(f.slice(0, -3))))).toEqual([]);
     expect(FILES).toHaveLength(20);
   });
 
@@ -159,9 +161,9 @@ describe.skipIf(process.platform === "win32")("the role prompt", () => {
         expect(prompt, at).toContain(role.prompt.text);
         expect(prompt, at).toContain(block);
         expect(prompt, at).toContain("fetch one with `fin guide <topic>`");
-        for (const slug of role.prompt.skills) {
-          const t = BUNDLED_TOPICS.get(slug)!;
-          expect(prompt, `${at}: ${slug}`).toContain(`- ${qid(slug)}: ${t.summary}`);
+        for (const skill of role.prompt.skills) {
+          const t = PACK_TOPICS.get(skill)!;
+          expect(prompt, `${at}: ${skill}`).toContain(`- ${skill}: ${t.summary}`);
         }
         // No topic's text, the role's own or another's, beyond the role's own prompt text.
         const rest = prompt.replace(role.prompt.text, "");
@@ -169,7 +171,7 @@ describe.skipIf(process.platform === "win32")("the role prompt", () => {
           for (const line of bodyLines(t.text)) expect(rest.includes(line), `${at}: ${t.slug}: ${line}`).toBe(false);
         }
         // The topics the role does not name are not listed.
-        for (const t of BUNDLED_TOPICS.values()) if (!role.prompt.skills.includes(t.slug)) expect(prompt.includes(`- ${qid(t.slug)}: `), `${at}: ${t.slug}`).toBe(false);
+        for (const t of BUNDLED_TOPICS.values()) if (!role.prompt.skills.includes(qid(t.slug))) expect(prompt.includes(`- ${qid(t.slug)}: `), `${at}: ${t.slug}`).toBe(false);
       }
       // One prompt for every harness that runs `fin` (the fake has no map).
       const fins = prompts.filter(([h]) => h !== "fake").map(([, p]) => p);
@@ -207,8 +209,8 @@ describe("agent.guide", () => {
     const { projectId, agent } = await setUp("colourist");
     const r = ok<Listed>(await agent.call("agent.guide", { projectId }));
     const skills = BUNDLED_ROLES.get("colourist")!.prompt.skills;
-    expect(r.topics.map((t) => t.slug)).toEqual(skills.map(qid));
-    expect(r.topics[0]).toEqual({ slug: qid(skills[0]!), title: BUNDLED_TOPICS.get(skills[0]!)!.title, summary: BUNDLED_TOPICS.get(skills[0]!)!.summary });
+    expect(r.topics.map((t) => t.slug)).toEqual(skills);
+    expect(r.topics[0]).toEqual({ slug: skills[0]!, title: PACK_TOPICS.get(skills[0]!)!.title, summary: PACK_TOPICS.get(skills[0]!)!.summary });
     // Any topic's text, the role's or not.
     const other = ok<One>(await agent.call("agent.guide", { projectId, topic: "trim-and-ripple" }));
     expect(other.topic).toEqual({ slug: qid("trim-and-ripple"), title: "Trim and ripple", revision: 1, text: BUNDLED_TOPICS.get("trim-and-ripple")!.text });
@@ -224,14 +226,14 @@ describe("agent.guide", () => {
     const { local, projectId, agent } = await setUp("colourist");
     const e = await agent.call("agent.guide", { projectId, topic: "no-such-topic" });
     expect(code(e)).toBe("GUIDE_TOPIC_UNKNOWN");
-    expect(e.ok ? undefined : e.error.details).toEqual({ topic: "no-such-topic", topics: BUNDLED_ROLES.get("colourist")!.prompt.skills.map(qid) });
+    expect(e.ok ? undefined : e.error.details).toEqual({ topic: "no-such-topic", topics: BUNDLED_ROLES.get("colourist")!.prompt.skills });
     const p = await local.call("agent.guide", { projectId, topic: "no-such-topic" });
     expect(p.ok ? undefined : (p.error.details as { topics: string[] }).topics).toHaveLength(20);
     // Any name, however long, is the unknown topic with the list, never a schema refusal.
     const long = "x".repeat(201);
     const l = await agent.call("agent.guide", { projectId, topic: long });
     expect(code(l)).toBe("GUIDE_TOPIC_UNKNOWN");
-    expect(l.ok ? undefined : l.error.details).toEqual({ topic: long, topics: BUNDLED_ROLES.get("colourist")!.prompt.skills.map(qid) });
+    expect(l.ok ? undefined : l.error.details).toEqual({ topic: long, topics: BUNDLED_ROLES.get("colourist")!.prompt.skills });
     // The chain checks the project's reach as for every `project.read` call.
     expect(code(await agent.call("agent.guide", { projectId: "01NOTAPROJECT0000000000000" }))).toBeDefined();
   });

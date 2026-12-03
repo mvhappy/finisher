@@ -83,7 +83,7 @@ async function agentContentConsumers({ server, a, b, ids }) {
   const origPrompt = listedPrompts.find((p) => p.id === `${ids.from}:tighten-pacing`);
   const forkPrompt = listedPrompts.find((p) => p.id === `${ids.to}:tighten-pacing`);
   need(origPrompt !== undefined && forkPrompt !== undefined, `agent.savedPrompt.list missing ${ids.from} or ${ids.to}`);
-  assertEqual(savedPromptDiff(origPrompt, forkPrompt, { ...ids, name: "tighten-pacing", requireParameters: true }), [], `agent.savedPrompt.list: ${ids.to} against ${ids.from}`);
+  assertEqual(savedPromptDiff(origPrompt, forkPrompt, { ...ids, name: "tighten-pacing", requireParameters: true, paramNames: ["section"] }), [], `agent.savedPrompt.list: ${ids.to} against ${ids.from}`);
 
   const runPrompt = async (side, pack) => {
     const started = await consoleCall(server, "agent.savedPrompt.run", { projectId: side.projectId, name: `${pack}:tighten-pacing`, params: { section: "intro" }, harness: "fake" });

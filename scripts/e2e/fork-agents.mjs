@@ -95,15 +95,18 @@ export async function agentsLeg({ server, sd, work, project, fakeClaude }) {
     const origPrompt = listedPrompts.find((p) => p.id === `${BUNDLED}:${name}`);
     const forkPrompt = listedPrompts.find((p) => p.id === `${FORK}:${name}`);
     need(origPrompt !== undefined && forkPrompt !== undefined, `agent.savedPrompt.list missing ${name} from ${BUNDLED} or ${FORK}`);
+    const declaredParams = (JSON.parse(readFileSync(join(PACK_DIR, "prompts", `${name}.json`), "utf8")).params ?? []).map((p) => p.name);
+    need(declaredParams.length > 0, `${BUNDLED}:${name} declares no params`);
     assertEqual([origPrompt.packSource, forkPrompt.packSource], ["bundled", "registry"], `the ${name} saved prompt's packSource`);
-    assertEqual(savedPromptDiff(origPrompt, forkPrompt, { ...ids, name, requireParameters: true }), [], `agent.savedPrompt.list ${name}: ${FORK} against ${BUNDLED}`);
+    assertEqual(savedPromptDiff(origPrompt, forkPrompt, { ...ids, name, requireParameters: true, paramNames: declaredParams }), [], `agent.savedPrompt.list ${name}: ${FORK} against ${BUNDLED}`);
   }
 
   // Sessions with `fin-agent-fakes` (`fake-claude`): each names its own pack's skills in `# Skill
   // topics`, hashes to the same system prompt SHA-256 after normalizing those verified IDs, and
   // gets identical non-empty `--tools` and `--disallowedTools`.
-  const editorSkills = JSON.parse(readFileSync(join(PACK_DIR, "roles", "editor.json"), "utf8")).prompt?.skills ?? [];
-  need(editorSkills.length > 0, `${BUNDLED}:editor declares no prompt.skills`);
+  const rawEditorSkills = JSON.parse(readFileSync(join(PACK_DIR, "roles", "editor.json"), "utf8")).prompt?.skills ?? [];
+  need(rawEditorSkills.length > 0 && rawEditorSkills.every((s) => s.startsWith(`${BUNDLED}:`)), `${BUNDLED}:editor must qualify its own prompt.skills: ${JSON.stringify(rawEditorSkills)}`);
+  const editorSkills = rawEditorSkills.map((s) => s.slice(BUNDLED.length + 1));
   const runEditor = async (pack) => {
     const started = consoleCli(sd, ["agent", "start", "--project", project.dir, "--harness", "claudeCode", "--role", `${pack}:editor`, "--mode", "draft", "--prompt", EDITOR_PROMPT, "--json"]);
     assertEqual(started.status, 0, `agent start --role ${pack}:editor (${started.stderr})`);

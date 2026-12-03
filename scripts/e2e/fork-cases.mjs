@@ -161,18 +161,22 @@ export function guideTopicDiff(orig, fork, { from, to, slug }) {
 /**
  * Two `agent.savedPrompt.list` rows from a pack and its fork: equal once the fork's pack id is
  * read as the original's, with both naming `name` (when given) under their own pack and carrying
- * non-empty title, role, mode, template and parameters array (non-empty when `requireParameters`).
- * `packSource` (bundled vs registry: `whatItIs`) is provenance, asserted by the scenario.
+ * non-empty title, role, mode, template and valid parameters (each with non-empty `name` and
+ * `type`; non-empty when `requireParameters`; matching `paramNames` when given). `packSource`
+ * (bundled vs registry: `whatItIs`) is provenance, asserted by the scenario.
  */
-export function savedPromptDiff(orig, fork, { from, to, name, requireParameters = false }) {
+export function savedPromptDiff(orig, fork, { from, to, name, requireParameters = false, paramNames }) {
   const out = [
     ...checkQualifiedId("id", "the original's", orig?.id, from, name),
     ...checkQualifiedId("id", "the fork's", fork?.id, to, name),
   ];
+  const validParam = (q) => q !== null && typeof q === "object" && nonEmpty(q.name) && nonEmpty(q.type);
   for (const [who, p] of [["the original's", orig], ["the fork's", fork]]) {
-    const paramsOk = Array.isArray(p?.parameters) && (!requireParameters || p.parameters.length > 0);
+    const paramsOk = Array.isArray(p?.parameters) && p.parameters.every(validParam) && (!requireParameters || p.parameters.length > 0);
     if (!nonEmpty(p?.title) || !nonEmpty(p?.role) || !nonEmpty(p?.mode) || !nonEmpty(p?.template) || !paramsOk) {
       out.push(`${who} saved prompt is missing title, role, mode, template or parameters`);
+    } else if (Array.isArray(paramNames)) {
+      out.push(...differences(p.parameters.map((q) => q.name), paramNames, `${who} parameters`));
     }
   }
   const { packSource: _a, ...a } = orig ?? {};
@@ -236,11 +240,16 @@ export function extractSkillSlugs(text) {
   return slugs;
 }
 
-/** Replaces only the verified `- <to>:` skill topic prefixes in the `# Skill topics` section with `- <from>:`. */
-function normalizeSkillSection(text, { from, to }) {
+/** Replaces only parsed, verified `- <slug>: <non-empty summary>` rows inside `# Skill topics`. */
+function normalizeSkillSection(text, { from, to, verified }) {
   const sec = skillTopicsSection(text);
   if (sec === undefined) return text;
-  const body = sec.body.replace(new RegExp(`^- ${to.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:`, "gm"), `- ${from}:`);
+  const allowed = new Set(verified);
+  const body = sec.body.replace(/^- ([^\s]+): (.+)$/gm, (line, slug, summary) =>
+    nonEmpty(summary) && allowed.has(slug) && slug.startsWith(`${to}:`)
+      ? `- ${from}:${slug.slice(to.length + 1)}: ${summary}`
+      : line,
+  );
   return `${text.slice(0, sec.start)}${body}${text.slice(sec.end)}`;
 }
 
@@ -277,7 +286,7 @@ export function agentLaunchDiff(orig, fork, { from, to, skills } = {}) {
   }
   if (out.length === 0) {
     const origHash = sha256Text(orig.systemPrompt);
-    const forkHash = sha256Text(normalizeSkillSection(fork.systemPrompt, { from, to }));
+    const forkHash = sha256Text(normalizeSkillSection(fork.systemPrompt, { from, to, verified: forkSkills }));
     out.push(...differences({ systemPromptSha256: origHash }, { systemPromptSha256: forkHash }));
   }
   if (Array.isArray(orig?.tools) && orig.tools.length > 0 && Array.isArray(fork?.tools) && fork.tools.length > 0) {

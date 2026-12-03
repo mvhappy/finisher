@@ -499,3 +499,29 @@ fn fork_of_example_passes_fork_test() {
         .replace(fork_id, "@example/agent-content");
     assert_eq!(orig_json, fork_json);
 }
+
+#[test]
+fn role_bare_self_skill_is_refused_while_bundled_bare_skill_is_allowed() {
+    // A bare skill ref naming a skill defined by the same pack cannot resolve for a registry pack.
+    let tmp = copy_example(None);
+    edit_json(&tmp.path().join("roles/pacer.json"), |v| {
+        v["prompt"]["skills"] = json!(["pacing-checks"]);
+    });
+    let r = run_content(tmp.path());
+    assert!(!r.ok);
+    assert!(
+        r.findings
+            .iter()
+            .any(|f| f.check == "names" && f.code == "CONTENT_SKILL_UNQUALIFIED"),
+        "{:?}",
+        r.findings
+    );
+
+    // A bare skill ref outside this pack's own skills (e.g. a bundled skill) stays allowed.
+    let ext = copy_example(None);
+    edit_json(&ext.path().join("roles/pacer.json"), |v| {
+        v["prompt"]["skills"] = json!(["@example/agent-content:pacing-checks", "timeline-basics"]);
+    });
+    let ok_r = run_content(ext.path());
+    assert!(ok_r.ok, "{:?}", ok_r.findings);
+}

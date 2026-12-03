@@ -190,11 +190,18 @@ test("agent_content_consumers_equal_but_pack_id", () => {
     packSource: "registry",
     ...extra,
   });
-  assert.deepEqual(savedPromptDiff(prompt(AGENT.from), prompt(AGENT.to), { ...AGENT, name: "tighten-pacing", requireParameters: true }), []);
+  assert.deepEqual(savedPromptDiff(prompt(AGENT.from), prompt(AGENT.to), { ...AGENT, name: "tighten-pacing", requireParameters: true, paramNames: ["section"] }), []);
   assert.deepEqual(savedPromptDiff(prompt(AGENT.from), prompt(AGENT.from), AGENT), ['id: the fork\'s is "@example/agent-content:tighten-pacing", not @e2e/agent-content:…']);
   assert.deepEqual(savedPromptDiff(prompt(AGENT.from), prompt(AGENT.to, { mode: "plan" }), AGENT), ['mode: "draft" ≠ "plan"']);
   assert.deepEqual(savedPromptDiff(prompt(AGENT.from), prompt(AGENT.to, { template: "Other {{section}}." }), AGENT), ['template: "Review {{section}}." ≠ "Other {{section}}."']);
   assert.equal(savedPromptDiff(prompt(AGENT.from), prompt(AGENT.to, { parameters: [] }), { ...AGENT, name: "tighten-pacing", requireParameters: true }).length > 0, true);
+  // Placeholder parameter objects `[{}]` on both sides fail (each parameter must carry name and type).
+  assert.deepEqual(savedPromptDiff(prompt(AGENT.from, { parameters: [{}] }), prompt(AGENT.to, { parameters: [{}] }), { ...AGENT, name: "tighten-pacing", requireParameters: true }), [
+    "the fork's saved prompt is missing title, role, mode, template or parameters",
+    "the original's saved prompt is missing title, role, mode, template or parameters",
+  ]);
+  // Missing a declared parameter name fails even when both sides omit it.
+  assert.equal(savedPromptDiff(prompt(AGENT.from), prompt(AGENT.to), { ...AGENT, name: "tighten-pacing", requireParameters: true, paramNames: ["count"] }).length > 0, true);
   // Rows carrying only IDs (missing template/parameters/metadata) never compare vacuously equal.
   assert.deepEqual(savedPromptDiff({ id: `${AGENT.from}:tighten-pacing` }, { id: `${AGENT.to}:tighten-pacing` }, { ...AGENT, name: "tighten-pacing", requireParameters: true }), [
     "the fork's saved prompt is missing title, role, mode, template or parameters",
@@ -249,6 +256,10 @@ test("agent_launch_equal_prompt_hash_and_tools", () => {
   assert.equal(agentLaunchDiff(launch(AGENTS.from), forkWithBundledSkills, AGENTS).some((d) => d.includes("does not name @e2e/agents:")), true);
   // Different role text, tool list, or deny list fails.
   assert.equal(agentLaunchDiff(launch(AGENTS.from), launch(AGENTS.to, { systemPrompt: promptFor(AGENTS.to, " Extra.") }), AGENTS).some((d) => d.startsWith("systemPromptSha256:")), true);
+  // An extra blank-summary topic row skipped by the parser is NOT normalized, so the hash fails.
+  const blankRow = (pack) =>
+    `You are Finisher's editor.\n\n# Skill topics\n\nShort guides:\n\n- ${pack}:timeline-basics: Basics.\n- ${pack}:trim-and-ripple: Trim.\n- ${pack}:ghost:   \n\n# fin\n\nCommand map.\n`;
+  assert.equal(agentLaunchDiff(launch(AGENTS.from, { systemPrompt: blankRow(AGENTS.from) }), launch(AGENTS.to, { systemPrompt: blankRow(AGENTS.to) }), AGENTS).some((d) => d.startsWith("systemPromptSha256:")), true);
   assert.deepEqual(agentLaunchDiff(launch(AGENTS.from), launch(AGENTS.to, { tools: ["Read", "Bash"] }), AGENTS), ['tools.length: 7 ≠ 2', 'tools[1]: "Edit" ≠ "Bash"']);
   assert.deepEqual(agentLaunchDiff(launch(AGENTS.from), launch(AGENTS.to, { disallowedTools: ["Task"] }), AGENTS), ["disallowedTools.length: 2 ≠ 1"]);
   // Two empty deny lists or missing/empty fields never compare vacuously equal.
