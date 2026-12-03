@@ -10,14 +10,10 @@
 - Probe fixture takes `args.script` (JSON string) as well as `args.probe`: manifest args cannot hold an open object.
 
 ## Next step
-- Full verification on worker1: cargo test -p fin -p fin-plugin-api -p fin-errors, clippy, fmt, regen, tsc, vitest set, `node scripts/gates.mjs`.
-
-- Review round 1 fixed: device `out` confined (chain `outFile` resolver + `project.write`), registry row `plugin.file`→`plugin.file.run` (registry.json edited by hand: regen must be a fixpoint), imports routed by `probe.ts` `routeOf` (catalogued library files), `_RequestMatches` compares shapes, `dryRun:false` doc, agent e2e (grant spent once, remembered allow).
-
-- Review round 2 fixed: device roots checked on the pinned destination (`exportTarget` `roots`, default folder too), catalogued imports held to their row (`FILE_CHANGED`: size+mtime before, bytes after measure), `out` => project.write recorded in plan and contract docs.
+- `land submit --lane d --remote home --task 940` (presubmit runs land-check on the merged commit); then `land wait`.
 
 ## Blockers/questions
 - None.
 
 ## Last verification
-- Round 2, light only: tsc; vitest 7 files 135 (plugin-file-{rpc,sources,kind,import,export}, agent-command-of, egress-paths). Not run: cargo (doc comment only), regen fixpoint (generated doc text edited by hand), gates, full vitest.
+- Integration merged (5 union conflicts; file commands set the new CommandContribution fields to None); regen --merge clean. Before the merge, the full run passed cargo (fin, fin-plugin-api, fin-errors), fmt, clippy, regen, tsc; vitest 4 fails outside this diff (agent-cli-hermetic x2, qos-promote, warm-review), gates 2 of 66 (crate registry unreachable).
