@@ -15,4 +15,4 @@ None.
 
 ## Last verification
 pnpm gates: 65 of 66 green, check-rust-fmt cached green at this state (cargo fmt --check clean).
-vitest plugin-ui-calls (36) + 41 neighbouring files green (media-refresh-after needs a fixture binary outside this lane's target dir); cargo test (fin-plugin-api, fin-errors, fin-plugin-test, fin-node) 984 passed; tsc, check-registries, check-generated-types, check-error-ledger green.
+vitest plugin-ui-calls (36) green; of 41 neighbouring files 39 green, 1 skipped; media-refresh-after fails only for a missing make_fixture binary under the checkout's target dir; cargo test (fin-plugin-api, fin-errors, fin-plugin-test, fin-node) 984 passed; tsc, check-registries, check-generated-types, check-error-ledger green.
