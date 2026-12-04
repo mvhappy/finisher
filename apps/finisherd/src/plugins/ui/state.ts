@@ -7,7 +7,9 @@
 // another's (a person's), and a declared dependency that changed misses. A viewer keeps one
 // state: another context's replaces it (A, B, then A renders A again). Kept in memory only (never
 // persisted: a restart renders again), at most `UI_STATES_KEPT` viewers, least recently used
-// first out; errors are never kept.
+// first out; errors are never kept. A plugin's own `ui.state.set` (8K Task 9) puts a state for a
+// viewer whatever its context: it answers the context the viewer asked last, or, when it has
+// asked none, its next ask.
 import { createHash } from "node:crypto";
 
 /** How many state documents the server keeps (each ≤ 64 KiB). */
@@ -59,6 +61,9 @@ export const stateKey = (p: UiStateKeyParts, context: Readonly<Record<string, un
 /** The viewer part of a state key (`stateKey`'s, before the context's digest). */
 const viewerOf = (key: string): string => key.slice(0, Math.max(0, key.lastIndexOf("#")));
 
+/** A put state's key before its viewer asks a context: the next ask's. */
+const anyContext = (viewer: string): string => `${viewer}#*`;
+
 /** The kept state documents: one per viewer, for the context it asked last. */
 export interface UiStates {
   /** The state kept under `key` (`undefined`: none, or its viewer's latest context is another), now the most recently used. */
@@ -68,6 +73,8 @@ export interface UiStates {
   set(key: string, state: unknown): void;
   /** `key` is its viewer's latest ask: another context's state goes, and a render of another context ending later is not kept. */
   supersede(key: string): void;
+  /** `ui.state.set`: `state` is the viewer's (`viewerKey`) for the context it asked last, or the next it asks. */
+  put(viewer: string, state: unknown): void;
   readonly size: () => number;
 }
 
@@ -83,11 +90,21 @@ export function makeUiStates(keep = UI_STATES_KEPT): UiStates {
     get(key) {
       const viewer = viewerOf(key);
       const e = kept.get(viewer);
-      if (e?.doc?.key !== key) return undefined;
+      if (e?.doc === undefined) return undefined;
+      // A put state answers the viewer's first ask, which it is then bound to.
+      if (e.doc.key === anyContext(viewer)) {
+        touch(viewer, { want: key, doc: { key, state: e.doc.state } });
+        return e.doc.state;
+      }
+      if (e.doc.key !== key) return undefined;
       touch(viewer, e);
       return e.doc.state;
     },
-    has: (key) => kept.get(viewerOf(key))?.doc?.key === key,
+    has(key) {
+      const viewer = viewerOf(key);
+      const doc = kept.get(viewer)?.doc;
+      return doc !== undefined && (doc.key === key || doc.key === anyContext(viewer));
+    },
     set(key, state) {
       const viewer = viewerOf(key);
       const e = kept.get(viewer);
@@ -100,6 +117,10 @@ export function makeUiStates(keep = UI_STATES_KEPT): UiStates {
       const e = kept.get(viewer);
       if (e?.want === key) return;
       touch(viewer, { want: key });
+    },
+    put(viewer, state) {
+      const key = kept.get(viewer)?.want ?? anyContext(viewer);
+      touch(viewer, { want: key, doc: { key, state } });
     },
     size: () => [...kept.values()].filter((e) => e.doc !== undefined).length,
   };

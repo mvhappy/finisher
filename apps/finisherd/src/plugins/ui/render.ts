@@ -34,7 +34,7 @@
 // The kind never reaches the network: no `net.fetch` (`EGRESS_DENIED {reason: surfaceJob}`,
 // `host/egress.ts`), no `job.submit` (`host/job-submit.ts`), and its end fires no `JobDone`.
 import { type FinError, type JobView, type Principal, TERMINAL_JOB_STATES } from "@finisher/contracts";
-import type { JobRights, Pane, Permission, PluginUiRenderRequest, PluginUiRenderResult, StatusItem, UiContributions, UiRender } from "@finisher/core-types";
+import type { JobRights, Pane, Permission, PluginUiRenderRequest, PluginUiRenderResult, RevealArg, StatusItem, UiContributions, UiRender } from "@finisher/core-types";
 import { pluginUiRenderContext } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
@@ -49,6 +49,9 @@ import type { InstalledFull } from "../tables.ts";
 import type { ReadUi } from "./contributions.ts";
 import type { UiDocuments, UiJobHost } from "./documents.ts";
 import { makeUiStates, stateKey, surfaceDigest, type UiStateKeyParts, type UiStates, viewerKey } from "./state.ts";
+
+/** A reveal's arguments: name → an id or ids (`fin_plugin_api` `RevealArgs`). */
+type RevealArgs = Readonly<Record<string, RevealArg>>;
 
 /** The least time between the starts of two renders of one surface for one viewer (Decision 6). */
 export const UI_RENDER_GAP_MS = 250;
@@ -117,6 +120,8 @@ interface Ask {
   readonly rights: JobRights;
   readonly parts: UiStateKeyParts;
   readonly context: Record<string, unknown>;
+  /** The ids of the reveal it opens (8K Task 9). */
+  readonly args?: RevealArgs | undefined;
   readonly key: string;
 }
 
@@ -279,7 +284,7 @@ export function makeUiRender(d: UiRenderDeps) {
    */
   const runJob = async (a: Ask, answer: (r: Result) => void): Promise<number> => {
     const started = clock();
-    const params: UiRender = { surface: a.parts.surface, context: a.context, project: a.parts.project, branch: a.parts.branch };
+    const params: UiRender = { surface: a.parts.surface, context: a.context, project: a.parts.project, branch: a.parts.branch, ...(a.args === undefined ? {} : { args: a.args }) };
     const host: UiJobHost = { ui: { plugin: a.row.id, surface: a.parts.surface, schema: a.surface.state } };
     const submitted = await run(
       d.engine.submit(
@@ -384,8 +389,8 @@ export function makeUiRender(d: UiRenderDeps) {
     });
   };
 
-  /** `plugin.ui.render` for `principal` (who views the surface). */
-  const render = (principal: Principal, req: PluginUiRenderRequest): Effect.Effect<PluginUiRenderResult, FinError> =>
+  /** `plugin.ui.render` for `principal` (who views the surface); `args`: the ids of the reveal it opens, checked (8K Task 9). */
+  const render = (principal: Principal, req: PluginUiRenderRequest, opts: { readonly args?: RevealArgs } = {}): Effect.Effect<PluginUiRenderResult, FinError> =>
     Effect.gen(function* () {
       const row = d.installed(req.plugin);
       if (row === undefined || !row.enabled || row.state !== "active") return yield* Effect.fail(notFound(req.plugin));
@@ -397,15 +402,16 @@ export function makeUiRender(d: UiRenderDeps) {
       const context = yield* Effect.try({ try: () => pluginUiRenderContext(surface.dependsOn, req.context ?? {}, req.projectId, branch), catch: toFinError });
       const rights = d.host.rightsOf(invokerOf(principal), d.grants(row.id));
       const parts = partsOf(row, surface, rights, req.projectId, branch);
-      const key = stateKey(parts, context);
+      // A reveal's ids are part of what it renders: kept apart from the same context without them.
+      const key = stateKey(parts, opts.args === undefined ? context : { ...context, "#reveal": opts.args });
       if (states.has(key)) return { documentJson: JSON.stringify(states.get(key)) };
       // Only the latest context's state is served (fc §5.4): another context's goes.
       states.supersede(key);
-      const r = yield* Effect.promise(() => schedule({ principal, row, surface, rights, parts, context, key }));
+      const r = yield* Effect.promise(() => schedule({ principal, row, surface, rights, parts, context, args: opts.args, key }));
       return r.ok ? { documentJson: JSON.stringify(r.state) } : yield* Effect.fail(r.error);
     });
 
-  return { render, keyOf, states };
+  return { render, keyOf, states, uiOf, partsOf };
 }
 
 export type UiRenderService = ReturnType<typeof makeUiRender>;

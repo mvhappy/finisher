@@ -15680,6 +15680,12 @@ export interface PluginUiRenderRequest {
   plugin: string;
   projectId: string;
   /**
+   * The reveal this render opens (`PluginUiStreamItem::Reveal`'s `reveal`, 8K Task 9): sent to
+   * this connection for this project, branch, plugin and surface, checked again now, and its
+   * ids reach the render.
+   */
+  reveal?: string;
+  /**
    * The surface's `id`.
    */
   surface: string;
@@ -18634,6 +18640,13 @@ export interface UiNotify {
  * via the `definition` "UiRender".
  */
 export interface UiRender {
+  /**
+   * The ids of the reveal this render opens (8K Task 9, fc §5.15): checked again on the
+   * branch when the person opened it; absent for any other render.
+   */
+  args?: {
+    [k: string]: RevealArg;
+  };
   branch: string;
   context?: {
     [k: string]: unknown;

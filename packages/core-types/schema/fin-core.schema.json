@@ -24276,6 +24276,10 @@
         "projectId": {
           "type": "string"
         },
+        "reveal": {
+          "description": "The reveal this render opens (`PluginUiStreamItem::Reveal`'s `reveal`, 8K Task 9): sent to\nthis connection for this project, branch, plugin and surface, checked again now, and its\nids reach the render.",
+          "type": "string"
+        },
         "surface": {
           "description": "The surface's `id`.",
           "type": "string"
@@ -34332,6 +34336,13 @@
     "UiRender": {
       "description": "`ui.render`: the surface (its `id` in `contributes.ui`) and the host context its declared\ndependencies read, path → value, on `project`'s `branch` (a branch id; the host calls of the\nrender read that branch at its head). Decoded leniently (a field from a newer host is ignored).",
       "properties": {
+        "args": {
+          "additionalProperties": {
+            "$ref": "#/$defs/RevealArg"
+          },
+          "description": "The ids of the reveal this render opens (8K Task 9, fc §5.15): checked again on the\nbranch when the person opened it; absent for any other render.",
+          "type": "object"
+        },
         "branch": {
           "type": "string"
         },
