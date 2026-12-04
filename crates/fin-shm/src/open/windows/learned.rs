@@ -7,12 +7,24 @@
 //! `C:` is `\Device\X`. Only `record` learns, from a path the host gave; nothing a worker asks
 //! for teaches anything.
 //!
+//! An equal remainder alone does not prove the volume: a junction made by the host above the
+//! job directory to the same folders on another volume (`C:\jobs` → `D:\jobs`) gives one. So a
+//! witness vouches first ([`vouch`]): the system directory (`GetSystemDirectoryW`), which only
+//! an administrator moves and every AppContainer may read, names its letter's device and serial.
+//! The system letter is learned only as that device and serial, and no other letter as it. That
+//! covers the common case (server data on the system volume) and any redirect into or out of
+//! it. What it leaves: between two other volumes, a host-made link with an identical remainder
+//! still teaches its target; the container cannot make such a link, the walk before #870
+//! followed the host's links too (`canonicalize`), and opens through the letter elsewhere then
+//! reach the real device, which maps to no letter, and fail closed.
+//!
 //! A mapping fails closed: a handle maps only when its device is one learned, and its volume
 //! serial the one learned with it (a device name reused by another volume is `Changed`). A
 //! letter reassigned or a volume remounted later sends opens through the letter to another
 //! device, which maps to no letter or another one, and the walked path then does not match.
 //! The map is one-to-one: a second device for a letter, or a second letter for a device, is
-//! refused, and that letter stays unusable in this worker until it restarts.
+//! refused (that job directory fails), and what was learned first stands until the worker
+//! restarts.
 //!
 //! The map is process-wide; while a test refuses the drive letters' lookup on its thread
 //! (`hooks::deny_dos_device_query`) that thread has its own, so parallel tests share nothing.
@@ -51,6 +63,31 @@ pub(super) fn learn(letter: u8, device: &[u16], serial: u64) -> Result<(), Strin
     with(|m| learn_in(m, letter, device, serial))
 }
 
+/// Whether `system` (the system directory's letter, device and serial) lets `letter` be learned
+/// as `device` with `serial`: the system letter only as the system volume, no other letter as
+/// it.
+pub(super) fn vouch(letter: u8, device: &[u16], serial: u64, system: &Entry) -> Result<(), String> {
+    let is_system = same_device(device, &system.device) && serial == system.serial;
+    let shown = || String::from_utf16_lossy(device);
+    match (letter.eq_ignore_ascii_case(&system.letter), is_system) {
+        (true, true) | (false, false) => Ok(()),
+        (true, false) => Err(format!(
+            "{}: is the system volume `{}`, but the job directory is on `{}`: a link above it \
+             leads to another volume",
+            char::from(system.letter),
+            String::from_utf16_lossy(&system.device),
+            shown()
+        )),
+        (false, true) => Err(format!(
+            "the job directory under {}: is on the system volume `{}` ({}:): a link above it \
+             leads there",
+            char::from(letter),
+            shown(),
+            char::from(system.letter)
+        )),
+    }
+}
+
 fn same_device(a: &[u16], b: &[u16]) -> bool {
     super::final_path::eq_ascii_fold(a, b)
 }
@@ -75,7 +112,7 @@ fn learn_in(map: &mut Vec<Entry>, letter: u8, device: &[u16], serial: u64) -> Re
     let conflict = |e: &Entry| {
         format!(
             "{}: was learned as `{}` (serial {:08x}), now `{}` (serial {serial:08x}) is seen as {}: \
-             either stays unusable in this worker until it restarts",
+             refused; the first stands until this worker restarts",
             char::from(e.letter),
             String::from_utf16_lossy(&e.device),
             e.serial,
@@ -122,6 +159,25 @@ mod tests {
             find_in(&m, &v3, 8).is_err(),
             "another volume under the name"
         );
+    }
+
+    #[test]
+    fn the_system_directory_vouches_for_its_letter_only() {
+        let sys = Entry {
+            letter: b'C',
+            device: w(r"\Device\HarddiskVolume3"),
+            serial: 7,
+        };
+        let (v3, v4) = (w(r"\Device\HarddiskVolume3"), w(r"\Device\HarddiskVolume4"));
+        assert_eq!(vouch(b'C', &v3, 7, &sys), Ok(()));
+        assert_eq!(vouch(b'c', &w(r"\device\harddiskvolume3"), 7, &sys), Ok(()));
+        assert_eq!(vouch(b'D', &v4, 9, &sys), Ok(()));
+        // `C:\jobs` a junction to `D:\jobs`: the system letter on another volume.
+        assert!(vouch(b'C', &v4, 9, &sys).is_err());
+        // The same volume name under another serial.
+        assert!(vouch(b'C', &v3, 8, &sys).is_err());
+        // `D:\jobs` a junction to `C:\jobs`: another letter on the system volume.
+        assert!(vouch(b'D', &v3, 7, &sys).is_err());
     }
 
     #[test]

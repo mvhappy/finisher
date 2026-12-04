@@ -32,12 +32,16 @@
 //!    only the remainder (`\Users\…`; for a share `\server\share\…`) is compared, with the
 //!    same rules. This gives up one thing: the proof that the handle is on the volume the
 //!    requested letter names, so a link above the leaf to **another volume** at an identical
-//!    remainder (junction `C:\Lib` → `D:\Lib`) is no longer `NameSurrogate` by itself; a
-//!    catalogued device or a file id still tells (a serial or an id that differs), and for a
-//!    binding with neither, size and mtime do. Only the owner of the folders above can make such
-//!    a link, and the broker granted the file by this very path. Any link on the same volume,
-//!    and a short name, still changes the remainder. Stricter in one way: a folder mounted on
-//!    the way changes the remainder, so it is `NameSurrogate` here.
+//!    remainder (junction `C:\Lib` → `D:\Lib`) is no longer `NameSurrogate` by itself. What
+//!    still tells is only what the binding carries: a catalogued device (`Expect::dev`: a serial
+//!    that differs is `Changed`; with none the volume is not checked), and a file id where both
+//!    the binding and the handle have one (ids are per volume, so a match elsewhere is unlikely
+//!    but not ruled out); a binding with neither (a font cache read) is held to size and mtime
+//!    alone. Only the owner of the folders above can make such a link, and the broker granted
+//!    the file by this very path. Any link on the same volume, and a short name, still changes
+//!    the remainder. Stricter in two ways: a folder mounted on the way changes the remainder, so
+//!    it is `NameSurrogate` here; and only a drive (`\\?\C:`) or share (`\\?\UNC`) path is
+//!    placed so: a volume-GUID one (`\\?\Volume{…}`) is refused.
 //!
 //! Stricter than the walk in one way: the walk resolves links in the root's own path (the
 //! owner's canonical root); here none may be on the way. The host spells every binding
@@ -295,7 +299,10 @@ fn same_place_of(full: &[u16], h: &OwnedHandle) -> Result<bool, OpenError> {
         Ok(at) => same_place(full, &at),
         Err(e) if e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => {
             let at = under_volume(full, &super::nt_path(h)?).ok_or_else(|| {
-                invalid("the handle's NT final path names no device (`\\Device\\…`)")
+                invalid(
+                    "the final path with a drive letter is refused, and the path is neither a \
+                     drive nor a share path, or the handle's NT final path names no device",
+                )
             })?;
             count_nt_placed();
             same_place(full, &at)
@@ -306,7 +313,8 @@ fn same_place_of(full: &[u16], h: &OwnedHandle) -> Result<bool, OpenError> {
 
 /// The NT final path `nt` (`\Device\<name>\<rest>`) with `full`'s volume part in place of its
 /// device: `\\?\C:` + `\<rest>`, or `\\?\UNC` + `\<rest>` (the redirector's rest is
-/// `\server\share\…`). `None` when `nt` names no device.
+/// `\server\share\…`). `None` when `nt` names no device, or `full` is neither a drive nor a
+/// share path (a volume-GUID one).
 fn under_volume(full: &[u16], nt: &[u16]) -> Option<Vec<u16>> {
     let device: Vec<u16> = r"\Device\".encode_utf16().collect();
     let head = nt.get(..device.len())?;
@@ -321,12 +329,29 @@ fn under_volume(full: &[u16], nt: &[u16]) -> Option<Vec<u16>> {
         return None;
     }
     let rest = &nt[device.len() + name..];
+    let mut at = full[..volume_part(full)?].to_vec();
+    at.extend_from_slice(rest);
+    Some(at)
+}
+
+/// The length of `full`'s volume part as `under_volume` replaces it: 6 for `\\?\C:` (then a `\`
+/// or the end), 7 for `\\?\UNC\`; `None` for anything else.
+fn volume_part(full: &[u16]) -> Option<usize> {
+    let ascii = |i: usize| full.get(i).and_then(|c| u8::try_from(*c).ok());
+    let head: Vec<u16> = r"\\?\".encode_utf16().collect();
+    if !full.starts_with(&head) {
+        return None;
+    }
     let unc = full
         .get(4..8)
         .is_some_and(|s| String::from_utf16_lossy(s).eq_ignore_ascii_case("UNC\\"));
-    let mut at = full[..if unc { 7 } else { 6 }.min(full.len())].to_vec();
-    at.extend_from_slice(rest);
-    Some(at)
+    if unc {
+        return Some(7);
+    }
+    let drive = ascii(4).is_some_and(|c| c.is_ascii_alphabetic())
+        && ascii(5) == Some(b':')
+        && full.get(6).is_none_or(|c| *c == u16::from(b'\\'));
+    drive.then_some(6)
 }
 
 /// Opens `root\dir…\name` by its full path (module docs).
@@ -440,6 +465,16 @@ mod tests {
             .unwrap()
         );
         assert_eq!(s(under_volume(&full, &w(r"\??\C:\Lib"))), None);
+        let guid = w(r"\\?\Volume{0a1b2c3d-0000-0000-0000-000000000000}\Lib\b.mov");
+        assert_eq!(
+            s(under_volume(
+                &guid,
+                &w(r"\Device\HarddiskVolume2\Lib\b.mov")
+            )),
+            None
+        );
+        assert_eq!(volume_part(&w(r"\\?\c:")), Some(6));
+        assert_eq!(volume_part(&w(r"\\?\C:x")), None);
         assert_eq!(s(under_volume(&full, &w(r"\Device\\x"))), None);
     }
 

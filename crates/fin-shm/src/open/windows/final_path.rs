@@ -30,9 +30,11 @@ use std::os::windows::io::AsRawHandle;
 
 use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_INSUFFICIENT_BUFFER, HANDLE};
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_NAME_NORMALIZED, FILE_NAME_OPENED, GetFinalPathNameByHandleW, GetLogicalDrives,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_NAME_NORMALIZED, FILE_NAME_OPENED, FILE_READ_ATTRIBUTES,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, GetFinalPathNameByHandleW, GetLogicalDrives, OPEN_EXISTING,
     QueryDosDeviceW, VOLUME_NAME_DOS, VOLUME_NAME_GUID, VOLUME_NAME_NONE, VOLUME_NAME_NT,
 };
+use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 
 use super::{last_error, learned};
 use crate::checks::{Fail, Reason};
@@ -212,8 +214,20 @@ fn to_dos(h: &impl AsRawHandle, nt: &[u16], full: Option<&[u16]>) -> Result<Vec<
     };
     match drive_and_rest(full) {
         Some((letter, frest)) if fold(frest) == fold(rest) => {
+            let letter = letter.to_ascii_uppercase();
+            let system = system_volume().map_err(|m| {
+                Fail::new(
+                    Reason::Io,
+                    format!(
+                        "the system directory, which vouches for {}: {m}",
+                        char::from(letter)
+                    ),
+                )
+            })?;
+            learned::vouch(letter, device, serial, &system)
+                .map_err(|m| Fail::new(Reason::Link, m))?;
             learned::learn(letter, device, serial).map_err(|m| Fail::new(Reason::Io, m))?;
-            Ok(with_letter(letter.to_ascii_uppercase()))
+            Ok(with_letter(letter))
         }
         _ => Err(Fail::new(
             Reason::Link,
@@ -225,6 +239,44 @@ fn to_dos(h: &impl AsRawHandle, nt: &[u16], full: Option<&[u16]>) -> Result<Vec<
             ),
         )),
     }
+}
+
+/// The system directory's drive letter, device and volume serial (`learned.rs`): a folder only
+/// an administrator moves, which every AppContainer may read (`ALL APPLICATION PACKAGES`).
+fn system_volume() -> Result<learned::Entry, String> {
+    let mut buf = vec![0u16; 260];
+    // SAFETY: a buffer of `buf.len()` u16s.
+    let n = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 || n >= buf.len() {
+        return Err(format!(
+            "GetSystemDirectoryW: {}",
+            io::Error::last_os_error()
+        ));
+    }
+    buf.truncate(n);
+    let letter = u8::try_from(buf[0])
+        .ok()
+        .filter(|l| l.is_ascii_alphabetic() && buf.get(1) == Some(&u16::from(b':')))
+        .ok_or_else(|| format!("`{}` names no drive letter", lossy(&buf)))?;
+    let mut full: Vec<u16> = r"\\?\".encode_utf16().collect();
+    full.extend_from_slice(&buf);
+    let h = super::create_file(
+        &full,
+        FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS,
+    )
+    .map_err(|f| f.message)?;
+    let nt = query(&h, FILE_NAME_NORMALIZED | VOLUME_NAME_NT)
+        .or_else(|_| query(&h, FILE_NAME_OPENED | VOLUME_NAME_NT))
+        .map_err(|f| f.message)?;
+    let at = device_len(&nt).ok_or_else(|| format!("`{}` names no device", lossy(&nt)))?;
+    Ok(learned::Entry {
+        letter: letter.to_ascii_uppercase(),
+        device: nt[..at].to_vec(),
+        serial: super::info(&h).map_err(|f| f.message)?.id.0,
+    })
 }
 
 /// `\\?\C:\<rest>` as `C` and `\<rest>`.
@@ -449,6 +501,13 @@ mod tests {
         assert!(!is_device(&w(r"\Device\\x")));
         // A raw target with a folder below the device stands for no volume.
         assert!(!is_device(&w(r"\Device\HarddiskVolume3\some\dir")));
+    }
+
+    #[test]
+    fn the_system_volume_is_a_lettered_device() {
+        let e = system_volume().unwrap();
+        assert!(e.letter.is_ascii_uppercase(), "{e:?}");
+        assert!(is_device(&e.device), "{e:?}");
     }
 
     #[test]
