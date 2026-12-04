@@ -123,14 +123,21 @@ function sandboxDeps(): SessionSandboxDeps {
 }
 
 /** `fake-claude` installed as `<dir>/claude` with its sidecar: a version and an `auth status` override. */
-function installFake(name: string, o: { version?: string; auth?: Record<string, unknown> } = {}): string {
+function installFake(name: string, o: { version?: string; auth?: Record<string, unknown>; invocations?: string[] } = {}): string {
   const dir = join(tmp, name);
   mkdirSync(dir, { recursive: true });
   const bin = join(dir, WIN ? "claude.exe" : "claude");
   copyFileSync(FAKE, bin);
   chmodSync(bin, 0o755);
   writeFileSync(join(dir, "script.json"), JSON.stringify(o.auth === undefined ? {} : { auth: o.auth }));
-  writeFileSync(join(dir, "fake-claude.json"), JSON.stringify({ script: "script.json", ...(o.version === undefined ? {} : { version: o.version }) }));
+  writeFileSync(
+    join(dir, "fake-claude.json"),
+    JSON.stringify({
+      script: "script.json",
+      ...(o.version === undefined ? {} : { version: o.version }),
+      ...(o.invocations === undefined ? {} : { invocations: o.invocations }),
+    }),
+  );
   return dir;
 }
 
@@ -315,24 +322,34 @@ describe("detection", () => {
 
   test.skipIf(NO_FAKE)("switching_home_within_the_ttl_reads_again (review of e1c555581): the sign-in answer is the home's", async () => {
     needFake();
-    const dir = join(tmp, "homes");
-    mkdirSync(dir);
-    const log = join(dir, "runs");
-    writeFileSync(join(dir, "claude"), `#!/bin/sh
-echo "$1" >> '${log}'
-if [ "$1" = --version ]; then echo "2.1.321 (Claude Code)"; else echo '{"loggedIn":true,"authMethod":"console"}'; fi
-`, { mode: 0o755 });
-    const runs = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
+    const log = join(tmp, "homes-runs.jsonl");
+    const dir = installFake("homes", { invocations: [log] });
+    const runs = () =>
+      existsSync(log)
+        ? readFileSync(log, "utf8")
+            .trim()
+            .split("\n")
+            .map((l) => (JSON.parse(l) as { argv: string[] }).argv[0])
+        : [];
     const [a, b] = [join(dir, "home-a"), join(dir, "home-b")];
-    for (const h of [a, b]) mkdirSync(h);
-    const at = (home: string) => deps(dir, { now: () => 1_000_000, sandbox: { ...sandboxDeps(), parent: { ...process.env, CLAUDE_CONFIG_DIR: home } } });
+    for (const [h, email] of [
+      [a, "home-a@example.invalid"],
+      [b, "home-b@example.invalid"],
+    ] as const) {
+      mkdirSync(h);
+      writeFileSync(join(h, ".credentials.json"), "{}");
+      writeFileSync(join(h, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: email } }));
+    }
+    const at = (home: string) => deps(dir, { now: () => 1_000_000, sandbox: { ...sandboxDeps(), parent: { ...parent(), CLAUDE_CONFIG_DIR: home } } });
     invalidateClaudeDetection();
-    await Effect.runPromise(detectClaude(at(a)));
-    await Effect.runPromise(detectClaude(at(a)));
+    const first = await Effect.runPromise(detectClaude(at(a)));
+    const cached = await Effect.runPromise(detectClaude(at(a)));
     expect(runs()).toEqual(["--version", "auth"]);
+    expect(cached.accountHash).toBe(first.accountHash);
     // Another home within AUTH_TTL_MS: asked again (the version is the same file's, kept).
-    await Effect.runPromise(detectClaude(at(b)));
+    const second = await Effect.runPromise(detectClaude(at(b)));
     expect(runs()).toEqual(["--version", "auth", "auth"]);
+    expect(second.accountHash).not.toBe(first.accountHash);
   });
 
   test.skipIf(NO_FAKE)("providers_line_names_a_home_folder_in_a_sessions_workspace (review 7D codexo-13)", async () => {
