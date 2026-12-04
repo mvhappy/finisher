@@ -8,11 +8,12 @@ Host calls `ui.state.set`, `ui.notify`, `ui.reveal`; RPCs `plugin.ui.reveal`, `p
 - Tests: `apps/finisherd/test/plugin-ui-calls.test.ts` (36) green.
 
 ## Next step
-Lane a's re-review; not submitted to the land queue.
+Resubmit to the land queue (first entry rejected: 3 contracts tests, fixed); land wait.
 
 ## Blockers/questions
 None.
 
 ## Last verification
+After merging sp4c-edit-breadth and the contracts fix: packages/contracts vitest 319 passed (1 skipped); tsc finisherd and contracts clean.
 pnpm gates: 65 of 66 green, check-rust-fmt cached green at this state (cargo fmt --check clean).
 vitest plugin-ui-calls (36) green; of 41 neighbouring files 39 green, 1 skipped; media-refresh-after fails only for a missing make_fixture binary under the checkout's target dir; cargo test (fin-plugin-api, fin-errors, fin-plugin-test, fin-node) 984 passed; tsc, check-registries, check-generated-types, check-error-ledger green.
