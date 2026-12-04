@@ -1,9 +1,11 @@
 # p3b-plugin-profiles
 
-Goal: two tasks in one branch. A) #942 [8L T9] the `file` profile, example, e2e, docs. B) #922 [8K T13] the `ui` conformance profile.
-Status:
-- A: docs committed (775fc10c6). Code written but NOT yet compiled or run (no builds before 01:00 CET): `profiles/file.rs`, `Profile::File`, `JobBody::File`, `Calls.no_egress`, report types, `tests/profile_file.rs`, fixture `tests/fixtures/ts-file-bad`, example `ts-tools` import-srt/export-vtt (`src/subtitles.ts`), `scripts/e2e/file-commands.mjs`.
-- B: not started (needs 8K Task 7 `plugin.ui.contributions`, #917; if missing: `git fetch origin && git merge origin/sp4c-edit-breadth`).
-Next step: after 01:00 CET `export CARGO_TARGET_DIR=~/.cache/fin-targets/p3b-profiles; node scripts/dev/target-handoff.mjs`; `heavy cargo test -p fin-plugin-test --test profile_file`; fix; `heavy pnpm e2e -- file-commands`; commit `test(plugins): file profile, example and e2e` (Task: #942).
-Blockers/questions: none.
-Last verification: none yet.
+Goal: 8L T9 (#942) file profile + example + e2e + docs (done); 8K T13 (#922) ui profile (blocked).
+
+Status: Task A done and verified. Task B not started: 8K T7 (#917) and T8 (#964) are not in the base.
+
+Next step: merge origin/sp4c-edit-breadth when it moves; if kind:ui.* is then in HOST_FEATURES and plugin.ui exists, build Profile::Ui (profiles/ui.rs, tests/profile_ui.rs).
+
+Blockers/questions: Task B needs `plugin.ui.contributions` (#917) and the `plugin.ui` job kind with `ui.render` (#964).
+
+Last verification: profile_file 5/5, fin-plugin-test all, fin-plugin-cli, plugins-budgets, plugins-sdk-e2e, plugin-sdk, `pnpm e2e -- file-commands`, clippy -D warnings, `pnpm gates` 66/66.
