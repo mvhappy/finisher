@@ -24,19 +24,17 @@ Windows CI `media_sandbox_windows` green (#870): `SHM_REFUSED … jobs\job-…: 
   documented in leaf.rs step 3).
 
 ## Next step
-- p3b on Windows 11 at the head: fin-shm anchor_windows + lib final_path/learned; fin-library
-  open_contained_windows + leaf unit tests; fin-workers media_sandbox_windows 3/3; clippy.
-- Codex review 6aeef900d..a68fc9ad7: blocker (first record learns a cross-volume link) -> system
-  directory vouches; leaf docs precise; volume-GUID refused; wording nit. Re-check: all resolved.
-- orch re-pushes the head to PR #2; read ci (windows-2025).
-- Gates at the final head; then remove ~/.cache/fin-targets/l3-870.
+- Read PR #2 ci (windows-2025) on d4990bcc1 (orch re-pushed 21897).
+- If green: Codex check of 77e992991 (test-only), gates at the head, land via queue; remove
+  ~/.cache/fin-targets/l3-870.
 
 ## Blockers/questions
 - If the runner refuses the NT query or QueryDosDeviceW too, the message says which; then the
   host must hand the worker the job root's NT path (protocol change, Fable).
 
 ## Last verification
-- fin-shm: clippy windows-gnu (lib; all targets + test-hooks) and linux clean; Linux tests 85 passed
-- fin-workers + fin-shm clippy linux all targets clean
-- Other ci (windows-2025) failures @e698eb9 outside #870 (fin-store lease timing, cli_render,
-  acl_broker DACL ID flags, host_common close_group): reported to orch (21831)
+- p3b Windows 11 @d08b298ce: fin-shm anchor_windows 14/14, lib final_path+learned 10/10,
+  fin-library leaf 3/3, media_sandbox_windows 3/3 (real container, DOS refused), clippy clean;
+  @77e992991 open_contained_windows 9/9 (case test SKIPPED: names of another case collide here,
+  also failed at merge base 029df502c).
+- Linux + windows-gnu clippy fin-shm, fin-library clean @77e992991.
