@@ -6,7 +6,7 @@
 // (the captions become a WebVTT file in the exports folder); `subtitles.ts` holds their formats.
 import type { DeleteMode, Op, Project } from "@finisher/core-types";
 import { definePlugin, PluginError } from "@finisher/plugin-sdk";
-import { captionOps, cuesOf, parseSrt, renderVtt } from "./subtitles.ts";
+import { captionOps, cuesOf, parseSrt, renderVtt, SubtitleError } from "./subtitles.ts";
 
 interface TrimSilenceArgs {
   readonly thresholdDb?: number;
@@ -23,6 +23,16 @@ interface ImportSrtArgs {
 
 interface ExportVttArgs {
   readonly name?: string;
+}
+
+/** `f()`, a `SubtitleError` answered as the plugin's error (its code and details). */
+function asPluginError<T>(f: () => T): T {
+  try {
+    return f();
+  } catch (e) {
+    if (e instanceof SubtitleError) throw new PluginError(e.code, e.message, { ...e.details });
+    throw e;
+  }
 }
 
 /** Items of the main timeline's audio tracks whose gain is at or below `thresholdDb`: as good as silent. */
@@ -50,10 +60,10 @@ definePlugin({
   fileCommands: {
     "import-srt": async (call, host) => {
       const args = call.args as ImportSrtArgs;
-      const cues = parseSrt(new TextDecoder().decode(call.readInput(host)));
+      const cues = asPluginError(() => parseSrt(new TextDecoder().decode(call.readInput(host))));
       const project = await host.snapshot();
       host.log("info", `import-srt: ${cues.length} cues`);
-      return { direction: "import", tx: { ops: cues.length === 0 ? [] : captionOps(project, cues, args.style ?? "preset:clean") } };
+      return { direction: "import", tx: { ops: cues.length === 0 ? [] : asPluginError(() => captionOps(project, cues, args.style ?? "preset:clean")) } };
     },
     "export-vtt": async (call, host) => {
       const args = call.args as ExportVttArgs;

@@ -1,9 +1,19 @@
 // The subtitle formats of `@example/ts-tools`' file commands (plan 8L Task 9): an SRT reader
 // and a WebVTT writer, plus the two conversions between cues and the project's caption items.
-// Pure functions (no host calls), so `ts-tools`' unit tests and the `file` profile's fixture
-// run them the same way.
+// Pure functions with no SDK import (no host calls; `plugin.ts` answers a `SubtitleError` as the
+// plugin's error), so the SDK's unit tests run them as they are.
 import type { Op, Project } from "@finisher/core-types";
-import { PluginError } from "@finisher/plugin-sdk";
+
+/** A file or project these formats cannot take: `code` and `details` as the plugin's error. */
+export class SubtitleError extends Error {
+  readonly code: string;
+  readonly details: Readonly<Record<string, unknown>>;
+  constructor(code: string, message: string, details: Readonly<Record<string, unknown>> = {}) {
+    super(message);
+    this.code = code;
+    this.details = details;
+  }
+}
 
 /** One subtitle: when it shows and what it says (one line, whitespace collapsed). */
 export interface Cue {
@@ -12,9 +22,13 @@ export interface Cue {
   readonly text: string;
 }
 
-const TIMING = /^(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})\s*-->\s*(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})(?:\s.*)?$/;
+// Minutes and seconds `[0-5]\d`, milliseconds at most three digits: `00:60:00,000` is no time.
+const TIMING = /^(\d{1,2}):([0-5]\d):([0-5]\d)[,.](\d{1,3})\s*-->\s*(\d{1,2}):([0-5]\d):([0-5]\d)[,.](\d{1,3})(?:\s.*)?$/;
 
 const ms = (h: string, m: string, s: string, f: string): number => ((Number(h) * 60 + Number(m)) * 60 + Number(s)) * 1000 + Number(f.padEnd(3, "0"));
+
+/** SRT's formatting: `<i>`, `<b>`, `<u>`, `<font …>` (and their ends), `{\an8}`-style overrides. Any other text is literal. */
+const FORMATTING = /<\/?(?:i|b|u|font)(?:\s[^>]*)?>|\{\\[^}]*\}/gi;
 
 /** The cues of an SRT file; `SRT_INVALID {block}` (1-based) names the first block that is no cue. */
 export function parseSrt(text: string): Cue[] {
@@ -26,14 +40,14 @@ export function parseSrt(text: string): Cue[] {
     // An index line is optional; the timing line is not.
     const at = /^\d+$/.test(lines[0]?.trim() ?? "") ? 1 : 0;
     const m = TIMING.exec(lines[at]?.trim() ?? "");
-    if (m === null) throw new PluginError("SRT_INVALID", `block ${i + 1} has no timing line`, { block: i + 1 });
+    if (m === null) throw new SubtitleError("SRT_INVALID", `block ${i + 1} has no timing line`, { block: i + 1 });
     const startMs = ms(m[1]!, m[2]!, m[3]!, m[4]!);
     const endMs = ms(m[5]!, m[6]!, m[7]!, m[8]!);
-    if (endMs <= startMs) throw new PluginError("SRT_INVALID", `block ${i + 1} ends before it starts`, { block: i + 1 });
+    if (endMs <= startMs) throw new SubtitleError("SRT_INVALID", `block ${i + 1} ends before it starts`, { block: i + 1 });
     const body = lines
       .slice(at + 1)
       .join(" ")
-      .replace(/<[^>]*>|\{\\[^}]*\}/g, "")
+      .replace(FORMATTING, "")
       .replace(/\s+/g, " ")
       .trim();
     if (body !== "") cues.push({ startMs, endMs, text: body });
@@ -48,9 +62,12 @@ export function vttTime(t: number): string {
   return `${pad(Math.floor(t / 3_600_000), 2)}:${pad(Math.floor(t / 60_000) % 60, 2)}:${pad(Math.floor(t / 1000) % 60, 2)}.${pad(t % 1000, 3)}`;
 }
 
+/** `text` as WebVTT cue text: `&`, `<` and `>` escaped, so it reads back as written (never as markup). */
+const vttText = (text: string): string => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+
 /** A WebVTT file of `cues`, in order. */
 export function renderVtt(cues: readonly Cue[]): string {
-  return `WEBVTT\n\n${cues.map((c) => `${vttTime(c.startMs)} --> ${vttTime(c.endMs)}\n${c.text}\n`).join("\n")}`;
+  return `WEBVTT\n\n${cues.map((c) => `${vttTime(c.startMs)} --> ${vttTime(c.endMs)}\n${vttText(c.text)}\n`).join("\n")}`;
 }
 
 const gcd = (a: number, b: number): number => (b === 0 ? Math.abs(a) : gcd(b, a % b));
@@ -94,7 +111,7 @@ export function cuesOf(project: Project): Cue[] {
  */
 export function captionOps(project: Project, cues: readonly Cue[], style: string): Op[] {
   const main = project.timelines[0];
-  if (main === undefined) throw new PluginError("NO_TIMELINE", "the project has no timeline");
+  if (main === undefined) throw new SubtitleError("NO_TIMELINE", "the project has no timeline");
   const [rn, rd] = parseRat(main.rate);
   const frames = (t: number): number => Math.round((t * rn) / (1000 * rd));
   const ops: Op[] = [];
