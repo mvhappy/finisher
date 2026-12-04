@@ -17,13 +17,14 @@ Base: home/sp4c-edit-breadth (lane c's #874 landed there), last merged at 60e0fd
 - Optional item not done: the simulated-Windows probe test still asserts `spawnEnv` alone.
 
 ## Next step
-- Presubmit of b7e5ecb4f FAILED (log ~/.local/state/land/presubmit-fu-831-codex-host.log): (1) fin-errors raised: CODEX_HOME and CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED in sandbox-env.ts read as codes: fixed (not_codes.txt), `cargo test -p fin-errors --test raised` passes; (2) agent-codex-probe real_binary_under_the_launcher: lane F's guard, fixed by the sp4c merge aa6f7f83e; (3) OPEN: acl-broker.test.ts "no_cli_home_grant_reaches_the_broker_on_windows": simulates win32 with a POSIX tmp FIN_FAKE_HOME, which this branch's `fullyQualified` check in `resolveCliHome` (cli-home-core.ts:157) now refuses as relativeHome. Fix the test (a fully qualified Windows home the fake fs/realpath copes with), run it from the repo root with CARGO_TARGET_DIR=~/.cache/fin-targets/lane-b-831r2, then resubmit `land submit --lane b --task 831`.
+- Presubmit of b7e5ecb4f's 3 reds fixed (fin-errors not_codes; codex-probe guard via sp4c merge; acl-broker Windows home test uses a drive path off Windows). Resubmit `land submit --lane b --task 831`; on landing close #831.
 - Before O10 lifts: a one-file Windows ACL grant by handle (the manifest is refused under the launcher there until then).
 
 ## Blockers/questions
 - Not runnable on Linux: macOS Seatbelt and Windows ACL tests; the provisioned bundle's exec under Seatbelt (only the bundle binary is granted) is unverified.
 
 ## Last verification
+- 2026-12-04 (acl-broker fix): vitest apps/finisherd/test/acl-broker.test.ts 17/17 from the root.
 - 2026-12-04 (e51cff141, d13a71c26 review fix): vitest from the root (agent-codex-, agent-sandbox, agent-cli-trust): 29 files, 600 passed, 5 skipped; cargo fmt --check; clippy -p fin-sandbox -D warnings Linux and x86_64-pc-windows-gnu; cargo test -p fin-sandbox; check-typecheck, check-file-size, check-commit-messages: pass.
 - 2026-12-04 (885798e61 review fix): vitest from the root (agent-codex-, agent-sandbox, agent-cli-trust, agent-trust): 30 files, 613 passed, 5 skipped; agent-codex-host-reading's 3 tests fail on 885798e61's host*.ts (the review's rewrite passes the guard there); check-typecheck, check-file-size, check-test-waits: pass.
 - pc-worker, 2026-12-03: cargo fmt --check; clippy -D warnings Linux and x86_64-pc-windows-gnu; cargo test -p fin-sandbox (all suites incl. linux_landlock 14/14); vitest (agent-codex-, agent-sandbox, agent-claude-detect, agent-cli-trust, agent-trust, agent-cli-home): 32 files, 665 passed, 5 skipped.
