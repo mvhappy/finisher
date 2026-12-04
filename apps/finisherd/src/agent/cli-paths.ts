@@ -114,11 +114,13 @@ import { pathForPlatform as pathOf } from "./platform-path.ts";
 import type { CliHomeRule } from "./cli-home.ts";
 import type { ScanDir } from "./cli-home-rule.ts";
 import { workspaceCwd, type WorkspaceOf } from "./session-workspace.ts";
+import { cwdDevice, onCliDevice, windowsRefused, winLiteral } from "./cli-win-paths.ts";
 
 /** The longest path a request may name, raw or normalised (Linux's `PATH_MAX`; the CLI's `KT` limit). */
 export const PATH_MAX = 4096;
 
 export { hostEnv, kernelPath, kernelWalk, type PathEnv, perProcess, throughPerProcess, traversal } from "./cli-kernel.ts";
+export { windowsRefused } from "./cli-win-paths.ts";
 
 
 /**
@@ -139,39 +141,9 @@ export function cliResolve(raw: string, cwd: string, home: string, platform: Nod
   return path.resolve(cwd, o);
 }
 
-/**
- * Windows: the drive (`C:`) or share (`\\srv\share`) of the CLI's cwd when `o` is rooted with no
- * drive (`\x`, `/`), where the kernel opens it in the CLI, not on finisherd's drive (#228: `/` from
- * a workspace on `C:` was judged on `D:\` in CI); undefined where `o` is not so rooted; **null**
- * where the cwd has neither (a `\\?\` or `\\.\` cwd): unknown, so `spell` refuses it.
- */
-function cwdDevice(o: string, cwd: string, env: { readonly platform: NodeJS.Platform; readonly path: PlatformPath }): string | null | undefined {
-  if (env.platform !== "win32" || !/^[\\/](?![\\/])/.test(o)) return undefined;
-  const device = env.path.parse(cwd).root.replace(/[\\/]+$/, "");
-  return /^(?:[A-Za-z]:|[\\/]{2}(?![?.](?:[\\/]|$))[^\\/]+[\\/]+[^\\/]+)$/.test(device) ? device : null;
-}
-
-/**
- * Windows: `text` (trimmed, `~` expanded) on the drive or share `cliResolve` opens it on (`q7`'s
- * `/x/`, `cwdDevice`), its `..` kept for the kernel's walk; elsewhere, or with no device, as written.
- */
-function onCliDevice(text: string, cwd: string, env: PathEnv): string {
-  if (env.platform !== "win32") return text;
-  if (/^\/[a-z]\//i.test(text)) return `${text[1]!.toUpperCase()}:${text.slice(2).replaceAll("/", "\\")}`;
-  const device = cwdDevice(text, cwd, env);
-  return typeof device === "string" ? `${device}\\${text.slice(1)}` : text;
-}
-
 /** A spelling that looks like the home but that the CLI does not expand (module docs, point 2). */
 export function homeLike(trimmed: string): boolean {
   return /^(\$\{?HOME\}?|%(USERPROFILE|HOMEPATH|HOMEDRIVE|HOME)%|~(?!\/|$))/i.test(trimmed);
-}
-
-/** A Windows spelling refused outright (module docs, point 2): UNC/device, drive-relative, trailing dot or space, streams, 8.3 names. */
-export function windowsRefused(trimmed: string): boolean {
-  if (/^[\\/]{2}/.test(trimmed) || /^[A-Za-z]:(?![\\/])/.test(trimmed)) return true;
-  if (trimmed.slice(/^[A-Za-z]:/.test(trimmed) ? 2 : 0).includes(":")) return true;
-  return trimmed.split(/[\\/]+/).some((c) => (c !== "." && c !== ".." && /[. ]$/.test(c)) || /~\d/.test(c));
 }
 
 /** A character whose case folds outside simple lower-casing (module docs, point 2). */
@@ -286,10 +258,10 @@ const PATCH_TOOL = "apply_patch";
  * patch path as written, resolved against the thread's cwd: it trims nothing (a trailing U+FEFF
  * or space stays in the name) and expands no `~`. `spell` follows Claude Code's `P` (`trim()`,
  * `~`), so such a path would be judged under another name than the one written: every caller (the
- * guard, the plan check, the path rules) denies a null. (`P`'s Windows `/x/` to `X:\` mapping is
- * not refused here: Windows sessions run direct, stream W1's.)
+ * guard, the plan check, the path rules) denies a null. On Windows Codex maps no `/x/` to `X:\`
+ * (a rooted path, on the cwd's drive), which `P` does: such a path is refused there (#228).
  */
-export function patchPaths(input: unknown): unknown[] | null {
+export function patchPaths(input: unknown, platform: NodeJS.Platform = process.platform): unknown[] | null {
   const changes = field(input, "changes");
   if (!Array.isArray(changes) || changes.length === 0) return null;
   const out: unknown[] = [];
@@ -298,11 +270,11 @@ export function patchPaths(input: unknown): unknown[] | null {
     const move = field(field(c, "kind"), "move_path");
     if (move !== undefined && move !== null) out.push(move);
   }
-  return out.every(asCodexWrites) ? out : null;
+  return out.every((v) => asCodexWrites(v, platform)) ? out : null;
 }
 
 /** A patch path `spell` reads as Codex does (`patchPaths`); anything else (not text included) is false. */
-const asCodexWrites = (v: unknown): boolean => typeof v === "string" && v !== "" && v === v.trim() && !v.startsWith("~");
+const asCodexWrites = (v: unknown, platform: NodeJS.Platform): boolean => typeof v === "string" && v !== "" && v === v.trim() && !v.startsWith("~") && !(platform === "win32" && /^\/[a-z]\//i.test(v));
 
 /** The tools whose search root defaults to the cwd (Glob's and Grep's `getPath`). */
 const SEARCHES_CWD = new Set(["Glob", "Grep"]);
@@ -337,14 +309,12 @@ function globRootText(pattern: string, base: string, env: { readonly platform: N
   // Windows (#228): a UNC, device (`\\?\`: no wildcard) or drive-relative (`C:*`) pattern is spelled
   // whole, which `spell` refuses: split, it would lose its root and judge another folder.
   if (win && (/^[\\/]{2}/.test(t) || /^[A-Za-z]:(?![\\/])/.test(t))) return t;
-  const rooted = win ? /^[\\/]/.test(t) : t.startsWith("/");
   const segments = t.split(win ? /[\\/]+/ : /\/+/);
   const first = segments.findIndex((s) => /[*?[\]{}]/.test(s));
   if (first >= 0 && segments.slice(first).some((s) => s.includes(".."))) return null;
   // No wildcard (review 7D opt2 S1): 2.1.321's `xar` searches `dirname` with the basename as a
   // slash-free glob that matches at any depth, so the search root is `dirname`, not the whole path.
-  // Windows: a pattern rooted by `\` is rooted as one by `/` (`\**\auth.json` searches the drive's root).
-  const literal = first < 0 ? env.path.dirname(t) || (rooted ? "/" : ".") : segments.slice(0, first).join("/") || (rooted ? "/" : ".");
+  const literal = win ? winLiteral(t, first) || "." : first < 0 ? env.path.dirname(t) || (t.startsWith("/") ? "/" : ".") : segments.slice(0, first).join("/") || (t.startsWith("/") ? "/" : ".");
   // A pattern starting with the home's spelling is read as the home (fail closed, `spell`).
   if (env.path.isAbsolute(literal) || literal.startsWith("~") || homeLike(literal)) return literal;
   return env.path.join(base, literal);
@@ -369,7 +339,7 @@ export function cliHomeVerdict(rule: CliHomeRule, workspace: WorkspaceOf, tool: 
 function verdictOf(rule: CliHomeRule, workspace: WorkspaceOf, tool: string, input: unknown, platform: NodeJS.Platform | PathEnv): CliHomeVerdict {
   // Codex's `apply_patch` (#479): each change's `path` and `move_path` is a write; a patch that
   // names none, or a change without a path, does not normalise.
-  const patch = tool === PATCH_TOOL ? patchPaths(input) : undefined;
+  const patch = tool === PATCH_TOOL ? patchPaths(input, envOf(platform).platform) : undefined;
   if (patch === null || patch?.some((v) => v === undefined || v === null)) return "unresolvable";
   const fields = FIELDS[tool];
   if (fields === undefined && patch === undefined) return false;

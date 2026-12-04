@@ -70,10 +70,10 @@ export function spellInput(tool: string, input: unknown): Record<string, unknown
 export type Spelling = { readonly targets: readonly (readonly Spelled[])[]; readonly search: boolean; readonly capped?: true } | null;
 
 /** The paths `tool`'s input names as written, and Glob's pattern; how many targets they are; null when it names none. No file system call. */
-export function rawOf(tool: string, input: unknown): { readonly raw: readonly unknown[]; readonly targets: number; readonly pattern?: string } | null {
+export function rawOf(tool: string, input: unknown, platform?: NodeJS.Platform): { readonly raw: readonly unknown[]; readonly targets: number; readonly pattern?: string } | null {
   const read = READS[tool];
   if (read === undefined) {
-    const raw = tool === "apply_patch" ? patchPaths(input) : [WRITE_FIELDS.map((k) => field(input, k)).find((x) => x !== undefined && x !== null && x !== "")];
+    const raw = tool === "apply_patch" ? patchPaths(input, platform) : [WRITE_FIELDS.map((k) => field(input, k)).find((x) => x !== undefined && x !== null && x !== "")];
     return raw === null ? null : { raw, targets: raw.length };
   }
   const pattern = tool === "Glob" ? field(input, "pattern") : undefined;
@@ -84,7 +84,7 @@ function spellingOf(tool: string, input: unknown, requestHome: string | undefine
   const one = (v: unknown) => (v === undefined || v === null ? null : spell(v, cwd, requestHome, env));
   const read = READS[tool];
   if (read === undefined) {
-    const raw = tool === "apply_patch" ? patchPaths(input) : [WRITE_FIELDS.map((k) => field(input, k)).find((x) => x !== undefined && x !== null && x !== "")];
+    const raw = tool === "apply_patch" ? patchPaths(input, env.platform) : [WRITE_FIELDS.map((k) => field(input, k)).find((x) => x !== undefined && x !== null && x !== "")];
     if (raw === null) return null;
     const targets: Spelled[][] = [];
     for (const v of raw) {
