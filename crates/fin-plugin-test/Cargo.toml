@@ -34,3 +34,8 @@ tempfile = "3"
 # The M2 scanner's part characters are the host's `[\p{L}\p{N}\p{M}_.@~+-]` exactly (scan.rs); already
 # locked through fin-schema-subset, with the same features.
 regex-automata = { version = "0.4.18", default-features = false, features = ["std", "syntax", "unicode", "meta", "nfa-pikevm", "nfa-backtrack"] }
+
+# Process-group termination (`kill(-pgid, SIGKILL)`) on Unix so descendants of a hung or crashed
+# plugin process are reaped with it; already locked in the workspace (`fin-jobhost`).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"

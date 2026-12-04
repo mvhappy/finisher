@@ -10,9 +10,12 @@
 
 use std::ffi::OsString;
 use std::io::{BufReader, Read, Write};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -181,9 +184,14 @@ pub enum Event {
     Eof,
 }
 
+/// Bounded queue depth for the stdin writer thread: enough for bursts of replies and a cancel
+/// without blocking the host loop when a worker stops reading stdin.
+const WRITER_QUEUE: usize = 16;
+
 pub struct PluginProcess {
     child: Child,
-    stdin: Option<ChildStdin>,
+    writer_tx: Option<SyncSender<Vec<u8>>>,
+    writer_dead: Arc<AtomicBool>,
     seq: u64,
     rx: Receiver<Event>,
     stderr: Arc<Mutex<Vec<String>>>,
@@ -191,6 +199,7 @@ pub struct PluginProcess {
     /// The job kinds its `hello` named (set by [`crate::fake_host::FakeHost::hello`]).
     pub hello_kinds: Vec<fin_jobs::KindVersion>,
     ended: bool,
+    reaped: bool,
 }
 
 impl PluginProcess {
@@ -206,65 +215,102 @@ impl PluginProcess {
         if warm {
             args.push(WARM_ARG.into());
         }
-        let mut child = Command::new(program)
-            .args(&args)
+        let mut cmd = Command::new(program);
+        cmd.args(&args)
             .env_clear()
             .envs(child_env(&plugin.dir, dirs))
             .current_dir(&dirs.tmp)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| {
-                HarnessError::new(
-                    "PLUGIN_RUNTIME_UNAVAILABLE",
-                    format!("{} does not start: {e}", program.display()),
-                )
-                .with("reason", "spawn")
-            })?;
+            .stderr(Stdio::piped());
+        // Spawn the plugin as leader of its own process group (`setpgid(0, 0)`) so `kill()`
+        // terminates both the leader and any subprocesses it spawned.
+        #[cfg(unix)]
+        cmd.process_group(0);
+        let mut child = cmd.spawn().map_err(|e| {
+            HarnessError::new(
+                "PLUGIN_RUNTIME_UNAVAILABLE",
+                format!("{} does not start: {e}", program.display()),
+            )
+            .with("reason", "spawn")
+        })?;
+        let stdin = child.stdin.take().expect("piped stdin");
         let stdout = child.stdout.take().expect("piped stdout");
         let stderr = child.stderr.take().expect("piped stderr");
+        let (writer_tx, writer_rx) = mpsc::sync_channel::<Vec<u8>>(WRITER_QUEUE);
+        let writer_dead = Arc::new(AtomicBool::new(false));
+        let dead_flag = Arc::clone(&writer_dead);
+        std::thread::spawn(move || write_worker(stdin, writer_rx, &dead_flag));
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || read_worker(stdout, &tx));
         let lines = Arc::new(Mutex::new(Vec::new()));
         let kept = Arc::clone(&lines);
         std::thread::spawn(move || read_stderr(stderr, &kept));
         Ok(PluginProcess {
-            stdin: child.stdin.take(),
             child,
+            writer_tx: Some(writer_tx),
+            writer_dead,
             seq: 0,
             rx,
             stderr: lines,
             warm,
             hello_kinds: Vec::new(),
             ended: false,
+            reaped: false,
         })
     }
 
     /// Sends `msg`: [`Sent::Gone`] when the process no longer reads (it exited),
     /// [`Sent::TooLarge`] (nothing sent, `seq` unchanged) when it does not fit one line.
+    /// Never blocks indefinitely when the child stops reading stdin (writes run on a dedicated
+    /// writer thread; if its queue is full, enqueueing returns once `deadline` elapses).
     pub fn send(&mut self, msg: &HostMsg) -> Sent {
+        self.send_by(msg, Instant::now() + Duration::from_millis(50))
+    }
+
+    /// [`PluginProcess::send`], bounded by `deadline` when the writer queue is full.
+    pub fn send_by(&mut self, msg: &HostMsg, deadline: Instant) -> Sent {
         let line = codec::encode(self.seq + 1, msg);
-        self.write(line)
+        self.write(line, deadline)
     }
 
     /// Sends the plugin-facing `start` ([`Sent`] as [`PluginProcess::send`]).
     pub fn send_start(&mut self, start: &PluginStart) -> Sent {
         let line = plugin_wire::encode_start(self.seq + 1, start);
-        self.write(line)
+        self.write(line, Instant::now() + Duration::from_millis(50))
     }
 
-    fn write<E>(&mut self, line: Result<Vec<u8>, E>) -> Sent {
-        let Ok(line) = line else {
+    fn write<E>(&mut self, line: Result<Vec<u8>, E>, deadline: Instant) -> Sent {
+        let Ok(mut line) = line else {
             return Sent::TooLarge;
         };
-        self.seq += 1;
-        let Some(stdin) = self.stdin.as_mut() else {
+        if self.writer_dead.load(Ordering::Acquire) {
+            return Sent::Gone;
+        }
+        if !self.reaped
+            && let Ok(Some(_)) = self.child.try_wait()
+        {
+            self.reaped = true;
+            return Sent::Gone;
+        }
+        let Some(tx) = self.writer_tx.as_ref() else {
             return Sent::Gone;
         };
-        match stdin.write_all(&line).and_then(|()| stdin.flush()) {
-            Ok(()) => Sent::Ok,
-            Err(_) => Sent::Gone,
+        self.seq += 1;
+        loop {
+            match tx.try_send(line) {
+                Ok(()) => return Sent::Ok,
+                Err(TrySendError::Disconnected(_)) => return Sent::Gone,
+                Err(TrySendError::Full(returned)) => {
+                    if Instant::now() >= deadline {
+                        // The worker stopped draining stdin and filled the bounded queue; leave
+                        // the host loop free to enforce the job's wall-clock timeout.
+                        return Sent::Ok;
+                    }
+                    line = returned;
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
         }
     }
 
@@ -275,7 +321,11 @@ impl PluginProcess {
             return Some(Event::Eof);
         }
         loop {
-            let left = deadline.saturating_duration_since(Instant::now());
+            let now = Instant::now();
+            if now >= deadline {
+                return None;
+            }
+            let left = deadline.saturating_duration_since(now);
             match self.rx.recv_timeout(left) {
                 Ok(Event::Msg(WorkerMsg::Alive {})) => continue,
                 Ok(e) => {
@@ -295,7 +345,7 @@ impl PluginProcess {
 
     /// Closes stdin (the host is gone: a runtime exits 70).
     pub fn close_stdin(&mut self) {
-        self.stdin = None;
+        self.writer_tx = None;
     }
 
     /// The exit status once the process ends within `within`; `None` if it is still running.
@@ -303,6 +353,7 @@ impl PluginProcess {
         let until = Instant::now() + within;
         loop {
             if let Ok(Some(status)) = self.child.try_wait() {
+                self.reaped = true;
                 return Some(status);
             }
             if Instant::now() >= until {
@@ -312,11 +363,26 @@ impl PluginProcess {
         }
     }
 
-    /// Kills the process (no-op once it exited) and reaps it.
+    /// Kills the process (and its whole process group on Unix) and reaps it.
     pub fn kill(&mut self) {
-        self.stdin = None;
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.writer_tx = None;
+        if !self.reaped {
+            #[cfg(unix)]
+            {
+                // Signal the process group created by `process_group(0)` before reaping the
+                // leader so its PGID cannot be recycled and any descendant subprocesses die too.
+                if let Ok(pgid) = i32::try_from(self.child.id()) {
+                    unsafe {
+                        libc::kill(-pgid, libc::SIGKILL);
+                    }
+                }
+            }
+            // Note: on Windows `fin-plugin-test` does not yet attach a Job Object; only the direct
+            // child is terminated via `Child::kill`.
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            self.reaped = true;
+        }
         self.ended = true;
     }
 
@@ -329,6 +395,15 @@ impl PluginProcess {
 impl Drop for PluginProcess {
     fn drop(&mut self) {
         self.kill();
+    }
+}
+
+fn write_worker(mut stdin: ChildStdin, rx: Receiver<Vec<u8>>, dead: &AtomicBool) {
+    while let Ok(line) = rx.recv() {
+        if stdin.write_all(&line).and_then(|()| stdin.flush()).is_err() {
+            dead.store(true, Ordering::Release);
+            return;
+        }
     }
 }
 

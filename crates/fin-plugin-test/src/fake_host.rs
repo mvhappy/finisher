@@ -350,11 +350,11 @@ impl<'a> FakeHost<'a> {
         &mut self,
         p: &mut PluginProcess,
         job: &Job<'_>,
-        call: u64,
-        method: &str,
-        params: &Value,
+        call: (u64, &str, &Value),
         after_cancel: bool,
+        deadline: Instant,
     ) {
+        let (call_id, method, params) = call;
         let answer = self.calls.answer(method, params);
         let code = answer.reply.as_ref().err().map(|e| e.code.clone());
         self.record(job, method, code, after_cancel);
@@ -373,18 +373,21 @@ impl<'a> FakeHost<'a> {
             Err(e) => (None, Some(e)),
         };
         let reply = HostMsg::Reply {
-            id: call,
+            id: call_id,
             value,
             error,
         };
-        if p.send(&reply) == Sent::TooLarge {
+        if p.send_by(&reply, deadline) == Sent::TooLarge {
             let e = JobError::new("INTERNAL", "the reply does not fit one envelope line")
                 .with_details(json!({ "reason": "replyTooLarge" }));
-            p.send(&HostMsg::Reply {
-                id: call,
-                value: None,
-                error: Some(e),
-            });
+            p.send_by(
+                &HostMsg::Reply {
+                    id: call_id,
+                    value: None,
+                    error: Some(e),
+                },
+                deadline,
+            );
         }
     }
 
@@ -436,6 +439,24 @@ impl<'a> FakeHost<'a> {
         let mut cancelled: Option<Instant> = None;
         let mut timed_out = false;
         let result = loop {
+            let now = Instant::now();
+            // Enforce the wall-clock deadline and cancel grace on every iteration so a worker
+            // that continuously emits progress/diag/alive/call messages cannot outlast them.
+            if let Some(c) = cancelled {
+                if now >= c + CANCEL_LIMIT {
+                    self.calls.end_job();
+                    let mut run = done(Ended::Timeout, None);
+                    run.cancel_ignored = !timed_out;
+                    run.progress = progress;
+                    return run;
+                }
+            } else if cancel_due.is_some_and(|c| now >= c) || now >= deadline {
+                timed_out = now >= deadline && cancel_due.is_none();
+                Self::cancel(p, &id);
+                cancelled = Some(now);
+                cancel_due = None;
+                continue;
+            }
             let until = match (cancelled, cancel_due) {
                 (Some(c), _) => c + CANCEL_LIMIT,
                 (None, Some(c)) => c.min(deadline),
@@ -444,22 +465,7 @@ impl<'a> FakeHost<'a> {
             let event = p.recv(until);
             let now = Instant::now();
             match event {
-                None => {
-                    if let Some(c) = cancelled {
-                        if now >= c + CANCEL_LIMIT {
-                            let mut run = done(Ended::Timeout, None);
-                            run.cancel_ignored = !timed_out;
-                            run.progress = progress;
-                            return run;
-                        }
-                    } else if cancel_due.is_some_and(|c| now >= c) || now >= deadline {
-                        // A due cancel, or the command's timeout: the host cancels the job.
-                        timed_out = now >= deadline && cancel_due.is_none();
-                        Self::cancel(p, &id);
-                        cancelled = Some(now);
-                        cancel_due = None;
-                    }
-                }
+                None => {}
                 Some(Event::Msg(WorkerMsg::Call {
                     id: call,
                     method,
@@ -473,7 +479,7 @@ impl<'a> FakeHost<'a> {
                         cancel_due = None;
                     }
                     let after = cancelled.is_some();
-                    self.answer(p, job, call, &method, &params, after);
+                    self.answer(p, job, (call, &method, &params), after, until);
                 }
                 Some(Event::Msg(WorkerMsg::Result { job: j, value })) if j == id => {
                     break Ended::Result(value);

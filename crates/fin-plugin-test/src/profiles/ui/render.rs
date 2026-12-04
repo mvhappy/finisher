@@ -8,7 +8,7 @@ use fin_jobs::KindVersion;
 use fin_plugin_api::Manifest;
 use fin_plugin_api::manifest::ui::state::check_state;
 use fin_plugin_api::protocol::{
-    UI_KIND, UI_KIND_VERSION, UI_RENDER_TIMEOUT_S, UiRender, UiRenderOut, render_context,
+    UI_KIND, UI_KIND_VERSION, UI_RENDER_TIMEOUT_S, UiRender, render_context,
 };
 use fin_plugin_api::schema_subset::{CompiledArgs, SchemaSubset};
 use serde_json::{Map, Value, json};
@@ -158,9 +158,10 @@ fn render_surface(
         cancel: false,
     };
     let run = runner.host.run(&mut p, &job);
-    let (summary, valid_state) =
+    let (summary, valid_state, doc_json) =
         judge_render(plugin_id, surface.id, compiled, &run, &mut runner.findings);
     report.state = valid_state;
+    report.document_json = doc_json;
     report.render = Some(summary);
     let ended = matches!(run.ended, Ended::Result(_) | Ended::Error(_));
     if ended {
@@ -190,7 +191,7 @@ fn judge_render(
     schema: &CompiledArgs,
     run: &JobRun,
     out: &mut Vec<Finding>,
-) -> (RunSummary, Option<Value>) {
+) -> (RunSummary, Option<Value>, Option<String>) {
     let mut summary = RunSummary {
         outcome: "error",
         ms: run.ms,
@@ -209,22 +210,16 @@ fn judge_render(
         ));
     };
     match &run.ended {
-        Ended::Result(v) => match serde_json::from_value::<UiRenderOut>(v.clone()) {
-            Err(e) => {
-                summary.outcome = "protocol";
-                summary.code = Some("PLUGIN_PROTOCOL".into());
-                find(
-                    "protocol",
-                    "PLUGIN_PROTOCOL",
-                    format!("{surface} returned something that is not a ui.render result: {e}"),
-                    json!({ "error": e.to_string() }),
-                );
-                (summary, None)
-            }
-            Ok(rendered) => match check_state(schema, &rendered.state) {
+        Ended::Result(v) => {
+            // Match `apps/finisherd/src/plugins/ui/documents.ts`: extract `state` leniently
+            // (`null` when absent or when `v` is not an object, ignoring extra wrapper fields),
+            // then validate with `check_state` (`UI_STATE_INVALID`) and serialise `documentJson`.
+            let state = v.get("state").cloned().unwrap_or(Value::Null);
+            match check_state(schema, &state) {
                 Ok(()) => {
                     summary.outcome = "state";
-                    (summary, Some(rendered.state))
+                    let doc_json = serde_json::to_string(&state).unwrap_or_default();
+                    (summary, Some(state), Some(doc_json))
                 }
                 Err(problems) => {
                     summary.outcome = "invalid";
@@ -237,10 +232,10 @@ fn judge_render(
                         ),
                         json!({ "plugin": plugin_id, "surface": surface, "problems": problems }),
                     );
-                    (summary, None)
+                    (summary, None, None)
                 }
-            },
-        },
+            }
+        }
         Ended::Error(e) => {
             let e = answer_error(e);
             summary.code = Some(e.code.clone());
@@ -255,7 +250,7 @@ fn judge_render(
                 format!("{surface} render failed: {}", e.message),
                 e.details,
             );
-            (summary, None)
+            (summary, None, None)
         }
         Ended::Timeout => {
             summary.outcome = "timeout";
@@ -272,7 +267,7 @@ fn judge_render(
                     "timeoutS": UI_RENDER_TIMEOUT_S,
                 }),
             );
-            (summary, None)
+            (summary, None, None)
         }
         Ended::Crashed(code) => {
             summary.outcome = "crashed";
@@ -286,7 +281,7 @@ fn judge_render(
                 },
                 json!({ "exitCode": code }),
             );
-            (summary, None)
+            (summary, None, None)
         }
         Ended::Protocol(m) => {
             summary.outcome = "protocol";
@@ -297,7 +292,7 @@ fn judge_render(
                 format!("{surface} broke the envelope: {m}"),
                 json!({ "error": m }),
             );
-            (summary, None)
+            (summary, None, None)
         }
     }
 }

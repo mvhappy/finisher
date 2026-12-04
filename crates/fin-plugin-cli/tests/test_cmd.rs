@@ -121,17 +121,25 @@ fn content_profile_passes_agent_content_example() {
     assert_eq!(r["content"].as_array().unwrap().len(), 3);
 }
 
+fn ts_ui() -> String {
+    static BUILT: OnceLock<String> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let dir = path("crates/fin-plugin-test/tests/fixtures/ts-ui");
+            let node = std::env::var_os("FIN_PLUGIN_TEST_NODE").unwrap_or_else(|| "node".into());
+            let status = Command::new(node)
+                .arg(Path::new(&dir).join("build.mjs"))
+                .status()
+                .unwrap();
+            assert!(status.success(), "build the ts-ui bundle");
+            dir
+        })
+        .clone()
+}
+
 #[test]
 fn ui_profile_passes_and_reports_plugin_test_failed() {
-    // Build the ts-ui fixture bundle once.
-    let dir = path("crates/fin-plugin-test/tests/fixtures/ts-ui");
-    let node = std::env::var_os("FIN_PLUGIN_TEST_NODE").unwrap_or_else(|| "node".into());
-    let status = Command::new(node)
-        .arg(Path::new(&dir).join("build.mjs"))
-        .status()
-        .unwrap();
-    assert!(status.success(), "build the ts-ui bundle");
-
+    let dir = ts_ui();
     let (code, out, err) = test(&[&dir, "--profile", "ui"]);
     assert_eq!(code, 0, "{err}");
     assert!(err.is_empty(), "{err}");

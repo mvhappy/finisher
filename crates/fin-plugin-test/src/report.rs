@@ -131,6 +131,9 @@ pub struct UiSurfaceReport {
     /// The valid state document returned by `ui.render` (for snapshot assertions).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<Value>,
+    /// The valid state document as compact JSON text (`PluginUiRenderResult.documentJson`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document_json: Option<String>,
     /// How the `ui.render` run ended, for a stateful surface on a code plugin.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub render: Option<RunSummary>,

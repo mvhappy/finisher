@@ -15,29 +15,35 @@
 //!   in `UiReport.warnings`;
 //! - **state documents (`render`):** for a code plugin whose status items or panes declare `state`,
 //!   runs `ui.render` (`plugin.ui` v1) in a warm process through `FakeHost` under a fixture host
-//!   context, validates each returned document against its schema and 64 KiB bound
-//!   (`UI_STATE_INVALID`), enforces the 2 s timeout and no-egress / no-subjob rules, and retires
-//!   crashed or hung processes without leaving orphans;
-//! - **no contributions:** a plugin declaring no `ui.*` contributions fails with
-//!   `UI_NO_CONTRIBUTIONS` rather than passing vacuously.
+//!   context, extracts `state` and validates it identically to the server (`UI_STATE_INVALID`,
+//!   `documentJson`), enforces `UI_SURFACE_UNKNOWN` for targeted unknown surfaces, enforces the
+//!   2 s timeout and no-egress / no-subjob rules, and terminates crashed or hung process groups
+//!   without leaving orphans;
+//! - **no contributions:** a plugin declaring no `ui.*` contributions, or a declared `ui.*` kind
+//!   with an empty list (e.g. `ui: {"themes": []}`), fails with `UI_NO_CONTRIBUTIONS` rather than
+//!   passing vacuously.
 
 mod render;
+mod surfaces;
 
 use std::path::{Path, PathBuf};
 
-use fin_plugin_api::manifest::ui::UiContributions;
-use fin_plugin_api::validate::ui::{contrast, labels};
+use fin_plugin_api::validate::ui::contrast;
 use fin_plugin_api::validate::{
-    ContentChecks, Invalid, PackageFiles, ValidateCtx, is_package_path, validate,
+    ContentChecks, PackageFiles, ValidateCtx, is_package_path, validate,
 };
 use fin_plugin_api::{MANIFEST_FILE, Manifest, PluginKind, Runtime, host_api, host_features};
 use serde_json::{Value, json};
 
-use self::render::{RenderInput, StatefulSurface, run_renders};
+use self::render::{RenderInput, run_renders};
+use self::surfaces::{
+    collect_ui_report, empty_ui_kinds, has_renderable_surface, has_ui_contributions,
+    push_invalid_findings,
+};
 use super::judge::finding;
 use crate::fixtures::{Snapshot, ui_context};
 use crate::plugin::{absolute, raw_executables};
-use crate::report::{Finding, Report, UiReport, UiSurfaceReport};
+use crate::report::{Finding, Report};
 use crate::{HarnessError, Options};
 
 /// Reads package files inside `dir`, rejecting unsafe paths and symbolic links while treating
@@ -131,145 +137,10 @@ fn fallback_meta(raw: &Value) -> (String, &'static str) {
     (format!("{id}@{ver}"), runtime)
 }
 
-fn has_ui_contributions(m: &Manifest) -> bool {
-    m.contributes
-        .ui
-        .as_ref()
-        .is_some_and(|u| !u.kinds().is_empty())
-}
-
 fn raw_has_ui_object(raw: &Value) -> bool {
     raw.pointer("/contributes/ui")
         .and_then(Value::as_object)
         .is_some_and(|o| !o.is_empty())
-}
-
-/// Maps a `fin_plugin_api::validate` refusal into one of the `ui` profile's check buckets.
-fn classify_invalid(inv: &Invalid) -> &'static str {
-    if inv.code == "UI_AGENT_PARITY" {
-        return "parity";
-    }
-    if inv.code == "UI_LABEL_MISSING" {
-        return "labels";
-    }
-    let path = inv
-        .details
-        .get("path")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let reason = inv
-        .details
-        .get("reason")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if path.starts_with("/contributes/ui/themes")
-        || matches!(
-            reason,
-            "themeName"
-                | "duplicateTheme"
-                | "tokenLocked"
-                | "tokenUnknown"
-                | "tokenCssOrUrl"
-                | "tokenValue"
-                | "fontFamilyUnknown"
-        )
-    {
-        return "theme";
-    }
-    if matches!(
-        reason,
-        "commandUnknown"
-            | "foreignCommand"
-            | "agentOnlyCommand"
-            | "commandRef"
-            | "argUnknown"
-            | "argPointer"
-            | "buttonTarget"
-            | "menuTarget"
-            | "menuArgIdsOnly"
-            | "menuArgType"
-            | "menuActionArgs"
-            | "panelCommands"
-            | "toolGeometry"
-            | "uiOnlyCommand"
-    ) {
-        return "commands";
-    }
-    if path.starts_with("/contributes/ui/keybindings")
-        || path.starts_with("/contributes/ui/keymaps")
-        || matches!(
-            reason,
-            "chord"
-                | "reservedChord"
-                | "duplicateKeybinding"
-                | "bindingTarget"
-                | "trustActionUnbindable"
-                | "keymapCount"
-                | "keymapName"
-                | "duplicateKeymap"
-                | "keymapExtends"
-                | "keymapExtendsCycle"
-                | "keymapExtendsDepth"
-        )
-    {
-        return "keybindings";
-    }
-    if path.contains("/dependsOn")
-        || path.contains("/state")
-        || matches!(
-            reason,
-            "stateSchema"
-                | "stateUndeclared"
-                | "statePointer"
-                | "contextPath"
-                | "liveSource"
-                | "liveSourceUnknown"
-        )
-    {
-        return "state";
-    }
-    if path.starts_with("/messages")
-        || path.starts_with("/locales")
-        || matches!(
-            reason,
-            "messageKey"
-                | "messageKeyMissing"
-                | "messagesMissing"
-                | "localeEnMissing"
-                | "messagesCatalogue"
-                | "locale"
-        )
-    {
-        return "messages";
-    }
-    if inv.code == "UI_SPACE_UNKNOWN"
-        || path.starts_with("/contributes/ui")
-        || inv.message.contains("contributes.ui")
-    {
-        return "surfaces";
-    }
-    "manifest"
-}
-
-fn push_invalid_findings(problems: Vec<Invalid>, out: &mut Vec<Finding>) {
-    for p in problems {
-        let check = classify_invalid(&p);
-        let subject = p
-            .details
-            .get("surface")
-            .and_then(Value::as_str)
-            .or_else(|| p.details.get("command").and_then(Value::as_str))
-            .or_else(|| p.details.get("path").and_then(Value::as_str))
-            .map(str::to_owned);
-        out.push(finding(
-            check,
-            &p.code,
-            subject.as_deref(),
-            None,
-            p.message,
-            Value::Object(p.details),
-        ));
-    }
 }
 
 /// Runs WCAG AA contrast checks via `fin_plugin_api::validate::ui::contrast::theme_warnings`.
@@ -291,146 +162,29 @@ fn check_contrast(m: &Manifest, out: &mut Vec<Finding>) {
     }
 }
 
-fn collect_ui_report(m: &Manifest) -> (UiReport, Vec<StatefulSurface<'_>>) {
-    let Some(ui) = &m.contributes.ui else {
-        return (
-            UiReport {
-                kinds: Vec::new(),
-                surfaces: Vec::new(),
-                themes: Vec::new(),
-                keymaps: Vec::new(),
-                layouts: Vec::new(),
-                warnings: Vec::new(),
-            },
-            Vec::new(),
-        );
-    };
-    let kinds = ui.kinds().into_iter().map(|k| k.key()).collect();
-    let mut surfaces = Vec::new();
-    let mut stateful = Vec::new();
-    collect_surfaces(ui, &mut surfaces, &mut stateful);
-    let themes = ui.themes.iter().flatten().map(|t| t.name.clone()).collect();
-    let keymaps = ui
-        .keymaps
-        .iter()
-        .flatten()
-        .map(|k| k.name.clone())
-        .collect();
-    let layouts = ui
-        .layouts
-        .iter()
-        .flatten()
-        .map(|l| l.name.clone())
-        .collect();
-    let warnings = labels::warnings(m)
-        .into_iter()
-        .map(|w| json!({ "code": w.code, "details": w.details }))
-        .collect();
-    (
-        UiReport {
-            kinds,
-            surfaces,
-            themes,
-            keymaps,
-            layouts,
-            warnings,
-        },
-        stateful,
-    )
-}
-
-fn collect_surfaces<'a>(
-    ui: &'a UiContributions,
-    surfaces: &mut Vec<UiSurfaceReport>,
-    stateful: &mut Vec<StatefulSurface<'a>>,
-) {
-    let mut push = |kind: &'static str, id: String, is_stateful: bool| -> usize {
-        let idx = surfaces.len();
-        surfaces.push(UiSurfaceReport {
-            kind,
-            id,
-            stateful: is_stateful,
-            context: None,
-            state: None,
-            render: None,
-        });
-        idx
-    };
-    if let Some(s) = &ui.surfaces {
-        for item in s.status_items.iter().flatten() {
-            let idx = push("statusItem", item.id.clone(), item.state.is_some());
-            if let Some(schema) = &item.state {
-                stateful.push(StatefulSurface {
-                    report_index: idx,
-                    id: &item.id,
-                    schema,
-                    depends_on: item.depends_on.as_deref().unwrap_or_default(),
-                });
-            }
-        }
-        for b in s.badges.iter().flatten() {
-            push("badge", b.id.clone(), false);
-        }
-        for t in s.toasts.iter().flatten() {
-            push("toast", t.id.clone(), false);
-        }
-        for pane in s.panes.iter().flatten() {
-            let idx = push("pane", pane.id.clone(), pane.state.is_some());
-            if let Some(schema) = &pane.state {
-                stateful.push(StatefulSurface {
-                    report_index: idx,
-                    id: &pane.id,
-                    schema,
-                    depends_on: pane.depends_on.as_deref().unwrap_or_default(),
-                });
-            }
-        }
-        for card in s.cards.iter().flatten() {
-            push("card", card.command.clone(), false);
-        }
+fn no_contributions_finding(label: &str, empty_kinds: &[&'static str]) -> Finding {
+    if empty_kinds.is_empty() {
+        finding(
+            "surfaces",
+            "UI_NO_CONTRIBUTIONS",
+            None,
+            None,
+            format!("{label} declares no ui.* contributions to test"),
+            json!({ "profile": "ui" }),
+        )
+    } else {
+        finding(
+            "surfaces",
+            "UI_NO_CONTRIBUTIONS",
+            None,
+            None,
+            format!(
+                "{label} declares empty ui.* contribution kind(s): {}",
+                empty_kinds.join(", ")
+            ),
+            json!({ "profile": "ui", "emptyKinds": empty_kinds }),
+        )
     }
-    for x in ui.inspectors.iter().flatten() {
-        push("inspector", x.id.clone(), false);
-    }
-    for x in ui.rail_items.iter().flatten() {
-        push("railItem", x.id.clone(), false);
-    }
-    for x in ui.handles.iter().flatten() {
-        push("handle", x.id.clone(), false);
-    }
-    for x in ui.tools.iter().flatten() {
-        push("tool", x.id.clone(), false);
-    }
-    if let Some(o) = &ui.overlays {
-        for x in o
-            .timeline
-            .iter()
-            .flatten()
-            .chain(o.preview.iter().flatten())
-        {
-            push("overlay", x.id.clone(), false);
-        }
-        for x in o.clip.iter().flatten() {
-            push("clipOverlay", x.id.clone(), false);
-        }
-    }
-    for x in ui.editors.iter().flatten() {
-        push("editor", x.id.clone(), false);
-    }
-    for x in ui.panels.iter().flatten() {
-        push("panel", x.id.clone(), false);
-    }
-}
-
-fn no_contributions_finding(label: &str) -> Finding {
-    finding(
-        "surfaces",
-        "UI_NO_CONTRIBUTIONS",
-        None,
-        None,
-        format!("{label} declares no ui.* contributions to test"),
-        json!({ "profile": "ui" }),
-    )
 }
 
 /// Runs the `ui` conformance profile on `opts.dir` against `snapshot` and the fixture host context.
@@ -486,13 +240,19 @@ pub fn run(opts: &Options, snapshot: &Snapshot) -> Result<Report, HarnessError> 
                 Some(m) => {
                     check_contrast(m, &mut findings);
                     if !has_ui_contributions(m) {
-                        findings.push(no_contributions_finding(&m.id.to_string()));
+                        let empty = m
+                            .contributes
+                            .ui
+                            .as_ref()
+                            .map(empty_ui_kinds)
+                            .unwrap_or_default();
+                        findings.push(no_contributions_finding(&m.id.to_string(), &empty));
                     }
                     (format!("{}@{}", m.id, m.version), runtime_label(m))
                 }
                 None => {
                     if !raw_has_ui_object(&raw) {
-                        findings.push(no_contributions_finding("manifest"));
+                        findings.push(no_contributions_finding("manifest", &[]));
                     }
                     fallback_meta(&raw)
                 }
@@ -514,8 +274,17 @@ pub fn run(opts: &Options, snapshot: &Snapshot) -> Result<Report, HarnessError> 
         }
     };
 
+    let empty_kinds = manifest
+        .contributes
+        .ui
+        .as_ref()
+        .map(empty_ui_kinds)
+        .unwrap_or_default();
     if !has_ui_contributions(&manifest) {
-        findings.push(no_contributions_finding(&manifest.id.to_string()));
+        findings.push(no_contributions_finding(
+            &manifest.id.to_string(),
+            &empty_kinds,
+        ));
         return Ok(Report {
             ok: false,
             profile: "ui",
@@ -531,10 +300,37 @@ pub fn run(opts: &Options, snapshot: &Snapshot) -> Result<Report, HarnessError> 
             findings,
         });
     }
+    if !empty_kinds.is_empty() {
+        findings.push(no_contributions_finding(
+            &manifest.id.to_string(),
+            &empty_kinds,
+        ));
+    }
 
     check_contrast(&manifest, &mut findings);
-    let (mut ui_report, stateful) = collect_ui_report(&manifest);
-    let calls = if manifest.kind == PluginKind::Code && !stateful.is_empty() {
+    let (mut ui_report, mut stateful) = collect_ui_report(&manifest);
+
+    // When a specific surface is targeted (mirroring `plugin.ui.render`), enforce
+    // `UI_SURFACE_UNKNOWN {plugin, surface}` if it is not one of the manifest's status items or
+    // panes, otherwise render only that surface.
+    let mut skip_renders = false;
+    if let Some(target) = opts.ui_surface.as_deref() {
+        if !has_renderable_surface(&manifest, target) {
+            findings.push(finding(
+                "surfaces",
+                "UI_SURFACE_UNKNOWN",
+                Some(target),
+                None,
+                format!("{} has no surface {target}", manifest.id),
+                json!({ "plugin": manifest.id.to_string(), "surface": target }),
+            ));
+            skip_renders = true;
+        } else {
+            stateful.retain(|s| s.id == target);
+        }
+    }
+
+    let calls = if !skip_renders && manifest.kind == PluginKind::Code && !stateful.is_empty() {
         let input = RenderInput {
             opts,
             dir: &dir,

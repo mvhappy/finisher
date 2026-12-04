@@ -330,7 +330,8 @@ fn ui_profile_validates_surfaces() {
         );
     }
 
-    // 8. A plugin with NO `ui.*` contributions gets a clear finding, not a vacuous pass.
+    // 8. A plugin with NO `ui.*` contributions — or with declared but empty `ui.*` arrays — gets a
+    //    clear finding (`UI_NO_CONTRIBUTIONS`), never a vacuous pass.
     {
         let r = run_ui(&Path::new(ROOT).join("examples/plugins/agent-content"));
         assert!(!r.ok, "plugin with no ui.* contributions must not pass");
@@ -346,6 +347,69 @@ fn ui_profile_validates_surfaces() {
         assert!(!r.ok, "empty contributes.ui must not pass");
         assert!(
             r.findings.iter().any(|f| f.code == "UI_NO_CONTRIBUTIONS"),
+            "{:?}",
+            r.findings
+        );
+    }
+    {
+        let tmp = write_content_ui_pack(
+            json!({ "themes": [] }),
+            json!(["ui.themes"]),
+            json!(["kind:ui.themes", "field:preview"]),
+            json!({}),
+        );
+        let r = run_ui(tmp.path());
+        assert!(!r.ok, "empty themes array must not pass vacuously");
+        assert!(
+            r.findings.iter().any(|f| {
+                f.code == "UI_NO_CONTRIBUTIONS" && f.details["emptyKinds"] == json!(["ui.themes"])
+            }),
+            "{:?}",
+            r.findings
+        );
+    }
+    {
+        let tmp = write_content_ui_pack(
+            json!({ "surfaces": { "panes": [] } }),
+            json!(["ui.surfaces"]),
+            json!(["kind:ui.surfaces", "field:preview"]),
+            json!({}),
+        );
+        let r = run_ui(tmp.path());
+        assert!(!r.ok, "empty panes array must not pass vacuously");
+        assert!(
+            r.findings.iter().any(|f| {
+                f.code == "UI_NO_CONTRIBUTIONS" && f.details["emptyKinds"] == json!(["ui.surfaces"])
+            }),
+            "{:?}",
+            r.findings
+        );
+    }
+    {
+        let tmp = write_content_ui_pack(
+            json!({
+                "themes": [],
+                "surfaces": {
+                    "panes": [{
+                        "id": "notes",
+                        "title": "pane.notes",
+                        "tree": [{ "type": "text", "text": { "key": "pane.body" } }]
+                    }]
+                }
+            }),
+            json!(["ui.surfaces", "ui.themes"]),
+            json!(["kind:ui.surfaces", "kind:ui.themes", "field:preview"]),
+            json!({ "pane.notes": "Notes", "pane.body": "Body" }),
+        );
+        let r = run_ui(tmp.path());
+        assert!(
+            !r.ok,
+            "declared empty ui.themes beside a valid pane must still fail"
+        );
+        assert!(
+            r.findings.iter().any(|f| {
+                f.code == "UI_NO_CONTRIBUTIONS" && f.details["emptyKinds"] == json!(["ui.themes"])
+            }),
             "{:?}",
             r.findings
         );
@@ -368,7 +432,7 @@ fn state_matches_schema_under_fixture_context() {
     );
     let ui = r.ui.as_ref().unwrap();
 
-    // Snapshot assertion on stateful statusItem `selection-status`.
+    // Snapshot assertion on stateful statusItem `selection-status`, including `documentJson`.
     let status = ui
         .surfaces
         .iter()
@@ -377,10 +441,15 @@ fn state_matches_schema_under_fixture_context() {
     assert!(status.stateful);
     assert_eq!(status.context, Some(json!({ "selection.count": 2 })));
     assert_eq!(status.state, Some(json!({ "summary": "2 items" })));
+    assert_eq!(
+        status.document_json.as_deref(),
+        Some(r#"{"summary":"2 items"}"#)
+    );
     assert_eq!(status.render.as_ref().unwrap().outcome, "state");
 
     // Snapshot assertion on stateful pane `takes`: only declared host-context paths entered
-    // `call.context` (never `transport.time` or `no.such.path`), and state matches exact snapshot.
+    // `call.context` (never `transport.time` or `no.such.path`), and both `state` and
+    // `documentJson` text match the exact snapshot.
     let takes = ui
         .surfaces
         .iter()
@@ -396,16 +465,26 @@ fn state_matches_schema_under_fixture_context() {
             "selection.ids": ["adj1", "adj2"],
         }))
     );
+    let expected_takes = json!({
+        "rows": [{ "title": "2 selected (adj1,adj2)" }],
+        "contextKeys": ["branch.id", "project.id", "selection.count", "selection.ids"],
+    });
+    assert_eq!(takes.state, Some(expected_takes.clone()));
+    let doc_text = takes
+        .document_json
+        .as_deref()
+        .expect("stateful render populates documentJson");
     assert_eq!(
-        takes.state,
-        Some(json!({
-            "rows": [{ "title": "2 selected (adj1,adj2)" }],
-            "contextKeys": ["branch.id", "project.id", "selection.count", "selection.ids"],
-        }))
+        serde_json::from_str::<Value>(doc_text).unwrap(),
+        expected_takes
     );
+    // Round-trips cleanly as the #964 RPC result shape (`PluginUiRenderResult`).
+    let rpc_result: fin_plugin_api::protocol::PluginUiRenderResult =
+        serde_json::from_value(json!({ "documentJson": doc_text })).unwrap();
+    assert_eq!(rpc_result.document_json.as_deref(), Some(doc_text));
     assert_eq!(takes.render.as_ref().unwrap().outcome, "state");
 
-    // Stateless pane `overview` runs no `ui.render` job.
+    // Stateless pane `overview` runs no `ui.render` job and has no `documentJson`.
     let overview = ui
         .surfaces
         .iter()
@@ -414,6 +493,27 @@ fn state_matches_schema_under_fixture_context() {
     assert!(!overview.stateful);
     assert!(overview.render.is_none());
     assert!(overview.state.is_none());
+    assert!(overview.document_json.is_none());
+
+    // Targeting an unknown surface produces `UI_SURFACE_UNKNOWN {plugin, surface}` as on the server.
+    {
+        let opts = Options {
+            profile: Profile::Ui,
+            node: node(),
+            ui_surface: Some("no-such-surface".into()),
+            ..Options::new(ts_ui())
+        };
+        let r = fin_plugin_test::run(&opts).unwrap();
+        assert!(!r.ok);
+        let f = r
+            .findings
+            .iter()
+            .find(|f| f.code == "UI_SURFACE_UNKNOWN")
+            .unwrap_or_else(|| panic!("expected UI_SURFACE_UNKNOWN, got {:?}", r.findings));
+        assert_eq!(f.check, "surfaces");
+        assert_eq!(f.details["plugin"], "@example/ts-ui");
+        assert_eq!(f.details["surface"], "no-such-surface");
+    }
 
     let simple_pane = |id: &str| {
         json!([{
@@ -487,7 +587,10 @@ send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", pl
         assert_eq!(f.details["problems"][0]["reason"], "size");
     }
 
-    // 4. Malformed `ui.render` result (missing `state` / extra key) fails with `PLUGIN_PROTOCOL`, never a panic.
+    // 4. Server parity on render results (`apps/finisherd/src/plugins/ui/documents.ts`):
+    //    (a) missing `state` produces `UI_STATE_INVALID` (same as the server, not `PLUGIN_PROTOCOL`);
+    //    (b) valid `state` alongside an extra wrapper field passes (same as the server);
+    //    (c) a broken envelope line still fails with `PLUGIN_PROTOCOL`, never a panic.
     {
         let script = r#"
 import { createInterface } from "node:readline";
@@ -503,7 +606,58 @@ rl.on("line", (line) => {
 });
 send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", plugin: { protocol: "1.0" }, kinds: [{ kind: "plugin.command", version: 1 }, { kind: "plugin.ui", version: 1 }], warm: true });
 "#;
-        let tmp = write_runtime_plugin(simple_pane("malformed"), script, json!([]));
+        let tmp = write_runtime_plugin(simple_pane("missing-state"), script, json!([]));
+        let r = run_ui(tmp.path());
+        assert!(!r.ok);
+        let f = r
+            .findings
+            .iter()
+            .find(|f| f.check == "state" && f.code == "UI_STATE_INVALID")
+            .unwrap_or_else(|| panic!("expected UI_STATE_INVALID, got {:?}", r.findings));
+        assert_eq!(f.details["plugin"], "@example/ui-runtime");
+        assert_eq!(f.details["surface"], "missing-state");
+    }
+    {
+        let script = r#"
+import { createInterface } from "node:readline";
+let seq = 0;
+const send = (t, f) => process.stdout.write(`${JSON.stringify({ v: 1, t, seq: ++seq, ...f })}\n`);
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const m = JSON.parse(line);
+  if (m.t === "start") {
+    send("result", { job: m.job.id, value: { state: { text: "ok" }, extraWrapperField: 42 } });
+    send("ready", {});
+  } else if (m.t === "shutdown") process.exit(0);
+});
+send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", plugin: { protocol: "1.0" }, kinds: [{ kind: "plugin.command", version: 1 }, { kind: "plugin.ui", version: 1 }], warm: true });
+"#;
+        let tmp = write_runtime_plugin(simple_pane("extra-wrapper"), script, json!([]));
+        let r = run_ui(tmp.path());
+        assert!(
+            r.ok,
+            "extra wrapper field around valid state must pass like the server: {:?}",
+            r.findings
+        );
+        let s = &r.ui.as_ref().unwrap().surfaces[0];
+        assert_eq!(s.state, Some(json!({ "text": "ok" })));
+        assert_eq!(s.document_json.as_deref(), Some(r#"{"text":"ok"}"#));
+    }
+    {
+        let script = r#"
+import { createInterface } from "node:readline";
+let seq = 0;
+const send = (t, f) => process.stdout.write(`${JSON.stringify({ v: 1, t, seq: ++seq, ...f })}\n`);
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const m = JSON.parse(line);
+  if (m.t === "start") {
+    process.stdout.write("not-valid-json\n");
+  }
+});
+send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", plugin: { protocol: "1.0" }, kinds: [{ kind: "plugin.command", version: 1 }, { kind: "plugin.ui", version: 1 }], warm: true });
+"#;
+        let tmp = write_runtime_plugin(simple_pane("broken-wire"), script, json!([]));
         let r = run_ui(tmp.path());
         assert!(!r.ok);
         assert!(
@@ -934,39 +1088,162 @@ send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", pl
         assert_eq!(second.state, Some(json!({ "ok": true })));
     }
 
-    // 2. Hang during `ui.render`: hits the bounded 2 s timeout (`PLUGIN_TIMEOUT`), kills and reaps
-    //    the child so no orphaned process remains.
+    // 2. Native hang with a spawned grandchild: hits the bounded 2 s timeout (`PLUGIN_TIMEOUT`),
+    //    kills the whole process group on Unix, and leaves neither the leader nor its grandchild
+    //    running.
+    let one_pane = json!([{
+        "id": "hung",
+        "title": "pane.title",
+        "tree": [{ "type": "text", "text": { "key": "pane.text" } }],
+        "state": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["ok"],
+            "properties": { "ok": { "type": "boolean" } }
+        }
+    }]);
+
+    #[cfg(unix)]
     {
-        let pid_file = TempDir::new().unwrap();
-        let pid_path = pid_file.path().join("pid.txt");
-        // Write PID to `tmp` handle (allowed by Node's permission flags) or read it from `stderr`!
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let tmp = TempDir::new().unwrap();
+        fs::create_dir_all(tmp.path().join("messages")).unwrap();
+        fs::create_dir_all(tmp.path().join("bin")).unwrap();
+        fs::write(
+            tmp.path().join("messages/en.json"),
+            serde_json::to_string_pretty(&json!({
+                "pane.title": "Native hung pane",
+                "pane.text": "Native hung text",
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let grandchild_marker = format!(
+            "fin-ui-grandchild-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let exe_path = tmp.path().join("bin/hung-native");
+        let native_script = format!(
+            "#!/bin/sh\n\
+printf '{{\"v\":1,\"t\":\"hello\",\"seq\":1,\"pid\":%d,\"minor\":0,\"role\":\"worker\",\"family\":\"plugin\",\"plugin\":{{\"protocol\":\"1.0\"}},\"kinds\":[{{\"kind\":\"plugin.command\",\"version\":1}},{{\"kind\":\"plugin.ui\",\"version\":1}}],\"warm\":true}}\\n' \"$$\"\n\
+IFS= read -r _start\n\
+sh -c 'while true; do sleep 1; done' _ \"{grandchild_marker}\" &\n\
+while true; do sleep 1; done\n"
+        );
+        fs::write(&exe_path, native_script).unwrap();
+        fs::set_permissions(&exe_path, fs::Permissions::from_mode(0o755)).unwrap();
+        let manifest = json!({
+            "manifestVersion": 1,
+            "id": "@example/ui-native-hang",
+            "version": "0.1.0",
+            "kind": "code",
+            "hostApi": "^1.6",
+            "requires": ["kind:ui.surfaces", "field:preview"],
+            "preview": ["ui.surfaces"],
+            "license": "MIT",
+            "publisher": { "name": "Finisher tests" },
+            "platforms": ["darwin-arm64", "linux-x64", "linux-arm64", "win32-x64"],
+            "runtime": {
+                "type": "native",
+                "exec": {
+                    "darwin-arm64": "bin/hung-native",
+                    "linux-x64": "bin/hung-native",
+                    "linux-arm64": "bin/hung-native",
+                    "win32-x64": "bin/hung-native.exe"
+                }
+            },
+            "permissions": [],
+            "messages": "messages",
+            "locales": ["en"],
+            "contributes": { "ui": { "surfaces": { "panes": one_pane } } }
+        });
+        fs::write(
+            tmp.path().join("finisher-plugin.json"),
+            serde_json::to_string_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+
+        let opts = Options {
+            profile: Profile::Ui,
+            exec: Some(exe_path),
+            ..Options::new(tmp.path())
+        };
+        let started = std::time::Instant::now();
+        let r = fin_plugin_test::run(&opts).unwrap();
+        let elapsed = started.elapsed();
+        assert!(!r.ok);
+        let timeout = r
+            .findings
+            .iter()
+            .find(|f| f.code == "PLUGIN_TIMEOUT" && f.command.as_deref() == Some("hung"))
+            .unwrap_or_else(|| panic!("expected PLUGIN_TIMEOUT, got {:?}", r.findings));
+        assert_eq!(timeout.details["timeoutS"], 2);
+        assert!(
+            elapsed < std::time::Duration::from_secs(12),
+            "hung native render took {elapsed:?}"
+        );
+
+        #[cfg(target_os = "linux")]
+        {
+            let parent_needle = tmp.path().to_string_lossy().into_owned();
+            let proc_alive = |needle: &str| {
+                fs::read_dir("/proc").unwrap().flatten().any(|entry| {
+                    let name = entry.file_name();
+                    if !name
+                        .to_str()
+                        .is_some_and(|s| s.bytes().all(|b| b.is_ascii_digit()))
+                    {
+                        return false;
+                    }
+                    let cmd = fs::read(entry.path().join("cmdline")).ok();
+                    let alive = fs::read_to_string(entry.path().join("stat"))
+                        .ok()
+                        .is_some_and(|s| !s.contains(") Z "));
+                    alive
+                        && cmd.is_some_and(|bytes| String::from_utf8_lossy(&bytes).contains(needle))
+                })
+            };
+            // Allow init a moment to reap SIGKILLed descendants.
+            let wait_until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while std::time::Instant::now() < wait_until
+                && (proc_alive(&parent_needle) || proc_alive(&grandchild_marker))
+            {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            assert!(
+                !proc_alive(&parent_needle),
+                "orphaned native leader found for {parent_needle}"
+            );
+            assert!(
+                !proc_alive(&grandchild_marker),
+                "orphaned grandchild process found for {grandchild_marker}"
+            );
+        }
+    }
+
+    // 3. A render that spams `progress` messages continuously still hits the wall-clock deadline.
+    {
         let script = r#"
 import { createInterface } from "node:readline";
 let seq = 0;
+let done = 0;
 const send = (t, f) => process.stdout.write(`${JSON.stringify({ v: 1, t, seq: ++seq, ...f })}\n`);
 const rl = createInterface({ input: process.stdin });
 rl.on("line", (line) => {
   const m = JSON.parse(line);
   if (m.t === "start") {
-    // Hang forever, ignoring cancel.
-    setInterval(() => {}, 60_000);
+    setInterval(() => {
+      send("progress", { done: ++done, total: 1000000, unit: "items", stage: "spam" });
+    }, 5);
   }
 });
 send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", plugin: { protocol: "1.0" }, kinds: [{ kind: "plugin.command", version: 1 }, { kind: "plugin.ui", version: 1 }], warm: true });
 "#;
-        let _ = pid_path;
-        let one_pane = json!([{
-            "id": "hung",
-            "title": "pane.title",
-            "tree": [{ "type": "text", "text": { "key": "pane.text" } }],
-            "state": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["ok"],
-                "properties": { "ok": { "type": "boolean" } }
-            }
-        }]);
-        let tmp = write_runtime_plugin(one_pane, script, json!([]));
+        let tmp = write_runtime_plugin(one_pane.clone(), script, json!([]));
         let started = std::time::Instant::now();
         let r = run_ui(tmp.path());
         let elapsed = started.elapsed();
@@ -977,28 +1254,73 @@ send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", pl
             .find(|f| f.code == "PLUGIN_TIMEOUT" && f.command.as_deref() == Some("hung"))
             .unwrap_or_else(|| panic!("expected PLUGIN_TIMEOUT, got {:?}", r.findings));
         assert_eq!(timeout.details["timeoutS"], 2);
-        // Bounded: 2 s timeout + 2 s cancel grace + process startup slack.
         assert!(
             elapsed < std::time::Duration::from_secs(12),
-            "hung render took {elapsed:?}"
+            "progress-spamming render outlasted timeout: {elapsed:?}"
         );
-        // Verify no orphaned process referencing this fixture's directory remains alive.
-        #[cfg(target_os = "linux")]
-        {
-            let needle = tmp.path().to_string_lossy().into_owned();
-            let orphan = fs::read_dir("/proc").unwrap().flatten().any(|entry| {
-                let name = entry.file_name();
-                if !name
-                    .to_str()
-                    .is_some_and(|s| s.bytes().all(|b| b.is_ascii_digit()))
-                {
-                    return false;
-                }
-                fs::read(entry.path().join("cmdline"))
-                    .ok()
-                    .is_some_and(|bytes| String::from_utf8_lossy(&bytes).contains(&needle))
+    }
+
+    // 4. A render that asks for a large `project.snapshot` reply (>256 KiB, larger than the OS
+    //    pipe buffer) and then stops reading stdin must not deadlock the host writer; it must
+    //    fail with `PLUGIN_TIMEOUT` within the bound.
+    {
+        let mut proj = fin_plugin_test::fixtures::Snapshot::builtin().project;
+        for i in 0..800 {
+            proj.timelines[0].markers.push(fin_core::model::Marker {
+                id: format!("m-big-{i}"),
+                at: fin_core::Rational::from_int(i),
+                duration: Some(fin_core::Rational::from_int(1)),
+                label: "padding-".repeat(40),
+                color: None,
             });
-            assert!(!orphan, "orphaned plugin process found for {needle}");
         }
+        let fixture_dir = TempDir::new().unwrap();
+        let fixture_path = fixture_dir.path().join("big-snapshot.json");
+        let fixture_bytes = serde_json::to_vec(&proj).unwrap();
+        assert!(
+            fixture_bytes.len() > 256 * 1024,
+            "fixture must exceed OS pipe buffer, got {} bytes",
+            fixture_bytes.len()
+        );
+        fs::write(&fixture_path, &fixture_bytes).unwrap();
+
+        let script = r#"
+import { createInterface } from "node:readline";
+let seq = 0;
+const send = (t, f) => process.stdout.write(`${JSON.stringify({ v: 1, t, seq: ++seq, ...f })}\n`);
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const m = JSON.parse(line);
+  if (m.t === "start") {
+    // Request a large snapshot page, then stop draining stdin while keeping fd 0 open.
+    send("call", { id: 1, method: "project.snapshot", params: { page: 0 } });
+    rl.close();
+    process.stdin.pause();
+    setInterval(() => {}, 60_000);
+  }
+});
+send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", plugin: { protocol: "1.0" }, kinds: [{ kind: "plugin.command", version: 1 }, { kind: "plugin.ui", version: 1 }], warm: true });
+"#;
+        let tmp = write_runtime_plugin(one_pane, script, json!([{ "perm": "project:read" }]));
+        let opts = Options {
+            profile: Profile::Ui,
+            fixture: Some(fixture_path),
+            node: node(),
+            ..Options::new(tmp.path())
+        };
+        let started = std::time::Instant::now();
+        let r = fin_plugin_test::run(&opts).unwrap();
+        let elapsed = started.elapsed();
+        assert!(!r.ok);
+        let timeout = r
+            .findings
+            .iter()
+            .find(|f| f.code == "PLUGIN_TIMEOUT" && f.command.as_deref() == Some("hung"))
+            .unwrap_or_else(|| panic!("expected PLUGIN_TIMEOUT, got {:?}", r.findings));
+        assert_eq!(timeout.details["timeoutS"], 2);
+        assert!(
+            elapsed < std::time::Duration::from_secs(12),
+            "blocked-stdin render outlasted timeout: {elapsed:?}"
+        );
     }
 }

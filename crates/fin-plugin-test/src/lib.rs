@@ -111,6 +111,9 @@ pub struct Options {
     pub node: Option<PathBuf>,
     /// For the `ui` profile: host-context path overrides merged onto the snapshot's fixture context.
     pub ui_context: Option<Map<String, Value>>,
+    /// For the `ui` profile: render only this named status item or pane (`UI_SURFACE_UNKNOWN` if
+    /// the manifest does not declare it; `None` renders every declared stateful surface).
+    pub ui_surface: Option<String>,
     /// Validation provenance class (defaults to `fin_plugin_api::provenance::publishable()`).
     pub source: Option<fin_plugin_api::SourceClass>,
 }
@@ -124,6 +127,7 @@ impl Options {
             exec: None,
             node: None,
             ui_context: None,
+            ui_surface: None,
             source: None,
         }
     }
