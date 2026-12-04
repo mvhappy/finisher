@@ -139,6 +139,13 @@ pub fn of_kind<'a>(all: &'a [Envelope], kind: &str) -> Vec<&'a Envelope> {
     all.iter().filter(|e| e.kind.as_str() == kind).collect()
 }
 
+/// Closes `j` and waits for its writer to stop. [`Journal::close`] gives up after 5 s and the
+/// writer then goes on writing: a test that opens the directory again would race it (a purge
+/// rewriting a file the old writer still appends to drops the lines appended).
+pub fn close(j: Journal) {
+    assert!(j.close_wait(), "the journal writer did not stop");
+}
+
 /// All entries, through the journal (which flushes first).
 pub fn read_all(j: &Journal) -> Vec<Envelope> {
     j.read(&fin_journal::Filter::default()).collect()
