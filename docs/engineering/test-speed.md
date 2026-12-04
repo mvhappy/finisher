@@ -370,7 +370,7 @@ runner checks after it landed): 2 hits, client gates 6m14s and 6m54s; 5 misses, 
 which still hit the pinned client. The misses: 1 cold cache, 1 after a red batch, 3 where the
 export surface changed, which changes the key by design (#317).
 
-### 2026-12-04: what a vitest test pays in its fixtures (f-fixture-stalls, f-console-inproc)
+### 2026-12-04: what a vitest test pays in its fixtures (A+B d63d8ef60, C(1) f-console-inproc)
 
 **Problem.** Per-test cost in the slowest finisherd files came from three fixture causes, not the
 code under test: (A) the probe plugin fixture ignored shutdown, so every test that started it paid
