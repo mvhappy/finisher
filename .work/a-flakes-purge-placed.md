@@ -6,10 +6,10 @@ Goal: fix flakes fin-node::ingest_finish remove_placed_takes_back_only_its_own_f
 - Both flake fixes committed; a-land-disk-clean (9c95a7a63) merged in.
 
 ## Next step
-- LAND_CHECK_SERIAL=1 land submit --lane a --remote home --target sp4c-edit-breadth; land wait --timeout 300m.
+- Once L4 confirms HEAVY_MEMORY_MAX is sized: land submit --lane a --remote home --target sp4c-edit-breadth; land wait --timeout 300m (no LAND_CHECK_SERIAL, per orch).
 
 ## Blockers/questions
-- Earlier check OOM-killed by heavy's 5G MemoryMax with the tests group parallel: submit with LAND_CHECK_SERIAL=1.
+- Earlier check OOM-killed by heavy's 5G MemoryMax with the tests group parallel; waiting on L4 to size it.
 
 ## Last verification
 - nextest --stress-count 200 of each flaky test under CPU+fsync load: 200/200 both.
