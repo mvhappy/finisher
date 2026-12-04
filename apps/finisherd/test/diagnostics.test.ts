@@ -21,15 +21,20 @@ import { actorFor, locationOf, makeDiagnostics, TokenBucket } from "../src/diagn
 import { RPC_TAGS } from "../src/handlers.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
 import { askerOf } from "../src/plugins/rpc.ts";
+import { AgentServer } from "./support/agent-server.ts";
 import { confirmed, connectProved, NdjsonClient, ok, type RunningServer, startServer } from "./support/ndjson-client.ts";
 
 const WIN = process.platform === "win32";
 let tmp: string;
 let serverData: string;
-let server: RunningServer | undefined;
+let server: RunningServer | AgentServer | undefined;
 const clients: NdjsonClient[] = [];
 
+/** The server's own switches: a test server never takes them from the environment the tests run in. */
+const SERVER_SWITCHES = ["DO_NOT_TRACK", "FIN_DIAGNOSTICS", "FIN_TRAINING", "FIN_SERVER_DATA"] as const;
+
 beforeEach(() => {
+  for (const k of SERVER_SWITCHES) vi.stubEnv(k, undefined);
   tmp = mkdtempSync(join(tmpdir(), "finisherd-diag-"));
   serverData = join(tmp, "server-data");
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
@@ -39,6 +44,7 @@ afterEach(async () => {
   await Promise.all(clients.splice(0).map((c) => c.close().catch(() => undefined)));
   await server?.stop();
   server = undefined;
+  vi.unstubAllEnvs();
   rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -48,9 +54,31 @@ function env(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   return { ...rest, ...extra };
 }
 
-async function start(extra: Record<string, string> = {}): Promise<RunningServer> {
-  server = await startServer(serverData, 15_000, env(extra));
-  return server;
+/**
+ * A fresh server in this process, under the environment `env(extra)` gives a spawned one (the
+ * server reads its switches from `process.env`, at its start and when asked for consent): what
+ * these tests check is the diagnostics against a server, not the server's process, and a spawned
+ * one costs ~1 CPU-s to load the server graph per start. The test that kills the server spawns it
+ * (`spawnedServer`). On Windows it is spawned too: a server there takes native state the process
+ * keeps after its stop (the ACL broker's handles, the token's and threads' DACLs).
+ */
+async function start(extra: Record<string, string> = {}): Promise<RunningServer | AgentServer> {
+  if (process.platform === "win32") return spawnedServer(extra);
+  // Each start sees only its own `extra`, as each spawned one did.
+  vi.unstubAllEnvs();
+  for (const k of SERVER_SWITCHES) vi.stubEnv(k, undefined);
+  for (const [k, v] of Object.entries(extra)) vi.stubEnv(k, v);
+  const s = new AgentServer(serverData);
+  server = s;
+  await s.start();
+  return s;
+}
+
+/** `node src/main.ts` as a process, for the test that proves the process itself. */
+async function spawnedServer(extra: Record<string, string> = {}): Promise<RunningServer> {
+  const s = await startServer(serverData, 15_000, env(extra));
+  server = s;
+  return s;
 }
 
 async function client(credential: "local" | "console" = "local"): Promise<NdjsonClient> {
@@ -251,8 +279,9 @@ describe("settings and the journal", () => {
 
 describe("sessions and errors", () => {
   // Three server starts and stops in a row: seconds each at load average 20, so the guard is generous.
+  // Spawned: the second server is killed (SIGKILL), and the next start finds its session unclean.
   test.skipIf(WIN)("session_start_end_and_unclean", { timeout: 120_000 }, async () => {
-    await start();
+    await spawnedServer();
     await server!.stop();
     server = undefined;
     // The first start also journals the bundled plugins it installs (`plugin.lifecycle`, 8A Task 10).
@@ -262,16 +291,16 @@ describe("sessions and errors", () => {
     const state = JSON.parse(readFileSync(join(serverData, "events", "state.json"), "utf8"));
     expect(state.openSession).toBeUndefined();
 
-    await start();
+    const killed = await spawnedServer();
     // Ready means the writer confirmed the start; the test checks it rather than trusting it.
     await until(() => onDisk().filter((e) => e.kind === "session.start").length === 2, 30_000);
     const open = JSON.parse(readFileSync(join(serverData, "events", "state.json"), "utf8")).openSession;
     expect(open).toBe(onDisk().at(-1)!.session);
-    server!.child.kill("SIGKILL");
-    await new Promise((r) => server!.child.once("exit", r));
+    killed.child.kill("SIGKILL");
+    await new Promise((r) => killed.child.once("exit", r));
     server = undefined;
     rmSync(join(serverData, "finisherd.json"), { force: true });
-    await start();
+    await spawnedServer();
     await server!.stop();
     server = undefined;
     kinds = sessionKinds();
@@ -544,6 +573,8 @@ describe("content for a person present", () => {
     const c = await client();
     ok(await c.call("diagnostics.record", { kind: "error.panic", kv: 1, payload: panic }));
     // This test's parent stands in for the session's CLI: this process, the peer, descends from it.
+    // The server in this process changes nothing here: the walk starts at the peer (this process,
+    // as it was for a spawned server) and follows its parents.
     const session = join(serverData, "agents", "01S");
     mkdirSync(session, { recursive: true });
     recordProcess(session, "i1", process.ppid);
