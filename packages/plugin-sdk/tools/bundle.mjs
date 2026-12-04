@@ -21,21 +21,44 @@ import { dirname, extname, relative, resolve } from "node:path";
  * Writes `out` to `outfile` whole: a reader never sees a part of it. Builds of one bundle run at
  * once (the Rust plugin tests under cargo-nextest, a process per test, beside the SDK's vitest
  * tests in the land check), so an unchanged bundle is left alone and a changed one is written to a
- * file of this process's own and renamed over it.
+ * file of this process's own and renamed over it. Windows refuses the rename while another process
+ * has the bundle open (a plugin another build just published, running): the bundle is checked
+ * again, and the rename retried for up to `RENAME_MS` while it still differs.
  */
 function write(outfile, out) {
-  try {
-    if (readFileSync(outfile, "utf8") === out) return;
-  } catch {
-    // None yet.
-  }
+  if (same(outfile, out)) return;
   mkdirSync(dirname(outfile), { recursive: true });
   const tmp = `${outfile}.${process.pid}.tmp`;
   try {
     writeFileSync(tmp, out);
-    renameSync(tmp, outfile);
+    const end = Date.now() + RENAME_MS;
+    for (;;) {
+      try {
+        renameSync(tmp, outfile);
+        return;
+      } catch (e) {
+        if (!SHARING.has(e?.code)) throw e;
+        if (same(outfile, out)) return;
+        if (Date.now() >= end) throw e;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+      }
+    }
   } finally {
     rmSync(tmp, { force: true });
+  }
+}
+
+/** How long a rename refused for sharing is retried (ms). */
+const RENAME_MS = 5_000;
+/** The codes of a rename refused because another process has the file open (Windows). */
+const SHARING = new Set(["EPERM", "EACCES", "EBUSY"]);
+
+/** Whether `path` holds exactly `out`. */
+function same(path, out) {
+  try {
+    return readFileSync(path, "utf8") === out;
+  } catch {
+    return false;
   }
 }
 

@@ -4,7 +4,7 @@
 //!
 //! **The hashes.** `tests/a0/expected.json` holds `speechVersion` (the `SPEECH_VERSION` it was
 //! blessed at) and, per case, the BLAKE3 of the case's bytes. `FIN_A0_BLESS=1` rewrites it
-//! natively after review; it is refused under `CI`, and refused when a blessed hash moves while
+//! natively after review (under cargo-nextest with `-j 1`: the cases write one file); it is refused under `CI`, and refused when a blessed hash moves while
 //! `fin_speech::SPEECH_VERSION` still equals the blessed one: a change that moves an A0 hash
 //! bumps `SPEECH_VERSION` in the same commit (it re-keys every speech artifact), and
 //! `scripts/check-a0-history.mjs` walks every commit that touched `expected.json`, so editing

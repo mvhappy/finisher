@@ -35,21 +35,23 @@ filter = 'package(fin-probe) & binary(worker_memory)'
 test-group = 'worker-memory'
 
 # Windows: the sandbox tests grant and revoke ACEs on one shared binary (`fin-workers.exe`,
-# `fin-sandbox-probe.exe`) and make fixed-name AppContainer profiles.
+# `fin-sandbox-probe.exe`) and make and delete fixed-name AppContainer profiles (`spawner_windows`
+# prepares and deletes the `test` worker family's, which `host_sandbox_windows` launches in).
 [test-groups.win-sandbox-acl]
 max-threads = 1
 
 [[profile.default.overrides]]
 platform = 'cfg(windows)'
-filter = '(package(fin-workers) & (binary(host_sandbox_windows) | binary(media_sandbox_windows))) | (package(fin-sandbox) & binary(escape_windows))'
+filter = '(package(fin-workers) & (binary(host_sandbox_windows) | binary(media_sandbox_windows))) | (package(fin-sandbox) & (binary(escape_windows) | binary(spawner_windows)))'
 test-group = 'win-sandbox-acl'
 
 # Windows: the Media Foundation tests open hardware encoder sessions, count the session limit and
-# time cancels and encodes; another process's sessions break those.
+# time cancels and encodes; another process's sessions break those, and so does any other test that
+# runs the real platform probe (fin-workers' `media_render_platform`).
 [test-groups.win-media-foundation]
 max-threads = 1
 
 [[profile.default.overrides]]
 platform = 'cfg(windows)'
-filter = 'package(fin-codecs) & (binary(probe_mf) | binary(mf_encode) | binary(mf_decode) | binary(probe))'
+filter = '(package(fin-codecs) & (binary(probe_mf) | binary(mf_encode) | binary(mf_decode) | binary(probe))) | (package(fin-workers) & binary(all) & test(/^media_render_platform::/))'
 test-group = 'win-media-foundation'
