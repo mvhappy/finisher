@@ -8581,17 +8581,27 @@
       "oneOf": [
         {
           "const": "template",
-          "description": "String contains a `${...}` template (no string templates).",
+          "description": "String contains a `${...}` or `{{...}}` template (no string templates).",
           "type": "string"
         },
         {
           "const": "operator",
-          "description": "Object key is not a closed `$op` (e.g. `$fn`, `$concat`, or plain object key).",
+          "description": "Object key starts with `$` but is not a valid top-level operator (or appears inside a literal).",
           "type": "string"
         },
         {
           "const": "shape",
-          "description": "Malformed shape (array, empty object, multiple keys, wrong operand count, non-string `$ref`).",
+          "description": "Malformed shape (multiple keys alongside `$op`, wrong operand count, non-string `$ref`).",
+          "type": "string"
+        },
+        {
+          "const": "depth",
+          "description": "Literal container nesting exceeds [`MAX_LITERAL_DEPTH`].",
+          "type": "string"
+        },
+        {
+          "const": "nodes",
+          "description": "Literal value count exceeds [`MAX_LITERAL_NODES`].",
           "type": "string"
         },
         {
@@ -12426,6 +12436,10 @@
           "description": "The package contributes agent-facing content (spec §4.2): an update of it never\ninstalls without a person's approval (§5.3).",
           "type": "boolean"
         },
+        "behaviourChanging": {
+          "description": "The package contributes behaviour-changing content (fc §4.7 rule 1: profiles,\nsuggestions, ui.keymaps, qaProfiles, workflows): an update of it never installs\nwithout a person's approval, as for [`Self::agent_facing`].",
+          "type": "boolean"
+        },
         "bytes": {
           "description": "Unpacked bytes.",
           "format": "uint64",
@@ -12497,6 +12511,14 @@
             "$ref": "#/$defs/PlanWarning"
           },
           "type": "array"
+        },
+        "workflowDiff": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/WorkflowDiff"
+            }
+          ],
+          "description": "Workflows added, changed or removed compared with the installed version (fc §3.9,\n§4.7): absent when there is no workflow difference."
         }
       },
       "required": [
@@ -35785,8 +35807,33 @@
       ],
       "type": "object"
     },
+    "WorkflowDiff": {
+      "additionalProperties": false,
+      "description": "Workflows added, changed or removed compared with the installed version (fc §3.9, §4.7;\nplan 8L Task 11): each list holds sorted workflow names.",
+      "properties": {
+        "added": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "changed": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "removed": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "WorkflowExpr": {
-      "description": "A workflow argument expression (fc §3.9, Decision 9): a JSON literal (no `${...}` templates), `{\"$ref\": \"params.<name>\" | \"steps.<i>.<output>\"}`, or a flat comparison `{\"$eq\"|\"$ne\"|\"$lt\"|\"$le\"|\"$gt\"|\"$ge\": [a, b]}` of two atoms."
+      "description": "A workflow argument expression (fc §3.9, Decision 9): a JSON literal (no `${...}`/`{{...}}` templates or nested `$`-prefixed keys), `{\"$ref\": \"params.<name>\" | \"steps.<i>.<output>\"}`, or a flat comparison `{\"$eq\"|\"$ne\"|\"$lt\"|\"$le\"|\"$gt\"|\"$ge\": [a, b]}` of two atoms."
     },
     "WorkflowExprOp": {
       "description": "Closed operator keys of a workflow expression object (Decision 9).",

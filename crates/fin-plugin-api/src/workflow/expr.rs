@@ -1,23 +1,36 @@
 //! Workflows' closed JSON expression form and pure evaluator (fc §3.9; plan 8L Decision 9).
 //!
 //! An argument expression is one of:
-//! - a JSON literal (`null`, `boolean`, `number`, or a `string` containing no `${...}` template),
+//! - a JSON literal (`null`, `boolean`, `number`, a `string` containing no `${...}` or `{{...}}`
+//!   template, or a bounded array/object literal containing no `$`-prefixed object keys and no
+//!   string templates anywhere inside),
 //! - `{"$ref": "params.<name>"}` (a declared workflow parameter),
 //! - `{"$ref": "steps.<i>.<output>"}` (an earlier step's declared typed-id output, `i < step`),
 //! - a flat comparison `{"$eq"|"$ne"|"$lt"|"$le"|"$gt"|"$ge": [a, b]}` where `a` and `b` are
 //!   atoms (literals or `$ref`s, never nested comparisons).
 //!
 //! There are no loops, no functions, no string building, and no nesting past a single comparison.
-//! Evaluation ([`eval`]) is pure, O(1) stack depth, and never panics on any input.
+//! Both static validation ([`check`]) and runtime evaluation ([`eval`]) are pure, iterative
+//! (O(1) Rust stack depth), and never panic on any input.
+
+#[path = "expr_eval.rs"]
+mod eval_impl;
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::OutputIdKind;
+
+pub use eval_impl::{EvalCtx, EvalError, eval};
+
+/// Maximum container nesting depth inside a JSON literal argument.
+pub const MAX_LITERAL_DEPTH: usize = 16;
+
+/// Maximum number of JSON values visited inside a single JSON literal argument.
+pub const MAX_LITERAL_NODES: usize = 256;
 
 /// Closed operator keys of a workflow expression object (Decision 9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -96,7 +109,7 @@ impl JsonSchema for WorkflowExpr {
 
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         json_schema!({
-            "description": "A workflow argument expression (fc §3.9, Decision 9): a JSON literal (no `${...}` templates), `{\"$ref\": \"params.<name>\" | \"steps.<i>.<output>\"}`, or a flat comparison `{\"$eq\"|\"$ne\"|\"$lt\"|\"$le\"|\"$gt\"|\"$ge\": [a, b]}` of two atoms.",
+            "description": "A workflow argument expression (fc §3.9, Decision 9): a JSON literal (no `${...}`/`{{...}}` templates or nested `$`-prefixed keys), `{\"$ref\": \"params.<name>\" | \"steps.<i>.<output>\"}`, or a flat comparison `{\"$eq\"|\"$ne\"|\"$lt\"|\"$le\"|\"$gt\"|\"$ge\": [a, b]}` of two atoms.",
         })
     }
 }
@@ -162,12 +175,16 @@ impl ExprType {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum ExprProblem {
-    /// String contains a `${...}` template (no string templates).
+    /// String contains a `${...}` or `{{...}}` template (no string templates).
     Template,
-    /// Object key is not a closed `$op` (e.g. `$fn`, `$concat`, or plain object key).
+    /// Object key starts with `$` but is not a valid top-level operator (or appears inside a literal).
     Operator,
-    /// Malformed shape (array, empty object, multiple keys, wrong operand count, non-string `$ref`).
+    /// Malformed shape (multiple keys alongside `$op`, wrong operand count, non-string `$ref`).
     Shape,
+    /// Literal container nesting exceeds [`MAX_LITERAL_DEPTH`].
+    Depth,
+    /// Literal value count exceeds [`MAX_LITERAL_NODES`].
+    Nodes,
     /// Comparison nested inside a comparison (operands must be literals or `$ref`s).
     NestedComparison,
     /// `$ref` string is not `params.<name>` or `steps.<i>.<output>`.
@@ -208,19 +225,100 @@ pub trait ExprSchema {
     fn step_output_type(&self, step: usize, output: &str) -> Option<OutputIdKind>;
 }
 
-/// Whether `s` contains a `${...}` template marker (Decision 9 refuses string templates).
+/// Whether `s` contains a `${...}` or `{{...}}` template marker (Decision 9 refuses string
+/// templates).
 pub fn has_template(s: &str) -> bool {
-    if let Some(i) = s.find("${") {
-        s[i + 2..].contains('}')
-    } else {
-        false
-    }
+    let has_dollar = s.find("${").is_some_and(|i| s[i + 2..].contains('}'));
+    let has_mustache = s.find("{{").is_some_and(|i| s[i + 2..].contains("}}"));
+    has_dollar || has_mustache
 }
 
-fn single(o: &Map<String, Value>) -> Option<(&String, &Value)> {
+pub(super) fn single(o: &Map<String, Value>) -> Option<(&String, &Value)> {
     let mut it = o.iter();
     let first = it.next()?;
     it.next().is_none().then_some(first)
+}
+
+pub(super) fn has_dollar_key(o: &Map<String, Value>) -> bool {
+    o.keys().any(|k| k.starts_with('$'))
+}
+
+/// Iteratively validates a JSON literal (primitive, array, or plain object) with bounded depth
+/// and node count: refuses any `$`-prefixed object key anywhere inside and any string template
+/// (`${...}`, `{{...}}`) anywhere inside.
+pub(super) fn check_literal(root: &Value) -> Result<ExprType, ExprError> {
+    let mut stack: Vec<(&Value, usize)> = vec![(root, 0)];
+    let mut nodes: usize = 0;
+
+    while let Some((val, depth)) = stack.pop() {
+        nodes += 1;
+        if nodes > MAX_LITERAL_NODES {
+            return Err(ExprError::new(
+                ExprProblem::Nodes,
+                format!("literal exceeds {MAX_LITERAL_NODES} JSON values"),
+            ));
+        }
+        match val {
+            Value::Null | Value::Bool(_) | Value::Number(_) => {}
+            Value::String(s) => {
+                if has_template(s) {
+                    return Err(ExprError::new(
+                        ExprProblem::Template,
+                        "string templates (`${...}` / `{{...}}`) are not allowed; use JSON `{\"$ref\": ...}`",
+                    ));
+                }
+            }
+            Value::Array(arr) => {
+                let next = depth + 1;
+                if next > MAX_LITERAL_DEPTH {
+                    return Err(ExprError::new(
+                        ExprProblem::Depth,
+                        format!("literal nesting exceeds maximum depth of {MAX_LITERAL_DEPTH}"),
+                    ));
+                }
+                for item in arr.iter().rev() {
+                    stack.push((item, next));
+                }
+            }
+            Value::Object(map) => {
+                let next = depth + 1;
+                if next > MAX_LITERAL_DEPTH {
+                    return Err(ExprError::new(
+                        ExprProblem::Depth,
+                        format!("literal nesting exceeds maximum depth of {MAX_LITERAL_DEPTH}"),
+                    ));
+                }
+                for k in map.keys() {
+                    if k.starts_with('$') {
+                        return Err(ExprError::new(
+                            ExprProblem::Operator,
+                            format!(
+                                "object key {k:?} starting with '$' is not allowed inside a literal (refs and comparisons are only allowed at the top level)"
+                            ),
+                        ));
+                    }
+                    if has_template(k) {
+                        return Err(ExprError::new(
+                            ExprProblem::Template,
+                            "string templates (`${...}` / `{{...}}`) are not allowed in object keys",
+                        ));
+                    }
+                }
+                for v in map.values().rev() {
+                    stack.push((v, next));
+                }
+            }
+        }
+    }
+
+    Ok(match root {
+        Value::Null => ExprType::Null,
+        Value::Bool(_) => ExprType::Bool,
+        Value::Number(_) => ExprType::Number,
+        Value::String(_) => ExprType::String,
+        Value::Array(_) => ExprType::Array,
+        Value::Object(_) => ExprType::Object,
+    })
 }
 
 fn check_atom(
@@ -230,28 +328,11 @@ fn check_atom(
     inside_comparison: bool,
 ) -> Result<ExprType, ExprError> {
     match v {
-        Value::Null => Ok(ExprType::Null),
-        Value::Bool(_) => Ok(ExprType::Bool),
-        Value::Number(_) => Ok(ExprType::Number),
-        Value::String(s) => {
-            if has_template(s) {
-                Err(ExprError::new(
-                    ExprProblem::Template,
-                    "string templates (`${...}`) are not allowed; use JSON `{\"$ref\": ...}`",
-                ))
-            } else {
-                Ok(ExprType::String)
-            }
-        }
-        Value::Array(_) => Err(ExprError::new(
-            ExprProblem::Shape,
-            "an array is not a workflow expression",
-        )),
-        Value::Object(o) => {
+        Value::Object(o) if has_dollar_key(o) => {
             let Some((key, arg)) = single(o) else {
                 return Err(ExprError::new(
                     ExprProblem::Shape,
-                    "a workflow expression object must have exactly one operator key",
+                    "a workflow expression object with a '$' key must have exactly one operator key",
                 ));
             };
             let Some(op) = WorkflowExprOp::parse(key) else {
@@ -273,6 +354,7 @@ fn check_atom(
                 _ => check_comparison(op, key, arg, current_step, schema),
             }
         }
+        other => check_literal(other),
     }
 }
 
@@ -375,106 +457,4 @@ pub fn check(
     schema: &dyn ExprSchema,
 ) -> Result<ExprType, ExprError> {
     check_atom(&expr.0, current_step, schema, false)
-}
-
-/// Runtime values available when evaluating a workflow step's argument expressions.
-pub struct EvalCtx<'a> {
-    pub params: &'a BTreeMap<String, Value>,
-    pub steps: &'a [BTreeMap<String, Value>],
-}
-
-/// Runtime evaluation refusal (never panics).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EvalError {
-    /// Expression is outside the closed form (template, unknown op, bad shape, nested comparison).
-    InvalidExpr,
-    /// A `$ref` target is absent at evaluation time.
-    MissingRef,
-    /// Comparison operands have incompatible runtime types or non-numeric ordering.
-    TypeMismatch,
-}
-
-fn eval_atom(v: &Value, ctx: &EvalCtx<'_>) -> Result<Value, EvalError> {
-    match v {
-        Value::Null | Value::Bool(_) | Value::Number(_) => Ok(v.clone()),
-        Value::String(s) => {
-            if has_template(s) {
-                Err(EvalError::InvalidExpr)
-            } else {
-                Ok(Value::String(s.clone()))
-            }
-        }
-        Value::Array(_) => Err(EvalError::InvalidExpr),
-        Value::Object(o) => {
-            let (key, arg) = single(o).ok_or(EvalError::InvalidExpr)?;
-            if key != "$ref" {
-                return Err(EvalError::InvalidExpr);
-            }
-            let r = arg
-                .as_str()
-                .and_then(parse_ref)
-                .ok_or(EvalError::InvalidExpr)?;
-            match r {
-                WorkflowRef::Param(name) => {
-                    ctx.params.get(name).cloned().ok_or(EvalError::MissingRef)
-                }
-                WorkflowRef::StepOutput { step, output } => ctx
-                    .steps
-                    .get(step)
-                    .and_then(|m| m.get(output))
-                    .cloned()
-                    .ok_or(EvalError::MissingRef),
-            }
-        }
-    }
-}
-
-fn same_scalar(a: &Value, b: &Value) -> Result<bool, EvalError> {
-    match (a, b) {
-        (Value::Null, Value::Null) => Ok(true),
-        (Value::Bool(x), Value::Bool(y)) => Ok(x == y),
-        (Value::String(x), Value::String(y)) => Ok(x == y),
-        (Value::Number(x), Value::Number(y)) => match (x.as_f64(), y.as_f64()) {
-            (Some(xf), Some(yf)) if xf.is_finite() && yf.is_finite() => Ok(xf == yf),
-            _ => Err(EvalError::TypeMismatch),
-        },
-        _ => Err(EvalError::TypeMismatch),
-    }
-}
-
-fn order_numbers(a: &Value, b: &Value, f: fn(f64, f64) -> bool) -> Result<Value, EvalError> {
-    match (a, b) {
-        (Value::Number(x), Value::Number(y)) => match (x.as_f64(), y.as_f64()) {
-            (Some(xf), Some(yf)) if xf.is_finite() && yf.is_finite() => Ok(Value::Bool(f(xf, yf))),
-            _ => Err(EvalError::TypeMismatch),
-        },
-        _ => Err(EvalError::TypeMismatch),
-    }
-}
-
-/// Evaluates `expr` against `ctx`. Pure, O(1) stack depth, and never panics on any input.
-pub fn eval(expr: &WorkflowExpr, ctx: &EvalCtx<'_>) -> Result<Value, EvalError> {
-    let Value::Object(o) = &expr.0 else {
-        return eval_atom(&expr.0, ctx);
-    };
-    let (key, arg) = single(o).ok_or(EvalError::InvalidExpr)?;
-    let op = WorkflowExprOp::parse(key).ok_or(EvalError::InvalidExpr)?;
-    if op == WorkflowExprOp::Ref {
-        return eval_atom(&expr.0, ctx);
-    }
-    let list = arg.as_array().ok_or(EvalError::InvalidExpr)?;
-    if list.len() != 2 {
-        return Err(EvalError::InvalidExpr);
-    }
-    let lhs = eval_atom(&list[0], ctx)?;
-    let rhs = eval_atom(&list[1], ctx)?;
-    match op {
-        WorkflowExprOp::Ref => unreachable!(),
-        WorkflowExprOp::Eq => Ok(Value::Bool(same_scalar(&lhs, &rhs)?)),
-        WorkflowExprOp::Ne => Ok(Value::Bool(!same_scalar(&lhs, &rhs)?)),
-        WorkflowExprOp::Lt => order_numbers(&lhs, &rhs, |a, b| a < b),
-        WorkflowExprOp::Le => order_numbers(&lhs, &rhs, |a, b| a <= b),
-        WorkflowExprOp::Gt => order_numbers(&lhs, &rhs, |a, b| a > b),
-        WorkflowExprOp::Ge => order_numbers(&lhs, &rhs, |a, b| a >= b),
-    }
 }

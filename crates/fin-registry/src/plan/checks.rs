@@ -1,12 +1,18 @@
 //! The plan's checks beyond manifest validation: the signed custom metadata, catalog ids, the
 //! action against the installed version, licence warnings and look-alike ids.
 
-use fin_plugin_api::{Invalid, LicenceClass, Manifest, PackageFiles, Permission, PluginId};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use fin_plugin_api::{
+    Invalid, LicenceClass, MANIFEST_FILE, Manifest, PackageFiles, Permission, PluginId,
+    WorkflowContribution,
+};
 use semver::{Version, VersionReq};
 use serde_json::{Value, json};
 use sha2::Digest;
 
-use super::types::{PlanAction, PlanLicence, PlanWarning};
+use super::types::{InstalledPlugin, PlanAction, PlanLicence, PlanWarning, WorkflowDiff};
 use super::{PlanHost, PlanRequest};
 use crate::error::RegistryError;
 use crate::target::{TargetCustom, node_range, permissions_digest, signed_requires};
@@ -232,6 +238,73 @@ pub(super) fn command_warnings(m: &Manifest, installed: &[String]) -> Vec<PlanWa
         .filter(|(_, n)| !n.is_empty())
         .map(|(code, n)| PlanWarning::new(code, json!({ "names": n })))
         .collect()
+}
+
+/// Workflows added, changed or removed compared with the installed version (fc §3.9, §4.7;
+/// plan 8L Task 11): reads the installed manifest from `base/<installed.dir>/finisher-plugin.json`
+/// when present, compares each workflow by name using its canonical JSON, and returns `None` when
+/// there is no difference.
+pub(super) fn workflow_diff(
+    m: &Manifest,
+    installed: Option<&InstalledPlugin>,
+    base: &Path,
+) -> Option<WorkflowDiff> {
+    let new_map: BTreeMap<String, String> = m
+        .contributes
+        .workflows
+        .iter()
+        .flatten()
+        .map(|w| {
+            (
+                w.name.clone(),
+                super::canonical_json(&serde_json::to_value(w).unwrap_or(Value::Null)),
+            )
+        })
+        .collect();
+    let old_map = installed
+        .map(|inst| read_installed_workflows(&base.join(&inst.dir).join(MANIFEST_FILE)))
+        .unwrap_or_default();
+
+    let mut diff = WorkflowDiff::default();
+    for (name, new_json) in &new_map {
+        match old_map.get(name) {
+            None => diff.added.push(name.clone()),
+            Some(old_json) if old_json != new_json => diff.changed.push(name.clone()),
+            Some(_) => {}
+        }
+    }
+    for name in old_map.keys() {
+        if !new_map.contains_key(name) {
+            diff.removed.push(name.clone());
+        }
+    }
+    (!diff.is_empty()).then_some(diff)
+}
+
+fn read_installed_workflows(manifest_path: &Path) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let Ok(bytes) = std::fs::read(manifest_path) else {
+        return out;
+    };
+    let Ok(doc) = serde_json::from_slice::<Value>(&bytes) else {
+        return out;
+    };
+    let Some(raw) = doc.pointer("/contributes/workflows") else {
+        return out;
+    };
+    if let Ok(wfs) = serde_json::from_value::<Vec<WorkflowContribution>>(raw.clone()) {
+        for w in wfs {
+            let canon = super::canonical_json(&serde_json::to_value(&w).unwrap_or(Value::Null));
+            out.insert(w.name, canon);
+        }
+        return out;
+    }
+    for item in raw.as_array().into_iter().flatten() {
+        if let Some(name) = item.get("name").and_then(Value::as_str) {
+            out.insert(name.to_owned(), super::canonical_json(item));
+        }
+    }
+    out
 }
 
 /// `previewApi {kinds}` (fc §3.14, §9; plan 8K Task 1): the preview kinds `m` contributes,

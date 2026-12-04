@@ -32,7 +32,7 @@ pub use checks::lookalike;
 pub use fin_plugin_api::command_history::NameSet;
 pub use types::{
     Accept, InstallPlan, InstalledPlugin, PlanAction, PlanLicence, PlanModel, PlanPlugin,
-    PlanSource, PlanWarning, PlannedPermission, SourceKind, ValidationReport,
+    PlanSource, PlanWarning, PlannedPermission, SourceKind, ValidationReport, WorkflowDiff,
 };
 
 /// How long a plan can be approved.
@@ -290,6 +290,8 @@ fn build(
         warnings,
         registry_stale_days: stale,
         agent_facing: manifest.agent_facing() || req.test_agent_facing,
+        behaviour_changing: manifest.behaviour_changing(),
+        workflow_diff: checks::workflow_diff(&manifest, req.installed.as_ref(), base),
         agent_access: agents::agent_access(&manifest.permissions, req.agents.as_ref()),
         tree_hash: unpacked.tree_hash.clone(),
         target_sha256,

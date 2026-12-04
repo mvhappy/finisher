@@ -5,9 +5,10 @@
 //! - `paramsSchema {at, problem}`;
 //! - `workflowEmpty`, `tooManySteps {count, max}`;
 //! - `stepCommand`, `contentPackPluginStep {command}`, `foreignPluginStep {command, plugin}`,
-//!   `fileCommandStep {command}`, `unknownPluginCommand {command}`;
-//! - expressions: `exprTemplate`, `exprOperator`, `exprShape`, `exprNestedComparison`, `exprRef`,
-//!   `unknownParam {param}`, `stepRefOrder`, `undeclaredOutput {name}`, `comparisonType`;
+//!   `fileCommandStep {command}`, `unknownPluginCommand {command}`, `unknownKernelStep {command}`;
+//! - expressions: `exprTemplate`, `exprOperator`, `exprShape`, `exprDepth`, `exprNodes`,
+//!   `exprNestedComparison`, `exprRef`, `unknownParam {param}`, `stepRefOrder`,
+//!   `undeclaredOutput {name}`, `comparisonType`;
 //! - triggers: `triggerEvent {event}`, `triggerMatch`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,7 +25,8 @@ use crate::protocol::HookEvent;
 use crate::workflow::OutputIdKind;
 use crate::workflow::expr::{self, ExprProblem, ExprSchema, ExprType};
 use crate::workflow::steps::{
-    is_json_pointer, is_kernel_file_command, is_kernel_step, is_output_name, kernel_step_outputs,
+    KernelStepOutput, is_json_pointer, is_kernel_file_command, is_kernel_step, is_output_name,
+    kernel_step_outputs,
 };
 
 const TRIGGER_EVENTS: &[HookEvent] = &[
@@ -35,7 +37,8 @@ const TRIGGER_EVENTS: &[HookEvent] = &[
 
 /// Validates `commands[].outputs` (fc §3.9, plan 8L Task 12, Decision 10): at most
 /// [`MAX_COMMAND_OUTPUTS`] outputs, valid unique names, and valid RFC 6901 JSON pointers into
-/// `data`. The typed id kind (`branch | item | asset | job`) is enforced by [`OutputIdKind`].
+/// `data` (`""` for a bare id root, or starting with `/`). The typed id kind
+/// (`branch | item | asset | job`) is enforced by [`OutputIdKind`].
 pub(super) fn check_command_outputs(c: &CommandContribution, base: &str, out: &mut Vec<Invalid>) {
     let Some(outputs) = &c.outputs else { return };
     let list_path = format!("{base}/outputs");
@@ -82,7 +85,7 @@ pub(super) fn check_command_outputs(c: &CommandContribution, base: &str, out: &m
                     &format!("{item}/pointer"),
                     "commandOutputPointer",
                     format!(
-                        "{:?} is not a non-empty RFC 6901 JSON pointer (must start with '/' with valid ~0/~1 escapes)",
+                        "{:?} is not an RFC 6901 JSON pointer (must be \"\" or start with '/' with valid ~0/~1 escapes)",
                         o.pointer
                     ),
                 )
@@ -92,19 +95,78 @@ pub(super) fn check_command_outputs(c: &CommandContribution, base: &str, out: &m
     }
 }
 
-pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) {
-    let mut names = BTreeSet::new();
-    for (i, w) in m.contributes.workflows.iter().flatten().enumerate() {
-        let base = format!("/contributes/workflows/{i}");
-        check_workflow(m, w, &base, &mut names, out);
+/// Pre-indexed manifest command & file-command tables built once per manifest so step validation
+/// avoids per-step linear scans and repeated output-map copies.
+struct ManifestStepIndex<'a> {
+    own_id: String,
+    kind: PluginKind,
+    file_commands: BTreeSet<&'a str>,
+    commands: BTreeMap<&'a str, BTreeMap<&'a str, OutputIdKind>>,
+}
+
+impl<'a> ManifestStepIndex<'a> {
+    fn build(m: &'a Manifest) -> Self {
+        let file_commands = m
+            .contributes
+            .file_commands
+            .iter()
+            .flatten()
+            .map(|fc| fc.name.as_str())
+            .collect();
+        let mut commands: BTreeMap<&'a str, BTreeMap<&'a str, OutputIdKind>> = BTreeMap::new();
+        for c in &m.contributes.commands {
+            let entry = commands.entry(c.name.as_str()).or_default();
+            for o in c.outputs.iter().flatten() {
+                entry.entry(o.name.as_str()).or_insert(o.id);
+            }
+        }
+        Self {
+            own_id: m.id.to_string(),
+            kind: m.kind,
+            file_commands,
+            commands,
+        }
     }
 }
 
-fn check_workflow<'a>(
-    m: &Manifest,
-    w: &'a WorkflowContribution,
+/// Borrowed view of one step's declared outputs (zero per-step map allocations).
+#[derive(Clone, Copy)]
+enum StepOutputs<'a> {
+    None,
+    Kernel(&'static [KernelStepOutput]),
+    Plugin(&'a BTreeMap<&'a str, OutputIdKind>),
+}
+
+impl StepOutputs<'_> {
+    fn get(&self, name: &str) -> Option<OutputIdKind> {
+        match self {
+            StepOutputs::None => None,
+            StepOutputs::Kernel(slice) => slice.iter().find(|o| o.name == name).map(|o| o.kind),
+            StepOutputs::Plugin(map) => map.get(name).copied(),
+        }
+    }
+}
+
+pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) {
+    let Some(wfs) = &m.contributes.workflows else {
+        return;
+    };
+    if wfs.is_empty() {
+        return;
+    }
+    let index = ManifestStepIndex::build(m);
+    let mut names = BTreeSet::new();
+    for (i, w) in wfs.iter().enumerate() {
+        let base = format!("/contributes/workflows/{i}");
+        check_workflow(&index, w, &base, &mut names, out);
+    }
+}
+
+fn check_workflow<'m>(
+    index: &ManifestStepIndex<'m>,
+    w: &'m WorkflowContribution,
     base: &str,
-    names: &mut BTreeSet<&'a str>,
+    names: &mut BTreeSet<&'m str>,
     out: &mut Vec<Invalid>,
 ) {
     if !is_content_name(&w.name) {
@@ -162,14 +224,16 @@ fn check_workflow<'a>(
             .with("count", w.steps.len())
             .with("max", MAX_WORKFLOW_STEPS),
         );
+        // Stop processing this workflow once it exceeds the step cap.
+        return;
     }
 
     let param_types = extract_param_types(w.params.as_value());
-    let mut step_outputs: Vec<BTreeMap<String, OutputIdKind>> = Vec::with_capacity(w.steps.len());
+    let mut step_outputs: Vec<StepOutputs<'_>> = Vec::with_capacity(w.steps.len());
 
     for (j, step) in w.steps.iter().enumerate() {
         let step_base = format!("{base}/steps/{j}");
-        let declared = check_step_run(m, &step.run, &format!("{step_base}/run"), out);
+        let declared = check_step_run(index, &step.run, &format!("{step_base}/run"), out);
 
         let schema = StepExprSchema {
             params: &param_types,
@@ -232,15 +296,14 @@ fn check_workflow<'a>(
     }
 }
 
-fn check_step_run(
-    m: &Manifest,
+fn check_step_run<'a>(
+    index: &'a ManifestStepIndex<'_>,
     run: &str,
     path: &str,
     out: &mut Vec<Invalid>,
-) -> BTreeMap<String, OutputIdKind> {
-    let mut outputs = BTreeMap::new();
+) -> StepOutputs<'a> {
     if let Some(rest) = run.strip_prefix("plugin:") {
-        if m.kind == PluginKind::Content {
+        if index.kind == PluginKind::Content {
             out.push(
                 Invalid::manifest(
                     path,
@@ -249,7 +312,7 @@ fn check_step_run(
                 )
                 .with("command", run),
             );
-            return outputs;
+            return StepOutputs::None;
         }
         // Expected shape: `plugin:@<publisher>/<name>/<cmd>`
         let Some((plugin_part, cmd_name)) = rest.rsplit_once('/') else {
@@ -261,29 +324,24 @@ fn check_step_run(
                 )
                 .with("command", run),
             );
-            return outputs;
+            return StepOutputs::None;
         };
-        let own_id = m.id.to_string();
-        if plugin_part != own_id {
+        if plugin_part != index.own_id {
             out.push(
                 Invalid::manifest(
                     path,
                     "foreignPluginStep",
                     format!(
-                        "workflow step {run:?} names another plugin ({plugin_part}); a workflow may only call kernel commands or its own plugin's commands ({own_id})"
+                        "workflow step {run:?} names another plugin ({plugin_part}); a workflow may only call kernel commands or its own plugin's commands ({})",
+                        index.own_id
                     ),
                 )
                 .with("command", run)
                 .with("plugin", plugin_part),
             );
-            return outputs;
+            return StepOutputs::None;
         }
-        if m.contributes
-            .file_commands
-            .iter()
-            .flatten()
-            .any(|fc| fc.name == cmd_name)
-        {
+        if index.file_commands.contains(cmd_name) {
             out.push(
                 Invalid::manifest(
                     path,
@@ -292,9 +350,9 @@ fn check_step_run(
                 )
                 .with("command", run),
             );
-            return outputs;
+            return StepOutputs::None;
         }
-        let Some(cmd) = m.contributes.commands.iter().find(|c| c.name == cmd_name) else {
+        let Some(outputs) = index.commands.get(cmd_name) else {
             out.push(
                 Invalid::manifest(
                     path,
@@ -303,12 +361,9 @@ fn check_step_run(
                 )
                 .with("command", run),
             );
-            return outputs;
+            return StepOutputs::None;
         };
-        for o in cmd.outputs.iter().flatten() {
-            outputs.insert(o.name.clone(), o.id);
-        }
-        return outputs;
+        return StepOutputs::Plugin(outputs);
     }
 
     // Kernel command name: file commands and client-side / unknown commands are refused.
@@ -321,7 +376,7 @@ fn check_step_run(
             )
             .with("command", run),
         );
-        return outputs;
+        return StepOutputs::None;
     }
     if !is_kernel_step(run) {
         out.push(
@@ -329,18 +384,15 @@ fn check_step_run(
                 path,
                 "unknownKernelStep",
                 format!(
-                    "{run:?} is not a server-side kernel workflow step (client-side commands with path arguments and client-only commands are not steps)"
+                    "{run:?} is not a server-side kernel workflow step (client-side commands with path arguments, local config effects, tx builders, and client-only commands are not steps)"
                 ),
             )
             .with("command", run),
         );
-        return outputs;
+        return StepOutputs::None;
     }
 
-    for &(k, kind) in kernel_step_outputs(run) {
-        outputs.insert(k.to_owned(), kind);
-    }
-    outputs
+    StepOutputs::Kernel(kernel_step_outputs(run))
 }
 
 fn extract_param_types(schema: &Value) -> BTreeMap<String, ExprType> {
@@ -362,7 +414,7 @@ fn extract_param_types(schema: &Value) -> BTreeMap<String, ExprType> {
 
 struct StepExprSchema<'a> {
     params: &'a BTreeMap<String, ExprType>,
-    steps: &'a [BTreeMap<String, OutputIdKind>],
+    steps: &'a [StepOutputs<'a>],
 }
 
 impl ExprSchema for StepExprSchema<'_> {
@@ -371,7 +423,7 @@ impl ExprSchema for StepExprSchema<'_> {
     }
 
     fn step_output_type(&self, step: usize, output: &str) -> Option<OutputIdKind> {
-        self.steps.get(step)?.get(output).copied()
+        self.steps.get(step)?.get(output)
     }
 }
 
@@ -380,6 +432,8 @@ fn problem_reason(p: ExprProblem) -> &'static str {
         ExprProblem::Template => "exprTemplate",
         ExprProblem::Operator => "exprOperator",
         ExprProblem::Shape => "exprShape",
+        ExprProblem::Depth => "exprDepth",
+        ExprProblem::Nodes => "exprNodes",
         ExprProblem::NestedComparison => "exprNestedComparison",
         ExprProblem::Ref => "exprRef",
         ExprProblem::UnknownParam => "unknownParam",

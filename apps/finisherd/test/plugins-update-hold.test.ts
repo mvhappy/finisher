@@ -6,7 +6,7 @@
 import type { InstallPlan } from "@finisher/core-types";
 import { describe, expect, test } from "vitest";
 import { autoUpdatable } from "../src/plugins/plans.ts";
-import { asksMoreText, bundledAsksMoreText, pendingLines } from "../src/console/plugin-render.ts";
+import { asksMoreText, bundledAsksMoreText, pendingLines, renderPlan } from "../src/console/plugin-render.ts";
 import { AGENT, as, CONSOLE, code, failure, NET, plugins, run, type Setup } from "./support/plugins-fixture.ts";
 
 const f = plugins();
@@ -207,6 +207,46 @@ describe("the console", () => {
     expect(text).toMatch(/^!! the Finisher update replaced @finisher\/probe-net 1\.0\.0 with 1\.1\.0, which asks for more: /);
     expect(text).toContain("adds secrets (names: api-key; mode: brokered)");
     expect(text).toContain(`widens net (origins: ${NET.origins[0]}) → net (origins: ${NET.origins[0]}, ${ORIGIN_B})`);
+  });
+
+  test("behaviour_changing_and_workflow_diff_never_auto_update_and_render", () => {
+    const base: InstallPlan = {
+      planId: "p000000000000000000000001",
+      digest: "0".repeat(64),
+      plugin: { id: "@acme/wf-pack", version: "1.1.0", kind: "content", displayName: "wf-pack", publisher: "Acme" },
+      source: { kind: "registry", registryId: "team" },
+      action: "update",
+      from: "1.0.0",
+      permissions: [],
+      diff: { added: [], widened: [], removed: [], riskUp: false },
+      risk: "low",
+      licence: { spdx: "MIT", class: "permissive" },
+      bytes: 512,
+      treeHash: "1".repeat(64),
+      expiresAt: 1_700_000_000_000,
+    };
+    // Baseline content-pack update with no behaviour-changing content or workflow diff auto-updates.
+    expect(autoUpdatable(base)).toBe(true);
+    // Any behaviour-changing contribution (workflows, profiles, suggestions, ui.keymaps, qaProfiles)
+    // must never auto-update even with zero permission diff.
+    expect(autoUpdatable({ ...base, behaviourChanging: true })).toBe(false);
+    // Even if the new version removes all workflows (behaviourChanging: false), a workflow diff
+    // must hold auto-update and be shown in the rendered plan.
+    for (const workflowDiff of [
+      { added: ["new-wf"] },
+      { changed: ["auto-cut"] },
+      { removed: ["old-wf"] },
+    ]) {
+      expect(autoUpdatable({ ...base, workflowDiff })).toBe(false);
+    }
+    const rendered = renderPlan({
+      ...base,
+      behaviourChanging: true,
+      workflowDiff: { added: ["new-wf"], changed: ["auto-cut"], removed: ["old-wf"] },
+    });
+    expect(rendered.lines).toContain("  + adds workflow new-wf");
+    expect(rendered.lines).toContain("  ~ changes workflow auto-cut");
+    expect(rendered.lines).toContain("  - removes workflow old-wf");
   });
 });
 

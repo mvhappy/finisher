@@ -827,3 +827,176 @@ fn plan_warns_ui_only_sole() {
         .expect("uiOnlySole warning");
     assert_eq!(sole.details["command"], json!("inspect-ui"));
 }
+
+#[test]
+fn behaviour_changing_plan_and_workflow_diff() {
+    use fin_registry::plan::WorkflowDiff;
+
+    let fx = Fx::new();
+    let mut c = ctx(fin_plugin_api::SourceClass::Registry);
+    c.features
+        .insert(fin_plugin_api::FeatureId::parse("kind:workflows").unwrap());
+    c.features
+        .insert(fin_plugin_api::FeatureId::parse("kind:profiles").unwrap());
+    let mut files = default_files();
+    files.push((
+        "i18n/en.json",
+        br#"{"wf.title": "Workflow", "prof.title": "Profile"}"#.to_vec(),
+    ));
+
+    let wf = |name: &str, step_cmd: &str| {
+        json!({
+            "name": name,
+            "title": "wf.title",
+            "params": { "type": "object", "additionalProperties": false },
+            "steps": [{ "run": step_cmd, "args": {} }]
+        })
+    };
+    let pack_with_wfs = |version: &str, wfs: serde_json::Value| {
+        let mut m = content("@acme/wf-pack", version);
+        m["hostApi"] = json!("^1.6");
+        m["messages"] = json!("i18n");
+        m["locales"] = json!(["en"]);
+        if wfs.as_array().is_some_and(|a| !a.is_empty()) {
+            m["requires"] = json!(["kind:captionStyles", "kind:workflows"]);
+            m["contributes"]["workflows"] = wfs;
+        } else {
+            m["requires"] = json!(["kind:captionStyles"]);
+        }
+        m
+    };
+
+    // First install with two workflows: behaviour_changing is true, workflow_diff lists added.
+    let v1 = pack_with_wfs(
+        "1.0.0",
+        json!([wf("auto-cut", "checkpoint"), wf("keep-me", "checkpoint")]),
+    );
+    let t1 = fx.target(&v1, &files);
+    let req1 = PlanRequest {
+        id: "@acme/wf-pack".into(),
+        ..Default::default()
+    };
+    let plan1 = fx
+        .plan_with(PlanInput::Registry(Box::new(t1)), &req1, &c)
+        .unwrap();
+    assert!(plan1.behaviour_changing);
+    assert!(!plan1.agent_facing);
+    assert_eq!(
+        plan1.workflow_diff,
+        Some(WorkflowDiff {
+            added: vec!["auto-cut".into(), "keep-me".into()],
+            changed: Vec::new(),
+            removed: Vec::new(),
+        })
+    );
+
+    // Stage the installed v1 manifest on disk under fx.store so update plans diff against it.
+    let inst_rel = "store/@acme/wf-pack/1.0.0-a";
+    let inst_dir = fx.store.base().join(inst_rel);
+    std::fs::create_dir_all(&inst_dir).unwrap();
+    std::fs::write(
+        inst_dir.join(fin_plugin_api::MANIFEST_FILE),
+        serde_json::to_vec(&v1).unwrap(),
+    )
+    .unwrap();
+    let installed = InstalledPlugin {
+        id: "@acme/wf-pack".into(),
+        version: "1.0.0".into(),
+        kind: fin_plugin_api::PluginKind::Content,
+        source: SourceKind::Registry,
+        registry_id: Some("team".into()),
+        permissions: Vec::new(),
+        tree_hash: plan1.tree_hash.clone(),
+        target_sha256: plan1.target_sha256.clone(),
+        dir: inst_rel.into(),
+        commands: Vec::new(),
+    };
+
+    let update_req = PlanRequest {
+        id: "@acme/wf-pack".into(),
+        update: true,
+        installed: Some(installed.clone()),
+        ..Default::default()
+    };
+
+    // Update with identical workflows: still behaviour_changing, workflow_diff is None.
+    let v_same = pack_with_wfs(
+        "1.0.1",
+        json!([wf("auto-cut", "checkpoint"), wf("keep-me", "checkpoint")]),
+    );
+    let plan_same = fx
+        .plan_with(
+            PlanInput::Registry(Box::new(fx.target(&v_same, &files))),
+            &update_req,
+            &c,
+        )
+        .unwrap();
+    assert!(plan_same.behaviour_changing);
+    assert_eq!(plan_same.workflow_diff, None);
+
+    // Update changing one workflow's step, adding one, removing one.
+    let v_diff = pack_with_wfs(
+        "1.1.0",
+        json!([wf("auto-cut", "branch.ls"), wf("brand-new", "checkpoint"),]),
+    );
+    let plan_diff = fx
+        .plan_with(
+            PlanInput::Registry(Box::new(fx.target(&v_diff, &files))),
+            &update_req,
+            &c,
+        )
+        .unwrap();
+    assert!(plan_diff.behaviour_changing);
+    assert_eq!(
+        plan_diff.workflow_diff,
+        Some(WorkflowDiff {
+            added: vec!["brand-new".into()],
+            changed: vec!["auto-cut".into()],
+            removed: vec!["keep-me".into()],
+        })
+    );
+    assert_ne!(plan_same.digest, plan_diff.digest);
+
+    // Update removing all workflows: behaviour_changing is false, but workflow_diff shows removals.
+    let v_removed = pack_with_wfs("1.2.0", json!([]));
+    let plan_removed = fx
+        .plan_with(
+            PlanInput::Registry(Box::new(fx.target(&v_removed, &files))),
+            &update_req,
+            &c,
+        )
+        .unwrap();
+    assert!(!plan_removed.behaviour_changing);
+    assert_eq!(
+        plan_removed.workflow_diff,
+        Some(WorkflowDiff {
+            added: Vec::new(),
+            changed: Vec::new(),
+            removed: vec!["auto-cut".into(), "keep-me".into()],
+        })
+    );
+
+    // Another behaviour-changing kind (profiles) also marks behaviour_changing with no workflow_diff.
+    let mut prof = content("@acme/prof-pack", "1.0.0");
+    prof["hostApi"] = json!("^1.6");
+    prof["messages"] = json!("i18n");
+    prof["locales"] = json!(["en"]);
+    prof["requires"] = json!(["kind:captionStyles", "kind:profiles"]);
+    prof["contributes"]["profiles"] = json!([{
+        "name": "fast",
+        "title": "prof.title",
+        "values": {}
+    }]);
+    let plan_prof = fx
+        .plan_with(
+            PlanInput::Registry(Box::new(fx.target(&prof, &files))),
+            &PlanRequest {
+                id: "@acme/prof-pack".into(),
+                ..Default::default()
+            },
+            &c,
+        )
+        .unwrap();
+    assert!(plan_prof.behaviour_changing);
+    assert_eq!(plan_prof.workflow_diff, None);
+}

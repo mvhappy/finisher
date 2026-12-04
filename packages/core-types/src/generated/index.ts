@@ -2659,6 +2659,8 @@ export type ExprProblem2 =
   | "template"
   | "operator"
   | "shape"
+  | "depth"
+  | "nodes"
   | "nestedComparison"
   | "ref"
   | "unknownParam"
@@ -4225,7 +4227,7 @@ export type WorkerScope =
       write?: string[];
     };
 /**
- * A workflow argument expression (fc §3.9, Decision 9): a JSON literal (no `${...}` templates), `{"$ref": "params.<name>" | "steps.<i>.<output>"}`, or a flat comparison `{"$eq"|"$ne"|"$lt"|"$le"|"$gt"|"$ge": [a, b]}` of two atoms.
+ * A workflow argument expression (fc §3.9, Decision 9): a JSON literal (no `${...}`/`{{...}}` templates or nested `$`-prefixed keys), `{"$ref": "params.<name>" | "steps.<i>.<output>"}`, or a flat comparison `{"$eq"|"$ne"|"$lt"|"$le"|"$gt"|"$ge": [a, b]}` of two atoms.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "WorkflowExpr".
@@ -11955,6 +11957,12 @@ export interface InstallPlan {
    */
   agentFacing?: boolean;
   /**
+   * The package contributes behaviour-changing content (fc §4.7 rule 1: profiles,
+   * suggestions, ui.keymaps, qaProfiles, workflows): an update of it never installs
+   * without a person's approval, as for [`Self::agent_facing`].
+   */
+  behaviourChanging?: boolean;
+  /**
    * Unpacked bytes.
    */
   bytes: number;
@@ -11995,6 +12003,11 @@ export interface InstallPlan {
    * `thirdPartyCode` first when present (spec §3.1), then the others.
    */
   warnings?: PlanWarning[];
+  /**
+   * Workflows added, changed or removed compared with the installed version (fc §3.9,
+   * §4.7): absent when there is no workflow difference.
+   */
+  workflowDiff?: WorkflowDiff;
 }
 /**
  * What an update changes in a plugin's grants. Order inside lists never matters.
@@ -12105,6 +12118,18 @@ export interface PlanWarning {
   details?: {
     [k: string]: unknown;
   };
+}
+/**
+ * Workflows added, changed or removed compared with the installed version (fc §3.9, §4.7;
+ * plan 8L Task 11): each list holds sorted workflow names.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WorkflowDiff".
+ */
+export interface WorkflowDiff {
+  added?: string[];
+  changed?: string[];
+  removed?: string[];
 }
 /**
  * The installed version a plan is made against (from `control.db` in `finisherd`), and what a

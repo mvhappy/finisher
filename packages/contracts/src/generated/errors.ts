@@ -9148,7 +9148,6 @@ export interface WorkflowChanged {
  * via the `definition` "WorkflowNotEnabled".
  */
 export interface WorkflowNotEnabled {
-  id?: string | null;
   reason?: string | null;
 }
 /**
@@ -13774,7 +13773,6 @@ export const WorkflowChangedSchema = Schema.Struct({
 });
 export const workflowChangedMatches: Same<typeof WorkflowChangedSchema.Type, WorkflowChanged> = true;
 export const WorkflowNotEnabledSchema = Schema.Struct({
-  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const workflowNotEnabledMatches: Same<typeof WorkflowNotEnabledSchema.Type, WorkflowNotEnabled> = true;

@@ -50,7 +50,9 @@ fn workflow_details_are_typed() {
 
     ok("WORKFLOW_NOT_ENABLED", json!({}));
     ok("WORKFLOW_NOT_ENABLED", json!({ "reason": "enabler" }));
-    ok(
+    ok("WORKFLOW_NOT_ENABLED", json!({ "reason": "baseReach" }));
+    bad("WORKFLOW_NOT_ENABLED", json!({ "id": "@acme/tools:auto" }));
+    bad(
         "WORKFLOW_NOT_ENABLED",
         json!({ "id": "@acme/tools:auto", "reason": "baseReach" }),
     );

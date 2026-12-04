@@ -23673,12 +23673,6 @@
       "additionalProperties": false,
       "description": "`WORKFLOW_NOT_ENABLED` (fc §3.9, §9; plan 8L Task 11, Tasks 14–16): a workflow trigger is not\nenabled in the project, or cannot run because the enabler lost rights (`reason: enabler`) or\nread reach on the base (`reason: baseReach`).",
       "properties": {
-        "id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "reason": {
           "type": [
             "string",

@@ -343,13 +343,52 @@ fn expression_outside_closed_form_refused() {
             json!("prefix-${x}-suffix"),
             "exprTemplate",
         ),
+        (
+            "mustache template bare",
+            json!("{{params.branchName}}"),
+            "exprTemplate",
+        ),
+        (
+            "mustache template embedded",
+            json!("prefix-{{x}}-suffix"),
+            "exprTemplate",
+        ),
+        (
+            "template nested in array literal",
+            json!(["ok", "${x}"]),
+            "exprTemplate",
+        ),
+        (
+            "mustache nested in object literal",
+            json!({ "mode": "{{x}}" }),
+            "exprTemplate",
+        ),
         ("$fn operator", json!({ "$fn": "concat" }), "exprOperator"),
         (
             "unknown $op",
             json!({ "$concat": ["a", "b"] }),
             "exprOperator",
         ),
-        ("plain object", json!({ "a": 1 }), "exprOperator"),
+        (
+            "$ key nested in object literal",
+            json!({ "nested": { "$custom": 1 } }),
+            "exprOperator",
+        ),
+        (
+            "$ref nested in array literal",
+            json!([{ "$ref": "params.branchName" }]),
+            "exprOperator",
+        ),
+        (
+            "$ref nested in object literal",
+            json!({ "branch": { "$ref": "params.branchName" } }),
+            "exprOperator",
+        ),
+        (
+            "comparison nested in object literal",
+            json!({ "cond": { "$eq": [1, 1] } }),
+            "exprOperator",
+        ),
         (
             "comparison nested in comparison",
             json!({ "$eq": [{ "$lt": [1, 2] }, true] }),
@@ -365,8 +404,11 @@ fn expression_outside_closed_form_refused() {
             json!({ "$ref": "params.branchName", "$eq": [1, 1] }),
             "exprShape",
         ),
-        ("empty object", json!({}), "exprShape"),
-        ("array value", json!([1, 2]), "exprShape"),
+        (
+            "$ref alongside plain key",
+            json!({ "$ref": "params.branchName", "extra": 1 }),
+            "exprShape",
+        ),
         ("comparison wrong arity", json!({ "$eq": [1] }), "exprShape"),
         ("malformed $ref", json!({ "$ref": "env.HOME" }), "exprRef"),
         (
@@ -393,6 +435,220 @@ fn expression_outside_closed_form_refused() {
             "{label}"
         );
     }
+}
+
+#[test]
+fn json_container_literals_accepted_and_bounded() {
+    let empty_params = BTreeMap::new();
+    let ctx = EvalCtx {
+        params: &empty_params,
+        steps: &[],
+    };
+    for lit in [
+        json!([1, 2]),
+        json!([]),
+        json!({ "mode": "fast" }),
+        json!({}),
+        json!({ "mode": "fast", "tags": ["a", "b"], "nested": { "flag": true, "n": null } }),
+    ] {
+        let v = set(
+            code_plugin(),
+            "/contributes/workflows/0/steps/0/args/options",
+            lit.clone(),
+        );
+        assert!(
+            run(&v).is_ok(),
+            "literal {lit} should validate: {:?}",
+            run(&v)
+        );
+        assert_eq!(
+            eval(&WorkflowExpr::new(lit.clone()), &ctx),
+            Ok(lit.clone()),
+            "literal {lit} should evaluate unchanged"
+        );
+    }
+
+    // Over-depth literal is refused without overflowing the stack.
+    let mut deep_lit = json!(1);
+    for _ in 0..32 {
+        deep_lit = json!([deep_lit]);
+    }
+    let v_deep = set(
+        code_plugin(),
+        "/contributes/workflows/0/steps/0/args/options",
+        deep_lit.clone(),
+    );
+    let e_deep = one(&v_deep);
+    assert_eq!(e_deep.reason(), Some("exprDepth"), "{e_deep:?}");
+    assert_eq!(
+        eval(&WorkflowExpr::new(deep_lit), &ctx),
+        Err(EvalError::InvalidExpr)
+    );
+
+    // Over-node-count literal is refused.
+    let wide_lit = Value::Array(vec![json!(1); 300]);
+    let v_wide = set(
+        code_plugin(),
+        "/contributes/workflows/0/steps/0/args/options",
+        wide_lit.clone(),
+    );
+    let e_wide = one(&v_wide);
+    assert_eq!(e_wide.reason(), Some("exprNodes"), "{e_wide:?}");
+    assert_eq!(
+        eval(&WorkflowExpr::new(wide_lit), &ctx),
+        Err(EvalError::InvalidExpr)
+    );
+}
+
+#[test]
+fn too_many_steps_stops_processing_workflow() {
+    let mut steps = vec![json!({ "run": "no.such.step", "args": { "bad": "${oops}" } }); 33];
+    steps[1] = json!({ "run": "checkpoint", "args": { "x": { "$ref": "steps.99.missing" } } });
+    let v = set(
+        code_plugin(),
+        "/contributes/workflows/0/steps",
+        Value::Array(steps),
+    );
+    // Must stop processing this workflow after reporting `tooManySteps` once.
+    let e = one(&v);
+    assert_eq!(e.reason(), Some("tooManySteps"));
+    assert_eq!(e.path(), Some("/contributes/workflows/0/steps"));
+}
+
+#[test]
+fn exact_integer_comparisons_and_mixed_sign_boundaries() {
+    let empty_params = BTreeMap::new();
+    let ctx = EvalCtx {
+        params: &empty_params,
+        steps: &[],
+    };
+    let check_eval = |expr: Value, want: bool| {
+        assert_eq!(
+            eval(&WorkflowExpr::new(expr.clone()), &ctx),
+            Ok(Value::Bool(want)),
+            "expr={expr}"
+        );
+    };
+    // 2^53 vs 2^53 + 1: f64 loses precision here; exact integer comparison distinguishes them.
+    check_eval(
+        json!({ "$eq": [9007199254740992_u64, 9007199254740993_u64] }),
+        false,
+    );
+    check_eval(
+        json!({ "$ne": [9007199254740992_u64, 9007199254740993_u64] }),
+        true,
+    );
+    check_eval(
+        json!({ "$lt": [9007199254740992_u64, 9007199254740993_u64] }),
+        true,
+    );
+    check_eval(
+        json!({ "$le": [9007199254740992_u64, 9007199254740993_u64] }),
+        true,
+    );
+    check_eval(
+        json!({ "$gt": [9007199254740993_u64, 9007199254740992_u64] }),
+        true,
+    );
+    check_eval(
+        json!({ "$ge": [9007199254740992_u64, 9007199254740993_u64] }),
+        false,
+    );
+    // i64/u64 extremes and mixed signs.
+    check_eval(json!({ "$lt": [i64::MIN, i64::MIN + 1] }), true);
+    check_eval(json!({ "$eq": [i64::MIN, i64::MIN] }), true);
+    check_eval(json!({ "$lt": [i64::MAX - 1, i64::MAX] }), true);
+    check_eval(json!({ "$lt": [i64::MAX, u64::MAX] }), true);
+    check_eval(json!({ "$lt": [u64::MAX - 1, u64::MAX] }), true);
+    check_eval(json!({ "$eq": [u64::MAX - 1, u64::MAX] }), false);
+    check_eval(json!({ "$lt": [-1_i64, u64::MAX] }), true);
+    check_eval(json!({ "$gt": [u64::MAX, -1_i64] }), true);
+    check_eval(json!({ "$eq": [-1_i64, u64::MAX] }), false);
+    // Integer vs float boundary comparisons.
+    check_eval(
+        json!({ "$eq": [9007199254740993_u64, 9007199254740992.0_f64] }),
+        false,
+    );
+    check_eval(
+        json!({ "$gt": [9007199254740993_u64, 9007199254740992.0_f64] }),
+        true,
+    );
+    check_eval(json!({ "$eq": [12_i64, 12.0_f64] }), true);
+    check_eval(json!({ "$eq": [0_i64, -0.0_f64] }), true);
+    check_eval(json!({ "$lt": [1_i64, 1.5_f64] }), true);
+    check_eval(json!({ "$lt": [-2_i64, -1.5_f64] }), true);
+    check_eval(json!({ "$gt": [-1_i64, -1.5_f64] }), true);
+    check_eval(
+        json!({ "$lt": [u64::MAX, 18446744073709551616.0_f64] }),
+        true,
+    );
+    check_eval(
+        json!({ "$eq": [i64::MIN, -9223372036854775808.0_f64] }),
+        true,
+    );
+}
+
+#[test]
+fn eval_deeply_nested_referenced_value_non_recursive() {
+    fn drop_iter(v: Value) {
+        let mut stack = vec![v];
+        while let Some(cur) = stack.pop() {
+            match cur {
+                Value::Array(arr) => stack.extend(arr),
+                Value::Object(map) => {
+                    for (_, child) in map {
+                        stack.push(child);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // Run on a thread with a small stack (256 KiB) so recursive cloning of depth 10_000 would
+    // overflow the stack immediately, while iterative cloning succeeds.
+    let handle = std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(|| {
+            let mut deep = json!(42);
+            for _ in 0..10_000 {
+                deep = Value::Array(vec![deep]);
+            }
+            let mut params = BTreeMap::new();
+            params.insert("deep".into(), deep);
+            let ctx = EvalCtx {
+                params: &params,
+                steps: &[],
+            };
+            let out = eval(&WorkflowExpr::new(json!({ "$ref": "params.deep" })), &ctx)
+                .expect("non-recursive eval of deep $ref");
+            // Comparing a deep non-scalar ref returns TypeMismatch without recursing or cloning.
+            assert_eq!(
+                eval(
+                    &WorkflowExpr::new(json!({ "$eq": [{ "$ref": "params.deep" }, 1] })),
+                    &ctx
+                ),
+                Err(EvalError::TypeMismatch)
+            );
+            // Verify depth iteratively before iterative drop.
+            let mut depth = 0usize;
+            let mut cur = &out;
+            while let Value::Array(a) = cur {
+                assert_eq!(a.len(), 1);
+                depth += 1;
+                cur = &a[0];
+            }
+            assert_eq!(depth, 10_000);
+            assert_eq!(cur, &json!(42));
+            drop_iter(out);
+            for (_, v) in params {
+                drop_iter(v);
+            }
+        })
+        .unwrap();
+    handle
+        .join()
+        .expect("eval must not overflow the stack on deeply nested referenced values");
 }
 
 #[test]
@@ -653,10 +909,13 @@ fn evaluator_evaluates_and_never_panics() {
     }
     let malformed = [
         json!("${params.name}"),
-        json!([]),
-        json!({}),
+        json!("{{params.name}}"),
+        json!([{ "$ref": "params.name" }]),
+        json!({ "k": "{{x}}" }),
+        json!({ "k": { "$custom": 1 } }),
         json!({ "$fn": "x" }),
         json!({ "$eq": [1, 1], "$ne": [1, 2] }),
+        json!({ "$ref": "params.name", "extra": 1 }),
         json!({ "$eq": [1] }),
         json!({ "$eq": 1 }),
         json!({ "$ref": 123 }),
