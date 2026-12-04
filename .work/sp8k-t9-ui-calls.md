@@ -14,4 +14,5 @@ Lane a's re-review; not submitted to the land queue.
 None.
 
 ## Last verification
+pnpm gates: 65 of 66 green, check-rust-fmt cached green at this state (cargo fmt --check clean).
 vitest plugin-ui-calls (36) + 41 neighbouring files green (media-refresh-after needs a fixture binary outside this lane's target dir); cargo test (fin-plugin-api, fin-errors, fin-plugin-test, fin-node) 984 passed; tsc, check-registries, check-generated-types, check-error-ledger green.
