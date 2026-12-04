@@ -19,6 +19,7 @@ import type { KindSpec } from "../src/jobs/kinds.ts";
 import { FILE_KIND, type FileOutputCtx, fileKind } from "../src/jobs/kinds/plugin.file.ts";
 import { readExportRecord } from "../src/media/destination.ts";
 import { sweepExportTemporaries } from "../src/media/export-sweep.ts";
+import { ORIGINAL_FS } from "../src/media/original-fs.ts";
 import { type ExportHooks, PLACED, type PlacedEntry } from "../src/plugins/files/export.ts";
 import { makeFileRun } from "../src/plugins/files/run.ts";
 import { LOCAL } from "../src/principal.ts";
@@ -257,6 +258,27 @@ describe("a file export across a restart", () => {
       const { end } = await r.restart(job);
       expect(end).toMatchObject({ state: "failed", error: { code: "FILE_OUTPUT_INVALID", details: { file: "b.vtt", reason: "link" } } });
       expect(r.ls(EXPORTS)).toEqual([]);
+    },
+    LONG,
+  );
+
+  test(
+    "a_stuck_destination_on_the_re_run_still_undoes_the_earlier_placement",
+    async () => {
+      const r = await rig();
+      const held = holdAt(r, "moving", (step, to) => step === "place" && basename(to) === "b.vtt");
+      void r.start(files("a.vtt", "b.vtt"));
+      await held;
+      const job = r.job();
+      // The project's folder stops answering (a stuck share, #942 review round 4): every call on
+      // an original under its place is refused `MEDIA_BUSY`, so the re-run cannot resolve its
+      // destination; it still undoes what the earlier run placed, from the folder it recorded.
+      void ORIGINAL_FS.call(r.dir, () => new Promise<never>(() => undefined), { deadlineMs: 50 }).catch(() => undefined);
+      await until(() => ORIGINAL_FS.stuck().some((x) => x.mount === ORIGINAL_FS.placeOf(r.dir)), LONG / 4);
+      const { end } = await r.restart(job);
+      expect(end).toMatchObject({ state: "failed", error: { code: "MEDIA_BUSY" } });
+      expect(r.ls(EXPORTS)).toEqual([]);
+      expect((await readExportRecord(r.cold.serverData)).filter((e) => e.job.startsWith(`${job.id}:remove:`))).toEqual([]);
     },
     LONG,
   );

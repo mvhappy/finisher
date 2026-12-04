@@ -7,7 +7,7 @@ import { hostname } from "node:os";
 import { dirname } from "node:path";
 import { pluginFileRemove, sweepExportTemps } from "@finisher/fin-node";
 import { dropExports, type ExportRecordEntry, readExportRecord } from "./destination.ts";
-import { ORIGINAL_FS } from "./original-fs.ts";
+import { ORIGINAL_FS, readDeadlineFor } from "./original-fs.ts";
 
 const errno = (e: unknown): unknown => (e as { code?: unknown }).code;
 
@@ -64,8 +64,9 @@ export async function sweepExportTemporaries(serverData: string, alive: (pid: nu
       if (id !== undefined) {
         // Only beneath a recorded root: a removal is always confined.
         if (root === undefined || rootId === undefined) continue;
+        // A whole-file read (the hash), under a read's deadline for its size (#942 review round 4).
         // Never by identity alone (an identity is reused once its file is gone): no content recorded, nothing removed.
-        const r = entry.bytes === undefined || entry.blake3 === undefined ? "other" : await ORIGINAL_FS.call(dir, () => pluginFileRemove(root, rootId, path, id, { bytes: entry.bytes!, blake3: entry.blake3! }));
+        const r = entry.bytes === undefined || entry.blake3 === undefined ? "other" : await ORIGINAL_FS.call(dir, () => pluginFileRemove(root, rootId, path, id, { bytes: entry.bytes!, blake3: entry.blake3! }), { kind: "read", deadlineMs: readDeadlineFor(entry.bytes) });
         if (r === "removed") removed.push(path);
         if (r === "other") seams.left?.(path);
         settled.add(entry);

@@ -82,6 +82,8 @@ export function serverPluginFiles(d: ServerFilesDeps) {
   const bindOrGiveUp = () =>
     new Promise<void>((r) => {
       const t = setTimeout(r, d.bindWaitMs ?? BIND_WAIT_MS);
+      // Never what keeps the process alive (#942 review round 4).
+      t.unref?.();
       void binding.then(() => (clearTimeout(t), r()));
     });
   /** The runner, made with the engine (`bind`): its direction handlers run in the kind's hooks, which only an engine runs. */

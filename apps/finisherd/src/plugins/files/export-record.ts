@@ -6,6 +6,7 @@ import { dirname, isAbsolute } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import type { ExportFile } from "@finisher/core-types";
 import { finError, toFinError } from "../../errors.ts";
+import { syncDir } from "../../media/exports-record.ts";
 
 /** The highest `-<n>` a taken name gains before the placement gives up. */
 export const MAX_SUFFIX = 999;
@@ -108,17 +109,6 @@ export async function writePlaced(path: string, files: PlacedRecord): Promise<vo
   }
   await rename(tmp, path);
   await syncDir(dirname(path));
-}
-
-/** Syncs a folder's entries (a rename in it), where the OS lets a folder be opened (not Windows). */
-async function syncDir(dir: string): Promise<void> {
-  if (process.platform === "win32") return;
-  const h = await open(dir, "r");
-  try {
-    await h.sync();
-  } finally {
-    await h.close();
-  }
 }
 
 /** A random nonce, a decimal `u64`: unguessable before it is recorded. */

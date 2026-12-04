@@ -125,9 +125,9 @@ import { CommitCancel, pluginFileMatches, pluginFileMove, pluginFileOutputs, plu
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
 import type { FileOutputCtx } from "../../jobs/kinds/plugin.file.ts";
-import { dropExports, isStateName, recordExport, reportedFile, settleExports } from "../../media/destination.ts";
+import { dropExports, isStateName, readExportRecord, recordExport, reportedFile, settleExports } from "../../media/destination.ts";
 import { destinationRefused, MAX_SUFFIX, moveError, newNonce, PLACED, type PlacedEntry, type PlacedRecord, readPlaced, reasonOf, suffixed, writePlaced } from "./export-record.ts";
-import { type ExportTarget, idOf, targetOf, type Where, where } from "./export-where.ts";
+import { type ExportTarget, idOfE, targetOf, type Where, where } from "./export-where.ts";
 
 export { MAX_SUFFIX, PLACED, type PlacedEntry, suffixed } from "./export-record.ts";
 export { type ExportTarget, type ExportTargetRequest, exportTarget, isShortName, pluginLocal, shortNameIn, targetOf } from "./export-where.ts";
@@ -174,7 +174,9 @@ export function placeExport(d: PlaceDeps, ctx: FileOutputCtx): Effect.Effect<Fil
     if (d.swept !== undefined) yield* Effect.promise(() => Promise.resolve(d.swept));
     const job = ctx.job.id;
     const recordPath = join(dirname(ctx.outDir), PLACED);
-    const w = yield* where(target, [d.serverData]);
+    // A destination that cannot be resolved now (busy, stuck, changed: a typed failure, #942 review
+    // round 4) still undoes an earlier run's files, from the folder its moves were recorded under.
+    const w = yield* where(target, [d.serverData]).pipe(Effect.catch((err: FinError) => undoRecorded(d, job, recordPath).pipe(Effect.andThen(Effect.fail(err)))));
     const report = (path: string): ExportFile => reportedFile(path, w.root);
     const read = yield* Effect.promise(() => readPlaced(recordPath));
     if (read === undefined) {
@@ -186,21 +188,46 @@ export function placeExport(d: PlaceDeps, ctx: FileOutputCtx): Effect.Effect<Fil
     }
     const record: PlacedRecord = read;
     const save = Effect.tryPromise({ try: () => writePlaced(recordPath, record), catch: toFinError });
-    // Before anything else may fail (#942 review round 3): a tried name that holds its stage's
-    // identity is the export's (a rename or a link keeps it), so a clean-up removes it.
-    let reconciled = false;
-    for (const [name, e] of Object.entries(record)) {
-      if (e.placed !== undefined || e.attempted !== true || e.candidate === undefined || e.stagedId === undefined) continue;
-      if ((yield* Effect.promise(() => idOf(e.candidate!))) !== e.stagedId) continue;
-      record[name] = { ...e, placed: { path: e.candidate, id: e.stagedId } };
-      reconciled = true;
-    }
-    if (reconciled) yield* save;
     const cleanUp = undoAll(d, w, job, record, save);
-    if (ctx.undo !== undefined) return yield* cleanUp.pipe(Effect.andThen(Effect.fail(ctx.undo)));
-    const placed = yield* placeAll(d, ctx, w, report, record, save, declared).pipe(Effect.catch((err: FinError) => cleanUp.pipe(Effect.andThen(Effect.fail(err)))));
+    // Before anything else may fail (#942 review round 3): a tried name that holds its stage's
+    // identity is the export's (a rename or a link keeps it), so a clean-up removes it. Its own
+    // failure (a busy destination) is within the undo's reach too (round 4).
+    const reconcile = Effect.gen(function* () {
+      let reconciled = false;
+      for (const [name, e] of Object.entries(record)) {
+        if (e.placed !== undefined || e.attempted !== true || e.candidate === undefined || e.stagedId === undefined) continue;
+        if ((yield* idOfE(e.candidate)) !== e.stagedId) continue;
+        record[name] = { ...e, placed: { path: e.candidate, id: e.stagedId } };
+        reconciled = true;
+      }
+      if (reconciled) yield* save;
+    });
+    const placed = yield* reconcile.pipe(
+      Effect.andThen(ctx.undo === undefined ? placeAll(d, ctx, w, report, record, save, declared) : Effect.fail(ctx.undo)),
+      Effect.catch((err: FinError) => cleanUp.pipe(Effect.andThen(Effect.fail(err)))),
+    );
     yield* Effect.promise(() => settleExports(d.serverData, (id) => id === job || id.startsWith(`${job}:`)).catch(() => undefined));
     return { files: placed };
+  });
+}
+
+/** The folder an undo's removals are confined to (`Where`'s, or the one the moves were registered under). */
+type Anchor = Pick<Where, "walkRoot" | "walkRootId">;
+
+/**
+ * The undo when the destination cannot be resolved now (#942 review round 4): from the folder the
+ * earlier run's moves were registered under in the server's `exports.json` (`<job>:stage:<i>`),
+ * under the same checks; nothing when no move was registered or the record cannot be read (the
+ * corrupt record is reported by the re-run that can resolve its destination).
+ */
+function undoRecorded(d: PlaceDeps, job: string, recordPath: string): Effect.Effect<void> {
+  return Effect.gen(function* () {
+    const record = yield* Effect.promise(() => readPlaced(recordPath));
+    if (record === undefined || Object.keys(record).length === 0) return;
+    const entries = yield* Effect.promise(() => readExportRecord(d.serverData).catch(() => []));
+    const at = entries.find((x) => x.job.startsWith(`${job}:stage:`) && x.root !== undefined && x.rootId !== undefined);
+    if (at === undefined) return;
+    yield* undoAll(d, { walkRoot: at.root!, walkRootId: at.rootId! }, job, record, Effect.tryPromise({ try: () => writePlaced(recordPath, record), catch: toFinError }));
   });
 }
 
@@ -214,7 +241,7 @@ export function placeExport(d: PlaceDeps, ctx: FileOutputCtx): Effect.Effect<Fil
  * checks (`sweepExportTemporaries`); one that settles drops it. The entries go back to "nothing
  * proven staged", and once nothing is left the job's `exports.json` entries settle.
  */
-function undoAll(d: PlaceDeps, w: Where, job: string, record: PlacedRecord, save: Effect.Effect<void, FinError>): Effect.Effect<void> {
+function undoAll(d: PlaceDeps, w: Anchor, job: string, record: PlacedRecord, save: Effect.Effect<void, FinError>): Effect.Effect<void> {
   return Effect.gen(function* () {
     let open = false;
     for (const [i, [name, e]] of Object.entries(record).entries()) {
@@ -284,7 +311,7 @@ function placeAll(d: PlaceDeps, ctx: FileOutputCtx, w: Where, report: (path: str
     };
     /** Whether `path` is still the file of identity `id` with the entry's checked bytes (an identity can be reused). */
     const still = (path: string, id: string, e: PlacedEntry) =>
-      Effect.promise(async () => (await idOf(path)) === id && (await pluginFileMatches(path, e.bytes, e.blake3).catch(() => false)));
+      idOfE(path).pipe(Effect.flatMap((now) => (now !== id ? Effect.succeed(false) : Effect.promise(() => pluginFileMatches(path, e.bytes, e.blake3).catch(() => false)))));
     for (const [i, f] of checked.entries()) {
       const from = join(ctx.outDir, f.name);
       const old = record[f.name];

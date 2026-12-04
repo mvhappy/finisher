@@ -80,6 +80,9 @@ export async function idOf(path: string): Promise<string | undefined> {
   }
 }
 
+/** `idOf` as a typed failure (#942 review round 4): a busy or stuck place (`MEDIA_BUSY`) fails the effect, never a defect, so a caller's undo still runs. */
+export const idOfE = (path: string): Effect.Effect<string | undefined, FinError> => Effect.tryPromise({ try: () => idOf(path), catch: toFinError });
+
 /** `exportFolder`'s rules for `t`'s folder, its problem refused. */
 function folderOf(t: ExportTarget, protect: ReadonlyArray<string>) {
   return Effect.gen(function* () {
@@ -108,7 +111,7 @@ function agentWhere(t: ExportTarget, agent: { readonly session?: string }, prote
   return Effect.gen(function* () {
     const asked = t.out === undefined ? t.fallback : resolve(t.projectDir, t.out);
     const named = t.out ?? "the default folder";
-    const w = yield* Effect.promise(() => agentWorkspaceOf(agent.session, t.projectDir, asked, { folder: true }));
+    const w = yield* Effect.tryPromise({ try: () => agentWorkspaceOf(agent.session, t.projectDir, asked, { folder: true }), catch: toFinError });
     if ("reason" in w) return yield* Effect.fail(pathRefused(named, w.reason));
     const f = yield* folderOf(t, protect);
     if (!inside(w.path, f.root)) return yield* Effect.fail(pathRefused(named, "outsideWorkspace"));
@@ -129,7 +132,7 @@ function agentWhere(t: ExportTarget, agent: { readonly session?: string }, prote
 function pinnedWhere(t: ExportTarget, parts: ReadonlyArray<string>): Effect.Effect<Where, FinError> {
   return Effect.gen(function* () {
     const root = yield* Effect.tryPromise({ try: () => ORIGINAL_FS.realpath(t.projectDir), catch: toFinError });
-    const rootId = yield* Effect.promise(() => idOf(root));
+    const rootId = yield* idOfE(root);
     const dir = join(root, ...parts);
     if (rootId === undefined) return yield* Effect.fail(destinationRefused("notWritable", reportedFile(dir, root)));
     // The names walked are the protected names' and, for an agent, its workspace's (the walk follows no link).
@@ -153,7 +156,7 @@ export function where(t: ExportTarget, protect: ReadonlyArray<string>): Effect.E
     // Resolved once, here (#939 review round 6): one component at a time, a link followed only
     // when it does not lie in agent-writable space; then fixed (`parts` or `abs`) and never resolved
     // again.
-    const canonical = yield* Effect.promise(() => canonicalOf(asked, f.root));
+    const canonical = yield* Effect.tryPromise({ try: () => canonicalOf(asked, f.root), catch: toFinError });
     if ("short" in canonical) return yield* Effect.fail(shortNameRefused(canonical.short));
     if ("linked" in canonical) return yield* Effect.fail(destinationRefused("linkedFolder", reportedFile(canonical.linked, f.root)));
     if (inside(canonical.dir, f.root)) {
@@ -177,7 +180,7 @@ function outsideWhere(t: ExportTarget, abs: string, protect: ReadonlyArray<strin
       const real = yield* Effect.promise(() => ORIGINAL_FS.realpath(p).catch(() => p));
       if (inside(abs, real)) return yield* Effect.fail(destinationRefused("protected", file));
     }
-    const fsRootId = yield* Effect.promise(() => idOf(fsRoot));
+    const fsRootId = yield* idOfE(fsRoot);
     if (fsRootId === undefined) return yield* Effect.fail(destinationRefused("notWritable", file));
     return { root, walkRoot: fsRoot, walkRootId: fsRootId, dir: abs, atRoot: false };
   });

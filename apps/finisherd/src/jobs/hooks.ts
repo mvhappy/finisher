@@ -116,6 +116,10 @@ export async function runOnSucceeded(
   const hook = kind.onSucceeded;
   if (hook === undefined) return { ok: true, result };
   const dirs = jobDirs(env.root, row.id);
+  // What an earlier run of the hook did outside the folder is undone before the job fails without
+  // reaching it (#942 review rounds 3-4: 5C's refusal, the materialiser's failure).
+  const undone = (error: FinError) =>
+    awaitFiber(env.run(plantedRollback(kind.kind, error, { job: row as JobView, dir: dirs.job, host: row.host, result, rerun })) as Fiber.Fiber<unknown, unknown>).catch(() => undefined);
   let files: ReadonlyArray<MappedFile>;
   try {
     const l = layout(kind, row);
@@ -124,8 +128,7 @@ export async function runOnSucceeded(
     await checkTree(dirs.job, files);
   } catch (e) {
     const error = plantedError(kind.kind, toFinError(e), row as JobView, result);
-    // What an earlier run of the hook did outside the folder is undone first (#942 review round 3).
-    await awaitFiber(env.run(plantedRollback(kind.kind, error, { job: row as JobView, dir: dirs.job, host: row.host, result, rerun })) as Fiber.Fiber<unknown, unknown>).catch(() => undefined);
+    await undone(error);
     return { ok: false, error };
   }
   // `out/` back on this host before the hook reads it (#327: the local materialiser's is nothing).
@@ -133,7 +136,10 @@ export async function runOnSucceeded(
   if (m !== undefined) {
     const job = materialiseJobOf(row, kind, dirs);
     const collected = await runHook(env, "onSucceeded", Effect.suspend(() => m.collect(job)), hookTimeoutOf(kind, row.params, "onSucceeded"));
-    if (!collected.ok) return collected;
+    if (!collected.ok) {
+      await undone(collected.error);
+      return collected;
+    }
   }
   const ctx = { ...hookCtx(row, dirs, files, row.attempts), result: result as never, items: env.store.items(row.id), rerun, extra: row.extra };
   const out = await runHook(env, "onSucceeded", Effect.suspend(() => hook(ctx)), hookTimeoutOf(kind, row.params, "onSucceeded"));
