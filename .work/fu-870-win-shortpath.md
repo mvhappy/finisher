@@ -24,9 +24,8 @@ Windows CI `media_sandbox_windows` green (#870): `SHM_REFUSED … jobs\job-…: 
   documented in leaf.rs step 3).
 
 ## Next step
-- Read PR #2 ci (windows-2025) on d4990bcc1; its ubuntu fin-errors failure is fixed at head.
-- If green: Codex check of the commits after d08b298ce (test-only), gates at the head, land via
-  queue; remove ~/.cache/fin-targets/l3-870.
+- In the land queue (orch 22082: PR #2 windows-2025 green for #870). After it lands: close #870
+  citing the merge, tell orch, wt-done, remove ~/.cache/fin-targets/l3-870*.
 
 ## Blockers/questions
 - If the runner refuses the NT query or QueryDosDeviceW too, the message says which; then the
@@ -37,4 +36,4 @@ Windows CI `media_sandbox_windows` green (#870): `SHM_REFUSED … jobs\job-…: 
   fin-library leaf 3/3, media_sandbox_windows 3/3 (real container, DOS refused), clippy clean;
   @77e992991 open_contained_windows 9/9 (case test SKIPPED: names of another case collide here,
   also failed at merge base 029df502c).
-- Linux + windows-gnu clippy fin-shm, fin-library clean @77e992991; fin-errors raised 4/4 at head.
+- Linux + windows-gnu clippy fin-shm, fin-library clean @77e992991; fin-errors raised 4/4; windows-gnu clippy fin-shm+fin-library -D warnings clean @7badd350c.
