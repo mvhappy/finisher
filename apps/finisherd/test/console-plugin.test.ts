@@ -173,7 +173,7 @@ describe("plugin search", () => {
       "  not installable here: needs host API ^2.0 (this host 1.6.0)",
     ]);
     const lines = listingLines({ ...base, incompatible: { wanted: "^1.0", host: "1.6.0", missing: ["call:media.frames", "call:x\u001b[2J"] } });
-    expect(lines[1]).toBe("  not installable here: requires call:media.frames, call:x[2J, which this host lacks (host API ^1.0, this host 1.6.0)");
+    expect(lines[1]).toBe("  not installable here: requires call:media.frames, call:x\\u{1b}[2J, which this host lacks (host API ^1.0, this host 1.6.0)");
   });
 
   // #481: a platform the plan refuses (`platformExcluded`, the `PLUGIN_PLATFORM` details): its
@@ -188,7 +188,7 @@ describe("plugin search", () => {
     expect(both.slice(1)).toEqual(["  not installable here: needs host API ^2.0 (this host 1.6.0)", "  not installable here: runs on darwin-arm64 (this host linux-x64)"]);
     // Hostile spellings go through `safe()`.
     const odd = listingLines({ ...base, platformExcluded: { platforms: ["x\u001b[2J" as never], platform: "y\u001b[2J" as never } });
-    expect(odd[1]).toBe("  not installable here: runs on x[2J (this host y[2J)");
+    expect(odd[1]).toBe("  not installable here: runs on x\\u{1b}[2J (this host y\\u{1b}[2J)");
   });
 
   // #535: a Node range the plan refuses (`nodeExcluded`, the `PLUGIN_NODE_VERSION` details): its
@@ -212,7 +212,7 @@ describe("plugin search", () => {
     ]);
     // Hostile spellings go through `safe()`.
     const odd = listingLines({ ...base, nodeExcluded: { wanted: "x\u001b[2J", node: "y\u001b[2J" } });
-    expect(odd[1]).toBe("  not installable here: needs Node x[2J (this host y[2J)");
+    expect(odd[1]).toBe("  not installable here: needs Node x\\u{1b}[2J (this host y\\u{1b}[2J)");
   });
 
   // #652: signed metadata this host does not understand (`needsNewerHost`, the
@@ -221,7 +221,7 @@ describe("plugin search", () => {
     const base: Listing = { registryId: "team", id: "@acme/glue", latest: "2.0.0", versions: ["2.0.0"], kind: "theme", license: "MIT" };
     expect(listingLines({ ...base, needsNewerHost: { keys: ["embargo", "kind\u001b[2J"] } })).toEqual([
       "@acme/glue 2.0.0  theme  MIT  registry team",
-      "  not installable here: needs a newer Finisher (does not understand embargo, kind[2J)",
+      "  not installable here: needs a newer Finisher (does not understand embargo, kind\\u{1b}[2J)",
     ]);
     const v: VersionInfo = { version: "2.0.0", yanked: false, kind: "code", hostApi: "^1.0", platforms: [], license: "MIT", permissionsDigest: "d", manifestSha256: "s", bytesUnpacked: 10, target: "acme/glue/2.0.0.finpkg", length: 10, sha256: "s" };
     const lines = infoLines("@acme/glue", undefined, [{ registryId: "team", id: "@acme/glue", versions: [v, { ...v, needsNewerHost: { keys: ["embargo"] } }], advisories: [] }]);
