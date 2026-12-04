@@ -14,7 +14,8 @@ import { finError } from "../src/errors.ts";
 import { makeKindRegistry } from "../src/jobs/kinds.ts";
 import { ANALYZE_KIND, analyzeKind, analyzeSubmit } from "../src/jobs/kinds/analyze.ts";
 import { registerPluginFamily } from "../src/plugins/host/family.ts";
-import { setAnalyzerSource } from "../src/analysis/choose.ts";
+import { setAnalyzerOffer, setAnalyzerSource } from "../src/analysis/choose.ts";
+import { kindRefused } from "../src/customise/offered.ts";
 import { ANALYZER, closeColdRigs, coldRig, GRANTS, ID, MODEL, PERSON, SHA_A, SYSTEM, TRANSCRIPT, VERSION, writes } from "./support/plugin-cold-rig.ts";
 import { pluginConfined } from "./support/plugin-tmp.ts";
 
@@ -93,6 +94,27 @@ describe("plugin.analyze v1", () => {
       expect(errorOf(j), `${r} ${i}`).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "recipe" } });
     }
     const ok = await rig.wait((await rig.submit(ANALYZE_KIND, withLanguage("de", "de"))).id);
+    expect(ok.state, JSON.stringify(ok.error)).toBe("succeeded");
+  });
+
+  test("forbidden_after_queued_never_starts: the offer is asked again at prepare (8I Task 11c review B2)", async () => {
+    const rig = await coldRig();
+    const P = "01project0000000000000000a";
+    const asked: Array<string | undefined> = [];
+    const undo = setAnalyzerOffer((projectId) => Effect.sync(() => (asked.push(projectId), (id: string) => kindRefused(projectId, id, "analyzers"))));
+    try {
+      const run = rig.run(writes());
+      const refused = await rig.wait((await rig.submit(ANALYZE_KIND, run, { project: P })).id);
+      expect(errorOf(refused)).toMatchObject({ code: "PLUGIN_NOT_ENABLED_FOR_PROJECT", details: { plugin: ID, projectId: P, by: "managed", kind: "analyzers" } });
+      expect(asked).toContain(P);
+      // A library file's job (no project) asks the server-wide offer.
+      const lib = await rig.wait((await rig.submit(ANALYZE_KIND, rig.run(writes(), { n: 3 }))).id);
+      expect(errorOf(lib)).toMatchObject({ code: "PLUGIN_NOT_ENABLED_FOR_PROJECT", details: { plugin: ID, by: "managed", kind: "analyzers" } });
+      expect(asked).toContain(undefined);
+    } finally {
+      undo();
+    }
+    const ok = await rig.wait((await rig.submit(ANALYZE_KIND, rig.run(writes()), { project: P })).id);
     expect(ok.state, JSON.stringify(ok.error)).toBe("succeeded");
   });
 
