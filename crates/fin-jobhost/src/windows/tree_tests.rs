@@ -1,0 +1,239 @@
+//! Tests of the Windows [`super`] spawn: placement before resume, stdio round trips, batch
+//! scripts.
+
+use std::ffi::OsString;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
+use windows_sys::Win32::System::Threading::SuspendThread;
+
+use super::*;
+
+/// A fresh path in the temp dir, not created.
+fn marker() -> PathBuf {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("fin-tree-{}-{n}.marker", std::process::id()))
+}
+
+/// `cmd.exe` whose first act is creating `marker`.
+fn writes(marker: &Path) -> TreeCommand {
+    let env = std::env::var_os("SystemRoot")
+        .map(|root| (OsString::from("SystemRoot"), root))
+        .into_iter()
+        .collect();
+    let mut args: Vec<OsString> = ["/d", "/c", "copy", "nul"].map(OsString::from).into();
+    args.push(marker.as_os_str().to_owned());
+    TreeCommand {
+        program: system_dir().unwrap().join("cmd.exe"),
+        args,
+        env,
+        cwd: std::env::temp_dir(),
+    }
+}
+
+/// A duplicate of the suspended child's process handle, to observe it after the spawn.
+fn keep(sp: &Suspended) -> OwnedHandle {
+    let mut out: HANDLE = std::ptr::null_mut();
+    // SAFETY: duplicates our child's handle within our own process.
+    check(unsafe {
+        DuplicateHandle(
+            GetCurrentProcess(),
+            sp.process(),
+            GetCurrentProcess(),
+            &mut out,
+            0,
+            0,
+            DUPLICATE_SAME_ACCESS,
+        )
+    })
+    .unwrap();
+    owned(out).unwrap()
+}
+
+/// The process ended within 5 s, terminated by us.
+fn assert_terminated(h: &OwnedHandle) {
+    // SAFETY: a process handle we own.
+    let waited = unsafe { WaitForSingleObject(raw(h), 5_000) };
+    assert_eq!(waited, WAIT_OBJECT_0, "the child still runs");
+    let mut code = 0u32;
+    // SAFETY: as above; `code` is a valid out-pointer.
+    check(unsafe { GetExitCodeProcess(raw(h), &mut code) }).unwrap();
+    assert_eq!(code, KILLED_EXIT_CODE);
+}
+
+/// The child's first act (creating the marker) has not happened while it waits to be placed;
+/// it happens once it is in the Job and resumed.
+#[test]
+fn nothing_runs_before_the_child_is_in_its_job() {
+    let m = marker();
+    let (mut child, os) = spawn_with(&writes(&m), |job, sp| {
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!m.exists(), "the suspended child ran");
+        jobapi::assign(job, sp.process())
+    })
+    .unwrap();
+    assert!(jobapi::in_job(raw(&child.process), &os.job));
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+    assert!(m.exists(), "the resumed child did not run");
+    let _ = std::fs::remove_file(&m);
+}
+
+/// A failed placement terminates the child and waits for it; it is never resumed.
+#[test]
+fn a_failed_placement_ends_the_child_unresumed() {
+    let m = marker();
+    let mut kept = None;
+    let r = spawn_with(&writes(&m), |_job, sp| {
+        kept = Some(keep(sp));
+        Err(io::Error::other("placement refused"))
+    });
+    assert_eq!(r.err().unwrap().to_string(), "placement refused");
+    assert_terminated(kept.as_ref().unwrap());
+    assert!(!m.exists(), "the child ran");
+}
+
+/// A primary thread suspended more than once is not resumed into running code: the spawn
+/// fails and the child is terminated.
+#[test]
+fn a_suspend_count_other_than_one_is_an_error() {
+    let m = marker();
+    let mut kept = None;
+    let r = spawn_with(&writes(&m), |job, sp| {
+        kept = Some(keep(sp));
+        // SAFETY: our suspended child's primary thread.
+        assert_eq!(unsafe { SuspendThread(raw(&sp.thread)) }, 1);
+        jobapi::assign(job, sp.process())
+    });
+    let e = r.err().expect("a doubly suspended child is refused");
+    assert!(e.to_string().contains("suspend count 2"), "{e}");
+    assert_terminated(kept.as_ref().unwrap());
+    assert!(!m.exists(), "the child ran");
+}
+
+/// What a Windows program needs from the environment: `SystemRoot` and `Path`.
+fn base_env() -> Vec<(OsString, OsString)> {
+    ["SystemRoot", "Path"]
+        .iter()
+        .filter_map(|k| std::env::var_os(k).map(|v| (OsString::from(*k), v)))
+        .collect()
+}
+
+/// A thread reading `r` by lines; `None` once it reaches EOF.
+fn lines_of(r: impl std::io::Read + Send + 'static) -> std::sync::mpsc::Receiver<Option<String>> {
+    use std::io::BufRead as _;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut r = std::io::BufReader::new(r);
+        loop {
+            let mut line = String::new();
+            let got = match r.read_line(&mut line) {
+                Ok(0) | Err(_) => None,
+                Ok(_) => Some(line.trim_end().to_owned()),
+            };
+            let end = got.is_none();
+            if tx.send(got).is_err() || end {
+                return;
+            }
+        }
+    });
+    rx
+}
+
+/// Reads lines until `want`, each within 10 s.
+fn wait_for(rx: &std::sync::mpsc::Receiver<Option<String>>, want: &str) {
+    loop {
+        match rx.recv_timeout(Duration::from_secs(10)) {
+            Ok(Some(line)) if line == want => return,
+            Ok(Some(_)) => {}
+            Ok(None) => panic!("EOF before {want:?}"),
+            Err(e) => panic!("no {want:?} within 10 s: {e}"),
+        }
+    }
+}
+
+/// The echo helper [`stdio_round_trips_and_ends_in_eof`] runs (this test binary, filtered to
+/// this test): with `FIN_TREE_ECHO` set it answers each stdin line with `echo:<line>`, flushed,
+/// until stdin's EOF. Without it it does nothing.
+#[test]
+fn echo_helper() {
+    use std::io::{BufRead as _, Write as _};
+    if std::env::var_os("FIN_TREE_ECHO").is_none() {
+        return;
+    }
+    let mut out = std::io::stdout().lock();
+    for line in std::io::stdin().lock().lines() {
+        writeln!(out, "echo:{}", line.unwrap()).unwrap();
+        out.flush().unwrap();
+    }
+}
+
+/// Request and answer alternate through the tree's pipes (as a warm plugin's do), stdin's EOF
+/// reaches the child, and its exit closes stdout (EOF) with its exit code.
+#[test]
+fn stdio_round_trips_and_ends_in_eof() {
+    use std::io::Write as _;
+    let mut env = base_env();
+    env.push(("FIN_TREE_ECHO".into(), "1".into()));
+    let cmd = TreeCommand {
+        program: std::env::current_exe().unwrap(),
+        args: [
+            "windows::tree::tests::echo_helper",
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+        ]
+        .map(OsString::from)
+        .into(),
+        env,
+        cwd: std::env::temp_dir(),
+    };
+    let mut tree = crate::ProcessTree::spawn(&cmd).unwrap();
+    let mut stdin = tree.take_stdin().unwrap();
+    let out = lines_of(tree.take_stdout().unwrap());
+    let _err = lines_of(tree.take_stderr().unwrap());
+    for word in ["one", "two", "three"] {
+        writeln!(stdin, "{word}").unwrap();
+        stdin.flush().unwrap();
+        wait_for(&out, &format!("echo:{word}"));
+    }
+    drop(stdin);
+    loop {
+        match out.recv_timeout(Duration::from_secs(10)) {
+            Ok(None) => break,
+            Ok(Some(_)) => {}
+            Err(e) => panic!("stdout did not reach EOF within 10 s of stdin's: {e}"),
+        }
+    }
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(s) = tree.try_wait().unwrap() {
+            break s;
+        }
+        assert!(std::time::Instant::now() < until, "the helper did not exit");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(status.code(), Some(0));
+}
+
+/// A batch script in a folder with spaces and parentheses runs, and each argument reaches it
+/// whole (`%~1` keeps the text after `=`).
+#[test]
+fn a_batch_script_in_a_spaced_folder_gets_its_arguments_whole() {
+    let dir = std::env::temp_dir().join(format!("fin tree (qa) {}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("args.cmd");
+    std::fs::write(&script, "@echo off\r\necho [%~1] [%~2]\r\n").unwrap();
+    let cmd = TreeCommand {
+        program: script,
+        args: vec![r"--allow-fs-read=C:\pkg".into(), "a b".into()],
+        env: base_env(),
+        cwd: std::env::temp_dir(),
+    };
+    let mut tree = crate::ProcessTree::spawn(&cmd).unwrap();
+    drop(tree.take_stdin());
+    let out = lines_of(tree.take_stdout().unwrap());
+    wait_for(&out, r"[--allow-fs-read=C:\pkg] [a b]");
+    drop(tree);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -13,7 +13,7 @@ use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -26,6 +26,9 @@ use fin_plugin_api::protocol::handles::root_env_name;
 
 use crate::HarnessError;
 use crate::plugin::{Plugin, Program};
+
+mod drain;
+use drain::Next;
 
 /// The argument that makes a process warm: the last one.
 pub const WARM_ARG: &str = "--warm";
@@ -202,6 +205,8 @@ pub struct PluginProcess {
     /// The job kinds its `hello` named (set by [`crate::fake_host::FakeHost::hello`]).
     pub hello_kinds: Vec<fin_jobs::KindVersion>,
     ended: bool,
+    /// When its exit was first seen while reading ([`drain::next`]).
+    exit_seen: Option<Instant>,
 }
 
 impl PluginProcess {
@@ -226,13 +231,18 @@ impl PluginProcess {
         // In a kill domain of its own before it runs (a new process group on Unix; created
         // suspended and placed in a kill-on-close Job Object on Windows), so `kill` also ends
         // every subprocess it starts. A failed placement fails the start.
-        let mut tree = ProcessTree::spawn(&cmd).map_err(|e| {
+        let tree = ProcessTree::spawn(&cmd).map_err(|e| {
             HarnessError::new(
                 "PLUGIN_RUNTIME_UNAVAILABLE",
                 format!("{} does not start: {e}", program.display()),
             )
             .with("reason", "spawn")
         })?;
+        Ok(PluginProcess::from_tree(tree, warm))
+    }
+
+    /// Takes over a started tree: its stdin writer, stdout reader and stderr threads.
+    fn from_tree(mut tree: ProcessTree, warm: bool) -> PluginProcess {
         let stdin = tree.take_stdin().expect("piped stdin");
         let stdout = tree.take_stdout().expect("piped stdout");
         let stderr = tree.take_stderr().expect("piped stderr");
@@ -245,7 +255,7 @@ impl PluginProcess {
         let lines = Arc::new(Mutex::new(Vec::new()));
         let kept = Arc::clone(&lines);
         std::thread::spawn(move || read_stderr(stderr, &kept));
-        Ok(PluginProcess {
+        PluginProcess {
             tree,
             writer_tx: Some(writer_tx),
             writer_dead,
@@ -255,7 +265,8 @@ impl PluginProcess {
             warm,
             hello_kinds: Vec::new(),
             ended: false,
-        })
+            exit_seen: None,
+        }
     }
 
     /// Sends `msg`: [`Sent::Gone`] when the process no longer reads (it exited),
@@ -305,31 +316,33 @@ impl PluginProcess {
         self.tree.try_wait().ok().flatten()
     }
 
-    /// The next event other than `alive` before `deadline`; `None` when none came. After
+    /// The next event other than `alive` before `deadline`; `None` when none came while the
+    /// process ran. Its exit is watched too: a stdout another process still holds open never
+    /// reaches EOF, so once the exit is seen what is buffered is read for at most
+    /// [`drain::EXIT_GRACE`] and then [`Event::Eof`] is reported, never a timeout. After
     /// [`Event::Eof`] or [`Event::Bad`] every call answers `Eof`.
     pub fn recv(&mut self, deadline: Instant) -> Option<Event> {
         if self.ended {
             return Some(Event::Eof);
         }
         loop {
-            let now = Instant::now();
-            if now >= deadline {
-                return None;
-            }
-            let left = deadline.saturating_duration_since(now);
-            match self.rx.recv_timeout(left) {
-                Ok(Event::Msg(WorkerMsg::Alive {})) => continue,
-                Ok(e) => {
+            let tree = &mut self.tree;
+            let next = drain::next(&self.rx, deadline, &mut self.exit_seen, || {
+                tree.try_wait().ok().flatten().is_some()
+            });
+            match next {
+                Next::Item(Event::Msg(WorkerMsg::Alive {})) => continue,
+                Next::Item(e) => {
                     if matches!(e, Event::Eof | Event::Bad(_)) {
                         self.ended = true;
                     }
                     return Some(e);
                 }
-                Err(RecvTimeoutError::Timeout) => return None,
-                Err(RecvTimeoutError::Disconnected) => {
+                Next::Ended => {
                     self.ended = true;
                     return Some(Event::Eof);
                 }
+                Next::TimedOut => return None,
             }
         }
     }
@@ -472,99 +485,4 @@ fn read_stderr(stderr: impl Read, lines: &Mutex<Vec<String>>) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A deadline already past queues nothing, even with room in the queue.
-    #[test]
-    fn enqueue_checks_the_deadline_before_the_first_attempt() {
-        let (tx, rx) = mpsc::sync_channel(4);
-        let past = Instant::now();
-        std::thread::sleep(Duration::from_millis(2));
-        assert_eq!(
-            enqueue(&tx, b"x\n".to_vec(), past, || false),
-            Sent::TimedOut
-        );
-        assert!(
-            rx.try_recv().is_err(),
-            "a line was queued after its deadline"
-        );
-    }
-
-    /// A full queue times out at the deadline without queueing; a gone process is `Gone`.
-    #[test]
-    fn enqueue_times_out_on_a_full_queue_and_reports_gone() {
-        let (tx, rx) = mpsc::sync_channel(1);
-        assert_eq!(enqueue(&tx, b"a\n".to_vec(), far(), || false), Sent::Ok);
-        let t = Instant::now();
-        let deadline = t + Duration::from_millis(30);
-        assert_eq!(
-            enqueue(&tx, b"b\n".to_vec(), deadline, || false),
-            Sent::TimedOut
-        );
-        assert!(t.elapsed() >= Duration::from_millis(30));
-        assert!(t.elapsed() < Duration::from_secs(1));
-        assert_eq!(rx.try_recv().unwrap(), b"a\n");
-        assert!(rx.try_recv().is_err(), "the timed-out line was queued");
-        assert_eq!(enqueue(&tx, b"c\n".to_vec(), far(), || true), Sent::Gone);
-        drop(rx);
-        assert_eq!(enqueue(&tx, b"d\n".to_vec(), far(), || false), Sent::Gone);
-    }
-
-    fn far() -> Instant {
-        Instant::now() + Duration::from_secs(60)
-    }
-
-    /// The roots in the environment are the directories the grants name (`family.ts`'s rule).
-    #[test]
-    fn roots_are_the_grants() {
-        let dirs = RunDirs {
-            tmp: PathBuf::from("/run/tmp"),
-            data: Some((PathBuf::from("/run/data"), false)),
-            job: None,
-        };
-        let env: Vec<(String, String)> = child_env(Path::new("/pkg"), &dirs)
-            .into_iter()
-            .map(|(k, v)| {
-                (
-                    k.to_string_lossy().into_owned(),
-                    v.to_string_lossy().into_owned(),
-                )
-            })
-            .collect();
-        let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
-        assert_eq!(get("FIN_PLUGIN_PROTOCOL"), Some("1.0"));
-        assert_eq!(get("FIN_PLUGIN_ROOT_PKG"), Some("/pkg"));
-        assert_eq!(get("FIN_PLUGIN_ROOT_TMP"), Some("/run/tmp"));
-        assert_eq!(get("FIN_PLUGIN_ROOT_DATA"), Some("/run/data"));
-        // ONNX Runtime's telemetry switch, as the host sets it (#157).
-        assert_eq!(get("ORT_DISABLE_TELEMETRY"), Some("1"));
-        let sdk = std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../fin-plugin-sdk/src/onnx_telemetry.rs"),
-        )
-        .unwrap();
-        let (name, value) = ORT_TELEMETRY_ENV;
-        assert!(sdk.contains(&format!("pub const DISABLE_ENV: &str = \"{name}\";")));
-        assert!(sdk.contains(&format!("pub const DISABLE_VALUE: &str = \"{value}\";")));
-        let roots: Vec<_> = env
-            .iter()
-            .filter(|(k, _)| k.starts_with("FIN_PLUGIN_ROOT_"))
-            .collect();
-        assert_eq!(roots.len(), 3);
-        let args = node_args(Path::new("/pkg"), Path::new("/pkg/main.mjs"), &dirs).unwrap();
-        let args: Vec<String> = args
-            .iter()
-            .map(|a| a.to_string_lossy().into_owned())
-            .collect();
-        for (_, root) in roots {
-            assert!(args.contains(&format!("--allow-fs-read={root}")), "{root}");
-        }
-        let none = RunDirs {
-            tmp: PathBuf::from("/run/tmp"),
-            data: None,
-            job: None,
-        };
-        let env = child_env(Path::new("/pkg"), &none);
-        assert!(!env.iter().any(|(k, _)| k == "FIN_PLUGIN_ROOT_DATA"));
-    }
-}
+mod tests;

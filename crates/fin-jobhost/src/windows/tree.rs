@@ -4,10 +4,20 @@
 //! placement or resume terminates the suspended child and waits for it, so none of its code runs
 //! outside the Job. Killing the tree terminates the Job.
 //!
+//! The program is always named by its absolute path as `lpApplicationName` (resolved by
+//! [`crate::resolve_program`]), so `CreateProcessW` never searches for it (its search looks in the
+//! current directory first). A batch script runs in the system's `cmd.exe` with the command line
+//! std builds for one ([`crate::bat_line`]).
+//!
+//! The pipes are made as std's `Command` makes them ([`super::std_pipe`]): our ends asynchronous,
+//! as std's `ChildStdin`/`ChildStdout`/`ChildStderr` need, the child's synchronous.
+//!
 //! The child's pipe ends are inherited as inheritable duplicates named in
-//! `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, so the child inherits nothing else; they are closed right
-//! after the call. A `std::process::Command` spawned concurrently on another thread inherits every
-//! inheritable handle, so it may get copies of them made in that window.
+//! `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, so the child inherits nothing else. They are made
+//! immediately before `CreateProcessW` and closed right after it, but std's spawn lock is not
+//! reachable: a `std::process::Command` spawned on another thread in that window inherits every
+//! inheritable handle, and may keep a copy of the child's stdout write end open after the child
+//! exits. Callers therefore watch the child's exit, not only EOF (`fin-plugin-test` does).
 
 use std::ffi::OsStr;
 use std::io;
@@ -34,7 +44,9 @@ use windows_sys::Win32::System::Threading::{
 
 use super::env_block::{command_line, env_block, wide};
 use super::spawn::AttrList;
+use super::std_pipe;
 use super::{KILLED_EXIT_CODE, check, jobapi, owned, raw};
+use crate::bat_line::bat_command_line;
 use crate::tree::TreeCommand;
 
 /// The child's Job: closing it (the tree dropped, or the harness gone) ends every process in it.
@@ -148,9 +160,11 @@ fn spawn_with(
         None,
         None,
     )?;
-    let (stdin_r, stdin_w) = io::pipe()?;
-    let (stdout_r, stdout_w) = io::pipe()?;
-    let (stderr_r, stderr_w) = io::pipe()?;
+    // std's own wiring: our ends asynchronous (std's `Child*` types need that), the child's
+    // synchronous.
+    let (stdin_w, stdin_r) = std_pipe::pipe(false)?;
+    let (stdout_r, stdout_w) = std_pipe::pipe(true)?;
+    let (stderr_r, stderr_w) = std_pipe::pipe(true)?;
     let sp = create_suspended(cmd, [raw(&stdin_r), raw(&stdout_w), raw(&stderr_w)])?;
     // Our copies of the child's ends close here, so EOF reaches both sides.
     drop((stdin_r, stdout_w, stderr_w));
@@ -159,9 +173,9 @@ fn spawn_with(
     let process = sp.resume()?;
     let child = Child {
         process,
-        stdin: Some(ChildStdin::from(OwnedHandle::from(stdin_w))),
-        stdout: Some(ChildStdout::from(OwnedHandle::from(stdout_r))),
-        stderr: Some(ChildStderr::from(OwnedHandle::from(stderr_r))),
+        stdin: Some(ChildStdin::from(stdin_w)),
+        stdout: Some(ChildStdout::from(stdout_r)),
+        stderr: Some(ChildStderr::from(stderr_r)),
     };
     Ok((child, OsTree { job }))
 }
@@ -202,38 +216,26 @@ fn system_dir() -> io::Result<PathBuf> {
     Ok(PathBuf::from(std::ffi::OsString::from_wide(&buf[..n])))
 }
 
-/// The application name (`None`: searched for) and the NUL-terminated command line. A batch file
-/// runs in the system's `cmd.exe` (`/d /e:ON /v:OFF /s /c "…"`); its path and arguments may not
-/// hold characters `cmd.exe` would interpret.
-fn program_line(cmd: &TreeCommand) -> io::Result<(Option<Vec<u16>>, Vec<u16>)> {
-    let mut line = command_line(&cmd.program, &cmd.args)?;
-    if !is_batch(&cmd.program) {
-        let app = if cmd.program.is_absolute() {
-            Some(wide(cmd.program.as_os_str())?)
-        } else {
-            None
-        };
-        return Ok((app, line));
+/// The application name (always an absolute path, never searched for) and the NUL-terminated
+/// command line. A batch script runs in the system's `cmd.exe`, as std runs one.
+fn program_line(cmd: &TreeCommand) -> io::Result<(Vec<u16>, Vec<u16>)> {
+    let program = &cmd.program;
+    if !program.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{program:?} is not resolved to an absolute path"),
+        ));
     }
-    let special = |c: u16| c < 0x20 || "\"%!^&|<>()".encode_utf16().any(|m| m == c);
-    let words = std::iter::once(cmd.program.as_os_str()).chain(cmd.args.iter().map(|a| &**a));
-    for w in words {
-        if w.encode_wide().any(special) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("{w:?} holds a character cmd.exe would interpret"),
-            ));
-        }
+    if !is_batch(program) {
+        let line = command_line(program, &cmd.args)?;
+        return Ok((wide(program.as_os_str())?, line));
     }
+    let script: Vec<u16> = program.as_os_str().encode_wide().collect();
+    let args: Vec<Vec<u16>> = cmd.args.iter().map(|a| a.encode_wide().collect()).collect();
+    let mut line = bat_command_line(&script, &args)?;
+    line.push(0);
     let shell = system_dir()?.join("cmd.exe");
-    line.pop(); // its NUL
-    let mut full = command_line(&shell, &[])?;
-    full.pop();
-    full.extend(" /d /e:ON /v:OFF /s /c \"".encode_utf16());
-    full.extend_from_slice(&line);
-    full.extend("\"".encode_utf16());
-    full.push(0);
-    Ok((Some(wide(shell.as_os_str())?), full))
+    Ok((wide(shell.as_os_str())?, line))
 }
 
 /// Creates `cmd` suspended, with `stdio` (stdin, stdout, stderr) as its only inherited handles.
@@ -241,6 +243,13 @@ fn create_suspended(cmd: &TreeCommand, stdio: [HANDLE; 3]) -> io::Result<Suspend
     let (app, mut line) = program_line(cmd)?;
     let env = env_block(&cmd.env)?;
     let cwd = wide(cmd.cwd.as_os_str())?;
+    let flags = CREATE_SUSPENDED
+        | CREATE_NO_WINDOW
+        | CREATE_UNICODE_ENVIRONMENT
+        | EXTENDED_STARTUPINFO_PRESENT;
+    // SAFETY: a plain C struct, filled by the call.
+    let mut pi: PROCESS_INFORMATION = unsafe { zeroed() };
+    // The inheritable window: from the first duplicate to the drop right after the call.
     let dups = [
         inheritable(stdio[0])?,
         inheritable(stdio[1])?,
@@ -261,17 +270,11 @@ fn create_suspended(cmd: &TreeCommand, stdio: [HANDLE; 3]) -> io::Result<Suspend
     si.StartupInfo.hStdOutput = handles[1];
     si.StartupInfo.hStdError = handles[2];
     si.lpAttributeList = list.ptr();
-    let flags = CREATE_SUSPENDED
-        | CREATE_NO_WINDOW
-        | CREATE_UNICODE_ENVIRONMENT
-        | EXTENDED_STARTUPINFO_PRESENT;
-    // SAFETY: a plain C struct, filled by the call.
-    let mut pi: PROCESS_INFORMATION = unsafe { zeroed() };
     // SAFETY: every pointer is valid and NUL-terminated where it must be, `line` is writable,
     // and the attribute list and the handles it names outlive the call.
     let ok = unsafe {
         CreateProcessW(
-            app.as_ref().map_or(std::ptr::null(), |a| a.as_ptr()),
+            app.as_ptr(),
             line.as_mut_ptr(),
             std::ptr::null(),
             std::ptr::null(),
@@ -283,9 +286,13 @@ fn create_suspended(cmd: &TreeCommand, stdio: [HANDLE; 3]) -> io::Result<Suspend
             &mut pi,
         )
     };
-    drop(list);
+    // The call's own error, read before anything else can overwrite it.
+    let failed = (ok == 0).then(io::Error::last_os_error);
     drop(dups);
-    check(ok)?;
+    drop(list);
+    if let Some(e) = failed {
+        return Err(e);
+    }
     Ok(Suspended {
         process: Some(owned(pi.hProcess)?),
         thread: owned(pi.hThread)?,
@@ -308,114 +315,5 @@ pub(crate) fn kill_tree(os: &OsTree, _child: &Child) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::ffi::OsString;
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::time::Duration;
-
-    use windows_sys::Win32::System::Threading::SuspendThread;
-
-    use super::*;
-
-    /// A fresh path in the temp dir, not created.
-    fn marker() -> PathBuf {
-        static N: AtomicU32 = AtomicU32::new(0);
-        let n = N.fetch_add(1, Ordering::Relaxed);
-        std::env::temp_dir().join(format!("fin-tree-{}-{n}.marker", std::process::id()))
-    }
-
-    /// `cmd.exe` whose first act is creating `marker`.
-    fn writes(marker: &Path) -> TreeCommand {
-        let env = std::env::var_os("SystemRoot")
-            .map(|root| (OsString::from("SystemRoot"), root))
-            .into_iter()
-            .collect();
-        let mut args: Vec<OsString> = ["/d", "/c", "copy", "nul"].map(OsString::from).into();
-        args.push(marker.as_os_str().to_owned());
-        TreeCommand {
-            program: system_dir().unwrap().join("cmd.exe"),
-            args,
-            env,
-            cwd: std::env::temp_dir(),
-        }
-    }
-
-    /// A duplicate of the suspended child's process handle, to observe it after the spawn.
-    fn keep(sp: &Suspended) -> OwnedHandle {
-        let mut out: HANDLE = std::ptr::null_mut();
-        // SAFETY: duplicates our child's handle within our own process.
-        check(unsafe {
-            DuplicateHandle(
-                GetCurrentProcess(),
-                sp.process(),
-                GetCurrentProcess(),
-                &mut out,
-                0,
-                0,
-                DUPLICATE_SAME_ACCESS,
-            )
-        })
-        .unwrap();
-        owned(out).unwrap()
-    }
-
-    /// The process ended within 5 s, terminated by us.
-    fn assert_terminated(h: &OwnedHandle) {
-        // SAFETY: a process handle we own.
-        let waited = unsafe { WaitForSingleObject(raw(h), 5_000) };
-        assert_eq!(waited, WAIT_OBJECT_0, "the child still runs");
-        let mut code = 0u32;
-        // SAFETY: as above; `code` is a valid out-pointer.
-        check(unsafe { GetExitCodeProcess(raw(h), &mut code) }).unwrap();
-        assert_eq!(code, KILLED_EXIT_CODE);
-    }
-
-    /// The child's first act (creating the marker) has not happened while it waits to be placed;
-    /// it happens once it is in the Job and resumed.
-    #[test]
-    fn nothing_runs_before_the_child_is_in_its_job() {
-        let m = marker();
-        let (mut child, os) = spawn_with(&writes(&m), |job, sp| {
-            std::thread::sleep(Duration::from_millis(500));
-            assert!(!m.exists(), "the suspended child ran");
-            jobapi::assign(job, sp.process())
-        })
-        .unwrap();
-        assert!(jobapi::in_job(raw(&child.process), &os.job));
-        assert_eq!(child.wait().unwrap().code(), Some(0));
-        assert!(m.exists(), "the resumed child did not run");
-        let _ = std::fs::remove_file(&m);
-    }
-
-    /// A failed placement terminates the child and waits for it; it is never resumed.
-    #[test]
-    fn a_failed_placement_ends_the_child_unresumed() {
-        let m = marker();
-        let mut kept = None;
-        let r = spawn_with(&writes(&m), |_job, sp| {
-            kept = Some(keep(sp));
-            Err(io::Error::other("placement refused"))
-        });
-        assert_eq!(r.err().unwrap().to_string(), "placement refused");
-        assert_terminated(kept.as_ref().unwrap());
-        assert!(!m.exists(), "the child ran");
-    }
-
-    /// A primary thread suspended more than once is not resumed into running code: the spawn
-    /// fails and the child is terminated.
-    #[test]
-    fn a_suspend_count_other_than_one_is_an_error() {
-        let m = marker();
-        let mut kept = None;
-        let r = spawn_with(&writes(&m), |job, sp| {
-            kept = Some(keep(sp));
-            // SAFETY: our suspended child's primary thread.
-            assert_eq!(unsafe { SuspendThread(raw(&sp.thread)) }, 1);
-            jobapi::assign(job, sp.process())
-        });
-        let e = r.err().expect("a doubly suspended child is refused");
-        assert!(e.to_string().contains("suspend count 2"), "{e}");
-        assert_terminated(kept.as_ref().unwrap());
-        assert!(!m.exists(), "the child ran");
-    }
-}
+#[path = "tree_tests.rs"]
+mod tests;

@@ -138,7 +138,7 @@ pub(crate) fn resolve_program(
                 .fix("build the plugin's bundle first"));
             }
             let node = node.map_or_else(|| PathBuf::from("node"), Path::to_path_buf);
-            check_node(&node, need)?;
+            let node = check_node(&node, need)?;
             Ok(Program::Node { node, main })
         }
         None => Err(HarnessError::new(
@@ -229,18 +229,26 @@ fn native(
     Ok(Program::Native { exe })
 }
 
-/// Node runs and its version satisfies the manifest's `runtime.node`.
-fn check_node(node: &Path, need: &semver::VersionReq) -> Result<(), HarnessError> {
+/// Node's absolute path, once it runs and its version satisfies the manifest's
+/// `runtime.node`. The path is found once, with [`fin_jobhost::resolve_program`] (a bare name on
+/// `PATH`, never in the current directory), and is the file both validated here and spawned
+/// later, so a different `node` (one in the working directory, say) can never run in its place.
+fn check_node(node: &Path, need: &semver::VersionReq) -> Result<PathBuf, HarnessError> {
     let unavailable = |reason: &str, message: String| {
         HarnessError::new("PLUGIN_RUNTIME_UNAVAILABLE", message)
             .with("runtime", "node")
             .with("reason", reason)
             .with("need", need.to_string())
     };
-    let out = Command::new(node).arg("--version").output().map_err(|e| {
+    let not_found = |e: std::io::Error| {
         unavailable("notFound", format!("{} does not run: {e}", node.display()))
             .fix("install Node or pass its path with --node")
-    })?;
+    };
+    let node = fin_jobhost::resolve_program(node).map_err(not_found)?;
+    let out = Command::new(&node)
+        .arg("--version")
+        .output()
+        .map_err(not_found)?;
     let text = String::from_utf8_lossy(&out.stdout);
     let version = semver::Version::parse(text.trim().trim_start_matches('v')).map_err(|_| {
         unavailable(
@@ -255,5 +263,5 @@ fn check_node(node: &Path, need: &semver::VersionReq) -> Result<(), HarnessError
         )
         .with("found", version.to_string()));
     }
-    Ok(())
+    Ok(node)
 }

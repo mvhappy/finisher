@@ -30,6 +30,7 @@ pub(crate) mod job;
 mod jobapi;
 pub mod process_dacl;
 mod spawn;
+mod std_pipe;
 pub(crate) mod tree;
 
 /// The exit code of a process the host killed (`TerminateJobObject`, `TerminateProcess`):

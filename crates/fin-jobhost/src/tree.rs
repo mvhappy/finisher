@@ -28,7 +28,9 @@ use std::process::{ChildStderr, ChildStdin, ChildStdout, ExitStatus};
 use crate::os::tree as os_tree;
 
 /// What [`ProcessTree::spawn`] starts: `program` with `args`, in `cwd`, with exactly `env`
-/// (nothing is inherited) and its stdin, stdout and stderr piped.
+/// (nothing is inherited) and its stdin, stdout and stderr piped. `program` is run at the path
+/// [`crate::resolve_program`] gives for it (a bare name is searched in this process's `PATH`,
+/// never in the current directory); a caller that validated that path runs the same file.
 #[derive(Clone, Debug)]
 pub struct TreeCommand {
     pub program: PathBuf,
@@ -52,7 +54,11 @@ pub struct ProcessTree {
 impl ProcessTree {
     /// Spawns `cmd` in a kill domain of its own.
     pub fn spawn(cmd: &TreeCommand) -> io::Result<ProcessTree> {
-        let (child, os) = os_tree::spawn(cmd)?;
+        let resolved = TreeCommand {
+            program: crate::resolve_program(&cmd.program)?,
+            ..cmd.clone()
+        };
+        let (child, os) = os_tree::spawn(&resolved)?;
         Ok(ProcessTree::new(child, os))
     }
 

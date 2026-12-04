@@ -902,6 +902,10 @@ fn run_dirs(work: &TempDir) -> RunDirs {
 /// until the deadline (already past, or a few milliseconds away), not for a fixed minimum or a
 /// fixed poll interval.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "Node duplicates its stdio handles (libuv), so closing fd 1 never ends the pipe"
+)]
 fn hello_eof_respects_the_deadline() {
     let script = r#"
 import { closeSync } from "node:fs";
