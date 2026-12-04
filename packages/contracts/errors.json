@@ -17544,7 +17544,7 @@
     },
     "ProviderUnavailable": {
       "additionalProperties": false,
-      "description": "`PROVIDER_UNAVAILABLE`: a provider that cannot be used now (`reason`: `disabled`,\n`notBundled`, `previousProcessAlive`, `rollbackNotBuilt`, `turnError`, …), named by `harness`\n(a CLI) or `provider` (`local`, `openrouter`); a model server's base URL (`preset`,\n`protocol`) or answer (`status`); a process that would not run (`cause`, `syscall`, `name`,\n`exitCode`); a CLI home that reaches a session's folders (`folder`, `at`, a home variable's\n`name`); Codex's exec-policy allows (`count`, `files`); Claude Code's auto mode (`reported`,\n`version`) or Git Bash (`gitBash`); a failed turn's facts.",
+      "description": "`PROVIDER_UNAVAILABLE`: a provider that cannot be used now (`reason`: `disabled`,\n`notBundled`, `previousProcessAlive`, `rollbackNotBuilt`, `turnError`, …), named by `harness`\n(a CLI) or `provider` (`local`, `openrouter`); a model server's base URL (`preset`,\n`protocol`) or answer (`status`); a process that would not run (`cause`, `syscall`, `name`,\n`exitCode`); a CLI home that reaches a session's folders (`folder`, `at`, a home variable's\n`name`); Codex's exec-policy allows (`count`, `files`); Codex's code-mode host (`at`, the path\nchecked; for a mismatch the `version` Codex reports and the one its install `reported`, #831);\nClaude Code's auto mode (`reported`, `version`) or Git Bash (`gitBash`); a failed turn's facts.",
       "properties": {
         "at": {
           "type": [

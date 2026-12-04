@@ -416,6 +416,10 @@
           ],
           "description": "`claudeCode`, `codex` or `fake`; the built-in agent needs no sandbox (spec §8.9)."
         },
+        "helper": {
+          "description": "The one program `program` starts itself, resolved (Codex's code-mode host, #831): another\nfile that may be granted inside the harness's own denied CLI home, on `program`'s terms (in\n`toolchains`, a regular file with one link), and only where `program`'s Codex looks for\nits host (`profile/codex_install.rs`); anywhere else it is an ordinary toolchain. The\nlauncher never execs it; finisherd checked its trust and identity first (`codex/host.ts`).",
+          "type": "string"
+        },
         "home": {
           "type": "string"
         },
@@ -430,8 +434,12 @@
         "mode": {
           "$ref": "#/$defs/AgentMode"
         },
+        "packageManifest": {
+          "description": "The launched program's package manifest at its own path, never resolved (Codex's\n`codex-package.json`, #831): Codex's resolver tests it to find its package, and so the\n`helper` it starts. Only where `program`'s Codex looks for it (`<package>/codex-package.json`,\nthe package by the program's folder), never a toolchain, always granted as one regular\nfile (a file root); inside the harness's own denied CLI home also with one link, like\n`helper`, and never in any other denied path.",
+          "type": "string"
+        },
         "program": {
-          "description": "The program this launch starts, resolved (links followed; Linux and macOS): the launcher\nrefuses an `argv[0]` that resolves to anything else, and execs this path. Only this file,\na regular file with one link, may be granted inside its harness's own denied CLI home\n(`toolchains`; Codex's standalone install in `~/.codex`, #874).",
+          "description": "The program this launch starts, resolved (links followed; Linux and macOS): the launcher\nrefuses an `argv[0]` that resolves to anything else, and execs this path. Only this file\n(and `helper`), a regular file with one link, may be granted inside its harness's own\ndenied CLI home (`toolchains`; Codex's standalone install in `~/.codex`, #874).",
           "type": "string"
         },
         "projectDir": {

@@ -16,6 +16,7 @@ use std::path::PathBuf;
 
 use fin_core::events::payloads::agent::{AgentMode, Harness};
 
+use super::codex_install;
 use super::deny::{self, Deny, DenySource};
 use super::{component, exactly, finish, not_over, not_under, path, paths, sensitive_home};
 use crate::error::PolicyError;
@@ -96,6 +97,35 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     paths("cliTmp", &i.cli_tmp)?;
     paths("libraryRoots", &i.library_roots)?;
     paths("program", &i.program)?;
+    paths("helper", &i.helper)?;
+    paths("packageManifest", &i.package_manifest)?;
+    // Codex's code-mode host and its package's manifest (#831) come with a launched Codex only.
+    for (field, f) in [
+        ("helper", &i.helper),
+        ("packageManifest", &i.package_manifest),
+    ] {
+        if f.is_some() && (i.harness != Harness::Codex || i.program.is_none()) {
+            return Err(PolicyError::input(
+                field,
+                "only Codex's own, beside the launched program",
+            ));
+        }
+    }
+
+    // The manifest is granted as `packageManifest` alone (Codex review of fb9170507).
+    if let Some(m) = i
+        .package_manifest
+        .as_ref()
+        .filter(|m| i.toolchains.contains(m))
+    {
+        return Err(PolicyError::input(
+            "packageManifest",
+            format!(
+                "{} is granted as packageManifest only, not a toolchain",
+                m.display()
+            ),
+        ));
+    }
 
     let workspaces = under(&i.project_dir, "workspace");
     exactly(
@@ -122,8 +152,11 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     // session on another `CODEX_HOME`; #874) is granted as that one regular file (`files`:
     // Seatbelt's `literal`, Landlock's file rule, each refusing a missing, non-regular or
     // hard-linked file), never its folder, and only as the program this launch starts (the
-    // launcher holds `argv[0]` to it): `auth.json` named as a toolchain is refused. Not on
-    // Windows, whose layer does not hold a file root to one file (owner O10).
+    // launcher holds `argv[0]` to it), the one `helper` it starts itself and its package's
+    // manifest (below), each only where that program's Codex looks for it (Codex's code-mode host
+    // and `codex-package.json`, #831; `codex_install`): `auth.json` named as a toolchain, or a
+    // host of another install, is refused. Not on Windows, whose layer does not hold a file root
+    // to one file (owner O10).
     let own_home: Vec<PathBuf> = if os == Os::Windows {
         vec![]
     } else {
@@ -131,7 +164,13 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     };
     let (install, toolchains): (Vec<&PathBuf>, Vec<&PathBuf>) =
         i.toolchains.iter().partition(|t| {
-            i.program.as_ref() == Some(*t) && own_home.iter().any(|h| t.starts_with(h) && *t != h)
+            let manifest = i.package_manifest.as_deref();
+            let launched = i.program.as_ref().is_some_and(|p| {
+                p == *t
+                    || i.helper.as_ref() == Some(*t)
+                        && codex_install::is_host_of(p, t, manifest, &own_home)
+            });
+            launched && own_home.iter().any(|h| t.starts_with(h) && *t != h)
         });
     not_under("toolchains", toolchains, &deny)?;
     let beside: Vec<PathBuf> = deny
@@ -140,7 +179,32 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
         .cloned()
         .collect();
     not_under("toolchains", install.iter().copied(), &beside)?;
-    let files: Vec<PathBuf> = install.into_iter().cloned().collect();
+    let mut files: Vec<PathBuf> = install.into_iter().cloned().collect();
+    // The package manifest comes only as `packageManifest`, never as a toolchain (Codex review of
+    // fb9170507: finisherd passes it at its own path, a regular file there, never a link's
+    // target), and only as the launched program's own package's, never in a denied path. Always a
+    // file root (Seatbelt's `literal`, Landlock's rule from the descriptor checked regular), so a
+    // folder or link swapped in later grants nothing more (Codex review of 3bd3cfb15); one link
+    // inside the denied home, like the host; elsewhere a package store's hard link is accepted
+    // (mise's has two): finisherd holds its content as the `codex`'s release and its identity.
+    let mut manifest_read = None;
+    let mut one_link = files.clone();
+    if let (Some(m), Some(p)) = (&i.package_manifest, &i.program) {
+        if !codex_install::is_manifest_of(p, m) {
+            return Err(PolicyError::input(
+                "packageManifest",
+                format!(
+                    "{} is not the launched program's package manifest",
+                    m.display()
+                ),
+            ));
+        }
+        let hole = own_home.iter().any(|h| m.starts_with(h) && m != h);
+        not_under("packageManifest", [m], if hole { &beside } else { &deny })?;
+        one_link.extend(hole.then(|| m.clone()));
+        files.push(m.clone());
+        manifest_read = Some(m.clone());
+    }
     // Nor above one, or the home: a process's `extraRead` (the CLI's install, plan 7D Task 14)
     // is a toolchain, and `$HOME` or `/` there would grant all of it but `deny_read`. A secret
     // file (`secretFiles`, #189) may lie in one: it is carved out (Seatbelt's deeper deny,
@@ -177,6 +241,7 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     }
 
     let mut read: Vec<PathBuf> = i.toolchains.clone();
+    read.extend(manifest_read);
     read.extend(own);
     read.push(i.project_dir.clone());
     read.extend(i.library_roots.iter().cloned());
@@ -220,7 +285,7 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
         profile: Profile::Agent,
         write,
         read: ReadPolicy::Only(read),
-        one_link: files.clone(),
+        one_link,
         files,
         protect,
         deny_read: deny,
@@ -376,189 +441,13 @@ fn cli_home(i: &AgentInput, deny: Vec<Deny>) -> Result<Vec<Deny>, PolicyError> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::Path;
-
-    fn input(root: &Path) -> AgentInput {
-        let project = root.join("p");
-        let data = root.join("data");
-        AgentInput {
-            session_id: "s1".into(),
-            mode: AgentMode::Draft,
-            harness: Harness::Codex,
-            workspace_dir: project.join("workspace").join("s1"),
-            shared_dir: Some(project.join("workspace").join("shared")),
-            project_dir: project,
-            library_roots: vec![],
-            session_dir: data.join("agents").join("s1"),
-            cli_home: vec![],
-            secret_files: vec![],
-            cli_tmp: None,
-            program: None,
-            toolchains: vec![],
-            server_data: data,
-            home: root.join("home"),
-            fin: None,
-        }
-    }
-
-    #[test]
-    fn a_toolchain_root_over_the_home_or_a_denied_path_is_refused() {
-        // A process's `extraRead` (the CLI's install, plan 7D Task 14 review) joins the
-        // toolchains: a root that holds the home or a denied path would hand the session
-        // everything else beside it (deny_read takes out only the listed paths).
-        let root = PathBuf::from(if cfg!(windows) { "C:\\r" } else { "/r" });
-        let top = PathBuf::from(if cfg!(windows) { "C:\\" } else { "/" });
-        let home = root.join("home");
-        let mut i = input(&root);
-        i.harness = Harness::ClaudeCode;
-        // The host's own family: another family's device paths are not absolute here.
-        let os = if cfg!(windows) {
-            Os::Windows
-        } else {
-            Os::Linux
-        };
-        // Over a denied path of the host's family (`sensitive_home`).
-        let over_denied = if cfg!(windows) {
-            [home.join("AppData"), home.join("AppData").join("Roaming")]
-        } else {
-            [home.join(".config"), home.join(".local").join("share")]
-        };
-        for bad in [
-            top,
-            root.clone(),
-            home.clone(),
-            over_denied[0].clone(),
-            over_denied[1].clone(),
-            root.join("p"),
-            root.join("data").join(".."),
-        ] {
-            i.toolchains = vec![bad.clone()];
-            let e = agent_on(os, &i).unwrap_err().to_string();
-            assert!(e.contains("toolchains"), "{bad:?}: {e}");
-        }
-        for ok in [
-            home.join(".local")
-                .join("share")
-                .join("claude")
-                .join("versions"),
-            home.join("claude"),
-            root.join("opt").join("claude"),
-        ] {
-            i.toolchains = vec![ok.clone()];
-            assert!(agent_on(os, &i).is_ok(), "{ok:?}");
-        }
-    }
-
-    #[test]
-    fn the_guards_deny_list_is_the_policys_on_every_os() {
-        // Drift test (review 7D opus-r3 S6): Finisher's unconfined file-tool guard takes
-        // `agent_deny_read` (napi `sandboxAgentDenyRead`); the policy's `deny_read` must be that
-        // list exactly, less only what a CLI process's own home lifts.
-        let root = PathBuf::from(if cfg!(windows) { "C:\\r" } else { "/r" });
-        for os in [Os::Linux, Os::Macos, Os::Windows] {
-            if cfg!(windows) != (os == Os::Windows) {
-                continue;
-            }
-            for harness in [Harness::ClaudeCode, Harness::Codex, Harness::Fake] {
-                let mut i = input(&root);
-                i.harness = harness;
-                // `finish` sorts the policy's lists: compared as sorted.
-                let sorted = |mut v: Vec<PathBuf>| {
-                    v.sort();
-                    v.dedup();
-                    v
-                };
-                let list = agent_deny_read(os, &i).unwrap();
-                assert_eq!(
-                    sorted(agent_on(os, &i).unwrap().deny_read),
-                    sorted(list.clone()),
-                    "{os:?} {harness:?}"
-                );
-                assert!(list.contains(&i.server_data), "{os:?}");
-                for f in CLAUDE_PROJECT_FILES {
-                    let p = under(&i.project_dir, f);
-                    assert_eq!(
-                        list.contains(&p),
-                        harness == Harness::ClaudeCode,
-                        "{os:?} {harness:?} {f}"
-                    );
-                }
-                if os != Os::Windows && harness != Harness::Fake {
-                    i.cli_home = cli_homes(harness)
-                        .iter()
-                        .map(|f| under(&i.home, f))
-                        .collect();
-                    let lifted: Vec<PathBuf> = list
-                        .iter()
-                        .filter(|d| !i.cli_home.iter().any(|r| d.starts_with(r)))
-                        .cloned()
-                        .collect();
-                    assert_eq!(
-                        sorted(agent_on(os, &i).unwrap().deny_read),
-                        sorted(lifted),
-                        "{os:?} {harness:?} lifted"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn every_os_denies_its_sensitive_paths() {
-        let root = PathBuf::from(if cfg!(windows) { "C:\\r" } else { "/r" });
-        for (os, rel) in [
-            (Os::Linux, ".mozilla"),
-            (Os::Macos, "Library/Keychains"),
-            (Os::Windows, "AppData/Roaming/Microsoft/Protect"),
-        ] {
-            // Each OS's device paths are absolute only on its own family.
-            if cfg!(windows) != (os == Os::Windows) {
-                continue;
-            }
-            let p = agent_on(os, &input(&root)).unwrap();
-            assert!(
-                p.deny_read.contains(&under(&root.join("home"), rel)),
-                "{os:?}"
-            );
-            assert!(
-                p.deny_read.contains(&under(&root.join("home"), ".codex")),
-                "{os:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn claude_code_reads_its_own_list_and_no_other_harness_does() {
-        let root = PathBuf::from(if cfg!(windows) { "C:\\r" } else { "/r" });
-        let mut claude = input(&root);
-        claude.harness = Harness::ClaudeCode;
-        if cfg!(windows) {
-            return; // macOS's and Linux's device paths are not absolute on Windows
-        }
-        for mode in [AgentMode::Draft, AgentMode::Plan] {
-            claude.mode = mode;
-            let p = agent_on(Os::Macos, &claude).unwrap();
-            assert!(
-                !p.read_roots().iter().any(|r| r.starts_with("/proc")),
-                "macOS lists nothing yet"
-            );
-        }
-        let own: Vec<PathBuf> = crate::data::toolchain_harness(Os::Linux, Harness::ClaudeCode)
-            .into_iter()
-            .map(PathBuf::from)
-            .collect();
-        assert!(own.contains(&PathBuf::from("/proc/stat")));
-        let p = agent_on(Os::Linux, &claude).unwrap();
-        for e in &own {
-            assert!(p.read_roots().contains(e), "{}", e.display());
-        }
-        let other = agent_on(Os::Linux, &input(&root)).unwrap();
-        assert!(!other.read_roots().contains(&PathBuf::from("/proc/stat")));
-    }
-}
+#[path = "agent_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 #[path = "agent_install_tests.rs"]
 mod install_tests;
+
+#[cfg(test)]
+#[path = "agent_codex_host_tests.rs"]
+mod codex_host_tests;

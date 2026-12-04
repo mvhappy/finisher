@@ -13,6 +13,7 @@ import type { FinError } from "@finisher/contracts";
 import { homedir, tmpdir } from "node:os";
 import { posix, win32 } from "node:path";
 import { finError } from "../../errors.ts";
+import { under } from "./host-resolve.ts";
 import { devCodexBinary } from "./pin.ts";
 
 /** Whether a `FIN_CODEX_BIN` stand-in is in use (test-hooks builds; a bad one is none here, detection refuses it). */
@@ -44,24 +45,35 @@ export function codexInstallRead(real: string, platform: NodeJS.Platform = proce
 }
 
 /**
- * A spawn the agent profile refused because the Codex binary's grant lies in a path it denies
- * (`SANDBOX_UNAVAILABLE`, `need: "toolchains: <grant> is inside the denied path <root>"`), where
- * the grant is `real` itself (the binary, resolved from `path`) or the npm layout's triple folder
- * holding it (`codexInstallRead`), as the refusal it is: `PROVIDER_UNAVAILABLE {reason:
- * binaryDenied, at}`; any other error as it is. The code-mode host's twin is `codeModeHostDenied`
- * (#831).
+ * The grant and denied root of a spawn the agent profile refused because a grant lies in a path it
+ * denies (`SANDBOX_UNAVAILABLE`, `need: "<field>: <grant> is inside the denied path <root>"`), when
+ * that grant is `held` itself or a folder holding it, compared component by component
+ * (`host-resolve.ts` `under`); else `undefined`. One matcher for both refusals of a Codex spawn:
+ * its binary's (`binaryDeniedRefusal`, #874) and its code-mode host's (`host.ts`
+ * `hostDeniedRefusal`, #831).
  */
-export function binaryDeniedRefusal(e: FinError, real: string, path: string = real): FinError {
+export function deniedGrantHolding(e: FinError, held: string, platform: NodeJS.Platform = /^[a-z]:\\/i.test(held) ? "win32" : "linux"): { readonly grant: string; readonly root: string } | undefined {
   const need = String((e.details as { need?: unknown } | null)?.need ?? "");
-  const m = /toolchains: (.+?) is inside the denied path (.+)$/.exec(need);
-  if (e.code !== "SANDBOX_UNAVAILABLE" || m === null) return e;
+  const m = /^[A-Za-z ]+: (.+) is inside the denied path (.+)$/.exec(need);
+  if (e.code !== "SANDBOX_UNAVAILABLE" || m === null) return undefined;
   const [, grant = "", root = ""] = m;
-  const sep = /^[a-z]:\\/i.test(real) ? "\\" : "/";
-  if (real !== grant && !real.startsWith(grant.endsWith(sep) ? grant : grant + sep)) return e;
+  return under(held, grant, platform) ? { grant, root } : undefined;
+}
+
+/**
+ * A spawn the agent profile refused because the Codex binary's grant lies in a path it denies
+ * (`deniedGrantHolding`), where the grant is `real` itself (the binary, resolved from `path`) or
+ * the npm layout's triple folder holding it (`codexInstallRead`), as the refusal it is:
+ * `PROVIDER_UNAVAILABLE {reason: binaryDenied, at}`; any other error as it is. The code-mode
+ * host's twin is `codeModeHostDenied` (#831).
+ */
+export function binaryDeniedRefusal(e: FinError, real: string, path: string = real, platform?: NodeJS.Platform): FinError {
+  const d = deniedGrantHolding(e, real, platform);
+  if (d === undefined) return e;
   return finError(
     "PROVIDER_UNAVAILABLE",
-    `Codex's binary ${path} lies in ${grant}, inside ${root}, which a Codex sandbox never reads`,
+    `Codex's binary ${path} lies in ${d.grant}, inside ${d.root}, which a Codex sandbox never reads`,
     { harness: "codex", reason: "binaryDenied", at: path },
-    `install Codex outside ${root} (\`npm install -g @openai/codex\` or \`brew install codex\`), or set agents.codex.path in settings.json to a copy outside it; then try again`,
+    `install Codex outside ${d.root} (\`npm install -g @openai/codex\` or \`brew install codex\`), or set agents.codex.path in settings.json to a copy outside it; then try again`,
   );
 }

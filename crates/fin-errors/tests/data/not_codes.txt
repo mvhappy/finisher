@@ -23,6 +23,8 @@ CLI_FLAGS	crates/fin-core/src/events/names.rs	a name table's own name (journal e
 CLOCK_BOOTTIME	crates/fin-store-xhost/src/emit.rs	a clock's name
 CLOCK_MONOTONIC	crates/fin-store-xhost/src/emit.rs	a clock's name
 CLOUD_ONLY	crates/fin-library/src/walk/mod.rs	a library walk entry's reason, not an error code
+CODEX_HOME	apps/finisherd/src/agent/sandbox-env.ts	an environment variable's name (Codex's home), not a code
+CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED	apps/finisherd/src/agent/sandbox-env.ts	an environment variable's name (Codex's Remote Control switch), not a code
 CONFIRM_REQUIRED	crates/fin-store/src/lease/branch/mod.rs	a `details.reason` of LEASE_TAKEOVER_REFUSED, not a code
 CONFLICT_COPY	crates/fin-library/src/exclude.rs	a library walk's exclusion reason, not an error code
 CONFLICT_COPY	crates/fin-store/src/import/quarantine.rs	a quarantine reason, not an error code

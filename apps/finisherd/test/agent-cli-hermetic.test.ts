@@ -75,6 +75,8 @@ describe("test servers find no CLI of the machine's", () => {
     copyFileSync(FAKE_CODEX, fake);
     chmodSync(fake, 0o755);
     writeFileSync(join(dir, "fake", "fake-codex.json"), JSON.stringify({ root: dir }));
+    // Its code-mode host stand-in, which detection requires beside it (#831; never run here).
+    writeFileSync(join(dir, "fake", "codex-code-mode-host"), "", { mode: 0o755 });
     const home = join(dir, "codex-home");
     mkdirSync(home, { mode: 0o700 });
     process.env.CODEX_HOME = home;

@@ -6998,8 +6998,9 @@ export interface ProviderRateLimited {
  * (a CLI) or `provider` (`local`, `openrouter`); a model server's base URL (`preset`,
  * `protocol`) or answer (`status`); a process that would not run (`cause`, `syscall`, `name`,
  * `exitCode`); a CLI home that reaches a session's folders (`folder`, `at`, a home variable's
- * `name`); Codex's exec-policy allows (`count`, `files`); Claude Code's auto mode (`reported`,
- * `version`) or Git Bash (`gitBash`); a failed turn's facts.
+ * `name`); Codex's exec-policy allows (`count`, `files`); Codex's code-mode host (`at`, the path
+ * checked; for a mismatch the `version` Codex reports and the one its install `reported`, #831);
+ * Claude Code's auto mode (`reported`, `version`) or Git Bash (`gitBash`); a failed turn's facts.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "ProviderUnavailable".

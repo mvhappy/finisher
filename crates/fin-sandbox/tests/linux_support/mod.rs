@@ -193,6 +193,8 @@ pub fn agent(t: &Path) -> fin_sandbox::launch::LaunchRequest {
         secret_files: vec![],
         cli_tmp: None,
         program: None,
+        helper: None,
+        package_manifest: None,
         toolchains: fin_sandbox::data::toolchain_base_resolved(fin_sandbox::Os::Linux),
         server_data: data,
         home: t.join("home"),

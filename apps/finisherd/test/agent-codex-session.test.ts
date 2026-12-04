@@ -7,7 +7,7 @@
 // backstop, the guardian and manual mode's requests are in `agent-codex-auto.test.ts`.
 import { existsSync, readFileSync, realpathSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sandboxStatus } from "@finisher/fin-node";
 import type { ProviderEvent } from "@finisher/contracts";
@@ -24,6 +24,7 @@ import type { CodexRpc, ServerNotification, ServerRequest, ServerRequestPort } f
 import { CATCH_UP_MS, CodexInstance } from "../src/agent/codex/session.ts";
 import type { SandboxedChild, SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { finError } from "../src/errors.ts";
+import type { CodexLaunchGuard } from "../src/agent/codex/host.ts";
 import { type SandboxStatus, setSandboxStatusSource } from "../src/sandbox/status.ts";
 import {
   type Ctx,
@@ -265,6 +266,29 @@ describe("the launch runs what detection probed (#874, review of 014e68664)", ()
     expect(changed.spawns).toEqual([]);
   });
 
+  withFake("a_changed_or_unchecked_code_mode_host_is_refused_before_any_spawn (#831)", async () => {
+    // Codex starts its host itself: the launch checks it is still the file detection trusted.
+    const swapped = await openWatched({}, { detection: { host: { path: "/h/codex-code-mode-host", real: "/h/codex-code-mode-host", identity: { dev: 0, ino: 0, size: 0, mtimeMs: 0, ctimeMs: 0 }, trusted: false, codex: "/h/codex" } }, mayFail: true });
+    expect(swapped.failure).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "codex", reason: "binaryChanged" } });
+    expect(swapped.spawns).toEqual([]);
+    const none = await openWatched({}, { detection: { host: undefined } as never, mayFail: true });
+    expect(none.failure).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "codex", reason: "binaryChanged" } });
+    expect(none.spawns).toEqual([]);
+  });
+
+  withFake("the_probe_gets_the_launch_guard: the last checks before its exec, no host grant (#831)", async () => {
+    const guards: (CodexLaunchGuard | undefined)[] = [];
+    const probe = (_b: string, _m: string, _v?: string, guard?: CodexLaunchGuard) => (guards.push(guard), Effect.fail(finError("INTERNAL", "stop here", {})));
+    let bin = "";
+    const r = await openWatched({}, { deps: { probe }, mayFail: true, onRig: (rig) => void (bin = rig.fake.bin) });
+    expect(r.spawns).toEqual([]);
+    expect(guards).toHaveLength(1);
+    // The probe never starts the host: no grant of it, only the last checks (with its throwaway home).
+    expect(bin).not.toBe("");
+    expect(guards[0]?.extraRead).toEqual([]);
+    expect(() => guards[0]?.beforeExec({ CODEX_HOME: dirname(realpathSync(bin)) })).not.toThrow();
+  });
+
   withFake("an_absent_identity_is_refused (review of e1c555581): never a pass", async () => {
     const absent = await openWatched({}, { detection: { identity: undefined } as never, mayFail: true });
     expect(absent.failure).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "codex", reason: "binaryChanged" } });
@@ -451,7 +475,9 @@ describe("the instance", () => {
     expect(w.spawns[0]!.argv[0]).toBe(w.rig.fake.bin);
     expect(w.spawns[0]!.argv.slice(1, 4)).toEqual(["app-server", "--listen", "stdio://"]);
     // The app server alone runs on the user's own home (9R).
-    expect(w.spawns[0]!.opts).toMatchObject({ cwd: w.rig.box.workspace, extraRead: [w.rig.fake.bin], env: { NO_COLOR: "1" }, cliHome: true });
+    // Its read grants: the install (a plain folder, not npm's layout) and the code-mode host Codex starts (#831).
+    const host = join(dirname(realpathSync(w.rig.fake.bin)), WIN ? "codex-code-mode-host.exe" : "codex-code-mode-host");
+    expect(w.spawns[0]!.opts).toMatchObject({ cwd: w.rig.box.workspace, extraRead: [w.rig.fake.bin, host], env: { NO_COLOR: "1", CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED: "1" }, cliHome: true, codexHome: "chosen", beforeExec: expect.any(Function) });
     const adapter = CodexAdapter({ sandbox: w.rig.sandboxDeps, sessions: { get: () => w.rig.session }, models: new CodexModelCache(ctx.tmp), detect: () => Effect.die("never") });
     const spec = { sessionId: SESSION_ID, projectId: "p", model: MODEL, role: "editor", mode: "draft", system: "", cwd: ctx.tmp, env: {}, providerRef: null } as SessionSpec;
     expect(JSON.stringify(await Effect.runPromiseExit(Effect.scoped(adapter.open(spec))))).toMatch(/SANDBOX_UNAVAILABLE/);
