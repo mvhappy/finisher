@@ -8,18 +8,23 @@ import { DatabaseSync } from "node:sqlite";
 import type { FinError } from "@finisher/contracts";
 import type { CommittedTx } from "@finisher/core-types";
 import { Effect, Exit, Fiber, PubSub, Scope, Stream } from "effect";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Channel, follower, Hubs } from "../src/hubs.ts";
 import { makeProjectRegistry, type ProjectRegistryShape, type RegistryOptions } from "../src/projects.ts";
+import { AgentServer } from "./support/agent-server.ts";
 import { deadline, guardMs } from "./support/hang-guard.ts";
 import { commit, generationOf, addAsset, connectProved, NdjsonClient, ok, type RunningServer, startServer, tx } from "./support/ndjson-client.ts";
 
 let tmp: string;
-const servers: RunningServer[] = [];
+const servers: Array<RunningServer | AgentServer> = [];
 const clients: NdjsonClient[] = [];
 let scope: Scope.Closeable | undefined;
 
+/** The server's own switches: a test server never takes them from the environment the tests run in. */
+const SERVER_SWITCHES = ["DO_NOT_TRACK", "FIN_DIAGNOSTICS", "FIN_TRAINING", "FIN_SERVER_DATA"] as const;
+
 beforeEach(() => {
+  for (const k of SERVER_SWITCHES) vi.stubEnv(k, undefined);
   tmp = mkdtempSync(join(tmpdir(), "finisherd-storage-"));
 });
 
@@ -28,10 +33,28 @@ afterEach(async () => {
   for (const s of servers.splice(0)) await s.stop();
   if (scope) await Effect.runPromise(Scope.close(scope, Exit.void));
   scope = undefined;
+  vi.unstubAllEnvs();
   rmSync(tmp, { recursive: true, force: true });
 });
 
+/**
+ * A `local` client of a fresh server on `<tmp>/<name>`, in this process: what these tests check
+ * is the storage RPCs against a server, not the server's process, and a spawned one costs ~1 CPU-s
+ * to load the server graph per start. On Windows it is spawned: a server there takes native state
+ * the process keeps after its stop (the ACL broker's handles, the token's and threads' DACLs).
+ */
 async function server(name = "sd"): Promise<NdjsonClient> {
+  if (process.platform === "win32") return spawnedServer(name);
+  const s = new AgentServer(join(tmp, name));
+  servers.push(s);
+  await s.start();
+  const c = await connectProved(s);
+  clients.push(c);
+  return c;
+}
+
+/** The same, `node src/main.ts` as a process: for two servers sharing a project's folder. */
+async function spawnedServer(name: string): Promise<NdjsonClient> {
   const s = await startServer(join(tmp, name));
   servers.push(s);
   const c = await connectProved(s);
@@ -168,9 +191,11 @@ describe("storage RPCs", () => {
     await sub.done;
   }, guardMs(30_000));
 
+  // Two servers over one project folder, each its own process as in use: the follower sees the
+  // writer's lease and imports its edits across processes.
   test("follower ops.subscribe receives imported edits", async () => {
-    const writer = await server("sd-writer");
-    const follower = await server("sd-follower");
+    const writer = await spawnedServer("sd-writer");
+    const follower = await spawnedServer("sd-follower");
     const dir = join(tmp, "shared");
     const { projectId } = ok<{ projectId: string }>(await writer.call("project.create", { dir, name: "Demo", rate: "30" }));
     expect(ok<{ projectId: string }>(await follower.call("project.open", { dir })).projectId).toBe(projectId);
