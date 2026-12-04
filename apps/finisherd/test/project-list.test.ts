@@ -54,6 +54,7 @@ async function start(): Promise<RunningServer | AgentServer> {
     return server;
   }
   const s = new AgentServer(serverData);
+  s.quietStdout = true;
   server = s;
   await s.start();
   return s;

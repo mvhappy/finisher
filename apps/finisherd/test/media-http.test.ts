@@ -76,6 +76,7 @@ afterEach(async () => {
 async function serverHere(): Promise<RunningServer | AgentServer> {
   if (process.platform === "win32") return (server = await startServer(serverData));
   const s = new AgentServer(serverData);
+  s.quietStdout = true;
   server = s;
   await s.start();
   return s;

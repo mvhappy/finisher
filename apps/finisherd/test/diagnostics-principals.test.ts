@@ -65,6 +65,7 @@ async function start(extra: Record<string, string> = {}): Promise<RunningServer 
   }
   for (const [k, v] of Object.entries(extra)) vi.stubEnv(k, v);
   const s = new AgentServer(serverData);
+  s.quietStdout = true;
   server = s;
   await s.start();
   return s;

@@ -393,7 +393,7 @@ per file.
 **Problem.** The same cause as C(1), in the seven slowest of the other 27 files that spawn a
 server (median land-check wall time 32-104 s each). **Change.** `console-plugin`, `project-list`,
 `diagnostics`, `storage`, `diagnostics-principals`, `media-http` and `fonts` start `AgentServer`
-in the worker, one commit per file. Two tests stay spawned because they prove the process: the
+in the worker, one commit per file. Two tests stay spawned because they prove the process (a third, below, for its peer): the
 SIGKILLed server whose next start finds its session unclean (`diagnostics`), and the follower that
 sees another process's lease and edits (`storage`). Windows spawns every one, as in C(1). Per-start
 environment (the diagnostics consent switches, the fonts catalog read by fin-node's font manager
@@ -402,8 +402,11 @@ one before and two after runs per file, whole-file wall time): console-plugin 40
 project-list 32.1 -> 10.0/7.0, diagnostics 31.3 -> 20.1/13.9, storage 27.8 -> 25.2/23.6,
 diagnostics-principals 8.4 -> 2.7/3.3, media-http 11.7 -> 6.9/11.6 (its two server tests 3.0 ->
 0.7-1.1 s; the rest is the file's unit tests), fonts 12.1 -> 4.4/4.8; sum 163.7 -> 79.8/74.6 s.
-**Trade-off.** As C(1): a spawned server's `stop()` also failed on stray server stdout, which an
-in-process server cannot show; the spawned tests keep that check.
+**Trade-off.** A spawned server's `stop()` failed on anything the server printed to stdout; these
+eight files (with `console.test.ts`) turn on `AgentServer.quietStdout`, which fails `stop()` the
+same way on `process.stdout` and the console's printing methods (native code writing to descriptor
+1 itself is seen only by a spawned server). The diagnostics test of a known agent session's console
+stays spawned too: its peer must be a process other than the server.
 
 ## Dead ends
 

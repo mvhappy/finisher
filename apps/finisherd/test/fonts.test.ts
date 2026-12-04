@@ -63,6 +63,7 @@ async function start(catalog: string, env: Record<string, string> = {}): Promise
   else {
     for (const [k, v] of Object.entries(switches)) vi.stubEnv(k, v);
     const s = new AgentServer(serverData);
+    s.quietStdout = true;
     server = s;
     await s.start();
   }

@@ -33,7 +33,11 @@ const clients: NdjsonClient[] = [];
 /** The server's own switches: a test server never takes them from the environment the tests run in. */
 const SERVER_SWITCHES = ["DO_NOT_TRACK", "FIN_DIAGNOSTICS", "FIN_TRAINING", "FIN_SERVER_DATA"] as const;
 
+/** The keys the last in-process start set from its `extra`. */
+let extraKeys: string[] = [];
+
 beforeEach(() => {
+  extraKeys = [];
   for (const k of SERVER_SWITCHES) vi.stubEnv(k, undefined);
   tmp = mkdtempSync(join(tmpdir(), "finisherd-diag-"));
   serverData = join(tmp, "server-data");
@@ -64,11 +68,13 @@ function env(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
  */
 async function start(extra: Record<string, string> = {}): Promise<RunningServer | AgentServer> {
   if (process.platform === "win32") return spawnedServer(extra);
-  // Each start sees only its own `extra`, as each spawned one did.
-  vi.unstubAllEnvs();
-  for (const k of SERVER_SWITCHES) vi.stubEnv(k, undefined);
+  // Each start sees only its own `extra`, as each spawned one did: the switches and the previous
+  // start's keys are cleared, and nothing else a test stubbed is touched.
+  for (const k of [...SERVER_SWITCHES, ...extraKeys]) vi.stubEnv(k, undefined);
+  extraKeys = Object.keys(extra);
   for (const [k, v] of Object.entries(extra)) vi.stubEnv(k, v);
   const s = new AgentServer(serverData);
+  s.quietStdout = true;
   server = s;
   await s.start();
   return s;
@@ -569,12 +575,12 @@ describe("content for a person present", () => {
   });
 
   test("the server: a console connection from a known agent session's process gets no content", async () => {
-    await start({ FIN_TRAINING: "on" });
+    // Spawned: the peer (this process) must not be the server, so the server reads another
+    // process's credentials and walks that process's parents, as for any real console.
+    await spawnedServer({ FIN_TRAINING: "on" });
     const c = await client();
     ok(await c.call("diagnostics.record", { kind: "error.panic", kv: 1, payload: panic }));
     // This test's parent stands in for the session's CLI: this process, the peer, descends from it.
-    // The server in this process changes nothing here: the walk starts at the peer (this process,
-    // as it was for a spawned server) and follows its parents.
     const session = join(serverData, "agents", "01S");
     mkdirSync(session, { recursive: true });
     recordProcess(session, "i1", process.ppid);

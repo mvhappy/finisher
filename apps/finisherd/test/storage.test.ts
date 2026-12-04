@@ -46,6 +46,7 @@ afterEach(async () => {
 async function server(name = "sd"): Promise<NdjsonClient> {
   if (process.platform === "win32") return spawnedServer(name);
   const s = new AgentServer(join(tmp, name));
+  s.quietStdout = true;
   servers.push(s);
   await s.start();
   const c = await connectProved(s);
