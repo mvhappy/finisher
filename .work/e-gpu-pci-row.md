@@ -5,15 +5,14 @@
 
 ## Status
 - 71c6f1471: devices() adds each renderD node's canonical PCI device dir, read-only; unit + host tests; spec 6/7 notes.
-- Security review running (t3code, gemini-4-carbon high). Lane b asked (22940).
+- Reviews: lane b approve (22951; dir rule kept, threat note + link test in 5fde9de46). gemini-4-carbon approve with changes: B1/B2/O1/O2 fixed in 32e353a67; O3/O4 not taken (reasons in that commit; put them in the land description).
 
 ## Next step
-1. Fix review findings (or record rejections in the land description).
-2. Verify on worker2 (UHD 630): fin-sandbox lib tests from the rebuilt binary; row 2 reel caps gpu shows UHD 630, software:false.
-3. Full gates on a build host (heavy), then `land submit --lane e`.
+1. pc-worker child builds e-823-measure 32e353a67 (clippy + gpu lib tests first). Verify on worker2 (UHD 630): fin-sandbox lib tests from the rebuilt binary; row 2 reel caps gpu shows UHD 630, software:false.
+2. Full gates on a build host (heavy), then `land submit --lane e`.
 
 ## Blockers/questions
 - None.
 
 ## Last verification
-- 2026-12-05 00:00 CET worker2: Landlock ruleset around vulkaninfo: GPU dir only -> UHD 630 listed (none -> llvmpipe only). No cargo build/test yet.
+- 2026-12-05 00:00 CET worker2: Landlock ruleset around vulkaninfo: GPU dir only -> UHD 630 listed (none -> llvmpipe only). No cargo build/test yet (32e353a67 compiled nowhere yet).
