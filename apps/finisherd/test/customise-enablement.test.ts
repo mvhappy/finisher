@@ -126,7 +126,8 @@ describe("the offer filters", () => {
     const get = offeredContent(
       (req: { readonly id: string; readonly projectId?: string }) => Effect.sync(() => ((served += 1), { id: req.id })),
       (projectId, pluginId) => {
-        const o = offer.get(pluginId);
+        // Without a project, the server's offer: only `managed` narrows, and it forbids nothing here.
+        const o = projectId === undefined ? undefined : offer.get(pluginId);
         return o === undefined || o.offered ? Effect.void : Effect.fail({ code: "PLUGIN_NOT_ENABLED_FOR_PROJECT", details: { plugin: pluginId, projectId, by: o.narrowedBy[0]!.by } } as unknown as FinError);
       },
     );
@@ -134,7 +135,7 @@ describe("the offer filters", () => {
     expect(refused.code).toBe("PLUGIN_NOT_ENABLED_FOR_PROJECT");
     expect(refused.details).toEqual({ plugin: "@b/pack", projectId: P, by: "profile" });
     expect(served).toBe(0);
-    // Without a project the server's offer applies, as before.
+    // Without a project the server's offer applies (asked too, Task 11b).
     await Effect.runPromise(get({ id: "@b/pack" }));
     expect(served).toBe(1);
   });

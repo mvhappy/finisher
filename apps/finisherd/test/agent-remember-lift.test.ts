@@ -701,8 +701,8 @@ describe("agent migration 0017 (#678 review)", () => {
       { ruleId: "new", file: "rules" },
       { ruleId: "old", file: "rules" },
     ]);
-    // Readers from 23 since agent 0023 (8J Task 4 review); 0024 (8I Task 8) is additive.
-    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 24, minReaderVersion: 23 });
+    // Readers from 23 since agent 0023 (8J Task 4 review); 0024 (8I Task 8) is additive; 25 since agent 0025 (8J Task 12).
+    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 25, minReaderVersion: 25 });
     db.close();
   });
 });
@@ -711,7 +711,7 @@ describe("agent migration 0023 (8J Task 4 review, rollback)", () => {
   test("a_reader_at_22_is_refused: a server without M5 never opens a database whose agent jobs and remembered egress need it", async () => {
     const agent = CONTROL_CHAINS.get("agent")!;
     const core = CONTROL_CHAINS.get("core")!;
-    expect(agent).toMatchObject({ formatVersion: 24, minReaderVersion: 23 });
+    expect(agent).toMatchObject({ formatVersion: 25, minReaderVersion: 25 });
     const dir = mkdtempSync(join(tmpdir(), "agent-0023-"));
     try {
       await openControlStore(dir, { serverId: "sid-1", checkpoint: false }).close();
@@ -724,7 +724,7 @@ describe("agent migration 0023 (8J Task 4 review, rollback)", () => {
       } catch (e) {
         err = e;
       }
-      expect(err).toMatchObject({ code: "CONTROL_DB_TOO_NEW", details: { chains: [{ chain: "agent", minReaderVersion: 23, readerVersion: 22 }] } });
+      expect(err).toMatchObject({ code: "CONTROL_DB_TOO_NEW", details: { chains: [{ chain: "agent", minReaderVersion: 25, readerVersion: 22 }] } });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

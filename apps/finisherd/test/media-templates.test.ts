@@ -40,13 +40,14 @@ describe("media.templates", () => {
   test("templates_narrowed_by_project: a project lists only the packs it offers", async () => {
     const t = first("av1-web");
     const packs = () => Effect.succeed([{ id: "@acme/a", version: "1.0.0", ref: "@acme/a:web", template: t }, { id: "@acme/b", version: "1.0.0", ref: "@acme/b:web", template: t }]);
-    const asked: string[] = [];
-    const offered = (projectId: string) => Effect.sync(() => (asked.push(projectId), (id: string) => id !== "@acme/b"));
+    const asked: Array<string | undefined> = [];
+    // Without a project, the server-wide offer (`managed` alone, Task 11b): none forbids here.
+    const offered = (projectId: string | undefined) => Effect.sync(() => (asked.push(projectId), (id: string) => projectId === undefined || id !== "@acme/b"));
     const names = async (req: { projectId?: string }) => (await Effect.runPromise(templates({ packs, offered }, req))).templates.map((x) => x.name);
     expect(await names({ projectId: "01P00000000000000000000001" })).toEqual(["@acme/a:web"]);
-    // Without a project, every serving pack's, and the offer is not asked.
+    // Without a project, every pack the server offers.
     expect(await names({})).toEqual(["@acme/a:web", "@acme/b:web"]);
-    expect(asked).toEqual(["01P00000000000000000000001"]);
+    expect(asked).toEqual(["01P00000000000000000000001", undefined]);
   });
 
   test("templates_show_a_software_encoder", async () => {

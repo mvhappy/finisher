@@ -247,12 +247,7 @@ export class WarmPools {
     }
     // The family may refuse the job now (a plugin disabled or revoked while its process idled):
     // the worker goes, and the job never reaches it.
-    let refused: FinError | undefined;
-    try {
-      refused = family.usable?.(row);
-    } catch (err) {
-      refused = toFinError(err);
-    }
+    const refused = asked(() => family.usable?.(row));
     if (refused !== undefined) {
       this.#retire(w, "done");
       return noRun(refused, "exit");
@@ -396,6 +391,9 @@ export class WarmPools {
       if (w.pendingReads !== undefined) w.reads = await w.pendingReads;
       // The engine began closing (L1), or the worker was retired (`retireWarm`), meanwhile: no process.
       if (this.#unwanted(w)) return this.#drop(w);
+      // Or the family refused its key's job meanwhile (a plugin's hook stopped, 8I review): no process.
+      const refused = this.#refusal(w);
+      if (refused !== undefined) return void (this.#drop(w), e.dispatch(refused.id, { run: async () => noRun(refused.error, "exit"), release: () => {} }));
       const req = spawnRequest(w, e.kinds.familyEnv(w.family.family));
       w.proc = await e.d.host.spawn(w.group, req, (ev) => this.#onEvent(w, ev));
       // So too while the host spawned it (Windows: the ACL broker's grants come first, 6D review
@@ -404,6 +402,16 @@ export class WarmPools {
     } catch (err) {
       this.#gone(w, { reason: "spawnFailed", what: toFinError(err).message, stderrTail: "", lifetimeMs: 0 });
     }
+  }
+
+  /** The family's refusal of its key's queued job, asked again right before the spawn (as at the program's resolution). */
+  #refusal(w: Worker): { readonly id: string; readonly error: FinError } | undefined {
+    const e = this.#e;
+    const head = w.family.usable === undefined ? undefined : e.queue.warmHead(w.family.family, w.key, e.d.now());
+    const row = head === undefined ? undefined : e.d.store.row(head.id);
+    if (head === undefined || row === undefined) return undefined;
+    const error = asked(() => w.family.usable?.(row));
+    return error === undefined ? undefined : { id: head.id, error };
   }
 
   #unwanted(w: Worker): boolean {
@@ -578,5 +586,14 @@ export class WarmPools {
     await waitGone();
     // Their directories are gone when `close` returns (H2).
     while (this.#removals.size > 0) await Promise.allSettled([...this.#removals]);
+  }
+}
+
+/** A family's answer, its throw as the refusal. */
+function asked(check: () => FinError | undefined): FinError | undefined {
+  try {
+    return check();
+  } catch (err) {
+    return toFinError(err);
   }
 }

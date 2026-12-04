@@ -46,6 +46,15 @@ describe("audit details", () => {
     expect(auditDetailsValid("library.add", { folderId })).toBe(false);
   });
 
+  test("plugin_project_disable_takes_hooks_true (8I Task 11b)", () => {
+    const row = { rpc: "plugin.project.set", pluginId: "@acme/gate", projectId: "01P00000000000000000000001" };
+    expect(auditDetailsValid("plugin.project.disable", { ...row, hooks: true })).toBe(true);
+    expect(auditDetailsValid("plugin.project.disable", row)).toBe(true);
+    expect(auditDetailsValid("plugin.project.disable", { ...row, hooks: false })).toBe(false);
+    // Only that kind says `hooks`.
+    expect(auditDetailsValid("plugin.disable", { ...row, hooks: true })).toBe(false);
+  });
+
   test("plugin_and_registry_kinds_take_ids_a_version_and_a_risk_only", () => {
     const kinds = AUDIT_KINDS.filter((k) => k.startsWith("plugin.") || k.startsWith("registry."));
     expect(kinds).toEqual(expect.arrayContaining(["plugin.install", "plugin.update", "plugin.remove", "plugin.enable", "plugin.disable", "plugin.revoke", "plugin.grant", "registry.add", "registry.remove", "registry.trust", "registry.forget", "registry.verifyFail"]));

@@ -39,6 +39,7 @@ import { packOf } from "./definitions/names.ts";
 import { isQualified, packPromptEntries, type PromptProblem, promptRefusal, type PromptRoleOf, roleProblem, type Viewer } from "./definitions/prompts.ts";
 import { readAgentSettings } from "./settings.ts";
 import type { ProjectTrust } from "./rule-store.ts";
+import type { PromptRecord } from "./store-rows.ts";
 import { hashOf, NO_FILE } from "./trust.ts";
 
 export const PROMPTS_DIR = "prompts";
@@ -55,14 +56,19 @@ function invalid(source: string, field: string, reason: string, problem?: string
   throw promptRefusal({ source, field, reason, ...(problem === undefined ? {} : { problem }) });
 }
 
-/** A prompt decoded and checked (shape, parameters and template slots in Rust; its role and mode here); `INVALID_REQUEST` otherwise. */
-export function loadPrompt(raw: unknown, source: string, roleOf: PromptRoleOf): SavedPrompt {
+/** A prompt decoded and checked (shape, parameters and template slots in Rust; its role and mode here), with its RFC 8785 hash. */
+function loadPromptWithHash(raw: unknown, source: string, roleOf: PromptRoleOf): { readonly prompt: SavedPrompt; readonly sha256: string } {
   const parsed = parseSavedPrompt(JSON.stringify(raw) ?? "null");
   if (!parsed.ok) return invalid(source, parsed.field, parsed.message, parsed.reason);
   const p = parsed.definition as SavedPrompt;
   const bad = roleProblem(p, source, roleOf(undefined, p.role));
   if (bad !== undefined) throw promptRefusal(bad);
-  return p;
+  return { prompt: p, sha256: parsed.sha256 };
+}
+
+/** A prompt decoded and checked (shape, parameters and template slots in Rust; its role and mode here); `INVALID_REQUEST` otherwise. */
+export function loadPrompt(raw: unknown, source: string, roleOf: PromptRoleOf): SavedPrompt {
+  return loadPromptWithHash(raw, source, roleOf).prompt;
 }
 
 /** `value` as the parameter's typed string, or throws a reason (`required`, `notInt`, `outOfRange`, ...). */
@@ -150,11 +156,15 @@ function readJsonDir(dir: string): { readonly files: readonly FileRead[]; readon
 const manifestHash = (files: readonly FileRead[]) => (files.length === 0 ? NO_FILE : hashOf(Buffer.from(files.map((f) => `${f.file}\0${f.hash}`).join("\n"))));
 
 /** A file's prompt: it must read, load, and be named for its file. */
-function loadFile(f: FileRead, source: string, roleOf: PromptRoleOf): SavedPrompt {
+function loadFileWithHash(f: FileRead, source: string, roleOf: PromptRoleOf): { readonly prompt: SavedPrompt; readonly sha256: string } {
   if (f.json === undefined) invalid(source, "", f.invalid ?? "unreadable");
-  const p = loadPrompt(f.json, source, roleOf);
-  if (f.file !== `${p.name}.json`) invalid(source, "name", `must match the file name (${p.name}.json)`, "nameMismatch");
-  return p;
+  const loaded = loadPromptWithHash(f.json, source, roleOf);
+  if (f.file !== `${loaded.prompt.name}.json`) invalid(source, "name", `must match the file name (${loaded.prompt.name}.json)`, "nameMismatch");
+  return loaded;
+}
+
+function loadFile(f: FileRead, source: string, roleOf: PromptRoleOf): SavedPrompt {
+  return loadFileWithHash(f, source, roleOf).prompt;
 }
 
 // The layered view -----------------------------------------------------------------------------
@@ -214,6 +224,8 @@ interface Resolved {
   readonly listing: PromptListing;
   readonly names: ReadonlyMap<string, Hit>;
   readonly ids: ReadonlyMap<string, Hit>;
+  /** Each prompt's RFC 8785 canonical JSON SHA-256, keyed by its `id` (8J Task 12). */
+  readonly hashes: ReadonlyMap<string, string>;
   /** Pack prompts no short name reaches (a registry or developer pack's, or a clash), for `NAME_UNQUALIFIED`. */
   readonly unreached: readonly ListedSavedPrompt[];
 }
@@ -248,18 +260,22 @@ export class SavedPrompts {
     const bad: Array<{ source: string; name?: string; reason: string }> = [];
     const ignored: ListedSavedPrompt[] = [];
     const by = new Map<string, ListedSavedPrompt>();
+    const hashes = new Map<string, string>();
     const shadowed: Array<{ name: string; source: SavedPromptSource; by: SavedPromptSource }> = [];
-    const add = (p: SavedPrompt, source: SavedPromptSource) => {
+    const add = (p: SavedPrompt, sha256: string, source: SavedPromptSource) => {
       const held = by.get(p.name);
-      if (held === undefined) by.set(p.name, { ...p, id: p.name, source });
-      else if (source === "project") shadowed.push({ name: p.name, source, by: held.source });
+      if (held === undefined) {
+        by.set(p.name, { ...p, id: p.name, source });
+        hashes.set(p.name, sha256);
+      } else if (source === "project") shadowed.push({ name: p.name, source, by: held.source });
     };
     const { settings, error } = readAgentSettings(this.#d.serverData);
     if (error?.includes("savedPrompts") === true) bad.push({ source: "settings.json", reason: error });
     (settings.savedPrompts ?? []).forEach((raw, i) => {
       const name = typeof raw === "object" && raw !== null && typeof (raw as { name?: unknown }).name === "string" ? (raw as { name: string }).name.slice(0, 64) : undefined;
       try {
-        add(loadPrompt(raw, `settings.json agents.savedPrompts[${i}]`, this.#roleOf), "settings");
+        const { prompt: p, sha256 } = loadPromptWithHash(raw, `settings.json agents.savedPrompts[${i}]`, this.#roleOf);
+        add(p, sha256, "settings");
       } catch (e) {
         bad.push({ source: `settings.json agents.savedPrompts[${i}]`, ...(name === undefined ? {} : { name }), reason: firstLine((e as { details?: { reason?: string } }).details?.reason ?? e) });
       }
@@ -269,8 +285,8 @@ export class SavedPrompts {
     for (const f of project?.files ?? []) {
       const source = `${PROMPTS_DIR}/${f.file}`;
       try {
-        const p = loadFile(f, source, this.#roleOf);
-        if (project?.status === "trusted") add(p, "project");
+        const { prompt: p, sha256 } = loadFileWithHash(f, source, this.#roleOf);
+        if (project?.status === "trusted") add(p, sha256, "project");
         else ignored.push({ ...p, id: p.name, source: "project" });
       } catch (e) {
         bad.push({ source, reason: firstLine((e as { details?: { reason?: string } }).details?.reason ?? e) });
@@ -284,6 +300,7 @@ export class SavedPrompts {
     const ids = new Map<string, Hit>();
     for (const e of packs) {
       ids.set(e.listed.id, e.problem === undefined ? e.listed : { problem: e.problem });
+      hashes.set(e.listed.id, e.sha256);
       if (e.short) inBundle(e.listed.name, e);
     }
     const names = new Map<string, Hit>(by);
@@ -321,15 +338,11 @@ export class SavedPrompts {
       },
       names,
       ids,
+      hashes,
       unreached,
     };
   }
 
-  /**
-   * The prompt `name` for `projectId`: a short name by the clash order, or a pack's qualified id.
-   * `SAVED_PROMPT_UNKNOWN` when nothing has it, `NAME_UNQUALIFIED` for a short name only a
-   * registry or developer pack defines, and the prompt's own refusal when its role is missing.
-   */
   /**
    * The role a run of `p` starts with: a pack prompt's by its qualified id (its own pack's role
    * first, `PromptRoleOf`), so its local name never reaches another pack's or the bundle's; a
@@ -340,12 +353,16 @@ export class SavedPrompts {
     return this.#roleOf(packOf(p.id), p.role, viewer)?.id ?? p.role;
   }
 
-  find(projectId: string, name: string, viewer?: Viewer): ListedSavedPrompt {
+  /**
+   * The prompt `name` for `projectId`, with its `{id, sha256}` record for the session (agent 0025,
+   * 8J Task 12): a short name by the clash order, or a pack's qualified id.
+   */
+  findRecord(projectId: string, name: string, viewer?: Viewer): { readonly prompt: ListedSavedPrompt; readonly record: PromptRecord } {
     const r = this.#resolve(projectId, viewer);
     const hit = isQualified(name) ? r.ids.get(name) : r.names.get(name);
     if (hit !== undefined) {
       if ("problem" in hit) throw promptRefusal(hit.problem);
-      return hit;
+      return { prompt: hit, record: { id: hit.id, sha256: r.hashes.get(hit.id)! } };
     }
     const candidates = isQualified(name) ? [] : r.unreached.filter((p) => p.name === name).map((p) => p.id).sort();
     if (candidates.length > 0) {
@@ -356,6 +373,10 @@ export class SavedPrompts {
     const off = isQualified(name) ? [] : (this.#packs.heldOff?.("prompts", name) ?? []);
     const fix = off.length > 0 ? `an owner can enable ${off.join(" or ")} (fin plugin enable ${off[0]})` : "list them with `finisherd agent prompts`; a project's own load once a person trusts the project";
     throw finError("SAVED_PROMPT_UNKNOWN", `no saved prompt named ${name}`, { name, prompts: known }, fix);
+  }
+
+  find(projectId: string, name: string, viewer?: Viewer): ListedSavedPrompt {
+    return this.findRecord(projectId, name, viewer).prompt;
   }
 }
 

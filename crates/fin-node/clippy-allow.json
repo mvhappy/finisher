@@ -41,7 +41,7 @@
   },
   {
     "path": "tests/registry_host.rs",
-    "reason": "Builds temporary plugin store trees to test StoreChecks and validate_dir; never reads a library path."
+    "reason": "Builds temporary plugin store trees to test StoreChecks and validate_read; never reads a library path."
   },
   {
     "path": "src/svg_stage.rs",
