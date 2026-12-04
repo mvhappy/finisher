@@ -258,6 +258,17 @@ impl Broker {
         f(broker)
     }
 
+    /// How many handles the broker holds (tests: its copies of each spawn's ends are closed).
+    #[cfg(test)]
+    pub fn handle_count(&self) -> Option<u32> {
+        use windows_sys::Win32::System::Threading::GetProcessHandleCount;
+        let slot = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        let m = slot.as_ref()?;
+        let mut n = 0u32;
+        // SAFETY: a process handle we own (full access); `n` is a valid out-pointer.
+        (unsafe { GetProcessHandleCount(raw(&m.process), &mut n) } != 0).then_some(n)
+    }
+
     /// The broker's pid and image (tests).
     #[cfg(feature = "test-hooks")]
     pub fn current(&self) -> Option<(u32, PathBuf)> {

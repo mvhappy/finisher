@@ -6,11 +6,13 @@
 //!
 //! Both limits are checked on every call and before every item, queued ones included: a
 //! process flooding its output cannot hold a caller past its deadline, nor a descendant hold it
-//! past the grace. A reader that has finished has a finite queue, so it is drained whatever the
-//! grace says (only the deadline stops it), and a deadline that comes after the exit reports
-//! the end provisionally ([`Next::Exited`]): what the reader still delivers stays readable.
+//! past the grace. The deadline is a hard cutoff for the call, whether the process runs or has
+//! exited: once it has passed, nothing more is delivered by that call, and whatever is queued
+//! stays queued, in order, for a later call. A deadline that comes after the exit reports the end
+//! provisionally ([`Next::Exited`]). A reader that has finished has a finite queue, so the grace
+//! does not cut it off: a later call drains it.
 
-use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 /// How long output is still read after the process's exit was seen while the reader has not
@@ -27,9 +29,9 @@ pub(crate) enum Next<T> {
     /// The output has ended for good: the reader is gone, or the process exited and the grace
     /// passed with the reader still blocked (a descendant holds the pipe).
     Ended,
-    /// The deadline came after the process exited, before the reader finished and before the
-    /// grace ended: the output is reported ended now, but a later call can still read what the
-    /// reader delivers.
+    /// The deadline came after the process exited, before its output ended (the reader had not
+    /// finished, or its queue was not yet read): provisional, since a later call still reads what
+    /// is queued or still to come.
     Exited,
     /// The deadline passed with the process running.
     TimedOut,
@@ -56,14 +58,11 @@ pub(crate) fn next<T>(
             return Next::Ended;
         }
         if now >= deadline {
-            if exit_seen.is_none() {
-                return Next::TimedOut;
-            }
-            // Exited: what is already queued is still delivered, without waiting for more.
-            return match rx.try_recv() {
-                Ok(item) => Next::Item(item),
-                Err(TryRecvError::Disconnected) => Next::Ended,
-                Err(TryRecvError::Empty) => Next::Exited,
+            // A hard cutoff: nothing is taken from the queue past it, in either state.
+            return if exit_seen.is_some() {
+                Next::Exited
+            } else {
+                Next::TimedOut
             };
         }
         let mut until = deadline.min(now + POLL);
@@ -246,8 +245,13 @@ mod tests {
             Next::Item(7)
         );
         tx.send(8).unwrap();
+        // Past the deadline the queued item is not delivered; a later call gets it.
         assert_eq!(
             next(&rx, Instant::now(), &mut seen, || true, not_done),
+            Next::Exited
+        );
+        assert_eq!(
+            next(&rx, far(), &mut seen, || true, not_done),
             Next::Item(8)
         );
     }
@@ -300,5 +304,42 @@ mod tests {
             took < EXIT_GRACE + Duration::from_secs(1),
             "the flood held the caller {took:?}"
         );
+    }
+
+    /// The leader has exited and a descendant keeps the output busy: a deadline that passes
+    /// returns at once (provisionally), not after the grace.
+    #[test]
+    fn an_exited_leaders_busy_descendant_does_not_extend_the_deadline() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (rx, sender) = flood(Arc::clone(&stop));
+        let mut seen = None;
+        let t = Instant::now();
+        let r = skip_items(&rx, t + Duration::from_millis(50), &mut seen, || true);
+        let took = t.elapsed();
+        stop.store(true, Ordering::Relaxed);
+        drop(rx);
+        sender.join().unwrap();
+        assert_eq!(r, Next::Exited);
+        assert!(took < EXIT_GRACE, "the descendant held the caller {took:?}");
+    }
+
+    /// A finished reader with a large backlog past the deadline: the call returns at once, and
+    /// the next call still gets every queued item, in order, then the end.
+    #[test]
+    fn a_finished_readers_backlog_waits_past_the_deadline() {
+        let (tx, rx) = mpsc::channel();
+        for i in 0..100_000u32 {
+            tx.send(i).unwrap();
+        }
+        drop(tx);
+        let mut seen = None;
+        let past = Instant::now();
+        let t = Instant::now();
+        assert_eq!(next(&rx, past, &mut seen, || true, || true), Next::Exited);
+        assert!(t.elapsed() < Duration::from_millis(50), "{:?}", t.elapsed());
+        for i in 0..100_000u32 {
+            assert_eq!(next(&rx, far(), &mut seen, || true, || true), Next::Item(i));
+        }
+        assert_eq!(next(&rx, far(), &mut seen, || true, || true), Next::Ended);
     }
 }

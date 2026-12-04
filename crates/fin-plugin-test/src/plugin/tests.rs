@@ -1,0 +1,70 @@
+use super::*;
+
+fn need(req: &str) -> semver::VersionReq {
+    semver::VersionReq::parse(req).unwrap()
+}
+
+/// A fake `node` that answers `--version` with `v24.30.0` only when it runs as the plugin's
+/// launch runs it: in a process group of its own (a [`ProcessTree`]), not as std's `Command`
+/// starts it.
+#[cfg(unix)]
+#[test]
+fn the_version_probe_runs_as_the_plugin_launch_runs() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::TempDir::new().unwrap();
+    let node = dir.path().join("node");
+    std::fs::write(
+        &node,
+        "#!/bin/sh\n\
+         [ \"$(ps -o pgid= -p $$ | tr -d ' ')\" = \"$$\" ] && echo v24.30.0 || echo not-a-tree\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let node = absolute(&node).unwrap();
+    assert_eq!(check_node(&node, &need(">=24.22")).unwrap(), node);
+    let e = check_node(&node, &need(">=25")).unwrap_err();
+    assert!(e.message.contains("does not satisfy"), "{e:?}");
+}
+
+/// A `node` that never answers is given up on, and killed, within the bound.
+#[cfg(unix)]
+#[test]
+fn a_silent_node_is_not_awaited_forever() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::TempDir::new().unwrap();
+    let node = dir.path().join("node");
+    std::fs::write(&node, "#!/bin/sh\nexec sleep 60\n").unwrap();
+    std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let t = std::time::Instant::now();
+    let e = probe_version(&node, Duration::from_millis(300)).unwrap_err();
+    assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+    assert_eq!(e.kind(), io::ErrorKind::TimedOut, "{e:?}");
+}
+
+/// A `node.cmd` with a `node.cmd.exe` beside it: the probe runs `node.cmd` itself, the file the
+/// plugin later runs, never the `.exe` sibling std's `Command` would try first (here a copy of
+/// `cmd.exe`, which answers no version).
+#[cfg(windows)]
+#[test]
+fn the_version_probe_runs_the_batch_script_not_its_exe_sibling() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let node = dir.path().join("node.cmd");
+    std::fs::write(&node, "@echo v24.30.0\r\n").unwrap();
+    let root = std::env::var_os("SystemRoot").expect("SystemRoot");
+    let cmd = Path::new(&root).join("System32").join("cmd.exe");
+    std::fs::copy(&cmd, dir.path().join("node.cmd.exe")).unwrap();
+    let node = absolute(&node).unwrap();
+    assert_eq!(check_node(&node, &need(">=24.22")).unwrap(), node);
+}
+
+/// A plain `node.cmd` answers through the same launch path.
+#[cfg(windows)]
+#[test]
+fn the_version_probe_runs_a_batch_script() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let node = dir.path().join("node.cmd");
+    std::fs::write(&node, "@echo v24.30.0\r\n").unwrap();
+    let node = absolute(&node).unwrap();
+    assert_eq!(check_node(&node, &need(">=24.22")).unwrap(), node);
+    assert!(check_node(&node, &need(">=25")).is_err());
+}

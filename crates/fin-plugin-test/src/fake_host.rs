@@ -424,7 +424,10 @@ impl<'a> FakeHost<'a> {
             let event = p.recv(until);
             let now = Instant::now();
             match event {
-                None => {}
+                // Nothing by `until`, or a provisional end (the process exited, its output not
+                // yet): a checkpoint, never the job's end. The loop checks the cancel and the
+                // deadlines and reads on; only a final `Eof` is a crash.
+                None | Some(Event::Exited) => {}
                 Some(Event::Msg(WorkerMsg::Call {
                     id: call,
                     method,
@@ -487,3 +490,6 @@ impl<'a> FakeHost<'a> {
         run
     }
 }
+
+#[cfg(test)]
+mod tests;

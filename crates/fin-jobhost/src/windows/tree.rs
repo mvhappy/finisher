@@ -17,9 +17,18 @@
 //! for the `CreateProcessW` call, and the child is created with the broker as its parent and a
 //! handle list naming the three ([`super::spawn::create_in_broker`]). No handle of this process
 //! is ever inheritable, so a `std::process::Command` spawned on another thread meanwhile
-//! inherits none of them. Without a broker there is no spawn. The child is born in the broker's
+//! inherits none of them. Without a broker there is no spawn: the broker's prerequisites (an
+//! AppLocker policy that allows `cmd.exe`, and one slot of an outer Job's active-process limit)
+//! are Decision 10's deliberate cost, with no inheritable fallback. The child is born in the broker's
 //! Job and nested into its own Job before it runs; the process and thread handles are the ones
 //! `CreateProcessW` returned here, whoever the parent is.
+//!
+//! A console child is created with `CREATE_NO_WINDOW`, so it gets a hidden console of its own,
+//! and its `conhost.exe` is started from the child as the console attaches. The child's pipe
+//! ends are inheritable in the child (an inherited handle keeps its inheritance), so that
+//! console host can hold copies of them: while the console has a client, the child closing its
+//! own stdout does not end the pipe. The harness never relies on that EOF; it watches the
+//! child's exit while reading (`fin-plugin-test`'s drain).
 
 use std::ffi::OsStr;
 use std::io;

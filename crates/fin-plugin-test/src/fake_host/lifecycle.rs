@@ -29,13 +29,20 @@ impl FakeHost<'_> {
     ) -> Result<Hello, (&'static str, String)> {
         let h = match p.recv(deadline) {
             Some(Event::Msg(WorkerMsg::Hello(h))) => h,
-            Some(Event::Eof) => {
+            // `Exited` is provisional, but `hello`'s deadline is its limit: a process that has
+            // exited and sent no `hello` by then has crashed whatever it still has queued.
+            Some(e @ (Event::Eof | Event::Exited)) => {
                 // Its exit code if it comes by the deadline (at most 1 s): never past it.
                 let by = deadline.min(Instant::now() + Duration::from_secs(1));
                 let code = p.wait_exit_by(by).and_then(|s| s.code());
+                let when = if e == Event::Eof {
+                    "before hello"
+                } else {
+                    "and sent no hello by the deadline"
+                };
                 return Err((
                     "PLUGIN_CRASHED",
-                    format!("the process exited before hello (exit {code:?})"),
+                    format!("the process exited {when} (exit {code:?})"),
                 ));
             }
             None => {
@@ -91,6 +98,11 @@ impl FakeHost<'_> {
             return match p.recv(Instant::now() + SETTLE_WAIT) {
                 Some(Event::Msg(WorkerMsg::Ready {})) => Ok(()),
                 Some(Event::Unknown(t)) => Err(format!("a {t} message in place of ready")),
+                // The settle deadline is its limit: an exit with no `ready` by then.
+                Some(Event::Exited) => Err(format!(
+                    "the process exited with no ready within {} s of the job's end",
+                    SETTLE_WAIT.as_secs()
+                )),
                 Some(e) => Err(format!("{e:?} in place of ready")),
                 None => Err(format!(
                     "no ready within {} s of the job's end",

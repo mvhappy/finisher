@@ -87,18 +87,24 @@ pub fn roots(plugin_dir: &Path, dirs: &RunDirs) -> Vec<(Handle, PathBuf)> {
     r
 }
 
-/// The environment a plugin process gets: the allow-list, then the protocol, ONNX Runtime's
-/// telemetry switch, the roots of its handles and its temp.
-pub fn child_env(plugin_dir: &Path, dirs: &RunDirs) -> Vec<(OsString, OsString)> {
-    let tmp = dirs.tmp.as_path();
-    let mut env: Vec<(OsString, OsString)> = std::env::vars_os()
+/// The harness's variables on `childEnv`'s allow-list: what every process it starts gets (a
+/// plugin, and the Node version probe).
+pub fn base_env() -> Vec<(OsString, OsString)> {
+    std::env::vars_os()
         .filter(|(k, _)| {
             let k = k.to_string_lossy();
             ALLOWED.contains(&k.as_ref())
                 || k.starts_with("LC_")
                 || (cfg!(windows) && ALLOWED_WINDOWS.contains(&k.as_ref()))
         })
-        .collect();
+        .collect()
+}
+
+/// The environment a plugin process gets: the allow-list, then the protocol, ONNX Runtime's
+/// telemetry switch, the roots of its handles and its temp.
+pub fn child_env(plugin_dir: &Path, dirs: &RunDirs) -> Vec<(OsString, OsString)> {
+    let tmp = dirs.tmp.as_path();
+    let mut env = base_env();
     env.retain(|(k, _)| !["TMPDIR", "TEMP", "TMP"].contains(&k.to_string_lossy().as_ref()));
     env.push(("FIN_PLUGIN_PROTOCOL".into(), PLUGIN_PROTOCOL.into()));
     // ONNX Runtime's telemetry off, as `family.ts` sets it (#157): the SDK checks it before it
@@ -184,8 +190,12 @@ pub enum Event {
     /// A line that breaks the envelope (framing, `seq`, `v`, an unknown type, the shape of a
     /// known type, over 1 MiB): the process is killed, as the host kills it.
     Bad(String),
-    /// Stdout closed.
+    /// Stdout closed: final, every later call answers `Eof` too.
     Eof,
+    /// Provisional, never terminal: the call's deadline came after the process exited but
+    /// before its output ended. What is queued or still on its way stays readable by a later
+    /// call, which ends in a message, [`Event::Bad`] or [`Event::Eof`]. Never sent by the reader.
+    Exited,
 }
 
 /// Bounded queue depth for the stdin writer thread: enough for bursts of replies and a cancel
@@ -244,7 +254,17 @@ impl PluginProcess {
     }
 
     /// Takes over a started tree: its stdin writer, stdout reader and stderr threads.
-    fn from_tree(mut tree: ProcessTree, warm: bool) -> PluginProcess {
+    fn from_tree(tree: ProcessTree, warm: bool) -> PluginProcess {
+        PluginProcess::from_tree_with(tree, warm, Duration::ZERO)
+    }
+
+    /// [`PluginProcess::from_tree`] whose stdout reader waits `reader_delay` before it passes on
+    /// each event (tests: a reader descheduled at the wrong moment, made deterministic).
+    pub(crate) fn from_tree_with(
+        mut tree: ProcessTree,
+        warm: bool,
+        reader_delay: Duration,
+    ) -> PluginProcess {
         let stdin = tree.take_stdin().expect("piped stdin");
         let stdout = tree.take_stdout().expect("piped stdout");
         let stderr = tree.take_stderr().expect("piped stderr");
@@ -255,7 +275,7 @@ impl PluginProcess {
         let (tx, rx) = mpsc::channel();
         let reader_done = Arc::new(AtomicBool::new(false));
         let done_flag = Arc::clone(&reader_done);
-        std::thread::spawn(move || read_worker(stdout, &tx, &done_flag));
+        std::thread::spawn(move || read_worker(stdout, &tx, &done_flag, reader_delay));
         let lines = Arc::new(Mutex::new(Vec::new()));
         let kept = Arc::clone(&lines);
         std::thread::spawn(move || read_stderr(stderr, &kept));
@@ -326,10 +346,10 @@ impl PluginProcess {
     /// hold the call past it. Its exit is watched too: a stdout another process still holds
     /// open never reaches EOF, so once the exit is seen the output is read until the reader's
     /// EOF, for at most [`drain::EXIT_GRACE`] while the reader is blocked, and then
-    /// [`Event::Eof`] is reported, never a timeout. A deadline that comes after the exit, before
-    /// the reader finished, also answers `Eof`, but only for this call: a later one still reads
-    /// what the reader delivers. After any other `Eof`, or [`Event::Bad`], every call answers
-    /// `Eof`.
+    /// [`Event::Eof`] is reported, never a timeout. The deadline is a hard cutoff in either
+    /// state: past it nothing more is taken from the queue, and a process that has exited by
+    /// then answers [`Event::Exited`], which is provisional: a later call still reads what is
+    /// queued or still to come. After `Eof` or [`Event::Bad`], every call answers `Eof`.
     pub fn recv(&mut self, deadline: Instant) -> Option<Event> {
         if self.ended {
             return Some(Event::Eof);
@@ -356,7 +376,7 @@ impl PluginProcess {
                     self.ended = true;
                     return Some(Event::Eof);
                 }
-                Next::Exited => return Some(Event::Eof),
+                Next::Exited => return Some(Event::Exited),
                 Next::TimedOut => return None,
             }
         }
@@ -453,7 +473,7 @@ fn write_worker(mut stdin: ChildStdin, rx: Receiver<Vec<u8>>, dead: &AtomicBool)
 
 /// Decodes stdout into events; `done` is set just before the last one (EOF or a bad line) is
 /// sent.
-fn read_worker(stdout: impl Read, tx: &mpsc::Sender<Event>, done: &AtomicBool) {
+fn read_worker(stdout: impl Read, tx: &mpsc::Sender<Event>, done: &AtomicBool, delay: Duration) {
     let mut r = BufReader::new(stdout);
     let mut buf = Vec::new();
     let mut seq = 1;
@@ -480,6 +500,9 @@ fn read_worker(stdout: impl Read, tx: &mpsc::Sender<Event>, done: &AtomicBool) {
             Ok(Line::Eof) | Err(_) => Event::Eof,
         };
         seq += 1;
+        if !delay.is_zero() {
+            std::thread::sleep(delay);
+        }
         let last = matches!(event, Event::Eof | Event::Bad(_));
         if last {
             done.store(true, Ordering::Release);

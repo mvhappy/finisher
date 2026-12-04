@@ -2,8 +2,12 @@
 //! program its runtime runs on this host (spec §3.2): a `native` plugin's executable for this
 //! platform, or a `node` plugin's bundled `.mjs` under Node's permission flags.
 
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::sync::mpsc;
+use std::time::Duration;
+
+use fin_jobhost::{ProcessTree, TreeCommand};
 
 use fin_plugin_api::{
     Manifest, PackageFiles, Platform, PluginKind, Runtime, StructuralChecks, ValidateCtx, host_api,
@@ -229,10 +233,18 @@ fn native(
     Ok(Program::Native { exe })
 }
 
+/// How long `node --version` may take.
+const VERSION_WAIT: Duration = Duration::from_secs(10);
+/// The most of its output read.
+const VERSION_BYTES: u64 = 4096;
+
 /// Node's absolute path, once it runs and its version satisfies the manifest's
 /// `runtime.node`. The path is found once, with [`fin_jobhost::resolve_program`] (a bare name on
 /// `PATH`, never in the current directory), and is the file both validated here and spawned
 /// later, so a different `node` (one in the working directory, say) can never run in its place.
+/// The version probe starts through [`ProcessTree`], as the plugin does, so it runs that exact
+/// pathname: std's `Command` would try a `.exe` sibling first on Windows (`node.cmd.exe` before
+/// `node.cmd`).
 fn check_node(node: &Path, need: &semver::VersionReq) -> Result<PathBuf, HarnessError> {
     let unavailable = |reason: &str, message: String| {
         HarnessError::new("PLUGIN_RUNTIME_UNAVAILABLE", message)
@@ -245,11 +257,7 @@ fn check_node(node: &Path, need: &semver::VersionReq) -> Result<PathBuf, Harness
             .fix("install Node or pass its path with --node")
     };
     let node = fin_jobhost::resolve_program(node).map_err(not_found)?;
-    let out = Command::new(&node)
-        .arg("--version")
-        .output()
-        .map_err(not_found)?;
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = probe_version(&node, VERSION_WAIT).map_err(not_found)?;
     let version = semver::Version::parse(text.trim().trim_start_matches('v')).map_err(|_| {
         unavailable(
             "version",
@@ -265,3 +273,43 @@ fn check_node(node: &Path, need: &semver::VersionReq) -> Result<PathBuf, Harness
     }
     Ok(node)
 }
+
+/// `<node> --version`'s stdout (at most [`VERSION_BYTES`]), started as a plugin is started (a
+/// [`TreeCommand`] with the plugin's base environment, in a kill domain of its own) and read for
+/// at most `wait`; the process and anything it started are then killed and reaped.
+fn probe_version(node: &Path, wait: Duration) -> io::Result<String> {
+    let cmd = TreeCommand {
+        program: node.to_path_buf(),
+        args: vec!["--version".into()],
+        env: crate::process::base_env(),
+        cwd: std::env::temp_dir(),
+    };
+    let mut tree = ProcessTree::spawn(&cmd)?;
+    drop(tree.take_stdin());
+    drop(tree.take_stderr());
+    let stdout = tree
+        .take_stdout()
+        .ok_or_else(|| io::Error::other("no stdout"))?;
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let r = stdout
+            .take(VERSION_BYTES)
+            .read_to_end(&mut buf)
+            .map(|_| buf);
+        let _ = tx.send(r);
+    });
+    let read = rx.recv_timeout(wait);
+    // Ends it (and its descendants) whether or not it answered; the reader thread then sees EOF.
+    let _ = tree.kill();
+    match read {
+        Ok(r) => r.map(|b| String::from_utf8_lossy(&b).into_owned()),
+        Err(_) => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("no answer to --version within {wait:?}"),
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests;

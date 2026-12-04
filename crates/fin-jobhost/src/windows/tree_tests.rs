@@ -250,9 +250,17 @@ fn a_batch_script_in_a_spaced_folder_gets_its_arguments_whole() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn FreeConsole() -> i32;
+}
+
 /// The helper [`a_live_child_closing_stdout_ends_it_in_eof`] runs: with
-/// `FIN_TREE_CLOSE_STDOUT` set it closes its stdout handle (`CloseHandle` on the standard
-/// output handle, not a C runtime descriptor) and sleeps. Without it it does nothing.
+/// `FIN_TREE_CLOSE_STDOUT` set it leaves its console, closes its stdout handle (`CloseHandle` on
+/// the standard output handle, not a C runtime descriptor) and sleeps. Without it it does
+/// nothing. Leaving the console ends its hidden console's `conhost.exe` (it is the only client),
+/// which was started from it with its inheritable handles, the pipe ends included (see the
+/// module docs of [`super`]); its own handle is then the last copy.
 #[test]
 fn close_stdout_helper() {
     use std::io::Write as _;
@@ -262,13 +270,16 @@ fn close_stdout_helper() {
     }
     let out = std::io::stdout();
     out.lock().flush().unwrap();
+    // SAFETY: detaches this process from its console; nothing here uses the console after.
+    unsafe { FreeConsole() };
     // SAFETY: the process's standard output handle, closed once; nothing writes to it after.
     unsafe { windows_sys::Win32::Foundation::CloseHandle(out.as_raw_handle() as HANDLE) };
     std::thread::sleep(Duration::from_secs(30));
 }
 
-/// A child that closes its only copy of the stdout write end ends our stdout in EOF while it
-/// still runs: no other copy exists (none in this process, none left in the broker).
+/// A child that closes its only copy of the stdout write end (having left its console, whose
+/// host holds copies too) ends our stdout in EOF while it still runs: no other copy exists (none
+/// in this process, none left in the broker).
 #[test]
 fn a_live_child_closing_stdout_ends_it_in_eof() {
     let mut env = base_env();
@@ -363,4 +374,25 @@ fn concurrent_std_spawns_inherit_no_tree_pipe() {
     if let Err(p) = result {
         std::panic::resume_unwind(p);
     }
+}
+
+/// The broker keeps none of the ends it passes on: its handle count is the same after many
+/// spawns (each puts three inheritable copies in it and closes them after `CreateProcessW`).
+#[test]
+fn the_broker_keeps_no_copy_of_a_spawns_ends() {
+    let run = || {
+        let mut tree = crate::ProcessTree::spawn(&cmd_exe(&["/d", "/c", "exit", "0"])).unwrap();
+        tree.kill().unwrap();
+    };
+    run();
+    let broker = &shared().unwrap().broker;
+    let before = broker.handle_count().expect("a broker");
+    for _ in 0..20 {
+        run();
+    }
+    let after = broker.handle_count().expect("a broker");
+    assert_eq!(
+        before, after,
+        "the broker's handle count grew over 20 spawns"
+    );
 }
