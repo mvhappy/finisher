@@ -16,11 +16,10 @@ mod luts;
 mod params;
 mod transitions;
 
+use fin_core::params::lookup::PinnedRole as CorePinnedRole;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-
-pub use fin_core::params::lookup::PinnedRole;
 
 pub use effects::{EffectBounds, EffectContribution};
 pub use generators::GeneratorContribution;
@@ -30,6 +29,38 @@ pub use transitions::TransitionContribution;
 
 use crate::contribution::ContributionKind;
 use crate::manifest::PluginId;
+
+/// What a pinned pack kind is used as (a pin's `kinds[].role`); only an effect has the kernel's
+/// `enabled` switch. A mirror of `fin-core`'s `PinnedRole` (the SDK makes no `fin_core` type
+/// reachable): the same variants and wire form, kept equal by the exhaustive [`From`]s below (a
+/// new variant there does not compile here) and `pinned_role_*`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum PinnedRole {
+    Effect,
+    Transition,
+    Generator,
+}
+
+impl From<CorePinnedRole> for PinnedRole {
+    fn from(r: CorePinnedRole) -> Self {
+        match r {
+            CorePinnedRole::Effect => Self::Effect,
+            CorePinnedRole::Transition => Self::Transition,
+            CorePinnedRole::Generator => Self::Generator,
+        }
+    }
+}
+
+impl From<PinnedRole> for CorePinnedRole {
+    fn from(r: PinnedRole) -> Self {
+        match r {
+            PinnedRole::Effect => Self::Effect,
+            PinnedRole::Transition => Self::Transition,
+            PinnedRole::Generator => Self::Generator,
+        }
+    }
+}
 
 /// The most entries a shader entry's `passes` may list (pl §10.4; checked by stage validation).
 pub const MAX_STAGE_PASSES: usize = 8;
@@ -201,5 +232,29 @@ impl MediaContributions {
             v.push((ContributionKind::Generators, i, e));
         }
         v
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pinned_role_has_the_wire_form_of_fin_cores_pinned_role() {
+        for r in [
+            CorePinnedRole::Effect,
+            CorePinnedRole::Transition,
+            CorePinnedRole::Generator,
+        ] {
+            let mirror = PinnedRole::from(r);
+            assert_eq!(
+                serde_json::to_value(mirror).unwrap(),
+                serde_json::to_value(r).unwrap()
+            );
+            let back: PinnedRole =
+                serde_json::from_value(serde_json::to_value(r).unwrap()).unwrap();
+            assert_eq!(back, mirror);
+            assert_eq!(CorePinnedRole::from(mirror), r);
+        }
     }
 }

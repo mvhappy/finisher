@@ -4,9 +4,8 @@
 
 use std::cell::RefCell;
 
-use fin_core::params::lookup::PinnedRole;
 use fin_core::params::{ParamType, Scope};
-use fin_plugin_api::manifest::media::PackParam;
+use fin_plugin_api::manifest::media::{PackParam, PinnedRole};
 use fin_plugin_api::{
     ContentChecks, ContributionKind, FeatureId, Invalid, Manifest, SourceClass, StructuralChecks,
     ValidateCtx,

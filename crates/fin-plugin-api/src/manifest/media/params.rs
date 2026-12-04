@@ -8,10 +8,11 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use fin_core::model::ParamValue;
-use fin_core::params::lookup::PinnedRole;
 use fin_core::params::{DefaultValue, ParamSpec, ParamType, Scope};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+
+use super::PinnedRole;
 
 /// The longest parameter name, in bytes (`fin-core`'s structural limit for kind parameters).
 pub const MAX_PACK_PARAM_NAME_BYTES: usize = 64;
@@ -117,7 +118,7 @@ impl PackParam {
             default: self.default_value(&spec)?,
             ..spec
         };
-        fin_core::params::lookup::check_pack_spec(kind, role, &spec).map_err(|e| {
+        fin_core::params::lookup::check_pack_spec(kind, role.into(), &spec).map_err(|e| {
             let reason = match e.details.get("reason").and_then(|r| r.as_str()) {
                 Some("paramScope") => "paramScope",
                 Some("paramName" | "paramReserved") => "paramName",
