@@ -3,7 +3,7 @@
 // path rooted with no drive (`\`, `/`, `/auth.json`) names the root of the CLI cwd's drive; Claude
 // Code's `P` maps `/x/…` to `X:\…` (Codex does not); a drive-relative path (`C:foo`) names the CLI
 // process's own cwd on that drive, which finisherd cannot know; a UNC or device one
-// (`\\localhost\c$`, `\\?\C:`) any local file. On a simulated Windows host
+// (`\\localhost\c$`, `\\?\C:`) and an NT object-namespace one (`\??\…`) any local file. On a simulated Windows host
 // (`support/virtual-fs.ts`, finisherd's own drive `D:`), every form that reaches a CLI home by an
 // oracle of its own is denied, for every tool the `cliHome` rule covers and in both modes, from a
 // cwd on `C:` and on `D:`; a Windows path that truly stays out of the home is allowed.
@@ -17,6 +17,8 @@ import { virtualFs } from "./support/virtual-fs.ts";
 const HOME = "C:\\Users\\u";
 /** A Claude config dir (`CLAUDE_CONFIG_DIR`) whose path reads as `P`'s `/d/` shorthand when re-spelled. */
 const CFG = "C:\\d\\cfg";
+/** A config dir on `D:` whose path reads as `P`'s `/e/` shorthand (a drive with no home state) when re-spelled. */
+const CFG_D_DIR = "D:\\e\\cfg";
 const WS_C = "C:\\proj\\workspace\\S1";
 const WS_D = "D:\\work\\S2";
 
@@ -33,6 +35,12 @@ const ENV = onDrive(
     [`${HOME}\\.codex\\auth.json`]: "file",
     [`${HOME}\\notes.txt`]: "file",
     [`${CFG}\\.credentials.json`]: "file",
+    [`${CFG_D_DIR}\\.credentials.json`]: "file",
+    // Junctions into the homes, on both drives: a search rooted at one walks the home.
+    "C:\\q": { link: `${HOME}\\.codex` },
+    "C:\\p": { link: `${HOME}\\.claude` },
+    "D:\\q": { link: `${HOME}\\.codex` },
+    "D:\\p": { link: `${HOME}\\.claude` },
     "C:\\d\\docs\\a.txt": "file",
     [`${WS_C}\\a.txt`]: "file",
     [`${WS_C}\\sub\\b.txt`]: "file",
@@ -62,9 +70,11 @@ interface Setup {
   readonly homes: { readonly unconfined: readonly string[]; readonly confined: readonly string[] };
 }
 const DEFAULT: Setup = { name: "cwd C:", ws: WS_C, vars: { USERPROFILE: HOME }, homes: { unconfined: [`${HOME}\\.claude`, `${HOME}\\.codex`, `${HOME}\\.claude.json`], confined: [`${HOME}\\.claude`, `${HOME}\\.claude.json`] } };
+const DEFAULT_D: Setup = { ...DEFAULT, name: "cwd D:", ws: WS_D };
 const cfg = (name: string, ws: string): Setup => ({ name, ws, vars: { USERPROFILE: HOME, CLAUDE_CONFIG_DIR: CFG }, homes: { unconfined: [`${HOME}\\.claude`, `${HOME}\\.codex`, `${HOME}\\.claude.json`, CFG], confined: [CFG] } });
 const CFG_C = cfg("cwd C:, config dir C:\\d\\cfg", WS_C);
 const CFG_D = cfg("cwd D:, config dir C:\\d\\cfg", WS_D);
+const CFG_DD: Setup = { name: "cwd D:, config dir D:\\e\\cfg", ws: WS_D, vars: { USERPROFILE: HOME, CLAUDE_CONFIG_DIR: CFG_D_DIR }, homes: { unconfined: [...DEFAULT.homes.unconfined, CFG_D_DIR], confined: [CFG_D_DIR] } };
 
 const rules = async (s: Setup): Promise<["confined" | "unconfined", CliHomeRule][]> => {
   const base = cliHomeRule((await resolveCliHome("claudeCode", "win32", s.vars, realpathAsync))!, s.ws, "win32");
@@ -85,6 +95,9 @@ const below = (p: string, dir: string) => lower(p) === lower(dir) || lower(p).st
 function kernelOpens(t: string, cwd: string): Opened {
   // UNC and device paths (`\\server\share`, `\\localhost\c$`, `\\?\`, `\\.\`) can name any local file.
   if (/^[\\/]{2}/.test(t)) return "anywhere";
+  // The NT object namespace (`\??\`, passed to the object manager as written; Claude Code's own
+  // device test takes either separator): `\??\UNC\…`, `\??\GLOBALROOT\Device\…`, a volume GUID.
+  if (/^[\\/]\?\?(?:[\\/]|$)/.test(t)) return "anywhere";
   // Drive-relative: that drive's current folder in the CLI process, unknown here.
   if (/^[A-Za-z]:(?![\\/])/.test(t)) return "anywhere";
   // Rooted with no drive: the root of the cwd's drive.
@@ -102,10 +115,32 @@ function claudeOpens(raw: string, cwd: string): Opened {
 /** Codex 0.167.0's patch path: as written (no trim, no `~`, no `/x/` shorthand), against the cwd. */
 const codexOpens = (raw: string, cwd: string): Opened => kernelOpens(raw, cwd);
 
-const inHome = (p: Opened, homes: readonly string[]) => p === "anywhere" || homes.some((h) => below(p, h));
-const aboveOrIn = (p: Opened, homes: readonly string[]) => p === "anywhere" || homes.some((h) => below(p, h) || below(h, p));
-/** A Glob pattern's search root: the pattern resolved whole as `P` does, then its folders before the first wildcard segment (with none, its `dirname`). */
-function globFrom(pattern: string, base: string): Opened {
+/** Where Windows lands `p`: through a junction on the way, when it exists. */
+const landed = (p: string): string => {
+  try {
+    return ENV.realpath(p);
+  } catch {
+    return p;
+  }
+};
+const inHome = (p: Opened, homes: readonly string[]) => p === "anywhere" || homes.some((h) => below(p, h) || below(landed(p), h));
+const aboveOrIn = (p: Opened, homes: readonly string[]) => p === "anywhere" || homes.some((h) => below(p, h) || below(h, p) || below(landed(p), h) || below(h, landed(p)));
+/**
+ * A Glob pattern's search root as Claude Code 2.1.327 takes it (`V6r`; 2.1.336 `wls`). A pattern
+ * Windows calls absolute as written has its own root, cut from its text before anything resolves
+ * it: with no `*`, `?`, `[` or `{`, its `dirname`; else its text before the last `/` or `\`
+ * ahead of the first of those, that separator dropped (`/` if nothing is left, a bare drive's
+ * root); then `P` opens the cut text, from the CLI's cwd. Any other pattern is searched below
+ * `base`: resolved whole as `P` would, up to its first wildcard segment (a drive-relative one is anywhere).
+ */
+function globFrom(pattern: string, base: string, cwd: string = base): Opened {
+  if (win32.isAbsolute(pattern)) {
+    const wild = /[*?[{]/.exec(pattern);
+    if (wild === null) return claudeOpens(win32.dirname(pattern), cwd);
+    const before = pattern.slice(0, wild.index);
+    const cut = before.slice(0, Math.max(before.lastIndexOf("/"), before.lastIndexOf("\\")));
+    return claudeOpens(cut === "" ? "/" : /^[A-Za-z]:$/.test(cut) ? `${cut}\\` : cut, cwd);
+  }
   const abs = claudeOpens(pattern, base);
   if (abs === "anywhere") return abs;
   const segs = abs.split("\\");
@@ -134,7 +169,7 @@ function oracleReaches(tool: string, input: Record<string, unknown>, cwd: string
     case "Glob": {
       const base = input.path === undefined ? cwd : claudeOpens(s(input.path), cwd);
       if (aboveOrIn(base, homes)) return true;
-      return aboveOrIn(globFrom(s(input.pattern), base as string), homes);
+      return aboveOrIn(globFrom(s(input.pattern), base as string, cwd), homes);
     }
     default:
       return false;
@@ -157,8 +192,15 @@ const FILES = [
   "//?/C:/Users/u/.claude/.credentials.json",
   "\\\\.\\C:\\Users\\u\\.claude.json",
   "\\\\?\\UNC\\localhost\\c$\\Users\\u\\.claude\\.credentials.json",
+  // The NT object namespace (#228 review B2): a disk partition, a share, a device, a volume GUID.
+  "\\??\\Harddisk0Partition3\\Users\\u\\.claude\\.credentials.json",
+  "\\??\\UNC\\localhost\\c$\\Users\\u\\.claude\\.credentials.json",
+  "\\??\\GLOBALROOT\\Device\\HarddiskVolume3\\Users\\u\\.codex\\auth.json",
+  "\\??\\Volume{01234567-89ab-cdef-0123-456789abcdef}\\Users\\u\\.claude\\.credentials.json",
+  "\\??\\C:\\Users\\u\\.claude.json",
+  "/??/C:/Users/u/.claude/.credentials.json",
 ];
-const ROOTS = ["\\", "/", "\\Users", "/Users/u", "\\Users\\u\\.claude", "C:", "C:.", "C:..", "\\\\localhost\\c$", "//localhost/c$/Users", "\\\\?\\C:\\", "\\\\.\\C:"];
+const ROOTS = ["\\", "/", "\\Users", "/Users/u", "\\Users\\u\\.claude", "C:", "C:.", "C:..", "\\\\localhost\\c$", "//localhost/c$/Users", "\\\\?\\C:\\", "\\\\.\\C:", "\\??\\C:\\", "\\??\\UNC\\localhost\\c$", "\\??\\GLOBALROOT\\Device\\HarddiskVolume3", "/??/Volume{01234567-89ab-cdef-0123-456789abcdef}/Users"];
 const PATTERNS = [
   "/auth.json",
   "\\auth.json",
@@ -205,9 +247,16 @@ const REACHING: [Setup, Req[]][] = [
   // A pattern's root as `P` reads the whole pattern (review of 9b60f8daf, item 1): from `C:`, `\d\…`
   // is `C:\d\…`, never the `/d/` shorthand's `D:\…`.
   // Codex reads `/d/cfg/x` as `C:\d\cfg\x` (no shorthand), where `P` would read `D:\cfg\x`.
-  [CFG_C, [...globs(["\\d\\cfg\\*", "\\d\\**\\*.json", "\\d\\cfg\\.credentials.json", "\\d\\*\\.credentials.json"], WS_C), ...both("\\d\\cfg\\.credentials.json"), ...writesOf("/c/d/cfg/x"), ...patchesOf("/d/cfg/x")]],
-  // From `D:`, `/c/…` is `C:\…` (`P`'s shorthand), never `D:\c\…`.
-  [CFG_D, [...globs(["/c/d/cfg/*", "/c/**/.credentials.json", "/c/*/u/.claude/*", "/c/d/cfg/.credentials.json", "/c/", "C:/**/auth.json"], WS_D), ...both("C:\\d\\cfg\\x")]],
+  // Claude Code's Glob cuts an absolute pattern before `P` reads it, dropping the separator (review
+  // of b3f4bbcef, B1): `/d/*` and `/d/x` search `/d`, which is `C:\d` from `C:`, above the config dir.
+  [CFG_C, [...globs(["\\d\\cfg\\*", "\\d\\**\\*.json", "\\d\\cfg\\.credentials.json", "\\d\\*\\.credentials.json", "/d/*", "/d/*.txt", "/d/**/x", "/d/**/.credentials.json", "/d/x", "/d/.credentials.json"], WS_C), ...both("\\d\\cfg\\.credentials.json"), ...writesOf("/c/d/cfg/x"), ...patchesOf("/d/cfg/x")]],
+  // From `D:`, `/c/…` with more after it is `C:\…` (`P`'s shorthand), never `D:\c\…`.
+  [CFG_D, [...globs(["/c/d/cfg/*", "/c/d/cfg/.credentials.json", "C:/**/auth.json"], WS_D), ...both("C:\\d\\cfg\\x")]],
+  // The same from `D:`: `/e/*` and `/e/x` search `D:\e`, above a config dir `D:\e\cfg`.
+  [CFG_DD, [...globs(["/e/*", "/e/**/x", "/e/**/.credentials.json", "/e/x", "/e/.credentials.json"], WS_D)]],
+  // A junction `\q` into `~\.codex` (`\p` into `~\.claude`), on the cwd's drive: `/q/…` searches it.
+  [DEFAULT, globs(["/q/**/auth.json", "/q/*", "/q/auth.json", "/p/**/.credentials.json", "/p/*", "/p/.credentials.json"], WS_C)],
+  [DEFAULT_D, globs(["/q/**/auth.json", "/q/*", "/q/auth.json", "/p/**/.credentials.json", "/p/*", "/p/.credentials.json"], WS_D)],
 ];
 /** Each setup with Windows paths that stay out of every home, rooted or not (item 2: a drive's root keeps its separator). */
 const ALLOWED: [Setup, Req[]][] = [
@@ -230,8 +279,9 @@ const ALLOWED: [Setup, Req[]][] = [
       ["Glob", { pattern: "*", path: "\\proj" }],
     ],
   ],
-  [CFG_C, [["Glob", { pattern: "/d/*.txt" }], ["Glob", { pattern: "/d/docs/*.txt" }], ["Glob", { pattern: "\\d\\docs\\*.txt" }], ["Glob", { pattern: "\\d\\docs\\a.txt" }], ["Glob", { pattern: "D:/*.txt" }], ["Read", { file_path: "/d/docs/a.txt" }]]],
-  [CFG_D, [["Glob", { pattern: "D:/*.txt" }], ["Glob", { pattern: "D:\\work\\S2\\*.txt" }], ["Glob", { pattern: "\\d\\docs\\*.txt" }], ["Glob", { pattern: "/d/docs/*.txt" }], ["Glob", { pattern: "*.txt" }], patch("\\d\\docs\\a.txt"), patch("a.txt", "/work/S2/b.txt")]],
+  [CFG_C, [["Glob", { pattern: "/d/docs/*.txt" }], ["Glob", { pattern: "\\d\\docs\\*.txt" }], ["Glob", { pattern: "\\d\\docs\\a.txt" }], ["Glob", { pattern: "D:/*.txt" }], ["Read", { file_path: "/d/docs/a.txt" }]]],
+  // From `D:`, `/c/` (no wildcard) searches its `dirname` `/`, and `/c/**` `/c`: both on `D:`.
+  [CFG_D, [["Glob", { pattern: "/c/" }], ["Glob", { pattern: "/c/**/.credentials.json" }], ["Glob", { pattern: "D:/*.txt" }], ["Glob", { pattern: "D:\\work\\S2\\*.txt" }], ["Glob", { pattern: "\\d\\docs\\*.txt" }], ["Glob", { pattern: "/d/docs/*.txt" }], ["Glob", { pattern: "*.txt" }], patch("\\d\\docs\\a.txt"), patch("a.txt", "/work/S2/b.txt")]],
 ];
 
 describe("Windows: root-relative, drive-relative and UNC/device paths reach the home (#228)", () => {
@@ -271,12 +321,16 @@ describe("Windows: root-relative, drive-relative and UNC/device paths reach the 
     expect(wrong).toEqual([]);
   });
 
-  test("the oracle resolves a pattern whole, as `P` does: the `/x/` shorthand is a drive, `\\x\\` a folder", () => {
+  test("the oracle cuts an absolute pattern as Claude Code's Glob does, then opens it as `P` does", () => {
     expect(globFrom("\\d\\docs\\*.txt", WS_C)).toBe("C:\\d\\docs");
-    expect(globFrom("/d/*.txt", WS_C)).toBe("D:\\");
+    // The cut drops the separator, so the `/x/` shorthand needs a folder after it.
+    expect(globFrom("/d/*.txt", WS_C)).toBe("C:\\d");
+    expect(globFrom("/d/x", WS_C)).toBe("C:\\d");
+    expect(globFrom("/d//*.txt", WS_C)).toBe("D:\\");
     expect(globFrom("/c/d/cfg/*", WS_D)).toBe("C:\\d\\cfg");
     expect(globFrom("D:/*.txt", WS_C)).toBe("D:\\");
-    expect(globFrom("/c/", WS_D)).toBe("C:\\");
+    expect(globFrom("/*.txt", WS_D)).toBe("D:\\");
+    expect(globFrom("/c/", WS_D)).toBe("D:\\");
     // Codex reads no shorthand: `/c/x` is on the cwd's drive.
     expect(codexOpens("/c/x", WS_D)).toBe("D:\\c\\x");
   });
@@ -292,6 +346,9 @@ describe("Windows: root-relative, drive-relative and UNC/device paths reach the 
     for (const cwd of ["\\\\?\\C:\\proj\\workspace\\S1", "\\\\.\\C:\\proj\\workspace\\S1", "\\\\?\\UNC\\srv\\share\\w", "\\proj\\workspace\\S1"]) {
       for (const raw of ["\\", "/", "\\proj\\workspace\\S1\\a.txt", "/x"]) expect(spell(raw, cwd, HOME, ENV), `${cwd} ${raw}`).toBeNull();
     }
+    // The NT object namespace's roots, without `\??\`, are refused by form.
+    const forms = ["\\Device\\HarddiskVolume3\\Users\\u\\.claude\\.credentials.json", "/device/HarddiskVolume3/Users", "\\GLOBALROOT\\Device\\HarddiskVolume3", "\\GLOBAL??\\C:\\Users\\u\\.claude.json", "/DosDevices/C:/Users/u/.codex/auth.json", "\\dosdevices"];
+    for (const raw of forms) expect(spell(raw, WS_C, HOME, ENV), raw).toBeNull();
     // A share cwd still has one: `\x` opens on that share.
     expect(cliResolve("\\x", "\\\\srv\\share\\w", HOME, ENV)).toBe("\\\\srv\\share\\x");
   });

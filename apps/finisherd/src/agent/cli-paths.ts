@@ -36,10 +36,12 @@
 //    **On Windows** (review 7D-3 S2), where sessions run `direct` and this check is
 //    the only guard: UNC and device paths (`\\server\…`, `\\localhost\c$\…`, `\\?\`, `\\.\`),
 //    drive-relative ones (`C:foo`), a component ending in a dot or a space, NTFS stream syntax
-//    (`:` past the drive: `::$DATA`, `:stream`) and 8.3 short names (`~<digit>`); a Glob
-//    pattern in any of those forms (`globRootText`). A path rooted with no drive (`\`, `/x`) is
+//    (`:` past the drive: `::$DATA`, `:stream`), 8.3 short names (`PROGRA~1`), the NT object
+//    namespace (a `?` or `*` in a path: `\??\…`; `\Device\`, `\GLOBALROOT\`, `\DosDevices\`); a
+//    Glob pattern in any of those forms (`globRootText`). A path rooted with no drive (`\`, `/x`) is
 //    on the CLI cwd's drive or share, never finisherd's (#228), and refused where that cwd has
-//    neither (`cwdDevice`: a `\\?\` or `\\.\` cwd). **On a
+//    neither (`cwdDevice`: a `\\?\` or `\\.\` cwd). An absolute Glob pattern roots where the
+//    CLI cuts it (`winGlobBase`: `/d/*.txt` at `\d`, not `D:\`). **On a
 //    case-insensitive file system** (macOS, Windows): a character whose case folds outside
 //    simple lower-casing (`ß`, the Kelvin sign, `ſ`, `ς`, `İ`), since the file system's own
 //    folding may equate it with another name; every other comparison folds case
@@ -114,7 +116,7 @@ import { pathForPlatform as pathOf } from "./platform-path.ts";
 import type { CliHomeRule } from "./cli-home.ts";
 import type { ScanDir } from "./cli-home-rule.ts";
 import { workspaceCwd, type WorkspaceOf } from "./session-workspace.ts";
-import { cwdDevice, onCliDevice, windowsRefused, winLiteral } from "./cli-win-paths.ts";
+import { cwdDevice, onCliDevice, windowsRefused, winGlobBase, winLiteral } from "./cli-win-paths.ts";
 
 /** The longest path a request may name, raw or normalised (Linux's `PATH_MAX`; the CLI's `KT` limit). */
 export const PATH_MAX = 4096;
@@ -314,7 +316,8 @@ function globRootText(pattern: string, base: string, env: { readonly platform: N
   if (first >= 0 && segments.slice(first).some((s) => s.includes(".."))) return null;
   // No wildcard (review 7D opt2 S1): 2.1.321's `xar` searches `dirname` with the basename as a
   // slash-free glob that matches at any depth, so the search root is `dirname`, not the whole path.
-  const literal = win ? winLiteral(t, first) || "." : first < 0 ? env.path.dirname(t) || (t.startsWith("/") ? "/" : ".") : segments.slice(0, first).join("/") || (t.startsWith("/") ? "/" : ".");
+  // Windows: an absolute pattern (as written) roots where Claude Code's Glob cuts it (`winGlobBase`).
+  const literal = win ? (winGlobBase(pattern) ?? (winLiteral(t, first) || ".")) : first < 0 ? env.path.dirname(t) || (t.startsWith("/") ? "/" : ".") : segments.slice(0, first).join("/") || (t.startsWith("/") ? "/" : ".");
   // A pattern starting with the home's spelling is read as the home (fail closed, `spell`).
   if (env.path.isAbsolute(literal) || literal.startsWith("~") || homeLike(literal)) return literal;
   return env.path.join(base, literal);
