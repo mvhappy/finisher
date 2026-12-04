@@ -126,12 +126,14 @@ mod imp {
         if here != DenyFinalPath::Nothing {
             return here;
         }
-        *ENV.get_or_init(|| match std::env::var(super::DENY_FINAL_PATH_ENV).as_deref() {
-            Ok("normalized") => DenyFinalPath::Normalized,
-            Ok("dos") => DenyFinalPath::DosVolume,
-            Ok("all") => DenyFinalPath::All,
-            _ => DenyFinalPath::Nothing,
-        })
+        *ENV.get_or_init(
+            || match std::env::var(super::DENY_FINAL_PATH_ENV).as_deref() {
+                Ok("normalized") => DenyFinalPath::Normalized,
+                Ok("dos") => DenyFinalPath::DosVolume,
+                Ok("all") => DenyFinalPath::All,
+                _ => DenyFinalPath::Nothing,
+            },
+        )
     }
 
     /// From now on, on this thread, the query of the drive letters' devices

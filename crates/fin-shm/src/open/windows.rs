@@ -35,16 +35,15 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Component, Path, Prefix};
 
 use windows_sys::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_NOT_SAME_DEVICE, ERROR_SHARING_VIOLATION,
-    GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
+    ERROR_ALREADY_EXISTS, ERROR_NOT_SAME_DEVICE, ERROR_SHARING_VIOLATION, GENERIC_READ,
+    GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateDirectoryW, CreateFileW, DELETE,
     FILE_ATTRIBUTE_DEVICE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_NAME_NORMALIZED, FILE_NAME_OPENED, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TYPE_DISK, GetFileInformationByHandle, GetFileType,
-    GetFinalPathNameByHandleW, MOVEFILE_WRITE_THROUGH, MoveFileExW, OPEN_EXISTING,
+    FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TYPE_DISK,
+    GetFileInformationByHandle, GetFileType, MOVEFILE_WRITE_THROUGH, MoveFileExW, OPEN_EXISTING,
 };
 
 use super::{Mode, Opened, Plan, copy_exact, temp_name};
@@ -52,9 +51,11 @@ use super::{Mode, Opened, Plan, copy_exact, temp_name};
 pub(crate) mod anchor;
 mod confined;
 mod confined_nt;
+mod final_path;
 mod rename;
 mod spelling;
 use crate::checks::{Facts, Fail, Kind, Reason, check_file};
+use final_path::final_path;
 use rename::{delete_on_close, rename_handle, rename_relative};
 
 /// Nothing: a Windows move works on the checked handle itself.
@@ -289,67 +290,6 @@ fn check_final_path(h: &OwnedHandle, walked: &[u16]) -> Result<(), Fail> {
             "the open was redirected away from the walked path",
         )),
     }
-}
-
-/// The handle's final path (`GetFinalPathNameByHandleW`, with the DOS volume name): normalised,
-/// or, where that query is refused (`ERROR_ACCESS_DENIED`), the name the file was opened by.
-///
-/// A contained worker on GitHub's Windows runner opened its job directory but was refused the
-/// normalised name (#870), which a Windows 11 PC answers. The opened name serves every check
-/// here: it is the name after Windows followed any reparse point on the way (a junction or
-/// symlink above the file gives its target's path, `Link` as before) and is spelled as on disk
-/// (measured on Windows 11, `spelling.rs`); it is taken at the open, so a rename after it is
-/// not seen, which the normalised name taken a moment later would see only by luck. Any other
-/// failure stands, and so does the opened query's own refusal.
-fn final_path(h: &impl AsRawHandle) -> Result<Vec<u16>, Fail> {
-    match final_path_with(h, FILE_NAME_NORMALIZED) {
-        Err(f) if denied(&f) => final_path_with(h, FILE_NAME_OPENED).map_err(|g| Fail {
-            message: format!("normalised: {}; as opened: {}", f.message, g.message),
-            ..g
-        }),
-        r => r,
-    }
-}
-
-fn denied(f: &Fail) -> bool {
-    f.cause
-        .as_ref()
-        .is_some_and(|e| e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32))
-}
-
-/// [`final_path`] with `flags` (`FILE_NAME_NORMALIZED` or `FILE_NAME_OPENED`; the DOS volume
-/// name either way).
-fn final_path_with(h: &impl AsRawHandle, flags: u32) -> Result<Vec<u16>, Fail> {
-    use crate::hooks::DenyFinalPath;
-    let refused = match crate::hooks::final_path_denial() {
-        DenyFinalPath::Nothing => false,
-        DenyFinalPath::Normalized => flags == FILE_NAME_NORMALIZED,
-        DenyFinalPath::DosVolume | DenyFinalPath::All => true,
-    };
-    if refused {
-        return Err(Fail::io(io::Error::from_raw_os_error(5)));
-    }
-    let mut buf = vec![0u16; 512];
-    loop {
-        // SAFETY: a valid handle and a buffer of `buf.len()` u16s; VOLUME_NAME_DOS is 0.
-        let n = unsafe {
-            GetFinalPathNameByHandleW(
-                h.as_raw_handle() as HANDLE,
-                buf.as_mut_ptr(),
-                buf.len() as u32,
-                flags,
-            )
-        };
-        if n == 0 {
-            return Err(last_error());
-        }
-        if (n as usize) < buf.len() {
-            buf.truncate(n as usize);
-            break;
-        }
-        buf.resize(n as usize + 1, 0);
-    }
-    Ok(buf)
 }
 
 fn finish(h: OwnedHandle, walked: &[u16], held: Vec<OwnedHandle>) -> Result<Opened, Fail> {

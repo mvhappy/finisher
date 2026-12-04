@@ -40,6 +40,9 @@ use support::{End, Job, no_calls, spawn_with};
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
+/// More environment for the confined worker, set by a test under `SERIAL`.
+static WORKER_ENV: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
 /// `TMP` and `TEMP` (what `std::env::temp_dir`, and so `tempfile`, reads) set for one test and
 /// put back on drop.
 struct TempEnv(Vec<(&'static str, Option<OsString>)>);
@@ -203,6 +206,11 @@ fn media_request(job: &Job, reads: &[PathBuf]) -> SpawnRequest {
         .map(|(k, v)| (OsString::from(k), OsString::from(v)))
         .collect();
     env.push((OsString::from("TMPDIR"), job.path("tmp").into_os_string()));
+    let more = WORKER_ENV.lock().unwrap_or_else(|e| e.into_inner());
+    env.extend(
+        more.iter()
+            .map(|(k, v)| (OsString::from(k), OsString::from(v))),
+    );
     SpawnRequest {
         role: Role::Worker,
         profile: Profile::Worker,
@@ -423,4 +431,39 @@ fn look_runs_in_the_media_container_when_temp_is_an_8dot3_alias() {
     let fx = Fixture::new();
     let look = serde_json::to_value(fx.params(&[r("0"), r("1")])).unwrap();
     same_bytes(&fx, None, "media.look", look);
+}
+
+/// The runner's container was refused every final-path query that names the volume by its
+/// drive letter (#870, run 47194406821). With those refused in the worker itself
+/// (`fin_shm::hooks::DENY_FINAL_PATH_ENV`), it anchors its job directory through the NT path
+/// and the drive letters' devices, inside the real container, and its bytes are an unconfined
+/// run's.
+#[test]
+fn look_runs_in_the_media_container_when_the_dos_volume_name_is_refused() {
+    let test = "look_runs_in_the_media_container_when_the_dos_volume_name_is_refused";
+    if !gpu_or_skip(test) {
+        return;
+    }
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let _temp = long_temp();
+    let fx = Fixture::new();
+    let look = serde_json::to_value(fx.params(&[r("0"), r("1")])).unwrap();
+    let _env = WorkerEnv::set(fin_shm::hooks::DENY_FINAL_PATH_ENV, "dos");
+    same_bytes(&fx, None, "media.look", look);
+}
+
+/// `WORKER_ENV` holds `key=value` until dropped.
+struct WorkerEnv;
+
+impl WorkerEnv {
+    fn set(key: &str, value: &str) -> WorkerEnv {
+        *WORKER_ENV.lock().unwrap_or_else(|e| e.into_inner()) = vec![(key.into(), value.into())];
+        WorkerEnv
+    }
+}
+
+impl Drop for WorkerEnv {
+    fn drop(&mut self) {
+        WORKER_ENV.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
 }

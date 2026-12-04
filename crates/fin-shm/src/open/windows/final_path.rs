@@ -1,0 +1,337 @@
+//! A handle's final path (`GetFinalPathNameByHandleW`), verbatim with its drive letter
+//! (`\\?\C:\…`), which every check here compares with the walked path (`spelling.rs`).
+//!
+//! A contained worker on GitHub's Windows runner (Server 2025) opened its job directory but was
+//! refused both queries that name the volume by its drive letter, normalised and as opened
+//! (#870); a Windows 11 PC answers them. What the two share is the step that asks the mount
+//! manager for the volume's DOS name. So a refused query (`ERROR_ACCESS_DENIED`, nothing else)
+//! is asked next with the NT volume name (`\Device\HarddiskVolume3\…`), normalised and then as
+//! opened, and the device is mapped back to its drive letter through the drive letters' own
+//! object-manager links (`QueryDosDeviceW`, no mount manager):
+//!
+//! - the remainder after the volume is the same string in both forms, so the spelling and link
+//!   checks are unchanged; the opened name is the one after Windows followed any reparse point on
+//!   the way, spelled as on disk (measured on Windows 11), taken at the open;
+//! - exactly one drive letter must name the device, as a whole path component; a device with no
+//!   letter (a volume mounted in a folder) is `Link`: the open went off the walked volume; a
+//!   `subst` letter's target is a DOS path (`\??\…`), never a device, so it never matches;
+//! - when every query is refused, the error names each step and what it answered, with the
+//!   volume-relative name and the drive letters' lookup, so one run tells the mount manager, a
+//!   filter on the name query and a refused drive-letter lookup apart. The last refusal's cause
+//!   stays (`anchor::by_full_path` keys on it).
+
+use std::io;
+use std::os::windows::io::AsRawHandle;
+
+use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_INSUFFICIENT_BUFFER, HANDLE};
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_NAME_NORMALIZED, FILE_NAME_OPENED, GetFinalPathNameByHandleW, GetLogicalDrives,
+    QueryDosDeviceW, VOLUME_NAME_DOS, VOLUME_NAME_GUID, VOLUME_NAME_NONE, VOLUME_NAME_NT,
+};
+
+use super::last_error;
+use crate::checks::{Fail, Reason};
+use crate::hooks::DenyFinalPath;
+
+/// The queries in order, each asked only when the one before was refused.
+const STEPS: [(&str, u32); 4] = [
+    ("normalised/DOS", FILE_NAME_NORMALIZED | VOLUME_NAME_DOS),
+    ("opened/DOS", FILE_NAME_OPENED | VOLUME_NAME_DOS),
+    ("normalised/NT", FILE_NAME_NORMALIZED | VOLUME_NAME_NT),
+    ("opened/NT", FILE_NAME_OPENED | VOLUME_NAME_NT),
+];
+
+/// The handle's final path, verbatim with its drive letter (see the module docs).
+pub(super) fn final_path(h: &impl AsRawHandle) -> Result<Vec<u16>, Fail> {
+    let mut said: Vec<String> = Vec::new();
+    let mut refused = None;
+    for (label, flags) in STEPS {
+        match query(h, flags) {
+            Ok(p) if flags & VOLUME_NAME_NT == 0 => return Ok(p),
+            Ok(nt) => {
+                said.push(format!("{label}: ok {}", lossy(&nt)));
+                return to_dos(&nt).map_err(|f| with_steps(&said, f));
+            }
+            Err(f) if denied(&f) => {
+                said.push(format!("{label}: {}", f.message));
+                refused = Some(f);
+            }
+            Err(f) if said.is_empty() => return Err(f),
+            Err(f) => {
+                said.push(format!("{label}: {}", f.message));
+                return Err(Fail {
+                    message: said.join("; "),
+                    ..f
+                });
+            }
+        }
+    }
+    said.push(answer(
+        "opened/GUID",
+        query(h, FILE_NAME_OPENED | VOLUME_NAME_GUID),
+    ));
+    said.push(answer(
+        "opened/NONE",
+        query(h, FILE_NAME_OPENED | VOLUME_NAME_NONE),
+    ));
+    said.push(match drive_devices() {
+        Ok(d) => format!("drives: {}", shown(&d)),
+        Err(f) => format!("drives: {}", f.message),
+    });
+    let last = refused.expect("every step was refused");
+    Err(Fail {
+        message: said.join("; "),
+        ..last
+    })
+}
+
+fn answer(label: &str, r: Result<Vec<u16>, Fail>) -> String {
+    match r {
+        Ok(p) => format!("{label}: ok {}", lossy(&p)),
+        Err(f) => format!("{label}: {}", f.message),
+    }
+}
+
+fn with_steps(said: &[String], f: Fail) -> Fail {
+    Fail {
+        message: format!("{}; {}", said.join("; "), f.message),
+        ..f
+    }
+}
+
+fn denied(f: &Fail) -> bool {
+    f.cause
+        .as_ref()
+        .is_some_and(|e| e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32))
+}
+
+/// Whether a test refuses the query `flags` (`hooks::deny_final_path`).
+fn refused_by_test(flags: u32) -> bool {
+    let volume = flags & (VOLUME_NAME_GUID | VOLUME_NAME_NT | VOLUME_NAME_NONE);
+    match crate::hooks::final_path_denial() {
+        DenyFinalPath::Nothing => false,
+        DenyFinalPath::Normalized => flags == FILE_NAME_NORMALIZED | VOLUME_NAME_DOS,
+        DenyFinalPath::DosVolume => volume == VOLUME_NAME_DOS || volume == VOLUME_NAME_GUID,
+        DenyFinalPath::All => true,
+    }
+}
+
+fn query(h: &impl AsRawHandle, flags: u32) -> Result<Vec<u16>, Fail> {
+    if refused_by_test(flags) {
+        return Err(Fail::io(io::Error::from_raw_os_error(
+            ERROR_ACCESS_DENIED as i32,
+        )));
+    }
+    let mut buf = vec![0u16; 512];
+    loop {
+        // SAFETY: a valid handle and a buffer of `buf.len()` u16s.
+        let n = unsafe {
+            GetFinalPathNameByHandleW(
+                h.as_raw_handle() as HANDLE,
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                flags,
+            )
+        };
+        if n == 0 {
+            return Err(last_error());
+        }
+        if (n as usize) < buf.len() {
+            buf.truncate(n as usize);
+            return Ok(buf);
+        }
+        buf.resize(n as usize + 1, 0);
+    }
+}
+
+/// The NT path `nt` with its drive letter (`dos_from_nt`).
+fn to_dos(nt: &[u16]) -> Result<Vec<u16>, Fail> {
+    let drives = drive_devices().map_err(|f| Fail {
+        message: format!("QueryDosDevice: {}", f.message),
+        ..f
+    })?;
+    dos_from_nt(nt, &drives).map_err(|(reason, m)| Fail::new(reason, m))
+}
+
+/// Every drive letter with the device it links to (the first target `QueryDosDeviceW` gives,
+/// the one in force), where that is a device (`\Device\…`). Refused when no letter answers
+/// and one was refused.
+fn drive_devices() -> Result<Vec<(u8, Vec<u16>)>, Fail> {
+    if crate::hooks::denies_dos_device_query() {
+        return Err(Fail::io(io::Error::from_raw_os_error(
+            ERROR_ACCESS_DENIED as i32,
+        )));
+    }
+    // SAFETY: no arguments.
+    let mask = unsafe { GetLogicalDrives() };
+    if mask == 0 {
+        return Err(last_error());
+    }
+    let mut out = Vec::new();
+    let mut failed = None;
+    for i in 0..26u8 {
+        if mask & (1 << i) == 0 {
+            continue;
+        }
+        let letter = b'A' + i;
+        match dos_device(letter) {
+            Ok(Some(dev)) => out.push((letter, dev)),
+            Ok(None) => {}
+            Err(f) => failed = Some(f),
+        }
+    }
+    match failed {
+        Some(f) if out.is_empty() => Err(f),
+        _ => Ok(out),
+    }
+}
+
+/// The device the drive letter `letter` links to, if it is one.
+fn dos_device(letter: u8) -> Result<Option<Vec<u16>>, Fail> {
+    let name = [u16::from(letter), u16::from(b':'), 0];
+    let mut buf = vec![0u16; 1024];
+    loop {
+        // SAFETY: a NUL-terminated name and a buffer of `buf.len()` u16s.
+        let n = unsafe { QueryDosDeviceW(name.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
+        if n == 0 {
+            let e = io::Error::last_os_error();
+            if e.raw_os_error() == Some(ERROR_INSUFFICIENT_BUFFER as i32) && buf.len() < 32_768 {
+                buf.resize(buf.len() * 2, 0);
+                continue;
+            }
+            return Err(Fail::io(e));
+        }
+        let first = buf[..n as usize].split(|c| *c == 0).next().unwrap_or(&[]);
+        return Ok(is_device(first).then(|| first.to_vec()));
+    }
+}
+
+const DEVICE: &str = r"\Device\";
+
+fn is_device(p: &[u16]) -> bool {
+    let d: Vec<u16> = DEVICE.encode_utf16().collect();
+    p.len() > d.len() && eq_ascii_fold(&p[..d.len()], &d)
+}
+
+fn eq_ascii_fold(a: &[u16], b: &[u16]) -> bool {
+    let fold = |c: u16| match u8::try_from(c) {
+        Ok(c) => u16::from(c.to_ascii_lowercase()),
+        Err(_) => c,
+    };
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| fold(*x) == fold(*y))
+}
+
+fn lossy(w: &[u16]) -> String {
+    String::from_utf16_lossy(w)
+}
+
+fn shown(drives: &[(u8, Vec<u16>)]) -> String {
+    let all: Vec<String> = drives
+        .iter()
+        .map(|(l, d)| format!("{}:={}", char::from(*l), lossy(d)))
+        .collect();
+    if all.is_empty() {
+        "none".into()
+    } else {
+        all.join(",")
+    }
+}
+
+/// `nt` (`\Device\HarddiskVolume3\…`) as `\\?\C:\…`: the one drive letter in `drives` whose
+/// device is `nt`'s first components, compared without ASCII case, whole components only.
+fn dos_from_nt(nt: &[u16], drives: &[(u8, Vec<u16>)]) -> Result<Vec<u16>, (Reason, String)> {
+    let on = |dev: &[u16]| {
+        nt.len() >= dev.len()
+            && eq_ascii_fold(&nt[..dev.len()], dev)
+            && nt.get(dev.len()).is_none_or(|c| *c == u16::from(b'\\'))
+    };
+    let hits: Vec<&(u8, Vec<u16>)> = drives.iter().filter(|(_, dev)| on(dev)).collect();
+    match hits.as_slice() {
+        [(letter, dev)] => {
+            let mut out: Vec<u16> = r"\\?\".encode_utf16().collect();
+            out.extend([u16::from(*letter), u16::from(b':')]);
+            out.extend_from_slice(&nt[dev.len()..]);
+            Ok(out)
+        }
+        [] => Err((
+            Reason::Link,
+            format!(
+                "the final path `{}` is on a device no drive letter names",
+                lossy(nt)
+            ),
+        )),
+        many => Err((
+            Reason::Io,
+            format!(
+                "drive letters {} all name the device of `{}`",
+                many.iter()
+                    .map(|(l, _)| format!("{}:", char::from(*l)))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                lossy(nt)
+            ),
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn w(s: &str) -> Vec<u16> {
+        s.encode_utf16().collect()
+    }
+
+    fn drives(list: &[(u8, &str)]) -> Vec<(u8, Vec<u16>)> {
+        list.iter().map(|(l, d)| (*l, w(d))).collect()
+    }
+
+    fn dos(nt: &str, list: &[(u8, &str)]) -> Result<String, Reason> {
+        dos_from_nt(&w(nt), &drives(list))
+            .map(|p| String::from_utf16_lossy(&p))
+            .map_err(|(r, _)| r)
+    }
+
+    #[test]
+    fn the_one_drive_letter_of_the_device_replaces_it() {
+        let c = [
+            (b'C', r"\Device\HarddiskVolume3"),
+            (b'D', r"\Device\HarddiskVolume4"),
+        ];
+        assert_eq!(
+            dos(r"\Device\HarddiskVolume3\Users\a\jobs\j", &c),
+            Ok(r"\\?\C:\Users\a\jobs\j".into())
+        );
+        assert_eq!(dos(r"\Device\HarddiskVolume4\", &c), Ok(r"\\?\D:\".into()));
+        assert_eq!(
+            dos(r"\device\harddiskvolume3\X", &c),
+            Ok(r"\\?\C:\X".into())
+        );
+    }
+
+    #[test]
+    fn a_device_matches_only_as_whole_components() {
+        let c = [(b'C', r"\Device\HarddiskVolume3")];
+        assert_eq!(dos(r"\Device\HarddiskVolume30\x", &c), Err(Reason::Link));
+        assert_eq!(dos(r"\Device\HarddiskVolume\x", &c), Err(Reason::Link));
+    }
+
+    #[test]
+    fn no_letter_is_link_and_two_letters_are_refused() {
+        let c = [(b'C', r"\Device\HarddiskVolume3")];
+        assert_eq!(dos(r"\Device\Mup\srv\share\x", &c), Err(Reason::Link));
+        let two = [
+            (b'C', r"\Device\HarddiskVolume3"),
+            (b'E', r"\Device\HarddiskVolume3"),
+        ];
+        assert_eq!(dos(r"\Device\HarddiskVolume3\x", &two), Err(Reason::Io));
+    }
+
+    #[test]
+    fn only_device_targets_count() {
+        assert!(is_device(&w(r"\Device\HarddiskVolume3")));
+        assert!(is_device(&w(r"\DEVICE\Mup")));
+        assert!(!is_device(&w(r"\??\C:\subst\target")));
+        assert!(!is_device(&w(r"\Device\")));
+    }
+}

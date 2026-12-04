@@ -168,7 +168,11 @@ fn a_refused_drive_letter_lookup_is_named_with_the_nt_path() {
     deny_dos_device_query(false);
     deny_final_path(DenyFinalPath::Nothing);
     assert_eq!(reason(&e), "io", "{e:?}");
-    assert!(e.message.contains("normalised/NT: ok \\Device\\"), "{}", e.message);
+    assert!(
+        e.message.contains("normalised/NT: ok \\Device\\"),
+        "{}",
+        e.message
+    );
     assert!(e.message.contains("QueryDosDevice: "), "{}", e.message);
 }
 
