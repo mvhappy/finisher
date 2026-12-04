@@ -105,10 +105,31 @@ fn customise_codes_typed() {
         "PLUGIN_NOT_ENABLED_FOR_PROJECT",
         json!({"plugin": "@acme/x", "projectId": "p", "by": "agent"}),
     );
-    bad(
+    // Without a project (8I Task 11b): `managed` narrows a call that names none, and a kind it
+    // forbids is named (Task 11c).
+    ok(
+        "PLUGIN_NOT_ENABLED_FOR_PROJECT",
+        json!({"plugin": "@acme/x", "by": "managed"}),
+    );
+    ok(
+        "PLUGIN_NOT_ENABLED_FOR_PROJECT",
+        json!({"plugin": "@acme/x", "by": "managed", "kind": "hooks"}),
+    );
+    ok(
+        "PLUGIN_NOT_ENABLED_FOR_PROJECT",
+        json!({"plugin": "@acme/x", "projectId": "p", "by": "managed", "kind": "commands"}),
+    );
+    // `projectId` is optional for every `by`: the schema does not tie it to `by` (one struct, so
+    // the generated TypeScript stays one shape); the server never sends `person` without one.
+    ok(
         "PLUGIN_NOT_ENABLED_FOR_PROJECT",
         json!({"plugin": "@acme/x", "by": "person"}),
     );
+    bad(
+        "PLUGIN_NOT_ENABLED_FOR_PROJECT",
+        json!({"plugin": "@acme/x", "by": "managed", "kind": 3}),
+    );
+    bad("PLUGIN_NOT_ENABLED_FOR_PROJECT", json!({"by": "managed"}));
 }
 
 /// The warnings name the layer they come from: the value order's layers (owner answer 3), `folder`

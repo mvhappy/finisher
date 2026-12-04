@@ -8,6 +8,7 @@
 import type { ControlStore } from "../control/db.ts";
 import type { AgentStore } from "./store.ts";
 import type { PackContent } from "./definitions/pack-content.ts";
+import { type KindGated, kindGated } from "./definitions/kind-gate.ts";
 import { pluginPackContent } from "./definitions/plugin-pack-content.ts";
 import { checkBundleNames } from "./definitions/prompts.ts";
 import { RoleCatalogue } from "./definitions/roles.ts";
@@ -28,7 +29,8 @@ export interface AgentContentDeps {
 }
 
 export interface AgentContent {
-  readonly packContent: PackContent;
+  /** Gated by `managed`'s forbidden kinds and plugins (8I Task 11c), the bundled `@finisher/agents` included. */
+  readonly packContent: KindGated;
   readonly roleCatalogue: RoleCatalogue;
   /** The topics `viewer` may ask for, built at each use from the enabled packs. */
   readonly topics: (viewer?: Viewer) => ReadonlyMap<string, Topic>;
@@ -44,7 +46,9 @@ export interface AgentContent {
 
 export function agentContent(d: AgentContentDeps): AgentContent {
   const live = d.packContent === undefined ? pluginPackContent(d.control, d.serverData, d.log) : undefined;
-  const packContent = d.packContent ?? live!;
+  // Every consumer reads the gated content; the build checks read it ungated, so a forbidden kind
+  // or plugin never stops the start (8I Task 11c, `kind-gate.ts`).
+  const packContent = kindGated(d.packContent ?? live!);
   const roleCatalogue = new RoleCatalogue({ ...(d.roles === undefined ? {} : { host: d.roles }), packs: packContent, recordOf: (id) => d.store.roleRecords.of(id)?.id, snapshotOf: (id) => d.store.roleRecords.snapshotOf(id) });
   return {
     packContent,
@@ -54,8 +58,8 @@ export function agentContent(d: AgentContentDeps): AgentContent {
     check: () => {
       live?.refresh();
       roleCatalogue.check();
-      checkBundleNames(packContent);
-      checkBundleTopics(packContent);
+      checkBundleNames(packContent.ungated);
+      checkBundleTopics(packContent.ungated);
     },
   };
 }

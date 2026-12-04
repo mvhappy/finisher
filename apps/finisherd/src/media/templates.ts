@@ -34,8 +34,8 @@ export interface TemplatesDeps {
   readonly packs?: () => Effect.Effect<ReadonlyArray<ListedPackTemplate>>;
   /** The bundled-name step's aliases; absent: none. */
   readonly names?: Pick<TemplateNames, "aliases">;
-  /** Whether a project offers a pack (8I Task 11a, `customise/offered.ts`); absent: every pack. */
-  readonly offered?: (projectId: string) => Effect.Effect<(packId: string) => boolean, FinError>;
+  /** Whether a project (none: the server, `managed` alone; Task 11b) offers a pack (8I Task 11a, `customise/offered.ts`); absent: every pack. */
+  readonly offered?: (projectId: string | undefined) => Effect.Effect<(packId: string) => boolean, FinError>;
 }
 
 export interface ListedTemplate {
@@ -84,7 +84,7 @@ export function templates(deps: TemplatesDeps, req: { readonly purpose?: RenderP
     const purpose = req.purpose ?? "export";
     const caps = deps.caps?.();
     const aliases = deps.names === undefined ? new Map<string, string>() : yield* deps.names.aliases();
-    const offered = req.projectId === undefined || deps.offered === undefined ? () => true : yield* deps.offered(req.projectId);
+    const offered = deps.offered === undefined ? () => true : yield* deps.offered(req.projectId);
     const out: ListedTemplate[] = [];
     for (const p of deps.packs === undefined ? [] : yield* deps.packs()) {
       if (!offered(p.id)) continue;

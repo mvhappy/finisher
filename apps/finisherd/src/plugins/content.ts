@@ -32,7 +32,10 @@
 //   {projectId}`, its project file read from the folder the chain captured; a render's
 //   `@pub/pack:name` template, from the open folder) first asks whether the project offers the
 //   pack (`useOffer`, installed by `customise/wiring.ts`); one it does not answers
-//   `PLUGIN_NOT_ENABLED_FOR_PROJECT {by}`. A person's own packs are no plugins and are not narrowed.
+//   `PLUGIN_NOT_ENABLED_FOR_PROJECT {by}`. A person's own packs are no plugins and are not narrowed,
+//   except by a kind `managed` forbids (Task 11c): every read is asked with its kind, a person's
+//   pack's too, and the font catalogs of a sync go nowhere while `fontCatalogs` is forbidden, nor
+//   a pack's while `managed` forbids that plugin (`useForbidden`).
 //
 // Everything is read from the pack's store folder by fin-node, which validates each file again
 // as the install did: `Registry.packContent` for the font catalogs of a sync, and
@@ -50,7 +53,7 @@
 import type { FinError, PluginContentGetRequest, PluginContentResult, PluginContentStyle, PluginContentTemplate } from "@finisher/contracts";
 import type { FormatTemplate } from "@finisher/core-types";
 import { Registry } from "@finisher/fin-node";
-import { Effect } from "effect";
+import { Effect, Semaphore } from "effect";
 import { attemptJson, finError } from "../errors.ts";
 import type { InstalledFull, PluginTables } from "./tables.ts";
 import type { Where } from "../customise/offered.ts";
@@ -155,25 +158,36 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
   let local: LocalContent | undefined;
   /** Whether a project offers a pack (`customise/offered.ts`); none installed, nothing is narrowed. */
   let offer: OfferCheck | undefined;
+  /** Whether `managed` forbids a contribution kind, or a plugin, now (Task 11c); none installed, none is. */
+  let forbidden: ((kind: string, pluginId: string) => boolean) | undefined;
   const checkedAt =
     (where: Where) =>
-    (projectId: string, pluginId: string): Effect.Effect<void, FinError> =>
-      offer === undefined || tables.installedFull(pluginId) === undefined ? Effect.void : offer(projectId, pluginId, where);
+    (projectId: string | undefined, pluginId: string, kind?: string): Effect.Effect<void, FinError> =>
+      // A plugin no row holds (a person's pack) is asked only for its kind.
+      offer === undefined || (kind === undefined && tables.installedFull(pluginId) === undefined) ? Effect.void : offer(projectId, pluginId, where, kind);
   // `<store folder>\n<style name>` → the style, least recently used first.
   const served = new Map<string, PluginContentStyle>();
   // What the font manager has now: the packs and their folders, so an unchanged set costs nothing.
   let applied: string | undefined;
 
-  /** The font catalogs of the serving packs go to the font manager. Never fails: a damaged pack is a problem. */
-  const sync = (): Effect.Effect<void> =>
-    Effect.gen(function* () {
+  // One sync at a time, each reading what is forbidden once it holds the lock: an older sync
+  // never applies its set after a newer one (8I review: a stale allowed set restoring catalogs).
+  const syncing = Semaphore.makeUnsafe(1);
+
+  /** The font catalogs of the serving packs go to the font manager; fails only when the manager refuses the replacement (a damaged pack is a problem). */
+  const apply = (): Effect.Effect<void, FinError> =>
+    syncing.withPermits(1)(Effect.gen(function* () {
       if (fonts === undefined) return;
       const rows: InstalledFull[] = tables.installed().flatMap((r) => {
         const full = tables.installedFull(r.id);
         return full !== undefined && serving(full) ? [full] : [];
       });
       rows.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-      const key = JSON.stringify(rows.map((r) => [r.id, r.version, r.dir]));
+      // One reading of what is forbidden, before the reads: the key and the set sent are both of
+      // it (8I review), so the manager never holds a set under a key that says otherwise.
+      const allowed = new Map(rows.map((r) => [r.id, forbidden?.("fontCatalogs", r.id) !== true] as const));
+      const fontsOf = (id: string): boolean => allowed.get(id) === true;
+      const key = JSON.stringify(rows.map((r) => [r.id, r.version, r.dir, fontsOf(r.id)]));
       if (key === applied) return;
       const found: ContentProblem[] = [];
       const packs: FontPack[] = [];
@@ -183,19 +197,23 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
           found.push({ id: r.id, version: r.version, reason: "contentInvalid", code: read.failure.code });
           continue;
         }
-        if (read.success.fontCatalogs.length > 0) packs.push({ id: r.id, catalogs: read.success.fontCatalogs });
+        if (read.success.fontCatalogs.length > 0 && fontsOf(r.id)) packs.push({ id: r.id, catalogs: read.success.fontCatalogs });
       }
       const sent = yield* Effect.result(fonts(packs));
       if (sent._tag === "Failure") {
-        yield* Effect.logWarning(`finisherd: plugin font catalogs could not be applied: ${sent.failure.code}`);
-        return;
+        // Not applied: the next sync tries again (`applied` stays the set the manager has).
+        applied = undefined;
+        return yield* Effect.fail(sent.failure);
       }
       for (const rej of sent.success) {
         found.push({ id: rej.id, version: rows.find((r) => r.id === rej.id)?.version ?? "", reason: "fontCatalogRejected", code: rej.code });
       }
       problems = found;
       applied = key;
-    });
+    }));
+
+  /** `apply` for a trigger with no caller to answer (a plugin change, the start): a failure is logged. */
+  const sync = (): Effect.Effect<void> => Effect.catch(apply(), (e) => Effect.logWarning(`finisherd: plugin font catalogs could not be applied: ${e.code}`));
 
   /** The serving content pack `req.id`, or why it serves nothing (8A's codes). */
   const servingPack = (req: PluginContentGetRequest): Effect.Effect<InstalledFull, FinError> =>
@@ -338,6 +356,8 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
 
   return {
     sync,
+    /** `sync` for a caller that reads the fonts next (`media/rpc.ts`): a replacement the manager refuses fails it. */
+    syncFonts: apply,
     get,
     templates,
     templateByRef,
@@ -352,10 +372,14 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
     useOffer: (check: OfferCheck): void => {
       offer = check;
     },
+    /** Serves no pack's font catalog `forbidden` names (`fontCatalogs`, or the plugin), from the next sync (`customise/wiring.ts`; the `fonts.*` RPCs sync first, `media/rpc.ts`). */
+    useForbidden: (kind: (k: string, pluginId: string) => boolean): void => {
+      forbidden = kind;
+    },
   };
 }
 
 export type Content = ReturnType<typeof makeContent>;
 
 /** Whether a project offers a pack, its project file read from `where` (`customise/offered.ts`). */
-export type OfferCheck = (projectId: string, pluginId: string, where: Where) => Effect.Effect<void, FinError>;
+export type OfferCheck = (projectId: string | undefined, pluginId: string, where: Where, kind?: string) => Effect.Effect<void, FinError>;

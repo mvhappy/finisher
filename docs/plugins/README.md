@@ -17,6 +17,12 @@ page and a page cannot outlive its feature. A manifest lists the features it rel
 - [Host features](host-features.md): the contribution kinds the host consumes, the methods it
   serves, the fields a later step added, and the model and wire rows (generated; do not edit).
 
+Author guides for agent-facing content, which a pack contributes and a person approves at install:
+
+- [Roles](roles.md): a job description for an agent: prompt, tools, models, budget, rules.
+- [Saved prompts](prompts.md): a template a person starts, with typed parameters.
+- [Skills](skills.md): short guides an agent reads with `fin guide`.
+
 ## The private-door allow-list
 
 `pnpm gates` refuses any read of a plugin's source, a publisher scope or a plugin id in host

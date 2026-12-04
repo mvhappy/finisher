@@ -18,7 +18,11 @@
 //   analyzers of plugins that project offers (`setAnalyzerOffer`, installed by
 //   `customise/wiring.ts`: the enablement intersection; none installed, nothing is narrowed). A
 //   named analyzer of a plugin the project does not offer answers `PLUGIN_NOT_ENABLED_FOR_PROJECT
-//   {by}`; an unnamed choice passes it over. `analyzersFor` itself stays the server's list.
+//   {by}`; an unnamed choice passes it over. Without a project (a library file's analysis, Task
+//   11b) the offer is the server-wide one: `managed`'s `forbid.plugins` alone. `analyzersFor`
+//   itself stays the server's list. A server that will install an offer says so first
+//   (`awaitAnalyzerOffer`, `main.ts`): until it is installed, `analyzerRefusal` (the library stage,
+//   a queued analysis's prepare, a plugin's submit) waits for it instead of refusing nothing.
 // - **`analyzerOfCall(rpc, params)`** names the analyzer and plugin an `analysis.run` /
 //   `analysis.runLibrary` call would run, by the same choice, synchronously (8J Task 4: `commandsOf`
 //   names the call `plugin:<id>/analyze:<analyzer>` for M5's `default.plugin-egress`): nothing for
@@ -34,6 +38,7 @@ import { finError } from "../errors.ts";
 import { offeredAnalyzers } from "../plugins/offer-filter.ts";
 import { fallback, shortName } from "../plugins/provenance.ts";
 import { rangeMatches } from "./model-choice.ts";
+import { type PolicyLatch, policyLatch } from "../policy-latch.ts";
 
 /** An enabled analyzer as the host chooses and runs it. */
 export interface AnalyzerRow {
@@ -72,14 +77,33 @@ export function analyzersFor(projectId: string | undefined): ReadonlyArray<Analy
  * What a project offers (`customise/offered.ts`): for each plugin id, the refusal of a plugin the
  * project does not offer (`PLUGIN_NOT_ENABLED_FOR_PROJECT`), else `undefined`.
  */
-export type AnalyzerOffer = (projectId: string) => Effect.Effect<(pluginId: string) => FinError | undefined, FinError>;
+export type AnalyzerOffer = (projectId: string | undefined) => Effect.Effect<(pluginId: string) => FinError | undefined, FinError>;
 
 let offer: AnalyzerOffer | undefined;
+/** Set while an offer is announced and not installed yet (`awaitAnalyzerOffer`). */
+let announced: PolicyLatch | undefined;
+
+/**
+ * The server installs an offer later (`main.ts`, before its job engine starts): until then
+ * `analyzerRefusal` waits for it. The answer aborts the wait (a failed start, a close): waiters
+ * fail `SERVER_SHUTTING_DOWN`, and a later server announces its own.
+ */
+export function awaitAnalyzerOffer(): () => void {
+  if (offer !== undefined) return () => {};
+  const mine = policyLatch("the analyzer offer");
+  announced = mine;
+  return () => {
+    mine.abort();
+    if (announced === mine) announced = undefined;
+  };
+}
 
 /** Installs the server's offer (8I Task 11a); the previous one is restored by the answer. */
 export function setAnalyzerOffer(next: AnalyzerOffer): () => void {
   const prev = offer;
   offer = next;
+  announced?.open();
+  announced = undefined;
   return () => {
     if (offer === next) offer = prev;
   };
@@ -143,8 +167,20 @@ const isFinError = (v: AnalyzerRow | FinError): v is FinError => typeof (v as { 
 export function offeredFor(projectId: string | undefined): Effect.Effect<{ readonly rows: ReadonlyArray<AnalyzerRow>; readonly refused: (pluginId: string) => FinError | undefined }, FinError> {
   return Effect.suspend(() => {
     const rows = analyzersFor(projectId);
-    if (projectId === undefined || offer === undefined) return Effect.succeed({ rows, refused: () => undefined });
+    if (offer === undefined) return Effect.succeed({ rows, refused: () => undefined });
     return Effect.map(offer(projectId), (refused) => ({ rows: offeredAnalyzers(rows, (id) => refused(id) === undefined), refused }));
+  });
+}
+
+/**
+ * Why a plugin's analyzer may not run for `projectId` now (the installed offer; none installed:
+ * nothing is refused). The library stage (no project) and a plugin's own `job.submit` ask it.
+ */
+export function analyzerRefusal(projectId: string | undefined): Effect.Effect<(pluginId: string) => FinError | undefined, FinError> {
+  return Effect.suspend(() => {
+    if (offer !== undefined) return offer(projectId);
+    const pending = announced;
+    return pending === undefined ? Effect.succeed(() => undefined) : Effect.andThen(pending.wait(), analyzerRefusal(projectId));
   });
 }
 
