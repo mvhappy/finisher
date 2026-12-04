@@ -13,9 +13,31 @@
 // - dynamic `import("node:…")`; no other dynamic import, no `export default`, no import cycles.
 // Each module runs in its own function scope, in dependency order; exports are copied when the
 // module has run (no live bindings: an exported `let` that changes later is not seen).
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { dirname, extname, relative, resolve } from "node:path";
+
+/**
+ * Writes `out` to `outfile` whole: a reader never sees a part of it. Builds of one bundle run at
+ * once (the Rust plugin tests under cargo-nextest, a process per test, beside the SDK's vitest
+ * tests in the land check), so an unchanged bundle is left alone and a changed one is written to a
+ * file of this process's own and renamed over it.
+ */
+function write(outfile, out) {
+  try {
+    if (readFileSync(outfile, "utf8") === out) return;
+  } catch {
+    // None yet.
+  }
+  mkdirSync(dirname(outfile), { recursive: true });
+  const tmp = `${outfile}.${process.pid}.tmp`;
+  try {
+    writeFileSync(tmp, out);
+    renameSync(tmp, outfile);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
 
 const IMPORT = /^[ \t]*import\s*(?:([\w$]+\s*,?\s*)?(\{[^}]*\}|\*\s*as\s+[\w$]+)?\s*from\s*)?(["'])([^"'\n]+)\3[ \t]*;?/gm;
 const EXPORT_DECL = /^export\s+((?:async\s+)?function\*?|class|const|let|var)\s+([\w$]+)/gm;
@@ -206,9 +228,6 @@ export function bundle({ entry, outfile, aliases = {} }) {
   load(resolve(entry));
   const head = [...nodeImports].map(([spec, ns]) => `import * as ${ns} from ${JSON.stringify(spec)};`).join("\n");
   const out = `// Bundled by @finisher/plugin-sdk tools/bundle.mjs: one ES module, node: imports only.\n${head}\n${order.map((m) => m.text).join("\n")}`;
-  if (outfile !== undefined) {
-    mkdirSync(dirname(outfile), { recursive: true });
-    writeFileSync(outfile, out);
-  }
+  if (outfile !== undefined) write(outfile, out);
   return out;
 }
