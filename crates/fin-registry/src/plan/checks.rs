@@ -6,7 +6,6 @@ use std::path::Path;
 
 use fin_plugin_api::{
     Invalid, LicenceClass, MANIFEST_FILE, Manifest, PackageFiles, Permission, PluginId,
-    WorkflowContribution,
 };
 use semver::{Version, VersionReq};
 use serde_json::{Value, json};
@@ -244,7 +243,8 @@ pub(super) fn command_warnings(m: &Manifest, installed: &[String]) -> Vec<PlanWa
 /// plan 8L Task 11): reads the installed manifest from `base/<installed.dir>/finisher-plugin.json`
 /// when present, compares each workflow by name using its canonical JSON, and returns `None` when
 /// there is no difference. Fails closed (`installed_unknown: true`) when an installed manifest
-/// cannot be read or parsed so removing the last workflow can never silently auto-update.
+/// cannot be read or does not parse as a full manifest of the same plugin
+/// ([`read_installed_workflows`]), so removing the last workflow can never silently auto-update.
 pub(super) fn workflow_diff(
     m: &Manifest,
     installed: Option<&InstalledPlugin>,
@@ -264,15 +264,17 @@ pub(super) fn workflow_diff(
         .collect();
     let old_map = match installed {
         None => BTreeMap::new(),
-        Some(inst) => match read_installed_workflows(&base.join(&inst.dir).join(MANIFEST_FILE)) {
-            Ok(map) => map,
-            Err(()) => {
-                return Some(WorkflowDiff {
-                    installed_unknown: true,
-                    ..WorkflowDiff::default()
-                });
+        Some(inst) => {
+            match read_installed_workflows(&base.join(&inst.dir).join(MANIFEST_FILE), &m.id) {
+                Ok(map) => map,
+                Err(()) => {
+                    return Some(WorkflowDiff {
+                        installed_unknown: true,
+                        ..WorkflowDiff::default()
+                    });
+                }
             }
-        },
+        }
     };
 
     let mut diff = WorkflowDiff::default();
@@ -291,31 +293,39 @@ pub(super) fn workflow_diff(
     (!diff.is_empty()).then_some(diff)
 }
 
-fn read_installed_workflows(manifest_path: &Path) -> Result<BTreeMap<String, String>, ()> {
+/// The installed version's workflows by name (canonical JSON). The installed manifest must pass
+/// install's schema stage again: at most `MAX_MANIFEST_BYTES` of UTF-8 without a byte-order mark
+/// that parses into the full [`Manifest`] type (required fields, typed contributions), with
+/// `manifestVersion` 1 and the same plugin id. Anything else is `Err` (unknown), never an empty
+/// set: valid JSON such as `{}` would otherwise read as "no workflows" and let an update that
+/// drops them auto-install. Install's later stages are not re-run: they depend on the host's
+/// features and the source at install time, so a host upgrade would hold every update.
+fn read_installed_workflows(
+    manifest_path: &Path,
+    id: &PluginId,
+) -> Result<BTreeMap<String, String>, ()> {
     let bytes = std::fs::read(manifest_path).map_err(|_| ())?;
-    let doc = serde_json::from_slice::<Value>(&bytes).map_err(|_| ())?;
-    let obj = doc.as_object().ok_or(())?;
-    let Some(contributes) = obj.get("contributes") else {
-        return Ok(BTreeMap::new());
-    };
-    let contributes = contributes.as_object().ok_or(())?;
-    let Some(raw) = contributes.get("workflows") else {
-        return Ok(BTreeMap::new());
-    };
-    let mut out = BTreeMap::new();
-    if let Ok(wfs) = serde_json::from_value::<Vec<WorkflowContribution>>(raw.clone()) {
-        for w in wfs {
-            let canon = super::canonical_json(&serde_json::to_value(&w).unwrap_or(Value::Null));
-            out.insert(w.name, canon);
-        }
-        return Ok(out);
+    if bytes.len() > fin_plugin_api::validate::MAX_MANIFEST_BYTES {
+        return Err(());
     }
-    let arr = raw.as_array().ok_or(())?;
-    for item in arr {
-        let name = item.get("name").and_then(Value::as_str).ok_or(())?;
-        out.insert(name.to_owned(), super::canonical_json(item));
+    let text = std::str::from_utf8(&bytes).map_err(|_| ())?;
+    if text.starts_with('\u{feff}') {
+        return Err(());
     }
-    Ok(out)
+    let installed: Manifest = serde_json::from_str(text).map_err(|_| ())?;
+    if installed.manifest_version != 1 || installed.id != *id {
+        return Err(());
+    }
+    Ok(installed
+        .contributes
+        .workflows
+        .iter()
+        .flatten()
+        .map(|w| {
+            let canon = super::canonical_json(&serde_json::to_value(w).unwrap_or(Value::Null));
+            (w.name.clone(), canon)
+        })
+        .collect())
 }
 
 /// `previewApi {kinds}` (fc §3.14, §9; plan 8K Task 1): the preview kinds `m` contributes,

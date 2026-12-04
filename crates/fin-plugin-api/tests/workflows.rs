@@ -85,7 +85,7 @@ fn code_plugin() -> Value {
                     "steps": [
                         {
                             "run": "branch.new",
-                            "args": { "name": { "$ref": "params.branchName" } }
+                            "args": { "name": { "$ref": "params.branchName" }, "from": "main" }
                         },
                         {
                             "run": "plugin:@acme/glue/tidy",
@@ -134,7 +134,7 @@ fn content_pack() -> Value {
                 "steps": [
                     {
                         "run": "branch.new",
-                        "args": { "name": { "$ref": "params.branchName" } }
+                        "args": { "name": { "$ref": "params.branchName" }, "from": "main" }
                     },
                     {
                         "run": "checkpoint",
@@ -246,7 +246,7 @@ fn workflow_parses_and_round_trips() {
 
 #[test]
 fn at_most_32_steps() {
-    let step = json!({ "run": "checkpoint", "args": {} });
+    let step = json!({ "run": "project.status", "args": {} });
     // 0 steps refused.
     let zero = set(code_plugin(), "/contributes/workflows/0/steps", json!([]));
     let e = one(&zero);
@@ -280,7 +280,7 @@ fn ref_to_later_step_refused() {
         "/contributes/workflows/0/steps",
         json!([
             { "run": "checkpoint", "args": { "branch": { "$ref": "steps.1.branch" } } },
-            { "run": "branch.new", "args": { "name": "b" } }
+            { "run": "branch.new", "args": { "name": "b", "from": "main" } }
         ]),
     );
     let e = one(&later);
@@ -295,7 +295,7 @@ fn ref_to_later_step_refused() {
         code_plugin(),
         "/contributes/workflows/0/steps",
         json!([
-            { "run": "branch.new", "args": { "name": { "$ref": "steps.0.branch" } } }
+            { "run": "branch.new", "args": { "name": { "$ref": "steps.0.branch" }, "from": "main" } }
         ]),
     );
     let e = one(&self_ref);

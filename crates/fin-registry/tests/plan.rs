@@ -869,7 +869,10 @@ fn behaviour_changing_plan_and_workflow_diff() {
     // First install with two workflows: behaviour_changing is true, workflow_diff lists added.
     let v1 = pack_with_wfs(
         "1.0.0",
-        json!([wf("auto-cut", "checkpoint"), wf("keep-me", "checkpoint")]),
+        json!([
+            wf("auto-cut", "project.status"),
+            wf("keep-me", "project.status")
+        ]),
     );
     let t1 = fx.target(&v1, &files);
     let req1 = PlanRequest {
@@ -923,7 +926,10 @@ fn behaviour_changing_plan_and_workflow_diff() {
     // Update with identical workflows: still behaviour_changing, workflow_diff is None.
     let v_same = pack_with_wfs(
         "1.0.1",
-        json!([wf("auto-cut", "checkpoint"), wf("keep-me", "checkpoint")]),
+        json!([
+            wf("auto-cut", "project.status"),
+            wf("keep-me", "project.status")
+        ]),
     );
     let plan_same = fx
         .plan_with(
@@ -938,7 +944,10 @@ fn behaviour_changing_plan_and_workflow_diff() {
     // Update changing one workflow's step, adding one, removing one.
     let v_diff = pack_with_wfs(
         "1.1.0",
-        json!([wf("auto-cut", "branch.ls"), wf("brand-new", "checkpoint"),]),
+        json!([
+            wf("auto-cut", "branch.ls"),
+            wf("brand-new", "project.status"),
+        ]),
     );
     let plan_diff = fx
         .plan_with(
@@ -1092,4 +1101,103 @@ fn unreadable_installed_manifest_fails_closed() {
         }),
         "corrupt installed manifest must populate workflow_diff.installed_unknown"
     );
+
+    // Valid JSON that is not a full manifest of this plugin also fails closed, never "no
+    // workflows": `{}`, one missing a required field, one carrying workflows but no `version`,
+    // and a valid manifest of another plugin.
+    let mut no_version = content("@acme/pack", "1.0.0");
+    no_version.as_object_mut().unwrap().remove("version");
+    let mut wf_no_version = no_version.clone();
+    wf_no_version["contributes"]["workflows"] = json!([{
+        "name": "auto-cut",
+        "title": "wf.title",
+        "params": { "type": "object", "additionalProperties": false },
+        "steps": [{ "run": "project.status", "args": {} }]
+    }]);
+    let other_id = content("@acme/other", "1.0.0");
+    for (label, doc) in [
+        ("empty", json!({})),
+        ("noVersion", no_version),
+        ("workflowsNoVersion", wf_no_version),
+        ("otherPlugin", other_id),
+    ] {
+        let rel = format!("store/@acme/pack/1.0.0-{label}");
+        let dir = fx.store.base().join(&rel);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(fin_plugin_api::MANIFEST_FILE),
+            serde_json::to_vec(&doc).unwrap(),
+        )
+        .unwrap();
+        let installed = InstalledPlugin {
+            id: "@acme/pack".into(),
+            version: "1.0.0".into(),
+            kind: fin_plugin_api::PluginKind::Content,
+            source: SourceKind::Registry,
+            registry_id: Some("team".into()),
+            permissions: Vec::new(),
+            tree_hash: "0".repeat(64),
+            target_sha256: None,
+            dir: rel.clone(),
+            commands: Vec::new(),
+        };
+        let plan = fx
+            .plan(
+                PlanInput::Registry(Box::new(fx.target(&v2, &files))),
+                &PlanRequest {
+                    id: "@acme/pack".into(),
+                    update: true,
+                    installed: Some(installed),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(
+            plan.behaviour_changing,
+            "{label}: must be behaviour_changing"
+        );
+        assert_eq!(
+            plan.workflow_diff,
+            Some(fin_registry::plan::WorkflowDiff {
+                installed_unknown: true,
+                ..Default::default()
+            }),
+            "{label}: must be installed_unknown"
+        );
+    }
+
+    // The installed manifest that is a full manifest of this plugin with no workflows compares
+    // as an empty set: no workflow diff, and the update is not held for it.
+    let ok_rel = "store/@acme/pack/1.0.0-ok";
+    let ok_dir = fx.store.base().join(ok_rel);
+    std::fs::create_dir_all(&ok_dir).unwrap();
+    std::fs::write(
+        ok_dir.join(fin_plugin_api::MANIFEST_FILE),
+        serde_json::to_vec(&content("@acme/pack", "1.0.0")).unwrap(),
+    )
+    .unwrap();
+    let plan_ok = fx
+        .plan(
+            PlanInput::Registry(Box::new(fx.target(&v2, &files))),
+            &PlanRequest {
+                id: "@acme/pack".into(),
+                update: true,
+                installed: Some(InstalledPlugin {
+                    id: "@acme/pack".into(),
+                    version: "1.0.0".into(),
+                    kind: fin_plugin_api::PluginKind::Content,
+                    source: SourceKind::Registry,
+                    registry_id: Some("team".into()),
+                    permissions: Vec::new(),
+                    tree_hash: "0".repeat(64),
+                    target_sha256: None,
+                    dir: ok_rel.into(),
+                    commands: Vec::new(),
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(!plan_ok.behaviour_changing);
+    assert_eq!(plan_ok.workflow_diff, None);
 }

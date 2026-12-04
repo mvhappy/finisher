@@ -9,8 +9,9 @@
 //    in `registry.json`, is non-dynamic, non-composable, takes no path arguments, is not a file
 //    command (`plugin.file.*`), and maps to exactly one non-`tx.commit` server RPC.
 // 2. Output schema fidelity: every declared `(name, kind, pointer)` in `KERNEL_STEP_OUTPUTS`
-//    belongs to an allow-listed step and resolves to a string (or nullable string) in EVERY
-//    variant (`anyOf`, `oneOf`, `allOf`, `type` arrays) of that step's single RPC result schema.
+//    belongs to an allow-listed step and resolves, through `type: "object"` nodes that list each
+//    segment in `required`, to a string (or nullable string) in EVERY variant (`anyOf`, `oneOf`,
+//    `allOf`, `type` arrays) of that step's single RPC result schema.
 // Static imports are `node:` only (`gen-registries.mjs` enforces it).
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -314,9 +315,17 @@ function isStringLeaf(doc, node, seen = new Set()) {
   return false;
 }
 
+function isObjectType(type) {
+  if (typeof type === "string") return type === "object";
+  return Array.isArray(type) && type.length > 0 && type.every((t) => t === "object");
+}
+
 /**
- * Returns true iff `pointer` resolves in EVERY variant (`anyOf`, `oneOf`, `allOf`, `type` arrays)
- * of JSON Schema `doc` and is a string (or nullable string) in all of them.
+ * Returns true iff `pointer` is always present and a string (or nullable string) in every
+ * variant (`anyOf`, `oneOf`, `allOf`, `type` arrays) of JSON Schema `doc`: every node the walk
+ * passes through is `type: "object"` (a combinator node's branches each are), names the next
+ * segment in `properties` AND in `required` (an optional key can be absent from a success), and
+ * every leaf variant is a string or `null` with at least one string.
  */
 export function schemaPointerIsString(doc, pointer) {
   if (!doc || !doc.schema || !isJsonPointer(pointer)) return false;
@@ -327,17 +336,9 @@ export function schemaPointerIsString(doc, pointer) {
     if (idx === tokens.length) return isStringLeaf(doc, n, seen);
     const nextSeen = new Set(seen);
     nextSeen.add(n);
-    if (n.type !== undefined) {
-      if (typeof n.type === "string") {
-        if (n.type !== "object") return false;
-      } else if (Array.isArray(n.type)) {
-        if (n.type.length === 0 || !n.type.every((t) => t === "object")) return false;
-      } else {
-        return false;
-      }
-    }
     const combinators = [n.anyOf, n.oneOf, n.allOf].filter((c) => c !== undefined);
     if (combinators.length > 0) {
+      if (n.type !== undefined && !isObjectType(n.type)) return false;
       return combinators.every(
         (branches) =>
           Array.isArray(branches) &&
@@ -345,11 +346,13 @@ export function schemaPointerIsString(doc, pointer) {
           branches.every((b) => walk(b, idx, nextSeen)),
       );
     }
+    if (!isObjectType(n.type)) return false;
     const tok = tokens[idx];
-    if (n.properties && Object.prototype.hasOwnProperty.call(n.properties, tok)) {
-      return walk(n.properties[tok], idx + 1, nextSeen);
+    if (!n.properties || typeof n.properties !== "object" || !Object.prototype.hasOwnProperty.call(n.properties, tok)) {
+      return false;
     }
-    return false;
+    if (!Array.isArray(n.required) || !n.required.includes(tok)) return false;
+    return walk(n.properties[tok], idx + 1, nextSeen);
   };
   return walk(doc.schema, 0, new Set());
 }

@@ -171,6 +171,14 @@ test("committed KERNEL_STEPS allow-list excludes multi-RPC, client-orchestrated,
     "asset.refresh",
     "batch",
     "clip.insert",
+    // A client-side default that depends on the other arguments, a fixed projection, or a
+    // client-side verdict on a success answer.
+    "analysis.get",
+    "analysis.status",
+    "budget",
+    "wait",
+    "project.verify",
+    "diagnostics.show",
   ]) {
     assert.ok(!allowed.has(excluded), `${excluded} must not be in KERNEL_STEPS`);
   }
@@ -188,12 +196,24 @@ test("checkStepOutputs refuses outputs missing, non-allow-listed, or non-string 
     checkStepOutputs(
       [
         { command: "branch.new", outputs: [{ name: "branch", kind: "Branch", pointer: "/branchInfo/id" }] },
-        { command: "asset.hash", outputs: [{ name: "asset", kind: "Asset", pointer: "/asset" }, { name: "job", kind: "Job", pointer: "/job" }] },
+        { command: "asset.hash", outputs: [{ name: "asset", kind: "Asset", pointer: "/asset" }] },
       ],
       allowList,
       reg,
       rpcSchemas,
     ),
+  );
+
+  // `asset.hash`'s `job` is optional (absent on an already-hashed success): refused.
+  assert.throws(
+    () =>
+      checkStepOutputs(
+        [{ command: "asset.hash", outputs: [{ name: "job", kind: "Job", pointer: "/job" }] }],
+        allowList,
+        reg,
+        rpcSchemas,
+      ),
+    /does not resolve to a string id field/i,
   );
 
   // Command not in allow-list is refused even if its RPC exists.
@@ -238,7 +258,7 @@ test("schemaPointerIsString requires string or nullable string in every variant"
   // Type array mixing string and number must be refused.
   assert.equal(
     schemaPointerIsString(
-      { schema: { type: "object", properties: { id: { type: ["string", "number"] } } } },
+      { schema: { type: "object", properties: { id: { type: ["string", "number"] } }, required: ["id"] } },
       "/id",
     ),
     false,
@@ -246,14 +266,14 @@ test("schemaPointerIsString requires string or nullable string in every variant"
   // Nullable string type array is accepted; null-only is refused.
   assert.equal(
     schemaPointerIsString(
-      { schema: { type: "object", properties: { id: { type: ["string", "null"] } } } },
+      { schema: { type: "object", properties: { id: { type: ["string", "null"] } }, required: ["id"] } },
       "/id",
     ),
     true,
   );
   assert.equal(
     schemaPointerIsString(
-      { schema: { type: "object", properties: { id: { type: ["null"] } } } },
+      { schema: { type: "object", properties: { id: { type: ["null"] } }, required: ["id"] } },
       "/id",
     ),
     false,
@@ -264,8 +284,8 @@ test("schemaPointerIsString requires string or nullable string in every variant"
       {
         schema: {
           oneOf: [
-            { type: "object", properties: { id: { type: "string" } } },
-            { type: "object", properties: { id: { type: "number" } } },
+            { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+            { type: "object", properties: { id: { type: "number" } }, required: ["id"] },
           ],
         },
       },
@@ -279,8 +299,8 @@ test("schemaPointerIsString requires string or nullable string in every variant"
       {
         schema: {
           anyOf: [
-            { type: "object", properties: { id: { type: "string" } } },
-            { type: "object", properties: { other: { type: "string" } } },
+            { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+            { type: "object", properties: { other: { type: "string" } }, required: ["other"] },
           ],
         },
       },
@@ -294,10 +314,11 @@ test("schemaPointerIsString requires string or nullable string in every variant"
       {
         schema: {
           oneOf: [
-            { type: "object", properties: { id: { type: "string" } } },
+            { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
             {
               type: "object",
               properties: { id: { anyOf: [{ type: "string" }, { type: "null" }] } },
+              required: ["id"],
             },
           ],
         },
@@ -312,8 +333,8 @@ test("schemaPointerIsString requires string or nullable string in every variant"
       {
         schema: {
           allOf: [
-            { type: "object", properties: { id: { type: "string" } } },
-            { type: "object", properties: { id: { type: "number" } } },
+            { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+            { type: "object", properties: { id: { type: "number" } }, required: ["id"] },
           ],
         },
       },
@@ -328,12 +349,46 @@ test("schemaPointerIsString requires string or nullable string in every variant"
         schema: {
           type: "object",
           properties: {
-            obj: { type: ["object", "null"], properties: { id: { type: "string" } } },
+            obj: { type: ["object", "null"], properties: { id: { type: "string" } }, required: ["id"] },
           },
+          required: ["obj"],
         },
       },
       "/obj/id",
     ),
+    false,
+  );
+});
+
+test("schemaPointerIsString refuses optional segments and branches that are not typed objects", () => {
+  const req = (props, required) => ({ type: "object", properties: props, required });
+  // Baseline: required at every level, string leaf.
+  assert.equal(schemaPointerIsString({ schema: req({ a: req({ id: { type: "string" } }, ["id"]) }, ["a"]) }, "/a/id"), true);
+  // Optional leaf (not in `required`): an output that can be absent from a success is refused.
+  assert.equal(schemaPointerIsString({ schema: req({ id: { type: "string" } }, []) }, "/id"), false);
+  assert.equal(schemaPointerIsString({ schema: { type: "object", properties: { id: { type: "string" } } } }, "/id"), false);
+  // Optional intermediate segment.
+  assert.equal(schemaPointerIsString({ schema: req({ a: req({ id: { type: "string" } }, ["id"]) }, []) }, "/a/id"), false);
+  // `required` naming the segment on another level does not count.
+  assert.equal(schemaPointerIsString({ schema: req({ a: req({ id: { type: "string" } }, []) }, ["a", "id"]) }, "/a/id"), false);
+  // An anyOf branch with `properties.id` but no `type: "object"` is refused.
+  assert.equal(
+    schemaPointerIsString(
+      { schema: { anyOf: [req({ id: { type: "string" } }, ["id"]), { properties: { id: { type: "string" } }, required: ["id"] }] } },
+      "/id",
+    ),
+    false,
+  );
+  // An untyped root object is refused even with `required`.
+  assert.equal(schemaPointerIsString({ schema: { properties: { id: { type: "string" } }, required: ["id"] } }, "/id"), false);
+  // An anyOf branch where the segment is optional is refused.
+  assert.equal(
+    schemaPointerIsString({ schema: { anyOf: [req({ id: { type: "string" } }, ["id"]), req({ id: { type: "string" } }, [])] } }, "/id"),
+    false,
+  );
+  // A combinator node whose own type is not object is refused.
+  assert.equal(
+    schemaPointerIsString({ schema: { type: "string", anyOf: [req({ id: { type: "string" } }, ["id"])] } }, "/id"),
     false,
   );
 });

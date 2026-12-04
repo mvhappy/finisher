@@ -13,8 +13,9 @@ use fin_plugin_api::features::{COMMAND_OUTPUTS, DERIVED_FIELDS, FeatureId, HOST_
 use fin_plugin_api::manifest::CommandOutput;
 use fin_plugin_api::workflow::OutputIdKind;
 use fin_plugin_api::workflow::steps::{
-    KERNEL_STEP_OUTPUTS, KERNEL_STEP_RPCS, KERNEL_STEPS, KernelStepOutput, is_json_pointer,
-    is_kernel_step, kernel_step_outputs, kernel_step_rpc,
+    KERNEL_STEP_OUTPUTS, KERNEL_STEP_REQUIRED_ARGS, KERNEL_STEP_RPCS, KERNEL_STEPS,
+    KernelStepOutput, RESERVED_STEP_ARGS, is_json_pointer, is_kernel_step, kernel_step_outputs,
+    kernel_step_required_args, kernel_step_rpc,
 };
 use fin_plugin_api::{Invalid, Manifest, SourceClass, ValidateCtx, host_features};
 use serde_json::{Value, json};
@@ -172,6 +173,16 @@ fn client_side_command_not_a_step() {
         "review.decide",
         "review.merge",
         "workspace.gc",
+        // The CLI's default depends on its other arguments (`--asset` vs `--ref`, `--cache`).
+        "analysis.get",
+        "analysis.status",
+        // A fixed projection of `agent.context` the CLI adds (`only: budget`).
+        "budget",
+        // The CLI turns a success answer into a failure (`JOB_FAILED`, `VERIFY_FAILED`,
+        // `JOURNAL_UNAVAILABLE`); a step's outcome would be the RPC's.
+        "wait",
+        "project.verify",
+        "diagnostics.show",
     ] {
         assert!(!is_kernel_step(cmd), "{cmd} must not be a kernel step");
         let v = plugin_with_steps(json!([{ "run": cmd, "args": {} }]));
@@ -185,7 +196,8 @@ fn client_side_command_not_a_step() {
         );
     }
 
-    // Allow-listed single-RPC server-side registry commands are accepted.
+    // Allow-listed single-RPC server-side registry commands are accepted, with the arguments
+    // their CLI would fill in stated.
     for cmd in [
         "branch.new",
         "project.status",
@@ -199,9 +211,79 @@ fn client_side_command_not_a_step() {
     ] {
         assert!(is_kernel_step(cmd), "{cmd} should be a kernel step");
         assert!(kernel_step_rpc(cmd).is_some(), "{cmd} must map to an RPC");
-        let v = plugin_with_steps(json!([{ "run": cmd, "args": {} }]));
+        let args: serde_json::Map<String, Value> = kernel_step_required_args(cmd)
+            .iter()
+            .map(|a| (a.to_string(), json!("main")))
+            .collect();
+        let v = plugin_with_steps(json!([{ "run": cmd, "args": args }]));
         assert!(run(&v).is_ok(), "{cmd}: {:?}", run(&v));
     }
+}
+
+#[test]
+fn kernel_step_states_what_its_cli_fills_in() {
+    // A step whose `fin` command would fill an argument in client-side (the branch from
+    // `fin-config.json` after a `branch.list`, an operation-selecting constant) must state it.
+    for (cmd, arg) in [
+        ("agent.wait", "timeoutMs"),
+        ("analysis.marks", "maxMarks"),
+        ("approval.wait", "timeoutMs"),
+        ("asset.hash", "branch"),
+        ("asset.relink", "branch"),
+        ("branch.archive", "archived"),
+        ("branch.new", "from"),
+        ("checkpoint", "branch"),
+        ("cherry-pick", "into"),
+        ("diagnostics.purge", "selector"),
+        ("drop", "into"),
+        ("media.probe", "branch"),
+        ("media.status", "branch"),
+        ("merge", "into"),
+        ("redo", "branch"),
+        ("revert", "branch"),
+        ("review.request", "source"),
+        ("undo", "branch"),
+    ] {
+        assert_eq!(kernel_step_required_args(cmd), &[arg], "{cmd}");
+        let v = plugin_with_steps(json!([{ "run": cmd, "args": {} }]));
+        let e = one(&v);
+        assert_eq!(e.reason(), Some("missingStepArg"), "{cmd}: {e:?}");
+        assert_eq!(
+            e.path(),
+            Some("/contributes/workflows/0/steps/0/args"),
+            "{cmd}"
+        );
+        assert_eq!(e.details["command"], cmd);
+        assert_eq!(e.details["arg"], arg);
+    }
+    assert_eq!(KERNEL_STEP_REQUIRED_ARGS.len(), 18);
+    // Stated by a literal, a parameter or an earlier step's output: accepted.
+    let stated = plugin_with_steps(json!([
+        { "run": "branch.new", "args": { "name": "b", "from": "main" } },
+        { "run": "asset.hash", "args": { "asset": "a1", "branch": { "$ref": "steps.0.branch" } } }
+    ]));
+    assert!(run(&stated).is_ok(), "{:?}", run(&stated));
+
+    // What the run supplies is never stated: no idempotency key to replay with `tx.get`.
+    for arg in RESERVED_STEP_ARGS {
+        let mut args = json!({ "from": "main" });
+        args[*arg] = json!("x");
+        let v = plugin_with_steps(json!([{ "run": "branch.new", "args": args }]));
+        let e = one(&v);
+        assert_eq!(e.reason(), Some("reservedStepArg"), "{arg}: {e:?}");
+        assert_eq!(
+            e.path().map(str::to_string),
+            Some(format!("/contributes/workflows/0/steps/0/args/{arg}"))
+        );
+        assert_eq!(e.details["command"], "branch.new");
+        assert_eq!(e.details["arg"], *arg);
+    }
+    assert!(RESERVED_STEP_ARGS.contains(&"idemKey"));
+    // A plugin command's arguments are its own schema's, not a kernel RPC's.
+    let plugin_arg = plugin_with_steps(json!([
+        { "run": "plugin:@acme/glue/make-item", "args": { "projectId": "p" } }
+    ]));
+    assert!(run(&plugin_arg).is_ok(), "{:?}", run(&plugin_arg));
 }
 
 #[test]
@@ -282,21 +364,24 @@ fn kernel_outputs_are_typed_ids() {
             pointer: "/asset",
         }]
     );
+    // `asset.hash`'s `job` is absent on an already-hashed success, so it is no output.
     assert_eq!(
         kernel_step_outputs("asset.hash"),
-        &[
-            KernelStepOutput {
-                name: "asset",
-                kind: OutputIdKind::Asset,
-                pointer: "/asset",
-            },
-            KernelStepOutput {
-                name: "job",
-                kind: OutputIdKind::Job,
-                pointer: "/job",
-            },
-        ]
+        &[KernelStepOutput {
+            name: "asset",
+            kind: OutputIdKind::Asset,
+            pointer: "/asset",
+        }]
     );
+    // An agent session's `rootBranch` is absent in `plan` mode, so no agent step outputs it.
+    for cmd in [
+        "agent.interrupt",
+        "agent.resume",
+        "agent.rollback",
+        "agent.stop",
+    ] {
+        assert!(kernel_step_outputs(cmd).is_empty(), "{cmd}");
+    }
     assert_eq!(
         kernel_step_outputs("job.show"),
         &[KernelStepOutput {
@@ -320,7 +405,7 @@ fn plugin_output_pointer_must_name_id_kind() {
         { "run": "plugin:@acme/glue/make-item", "args": {} },
         { "run": "plugin:@acme/glue/make-branch", "args": {} },
         {
-            "run": "checkpoint",
+            "run": "project.status",
             "args": {
                 "item": { "$ref": "steps.0.clip" },
                 "branch": { "$ref": "steps.1.branch" },
@@ -345,7 +430,7 @@ fn plugin_output_pointer_must_name_id_kind() {
         { "run": "plugin:@acme/glue/make-item", "args": {} },
         { "run": "plugin:@acme/glue/make-branch", "args": {} },
         {
-            "run": "checkpoint",
+            "run": "project.status",
             "args": {
                 "bad": { "$eq": [{ "$ref": "steps.0.clip" }, { "$ref": "steps.1.branch" }] }
             }
@@ -361,7 +446,7 @@ fn plugin_output_pointer_must_name_id_kind() {
         json!({ "name": "msg", "id": "item", "pointer": "/msg", "extra": 1 }),
     ] {
         let v = set(
-            plugin_with_steps(json!([{ "run": "checkpoint", "args": {} }])),
+            plugin_with_steps(json!([{ "run": "project.status", "args": {} }])),
             "/contributes/commands/0/outputs",
             json!([bad_out]),
         );
@@ -373,7 +458,7 @@ fn plugin_output_pointer_must_name_id_kind() {
     let root_ptr = set(
         plugin_with_steps(json!([
             { "run": "plugin:@acme/glue/make-item", "args": {} },
-            { "run": "checkpoint", "args": { "item": { "$ref": "steps.0.clip" } } }
+            { "run": "project.status", "args": { "item": { "$ref": "steps.0.clip" } } }
         ])),
         "/contributes/commands/0/outputs/0/pointer",
         json!(""),
@@ -387,7 +472,7 @@ fn plugin_output_pointer_must_name_id_kind() {
     // Malformed RFC 6901 JSON pointers (no leading `/`, bad `~` escape) are refused.
     for bad_ptr in ["clipId", "/bad~2escape", "/trailing~"] {
         let v = set(
-            plugin_with_steps(json!([{ "run": "checkpoint", "args": {} }])),
+            plugin_with_steps(json!([{ "run": "project.status", "args": {} }])),
             "/contributes/commands/0/outputs/0/pointer",
             json!(bad_ptr),
         );
@@ -402,7 +487,7 @@ fn plugin_output_pointer_must_name_id_kind() {
 
     // Duplicate or invalid output names are refused.
     let dup = set(
-        plugin_with_steps(json!([{ "run": "checkpoint", "args": {} }])),
+        plugin_with_steps(json!([{ "run": "project.status", "args": {} }])),
         "/contributes/commands/0/outputs",
         json!([
             { "name": "clip", "id": "item", "pointer": "/a" },
@@ -414,7 +499,7 @@ fn plugin_output_pointer_must_name_id_kind() {
     assert_eq!(e.path(), Some("/contributes/commands/0/outputs/1/name"));
 
     let bad_name = set(
-        plugin_with_steps(json!([{ "run": "checkpoint", "args": {} }])),
+        plugin_with_steps(json!([{ "run": "project.status", "args": {} }])),
         "/contributes/commands/0/outputs/0/name",
         json!("Bad Name"),
     );
@@ -633,6 +718,103 @@ fn step_table_matches_registry() {
         rpc_pointer_is_string("test.allStringObj", "/id", &union_rpcs, &defs),
         "object union with string/nullable-string /id in every variant must be accepted"
     );
+
+    // Optional keys are refused at any depth: an output can never be absent from a success.
+    assert!(
+        !rpc_pointer_is_string("asset.hash", "/job", &rpc_success, &defs),
+        "asset.hash /job is optional (absent on an already-hashed success)"
+    );
+    assert!(
+        !rpc_pointer_is_string(
+            "agent.session.interrupt",
+            "/sessionInfo/rootBranch",
+            &rpc_success,
+            &defs
+        ),
+        "an agent session's rootBranch is optional (absent in plan mode)"
+    );
+    let mut cx_defs = defs.clone();
+    for (name, rhs) in [
+        ("CxBase", "Schema.Struct({ id: Schema.String })"),
+        ("CxNum", "Schema.Struct({ id: Schema.Number })"),
+        ("CxStr", "Schema.Struct({ id: Schema.String })"),
+        ("CxOptAlias", "Schema.optionalKey(Schema.String)"),
+    ] {
+        cx_defs.insert(name.to_string(), rhs.to_string());
+    }
+    let mut cx = std::collections::BTreeMap::new();
+    for (method, schema) in [
+        // A `wire` override that is refused must win over the base's string field.
+        (
+            "cx.wireOverride",
+            "wire(CxBase, { id: Schema.Union([Schema.String, Schema.Number]) })",
+        ),
+        ("cx.wireOverrideOk", "wire(CxNum, { id: Schema.String })"),
+        ("cx.wireKeep", "wire(CxBase, {})"),
+        ("cx.wireRenamed", "wire(CxBase, {}, { id: \"assetId\" })"),
+        // With spreads and keys, the last definition of a field wins.
+        (
+            "cx.spreadLastWins",
+            "Schema.Struct({ ...CxStr.fields, ...CxNum.fields })",
+        ),
+        (
+            "cx.keyThenSpread",
+            "Schema.Struct({ id: Schema.String, ...CxNum.fields })",
+        ),
+        (
+            "cx.spreadThenKey",
+            "Schema.Struct({ ...CxNum.fields, id: Schema.String })",
+        ),
+        (
+            "cx.opaqueSpread",
+            "Schema.Struct({ id: Schema.String, ...Elsewhere })",
+        ),
+        (
+            "cx.optionalKey",
+            "Schema.Struct({ id: Schema.optionalKey(Schema.String) })",
+        ),
+        ("cx.optAlias", "Schema.Struct({ id: CxOptAlias })"),
+        (
+            "cx.optionalParent",
+            "Schema.Struct({ a: Schema.optional(Schema.Struct({ id: Schema.String })) })",
+        ),
+        (
+            "cx.renamedAway",
+            "Schema.Struct({ id: Schema.String }).pipe(Schema.encodeKeys({ id: \"assetId\" }))",
+        ),
+    ] {
+        cx.insert(method.to_string(), schema.to_string());
+    }
+    let refused = [
+        ("cx.wireOverride", "/id"),
+        ("cx.wireRenamed", "/id"),
+        ("cx.spreadLastWins", "/id"),
+        ("cx.keyThenSpread", "/id"),
+        ("cx.opaqueSpread", "/id"),
+        ("cx.optionalKey", "/id"),
+        ("cx.optAlias", "/id"),
+        ("cx.optionalParent", "/a/id"),
+        ("cx.renamedAway", "/id"),
+    ];
+    for (method, pointer) in refused {
+        assert!(
+            !rpc_pointer_is_string(method, pointer, &cx, &cx_defs),
+            "{method} {pointer} must be refused"
+        );
+    }
+    let accepted = [
+        ("cx.wireOverrideOk", "/id"),
+        ("cx.wireKeep", "/id"),
+        ("cx.wireRenamed", "/assetId"),
+        ("cx.spreadThenKey", "/id"),
+        ("cx.renamedAway", "/assetId"),
+    ];
+    for (method, pointer) in accepted {
+        assert!(
+            rpc_pointer_is_string(method, pointer, &cx, &cx_defs),
+            "{method} {pointer} must be accepted"
+        );
+    }
 
     // Every step in KERNEL_STEP_OUTPUTS must be in KERNEL_STEPS and every output pointer must
     // resolve to a string id field in every variant of its single RPC's result schema.
@@ -919,24 +1101,6 @@ fn strip_pipe(expr: &str) -> &str {
     split_pipe(expr).0
 }
 
-fn decode_encoded_key(pipe_tail: &str, wire_key: &str) -> Option<String> {
-    let idx = pipe_tail.find("Schema.encodeKeys(")?;
-    let open = idx + "Schema.encodeKeys".len();
-    let close = find_matching_delim(pipe_tail, open, b'(', b')')?;
-    let inner = pipe_tail[open + 1..close].trim();
-    let body = inner.strip_prefix('{')?.strip_suffix('}')?;
-    for entry in split_top_level(body, b',') {
-        if let Some((k, v)) = entry.split_once(':') {
-            let struct_key = k.trim().trim_matches('"').trim_matches('\'');
-            let mapped = v.trim().trim_matches('"').trim_matches('\'');
-            if mapped == wire_key {
-                return Some(struct_key.to_string());
-            }
-        }
-    }
-    None
-}
-
 fn unwrap_call<'a>(expr: &'a str, name: &str) -> Option<&'a str> {
     let s = strip_pipe(expr);
     let prefix = format!("{name}(");
@@ -968,11 +1132,24 @@ fn ts_expr_is_null(
     false
 }
 
-fn ts_expr_is_string(
-    expr: &str,
-    defs: &std::collections::BTreeMap<String, String>,
-    depth: usize,
-) -> bool {
+type TsDefs = std::collections::BTreeMap<String, String>;
+
+/// A bare identifier (optionally `G.`-qualified) naming a parsed `const`.
+fn ts_ident<'a>(s: &str, defs: &'a TsDefs) -> Option<&'a String> {
+    let ident = s.strip_prefix("G.").unwrap_or(s);
+    if ident.is_empty()
+        || !ident
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return None;
+    }
+    defs.get(ident)
+}
+
+/// A string (or `string | null`) leaf: never an optional key (that is the field's business, see
+/// [`ts_field_is_optional`]), so an optional reached anywhere else fails closed.
+fn ts_expr_is_string(expr: &str, defs: &TsDefs, depth: usize) -> bool {
     if depth > 12 {
         return false;
     }
@@ -980,15 +1157,8 @@ fn ts_expr_is_string(
     if s == "Schema.String" || s.starts_with("Schema.String.check(") {
         return true;
     }
-    for wrap in [
-        "Schema.optional",
-        "Schema.optionalKey",
-        "Schema.NullOr",
-        "opt",
-    ] {
-        if let Some(inner) = unwrap_call(s, wrap) {
-            return ts_expr_is_string(inner, defs, depth + 1);
-        }
+    if let Some(inner) = unwrap_call(s, "Schema.NullOr") {
+        return ts_expr_is_string(inner, defs, depth + 1);
     }
     if let Some(inner) = unwrap_call(s, "Schema.Union") {
         let args = split_top_level(inner, b',');
@@ -1013,50 +1183,163 @@ fn ts_expr_is_string(
             return has_string;
         }
     }
-    let ident = s.strip_prefix("G.").unwrap_or(s);
-    if ident
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        && let Some(rhs) = defs.get(ident)
-    {
+    if let Some(rhs) = ts_ident(s, defs) {
         return ts_expr_is_string(rhs, defs, depth + 1);
     }
     false
 }
 
-fn resolve_ts_pointer(
-    expr: &str,
-    tokens: &[String],
-    defs: &std::collections::BTreeMap<String, String>,
-    depth: usize,
-) -> bool {
+/// Whether a struct field's definition is an optional key (`Schema.optional`,
+/// `Schema.optionalKey`, a local `opt` alias), directly or through a named `const`.
+fn ts_field_is_optional(expr: &str, defs: &TsDefs, depth: usize) -> bool {
+    if depth > 12 {
+        return true;
+    }
+    let s = strip_pipe(expr).trim();
+    if ["Schema.optional", "Schema.optionalKey", "opt"]
+        .iter()
+        .any(|w| unwrap_call(s, w).is_some())
+    {
+        return true;
+    }
+    ts_ident(s, defs).is_some_and(|rhs| ts_field_is_optional(rhs, defs, depth + 1))
+}
+
+/// What an object schema says about one wire key.
+enum FieldDef {
+    /// The definition that wins (the last one, after spreads and `wire` overrides).
+    Found(String),
+    /// The object certainly has no such wire key.
+    Absent,
+    /// The verifier cannot tell (an opaque spread or schema): fails closed.
+    Unknown,
+}
+
+/// Maps a wire key back to its struct key through an `encodeKeys`-style `{struct: "wire"}` map;
+/// `None` when the wire key is a struct key renamed to something else (absent on the wire).
+fn ts_unrename(names: &str, wire_key: &str) -> Option<String> {
+    let Some(body) = names
+        .trim()
+        .strip_prefix('{')
+        .and_then(|x| x.strip_suffix('}'))
+    else {
+        return Some(wire_key.to_string());
+    };
+    let mut renamed_away = false;
+    for entry in split_top_level(body, b',') {
+        if let Some((k, v)) = entry.split_once(':') {
+            let struct_key = k.trim().trim_matches('"').trim_matches('\'');
+            let mapped = v.trim().trim_matches('"').trim_matches('\'');
+            if mapped == wire_key {
+                return Some(struct_key.to_string());
+            }
+            if struct_key == wire_key {
+                renamed_away = true;
+            }
+        }
+    }
+    (!renamed_away).then(|| wire_key.to_string())
+}
+
+/// The winning definition of wire key `key` in object schema `expr`: in an object literal the
+/// last entry naming it wins (an explicit key or a spread that defines it); in
+/// `wire(base, overrides, names?)` the overrides win over the base and `names` renames keys.
+fn ts_field_def(expr: &str, key: &str, defs: &TsDefs, depth: usize) -> FieldDef {
+    if depth > 16 {
+        return FieldDef::Unknown;
+    }
+    let (s, pipe_tail) = split_pipe(expr);
+    let key = match pipe_tail {
+        Some(tail) if tail.contains("Schema.encodeKeys(") => {
+            let open = tail.find("Schema.encodeKeys(").unwrap() + "Schema.encodeKeys".len();
+            let Some(close) = find_matching_delim(tail, open, b'(', b')') else {
+                return FieldDef::Unknown;
+            };
+            match ts_unrename(&tail[open + 1..close], key) {
+                Some(k) => k,
+                None => return FieldDef::Absent,
+            }
+        }
+        _ => key.to_string(),
+    };
+    let key = key.as_str();
+    for wrap in ["answer", "kept"] {
+        if let Some(inner) = unwrap_call(s, wrap) {
+            return ts_field_def(inner, key, defs, depth + 1);
+        }
+    }
+    if let Some(inner) = unwrap_call(s, "wire") {
+        let args = split_top_level(inner, b',');
+        let key = match args.get(2) {
+            Some(names) => match ts_unrename(names, key) {
+                Some(k) => k,
+                None => return FieldDef::Absent,
+            },
+            None => key.to_string(),
+        };
+        let over = match args.get(1) {
+            Some(over) => ts_field_def(over, &key, defs, depth + 1),
+            None => FieldDef::Absent,
+        };
+        return match (over, args.first()) {
+            (FieldDef::Absent, Some(base)) => ts_field_def(base, &key, defs, depth + 1),
+            (FieldDef::Absent, None) => FieldDef::Unknown,
+            (other, _) => other,
+        };
+    }
+    let literal = if let Some(inner) = unwrap_call(s, "Schema.Struct") {
+        inner
+    } else if s.starts_with('{') && s.ends_with('}') {
+        s
+    } else if let Some(rhs) = ts_ident(s, defs) {
+        return ts_field_def(rhs, key, defs, depth + 1);
+    } else {
+        return FieldDef::Unknown;
+    };
+    let Some(body) = literal
+        .trim()
+        .strip_prefix('{')
+        .and_then(|x| x.strip_suffix('}'))
+    else {
+        return FieldDef::Unknown;
+    };
+    let mut found = FieldDef::Absent;
+    for entry in split_top_level(body, b',') {
+        let entry = entry.trim();
+        if let Some(spread) = entry.strip_prefix("...") {
+            let spread = spread.trim().trim_end_matches(".fields");
+            match ts_field_def(spread, key, defs, depth + 1) {
+                FieldDef::Absent => {}
+                other => found = other,
+            }
+        } else if let Some((k, v)) = entry.split_once(':') {
+            if k.trim().trim_matches('"').trim_matches('\'') == key {
+                found = FieldDef::Found(v.trim().to_string());
+            }
+        } else if entry == key {
+            // Shorthand `{ key }`: an opaque local value.
+            found = FieldDef::Unknown;
+        }
+    }
+    found
+}
+
+/// Whether `tokens` resolve, in every variant of `expr`, through required (never optional)
+/// fields to a string or `string | null` leaf.
+fn resolve_ts_pointer(expr: &str, tokens: &[String], defs: &TsDefs, depth: usize) -> bool {
     if depth > 16 {
         return false;
     }
     if tokens.is_empty() {
         return ts_expr_is_string(expr, defs, depth + 1);
     }
-    let (s, pipe_tail) = split_pipe(expr);
-    let remapped: Vec<String>;
-    let tokens = if let Some(tail) = pipe_tail
-        && let Some(struct_key) = decode_encoded_key(tail, &tokens[0])
-    {
-        remapped = std::iter::once(struct_key)
-            .chain(tokens[1..].iter().cloned())
-            .collect();
-        remapped.as_slice()
-    } else {
-        tokens
-    };
-    for wrap in [
-        "answer",
-        "kept",
-        "Schema.optional",
-        "Schema.optionalKey",
-        "opt",
-    ] {
+    let s = strip_pipe(expr);
+    for wrap in ["answer", "kept"] {
         if let Some(inner) = unwrap_call(s, wrap) {
-            return resolve_ts_pointer(inner, tokens, defs, depth + 1);
+            // A pipe on the wrapper itself (renamed keys) is kept by `ts_field_def` below.
+            if split_pipe(expr).1.is_none() {
+                return resolve_ts_pointer(inner, tokens, defs, depth + 1);
+            }
         }
     }
     if let Some(inner) = unwrap_call(s, "Schema.Union") {
@@ -1073,67 +1356,20 @@ fn resolve_ts_pointer(
                     .into_iter()
                     .all(|branch| resolve_ts_pointer(branch, tokens, defs, depth + 1));
         }
+        return false;
     }
-    if let Some(inner) = unwrap_call(s, "wire") {
-        let args = split_top_level(inner, b',');
-        if let Some(overrides) = args.get(1)
-            && resolve_ts_object_fields(overrides, tokens, defs, depth + 1)
-        {
-            return true;
-        }
-        if let Some(base) = args.first() {
-            return resolve_ts_pointer(base, tokens, defs, depth + 1);
-        }
-    }
-    if let Some(inner) = unwrap_call(s, "Schema.Struct") {
-        return resolve_ts_object_fields(inner, tokens, defs, depth + 1);
-    }
-    if s.starts_with('{') && s.ends_with('}') {
-        return resolve_ts_object_fields(s, tokens, defs, depth + 1);
-    }
-    let ident = s.strip_prefix("G.").unwrap_or(s);
-    if ident
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        && let Some(rhs) = defs.get(ident)
+    if split_pipe(expr).1.is_none()
+        && let Some(rhs) = ts_ident(s.trim(), defs)
     {
         return resolve_ts_pointer(rhs, tokens, defs, depth + 1);
     }
-    false
-}
-
-fn resolve_ts_object_fields(
-    obj: &str,
-    tokens: &[String],
-    defs: &std::collections::BTreeMap<String, String>,
-    depth: usize,
-) -> bool {
-    let Some(body) = obj
-        .trim()
-        .strip_prefix('{')
-        .and_then(|x| x.strip_suffix('}'))
-    else {
-        return false;
-    };
-    let head = &tokens[0];
-    let rest = &tokens[1..];
-    for entry in split_top_level(body, b',') {
-        let entry = entry.trim();
-        if let Some(spread) = entry.strip_prefix("...") {
-            let spread = spread.trim().trim_end_matches(".fields");
-            if resolve_ts_pointer(spread, tokens, defs, depth + 1) {
-                return true;
-            }
-            continue;
+    match ts_field_def(expr, &tokens[0], defs, depth + 1) {
+        FieldDef::Found(v) => {
+            !ts_field_is_optional(&v, defs, depth + 1)
+                && resolve_ts_pointer(&v, &tokens[1..], defs, depth + 1)
         }
-        if let Some((k, v)) = entry.split_once(':') {
-            let key = k.trim().trim_matches('"').trim_matches('\'');
-            if key == head {
-                return resolve_ts_pointer(v.trim(), rest, defs, depth + 1);
-            }
-        }
+        FieldDef::Absent | FieldDef::Unknown => false,
     }
-    false
 }
 
 fn rpc_pointer_is_string(

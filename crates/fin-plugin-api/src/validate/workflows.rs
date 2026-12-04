@@ -6,6 +6,9 @@
 //! - `workflowEmpty`, `tooManySteps {count, max}`;
 //! - `stepCommand`, `contentPackPluginStep {command}`, `foreignPluginStep {command, plugin}`,
 //!   `fileCommandStep {command}`, `unknownPluginCommand {command}`, `unknownKernelStep {command}`;
+//! - kernel step arguments: `missingStepArg {command, arg}` (one its `fin` command would fill in
+//!   client-side, `KERNEL_STEP_REQUIRED_ARGS`), `reservedStepArg {command, arg}` (one the run
+//!   supplies, `RESERVED_STEP_ARGS`);
 //! - expressions: `exprTemplate`, `exprOperator`, `exprShape`, `exprDepth`, `exprNodes`,
 //!   `exprNestedComparison`, `exprRef`, `unknownParam {param}`, `stepRefOrder`,
 //!   `undeclaredOutput {name}`, `comparisonType`;
@@ -19,14 +22,14 @@ use super::Invalid;
 use crate::content_ref::is_content_name;
 use crate::manifest::{
     CommandContribution, MAX_COMMAND_OUTPUTS, MAX_WORKFLOW_STEPS, Manifest, PluginKind,
-    WorkflowContribution,
+    WorkflowContribution, WorkflowStep,
 };
 use crate::protocol::HookEvent;
 use crate::workflow::OutputIdKind;
 use crate::workflow::expr::{self, ExprProblem, ExprSchema, ExprType};
 use crate::workflow::steps::{
     KernelStepOutput, is_json_pointer, is_kernel_file_command, is_kernel_step, is_output_name,
-    kernel_step_outputs,
+    is_reserved_step_arg, kernel_step_outputs, kernel_step_required_args,
 };
 
 const TRIGGER_EVENTS: &[HookEvent] = &[
@@ -234,6 +237,9 @@ fn check_workflow<'m>(
     for (j, step) in w.steps.iter().enumerate() {
         let step_base = format!("{base}/steps/{j}");
         let declared = check_step_run(index, &step.run, &format!("{step_base}/run"), out);
+        if is_kernel_step(&step.run) {
+            check_kernel_step_args(step, &step_base, out);
+        }
 
         let schema = StepExprSchema {
             params: &param_types,
@@ -293,6 +299,45 @@ fn check_workflow<'m>(
                 }
             }
         }
+    }
+}
+
+/// A kernel step's arguments are its RPC's payload fields: the ones its `fin` command fills in
+/// client-side must be stated, and the ones the run supplies cannot be (see
+/// `workflow::steps`).
+fn check_kernel_step_args(step: &WorkflowStep, step_base: &str, out: &mut Vec<Invalid>) {
+    for arg in kernel_step_required_args(&step.run) {
+        if !step.args.contains_key(*arg) {
+            out.push(
+                Invalid::manifest(
+                    &format!("{step_base}/args"),
+                    "missingStepArg",
+                    format!(
+                        "workflow step {:?} must state {arg:?}: its fin command fills it in client-side, which a step cannot rely on",
+                        step.run
+                    ),
+                )
+                .with("command", step.run.as_str())
+                .with("arg", *arg),
+            );
+        }
+    }
+    for arg in step.args.keys().filter(|a| is_reserved_step_arg(a)) {
+        out.push(
+            Invalid::manifest(
+                &format!(
+                    "{step_base}/args/{}",
+                    arg.replace('~', "~0").replace('/', "~1")
+                ),
+                "reservedStepArg",
+                format!(
+                    "workflow step {:?} cannot state {arg:?}: the run supplies it",
+                    step.run
+                ),
+            )
+            .with("command", step.run.as_str())
+            .with("arg", arg.as_str()),
+        );
     }
 }
 

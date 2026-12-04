@@ -3,7 +3,7 @@
 // all of them (the sync). The installed version keeps running with its grants and its "agents may
 // call this plugin unasked"; the refresh's answer, `plugin.list` and `plugin.info` show a pending
 // update with the permission diff; only a person's plan and approval installs it, never an agent.
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { InstallPlan } from "@finisher/core-types";
 import { describe, expect, test } from "vitest";
@@ -252,29 +252,45 @@ describe("the console", () => {
     expect(rendered.lines).toContain("  - removes workflow old-wf");
   });
 
-  test("unreadable_installed_manifest_holds_auto_update_and_renders", async () => {
-    const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
-    await run(s.life.install(await planOf(s, "@acme/pack"), CONSOLE));
-    const installed = s.tables.installedFull("@acme/pack");
-    expect(installed).toBeDefined();
-    // Simulate a missing/unreadable installed manifest (e.g. a `storeMissing` row).
-    rmSync(join(f.serverData, "plugins", installed!.dir, "finisher-plugin.json"));
-    f.publish(s.reg, { packages: ["@acme/pack@1.1.0"] });
+  /** Installed files are read-only: a new file in the old one's place. */
+  const replace = (path: string, text: string) => {
+    rmSync(path);
+    writeFileSync(path, text);
+  };
+  // A missing installed manifest, and valid JSON that is not a full manifest of this plugin (`{}`,
+  // one missing `version`): neither reads as "no workflows".
+  const unreadable: ReadonlyArray<[string, (path: string) => void]> = [
+    ["missing", (path) => rmSync(path)],
+    ["empty_object", (path) => replace(path, "{}")],
+    ["missing_version", (path) => {
+      const { version: _v, ...rest } = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+      replace(path, JSON.stringify(rest));
+    }],
+  ];
+  for (const [name, spoil] of unreadable) {
+    test(`unreadable_installed_manifest_holds_auto_update_and_renders_${name}`, async () => {
+      const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
+      await run(s.life.install(await planOf(s, "@acme/pack"), CONSOLE));
+      const installed = s.tables.installedFull("@acme/pack");
+      expect(installed).toBeDefined();
+      spoil(join(f.serverData, "plugins", installed!.dir, "finisher-plugin.json"));
+      f.publish(s.reg, { packages: ["@acme/pack@1.1.0"] });
 
-    // Refresh must fail closed and NOT auto-update when prior workflows cannot be read.
-    const r = await run(s.h["registry.refresh"]({}, as(CONSOLE)));
-    expect(r.applied.updates).toEqual([]);
-    expect(s.tables.installedOne("@acme/pack")?.version).toBe("1.0.0");
+      // Refresh must fail closed and NOT auto-update when prior workflows cannot be read.
+      const r = await run(s.h["registry.refresh"]({}, as(CONSOLE)));
+      expect(r.applied.updates).toEqual([]);
+      expect(s.tables.installedOne("@acme/pack")?.version).toBe("1.0.0");
 
-    // Manual plan exposes the fail-closed marker, refuses autoUpdatable, and renders clearly.
-    const plan = await run(s.h["plugin.plan"]({ id: "@acme/pack", update: true }, as(CONSOLE)));
-    expect(plan.behaviourChanging).toBe(true);
-    expect(plan.workflowDiff).toEqual({ installedUnknown: true });
-    expect(autoUpdatable(plan)).toBe(false);
-    const rendered = renderPlan(plan);
-    expect(rendered.lines).toContain("  ? workflows unknown (could not read the installed manifest to compare)");
-    await run(s.h["plugin.discard"]({ planId: plan.planId }, as(CONSOLE)));
-  });
+      // Manual plan exposes the fail-closed marker, refuses autoUpdatable, and renders clearly.
+      const plan = await run(s.h["plugin.plan"]({ id: "@acme/pack", update: true }, as(CONSOLE)));
+      expect(plan.behaviourChanging).toBe(true);
+      expect(plan.workflowDiff).toEqual({ installedUnknown: true });
+      expect(autoUpdatable(plan)).toBe(false);
+      const rendered = renderPlan(plan);
+      expect(rendered.lines).toContain("  ? workflows unknown (could not read the installed manifest to compare)");
+      await run(s.h["plugin.discard"]({ planId: plan.planId }, as(CONSOLE)));
+    });
+  }
 });
 
 /** A person's plan of `id`, as the install request that takes it with automatic updates on. */
