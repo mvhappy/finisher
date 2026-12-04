@@ -5,6 +5,7 @@ import { Schema } from "effect";
 import { afterEach, expect, test } from "vitest";
 import * as M from "./media-results.ts";
 import * as P from "./plugins.ts";
+import * as U from "./plugin-ui.ts";
 import * as R from "./rpc-results.ts";
 
 const typed: Record<string, Schema.Top> = {
@@ -30,6 +31,7 @@ const typed: Record<string, Schema.Top> = {
   "fonts.status": R.FontStatusSchema,
   "fonts.plan": R.FontsPlanSchema,
   "plugin.commands": R.PluginCommandsSuccess,
+  "plugin.ui.contributions": U.PluginUiContributionsSuccess,
   "plugin.search": P.PluginSearchSuccess,
   "plugin.info": P.PluginInfoSuccess,
   "registry.status": P.RegistryStatusSuccess,

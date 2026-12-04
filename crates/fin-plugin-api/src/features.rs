@@ -354,7 +354,7 @@ pub fn feature_summary(f: Feature) -> Option<&'static str> {
 }
 
 /// Every feature this host has (first-class §3's Feature column for its built rows): the seven
-/// kinds it consumes, the seven fields, the nine methods it serves, the model step of host API
+/// kinds it consumed before 8K and the fourteen UI kinds 8K Task 7 serves (all but `ui.panels`), the seven fields, the nine methods it serves, the model step of host API
 /// 1.5 (`asset.update`, model schema 8, 7G Task 9) and model schema 9's and 10's members. It is the one availability set: what a
 /// manifest's `requires` is validated against ([`host_features`]) and what the host announces
 /// (`PluginContext.features`, through `fin-node`'s `pluginHostFeatures`). A batch adds its row
@@ -388,6 +388,22 @@ pub const HOST_FEATURES: &[Feature] = &[
     COMMAND_ICON,
     COMMAND_INPUT,
     UI_SURFACE_REVEALABLE,
+    // 8K Task 7: every `ui.*` kind but `ui.panels` (pending, Task 17), served as data by
+    // `plugin.ui.contributions`.
+    Feature::Kind(ContributionKind::UiSurfaces),
+    Feature::Kind(ContributionKind::UiInspectors),
+    Feature::Kind(ContributionKind::UiOverlays),
+    Feature::Kind(ContributionKind::UiRailItems),
+    Feature::Kind(ContributionKind::UiMenus),
+    Feature::Kind(ContributionKind::UiKeybindings),
+    Feature::Kind(ContributionKind::UiKeymaps),
+    Feature::Kind(ContributionKind::UiThemes),
+    Feature::Kind(ContributionKind::UiLayouts),
+    Feature::Kind(ContributionKind::UiHandles),
+    Feature::Kind(ContributionKind::UiTools),
+    Feature::Kind(ContributionKind::UiOverlaysClip),
+    Feature::Kind(ContributionKind::UiEditors),
+    Feature::Kind(ContributionKind::UiSurfacesCards),
     Feature::Call(HostMethod::ProjectSnapshot),
     Feature::Call(HostMethod::ProjectView),
     Feature::Call(HostMethod::NetFetch),
@@ -441,6 +457,8 @@ pub const HOST_FEATURES: &[Feature] = &[
 pub const PENDING_FEATURES: &[(Feature, &str)] = &[
     // Slots (8H Task 11 types them; Task 13 serves `slot.set` and `slot.remove` and consumes them).
     (Feature::Kind(ContributionKind::Slots), "8H Task 13"),
+    // Panels (8K Task 6 types them; Task 17 serves panel instances and consumes them).
+    (Feature::Kind(ContributionKind::UiPanels), "8K Task 17"),
 ];
 
 /// Whether `m` is a typed method the host does not serve yet ([`PENDING_FEATURES`]).

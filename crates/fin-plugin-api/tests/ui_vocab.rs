@@ -358,7 +358,7 @@ fn malformed_surface_is_a_schema_error_even_unconsumed() {
     // The typed members fail the parse wherever listed: on a host that consumes no UI kind, a
     // malformed pane is `PLUGIN_MANIFEST_INVALID {reason: schema}` (before Task 2 it was
     // refused as an unsupported kind), while a well-formed one is still unsupported.
-    let plain = ctx(SourceClass::Registry);
+    let plain = support::ctx_without_ui(SourceClass::Registry);
     let with_ui = |ui: Value| {
         set(
             fixture("code-node"),
@@ -372,7 +372,9 @@ fn malformed_surface_is_a_schema_error_even_unconsumed() {
         json!({ "inspectors": [{ "id": "x", "for": "asset" }] }),
         json!({ "railItems": [{ "id": "x", "label": "rail.looks", "icon": "s", "opens": { "url": "https://x" } }] }),
     ] {
-        let errs = check_with(&with_ui(ui.clone()), &files(), &plain).unwrap_err();
+        let errs = support::past_declarations(
+            check_with(&with_ui(ui.clone()), &files(), &plain).unwrap_err(),
+        );
         assert_eq!(errs.len(), 1, "{ui}: {errs:?}");
         assert_eq!(
             (errs[0].code.as_str(), errs[0].reason()),

@@ -7,10 +7,10 @@ use std::collections::BTreeSet;
 
 use fin_plugin_api::features::{Feature, PREVIEW};
 use fin_plugin_api::{
-    ContributionKind, FeatureId, Manifest, SourceClass, Stability, ValidateCtx, host_features,
+    Contributes, ContributionKind, Manifest, SourceClass, Stability, ValidateCtx, host_features,
 };
 use serde_json::{Value, json};
-use support::{MemFiles, check, check_with, ctx, fixture, reasons, set, ui_contributes};
+use support::{MemFiles, check, check_with, ctx, fixture, reasons, set};
 
 fn ui_keys() -> Vec<&'static str> {
     ContributionKind::ALL
@@ -169,13 +169,14 @@ fn ui_overlays_clip_is_its_own_kind() {
     );
     // An `overlays` naming no target contributes nothing, as an empty `ui`.
     assert_eq!(kinds_of(json!({ "overlays": {} })), []);
-    // Each is refused by its own kind and feature id.
+    // Each is refused by its own kind and feature id, on a host that does not announce it.
+    let host = support::ctx_without_ui(SourceClass::Registry);
     let v = set(
         fixture("content-pack"),
         "/contributes/ui",
         json!({ "overlays": { "clip": [{ "id": "pauses", "for": "item:clip", "artifact": "transcript", "marks": "silences", "as": "ticks", "space": "itemTime" }] } }),
     );
-    let errs = check(&v).unwrap_err();
+    let errs = support::past_declarations(check_with(&v, &MemFiles::full(), &host).unwrap_err());
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert_eq!(errs[0].code, "PLUGIN_CONTRIBUTION_UNSUPPORTED");
     assert_eq!(errs[0].details["kind"], json!("ui.overlays.clip"));
@@ -339,6 +340,15 @@ fn contributes_schema_gains_ui_with_its_first_consumed_kind() {
         has_ui, consumed_ui,
         "Contributes' schema has `ui` exactly when the host consumes a ui.* kind"
     );
+    // An object when present, as the parser reads it: omitted is fine, `null` is not.
+    let ui = &schema["$defs"]["Contributes"]["properties"]["ui"];
+    assert_eq!(ui["$ref"], json!("#/$defs/UiContributions"), "{ui}");
+    assert!(
+        ui.get("anyOf").is_none() && ui.get("type").is_none(),
+        "{ui}"
+    );
+    assert!(serde_json::from_value::<Contributes>(json!({})).is_ok());
+    assert!(serde_json::from_value::<Contributes>(json!({ "ui": null })).is_err());
 }
 
 #[test]
@@ -405,42 +415,22 @@ fn preview_needs_field_id() {
     let errs = check_with(&v2, &MemFiles::full(), &c).unwrap_err();
     assert_eq!(reasons(Err(errs.clone())), ["featureUndeclared"]);
     assert_eq!(errs[0].details["features"], json!(["field:preview"]));
-    // A legacy manifest (no `requires`) using it.
+    // A legacy manifest (no `requires`) using it, and the `ui.themes` kind added after the
+    // freeze (8K Task 7).
     let v3 = support::remove(v.clone(), "/requires");
     let errs = check_with(&v3, &MemFiles::full(), &c).unwrap_err();
     let undeclared = errs
         .iter()
         .find(|e| e.reason() == Some("featureUndeclared"))
         .unwrap();
-    assert_eq!(undeclared.details["features"], json!(["field:preview"]));
+    assert_eq!(
+        undeclared.details["features"],
+        json!(["field:preview", "kind:ui.themes"])
+    );
     // A host without the id refuses the pack as PLUGIN_HOST_API, naming it.
     let mut older = consuming(&[UiThemes]);
     older.features.remove(&PREVIEW.id());
     let errs = check_with(&v, &MemFiles::full(), &older).unwrap_err();
     assert_eq!(errs[0].code, "PLUGIN_HOST_API", "{errs:?}");
     assert_eq!(errs[0].details["missing"], json!(["field:preview"]));
-}
-
-#[test]
-fn ui_kinds_still_unsupported_until_served() {
-    // Typed is not served: this host consumes no `ui.*` kind yet, so each is refused with its
-    // own `kind:` feature id.
-    let host = host_features();
-    let ui: BTreeSet<FeatureId> = ui_keys()
-        .iter()
-        .map(|k| FeatureId::parse(&format!("kind:{k}")).unwrap())
-        .collect();
-    assert!(host.intersection(&ui).next().is_none());
-    for key in ui_keys() {
-        let v = set(
-            fixture("content-pack"),
-            "/contributes/ui",
-            ui_contributes(key),
-        );
-        let errs = check(&v).unwrap_err();
-        assert_eq!(errs.len(), 1, "{key}: {errs:?}");
-        assert_eq!(errs[0].code, "PLUGIN_CONTRIBUTION_UNSUPPORTED", "{key}");
-        assert_eq!(errs[0].details["kind"], json!(key));
-        assert_eq!(errs[0].details["feature"], json!(format!("kind:{key}")));
-    }
 }
