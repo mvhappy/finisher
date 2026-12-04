@@ -28,7 +28,7 @@ use fin_core::{CommittedTx, CoreError, Op, SCHEMA_VERSION, Tx};
 use fin_store::lease::authority::HeldLease;
 use fin_store::lease::{LeaseState, LostKind, names, record};
 use fin_store::{BranchCreate, MAIN, Store};
-use integration_support::{Env, asset, commit, env, try_commit};
+use integration_support::{Env, asset, commit, env, tables, try_commit};
 use rusqlite::Connection;
 
 fn leases(e: &Env) -> PathBuf {
@@ -428,11 +428,13 @@ fn an_idle_release_waits_for_a_write_between_its_fence_and_commit() {
     let epoch = held(&a, MAIN).unwrap();
     let handle = a.lease().unwrap().scheduler().clone();
     let clock = e.clock.clone();
-    // Between the write's fence and its commit, the idle window (30 s) passes, beat by beat.
+    // Between the write's fence and its commit, the idle window (30 s) passes, beat by beat:
+    // each second is judged by the table's thread (stepped, as `Env::advance_stepped`), so a
+    // starved thread on a loaded host cannot sleep through the 20 s self-fence (#988).
     a.before_next_lease_check_for_test(move || {
         for _ in 0..40 {
             clock.advance(Duration::from_secs(1));
-            std::thread::sleep(Duration::from_millis(5));
+            handle.wait_idle_steps_while_held(2);
         }
         handle.wait_idle_steps(3);
     });
@@ -441,7 +443,7 @@ fn an_idle_release_waits_for_a_write_between_its_fence_and_commit() {
     assert_eq!(tx_epoch(&a, "t1"), epoch);
     // Exported and idle for its window: released.
     e.flush(&mut a);
-    e.advance(40);
+    e.advance_stepped(&tables(&[&a]), 40);
     let idle = |a: &Store| {
         matches!(
             a.lease_state_of(MAIN),
@@ -918,7 +920,7 @@ mod review_fixes {
             let mut waited = 0;
             while e.poll(&mut a).export.segments_written == 0 {
                 assert!(waited < 60, "not exported");
-                e.advance(1);
+                e.advance_stepped(&tables(&[&a]), 1);
                 waited += 1;
             }
         }
@@ -1227,20 +1229,28 @@ mod review_fixes {
             let mut waited = 0;
             while poll_with(e, a, opts).export.segments_written == 0 {
                 assert!(waited < 60, "not exported");
-                e.advance(1);
+                // Stepped: the leases held beat on time through the long setup (#988).
+                e.advance_stepped(&tables(&[&*a]), 1);
                 waited += 1;
             }
         }
         side
     }
 
-    /// Waits (real time, at most 5 s) for `s`'s beat thread to idle-release `branch`.
+    /// Waits (real time, at most 5 s) for `s`'s beat thread to idle-release `branch`. A lease
+    /// lost any other way (self-fenced) is not idle-released.
     fn idle_released(s: &Store, branch: &str) -> bool {
         let until = std::time::Instant::now() + Duration::from_secs(5);
         while held(s, branch).is_some() && std::time::Instant::now() < until {
             std::thread::sleep(Duration::from_millis(5));
         }
-        held(s, branch).is_none()
+        matches!(
+            s.lease_state_of(branch),
+            LeaseState::Lost {
+                kind: LostKind::IdleReleased,
+                ..
+            }
+        )
     }
 
     #[test]
@@ -1277,8 +1287,10 @@ mod review_fixes {
         let side = side_past_trigger(&e, &mut a, TickOptions::default());
         e.poll(&mut a);
         assert_eq!(manifests(&e), 1, "{:?}", a.compaction_status());
-        // Nothing binds `main` (or `side`) across the grace period.
-        e.advance(35);
+        // Nothing binds `main` (or `side`) across the grace period. Stepped: each second is
+        // judged on time, so the leases are idle-released, never self-fenced by a starved
+        // thread (which would leave `main`'s record held: `b` refused LEASE_HELD, #988).
+        e.advance_stepped(&tables(&[&a]), 35);
         e.poll(&mut a);
         assert!(idle_released(&a, MAIN), "{:?}", a.lease_state());
         assert!(idle_released(&a, &side), "{:?}", a.lease_state_of(&side));
@@ -1320,7 +1332,7 @@ mod review_fixes {
             on(&e, &mut a, &format!("s{i}"), &side, vec![asset("/m/s.mov")]);
             i += 1;
             while e.poll(&mut a).export.segments_written == 0 {
-                e.advance(1);
+                e.advance_stepped(&tables(&[&a]), 1);
             }
         }
         e.poll(&mut a);

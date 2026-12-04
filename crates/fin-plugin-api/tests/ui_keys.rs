@@ -14,7 +14,9 @@ use fin_plugin_api::manifest::ui::keys::{
     MAX_KEYMAP_EXTENDS_DEPTH, MAX_KEYMAPS, MENU_LOCATIONS, TOOLBAR_ZONES, is_menu_where,
 };
 use fin_plugin_api::validate::MAX_MANIFEST_BYTES;
-use fin_plugin_api::{ContributionKind, SourceClass, ValidateCtx};
+use fin_plugin_api::{
+    ContributionKind, LOCAL_SERVER_PACK, LOCAL_USER_PACK, SourceClass, ValidateCtx,
+};
 use serde_json::{Value, json};
 use support::{MemFiles, check_with, ctx, fixture, reasons, set};
 
@@ -1273,4 +1275,41 @@ fn keymap_long_extends_chain_and_cycle_linear() {
     assert_eq!(errs[0].path(), Some("/contributes/ui/keymaps/1/extends"));
     assert_eq!(errs[1].reason(), Some("keymapExtendsCycle"));
     assert_eq!(errs[1].path(), Some("/contributes/ui/keymaps/2/extends"));
+}
+
+#[test]
+fn local_user_pack_bindings_may_take_reserved_chords() {
+    // fc §2.3, §5.5: reserved chords are rebindable by the person's own `@local/user` bindings;
+    // never by `@local/server` (the workspace), never inside a keymap, never by another source.
+    let mut local = ctx(SourceClass::Local);
+    local.features.extend(
+        [ContributionKind::UiKeybindings, ContributionKind::UiKeymaps]
+            .iter()
+            .map(|k| Feature::Kind(*k).id()),
+    );
+    let pack =
+        |id: &str, ui: Value, preview: &[&str]| set(content_with_ui(ui, preview), "/id", json!(id));
+    let bindings =
+        json!({ "keybindings": [{ "chord": "shift+mod+p", "action": "transport.stop" }] });
+
+    let v = pack(LOCAL_USER_PACK, bindings.clone(), &["ui.keybindings"]);
+    assert!(check_with(&v, &files(), &local).is_ok());
+
+    let v = pack(LOCAL_SERVER_PACK, bindings.clone(), &["ui.keybindings"]);
+    assert_eq!(reasons(check_with(&v, &files(), &local)), ["reservedChord"]);
+
+    // The same id from any other source is refused as before (reserved publisher and chord).
+    let mut registry = ui_ctx();
+    registry.source = SourceClass::Registry;
+    let v = pack(LOCAL_USER_PACK, bindings, &["ui.keybindings"]);
+    let got = reasons(check_with(&v, &files(), &registry));
+    assert!(got.contains(&"reservedChord".to_string()), "{got:?}");
+
+    let keymap = json!({ "keymaps": [{
+        "name": "mine",
+        "title": "keymap.premiere",
+        "bindings": [{ "chord": "mod+shift+p", "action": "transport.stop" }]
+    }] });
+    let v = pack(LOCAL_USER_PACK, keymap, &["ui.keymaps"]);
+    assert_eq!(reasons(check_with(&v, &files(), &local)), ["reservedChord"]);
 }

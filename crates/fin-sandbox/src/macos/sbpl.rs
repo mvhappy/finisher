@@ -29,7 +29,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub use super::resolve::{Resolve, SYSTEM_LINKS, Use, check_read_links, resolve_real};
+pub use super::resolve::{Resolve, SYSTEM_LINKS, Use, check_files, check_read_links, resolve_real};
 use crate::error::ApplyError;
 use crate::policy::{DeviceAccess, Net, Profile, SandboxPolicy};
 
@@ -60,6 +60,22 @@ pub const MDNS_SOCKET: &str = "/private/var/run/mDNSResponder";
 /// buffers VideoToolbox decodes into and encodes from (without it VideoToolbox is not found, #189).
 /// Apple silicon only (spike S9 B6); Intel and AMD Macs use other GPU classes.
 pub const WORKER_IOKIT: &[&str] = &["AGXDeviceUserClient", "IOSurfaceRootUserClient"];
+
+/// The test hook that grants a `worker` none of [`WORKER_IOKIT`] (`test-hooks` builds only):
+/// `FIN_TEST_SANDBOX_NO_IOKIT=1`, a Mac's worker as a macOS VM's is, whose GPU and VideoToolbox
+/// clients are not on the list (#228: no Metal adapter, no VideoToolbox session), so
+/// `fin-workers`' `self_sandbox_macos` runs its VM path on a Mac.
+#[cfg(feature = "test-hooks")]
+pub const TEST_NO_IOKIT_ENV: &str = "FIN_TEST_SANDBOX_NO_IOKIT";
+
+/// [`WORKER_IOKIT`], or nothing under [`TEST_NO_IOKIT_ENV`].
+fn worker_iokit() -> &'static [&'static str] {
+    #[cfg(feature = "test-hooks")]
+    if std::env::var_os(TEST_NO_IOKIT_ENV).is_some_and(|v| v == "1") {
+        return &[];
+    }
+    WORKER_IOKIT
+}
 
 /// One profile rule: `(<allow|deny> <ops…> <filter…>)`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -457,10 +473,14 @@ fn platform_rules(profile: Profile) -> Vec<Rule> {
                 ],
             ));
         }
+        Profile::Worker if worker_iokit().is_empty() => {}
         Profile::Worker => out.push(rule(
             true,
             &["iokit-open-user-client"],
-            WORKER_IOKIT.iter().map(|c| Filter::IokitClass(c)).collect(),
+            worker_iokit()
+                .iter()
+                .map(|c| Filter::IokitClass(c))
+                .collect(),
         )),
         Profile::Hook | Profile::Plugin => {}
     }

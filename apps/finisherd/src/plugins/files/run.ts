@@ -54,7 +54,7 @@
 // as an import's (`FileExportRequest.decided`: drift checked first, the grant spent at the submit,
 // `host.egress`); the kind's export handler places the outputs (`placeExport`) and its answer,
 // `FileExported`, is the run's.
-import { type FinError, isAgentSession, type JobView, type Principal, samePrincipal } from "@finisher/contracts";
+import { actsForAgent, FinError, isAgentSession, type JobView, type Principal, samePrincipal } from "@finisher/contracts";
 import type { CommittedTx, FileCommandContribution, FileExported, FileRun, JobRights, Permission, PluginCommandRunResult } from "@finisher/core-types";
 import { Effect, Exit } from "effect";
 import { branchNotAllowed } from "../../chain/fixes.ts";
@@ -64,7 +64,9 @@ import { FILE_DEFAULT_TIMEOUT_S, type FileDirectionHandler, type FileOutputCtx, 
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { type HostCalls, type Pinned, pinOf } from "../host/calls.ts";
 import { drift, grantsDigest, type RunAuthorization } from "../../agent/egress-authorization.ts";
+import { type DataCaller, dataScrubber, errorForAgent } from "../host/command-data.ts";
 import { asError, type RunDecision } from "../host/command-run.ts";
+import { hostRoots } from "../host/log.ts";
 import type { HostCommit } from "../host/commit-channel.ts";
 import { checkOutcome, type CommitAsInvoker, commitTx } from "../host/commit-tx.ts";
 import { principalClass } from "../host/keys.ts";
@@ -122,6 +124,10 @@ export interface FileImportRequest {
    * and its own commit the run's `RunAuthorization`.
    */
   readonly decided?: RunDecision;
+  /** Who asks (`callerOf`): an agent caller gets M2-scrubbed errors (`errorForAgent`). */
+  readonly caller?: DataCaller;
+  /** Called with the measured input byte size before the job runs, for diagnostics (`plugin.file`). */
+  readonly onMeasured?: (bytes: number) => void;
 }
 
 export interface FileExportRequest {
@@ -133,12 +139,16 @@ export interface FileExportRequest {
   readonly args: unknown;
   /** A folder for the files (absolute, or relative to the project folder; Decision 6). */
   readonly out?: string;
+  /** The folders the caller may write in (`ExportTargetRequest.roots`); absent: any. */
+  readonly roots?: ReadonlyArray<string>;
   /**
    * What the command rules decided for this call, as for an import (`FileImportRequest.decided`):
    * the plugin is checked again before any job (`drift`), the call's one-time grant is spent at
    * the submit and the job carries the decision (`host.egress`). An export commits nothing.
    */
   readonly decided?: RunDecision;
+  /** Who asks (`callerOf`): an agent caller gets M2-scrubbed errors (`errorForAgent`). */
+  readonly caller?: DataCaller;
 }
 
 /** What an import's commit must be, kept in its job's host state (`SubmitSpec.host.import`). */
@@ -247,13 +257,23 @@ export function makeFileRun(d: FileRunDeps) {
       return error;
     });
 
+  const defaultCaller = (principal: Principal): DataCaller => ({ agent: actsForAgent(principal), ...(isAgentSession(principal) ? { session: principal.id } : {}) });
+
+  /** A failed job's error as the caller receives it: M2-scrubbed (`errorForAgent`) for agent callers, `asError` for people. */
+  const jobErrorFor = (principal: Principal, caller: DataCaller, projectId: string, err: NonNullable<JobView["error"]>): FinError => {
+    if (!caller.agent) return asError(err, principalClass(principal) === "person");
+    const scrub = dataScrubber(d.host.rootsOf?.(projectId) ?? hostRoots(), d.projects.dirOf?.(projectId));
+    const e = errorForAgent(err, scrub);
+    return new FinError({ code: e.code, message: e.message, details: e.details, ...(e.fix === undefined ? {} : { fix: e.fix }) });
+  };
+
   /**
    * The job's answer: run once (module docs, step 3). Past the deadline the job's cancel is
    * fired and the run gives up (`giveUp`); a wait that failed for another reason answers a job
    * that ended, else gives up with that error. Any other way out (the caller gone) gives up too
    * before the release.
    */
-  const runJob = (principal: Principal, name: string, timeoutS: number, submit: Parameters<JobEngine["submit"]>[1], arm: Arm, spend?: () => void): Effect.Effect<unknown, FinError> =>
+  const runJob = (principal: Principal, caller: DataCaller, projectId: string, name: string, timeoutS: number, submit: Parameters<JobEngine["submit"]>[1], arm: Arm, spend?: () => void): Effect.Effect<unknown, FinError> =>
     Effect.acquireUseRelease(
       Effect.suspend(() => {
         // From here plugin code may run: the grant the call consumed is used up (`FileImportRequest.decided`).
@@ -277,7 +297,7 @@ export function makeFileRun(d: FileRunDeps) {
           if (done.state === "succeeded") return done.result as unknown;
           // Cancelled at the deadline, whether the worker stopped or its import was refused.
           if (late && (done.state === "cancelled" || done.error?.code === "JOB_CANCELLED")) return yield* Effect.fail(fileTimeout(name, timeoutS));
-          if (done.error !== undefined) return yield* Effect.fail(asError(done.error, principalClass(principal) === "person"));
+          if (done.error !== undefined) return yield* Effect.fail(jobErrorFor(principal, caller, projectId, done.error));
           return yield* Effect.fail(finError("JOB_CANCELLED", `${name} was cancelled`, { name, job: job.id }));
         }),
       // The caller gone (or the run failed): a started write is waited for; else the import is
@@ -305,6 +325,7 @@ export function makeFileRun(d: FileRunDeps) {
       const denied = requirePermission(rights, "project:write");
       if (denied !== undefined) return yield* Effect.fail(denied);
       const input = yield* measureFileInput(r.source, r.command.accepts ?? []);
+      r.onMeasured?.(input.bytes);
       const branchName = r.branch ?? "main";
       const branch = yield* d.projects.resolveBranch(r.projectId, branchName);
       // An agent's rights reach its session's subtree: another branch is refused before its
@@ -334,7 +355,7 @@ export function makeFileRun(d: FileRunDeps) {
             const submit = fileSubmit(d.host, { owner: { kind: principal.kind as JobView["owner"]["kind"], id: principal.id }, invoker, ...(sessionRoot === undefined ? {} : { sessionRoot }), plugin: r.plugin, run, location: r.source, project: r.projectId });
             const egress = r.decided?.authorization;
             const host = { ...(submit.host as Record<string, unknown> | undefined), import: expected, ...(egress === undefined ? {} : { egress }) };
-            const answer = yield* runJob(principal, name, timeoutS, { ...submit, host, priority: "interactive" }, arm, r.decided?.spend);
+            const answer = yield* runJob(principal, r.caller ?? defaultCaller(principal), r.projectId, name, timeoutS, { ...submit, host, priority: "interactive" }, arm, r.decided?.spend);
             return answer as PluginCommandRunResult;
           }),
         (held) =>
@@ -425,7 +446,7 @@ export function makeFileRun(d: FileRunDeps) {
       if (serverData === undefined) return yield* Effect.fail(exportUnserved());
       const projectDir = d.projects.dirOf?.(r.projectId);
       if (projectDir === undefined) return yield* Effect.fail(finError("PROJECT_NOT_FOUND", `project ${r.projectId} is not open`, { projectId: r.projectId }));
-      const out = yield* exportTarget({ principal, projectDir, pluginId: r.plugin.id, ...(r.out === undefined ? {} : { out: r.out }), protect: [serverData] });
+      const out = yield* exportTarget({ principal, projectDir, pluginId: r.plugin.id, ...(r.out === undefined ? {} : { out: r.out }), ...(r.roots === undefined ? {} : { roots: r.roots }), protect: [serverData] });
       const branchName = r.branch ?? "main";
       const branch = yield* d.projects.resolveBranch(r.projectId, branchName);
       // An agent's rights reach its session's subtree, as for an import.
@@ -446,7 +467,7 @@ export function makeFileRun(d: FileRunDeps) {
             const arm: Arm = { writing: false, disarmed: false };
             const egress = r.decided?.authorization;
             const host = { ...(submit.host as Record<string, unknown> | undefined), ...(egress === undefined ? {} : { egress }) };
-            return (yield* runJob(principal, name, r.command.timeoutS ?? FILE_DEFAULT_TIMEOUT_S, { ...submit, host, priority: "interactive" }, arm, r.decided?.spend)) as FileExported;
+            return (yield* runJob(principal, r.caller ?? defaultCaller(principal), r.projectId, name, r.command.timeoutS ?? FILE_DEFAULT_TIMEOUT_S, { ...submit, host, priority: "interactive" }, arm, r.decided?.spend)) as FileExported;
           }),
         (held) => Effect.sync(() => held.release()),
       );

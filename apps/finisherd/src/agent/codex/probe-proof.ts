@@ -45,7 +45,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
-import { dirname, join } from "node:path";
+import { dirname, join, posix, win32 } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../../errors.ts";
@@ -171,7 +171,9 @@ const TOO_LONG_FIX = "use a server data folder and a temporary folder (TMPDIR) w
 export function proofSocketPath(hostDir: string, workspace: string, os: NodeJS.Platform, name = `p-${randomBytes(4).toString("hex")}.sock`): string {
   const max = maxSocketPathBytes(os);
   const project = hostProjectOf(workspace);
-  const tried = [join(hostDir, "fin", "p.sock"), ...(project === undefined ? [] : [join(project, name)])];
+  // `os`'s own separators, so a faked platform measures its own path (a Unix socket is POSIX's).
+  const at = (os === "win32" ? win32 : posix).join;
+  const tried = [at(hostDir, "fin", "p.sock"), ...(project === undefined ? [] : [at(project, name)])];
   const fits = tried.find((p) => Buffer.byteLength(p) <= max);
   if (fits !== undefined) return fits;
   const long = tried.at(-1)!;

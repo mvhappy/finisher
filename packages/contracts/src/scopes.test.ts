@@ -52,9 +52,9 @@ test("rpc_scopes_cover_every_rpc", () => {
     const rpc = FinRpcs.requests.get(tag) as unknown as { payloadSchema: { fields?: Record<string, unknown> } };
     const fields = Object.keys(rpc.payloadSchema.fields ?? {});
     for (const f of fields) {
-      // An export's `out` is a file, maybe relative to the project's folder (6E Task 14).
+      // An export's `out` is a file, maybe relative to the project's folder (6E Task 14); a file command's is a folder, checked alike (8L Task 7).
       // `project.open`'s `projectId` is its folder by id (`openDir`, #318).
-      const need = f === "dir" || (f === "projectId" && tag === "project.open") ? (tag === "project.create" ? "createDir" : "openDir") : f === "out" && tag === "media.render" ? "outFile" : NEEDS[f];
+      const need = f === "dir" || (f === "projectId" && tag === "project.open") ? (tag === "project.create" ? "createDir" : "openDir") : f === "out" && (tag === "media.render" || tag === "plugin.file.run") ? "outFile" : NEEDS[f];
       // `library.file`'s `path` and `library.files`' `dir` are relative to a library root, not a filesystem path to resolve;
       // `settings.write`'s `path` names a settings section (5B Decision 27).
       const notAFile = (tag.startsWith("library.") && (f === "path" || f === "dir")) || (tag === "settings.write" && f === "path");
@@ -407,6 +407,7 @@ test("branch_default_is_declared_where_a_call_may_omit_its_branch (#501)", () =>
       "media.url",
       "media.waveform",
       "plugin.command.run",
+      "plugin.file.run",
       "project.takeover",
     ].sort(),
   );
@@ -454,7 +455,7 @@ test("no rule names a kind list", () => {
     const only = (rule as { only?: string }).only;
     if (only !== undefined) expect(Object.keys(RULE_WHO), tag).toContain(only);
   }
-  expect(Object.values(RPC_SCOPES).filter((r) => (r as { only?: string }).only !== undefined)).toHaveLength(25);
+  expect(Object.values(RPC_SCOPES).filter((r) => (r as { only?: string }).only !== undefined)).toHaveLength(26);
 });
 
 /** The chain's stage-2 answer (`chain/authorize.ts`, in its order), spelled out from the kind lists. */

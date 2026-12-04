@@ -26,6 +26,7 @@ fn input(harness: Harness) -> AgentInput {
         cli_home: vec![],
         secret_files: vec![],
         cli_tmp: None,
+        program: None,
         toolchains: vec![],
         server_data: data,
         home: PathBuf::from("/Users/u"),

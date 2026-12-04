@@ -23,7 +23,7 @@ import { explainChecking } from "./encoder-quality.ts";
 import { type BareTemplates, bareTemplate } from "../plugins/template-names.ts";
 import { attempt, finError, toFinError } from "../errors.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
-import { type ExportDestination, exportDestination } from "./destination.ts";
+import { type ExportDestination, exportDestination, replaceUnsupported } from "./destination.ts";
 import { freeBytes } from "./space.ts";
 import type { AutoRefresh } from "./refresh.ts";
 import { ORIGINAL_FS } from "./original-fs.ts";
@@ -170,6 +170,8 @@ export interface ExportPreflightDeps {
   readonly refresh?: Pick<AutoRefresh, "refreshable" | "consider">;
   /** 6E Task 19: the template and SVG checks run before an export (`preflight-graphics.ts`); absent: each such original is refused unchecked. */
   readonly graphics?: PreflightGraphicsDeps;
+  /** The OS the export commits on (`process.platform`; tests stub it). */
+  readonly platform?: NodeJS.Platform;
 }
 
 /** The assets the range reaches whose original cannot be read (or has no row): the ones an `ORIGINALS_MISSING` row names. */
@@ -250,6 +252,9 @@ export function exportPreflightOf(deps: ExportPreflightDeps, req: ExportPrefligh
     const dir = deps.projects.dirOf(req.projectId);
     if (dir === undefined) return yield* Effect.fail(finError("PROJECT_NOT_FOUND", `project ${req.projectId} is not open here`, { projectId: req.projectId }));
     const destination = yield* attempt(() => exportDestination(dir, req.out, req.purpose, `${render.timeline}-${req.template.name}`, req.overwrite === true, [deps.serverData], { confine: req.confine === true }));
+    // On Windows no export replaces a file until plan 6E Batch G (#1057 ruling): an `--overwrite`
+    // onto one is refused here, before any work; the commit refuses a file that arrives later.
+    if (destination.replaces === true && (deps.platform ?? process.platform) === "win32") return yield* Effect.fail(replaceUnsupported(destination.file));
     // A destination with a problem is refused whatever the room there, and its folder may be
     // one this process cannot enter: not measured. A measure that fails is unknown.
     const measure = (path: string): Promise<number> => (deps.freeBytes ?? freeBytes)(path).catch(() => UNKNOWN_FREE_BYTES);

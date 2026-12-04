@@ -155,6 +155,7 @@ pub fn worker_on(os: Os, i: &WorkerInput) -> Result<SandboxPolicy, PolicyError> 
         write,
         read: ReadPolicy::Only(read),
         files,
+        one_link: vec![],
         protect: vec![],
         deny_read: deny,
         unix_sockets: vec![],

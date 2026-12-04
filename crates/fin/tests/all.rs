@@ -134,6 +134,8 @@ mod plugin_cmd;
 mod plugin_command;
 #[path = "plugin_enable_project.rs"]
 mod plugin_enable_project;
+#[path = "plugin_file.rs"]
+mod plugin_file;
 #[path = "rpc_contract.rs"]
 mod rpc_contract;
 #[path = "server_setup.rs"]

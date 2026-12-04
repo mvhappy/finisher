@@ -338,6 +338,58 @@
       ],
       "type": "object"
     },
+    "AgentContent": {
+      "additionalProperties": false,
+      "description": "The plan's `agentContent`: present when the package contributes a role, saved prompt or\nskill, or an update takes agent-facing files away.",
+      "properties": {
+        "diff": {
+          "description": "An update's or downgrade's unified text diff of every agent-facing file that changed\n(roles, saved prompts and skills, added and removed ones too); absent on a first\ninstall and when none changed.",
+          "type": "string"
+        },
+        "diffBytes": {
+          "description": "With `diff_too_large`: the true size of the full text diff, which `diff` (a summary) is not.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "diffTooLarge": {
+          "description": "The diff is more than [`MAX_DIFF_BYTES`], so `diff` is a summary of the changed files and\ntheir sizes instead of their text. The update needs a person's approval all the same.",
+          "type": "boolean"
+        },
+        "diffWithheld": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/DiffWithheld"
+            }
+          ],
+          "description": "Set by `finisherd`, never here: the plan as a caller who is not a person present is shown\nit, with `diff` left out and its size said (fc §6.3)."
+        },
+        "prompts": {
+          "items": {
+            "$ref": "#/$defs/PlanPrompt"
+          },
+          "type": "array"
+        },
+        "roles": {
+          "items": {
+            "$ref": "#/$defs/PlanRole"
+          },
+          "type": "array"
+        },
+        "skills": {
+          "items": {
+            "$ref": "#/$defs/PlanSkill"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "roles",
+        "prompts",
+        "skills"
+      ],
+      "type": "object"
+    },
     "AgentInput": {
       "additionalProperties": false,
       "description": "A CLI agent session (spec §8.1, §8.5, §8.6; plan 7C Decision 6, 7D Task 19).",
@@ -377,6 +429,10 @@
         },
         "mode": {
           "$ref": "#/$defs/AgentMode"
+        },
+        "program": {
+          "description": "The program this launch starts, resolved (links followed; Linux and macOS): the launcher\nrefuses an `argv[0]` that resolves to anything else, and execs this path. Only this file,\na regular file with one link, may be granted inside its harness's own denied CLI home\n(`toolchains`; Codex's standalone install in `~/.codex`, #874).",
+          "type": "string"
         },
         "projectDir": {
           "type": "string"
@@ -1520,6 +1576,9 @@
         },
         {
           "$ref": "#/$defs/PluginCommand"
+        },
+        {
+          "$ref": "#/$defs/PluginFileEvent"
         },
         {
           "$ref": "#/$defs/AnalysisRun"
@@ -5194,6 +5253,11 @@
             "$ref": "#/$defs/SlotContribution"
           },
           "type": "array"
+        },
+        "ui": {
+          "$ref": "#/$defs/UiContributions",
+          "default": {},
+          "description": "UI contributions by surface (8K), each surface its own `ui.*` kind; `ui.panels` once the\nhost announces `kind:ui.panels`. An object when present, never `null` (as the parser)."
         }
       },
       "type": "object"
@@ -5767,6 +5831,35 @@
         "shifts"
       ],
       "type": "object"
+    },
+    "DiffWithheld": {
+      "additionalProperties": false,
+      "description": "Why and how much of a plan's diff a caller was not shown.",
+      "properties": {
+        "bytes": {
+          "description": "The size of the withheld diff.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "$ref": "#/$defs/DiffWithheldReason"
+        }
+      },
+      "required": [
+        "reason",
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "DiffWithheldReason": {
+      "oneOf": [
+        {
+          "const": "notPresent",
+          "description": "No person is present for the call (an agent, an MCP client, a call outside the chain).",
+          "type": "string"
+        }
+      ]
     },
     "DirDone": {
       "additionalProperties": false,
@@ -7581,6 +7674,28 @@
             },
             "payload": {
               "$ref": "#/$defs/PluginCommand"
+            }
+          },
+          "required": [
+            "kind",
+            "kv",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "plugin.file",
+              "type": "string"
+            },
+            "kv": {
+              "const": 1,
+              "type": "integer"
+            },
+            "payload": {
+              "$ref": "#/$defs/PluginFileEvent"
             }
           },
           "required": [
@@ -12302,6 +12417,14 @@
             }
           ],
           "description": "\"Agents may call this plugin unasked\" (8J Task 2): present when the new version holds\n`net` or `secrets`. Not part of the digest."
+        },
+        "agentContent": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/AgentContent"
+            }
+          ],
+          "description": "What the package's roles, saved prompts and skills say and let an agent do (8J Task 14),\nwith the text diff of every agent-facing file on an update. Absent when the package\ncontributes none and an update removes none. Part of the digest."
         },
         "agentFacing": {
           "description": "The package contributes agent-facing content (spec §4.2): an update of it never\ninstalls without a person's approval (§5.3).",
@@ -22343,6 +22466,83 @@
       ],
       "type": "object"
     },
+    "PlanPrompt": {
+      "additionalProperties": false,
+      "description": "A saved prompt: the role it starts and in which mode.",
+      "properties": {
+        "budget": {
+          "$ref": "#/$defs/PromptBudget"
+        },
+        "id": {
+          "description": "`<plugin id>:<name>`.",
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "#/$defs/SessionMode"
+        },
+        "role": {
+          "description": "The role as the prompt names it (a local name or a qualified id).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "role",
+        "mode"
+      ],
+      "type": "object"
+    },
+    "PlanRole": {
+      "additionalProperties": false,
+      "description": "A role: what a session of it may do.",
+      "properties": {
+        "budget": {
+          "$ref": "#/$defs/RoleBudget"
+        },
+        "critic": {
+          "description": "The role declares itself the critic (`critic: true`, 8J Task 5), so what it approves\ncounts as a review. The declaration, not the name.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "`<plugin id>:<name>`, the id the role has once installed.",
+          "type": "string"
+        },
+        "modeCeiling": {
+          "$ref": "#/$defs/SessionMode"
+        },
+        "models": {
+          "$ref": "#/$defs/RoleModels"
+        },
+        "spawn": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/RoleSpawn"
+            }
+          ],
+          "description": "The roles it may start, absent when it may start none."
+        },
+        "title": {
+          "type": "string"
+        },
+        "tools": {
+          "description": "`tools.allow`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "critic",
+        "tools",
+        "models",
+        "budget",
+        "modeCeiling"
+      ],
+      "type": "object"
+    },
     "PlanSample": {
       "additionalProperties": false,
       "description": "The BLAKE3 of a frame plan at one time (plan 6A Decision 4): lowercase hex of the plan's\ncompact JSON, as `fin-core`'s eval corpus hashes it.",
@@ -22357,6 +22557,24 @@
       "required": [
         "at",
         "blake3"
+      ],
+      "type": "object"
+    },
+    "PlanSkill": {
+      "additionalProperties": false,
+      "description": "A skill (a `fin guide` topic an agent can read).",
+      "properties": {
+        "id": {
+          "description": "`<plugin id>:<slug>`.",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title"
       ],
       "type": "object"
     },
@@ -22468,7 +22686,7 @@
     },
     "PlanWarning": {
       "additionalProperties": false,
-      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running), `previewApi\n{kinds}` (the preview contribution kinds it contributes, which the host may change in a\nminor, fc §3.14), `lowContrast {theme, roles, pairs}` (a theme whose resolved tokens fall\nbelow WCAG AA, fc §5.6; `pairs` lists each failing `{role, against, ratio, required}`),\n`uiOnlySole {command}` (a `ui`-only command when the manifest exposes no\nanalyzer, slot or agent-callable read command, fc §5.15).",
+      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running), `previewApi\n{kinds}` (the preview contribution kinds it contributes, which the host may change in a\nminor, fc §3.14), `lowContrast {theme, roles, pairs}` (a theme whose resolved tokens fall\nbelow WCAG AA, fc §5.6; `pairs` lists each failing `{role, against, ratio, required}`),\n`uiOnlySole {command}` (a `ui`-only command when the manifest exposes no\nanalyzer, slot or agent-callable read command, fc §5.15), `blockingHooks {handlers}` (each\nhandler that can refuse an action, `[{event, handler, onTimeout}]`, with the policy a failure\nfollows: `block` or `allow`, fc §4.6, §9) and `addsAgentContext {events}` (the events whose\nhandlers may answer `context`, which the host puts in front of an agent, fc §6.3).",
       "properties": {
         "code": {
           "type": "string"
@@ -23102,6 +23320,289 @@
       ],
       "type": "object"
     },
+    "PluginFileDirection": {
+      "description": "Which direction a `plugin.file` run had (Decision 2).",
+      "enum": [
+        "import",
+        "export",
+        "publish"
+      ],
+      "type": "string"
+    },
+    "PluginFileEvent": {
+      "description": "`plugin.file`: one run of a plugin file command (`plugin.file.run`).",
+      "properties": {
+        "bytesInLog2": {
+          "description": "Input bytes as a log₂ bucket (`log2_bucket`; import and publish).",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "bytesOutLog2": {
+          "description": "Total exported bytes as a log₂ bucket (`log2_bucket`; export).",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "code": {
+          "$ref": "#/$defs/Code"
+        },
+        "command": {
+          "$ref": "#/$defs/Hashed"
+        },
+        "direction": {
+          "$ref": "#/$defs/PluginFileDirection"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "filesOut": {
+          "description": "Number of files placed by an export.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "micros": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "outcome": {
+          "$ref": "#/$defs/PluginFileOutcome"
+        },
+        "plugin": {
+          "$ref": "#/$defs/PluginRef"
+        },
+        "txId": {
+          "$ref": "#/$defs/IdRef"
+        }
+      },
+      "required": [
+        "plugin",
+        "command",
+        "direction",
+        "outcome",
+        "micros"
+      ],
+      "type": "object"
+    },
+    "PluginFileImported": {
+      "additionalProperties": false,
+      "description": "An import's commit as `plugin.file.run` answers it: a command run's answer less what only a\ncommand's data and a conflict carry (a conflict is the error `CONFLICT`, with the store's\ndetails).",
+      "properties": {
+        "dryRun": {
+          "description": "A dry run: nothing was committed.",
+          "type": "boolean"
+        },
+        "ops": {
+          "description": "The proposed ops (a dry run, an empty transaction: `[]`).",
+          "items": {
+            "$ref": "#/$defs/Op"
+          },
+          "type": "array",
+          "x-stored": true
+        },
+        "outcome": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/CommandOutcome"
+            }
+          ],
+          "description": "`accepted` (committed on the revision the plugin saw), `rebased` (the branch had moved\non and fin-core rebased it), or `data` (a dry run validated its transaction, or the\ntransaction had no ops: nothing was committed)."
+        },
+        "rev": {
+          "description": "The committed revision; for a dry run or an empty transaction, the revision the plugin saw.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "txId": {
+          "description": "The committed transaction's id: the job's.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "outcome"
+      ],
+      "type": "object"
+    },
+    "PluginFileInfo": {
+      "additionalProperties": false,
+      "description": "One file command as `plugin.file.list` lists it.",
+      "properties": {
+        "accepts": {
+          "description": "The media types an import (or publish) takes; omitted for an export.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "args": {
+          "$ref": "#/$defs/SchemaSubset"
+        },
+        "command": {
+          "description": "The command's name in its manifest.",
+          "type": "string"
+        },
+        "direction": {
+          "$ref": "#/$defs/FileDirection"
+        },
+        "name": {
+          "description": "The registry name, `plugin:<id>/<command>`.",
+          "type": "string"
+        },
+        "plugin": {
+          "description": "`<id>@<version>` of the enabled plugin that serves it.",
+          "type": "string"
+        },
+        "produces": {
+          "description": "The media types an export makes; omitted for an import (or publish).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "timeoutS": {
+          "description": "Its timeout in seconds (the manifest's, 600 when absent, at most 3,600).",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "title": {
+          "description": "A message key in the plugin's `en` catalogue.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "plugin",
+        "command",
+        "title",
+        "direction",
+        "args",
+        "timeoutS"
+      ],
+      "type": "object"
+    },
+    "PluginFileList": {
+      "additionalProperties": false,
+      "description": "`plugin.file.list`: `digest` is the BLAKE3 of the canonical JSON of `commands`, so a client\ncaches the list per server and digest.",
+      "properties": {
+        "commands": {
+          "items": {
+            "$ref": "#/$defs/PluginFileInfo"
+          },
+          "type": "array"
+        },
+        "digest": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "digest",
+        "commands"
+      ],
+      "type": "object"
+    },
+    "PluginFileOutcome": {
+      "description": "How a `plugin.file` run ended (Decision 8).",
+      "enum": [
+        "ok",
+        "accepted",
+        "rebased",
+        "conflict",
+        "refused",
+        "invalid",
+        "timeout",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "PluginFileRunRequest": {
+      "additionalProperties": false,
+      "description": "`plugin.file.run`'s request.",
+      "properties": {
+        "args": {
+          "default": null
+        },
+        "branch": {
+          "description": "A branch name, id or `name#id`; `main` when absent.",
+          "type": "string"
+        },
+        "dryRun": {
+          "description": "An import: validate the returned transaction against the snapshot the plugin saw and\ncommit nothing. `true` is refused for an export, which has no dry run; `false` is the default.",
+          "type": "boolean"
+        },
+        "from": {
+          "description": "An import's file: a location on the server (relative to the project folder or absolute;\nan agent's only under its workspace). Required for an import, refused for an export.",
+          "type": "string"
+        },
+        "name": {
+          "description": "`plugin:<id>/<command>`.",
+          "type": "string"
+        },
+        "out": {
+          "description": "An export's folder for its files (a person's; absolute or relative to the project\nfolder); the shared exports folder when absent. Refused for an import. Naming one\ntakes `project.write`, as `media.render`'s `out` does; an export without `out` needs\n`project.read` only.",
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "name"
+      ],
+      "type": "object"
+    },
+    "PluginFileRunResult": {
+      "description": "What a file command's run answered, by direction.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "An import's commit.",
+          "properties": {
+            "direction": {
+              "const": "import",
+              "type": "string"
+            },
+            "result": {
+              "$ref": "#/$defs/PluginFileImported"
+            }
+          },
+          "required": [
+            "direction",
+            "result"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An export's files as placed, in the plugin's order.",
+          "properties": {
+            "direction": {
+              "const": "export",
+              "type": "string"
+            },
+            "files": {
+              "items": {
+                "$ref": "#/$defs/FilePlaced"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "direction",
+            "files"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "PluginFilter": {
       "additionalProperties": false,
       "description": "The plugins a profile offers (§4.7): only those it lists, or all except them. Each entry is\n`@publisher/*` or a plugin id; exactly one of the two is set (an explicit `null` is a schema\nerror, never read as absent).",
@@ -23610,6 +24111,71 @@
         "crashes",
         "logDropped",
         "stderrDropped"
+      ],
+      "type": "object"
+    },
+    "PluginUi": {
+      "additionalProperties": false,
+      "description": "One plugin's UI contributions as served.",
+      "properties": {
+        "id": {
+          "description": "`@<publisher>/<name>`.",
+          "type": "string"
+        },
+        "kinds": {
+          "description": "The `ui.*` kinds `ui` holds, in the kind table's order.",
+          "items": {
+            "$ref": "#/$defs/ContributionKind"
+          },
+          "type": "array"
+        },
+        "ui": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/UiContributions"
+            }
+          ],
+          "description": "The manifest's `contributes.ui`, less what was skipped."
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "kinds",
+        "ui"
+      ],
+      "type": "object"
+    },
+    "PluginUiContributions": {
+      "additionalProperties": false,
+      "description": "`plugin.ui.contributions {projectId}`'s answer.",
+      "properties": {
+        "digest": {
+          "description": "BLAKE3 (hex) of the answer's canonical JSON without it: equal answers, equal digests.",
+          "type": "string"
+        },
+        "plugins": {
+          "description": "The offered plugins with a UI contribution the client can show, by id.",
+          "items": {
+            "$ref": "#/$defs/PluginUi"
+          },
+          "type": "array"
+        },
+        "skipped": {
+          "description": "What was left out for this client: the kinds and tools cut, plugin by plugin, then the\nlayouts' docked surfaces.",
+          "items": {
+            "$ref": "#/$defs/UiSkipped"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "digest",
+        "plugins",
+        "skipped"
       ],
       "type": "object"
     },
@@ -29010,6 +29576,15 @@
       ],
       "type": "object"
     },
+    "SessionMode": {
+      "description": "The session mode a role's ceiling and a saved prompt's `mode` name, for a crate that reads\ndefinitions and has no `fin-core` of its own (the SDK makes no `fin_core` type reachable).\nA mirror of `fin-core`'s `AgentMode`: the same variants and wire form, kept equal by the\nexhaustive [`From`] below (a new variant there does not compile here) and `session_mode_*`.",
+      "enum": [
+        "plan",
+        "draft",
+        "auto"
+      ],
+      "type": "string"
+    },
     "SessionPhase": {
       "enum": [
         "started",
@@ -31230,6 +31805,10 @@
         "helper": {
           "$ref": "#/$defs/TestHelperBehaviour",
           "default": "ok"
+        },
+        "releaseFile": {
+          "description": "After `delayMs`, waits (checking cancel) until this plain filename exists as a regular file in the job's `tmp/`.",
+          "type": "string"
         }
       },
       "type": "object"
@@ -31405,8 +31984,12 @@
     },
     "TestQosParams": {
       "additionalProperties": false,
-      "description": "`test.qos`: reports its QoS class at the start (`before`), sends one progress, then\nwaits (checking cancel) until a `promote` raised it to utility or `waitMs` passed\n(without it, 120 s: a hang backstop for a test that waits for its `promote`).",
+      "description": "`test.qos`: reports its QoS class at the start (`before`) and sends a progress of 0.\nWithout `releaseFile`, waits (checking cancel) until a `promote` raised it to utility or\n`waitMs` passed (default 120 s). With `releaseFile` (a plain filename under the job's\n`tmp/`), samples its class, sends a progress of 0 in phase `waiting_release` and waits\n(checking cancel) until that regular file exists, sending a progress of 1 once a `promote`\nraised it to utility by the time the file is seen (`class` is that last sample).",
       "properties": {
+        "releaseFile": {
+          "description": "A job-local plain filename under `tmp/`: the job cannot end before that regular file exists.",
+          "type": "string"
+        },
         "waitMs": {
           "format": "uint64",
           "minimum": 0,
@@ -33337,7 +33920,7 @@
     },
     "UiOverlays": {
       "additionalProperties": false,
-      "description": "`contributes.ui.overlays`.",
+      "description": "`contributes.ui.overlays`: timeline and preview overlays (kind `ui.overlays`), and clip\noverlays (`clip`, kind `ui.overlays.clip`).",
       "properties": {
         "clip": {
           "description": "Kind `ui.overlays.clip`.",
@@ -33477,6 +34060,61 @@
       ],
       "type": "object"
     },
+    "UiSkipReason": {
+      "description": "Why a surface was left out of the answer.",
+      "oneOf": [
+        {
+          "const": "kindUnsupported",
+          "description": "The client's handshake does not name the kind (`kind`).",
+          "type": "string"
+        },
+        {
+          "const": "UI_TOOL_GESTURE_UNSUPPORTED",
+          "description": "The client does not draw the tool's gesture (`tool`, `gesture`; fc §5.12).",
+          "type": "string"
+        },
+        {
+          "const": "surfaceAbsent",
+          "description": "A layout (`layout`) docks a surface that is not served here: its plugin is not offered in\nthe project, has no such surface, or its kind was skipped for this client.",
+          "type": "string"
+        }
+      ]
+    },
+    "UiSkipped": {
+      "additionalProperties": false,
+      "description": "One surface left out.",
+      "properties": {
+        "gesture": {
+          "$ref": "#/$defs/Gesture"
+        },
+        "kind": {
+          "$ref": "#/$defs/ContributionKind"
+        },
+        "layout": {
+          "type": "string"
+        },
+        "plugin": {
+          "description": "The plugin whose contribution was cut.",
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/UiSkipReason"
+        },
+        "surface": {
+          "description": "What was left out: the kind (`ui.tools`), a tool or surface ref (`@pub/name:<id>`), or the\nreference a layout docks.",
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "plugin",
+        "surface",
+        "reason"
+      ],
+      "type": "object"
+    },
     "UiSpaceRow": {
       "description": "A coordinate space and where it is drawn (fc §5.12).",
       "properties": {
@@ -33496,7 +34134,7 @@
     },
     "UiSurfaces": {
       "additionalProperties": false,
-      "description": "`contributes.ui.surfaces`.",
+      "description": "`contributes.ui.surfaces`: status items, badges, toasts and panes (kind `ui.surfaces`), and\nconversation cards (`cards`, kind `ui.surfaces.cards`).",
       "properties": {
         "badges": {
           "items": {

@@ -9,6 +9,8 @@
 //! - `plugin.command` `kv` 1: `command` (the raw name) becomes the keyed hash of
 //!   `<plugin id>/<command>`, `txId` an `IdRef`, and `args` (raw JSON) is kept as training
 //!   content only while training is on and its JSON fits `MAX_COMMAND_ARGS_BYTES`.
+//! - `plugin.file` `kv` 1 (8L Task 8): `command` becomes the keyed hash of
+//!   `<plugin id>/<command>`, `txId` an `IdRef`; no file names or receipt text.
 //!
 //! Off, nothing is built or hashed.
 

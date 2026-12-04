@@ -20,6 +20,7 @@ fn base(profile: Profile) -> SandboxPolicy {
         write: vec![abs("w")],
         read: ReadPolicy::Only(vec![abs("r")]),
         files: vec![],
+        one_link: vec![],
         protect: vec![abs("w/locked")],
         deny_read: vec![abs("r/secret")],
         unix_sockets: vec![],
@@ -152,6 +153,7 @@ fn the_most_specific_root_wins_and_a_tie_denies() {
         write: vec![abs("data/session/tmp"), abs("w")],
         read: ReadPolicy::Only(vec![abs("data/session/credential.json"), abs("p")]),
         files: vec![],
+        one_link: vec![],
         protect: vec![abs("w/locked")],
         deny_read: vec![abs("data"), abs("p/hidden")],
         ..base(Profile::Hook)

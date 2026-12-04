@@ -23,6 +23,8 @@ mod package;
 mod plan;
 #[path = "plan_agent_access.rs"]
 mod plan_agent_access;
+#[path = "plan_agent_content.rs"]
+mod plan_agent_content;
 #[path = "registry.rs"]
 mod registry;
 #[path = "search_node.rs"]

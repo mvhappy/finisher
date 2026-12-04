@@ -74,8 +74,8 @@ fn test_clip(
 
 /// The test clip, the intra-only clip and the session count of one hardware encoder, the
 /// one-frame fixture its clip gives a decoder, and whether the report is unsure of it (the
-/// intra-only clip hung, or the count opened nothing: perhaps the machine's load,
-/// `Report::provisional`).
+/// intra-only clip hung or did not open for a transient reason, or the count opened nothing:
+/// perhaps the machine's load, `Report::provisional`).
 pub(super) fn test_encoder(
     e: &Arc<dyn EncoderBackend>,
     codec: VideoCodec,
@@ -105,9 +105,11 @@ pub(super) fn test_encoder(
             (every, every.then(|| fps(frames.len(), i.took)))
         }
         Err(f) => {
-            // Only a deadline miss is unsure: an intra-only clip that does not open (a refused
-            // property included) is the encoder's answer, listed without all-intra (#1018).
-            unsure = f.reason == ExclusionReason::Hung;
+            // A deadline miss, or a session that did not open (tried twice: once beside the
+            // clip's, once alone) for a transient reason, is unsure: perhaps the machine's load
+            // (#1018, owner decision 2026-12-03). A definite refusal is the encoder's answer,
+            // listed without all-intra.
+            unsure = f.reason == ExclusionReason::Hung || f.transient;
             wedged.extend(f.wedged);
             (false, None)
         }

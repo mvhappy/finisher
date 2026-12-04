@@ -91,7 +91,8 @@ describe("the probe's CODEX_HOME on Windows (#861)", () => {
 
   test("the_throwaway_home_is_made_and_named_as_codex_resolves_it", async () => {
     // `CODEX_HOME` must exist (the real binary refuses a missing one), and Codex answers it resolved.
-    const dir = mkdtempSync(join(tmpdir(), "fin-codexhome-"));
+    // Resolved first: macOS's `/tmp` is itself a link, which would make a third spelling.
+    const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "fin-codexhome-")));
     try {
       mkdirSync(join(dir, "real"));
       symlinkSync(join(dir, "real"), join(dir, "link"), "dir");

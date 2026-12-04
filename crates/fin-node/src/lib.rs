@@ -74,6 +74,7 @@ mod maintenance;
 mod media;
 mod models;
 mod mounts;
+mod path_acl;
 mod peer;
 mod pipe_client;
 #[cfg(windows)]
@@ -151,7 +152,7 @@ pub use pipe_server::{PipeOptions, PipeServer};
 pub use plugin_files::{
     PluginFileMoveOptions, PluginFileTask, plugin_file_matches, plugin_file_measure,
     plugin_file_move, plugin_file_outputs, plugin_file_remove, plugin_file_result_check,
-    plugin_file_stage, plugin_file_sweep,
+    plugin_file_stage,
 };
 pub use private_dir::{PrivateDirReport, check_private_dir, make_private_dir};
 pub use private_file::{PrivateFile, create_private_file};
@@ -382,6 +383,53 @@ pub fn process_environment(pid: u32) -> Result<Option<Vec<String>>> {
             Error::new(
                 Status::GenericFailure,
                 format!("the process environment cannot be read: {e}"),
+            )
+        })
+}
+
+/// One entry of a path's own extended ACL (`path_acl`), as read.
+#[napi(object)]
+pub struct PathAclEntry {
+    /// `ACL_EXTENDED_ALLOW` 1, `ACL_EXTENDED_DENY` 2; anything else as read.
+    pub tag: u32,
+    /// The principal's UUID (upper case), `null` when the entry names none.
+    pub qualifier: Option<String>,
+    /// The whole `acl_get_permset_mask_np` mask (a JS number: exact to 2^53).
+    pub perms: f64,
+}
+
+/// A path's own node (device, inode) and its extended ACL, from one open descriptor.
+#[napi(object)]
+pub struct PathAclRead {
+    pub dev: f64,
+    pub ino: f64,
+    pub entries: Vec<PathAclEntry>,
+}
+
+/// A path's own node and extended ACL (`path_acl`: opened once, a link's own node, then `fstat`
+/// and `acl_get_fd_np` on that descriptor; reviews of f8ae69812 and ec8451e37 on #874): no
+/// entries only for a node with none; an error when it cannot be opened or its ACL read. macOS
+/// only: an error elsewhere.
+#[napi]
+pub fn path_acl(path: String) -> Result<PathAclRead> {
+    path_acl::path_acl(&path)
+        .map(|r| PathAclRead {
+            dev: r.dev as f64,
+            ino: r.ino as f64,
+            entries: r
+                .entries
+                .into_iter()
+                .map(|e| PathAclEntry {
+                    tag: e.tag,
+                    qualifier: e.qualifier,
+                    perms: e.perms as f64,
+                })
+                .collect(),
+        })
+        .map_err(|e| {
+            Error::new(
+                Status::GenericFailure,
+                format!("the ACL of {path} cannot be read: {e}"),
             )
         })
 }

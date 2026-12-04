@@ -640,8 +640,11 @@ default; set `agents.claudeCode.enabled` to `false` in `settings.json` to turn i
 `agents.claudeCode.path` if your login shell's `PATH` and the usual install folders do not hold
 `claude`). Codex is likewise the one you installed (`npm install -g @openai/codex`), found the same
 way or at `agents.codex.path`, with the same switch, `agents.codex.enabled`, also on by default.
-Finisher is tested with the Codex version in `vendor/codex/pin.json`: a newer one runs with an
-"untested Codex version" warning, an older one is refused. Off, a harness's `finisherd agent providers`
+Finisher bundles no Codex; with none installed, the providers line says how to install it.
+Finisher is tested with the Codex version in `vendor/codex/pin.json` and checks your Codex's own
+protocol schema against that version's: the same protocol runs quietly, one that only adds to it
+runs with an "untested Codex version" warning naming what it adds, and one that changes an approval
+or sandbox message, removes or changes anything else, or cannot print its schema is refused. Off, a harness's `finisherd agent providers`
 line says so, detection never runs the CLI, and sessions refuse to start on it; a value other
 than `true` or `false` counts as off. While Claude Code has documented residual risks, its
 providers line and each session start on it list them as a warning. Sign in once, in a terminal on the server: the command

@@ -135,6 +135,13 @@ impl HookEvent {
     pub fn plugin_default_on_timeout_blocks(self) -> bool {
         self.class() == HookClass::BlockingBefore
     }
+
+    /// Whether a plugin handler's failure blocks whatever its manifest says: `PreMerge` and
+    /// `PreRender` (plugins-first-class §4.6; `PLUGIN_ALWAYS_CLOSED` in `hooks/plugin-closed.ts`),
+    /// where `onTimeout: allow` is not honoured.
+    pub fn plugin_always_closed(self) -> bool {
+        matches!(self, HookEvent::PreMerge | HookEvent::PreRender)
+    }
 }
 
 /// What a hook's timeout or other failure answers (Decision 3; `HookSpec.onTimeout` in
