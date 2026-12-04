@@ -13,6 +13,7 @@
 - Relaunched 2026-12-04 14:35 on worker2 (no heavy builds here; no SSH key to t3code/pc-worker: use T3 children). Mac back 17:2x CET, linked full-access.
 - Running: child thread on olhapi-t3code "e child: #823 row 1 Linux" (row 1 at a3fe80231, CARGO_TARGET_DIR ~/.cache/fin-targets/lane-e there, logs ~/archive-e/823-row1/; scratch branch e-823-row1-linux, delete after). Post its table on #823.
 - Done (macOS, comment 22586, at c3eb665f5): row 1 green (fin --test all 563/563, e2e 28/28, analyzer fix c4a472812 5/5 alone, mixDigest pin passes); row 6 Mac set (zip on 22586) + Windows and Linux sets decoded on the Mac, all within T5. Mac target dir /Volumes/Storage/Projects/finisher-targets/lane-e (67 GB) kept.
+- Running: Mac child 'e child: #823 macOS row 2 + #189 recheck' (row 2 VT/SVT timing at head, #189 macOS READY recheck; posts on #823 and #189).
 - Row 6 owed: Linux decodes the Mac zip (t3code child after row 1); Windows decoded it: all within T5 (p3b, 22594 on #833). AV1 decodes ran dav1d everywhere (reference_render's software-first): platform AV1 decoders (VT M3+, MF AV1) unexercised; note it in the summary.
 - Asked p3b (lane-msg 22528) for the Windows cross set's originals so Linux can decode its av1-web with reference_render.
 
