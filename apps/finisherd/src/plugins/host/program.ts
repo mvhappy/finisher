@@ -135,12 +135,12 @@ export interface ResolveDeps {
 export type EgressRecordsOf = (id: string) => PluginRecord | undefined;
 
 /** The kinds an agent's call runs plugin code by (`egress-authorization.ts`): a hook's job is an event's. */
-const AGENT_CALL_KINDS: ReadonlySet<string> = new Set(["plugin.command", "plugin.analyze"]);
+const AGENT_CALL_KINDS: ReadonlySet<string> = new Set(["plugin.command", "plugin.analyze", "plugin.file"]);
 
-/** The entry point a job runs (`PluginAuthorization.entry`): a command's name, `analyze:<analyzer>`. */
+/** The entry point a job runs (`PluginAuthorization.entry`): a command's or file command's name, `analyze:<analyzer>`. */
 function entryOfJob(job: JobView): string | undefined {
   const p = job.params as { command?: unknown; analyzer?: unknown } | null;
-  if (job.kind === "plugin.command") return typeof p?.command === "string" ? p.command : undefined;
+  if (job.kind === "plugin.command" || job.kind === "plugin.file") return typeof p?.command === "string" ? p.command : undefined;
   return typeof p?.analyzer === "string" ? `analyze:${p.analyzer}` : undefined;
 }
 
@@ -192,7 +192,7 @@ export function stageHeld(job: Pick<JobView, "owner" | "library">, row: Installe
 }
 
 /** A refusal of an installed row's jobs beyond `unusable` (`advisoriesHold`). */
-export type HeldOf = (row: InstalledFull) => FinError | undefined;
+export type HeldOf = (row: InstalledFull, job: JobView) => FinError | undefined;
 
 /** The job's installed row, or the error it fails with (not installed, another version, unusable, an agent's undecided egress, a held stage, `held`). */
 export function jobRow(installed: InstalledOf, job: JobView, looped?: LoopedOf, records?: EgressRecordsOf, stageReach?: StageReachOf, held?: HeldOf): { readonly row: InstalledFull } | { readonly error: FinError } {
@@ -204,7 +204,7 @@ export function jobRow(installed: InstalledOf, job: JobView, looped?: LoopedOf, 
     // an agent's call was decided for (its retry after the update too) says the plugin changed:
     // the call is decided again for the plugin as it is now (8J Task 4 review).
     if (row.version !== version) return { error: versionRefusal(job, id, version, row.version) };
-    const refused = unusable(row, scopesOfJob(job), looped) ?? (records === undefined ? undefined : egressRefusal(job, id, records)) ?? stageHeld(job, row, records, stageReach) ?? held?.(row);
+    const refused = unusable(row, scopesOfJob(job), looped) ?? (records === undefined ? undefined : egressRefusal(job, id, records)) ?? stageHeld(job, row, records, stageReach) ?? held?.(row, job);
     return refused === undefined ? { row } : { error: refused };
   } catch (e) {
     return { error: toFinError(e) };

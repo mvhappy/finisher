@@ -206,6 +206,9 @@ These change something (each needs an interactive terminal and your confirmation
   plugin agents <id> allow|ask             change that afterwards
   plugin rm <id> [--purge-data]
   plugin enable <id> [--project <projectId>] | disable <id>
+  plugin project set <projectId> <id> on|off
+                                           off also stops its hooks there: one that guards a
+                                           blocking event asks for the plugin's id typed back
 
 A credential's file is its only copy: keep it where only you can read it. Durations are like
 90m, 24h or 7d; agent credentials expire after 24h unused or 7d, MCP ones after 30d unused.`;

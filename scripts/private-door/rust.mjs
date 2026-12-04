@@ -3,7 +3,8 @@
 // - P1 a `source` compared with a source literal (`spec.source == "bundled"`);
 // - P2 a refused enum's variant (`SourceClass::Bundled`, through `use … as` aliases, and bare in a
 //   file that imports the enum's variants with `use Enum::*` or `use Enum::{…}`), or a string match
-//   arm on a source name (`"bundled" =>`, `"registry" | "dev" =>`). The refused enums are derived,
+//   arm on a source name (`"bundled" =>`, `"registry" | "dev" =>`, and `"local" =>` inside a `match`
+//   or `matches!` on `source` or alongside another source arm). The refused enums are derived,
 //   not listed: every enum with a `Bundled` or `Dev` variant declared in `ENUM_SOURCES`, minus
 //   `Program` (`fin-sandbox`, `fin-jobhost`: an executable, not a plugin source);
 // - P4 a publisher-scope read: `.is_reserved()`, `.is_dev()`, `.is_local()`, `.is_local_pack()`,
@@ -111,9 +112,72 @@ export function moduleName(path) {
 const LIT = "bundled|registry|dev|local";
 const P1 = [new RegExp(String.raw`\bsource(?:\.kind)?\s*[!=]=\s*"(?:${LIT})"`), new RegExp(String.raw`"(?:${LIT})"\s*[!=]=\s*[\w.]*\bsource\b`)];
 const ARM = /(?:^|[|(,])\s*"(?:bundled|registry|dev)"\s*(?:\||=>)/;
+const LOCAL_ARM = /(?:^|[|(,])\s*"local"\s*(?:\||=>)/;
+const LOCAL_MATCHES = /\bmatches!\s*\((?:[^;()]|\([^()]*\))*\bsource\b(?:[^;()]|\([^()]*\))*,(?:[^;()]|\([^()]*\))*(?:\([^;)]*)?"local"/;
 const P4 = [/\.is_reserved\(\)/, /\.is_dev\(\)/, /\.is_local(?:_pack)?\(\)/, /\bRESERVED_PUBLISHERS\b/, /\bDEV_PUBLISHER\b/, /\bLOCAL_PUBLISHER\b/];
 const P6 = /\bBUNDLED_PLUGINS\b/;
 const CONTENT = /\binclude_(?:str|bytes)!\(\s*"(?:[^"]*\/)?(?:templates|roles|prompts|skills)\//;
+
+/** Index of the closing delimiter when `s[i]` starts a string, raw string (`r#*"…"#*`, `br#*"…"#*`) or char literal, else `i`. */
+function skipLiteral(s, i) {
+  if ((s[i] === "r" || (s[i] === "b" && s[i + 1] === "r")) && !/[\w$]/.test(s[i - 1] ?? "")) {
+    const m = /^b?r(#*)"/.exec(s.slice(i, i + 40));
+    if (m) {
+      const end = s.indexOf(`"${m[1]}`, i + m[0].length);
+      return end === -1 ? s.length - 1 : end + m[1].length;
+    }
+  }
+  if (s[i] === '"') {
+    i++;
+    while (i < s.length && s[i] !== '"') i += s[i] === "\\" ? 2 : 1;
+    return i;
+  }
+  if (s[i] === "'") {
+    const m = /^'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'/.exec(s.slice(i, i + 12));
+    if (m) return i + m[0].length - 1;
+  }
+  return i;
+}
+
+/**
+ * 0-based line indices of `"local"` match arms inside a `match` on `source` or alongside a
+ * `"bundled"|"registry"|"dev"` arm (so unrelated `"local"` arms such as `StorageKind::Local` or
+ * recovery origin stay clear, mirroring TypeScript's `switch (..source..)` rule).
+ */
+function localArmLines(code) {
+  const flagged = new Set();
+  for (const m of code.matchAll(/\bmatch\b([^{;]*)\{/g)) {
+    const open = m.index + m[0].length;
+    let i = open;
+    let depth = 1;
+    while (i < code.length && depth > 0) {
+      const c = code[i];
+      if (c === '"' || c === "'" || c === "r" || c === "b") i = skipLiteral(code, i);
+      else if (c === "{") depth++;
+      else if (c === "}") depth--;
+      i++;
+    }
+    const body = code.slice(open, i - 1);
+    const startLine = code.slice(0, open).split("\n").length - 1;
+    let hasSource = /\bsource\b/.test(m[1]);
+    const localLines = [];
+    let d = 0;
+    body.split("\n").forEach((line, off) => {
+      if (d === 0) {
+        if (ARM.test(line)) hasSource = true;
+        if (LOCAL_ARM.test(line)) localLines.push(startLine + off);
+      }
+      for (let j = 0; j < line.length; j++) {
+        const c = line[j];
+        if (c === '"' || c === "'" || c === "r" || c === "b") j = skipLiteral(line, j);
+        else if (c === "{") d++;
+        else if (c === "}") d--;
+      }
+    });
+    if (hasSource) for (const l of localLines) flagged.add(l);
+  }
+  return flagged;
+}
 
 /** The names `text` imports a refused enum as, and the enums whose variants it imports bare. */
 function aliases(text, enums) {
@@ -135,12 +199,13 @@ export function rustFindings(text, ctx) {
   const { as, bare } = aliases(code, ctx.enums);
   const variantPath = [...as].map(([name, e]) => new RegExp(String.raw`\b${name}::(?:${ctx.enums.get(e).join("|")})\b`));
   const bareVariant = [...bare].map((e) => new RegExp(String.raw`(?<![\w:.])(?:${ctx.enums.get(e).join("|")})\b(?!\s*::)`));
+  const localArms = localArmLines(code);
   const out = [];
   code.split("\n").forEach((line, i) => {
     if (/^\s*use\b/.test(line)) return;
     let rule;
     if (P1.some((r) => r.test(line))) rule = "P1";
-    else if (variantPath.some((r) => r.test(line)) || bareVariant.some((r) => r.test(line)) || ARM.test(line)) rule = "P2";
+    else if (variantPath.some((r) => r.test(line)) || bareVariant.some((r) => r.test(line)) || ARM.test(line) || localArms.has(i) || LOCAL_MATCHES.test(line)) rule = "P2";
     else if (P4.some((r) => r.test(line)) && !/\bfn\s+is_(?:reserved|dev|local|local_pack)\b/.test(line)) rule = "P4";
     else if (ctx.p5(line)) rule = "P5";
     else if (P6.test(line)) rule = "P6";

@@ -49,7 +49,7 @@ import { withServerLock } from "./lock.ts";
 // Registers the `jobs` migration chain: imported before the control store opens.
 import "./jobs/store.ts";
 import { customiseWiring } from "./customise/wiring.ts"; // registers the `customise` chain too
-import { CustomiseTag } from "./customise/tag.ts";
+import { type Customise, CustomiseTag } from "./customise/tag.ts";
 import { PluginsTag } from "./plugins/registries.ts";
 import { ReviewsTag } from "./reviews/service.ts";
 import { JobEventSinkTag } from "./jobs/events.ts";
@@ -60,6 +60,7 @@ import { CatalogsTag, layerCatalogs } from "./library/catalog/client.ts";
 import { LibraryServiceTag, libraryWiring } from "./library/layer.ts";
 import { makeMediaCache, MediaCacheTag, releaseAll } from "./media/cache.ts";
 import { AnalysesTag, makeAnalyses } from "./analysis/api.ts";
+import { awaitAnalyzerOffer } from "./analysis/choose.ts";
 import { locateOrt } from "./analysis/ort.ts";
 import { type AnalysisStages, makeAnalysisStages } from "./analysis/stage.ts";
 import { lazyModels, ModelsTag } from "./analysis/wiring.ts";
@@ -219,10 +220,26 @@ export const serve = ({
       // The code plugins' processes (sp8b Tasks 4, 5): the `plugin` family is registered with
       // the engine's other families (a restart reconciles jobs against them), then bound to it;
       // plugin commands (Task 9) are the enabled plugins' `commands`, run as `plugin.command` jobs.
-      const plugins = yield* pluginWiring({ serverData: realPathNative(serverData), control: controlStore, credentials, audit: Context.get(control, AuditTag), journal: diagnostics.journal, log: logSink, projects, analyses, rootDirs: media.rootDirs, rootsChanged: pluginRootsChanged, dev, egress: pluginOptions?.egress });
+      const plugins = yield* pluginWiring({ serverData: realPathNative(serverData), control: controlStore, credentials, audit: Context.get(control, AuditTag), journal: diagnostics.journal, log: logSink, projects, analyses, rootDirs: media.rootDirs, rootsChanged: pluginRootsChanged, swept: media.exportsSwept, dev, egress: pluginOptions?.egress });
       // #365: a look's frames go to the server-only held folder while `agents.frames` withholds them.
       const mediaKinds = { serverData, projects, credentials, libraryRoots: () => libraryRoots(), looked, framesHeld: (id: string) => framesHeld(serverData, id) };
       const register = serverKinds({ plugins, media, mediaKinds, extra: jobOptions?.register, libraries });
+      // The analyzer offer and the hook stops (`customise/wiring.ts`, below) are installed after the
+      // engine recovers queued work: announced now, a recovered job's prepare waits for them and
+      // its hook spawn is refused, never let through; a failed start or a close aborts the wait.
+      // Aborted only after the engine has closed (finalizers run in reverse): the close interrupts
+      // a prepare still waiting (`cause: stopped`, re-queued without spending an attempt), where an
+      // abort first would fail it for good (`test/jobs/policy-latch-close.test.ts`). The installed
+      // offer is uninstalled then too, so a later server in this process announces its own.
+      let customised: Customise | undefined;
+      yield* Effect.acquireRelease(
+        Effect.sync(() => [awaitAnalyzerOffer(), plugins.host.pluginHooks.awaitStops()]),
+        (aborts) =>
+          Effect.sync(() => {
+            aborts.forEach((abort) => abort());
+            customised?.close?.();
+          }),
+      );
       const jobsContext = yield* Layer.build(
         // Windows: each job process's grants go through the broker (plan 7C Decision 18).
         layerJobEngine(serverData, { diagnostics: () => diagnostics.enabled(), acl, ...jobOptions, register }).pipe(
@@ -523,7 +540,8 @@ export const serve = ({
         ),
       );
       // 8I Tasks 7, 8: layer sources, the person's packs served, the project file's trust (`CustomiseTag`).
-      const served = Context.add(built, CustomiseTag, customiseWiring({ serverData, control: controlStore, plugins: Context.get(built, PluginsTag), agent: agentRuntime, projects, reviews: started.reviews, log: (m) => logSink("warning", m) }));
+      customised = customiseWiring({ serverData, control: controlStore, plugins: Context.get(built, PluginsTag), agent: agentRuntime, projects, reviews: started.reviews, host: plugins.host, log: (m) => logSink("warning", m) });
+      const served = Context.add(built, CustomiseTag, customised);
       // The plugins are settled (bundled ones synced in `served`): the agents' pack content is read
       // and checked now, before any transport serves; two bundled definitions of one name stop the start.
       yield* Effect.try({ try: () => agentRuntime.checkPackContent(), catch: startFailure });

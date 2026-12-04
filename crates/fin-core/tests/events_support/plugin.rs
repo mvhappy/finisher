@@ -98,6 +98,20 @@ pub fn samples(hashed: Hashed, code: Code) -> Vec<AnyPayload> {
             args_omitted: None,
         }
         .into(),
+        PluginFileEvent {
+            plugin: PluginRef::Hashed(hashed.clone()),
+            command: hashed.clone(),
+            direction: PluginFileDirection::Import,
+            outcome: PluginFileOutcome::Accepted,
+            code: None,
+            bytes_in_log2: Some(log2_bucket(4096)),
+            bytes_out_log2: None,
+            files_out: None,
+            tx_id: IdRef::classify("01JC0000000000000000000002").ok(),
+            dry_run: false,
+            micros: 12_500,
+        }
+        .into(),
         AnalysisRun {
             analyzer: AnalyzerRef::Name(ANALYZERS.get("finisher/speech/speech").unwrap()),
             models: vec![

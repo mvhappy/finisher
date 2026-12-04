@@ -265,13 +265,18 @@ pub enum PluginNotEnabledBy {
 
 /// `PLUGIN_NOT_ENABLED_FOR_PROJECT` (fc §4.6, 8I Task 4): a call to a command, surface or content
 /// of `plugin` in project `projectId`, where `by` does not enable it (the first term, in the
-/// order of [`PluginNotEnabledBy`], that narrows it out); pins and renders are untouched.
+/// order of [`PluginNotEnabledBy`], that narrows it out); pins and renders are untouched. A call
+/// that names no project has no `projectId`: only `managed` narrows it (8I Task 11b). `kind`: the
+/// contribution kind `managed` forbids, served from no pack (8I Task 11c).
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct PluginNotEnabledForProject {
     pub plugin: String,
-    pub project_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
     pub by: PluginNotEnabledBy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 impl Details for PluginNotEnabledForProject {

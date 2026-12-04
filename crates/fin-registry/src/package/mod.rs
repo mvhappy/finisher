@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use serde_json::{Map, Value, json};
 
 pub(crate) use files::is_exact_file;
-pub use files::{DirFiles, LinkFreeDirFiles};
+pub use files::{DirFiles, LinkFreeDirFiles, named_link};
 pub use limits::Limits;
 pub use names::{check_component, check_path};
 pub use pack::{PackInfo, pack};

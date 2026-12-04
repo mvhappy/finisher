@@ -89,7 +89,8 @@ impl Details for ProviderUnavailable {
 /// what Finisher needs (`missing`, the `item`, the `version` it reports): an isolation gap (a
 /// layer's `kind`, `path`, `name`), a thread's sandbox plan (`reason`, `mode`, `sandbox`,
 /// `approvalPolicy`, `approvalsReviewer`), a refused thread start (`rpcError`, its message), a
-/// probe that did not answer in `timeoutMs`, an MCP server's `status`, a version it `got`.
+/// probe that did not answer in `timeoutMs`, an MCP server's `status`, a version it `got`, the
+/// protocol types or paths a Codex schema `changed` against the pinned one (#874).
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ProviderVersion {
@@ -131,6 +132,8 @@ pub struct ProviderVersion {
     pub status: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub got: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<Vec<String>>,
     /// The probe's exit (`code`, `signal`) before its answer, init or result; the probe turn's
     /// `cost` (USD).
     #[serde(default, skip_serializing_if = "Option::is_none")]

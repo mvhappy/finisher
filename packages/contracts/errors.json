@@ -15837,21 +15837,29 @@
     },
     "PluginNotEnabledForProject": {
       "additionalProperties": false,
-      "description": "`PLUGIN_NOT_ENABLED_FOR_PROJECT` (fc §4.6, 8I Task 4): a call to a command, surface or content\nof `plugin` in project `projectId`, where `by` does not enable it (the first term, in the\norder of [`PluginNotEnabledBy`], that narrows it out); pins and renders are untouched.",
+      "description": "`PLUGIN_NOT_ENABLED_FOR_PROJECT` (fc §4.6, 8I Task 4): a call to a command, surface or content\nof `plugin` in project `projectId`, where `by` does not enable it (the first term, in the\norder of [`PluginNotEnabledBy`], that narrows it out); pins and renders are untouched. A call\nthat names no project has no `projectId`: only `managed` narrows it (8I Task 11b). `kind`: the\ncontribution kind `managed` forbids, served from no pack (8I Task 11c).",
       "properties": {
         "by": {
           "$ref": "#/$defs/PluginNotEnabledBy"
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "plugin": {
           "type": "string"
         },
         "projectId": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "plugin",
-        "projectId",
         "by"
       ],
       "type": "object"
@@ -17647,7 +17655,7 @@
     },
     "ProviderVersion": {
       "additionalProperties": false,
-      "description": "`PROVIDER_VERSION`: the CLI (`harness`) below its `floor`, not the `pinned` one, or lacking\nwhat Finisher needs (`missing`, the `item`, the `version` it reports): an isolation gap (a\nlayer's `kind`, `path`, `name`), a thread's sandbox plan (`reason`, `mode`, `sandbox`,\n`approvalPolicy`, `approvalsReviewer`), a refused thread start (`rpcError`, its message), a\nprobe that did not answer in `timeoutMs`, an MCP server's `status`, a version it `got`.",
+      "description": "`PROVIDER_VERSION`: the CLI (`harness`) below its `floor`, not the `pinned` one, or lacking\nwhat Finisher needs (`missing`, the `item`, the `version` it reports): an isolation gap (a\nlayer's `kind`, `path`, `name`), a thread's sandbox plan (`reason`, `mode`, `sandbox`,\n`approvalPolicy`, `approvalsReviewer`), a refused thread start (`rpcError`, its message), a\nprobe that did not answer in `timeoutMs`, an MCP server's `status`, a version it `got`, the\nprotocol types or paths a Codex schema `changed` against the pinned one (#874).",
       "properties": {
         "approvalPolicy": {
           "type": [
@@ -17658,6 +17666,15 @@
         "approvalsReviewer": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "changed": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
             "null"
           ]
         },

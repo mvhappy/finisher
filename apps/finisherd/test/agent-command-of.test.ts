@@ -51,12 +51,17 @@ const SHARED: Record<string, string> = {
   "transcript.cut@item.split": "item.split",
   "transcript.keep@item.split": "item.split",
   "transcript.keep@track.closeRange": "transcript.cut",
+  // `fin plugin plan` sends the `plugin.plan` calls of `plugin.install` and `plugin.update`.
+  "plugin.plan": "plugin.install",
+  "plugin.plan@update": "plugin.update",
 };
 
 /** The shared name `SHARED` gives one RPC row of `c`, if any. */
 function sharedName(c: RegistryCommand, rpc: RegistryRpc): string | undefined {
   const op = rpc.match?.["tx.ops.*.op"];
-  return (typeof op === "string" ? SHARED[`${c.name}@${op}`] : undefined) ?? SHARED[c.name];
+  // `plugin.plan` sends the calls `plugin.install` (no `update`) and `plugin.update` send.
+  const update = rpc.match?.update === true ? "update" : undefined;
+  return (typeof op === "string" ? SHARED[`${c.name}@${op}`] : undefined) ?? (update === undefined ? undefined : SHARED[`${c.name}@${update}`]) ?? SHARED[c.name];
 }
 
 /** What a transaction of `item.split` alone is named besides `item.split`: the paper edits. */
@@ -159,6 +164,19 @@ describe("commandOf", () => {
     const claimed = { tx: { ops: [{ op: "item.split" }], via: { plugin: "trusted@1.0.0", command: "go" } } };
     expect(commandsOf("tx.commit", claimed).some((n) => n.startsWith("plugin:"))).toBe(false);
     expect(commandsOf("tx.commit", { ...claimed, via: claimed.tx.via }).some((n) => n.startsWith("plugin:"))).toBe(false);
+  });
+
+  test("plugin_file_run_is_named_plugin_first_then_its_command (8L Task 7)", () => {
+    // `fin plugin file <name>` sends `plugin.file.run`: a rule on the plugin's command and a rule on
+    // `plugin.file` (the `fin` command) both hold for the run; `plugin.files` is the list's command.
+    const name = "plugin:@acme/tools/import-srt";
+    const run = { projectId: "01P", name, args: {}, from: "subs.srt" };
+    expect(commandsOf("plugin.file.run", run)).toEqual([name, "plugin.file", "rpc:plugin.file.run"]);
+    expect(commandOf("plugin.file.run", run)).toBe(name);
+    expect(commandsOf("plugin.file.list", {})).toEqual(["plugin.files", "rpc:plugin.file.list"]);
+    // A name of another shape is not a plugin's: the `fin` command still names it.
+    expect(commandsOf("plugin.file.run", { ...run, name: "nope" })).toEqual(["plugin.file", "rpc:plugin.file.run"]);
+    for (const c of REGISTRY.commands.filter((c) => c.name.startsWith("plugin.file"))) for (const r of c.rpcs) expect(tags, `${c.name} → ${r.method}`).toContain(r.method);
   });
 
   test("plugin_command_run_is_named_plugin_id_command", () => {

@@ -96,6 +96,7 @@ export const CLIENT_GATE_ENTRIES = ["land-client-gates", "check-client-gates", "
 /** The plugin tooling, tested as one cargo call (one feature resolution) and two conformance runs. */
 export const PLUGIN_CRATES = ["fin-plugin-test", "fin-plugin-cli", "example-rust-tools", "fin-plugin-sdk"];
 export const PLUGIN_TS_DIR = "examples/plugins/ts-tools/";
+export const PLUGIN_CONTENT_DIR = "examples/plugins/agent-content/";
 export const PLUGIN_TS_PACKAGE = "@finisher/plugin-sdk";
 /** CI's own lines for crates whose `test-hooks`/`testing` must not unify into the default members' build. */
 export const SEPARATE_LINES = {
@@ -145,8 +146,8 @@ export const CI_STEPS = {
   "Eval, text and audio": "skip: wasm32-wasip1 determinism needs wasmtime; CI runs it",
   "Preview wasm builds and their checks": "plan: wasm build + wasm checks + vitest with FIN_REQUIRE_WASM=1",
   "Cross-host harness builds": "skip: a build of a member no test runs; CI builds it",
-  "Restore the pinned Codex download": "plan: .cache/codex survives between landings",
-  "Fetch the pinned Codex": "plan: codex pin",
+  "Restore the pinned Codex download": "skip: the pinned Codex is a dev/CI tool (#874): no landing fetches it",
+  "Fetch the pinned Codex": "skip: a dev/CI tool (pnpm codex:pin, #874); CI checks the schema snapshot and runs the real-binary tests",
   "TypeScript tests": "plan: vitest",
   "Gate tests": "plan: gate tests",
   "End-to-end": "skip: pnpm e2e builds and drives whole servers (minutes per scenario); CI runs it",
@@ -249,6 +250,7 @@ export function select({ changed, crates, packages, refs = [], patched = {}, sub
       flags.plugins = true;
       ts.add(PLUGIN_TS_PACKAGE);
     }
+    if (under(f, PLUGIN_CONTENT_DIR)) flags.plugins = true;
     const c = owner(f, crates);
     if (c) rust.add(c.name);
     if (c && lintInput(f)) flags.rustChanged = true;
@@ -389,7 +391,6 @@ export function steps(sel, { crates, packages, changed = [], typed = [] }, { sco
     add("wasm checks", "node crates/fin-wasm/tests/node/t0.mjs && FIN_REQUIRE_WASM=1 node --test scripts/build-wasm.test.mjs");
     if (sel.gateTests) add("gate tests", "pnpm test:gates");
   }
-  if (sel.packages.includes(SERVER_PACKAGE)) add("codex pin", "pnpm codex:pin --check");
   // In the tests group, after the builds it reads (rust build: `fin`; wasm build; fin-node's two);
   // its own builds run inside it. The tools are land-check.sh's setup ("client-gates tools").
   if (sel.clientGates) add("client gates", 'land_wasm_bindgen && node scripts/land-client-gates.mjs gates --cache "$cache"', CLIENT_GATES_GROUP);
@@ -413,6 +414,7 @@ export function steps(sel, { crates, packages, changed = [], typed = [] }, { sco
       `cargo test --release ${PLUGIN_CRATES.map((n) => `-p ${n}`).join(" ")}`,
       '"$CARGO_TARGET_DIR/release/fin-plugin" test examples/plugins/rust-tools --profile command --exec "$CARGO_TARGET_DIR/release/rust-tools"',
       '"$CARGO_TARGET_DIR/release/fin-plugin" test examples/plugins/ts-tools --profile command',
+      '"$CARGO_TARGET_DIR/release/fin-plugin" test examples/plugins/agent-content --profile content',
     ].join(" && "));
   }
   return out.map((s) => ({ ...s, run: s.run.replaceAll("cargo test --release", "cargo test --no-fail-fast --release") }));

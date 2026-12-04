@@ -23,7 +23,7 @@
 //   --fin <json args>    runs `fin` (found on its `PATH`) with the JSON array's arguments and
 //                        observes its exit code and its error's code and message
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
@@ -81,7 +81,12 @@ for (let i = 0; i < args.length; i++) {
       await new Promise((r) => setTimeout(r, Number(next())));
       break;
     case "--fork-sleeper": {
-      const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 600000)", next()], { stdio: "ignore" });
+      // Its stdio is a file in the working directory, not `ignore`: inside the Windows container
+      // the launcher's Node guard refuses `ignore` where NUL denies AppContainers (Windows Server
+      // 2025: WINDOWS_NODE_NUL), and pipes are refused there too.
+      const out = openSync(join(process.cwd(), "sleeper.out"), "w+");
+      const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 600000)", next()], { stdio: [out, out, out] });
+      closeSync(out);
       writeFileSync(join(process.cwd(), "sleeper.pid"), String(child.pid));
       break;
     }

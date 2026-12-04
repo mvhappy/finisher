@@ -34,7 +34,7 @@ use fin_sandbox::windows::capability;
 use fin_sandbox::windows::sid::current_user;
 use fin_sandbox::windows::{acl, appcontainer};
 use host_support::{bin_dir, host_with};
-use media_support::{Fixture, av1_decoder, gpu_or_skip, r, worker_env};
+use media_support::{Fixture, av1_decoder, gpu_or_skip, on_disk, r, worker_env};
 use serde_json::{Value, json};
 use support::{End, Job, no_calls, spawn_with};
 
@@ -150,7 +150,10 @@ struct Server {
 impl Server {
     fn new() -> Server {
         let _d = tempfile::tempdir().unwrap();
-        let sd = _d.path().to_path_buf();
+        // The on-disk spelling, as `finisherd`'s server data is: a CI runner's temp folder is
+        // under `RUNNER~1`, which the container's job-directory anchor and final-path checks
+        // do not take (#228).
+        let sd = on_disk(_d.path());
         let user = current_user().unwrap().string();
         acl::set_sddl(
             &sd,

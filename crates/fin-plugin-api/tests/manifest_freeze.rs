@@ -16,7 +16,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fin_plugin_api::Manifest;
-use fin_plugin_api::features::{DERIVED_FIELDS, Feature, HOST_FEATURES, PENDING_FEATURES};
+use fin_plugin_api::features::{
+    DERIVED_FIELDS, FILE_PUBLISH, Feature, HOST_FEATURES, PENDING_FEATURES,
+};
 use serde_json::Value;
 
 const FROZEN: &str = include_str!("fixtures/manifest-fields.txt");
@@ -146,18 +148,28 @@ fn covers(entry: &str, root: &str) -> bool {
 }
 
 /// The schema's entries that are neither frozen nor covered: a frozen path is never covered by a
-/// kind id (a first-release kind's new field needs its own `field:` id).
+/// kind id (a first-release kind's new field needs its own `field:` id). A field that only holds
+/// covered roots (`contributes.ui`, the object of the `ui.*` kinds' keys) is covered by them: it
+/// contributes nothing itself, and each key under it needs its own id.
 fn unlisted(
     entries: &BTreeSet<String>,
     frozen: &BTreeSet<String>,
     roots: &BTreeSet<String>,
 ) -> Vec<String> {
+    let live: Vec<&String> = roots.iter().filter(|r| !frozen.contains(*r)).collect();
     entries
         .iter()
         .filter(|e| !frozen.contains(*e))
-        .filter(|e| !roots.iter().any(|r| !frozen.contains(r) && covers(e, r)))
+        .filter(|e| !live.iter().any(|r| covers(e, r)))
+        .filter(|e| e.contains('=') || !live.iter().any(|r| holds(e, r)))
         .cloned()
         .collect()
+}
+
+/// Whether field `entry` strictly contains `root` (`contributes.ui` holds `contributes.ui.themes`).
+fn holds(entry: &str, root: &str) -> bool {
+    root.strip_prefix(entry)
+        .is_some_and(|rest| rest.starts_with('.'))
 }
 
 /// The fixture's entries: a path per line, or `<path>=<v>|<v>…` for its frozen values.
@@ -250,9 +262,15 @@ fn a_field_id_that_names_a_manifest_field_is_derived() {
         "field ids naming manifest fields that validation does not derive (add them to \
          DERIVED_FIELDS with a use test): {underived:?}"
     );
-    // Every derived one is the host's (or pending).
+    // Every derived one is the host's (or pending), but for a field typed ahead of its batch
+    // (8L Task 7 types the publish direction; Task 10 announces it): derived so a manifest must
+    // require it, and `PLUGIN_HOST_API {missing}` on a host without it.
     let all = all_features();
-    assert!(DERIVED_FIELDS.iter().all(|f| all.contains(f)));
+    assert!(
+        DERIVED_FIELDS
+            .iter()
+            .all(|f| all.contains(f) || *f == FILE_PUBLISH)
+    );
 }
 
 #[test]

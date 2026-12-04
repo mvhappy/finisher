@@ -81,9 +81,11 @@ FIN_TEST_FAKE_SCRIPTS	apps/finisherd/src/agent/fake-scripts.ts	an environment va
 FIN_TEST_FAKE_SELF_SANDBOX	crates/fin-workers/src/test_family/mod.rs	an environment variable's name
 FIN_TEST_HANG_SCALE	apps/finisherd/src/jobs/test-hang-scale.ts	an environment variable's name
 FIN_TEST_HERMETIC_CLIS	apps/finisherd/src/agent/cli/hermetic.ts	an environment variable's name
+FIN_TEST_MAC_VM	crates/fin-codecs/src/apple/mod.rs	an environment variable's name
 FIN_TEST_PANIC	crates/fin/src/diag.rs	an environment variable's name
 FIN_TEST_SANDBOX_NAMESPACES	crates/fin-sandbox/src/linux/namespace/mod.rs	an environment variable's name
 FIN_TEST_SANDBOX_NETWORK	crates/fin-sandbox/src/status.rs	an environment variable's name
+FIN_TEST_SANDBOX_NO_IOKIT	crates/fin-sandbox/src/macos/sbpl.rs	an environment variable's name
 FIN_TEST_SANDBOX_READY	crates/fin-sandbox/src/status.rs	an environment variable's name
 FIN_TEST_SANDBOX_STATUS	crates/fin-sandbox/src/status.rs	an environment variable's name
 FIN_TEST_SANDBOX_WORKER_WRITE	crates/fin-sandbox/src/profile/worker.rs	an environment variable's name

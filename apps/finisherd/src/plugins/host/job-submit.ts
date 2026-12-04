@@ -8,7 +8,9 @@
 //   review B1): else a plugin could commit an artifact under another project's fingerprint,
 //   which `analysis.find` would then serve to every project holding it; an unreached one is a
 //   miss's `ARTIFACT_NOT_FOUND {fingerprint}`. The analyze kind's `prepare` checks the rest of
-//   the params (the recipe is this run's). The host does not make the input's `pcm16m` feed for
+//   the params (the recipe is this run's). An analyzer the calling job's project does not offer
+//   (`managed`'s `forbid.plugins` or `forbid.kinds: analyzers`, a person's own off; the offer
+//   `analyzerRefusal` answers) is refused by why, `PLUGIN_NOT_ENABLED_FOR_PROJECT`. The host does not make the input's `pcm16m` feed for
 //   a plugin's submit (Decision 16 covers `analysis.run` and the stage): an analysis whose feed
 //   is missing fails at its `media.pcm` call, `ARTIFACT_NOT_FOUND {reason: feedMissing}`.
 // - **The job** copies the calling job's owner (the invoker), its `via` and its project. Its
@@ -26,7 +28,7 @@ import { actsForAgent, type FinError, type JobOwner, type JobView, type Priority
 import type { JobRights, JobSubmit, Recipe } from "@finisher/core-types";
 import { analysisArtifactRef } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { qualifiedAnalyzer } from "../../analysis/choose.ts";
+import { analyzerRefusal, qualifiedAnalyzer } from "../../analysis/choose.ts";
 import { type EgressBasis, egressHost, egressOfJob, type PluginAuthorization } from "../../agent/egress-authorization.ts";
 import type { PluginRecord } from "../../agent/rules-plugin-holds.ts";
 import { HOOK_KIND } from "../../jobs/kinds/plugin.hook.ts";
@@ -50,6 +52,8 @@ export interface JobSubmitDeps {
   readonly chosen?: (plugin: string, sha256: string) => boolean;
   /** The plugins' egress records (`agent/rules-plugin-holds.ts`), for a hook's submit (`hookDecision`); none: such a submit is refused. */
   readonly records?: (id: string) => PluginRecord | undefined;
+  /** Why a plugin's analyzer may not run for a project now (default: `analyzerRefusal`, the installed offer). */
+  readonly refused?: (projectId: string | undefined) => Effect.Effect<(pluginId: string) => FinError | undefined, FinError>;
 }
 
 /**
@@ -126,6 +130,9 @@ export function makeJobSubmits() {
       if (own === undefined) {
         return yield* Effect.fail(denied("the analyzer is not one of its own", { kind: p.kind, reason: "analyzer", ...(typeof analyzer === "string" ? { analyzer } : {}) }));
       }
+      // Its analyzers are offered where the job runs (8I Task 11c review): no manifest lookup skips the offer.
+      const why = (yield* (deps.refused ?? analyzerRefusal)(job.project))(splitVia(via).id);
+      if (why !== undefined) return yield* Effect.fail(why);
       // The artifact is its recipe's, of the run's input, before it can dedupe onto a live job
       // (another project's); the kind's `prepare` checks the rest. Malformed params are the engine's.
       const fingerprint = run.input?.fingerprint;

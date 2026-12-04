@@ -90,7 +90,7 @@ test("a fin-core change selects its reverse dependencies over every edge kind, a
   assert.equal(cmd(p, "rust fin-node"), NFF(SEPARATE_LINES["fin-node"]));
   assert.deepEqual(names(p), [
     "golden-schema", "gates", "clippy", "fin-node build", "fin-node build:test", "font cache", "rust build",
-    "wasm build", "wasm checks", "codex pin", "client gates", "rust tests", "vitest", "doc tests", "rust fin-node",
+    "wasm build", "wasm checks", "client gates", "rust tests", "vitest", "doc tests", "rust fin-node",
   ]);
   // The tests run side by side, after every build they need.
   assert.deepEqual(p.steps.filter((s) => s.group).map((s) => [s.name, s.group]), [["client gates", "tests"], ["rust tests", "tests"], ["vitest", "tests"]]);
@@ -140,7 +140,7 @@ test("the client gates run for anything that reaches the server, the client or t
 });
 
 test("a spec-only change (the red-run demo's: one assertion in client-path.spec.ts) runs the client gates, in the real tree", () => {
-  const root = new URL("..", import.meta.url).pathname;
+  const root = fileURLToPath(new URL("..", import.meta.url));
   for (const f of ["packages/preview/harness/specs/client-path.spec.ts", "packages/preview/harness/specs/skew.spec.ts", "packages/preview/harness/gate-steps.json"]) {
     const changed = join(fixtureRoot({ "c.txt": `${f}\n.work/demo.md\n` }), "c.txt");
     const r = spawnSync(process.execPath, ["scripts/land-plan.mjs", "--json", "--changed", changed], { cwd: root, encoding: "utf8", env: { ...baseEnv, LAND_BASE: "" } });
@@ -198,7 +198,9 @@ test("a TS-only change: the package and its dependents, fin for finisherd, and c
   const p = run(["apps/finisherd/src/media/preflight.ts"]);
   assert.deepEqual(p.crates, ["fin", "fin-wasm"]);
   assert.ok(p.packages.includes("finisherd"));
-  assert.ok(names(p).includes("codex pin"));
+  // The pinned Codex is a dev/CI tool (#874): no landing downloads it.
+  assert.ok(!names(p).includes("codex pin"));
+  assert.ok(!p.steps.some((s) => s.run.includes("codex:pin")));
   assert.ok(!names(p).includes("clippy"), "no Rust source changed: nothing new to lint");
   const q = run(["packages/eval/src/index.ts"]);
   assert.deepEqual(q.crates, []);
@@ -299,10 +301,11 @@ test("CI's separate lines, clippy's test-hooks lines and the plugin tooling run 
   assert.equal(cmd(run(["crates/fin-jobhost/src/lib.rs"]), "clippy"), [...CLIPPY_LINES, CLIPPY_HOOK_LINES["fin-jobhost"]].join(" && "));
   const reg = run(["crates/fin-registry/src/atomic.rs"]);
   assert.deepEqual(names(reg).slice(-3), ["rust tests", "doc tests", "rust fin-registry"]);
-  for (const f of ["crates/fin-plugin-sdk/src/lib.rs", "examples/plugins/rust-tools/src/main.rs", "examples/plugins/ts-tools/src/plugin.ts", "packages/plugin-sdk/src/index.ts"]) {
+  for (const f of ["crates/fin-plugin-sdk/src/lib.rs", "examples/plugins/rust-tools/src/main.rs", "examples/plugins/ts-tools/src/plugin.ts", "examples/plugins/agent-content/roles/pacer.json", "packages/plugin-sdk/src/index.ts"]) {
     const p = run([f]);
     assert.ok(names(p).includes("plugin conformance"), f);
     assert.match(cmd(p, "plugin conformance"), /cargo test --no-fail-fast --release -p fin-plugin-test -p fin-plugin-cli -p example-rust-tools -p fin-plugin-sdk/);
+    assert.match(cmd(p, "plugin conformance"), /examples\/plugins\/agent-content --profile content/);
   }
 });
 

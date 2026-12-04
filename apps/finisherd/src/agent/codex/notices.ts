@@ -38,15 +38,16 @@ export function codexSandboxNotices(n: ServerNotification): ProviderEvent[] {
 }
 
 /**
- * `notice {untestedVersion}` for a Codex newer than the tested one (#874), the first time each
- * version starts on this server (one source per adapter); none later.
+ * `notice {untestedVersion}` for a Codex whose protocol adds to the tested one's (#874,
+ * `drift.ts`), naming what it adds, the first time each version starts on this server (one source
+ * per adapter); none later.
  */
-export function codexUntestedNotices(): (version: string, pinned: string) => ProviderEvent[] {
+export function codexUntestedNotices(): (version: string, pinned: string, added?: readonly string[]) => ProviderEvent[] {
   const seen = new Set<string>();
-  return (version, pinned) => {
+  return (version, pinned, added = []) => {
     if (seen.has(version)) return [];
     seen.add(version);
-    return [{ type: "notice", name: "untestedVersion", details: { harness: "codex", version, tested: pinned } }];
+    return [{ type: "notice", name: "untestedVersion", details: { harness: "codex", version, tested: pinned, added: [...added] } }];
   };
 }
 

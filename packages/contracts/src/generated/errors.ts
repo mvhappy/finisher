@@ -6335,15 +6335,18 @@ export interface PluginNodeVersion {
 /**
  * `PLUGIN_NOT_ENABLED_FOR_PROJECT` (fc §4.6, 8I Task 4): a call to a command, surface or content
  * of `plugin` in project `projectId`, where `by` does not enable it (the first term, in the
- * order of [`PluginNotEnabledBy`], that narrows it out); pins and renders are untouched.
+ * order of [`PluginNotEnabledBy`], that narrows it out); pins and renders are untouched. A call
+ * that names no project has no `projectId`: only `managed` narrows it (8I Task 11b). `kind`: the
+ * contribution kind `managed` forbids, served from no pack (8I Task 11c).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "PluginNotEnabledForProject".
  */
 export interface PluginNotEnabledForProject {
   by: PluginNotEnabledBy;
+  kind?: string | null;
   plugin: string;
-  projectId: string;
+  projectId?: string | null;
 }
 /**
  * `PLUGIN_NOT_FOUND`: no such plugin, version, command or package. A registry lists no `id`
@@ -7031,7 +7034,8 @@ export interface ExecPolicyFile {
  * what Finisher needs (`missing`, the `item`, the `version` it reports): an isolation gap (a
  * layer's `kind`, `path`, `name`), a thread's sandbox plan (`reason`, `mode`, `sandbox`,
  * `approvalPolicy`, `approvalsReviewer`), a refused thread start (`rpcError`, its message), a
- * probe that did not answer in `timeoutMs`, an MCP server's `status`, a version it `got`.
+ * probe that did not answer in `timeoutMs`, an MCP server's `status`, a version it `got`, the
+ * protocol types or paths a Codex schema `changed` against the pinned one (#874).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "ProviderVersion".
@@ -7039,6 +7043,7 @@ export interface ExecPolicyFile {
 export interface ProviderVersion {
   approvalPolicy?: string | null;
   approvalsReviewer?: string | null;
+  changed?: string[] | null;
   /**
    * The probe's exit (`code`, `signal`) before its answer, init or result; the probe turn's
    * `cost` (USD).
@@ -12186,8 +12191,9 @@ export const PluginNotEnabledBySchema = Schema.Literals(["server", "managed", "p
 export const pluginNotEnabledByMatches: Same<typeof PluginNotEnabledBySchema.Type, PluginNotEnabledBy> = true;
 export const PluginNotEnabledForProjectSchema = Schema.Struct({
   by: PluginNotEnabledBySchema,
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
   plugin: Schema.String,
-  projectId: Schema.String,
+  projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const pluginNotEnabledForProjectMatches: Same<typeof PluginNotEnabledForProjectSchema.Type, PluginNotEnabledForProject> = true;
 export const PluginNotFoundSchema = Schema.Struct({
@@ -12561,6 +12567,7 @@ export const providerUnavailableMatches: Same<typeof ProviderUnavailableSchema.T
 export const ProviderVersionSchema = Schema.Struct({
   approvalPolicy: Schema.optionalKey(Schema.NullOr(Schema.String)),
   approvalsReviewer: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  changed: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
   code: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
   cost: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   floor: Schema.optionalKey(Schema.NullOr(Schema.String)),

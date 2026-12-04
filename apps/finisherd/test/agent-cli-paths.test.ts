@@ -137,6 +137,8 @@ function oracleP(e: string, r: string): string | null {
   if (n === "~") return HOME;
   if (n.startsWith("~/")) return path.join(HOME, n.slice(2));
   const o = WIN && /^\/[a-z]\//i.test(n) ? `${n[1]!.toUpperCase()}:${(n.slice(2) || "\\").replaceAll("/", "\\")}` : n;
+  // Windows: a rooted path with no drive opens on the CLI's cwd's drive (the kernel's own rule).
+  if (WIN && /^[\\/](?![\\/])/.test(o)) return path.resolve(r, o);
   return path.isAbsolute(o) ? path.normalize(o) : path.resolve(r, o);
 }
 

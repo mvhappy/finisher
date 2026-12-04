@@ -165,7 +165,7 @@ export async function run() {
     step(5, "the journal: the bundled plugin named, the forks keyed, the same facts otherwise, no free text");
     const entries = await storedEntries(server);
     journalChecks(entries, { examples: examplesNote === undefined });
-    const needles = [FORK, FORMATS_FORK, "e2e/captions-basic", "e2e/formats", "e2e/ts-tools", "e2e/rust-tools", ...WORDS, tmp, sd, work];
+    const needles = [FORK, FORMATS_FORK, "e2e/captions-basic", "e2e/formats", "e2e/ts-tools", "e2e/rust-tools", "e2e/agent-content", ...WORDS, tmp, sd, work];
     need(filesUnder(join(sd, "events")).length > 0, "the journal wrote no file: the grep would pass vacuously");
     const found = leaks(filesUnder(join(sd, "events")), needles);
     need(found.length === 0, `free text in the journal: ${JSON.stringify(found.slice(0, 3))}`);

@@ -22,9 +22,9 @@ export const OPEN_OBJECT_KEYS = new Map([
   ["subject", [["kind", "status"]]],
   // A JSON Schema document (#740): any schema, by the meta-schema. A command's input schema in
   // `fin help` (`synopsis`, `summary`) and a plugin command's argument schema (`title`,
-  // `writes`).
+  // `writes`), and a file command's (`title`, `direction`).
   ["inputSchema", [["synopsis", "summary"]]],
-  ["args", [["title", "writes"]]],
+  ["args", [["title", "writes"], ["title", "direction"]]],
 ]);
 
 /**
@@ -61,6 +61,7 @@ export const STORED_DEFS = new Map([
   ["Project", "the whole project model (project.create --dry-run's project), as snapshot.get's"],
   ["Shift", "a committed diff's ripple shift (diff.shifts[], log tx.shifts[])"],
   ["Transcript", "a transcript artifact as the analysis cache stores it (analysis.get's transcript: a slice of its items)"],
+  ["UiContributions", "a plugin manifest's contributes.ui as installed and validated by fin-plugin-api (plugin.ui.contributions's plugins[].ui, less what was skipped)"],
   ["VideoInfo", "an asset's video stream as the model stores it (asset.reprobe's video; its display keeps its name)"],
 ]);
 
