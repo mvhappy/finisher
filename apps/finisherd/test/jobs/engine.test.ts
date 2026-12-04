@@ -134,13 +134,27 @@ describe("runs", () => {
   });
 
   // #1112: a queued job's cancel ends it outside any run. A close meanwhile waits for that end,
-  // so the cancel's read of the view after it never meets a closed store.
+  // so the cancel's read of the view after it never meets a closed store. The end is held until
+  // the close has had time to finish, so a close that does not wait finishes first every time.
   test("close_waits_for_a_queued_cancel", async () => {
     const t = await testEngine();
     await run(t.engine.pause({ all: true }));
     const v = await t.submit("test.echo", { value: 1 });
-    const cancelled = cancelJob(t.engine as unknown as Engine, v.id);
-    await t.close();
+    const eng = t.engine as unknown as Engine;
+    const end = eng.end.bind(eng);
+    let release = (): void => {};
+    const held = new Promise<void>((r) => (release = r));
+    eng.end = async (...args: Parameters<Engine["end"]>) => {
+      await held;
+      return end(...args);
+    };
+    const cancelled = cancelJob(eng, v.id);
+    let closed = false;
+    const closing = t.close().then(() => (closed = true));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(closed).toBe(false);
+    release();
+    await closing;
     expect((await cancelled).state).toBe("cancelled");
   });
 

@@ -20,11 +20,11 @@ export const PAUSE_GRACE_MS = 10_000;
 /**
  * Ends a queued or paused job, which has no run for `close` to wait for: `close` waits for this
  * end instead, so the store outlives its tail (the job dir's removal) and the caller's read of
- * the view that follows it (#1112).
+ * the view that follows it (#1112). A failed end is the caller's to report, not the engine log's.
  */
 function endUnrun(e: Engine, id: string, to: "failed" | "cancelled", patch: TransitionPatch): Promise<void> {
   const ended = e.end(id, to, patch);
-  e.track(ended);
+  e.track(ended.catch(() => {}));
   return ended;
 }
 
