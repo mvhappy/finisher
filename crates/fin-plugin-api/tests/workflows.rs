@@ -501,6 +501,34 @@ fn json_container_literals_accepted_and_bounded() {
 }
 
 #[test]
+fn million_element_literal_refuses_fast_without_queuing() {
+    use fin_plugin_api::workflow::OutputIdKind;
+    use fin_plugin_api::workflow::expr::{
+        EvalCtx, EvalError, ExprProblem, ExprSchema, ExprType, WorkflowExpr, check, eval,
+    };
+
+    struct EmptySchema;
+    impl ExprSchema for EmptySchema {
+        fn param_type(&self, _: &str) -> Option<ExprType> {
+            None
+        }
+        fn step_output_type(&self, _: usize, _: &str) -> Option<OutputIdKind> {
+            None
+        }
+    }
+
+    let huge = WorkflowExpr::new(Value::Array(vec![Value::Null; 1_000_000]));
+    let err = check(&huge, 0, &EmptySchema).unwrap_err();
+    assert_eq!(err.problem, ExprProblem::Nodes);
+    let params = std::collections::BTreeMap::new();
+    let ctx = EvalCtx {
+        params: &params,
+        steps: &[],
+    };
+    assert_eq!(eval(&huge, &ctx), Err(EvalError::InvalidExpr));
+}
+
+#[test]
 fn too_many_steps_stops_processing_workflow() {
     let mut steps = vec![json!({ "run": "no.such.step", "args": { "bad": "${oops}" } }); 33];
     steps[1] = json!({ "run": "checkpoint", "args": { "x": { "$ref": "steps.99.missing" } } });

@@ -4666,7 +4666,7 @@
           "type": "string"
         },
         "pointer": {
-          "description": "Non-empty RFC 6901 JSON pointer into the command's `data` (e.g. `\"/clipId\"`).",
+          "description": "RFC 6901 JSON pointer into the command's `data` (e.g. `\"/clipId\"`, or `\"\"` for the root when `data` is a bare id).",
           "type": "string"
         }
       },
@@ -35809,7 +35809,7 @@
     },
     "WorkflowDiff": {
       "additionalProperties": false,
-      "description": "Workflows added, changed or removed compared with the installed version (fc §3.9, §4.7;\nplan 8L Task 11): each list holds sorted workflow names.",
+      "description": "Workflows added, changed or removed compared with the installed version (fc §3.9, §4.7;\nplan 8L Task 11): each list holds sorted workflow names, and `installed_unknown` is true when\nthe installed manifest could not be read to compare against (fail closed).",
       "properties": {
         "added": {
           "items": {
@@ -35822,6 +35822,10 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "installedUnknown": {
+          "description": "True when the installed manifest could not be read to compare workflows (fail closed:\nholds auto-update and warns in the rendered plan).",
+          "type": "boolean"
         },
         "removed": {
           "items": {

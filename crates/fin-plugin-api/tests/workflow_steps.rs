@@ -13,8 +13,8 @@ use fin_plugin_api::features::{COMMAND_OUTPUTS, DERIVED_FIELDS, FeatureId, HOST_
 use fin_plugin_api::manifest::CommandOutput;
 use fin_plugin_api::workflow::OutputIdKind;
 use fin_plugin_api::workflow::steps::{
-    CLIENT_LOCAL_COMMANDS, KERNEL_STEP_OUTPUTS, KernelStepOutput, SERVER_REGISTRY_COMMANDS,
-    is_json_pointer, is_kernel_step, kernel_step_outputs,
+    KERNEL_STEP_OUTPUTS, KERNEL_STEP_RPCS, KERNEL_STEPS, KernelStepOutput, is_json_pointer,
+    is_kernel_step, kernel_step_outputs, kernel_step_rpc,
 };
 use fin_plugin_api::{Invalid, Manifest, SourceClass, ValidateCtx, host_features};
 use serde_json::{Value, json};
@@ -145,6 +145,33 @@ fn client_side_command_not_a_step() {
         "item.split",
         "caption.split",
         "caption.merge",
+        "plugin.update",
+        "diagnostics.export",
+        "agent.spawn",
+        "analysis.run",
+        "asset.reprobe",
+        "eval.audio",
+        "eval.frame",
+        "fonts.fetch",
+        "fonts.ls",
+        "library.files",
+        "library.scan",
+        "library.set",
+        "library.show",
+        "listen",
+        "log",
+        "media.pcm",
+        "media.proxy",
+        "media.thumbs",
+        "media.wave",
+        "note",
+        "plugin.commands",
+        "project.acknowledge",
+        "project.rebuild",
+        "project.takeover",
+        "review.decide",
+        "review.merge",
+        "workspace.gc",
     ] {
         assert!(!is_kernel_step(cmd), "{cmd} must not be a kernel step");
         let v = plugin_with_steps(json!([{ "run": cmd, "args": {} }]));
@@ -158,16 +185,20 @@ fn client_side_command_not_a_step() {
         );
     }
 
-    // Server-side registry commands are accepted.
+    // Allow-listed single-RPC server-side registry commands are accepted.
     for cmd in [
         "branch.new",
         "project.status",
         "checkpoint",
-        "analysis.run",
-        "media.proxy",
-        "asset.reprobe",
+        "asset.hash",
+        "asset.relink",
+        "media.probe",
+        "media.status",
+        "job.show",
+        "job.cancel",
     ] {
         assert!(is_kernel_step(cmd), "{cmd} should be a kernel step");
+        assert!(kernel_step_rpc(cmd).is_some(), "{cmd} must map to an RPC");
         let v = plugin_with_steps(json!([{ "run": cmd, "args": {} }]));
         assert!(run(&v).is_ok(), "{cmd}: {:?}", run(&v));
     }
@@ -252,12 +283,19 @@ fn kernel_outputs_are_typed_ids() {
         }]
     );
     assert_eq!(
-        kernel_step_outputs("analysis.run"),
-        &[KernelStepOutput {
-            name: "job",
-            kind: OutputIdKind::Job,
-            pointer: "/job",
-        }]
+        kernel_step_outputs("asset.hash"),
+        &[
+            KernelStepOutput {
+                name: "asset",
+                kind: OutputIdKind::Asset,
+                pointer: "/asset",
+            },
+            KernelStepOutput {
+                name: "job",
+                kind: OutputIdKind::Job,
+                pointer: "/job",
+            },
+        ]
     );
     assert_eq!(
         kernel_step_outputs("job.show"),
@@ -449,78 +487,75 @@ fn step_table_matches_registry() {
     let reg: Value = serde_json::from_str(raw).expect("registry.json parses");
     let commands = reg["commands"].as_array().expect("commands array");
 
-    // Verify CLIENT_LOCAL_COMMANDS is sorted and every entry exists in registry.json.
-    let mut sorted_local = CLIENT_LOCAL_COMMANDS.to_vec();
-    sorted_local.sort_unstable();
+    // Verify KERNEL_STEPS is non-empty, strictly sorted, and deduplicated.
+    assert!(!KERNEL_STEPS.is_empty(), "KERNEL_STEPS must not be empty");
+    let mut sorted_steps = KERNEL_STEPS.to_vec();
+    sorted_steps.sort_unstable();
+    sorted_steps.dedup();
     assert_eq!(
-        CLIENT_LOCAL_COMMANDS,
-        sorted_local.as_slice(),
-        "CLIENT_LOCAL_COMMANDS must be sorted"
+        KERNEL_STEPS,
+        sorted_steps.as_slice(),
+        "KERNEL_STEPS must be sorted and unique"
     );
+
     let mut by_id: BTreeMap<&str, &Value> = BTreeMap::new();
     for c in commands {
         let id = c["id"].as_str().expect("command id");
         by_id.insert(id, c);
     }
-    for local in CLIENT_LOCAL_COMMANDS {
-        assert!(
-            by_id.contains_key(local),
-            "CLIENT_LOCAL_COMMANDS entry {local:?} does not exist in registry.json"
-        );
-    }
 
-    // Criterion: server-only kernel step (non-dynamic, non-empty server RPC, no path arg,
-    // not a file command, not composable / tx.commit-only builder, not client-local).
-    let mut expected: Vec<&str> = Vec::new();
-    for c in commands {
-        let id = c["id"].as_str().expect("command id");
-        let dynamic = c.get("dynamic").and_then(Value::as_bool).unwrap_or(false);
-        let composable = c
+    // Verify every allow-listed command exists in registry.json, is server-side with a single
+    // non-tx.commit RPC, is not dynamic/composable/file-command, and takes no path arguments.
+    let mut expected_rpcs: Vec<(&str, &str)> = Vec::new();
+    for cmd in KERNEL_STEPS {
+        let row = by_id
+            .get(cmd)
+            .unwrap_or_else(|| panic!("KERNEL_STEPS entry {cmd:?} is not in registry.json"));
+        let dynamic = row.get("dynamic").and_then(Value::as_bool).unwrap_or(false);
+        assert!(!dynamic, "KERNEL_STEPS entry {cmd:?} is dynamic");
+        let composable = row
             .get("composable")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let rpcs = c.get("rpcs").and_then(Value::as_array);
-        let has_rpc = rpcs.is_some_and(|a| !a.is_empty());
-        let has_path_arg = c
+        assert!(!composable, "KERNEL_STEPS entry {cmd:?} is composable");
+        let has_path_arg = row
             .get("argKinds")
             .and_then(Value::as_object)
             .is_some_and(|m| m.values().any(|v| v.as_str() == Some("path")));
-        let is_file_cmd = rpcs.is_some_and(|a| {
-            a.iter().any(|r| {
-                r.get("method")
-                    .and_then(Value::as_str)
-                    .is_some_and(|m| m.starts_with("plugin.file."))
-            })
-        });
-        let tx_commit_only = rpcs.is_some_and(|a| {
-            !a.is_empty()
-                && a.iter()
-                    .all(|r| r.get("method").and_then(Value::as_str) == Some("tx.commit"))
-        });
-        let is_client_local = CLIENT_LOCAL_COMMANDS.binary_search(&id).is_ok();
-        if !dynamic
-            && has_rpc
-            && !has_path_arg
-            && !is_file_cmd
-            && !composable
-            && !tx_commit_only
-            && !is_client_local
-        {
-            expected.push(id);
-        }
+        assert!(!has_path_arg, "KERNEL_STEPS entry {cmd:?} has a path arg");
+        let rpcs: Vec<&str> = row
+            .get("rpcs")
+            .and_then(Value::as_array)
+            .expect("rpcs array")
+            .iter()
+            .filter_map(|r| r.get("method").and_then(Value::as_str))
+            .collect();
+        assert_eq!(
+            rpcs.len(),
+            1,
+            "KERNEL_STEPS entry {cmd:?} must map to a single RPC, got {rpcs:?}"
+        );
+        let method = rpcs[0];
+        assert_ne!(
+            method, "tx.commit",
+            "KERNEL_STEPS entry {cmd:?} must not be a tx.commit builder"
+        );
+        assert!(
+            !method.starts_with("plugin.file."),
+            "KERNEL_STEPS entry {cmd:?} must not be a file command"
+        );
+        expected_rpcs.push((*cmd, method));
     }
-    expected.sort_unstable();
-    expected.dedup();
 
     assert_eq!(
-        SERVER_REGISTRY_COMMANDS,
-        expected.as_slice(),
-        "SERVER_REGISTRY_COMMANDS drifted from packages/contracts/registry.json; run `pnpm regen`"
+        KERNEL_STEP_RPCS,
+        expected_rpcs.as_slice(),
+        "KERNEL_STEP_RPCS drifted from KERNEL_STEPS / registry.json; run `pnpm regen`"
     );
 
     // Load RPC definitions and contract schemas from packages/contracts/src to independently
-    // verify that every declared output pointer exists and resolves to a string id field in the
-    // RPC's actual result schema.
+    // verify that every declared output pointer exists and resolves to a string id field in
+    // EVERY variant of the RPC's actual result schema.
     let rpc_sources = [
         include_str!("../../../packages/contracts/src/rpc/agent.ts"),
         include_str!("../../../packages/contracts/src/rpc/analysis.ts"),
@@ -562,36 +597,56 @@ fn step_table_matches_registry() {
         "branch.create /branchInfo/id must resolve to a string"
     );
 
-    // Every step in KERNEL_STEP_OUTPUTS must be in SERVER_REGISTRY_COMMANDS and every output
-    // pointer must resolve to a string id field in every server RPC of that command.
+    // Union schemas must resolve to string (or string|null) in EVERY variant.
+    let mut union_rpcs = std::collections::BTreeMap::new();
+    union_rpcs.insert(
+        "test.mixedLeaf".to_string(),
+        "Schema.Struct({ id: Schema.Union([Schema.String, Schema.Number]) })".to_string(),
+    );
+    union_rpcs.insert(
+        "test.nullableLeaf".to_string(),
+        "Schema.Struct({ id: Schema.Union([Schema.String, Schema.Null]) })".to_string(),
+    );
+    union_rpcs.insert(
+        "test.mixedObj".to_string(),
+        "Schema.Union([Schema.Struct({ id: Schema.String }), Schema.Struct({ id: Schema.Number })])"
+            .to_string(),
+    );
+    union_rpcs.insert(
+        "test.allStringObj".to_string(),
+        "Schema.Union([Schema.Struct({ id: Schema.String }), Schema.Struct({ id: Schema.NullOr(Schema.String) })])"
+            .to_string(),
+    );
+    assert!(
+        !rpc_pointer_is_string("test.mixedLeaf", "/id", &union_rpcs, &defs),
+        "Schema.Union([Schema.String, Schema.Number]) must be refused"
+    );
+    assert!(
+        rpc_pointer_is_string("test.nullableLeaf", "/id", &union_rpcs, &defs),
+        "Schema.Union([Schema.String, Schema.Null]) must be accepted"
+    );
+    assert!(
+        !rpc_pointer_is_string("test.mixedObj", "/id", &union_rpcs, &defs),
+        "object union with non-string /id variant must be refused"
+    );
+    assert!(
+        rpc_pointer_is_string("test.allStringObj", "/id", &union_rpcs, &defs),
+        "object union with string/nullable-string /id in every variant must be accepted"
+    );
+
+    // Every step in KERNEL_STEP_OUTPUTS must be in KERNEL_STEPS and every output pointer must
+    // resolve to a string id field in every variant of its single RPC's result schema.
     for (cmd, outputs) in KERNEL_STEP_OUTPUTS {
-        assert!(
-            expected.binary_search(cmd).is_ok(),
-            "KERNEL_STEP_OUTPUTS entry {cmd:?} is not a server-side row of registry.json"
-        );
-        let row = by_id[cmd];
-        let mut methods: Vec<&str> = row["rpcs"]
-            .as_array()
-            .expect("rpcs array")
-            .iter()
-            .filter_map(|r| r.get("method").and_then(Value::as_str))
-            .filter(|m| *m != "tx.commit")
-            .collect();
-        methods.sort_unstable();
-        methods.dedup();
-        assert!(
-            !methods.is_empty(),
-            "KERNEL_STEP_OUTPUTS entry {cmd:?} has no non-tx.commit server RPC"
-        );
+        let method = kernel_step_rpc(cmd).unwrap_or_else(|| {
+            panic!("KERNEL_STEP_OUTPUTS entry {cmd:?} is not in KERNEL_STEPS / KERNEL_STEP_RPCS")
+        });
         for o in *outputs {
-            for method in &methods {
-                assert!(
-                    rpc_pointer_is_string(method, o.pointer, &rpc_success, &defs),
-                    "KERNEL_STEP_OUTPUTS {cmd}.{} (pointer {:?}) does not resolve to a string id field in RPC {method:?}'s result schema",
-                    o.name,
-                    o.pointer
-                );
-            }
+            assert!(
+                rpc_pointer_is_string(method, o.pointer, &rpc_success, &defs),
+                "KERNEL_STEP_OUTPUTS {cmd}.{} (pointer {:?}) does not resolve to a string id field in every variant of RPC {method:?}'s result schema",
+                o.name,
+                o.pointer
+            );
         }
     }
 }
@@ -890,6 +945,29 @@ fn unwrap_call<'a>(expr: &'a str, name: &str) -> Option<&'a str> {
     (close == s.len() - 1).then(|| rest[..rest.len() - 1].trim().trim_end_matches(',').trim())
 }
 
+fn ts_expr_is_null(
+    expr: &str,
+    defs: &std::collections::BTreeMap<String, String>,
+    depth: usize,
+) -> bool {
+    if depth > 12 {
+        return false;
+    }
+    let s = strip_pipe(expr).trim();
+    if s == "Schema.Null" || s == "Schema.Literal(null)" {
+        return true;
+    }
+    let ident = s.strip_prefix("G.").unwrap_or(s);
+    if ident
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && let Some(rhs) = defs.get(ident)
+    {
+        return ts_expr_is_null(rhs, defs, depth + 1);
+    }
+    false
+}
+
 fn ts_expr_is_string(
     expr: &str,
     defs: &std::collections::BTreeMap<String, String>,
@@ -910,6 +988,29 @@ fn ts_expr_is_string(
     ] {
         if let Some(inner) = unwrap_call(s, wrap) {
             return ts_expr_is_string(inner, defs, depth + 1);
+        }
+    }
+    if let Some(inner) = unwrap_call(s, "Schema.Union") {
+        let args = split_top_level(inner, b',');
+        if let Some(arr) = args.first()
+            && let Some(body) = arr
+                .trim()
+                .strip_prefix('[')
+                .and_then(|x| x.strip_suffix(']'))
+        {
+            let branches = split_top_level(body, b',');
+            if branches.is_empty() {
+                return false;
+            }
+            let mut has_string = false;
+            for branch in branches {
+                if ts_expr_is_string(branch, defs, depth + 1) {
+                    has_string = true;
+                } else if !ts_expr_is_null(branch, defs, depth + 1) {
+                    return false;
+                }
+            }
+            return has_string;
         }
     }
     let ident = s.strip_prefix("G.").unwrap_or(s);
@@ -952,7 +1053,6 @@ fn resolve_ts_pointer(
         "kept",
         "Schema.optional",
         "Schema.optionalKey",
-        "Schema.NullOr",
         "opt",
     ] {
         if let Some(inner) = unwrap_call(s, wrap) {
@@ -967,9 +1067,11 @@ fn resolve_ts_pointer(
                 .strip_prefix('[')
                 .and_then(|x| x.strip_suffix(']'))
         {
-            return split_top_level(body, b',')
-                .into_iter()
-                .any(|branch| resolve_ts_pointer(branch, tokens, defs, depth + 1));
+            let branches = split_top_level(body, b',');
+            return !branches.is_empty()
+                && branches
+                    .into_iter()
+                    .all(|branch| resolve_ts_pointer(branch, tokens, defs, depth + 1));
         }
     }
     if let Some(inner) = unwrap_call(s, "wire") {

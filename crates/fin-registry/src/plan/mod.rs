@@ -265,6 +265,8 @@ fn build(
     if let Some(days) = stale.filter(|d| *d > 0) {
         warnings.push(PlanWarning::new("registryStale", json!({ "days": days })));
     }
+    let workflow_diff = checks::workflow_diff(&manifest, req.installed.as_ref(), base);
+    let installed_workflows_unknown = workflow_diff.as_ref().is_some_and(|d| d.installed_unknown);
     let mut plan = InstallPlan {
         plan_id: plan_id.to_string(),
         digest: String::new(),
@@ -290,8 +292,8 @@ fn build(
         warnings,
         registry_stale_days: stale,
         agent_facing: manifest.agent_facing() || req.test_agent_facing,
-        behaviour_changing: manifest.behaviour_changing(),
-        workflow_diff: checks::workflow_diff(&manifest, req.installed.as_ref(), base),
+        behaviour_changing: manifest.behaviour_changing() || installed_workflows_unknown,
+        workflow_diff,
         agent_access: agents::agent_access(&manifest.permissions, req.agents.as_ref()),
         tree_hash: unpacked.tree_hash.clone(),
         target_sha256,

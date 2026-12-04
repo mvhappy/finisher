@@ -29,7 +29,7 @@ pub struct CommandOutput {
     pub name: String,
     /// Typed id kind (`branch | item | asset | job`) that the value at `pointer` must resolve to.
     pub id: OutputIdKind,
-    /// Non-empty RFC 6901 JSON pointer into the command's `data` (e.g. `"/clipId"`).
+    /// RFC 6901 JSON pointer into the command's `data` (e.g. `"/clipId"`, or `""` for the root when `data` is a bare id).
     pub pointer: String,
 }
 

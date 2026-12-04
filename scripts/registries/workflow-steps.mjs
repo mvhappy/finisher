@@ -1,12 +1,16 @@
-// Mirror emitter (plan 8L Task 12, Decision 10): mirrors the server-side rows of
-// `packages/contracts/registry.json` into `crates/fin-plugin-api/src/workflow/steps_gen.rs` and
-// enforces two invariants over `crates/fin-plugin-api/src/workflow/steps.rs`:
-// 1. Where the work happens: a kernel step is a registry row whose work is entirely the server's
-//    (non-dynamic, non-empty server RPC, no path arguments, not a file command, not a client-side
-//    `tx.commit` builder / `composable` command, and not in `CLIENT_LOCAL_COMMANDS`).
+// Mirror emitter & verifier (plan 8L Task 12, Decision 10): verifies the explicit, audited
+// `KERNEL_STEPS` allow-list and `KERNEL_STEP_OUTPUTS` in
+// `crates/fin-plugin-api/src/workflow/steps.rs` against `packages/contracts/registry.json` and
+// live `FinRpcs` result schemas from `@finisher/contracts`, and mirrors the verified
+// `(command, rpc)` pairs into `crates/fin-plugin-api/src/workflow/steps_gen.rs`.
+//
+// Invariants enforced:
+// 1. Explicit allow-list validity: `KERNEL_STEPS` is sorted, deduplicated, and every row exists
+//    in `registry.json`, is non-dynamic, non-composable, takes no path arguments, is not a file
+//    command (`plugin.file.*`), and maps to exactly one non-`tx.commit` server RPC.
 // 2. Output schema fidelity: every declared `(name, kind, pointer)` in `KERNEL_STEP_OUTPUTS`
-//    resolves to a string (or nullable string) field in every server RPC result schema of that
-//    command (checked against live `FinRpcs` from `@finisher/contracts`).
+//    belongs to an allow-listed step and resolves to a string (or nullable string) in EVERY
+//    variant (`anyOf`, `oneOf`, `allOf`, `type` arrays) of that step's single RPC result schema.
 // Static imports are `node:` only (`gen-registries.mjs` enforces it).
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -22,17 +26,6 @@ const OUT = "crates/fin-plugin-api/src/workflow/steps_gen.rs";
 
 export const inputs = ["packages/contracts", STEPS_RS];
 
-/** Client-local commands mirrored from `CLIENT_LOCAL_COMMANDS` in `steps.rs` (checked equal). */
-export const CLIENT_LOCAL_COMMANDS = new Set([
-  "asset.refresh",
-  "context",
-  "plugin.install",
-  "status",
-  "try",
-  "try.drop",
-  "try.keep",
-]);
-
 const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 function hasPathArg(cmd) {
@@ -41,35 +34,6 @@ function hasPathArg(cmd) {
 
 function isFileCommand(cmd) {
   return (cmd.rpcs ?? []).some((r) => typeof r?.method === "string" && r.method.startsWith("plugin.file."));
-}
-
-function serverRpcMethods(cmd) {
-  const methods = (cmd.rpcs ?? [])
-    .map((r) => r?.method)
-    .filter((m) => typeof m === "string" && m.length > 0 && m !== "tx.commit");
-  return [...new Set(methods)];
-}
-
-function isTxCommitBuilder(cmd) {
-  if (cmd.composable === true) return true;
-  const rpcs = (cmd.rpcs ?? []).map((r) => r?.method).filter((m) => typeof m === "string");
-  return rpcs.length > 0 && rpcs.every((m) => m === "tx.commit");
-}
-
-/** Sorted ids of every server-side row of `registry` eligible to run as a workflow kernel step. */
-export function serverSideCommands(registry, clientLocal = CLIENT_LOCAL_COMMANDS) {
-  const ids = [];
-  for (const c of registry.commands ?? []) {
-    const id = c.id ?? c.name;
-    if (!id || c.dynamic) continue;
-    if (!Array.isArray(c.rpcs) || c.rpcs.length === 0) continue;
-    if (hasPathArg(c)) continue;
-    if (isFileCommand(c)) continue;
-    if (isTxCommitBuilder(c)) continue;
-    if (clientLocal.has(id)) continue;
-    ids.push(id);
-  }
-  return [...new Set(ids)].sort(byText);
 }
 
 /** Strips `//` line comments outside string literals. */
@@ -194,15 +158,15 @@ const STEP_CMD_RE = /^[a-z][a-z0-9.-]*$/;
 const OUTPUT_ITEM_RE =
   /^KernelStepOutput\s*\{\s*name:\s*"([a-z][a-zA-Z0-9_-]{0,63})"\s*,\s*kind:\s*OutputIdKind::(Branch|Item|Asset|Job)\s*,\s*pointer:\s*"([^"]*)"\s*,?\s*\}$/;
 
-/** Strictly parses `pub const CLIENT_LOCAL_COMMANDS` from `steps.rs`; fails on any unreadable item. */
-export function extractClientLocalCommands(source) {
-  const body = extractSliceBody(source, "CLIENT_LOCAL_COMMANDS");
-  const items = splitTopLevelItems(body, "CLIENT_LOCAL_COMMANDS");
+/** Strictly parses `pub const KERNEL_STEPS` from `steps.rs`; fails on any unreadable item. */
+export function extractKernelSteps(source) {
+  const body = extractSliceBody(source, "KERNEL_STEPS");
+  const items = splitTopLevelItems(body, "KERNEL_STEPS");
   const out = [];
   for (const item of items) {
     const m = item.match(/^"([^"]+)"$/);
     if (!m || !STEP_CMD_RE.test(m[1])) {
-      throw new Error(`${STEPS_RS}: cannot parse CLIENT_LOCAL_COMMANDS entry ${JSON.stringify(item)}`);
+      throw new Error(`${STEPS_RS}: cannot parse KERNEL_STEPS entry ${JSON.stringify(item)}`);
     }
     out.push(m[1]);
   }
@@ -277,53 +241,142 @@ function deref(doc, node) {
   return cur;
 }
 
-function isStringLeaf(doc, node) {
+function isNullOnly(doc, node, seen = new Set()) {
   const n = deref(doc, node);
-  if (!n || typeof n !== "object") return false;
-  if (n.type === "string" || typeof n.const === "string") return true;
-  if (Array.isArray(n.type) && n.type.includes("string")) return true;
-  if (Array.isArray(n.enum) && n.enum.every((v) => typeof v === "string")) return true;
-  const branches = n.anyOf ?? n.oneOf;
-  if (Array.isArray(branches) && branches.length > 0) {
-    // Nullable string (`string | null`) or string union: at least one branch is string, others only null/string.
-    let hasString = false;
-    for (const b of branches) {
-      const rb = deref(doc, b);
-      if (isStringLeaf(doc, rb)) hasString = true;
-      else if (rb?.type !== "null" && rb?.const !== null) return false;
-    }
-    return hasString;
+  if (!n || typeof n !== "object" || seen.has(n)) return false;
+  if (n.type === "null" || n.const === null) return true;
+  if (Array.isArray(n.type) && n.type.length > 0 && n.type.every((t) => t === "null")) return true;
+  if (Array.isArray(n.enum) && n.enum.length > 0 && n.enum.every((v) => v === null)) return true;
+  return false;
+}
+
+function typeAllowsOnlyStringOrNull(type) {
+  if (typeof type === "string") return type === "string";
+  if (Array.isArray(type)) {
+    return type.length > 0 && type.includes("string") && type.every((t) => t === "string" || t === "null");
   }
   return false;
 }
 
-/** Returns true iff `pointer` resolves to a string (or nullable string) field in JSON Schema `doc`. */
+function isStringLeaf(doc, node, seen = new Set()) {
+  const n = deref(doc, node);
+  if (!n || typeof n !== "object" || seen.has(n)) return false;
+  const nextSeen = new Set(seen);
+  nextSeen.add(n);
+
+  const hasAny = Array.isArray(n.anyOf);
+  const hasOne = Array.isArray(n.oneOf);
+  const hasAll = Array.isArray(n.allOf);
+  if (hasAny || hasOne || hasAll) {
+    for (const branches of [hasAny ? n.anyOf : null, hasOne ? n.oneOf : null].filter(Boolean)) {
+      if (branches.length === 0) return false;
+      let hasString = false;
+      for (const b of branches) {
+        if (isStringLeaf(doc, b, nextSeen)) hasString = true;
+        else if (!isNullOnly(doc, b, nextSeen)) return false;
+      }
+      if (!hasString) return false;
+    }
+    if (hasAll) {
+      if (n.allOf.length === 0) return false;
+      for (const b of n.allOf) {
+        if (!isStringLeaf(doc, b, nextSeen)) return false;
+      }
+    }
+    if (n.type !== undefined && !typeAllowsOnlyStringOrNull(n.type)) return false;
+    if (n.enum !== undefined) {
+      if (
+        !Array.isArray(n.enum) ||
+        n.enum.length === 0 ||
+        !n.enum.some((v) => typeof v === "string") ||
+        !n.enum.every((v) => typeof v === "string" || v === null)
+      ) {
+        return false;
+      }
+    }
+    if ("const" in n && typeof n.const !== "string") return false;
+    return true;
+  }
+
+  if ("const" in n) {
+    if (typeof n.const !== "string") return false;
+    if (n.type !== undefined && !typeAllowsOnlyStringOrNull(n.type)) return false;
+    return true;
+  }
+  if (Array.isArray(n.enum)) {
+    return (
+      n.enum.length > 0 &&
+      n.enum.some((v) => typeof v === "string") &&
+      n.enum.every((v) => typeof v === "string" || v === null)
+    );
+  }
+  if (n.type !== undefined) return typeAllowsOnlyStringOrNull(n.type);
+  return false;
+}
+
+/**
+ * Returns true iff `pointer` resolves in EVERY variant (`anyOf`, `oneOf`, `allOf`, `type` arrays)
+ * of JSON Schema `doc` and is a string (or nullable string) in all of them.
+ */
 export function schemaPointerIsString(doc, pointer) {
   if (!doc || !doc.schema || !isJsonPointer(pointer)) return false;
   const tokens = pointer === "" ? [] : pointer.slice(1).split("/").map(unescapePointerToken);
-  const walk = (node, idx) => {
+  const walk = (node, idx, seen) => {
     const n = deref(doc, node);
-    if (!n || typeof n !== "object") return false;
-    if (idx === tokens.length) return isStringLeaf(doc, n);
-    const branches = n.anyOf ?? n.oneOf;
-    if (Array.isArray(branches)) {
-      return branches.some((b) => walk(b, idx));
+    if (!n || typeof n !== "object" || seen.has(n)) return false;
+    if (idx === tokens.length) return isStringLeaf(doc, n, seen);
+    const nextSeen = new Set(seen);
+    nextSeen.add(n);
+    if (n.type !== undefined) {
+      if (typeof n.type === "string") {
+        if (n.type !== "object") return false;
+      } else if (Array.isArray(n.type)) {
+        if (n.type.length === 0 || !n.type.every((t) => t === "object")) return false;
+      } else {
+        return false;
+      }
+    }
+    const combinators = [n.anyOf, n.oneOf, n.allOf].filter((c) => c !== undefined);
+    if (combinators.length > 0) {
+      return combinators.every(
+        (branches) =>
+          Array.isArray(branches) &&
+          branches.length > 0 &&
+          branches.every((b) => walk(b, idx, nextSeen)),
+      );
     }
     const tok = tokens[idx];
     if (n.properties && Object.prototype.hasOwnProperty.call(n.properties, tok)) {
-      return walk(n.properties[tok], idx + 1);
+      return walk(n.properties[tok], idx + 1, nextSeen);
     }
     return false;
   };
-  return walk(doc.schema, 0);
+  return walk(doc.schema, 0, new Set());
 }
 
-/** Verifies every step in `stepNames` is in `allowed` (and explains why when it is not). */
-export function checkStepTable(stepNames, allowed, registry, clientLocal = CLIENT_LOCAL_COMMANDS) {
-  const allowedSet = new Set(allowed);
+/**
+ * Verifies every command in the explicit `allowList` exists in `registry`, is server-side with a
+ * single non-`tx.commit` RPC, is not dynamic/composable/file-command, and takes no path arguments.
+ * Returns sorted `[{ command, rpc }]` pairs.
+ */
+export function checkKernelSteps(allowList, registry, rpcSchemas = null) {
+  if (!Array.isArray(allowList) || allowList.length === 0) {
+    throw new Error("KERNEL_STEPS allow-list must be non-empty");
+  }
+  const seen = new Set();
+  for (let i = 0; i < allowList.length; i++) {
+    const cmd = allowList[i];
+    if (seen.has(cmd)) {
+      throw new Error(`duplicate kernel step ${JSON.stringify(cmd)} in KERNEL_STEPS`);
+    }
+    seen.add(cmd);
+    if (i > 0 && byText(allowList[i - 1], cmd) > 0) {
+      throw new Error(`KERNEL_STEPS must be sorted (${JSON.stringify(allowList[i - 1])} > ${JSON.stringify(cmd)})`);
+    }
+  }
   const byId = new Map((registry.commands ?? []).map((c) => [c.id ?? c.name, c]));
-  for (const cmd of stepNames) {
-    if (allowedSet.has(cmd)) continue;
+  const pairs = [];
+  for (const cmd of allowList) {
     const row = byId.get(cmd);
     if (!row) {
       throw new Error(`workflow step ${JSON.stringify(cmd)} is not in ${REGISTRY}`);
@@ -337,41 +390,50 @@ export function checkStepTable(stepNames, allowed, registry, clientLocal = CLIEN
     if (hasPathArg(row)) {
       throw new Error(`workflow step ${JSON.stringify(cmd)} takes a client-side path argument and cannot be a workflow step`);
     }
-    if (!Array.isArray(row.rpcs) || row.rpcs.length === 0) {
+    if (row.composable === true) {
+      throw new Error(`workflow step ${JSON.stringify(cmd)} is a composable tx.commit builder and cannot be a kernel step`);
+    }
+    const rpcs = (row.rpcs ?? []).map((r) => r?.method).filter((m) => typeof m === "string" && m.length > 0);
+    if (rpcs.length === 0) {
       throw new Error(`workflow step ${JSON.stringify(cmd)} is client-only (no server RPC) and cannot be a workflow step`);
     }
-    if (isTxCommitBuilder(row)) {
+    if (rpcs.length !== 1) {
+      throw new Error(
+        `workflow step ${JSON.stringify(cmd)} maps to ${rpcs.length} RPCs (${JSON.stringify(rpcs)}); a kernel step must have a single RPC`,
+      );
+    }
+    const method = rpcs[0];
+    if (method === "tx.commit") {
       throw new Error(`workflow step ${JSON.stringify(cmd)} is a client-side tx.commit builder and cannot be a kernel step`);
     }
-    if (clientLocal.has(cmd)) {
-      throw new Error(`workflow step ${JSON.stringify(cmd)} has client-local effects and cannot be a kernel step`);
+    if (rpcSchemas && !rpcSchemas.has(method)) {
+      throw new Error(`no RPC result schema found for ${JSON.stringify(method)} (step ${JSON.stringify(cmd)})`);
     }
-    throw new Error(`workflow step ${JSON.stringify(cmd)} is not an eligible server-side step`);
+    pairs.push({ command: cmd, rpc: method });
   }
+  return pairs;
 }
 
 /**
  * Verifies every declared kernel step output `(command, name, kind, pointer)` against both
- * `allowed` (server-only criterion) and `rpcSchemas` (the RPC's actual result schema).
+ * `allowList` (single-RPC server-only allow-list) and `rpcSchemas` (the RPC's result schema).
  */
-export function checkStepOutputs(entries, allowed, registry, rpcSchemas, clientLocal = CLIENT_LOCAL_COMMANDS) {
-  checkStepTable(
-    entries.map((e) => e.command),
-    allowed,
-    registry,
-    clientLocal,
-  );
-  const byId = new Map((registry.commands ?? []).map((c) => [c.id ?? c.name, c]));
+export function checkStepOutputs(entries, allowList, registry, rpcSchemas) {
+  const pairs = checkKernelSteps(allowList, registry, rpcSchemas);
+  const rpcByCmd = new Map(pairs.map((p) => [p.command, p.rpc]));
   const seenCmds = new Set();
   for (const { command, outputs } of entries) {
     if (seenCmds.has(command)) {
       throw new Error(`duplicate kernel step ${JSON.stringify(command)} in KERNEL_STEP_OUTPUTS`);
     }
     seenCmds.add(command);
-    const row = byId.get(command);
-    const methods = serverRpcMethods(row);
-    if (methods.length === 0) {
-      throw new Error(`kernel step ${JSON.stringify(command)} has no non-tx.commit server RPC`);
+    const method = rpcByCmd.get(command);
+    if (!method) {
+      throw new Error(`KERNEL_STEP_OUTPUTS entry ${JSON.stringify(command)} is not in KERNEL_STEPS`);
+    }
+    const doc = rpcSchemas.get(method);
+    if (!doc) {
+      throw new Error(`no RPC result schema found for ${JSON.stringify(method)} (step ${JSON.stringify(command)})`);
     }
     const seenOut = new Set();
     for (const out of outputs) {
@@ -382,16 +444,10 @@ export function checkStepOutputs(entries, allowed, registry, rpcSchemas, clientL
       if (!isJsonPointer(out.pointer)) {
         throw new Error(`invalid RFC 6901 pointer ${JSON.stringify(out.pointer)} on ${command}.${out.name}`);
       }
-      for (const method of methods) {
-        const doc = rpcSchemas.get(method);
-        if (!doc) {
-          throw new Error(`no RPC result schema found for ${JSON.stringify(method)} (step ${JSON.stringify(command)})`);
-        }
-        if (!schemaPointerIsString(doc, out.pointer)) {
-          throw new Error(
-            `kernel step ${JSON.stringify(command)} output ${JSON.stringify(out.name)} (pointer ${JSON.stringify(out.pointer)}) does not resolve to a string id field in RPC ${JSON.stringify(method)}'s result schema`,
-          );
-        }
+      if (!schemaPointerIsString(doc, out.pointer)) {
+        throw new Error(
+          `kernel step ${JSON.stringify(command)} output ${JSON.stringify(out.name)} (pointer ${JSON.stringify(out.pointer)}) does not resolve to a string id field in every variant of RPC ${JSON.stringify(method)}'s result schema`,
+        );
       }
     }
   }
@@ -415,17 +471,20 @@ export async function loadRpcResultSchemas(root) {
   return map;
 }
 
-export function render(commands) {
-  const list = ["    // One command per line.", ...commands.map((c) => `    ${JSON.stringify(c)},`)];
+export function render(pairs) {
+  const list = [
+    "    // One (command, rpc) pair per line.",
+    ...pairs.map(({ command, rpc }) => `    (${JSON.stringify(command)}, ${JSON.stringify(rpc)}),`),
+  ];
   return [
     "// @generated by scripts/gen-registries.mjs (scripts/registries/workflow-steps.mjs) from",
-    "// packages/contracts/registry.json. Do not edit; run `pnpm regen`.",
+    "// crates/fin-plugin-api/src/workflow/steps.rs and packages/contracts/registry.json.",
+    "// Do not edit; run `pnpm regen`.",
     "",
-    "/// Server-side `fin` registry command ids allowed as workflow steps (fc §3.9, plan 8L",
-    "/// Decision 10): non-dynamic rows whose work is entirely the server's (at least one",
-    "/// non-`tx.commit` server RPC, not `composable`, no path arguments, no `plugin.file.*` file",
-    "/// commands, and no client-local effects). Sorted for binary search.",
-    "pub const SERVER_REGISTRY_COMMANDS: &[&str] = &[",
+    "/// Verified `(command, rpc)` pairs for every allow-listed kernel workflow step in",
+    "/// [`super::KERNEL_STEPS`] (fc §3.9, plan 8L Decision 10). Sorted by command name for binary",
+    "/// search.",
+    "pub const KERNEL_STEP_RPCS: &[(&str, &str)] = &[",
     ...list,
     "];",
     "",
@@ -446,22 +505,10 @@ export async function outputs(root, stage) {
   }
   const registry = JSON.parse(readFileSync(regPath, "utf8"));
   const stepsSource = readFileSync(stepsPath, "utf8");
-  const rustClientLocal = extractClientLocalCommands(stepsSource);
-  const expectedClientLocal = [...CLIENT_LOCAL_COMMANDS].sort(byText);
-  if (JSON.stringify([...rustClientLocal].sort(byText)) !== JSON.stringify(expectedClientLocal)) {
-    throw new Error(
-      `CLIENT_LOCAL_COMMANDS in ${STEPS_RS} (${JSON.stringify(rustClientLocal)}) drifted from workflow-steps.mjs (${JSON.stringify(expectedClientLocal)})`,
-    );
-  }
-  const regIds = new Set((registry.commands ?? []).map((c) => c.id ?? c.name));
-  for (const cmd of rustClientLocal) {
-    if (!regIds.has(cmd)) {
-      throw new Error(`CLIENT_LOCAL_COMMANDS entry ${JSON.stringify(cmd)} is not in ${REGISTRY}`);
-    }
-  }
-  const allowed = serverSideCommands(registry, new Set(rustClientLocal));
+  const allowList = extractKernelSteps(stepsSource);
   const declared = extractStepOutputs(stepsSource);
   const rpcSchemas = await loadRpcResultSchemas(root);
-  checkStepOutputs(declared, allowed, registry, rpcSchemas, new Set(rustClientLocal));
-  return [{ path: OUT, text: render(allowed) }];
+  const pairs = checkKernelSteps(allowList, registry, rpcSchemas);
+  checkStepOutputs(declared, allowList, registry, rpcSchemas);
+  return [{ path: OUT, text: render(pairs) }];
 }

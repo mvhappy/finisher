@@ -109,7 +109,8 @@ pub struct PlannedPermission {
 }
 
 /// Workflows added, changed or removed compared with the installed version (fc §3.9, §4.7;
-/// plan 8L Task 11): each list holds sorted workflow names.
+/// plan 8L Task 11): each list holds sorted workflow names, and `installed_unknown` is true when
+/// the installed manifest could not be read to compare against (fail closed).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowDiff {
@@ -119,11 +120,18 @@ pub struct WorkflowDiff {
     pub changed: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<String>,
+    /// True when the installed manifest could not be read to compare workflows (fail closed:
+    /// holds auto-update and warns in the rendered plan).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub installed_unknown: bool,
 }
 
 impl WorkflowDiff {
     pub fn is_empty(&self) -> bool {
-        self.added.is_empty() && self.changed.is_empty() && self.removed.is_empty()
+        self.added.is_empty()
+            && self.changed.is_empty()
+            && self.removed.is_empty()
+            && !self.installed_unknown
     }
 }
 

@@ -8719,7 +8719,7 @@ export interface CommandOutput {
    */
   name: string;
   /**
-   * Non-empty RFC 6901 JSON pointer into the command's `data` (e.g. `"/clipId"`).
+   * RFC 6901 JSON pointer into the command's `data` (e.g. `"/clipId"`, or `""` for the root when `data` is a bare id).
    */
   pointer: string;
 }
@@ -12121,7 +12121,8 @@ export interface PlanWarning {
 }
 /**
  * Workflows added, changed or removed compared with the installed version (fc §3.9, §4.7;
- * plan 8L Task 11): each list holds sorted workflow names.
+ * plan 8L Task 11): each list holds sorted workflow names, and `installed_unknown` is true when
+ * the installed manifest could not be read to compare against (fail closed).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "WorkflowDiff".
@@ -12129,6 +12130,11 @@ export interface PlanWarning {
 export interface WorkflowDiff {
   added?: string[];
   changed?: string[];
+  /**
+   * True when the installed manifest could not be read to compare workflows (fail closed:
+   * holds auto-update and warns in the rendered plan).
+   */
+  installedUnknown?: boolean;
   removed?: string[];
 }
 /**

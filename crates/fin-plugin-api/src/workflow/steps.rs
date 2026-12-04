@@ -1,30 +1,27 @@
-//! Closed kernel workflow step table and typed-id output table (fc §3.9; plan 8L Task 12,
+//! Closed kernel workflow step allow-list and typed-id output table (fc §3.9; plan 8L Task 12,
 //! Decision 10).
 //!
-//! **Criterion (server-only kernel steps):** a row of `packages/contracts/registry.json` is
-//! eligible as a kernel workflow step iff its work happens entirely on the server via an RPC
-//! with no client-local effect:
-//! - not a dynamic pattern (`dynamic: true`),
-//! - has at least one server RPC (`rpcs` non-empty),
-//! - takes no client-side path argument (`argKinds` contains no `"path"`),
-//! - is not a file command (`plugin.file.*`),
-//! - is not a client-side transaction builder (`composable: true` or solely `tx.commit`, such
-//!   as `clip.insert`, `item.split`, `batch`),
-//! - has no client-local config, composite view, interactive prompt, or multi-RPC orchestration
-//!   ([`CLIENT_LOCAL_COMMANDS`]).
+//! **Criterion (explicit allow-list):** a `fin` registry command is a kernel workflow step iff
+//! its implementation under `crates/fin/src/commands/` is exactly one call of the registry row's
+//! single server RPC with its arguments passed through — no follow-up RPC, no client-side
+//! pagination/streaming/polling, no client file read or write, no `@file` or path argument, and
+//! no local config (`fin-config.json`).
 //!
-//! Every output a kernel step exposes to later steps is a typed id (`branch | item | asset |
-//! job`) with the RFC 6901 JSON pointer into that command's server RPC result schema
-//! ([`KERNEL_STEP_OUTPUTS`]); both `scripts/registries/workflow-steps.mjs` and
-//! `tests/workflow_steps.rs` enforce both criteria (server-only work, and every output pointer
-//! resolves to a string/nullable-string field in the RPC's actual result schema).
+//! Every entry in [`KERNEL_STEPS`] has been audited against `crates/fin/src/commands/`. Every
+//! output a kernel step exposes to later steps is a typed id (`branch | item | asset | job`) with
+//! the RFC 6901 JSON pointer into that command's server RPC result schema
+//! ([`KERNEL_STEP_OUTPUTS`]). Both `scripts/registries/workflow-steps.mjs` and
+//! `tests/workflow_steps.rs` verify that every allow-listed command exists in
+//! `packages/contracts/registry.json`, is server-side with a single non-`tx.commit` RPC, has no
+//! path arguments, is not a file command, and that every output pointer resolves to a string (or
+//! nullable string) in every variant of that RPC's result schema.
 
 #[path = "steps_gen.rs"]
 mod steps_gen;
 
 use super::OutputIdKind;
 
-pub use steps_gen::SERVER_REGISTRY_COMMANDS;
+pub use steps_gen::KERNEL_STEP_RPCS;
 
 /// One declared typed-id output of a kernel workflow step (fc §3.9, plan 8L Decision 10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,26 +35,161 @@ pub struct KernelStepOutput {
     pub pointer: &'static str,
 }
 
-/// Registry commands that carry server RPCs in `packages/contracts/registry.json` yet perform
-/// client-local work in `fin` and are therefore excluded from kernel workflow steps:
-/// - `asset.refresh`: two-phase interactive terminal confirmation (`commands/asset_refresh.rs`)
-/// - `context`: merges client-local `fin-config.json` tries and default branch (`commands/context.rs`)
-/// - `plugin.install`: client-orchestrated multi-RPC `plugin.plan` + `plugin.install` (`commands/plugin.rs`)
-/// - `status`: client-local composite view over `fin-config.json`, snapshot, and multiple RPCs (`commands/view.rs`; server RPC row is `project.status`)
-/// - `try`, `try.drop`, `try.keep`: read/write client-local branch config in `fin-config.json` (`commands/try_cmd.rs`)
-pub const CLIENT_LOCAL_COMMANDS: &[&str] = &[
-    "asset.refresh",
-    "context",
-    "plugin.install",
-    "status",
-    "try",
-    "try.drop",
-    "try.keep",
+/// Explicit, audited allow-list of `fin` registry commands permitted as kernel workflow steps
+/// (fc §3.9, plan 8L Decision 10). Sorted for binary search; each entry documents its single RPC
+/// and `crates/fin/src/commands/` implementation.
+pub const KERNEL_STEPS: &[&str] = &[
+    // `commands/agent.rs`: single `agent.session.interrupt` RPC with `sessionId`.
+    "agent.interrupt",
+    // `commands/agent.rs`: single `agent.session.list` RPC for the project.
+    "agent.ls",
+    // `commands/agent.rs`: single `agent.session.resume` RPC with `sessionId` and prompt/flag.
+    "agent.resume",
+    // `commands/agent.rs`: single `agent.session.rollback` RPC with `sessionId` and `toRun`.
+    "agent.rollback",
+    // `commands/agent.rs`: single `agent.session.steer` RPC with `sessionId` and `text`.
+    "agent.send",
+    // `commands/agent.rs`: single `agent.session.end` RPC with `sessionId`.
+    "agent.stop",
+    // `commands/agent.rs`: single `agent.session.wait` RPC with `ids`, `timeoutMs`, and `any`.
+    "agent.wait",
+    // `commands/analysis.rs`: single `analysis.get` RPC returning one artifact page.
+    "analysis.get",
+    // `commands/analysis.rs`: single `analysis.marks` RPC for marks in a time window.
+    "analysis.marks",
+    // `commands/analysis.rs`: single `analysis.status` RPC for branch or cache totals.
+    "analysis.status",
+    // `commands/approval.rs`: single `agent.approval.list` RPC with status/session filters.
+    "approval.ls",
+    // `commands/approval.rs`: single `agent.approval.wait` RPC with `id` and `timeoutMs`.
+    "approval.wait",
+    // `commands/asset.rs`: single `asset.hash` RPC (both default and `--wait` send one call).
+    "asset.hash",
+    // `commands/asset.rs`: single `asset.relink` RPC with `branch` and `asset`.
+    "asset.relink",
+    // `commands/branch.rs`: single `branch.set` RPC archiving or restoring a branch.
+    "branch.archive",
+    // `commands/branch.rs`: single `branch.list` RPC listing project branches.
+    "branch.ls",
+    // `commands/branch.rs`: single `branch.create` RPC creating a branch from a source point.
+    "branch.new",
+    // `commands/branch.rs`: single `branch.set` RPC renaming a branch.
+    "branch.rename",
+    // `commands/context.rs`: single `agent.context` RPC (`{only: "budget"}`), no local config.
+    "budget",
+    // `commands/cache.rs`: single `media.cache.gc` RPC with optional `toGiB`.
+    "cache.gc",
+    // `commands/cache.rs`: single `media.cache.status` RPC returning cache totals.
+    "cache.status",
+    // `commands/history.rs`: single `history.checkpoint` RPC naming the current head.
+    "checkpoint",
+    // `commands/history.rs`: single `history.cherryPick` RPC copying one origin record.
+    "cherry-pick",
+    // `commands/diagnostics.rs`: single `diagnostics.consent` RPC updating consent switch.
+    "diagnostics.consent",
+    // `commands/diagnostics.rs`: single `diagnostics.project` RPC setting project collection.
+    "diagnostics.project",
+    // `commands/diagnostics.rs`: single `diagnostics.purge` RPC deleting matching entries.
+    "diagnostics.purge",
+    // `commands/diagnostics.rs`: single `diagnostics.status` RPC reporting journal status.
+    "diagnostics.show",
+    // `commands/drop.rs`: single `history.drop` RPC marking dropped or undropped origin txIds.
+    "drop",
+    // `commands/fonts.rs`: single `fonts.status` RPC returning font cache state.
+    "fonts.status",
+    // `commands/guide.rs`: single `agent.guide` RPC returning topic list or topic text.
+    "guide",
+    // `commands/job.rs`: single `jobs.cancel` RPC cancelling a job by id.
+    "job.cancel",
+    // `commands/job.rs`: single `jobs.list` RPC listing one page of jobs.
+    "job.ls",
+    // `commands/job.rs`: single `jobs.pause` RPC pausing one job or all jobs.
+    "job.pause",
+    // `commands/job.rs`: single `jobs.resume` RPC resuming one job or all jobs.
+    "job.resume",
+    // `commands/job.rs`: single `jobs.get` RPC returning one job's view.
+    "job.show",
+    // `commands/library.rs`: single `library.list` RPC listing indexed libraries.
+    "library.ls",
+    // `commands/search.rs`: single `library.search` RPC returning one ranked search page.
+    "library.search",
+    // `commands/library.rs`: single `library.status` RPC returning one library's status.
+    "library.status",
+    // `commands/media_caps.rs`: single `media.capabilities` RPC reporting worker capabilities.
+    "media.caps",
+    // `commands/media_probe.rs`: single `media.probeDeep` RPC decoding an asset's first frame.
+    "media.probe",
+    // `commands/media_proxy.rs`: single `media.proxy.status` RPC returning proxy tier states.
+    "media.status",
+    // `commands/history.rs`: single `history.merge` RPC merging records between branches.
+    "merge",
+    // `commands/models.rs`: single `models.fetch` RPC requesting chosen model downloads.
+    "models.fetch",
+    // `commands/models.rs`: single `models.list` RPC listing models named by enabled plugins.
+    "models.ls",
+    // `commands/plugin.rs`: single `plugin.agents.set` RPC setting unasked agent access.
+    "plugin.agents",
+    // `commands/plugin.rs`: single `plugin.disable` RPC disabling a plugin by id.
+    "plugin.disable",
+    // `commands/plugin.rs`: single `plugin.enable` RPC enabling a plugin by id.
+    "plugin.enable",
+    // `commands/plugin.rs`: single `plugin.info` RPC returning plugin info by id.
+    "plugin.info",
+    // `commands/plugin.rs`: single `plugin.list` RPC listing installed plugins.
+    "plugin.ls",
+    // `commands/plugin.rs`: single `plugin.remove` RPC removing a plugin by id.
+    "plugin.rm",
+    // `commands/plugin.rs`: single `plugin.search` RPC searching configured registries.
+    "plugin.search",
+    // `commands/plugin.rs`: single `plugin.suggest` RPC recording a plugin suggestion.
+    "plugin.suggest",
+    // `commands/project.rs`: single `project.compact` RPC compacting project storage.
+    "project.compact",
+    // `commands/project.rs`: single `project.list` RPC listing known projects.
+    "project.list",
+    // `commands/project.rs`: single `project.status` RPC returning project storage status.
+    "project.status",
+    // `commands/project.rs`: single `project.verify` RPC verifying project storage integrity.
+    "project.verify",
+    // `commands/history.rs`: single `history.redo` RPC redoing the author's last undo.
+    "redo",
+    // `commands/plugin.rs`: single `registry.forget` RPC forgetting a trusted root SHA-256.
+    "registry.forget",
+    // `commands/plugin.rs`: single `registry.list` RPC listing configured registries.
+    "registry.ls",
+    // `commands/plugin.rs`: single `registry.refresh` RPC refreshing one or all registries.
+    "registry.refresh",
+    // `commands/plugin.rs`: single `registry.remove` RPC removing a registry by id.
+    "registry.rm",
+    // `commands/plugin.rs`: single `registry.status` RPC returning one registry's status.
+    "registry.status",
+    // `commands/history.rs`: single `history.revert` RPC reverting a merge by `mergeId`.
+    "revert",
+    // `commands/review.rs`: single `review.close` RPC closing a review item.
+    "review.close",
+    // `commands/review.rs`: single `review.comment` RPC posting a review comment.
+    "review.comment",
+    // `commands/review.rs`: single `review.list` RPC listing project review items.
+    "review.ls",
+    // `commands/review.rs`: single `review.refresh` RPC refreshing a review item's snapshot.
+    "review.refresh",
+    // `commands/review.rs`: single `review.request` RPC opening a review for a branch.
+    "review.request",
+    // `commands/review.rs`: single `review.get` RPC returning one review item.
+    "review.show",
+    // `commands/search.rs`: single `library.search` RPC returning one ranked search page.
+    "search",
+    // `commands/history.rs`: single `history.undo` RPC undoing the author's edits.
+    "undo",
+    // `commands/job.rs`: single `jobs.wait` RPC waiting on job ids up to `timeoutMs`.
+    "wait",
+    // `commands/workspace.rs`: single `workspace.list` RPC listing workspace files.
+    "workspace.ls",
 ];
 
-/// Closed table of server-side kernel commands that expose typed-id outputs to later workflow
-/// steps. Every command MUST be in [`SERVER_REGISTRY_COMMANDS`] and every `pointer` MUST resolve
-/// to a string/nullable-string field in every server RPC result schema of that command
+/// Closed table of allow-listed kernel steps that expose typed-id outputs to later workflow
+/// steps. Every command MUST be in [`KERNEL_STEPS`] and every `pointer` MUST resolve to a string
+/// (or nullable string) in every variant of that command's single RPC result schema
 /// (`scripts/registries/workflow-steps.mjs` and `tests/workflow_steps.rs` enforce both).
 pub const KERNEL_STEP_OUTPUTS: &[(&str, &[KernelStepOutput])] = &[
     (
@@ -85,27 +217,11 @@ pub const KERNEL_STEP_OUTPUTS: &[(&str, &[KernelStepOutput])] = &[
         }],
     ),
     (
-        "agent.spawn",
-        &[KernelStepOutput {
-            name: "branch",
-            kind: OutputIdKind::Branch,
-            pointer: "/sessionInfo/rootBranch",
-        }],
-    ),
-    (
         "agent.stop",
         &[KernelStepOutput {
             name: "branch",
             kind: OutputIdKind::Branch,
             pointer: "/sessionInfo/rootBranch",
-        }],
-    ),
-    (
-        "analysis.run",
-        &[KernelStepOutput {
-            name: "job",
-            kind: OutputIdKind::Job,
-            pointer: "/job",
         }],
     ),
     (
@@ -125,14 +241,6 @@ pub const KERNEL_STEP_OUTPUTS: &[(&str, &[KernelStepOutput])] = &[
     ),
     (
         "asset.relink",
-        &[KernelStepOutput {
-            name: "asset",
-            kind: OutputIdKind::Asset,
-            pointer: "/asset",
-        }],
-    ),
-    (
-        "asset.reprobe",
         &[KernelStepOutput {
             name: "asset",
             kind: OutputIdKind::Asset,
@@ -164,58 +272,12 @@ pub const KERNEL_STEP_OUTPUTS: &[(&str, &[KernelStepOutput])] = &[
         }],
     ),
     (
-        "library.scan",
-        &[KernelStepOutput {
-            name: "job",
-            kind: OutputIdKind::Job,
-            pointer: "/job",
-        }],
-    ),
-    (
-        "listen",
-        &[KernelStepOutput {
-            name: "job",
-            kind: OutputIdKind::Job,
-            pointer: "/job",
-        }],
-    ),
-    (
-        "media.pcm",
-        &[
-            KernelStepOutput {
-                name: "job",
-                kind: OutputIdKind::Job,
-                pointer: "/job",
-            },
-            KernelStepOutput {
-                name: "asset",
-                kind: OutputIdKind::Asset,
-                pointer: "/asset",
-            },
-        ],
-    ),
-    (
         "media.probe",
         &[KernelStepOutput {
             name: "asset",
             kind: OutputIdKind::Asset,
             pointer: "/asset",
         }],
-    ),
-    (
-        "media.proxy",
-        &[
-            KernelStepOutput {
-                name: "job",
-                kind: OutputIdKind::Job,
-                pointer: "/job",
-            },
-            KernelStepOutput {
-                name: "asset",
-                kind: OutputIdKind::Asset,
-                pointer: "/asset",
-            },
-        ],
     ),
     (
         "media.status",
@@ -225,41 +287,19 @@ pub const KERNEL_STEP_OUTPUTS: &[(&str, &[KernelStepOutput])] = &[
             pointer: "/asset",
         }],
     ),
-    (
-        "media.thumbs",
-        &[
-            KernelStepOutput {
-                name: "job",
-                kind: OutputIdKind::Job,
-                pointer: "/job",
-            },
-            KernelStepOutput {
-                name: "asset",
-                kind: OutputIdKind::Asset,
-                pointer: "/asset",
-            },
-        ],
-    ),
-    (
-        "media.wave",
-        &[
-            KernelStepOutput {
-                name: "job",
-                kind: OutputIdKind::Job,
-                pointer: "/job",
-            },
-            KernelStepOutput {
-                name: "asset",
-                kind: OutputIdKind::Asset,
-                pointer: "/asset",
-            },
-        ],
-    ),
 ];
 
-/// Whether `name` is a server-side kernel command allowed as a workflow step.
+/// Whether `name` is an allow-listed single-RPC server-side kernel workflow step.
 pub fn is_kernel_step(name: &str) -> bool {
-    SERVER_REGISTRY_COMMANDS.binary_search(&name).is_ok()
+    KERNEL_STEPS.binary_search(&name).is_ok()
+}
+
+/// The single server RPC method mapped to allow-listed kernel step `name`, if any.
+pub fn kernel_step_rpc(name: &str) -> Option<&'static str> {
+    KERNEL_STEP_RPCS
+        .binary_search_by_key(&name, |(cmd, _)| *cmd)
+        .ok()
+        .map(|i| KERNEL_STEP_RPCS[i].1)
 }
 
 /// Whether `name` is a kernel file-command entry point (excluded from workflow steps).

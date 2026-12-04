@@ -247,17 +247,17 @@ pub(super) fn has_dollar_key(o: &Map<String, Value>) -> bool {
 /// and node count: refuses any `$`-prefixed object key anywhere inside and any string template
 /// (`${...}`, `{{...}}`) anywhere inside.
 pub(super) fn check_literal(root: &Value) -> Result<ExprType, ExprError> {
+    check_literal_tracked(root, &mut 0)
+}
+
+fn check_literal_tracked(root: &Value, peak_stack: &mut usize) -> Result<ExprType, ExprError> {
     let mut stack: Vec<(&Value, usize)> = vec![(root, 0)];
-    let mut nodes: usize = 0;
+    *peak_stack = (*peak_stack).max(stack.len());
+    // Count `root` plus every child as it is admitted, checking container width against the
+    // remaining budget before pushing so wide arrays/objects fail fast in O(1) without queuing.
+    let mut seen: usize = 1;
 
     while let Some((val, depth)) = stack.pop() {
-        nodes += 1;
-        if nodes > MAX_LITERAL_NODES {
-            return Err(ExprError::new(
-                ExprProblem::Nodes,
-                format!("literal exceeds {MAX_LITERAL_NODES} JSON values"),
-            ));
-        }
         match val {
             Value::Null | Value::Bool(_) | Value::Number(_) => {}
             Value::String(s) => {
@@ -276,9 +276,18 @@ pub(super) fn check_literal(root: &Value) -> Result<ExprType, ExprError> {
                         format!("literal nesting exceeds maximum depth of {MAX_LITERAL_DEPTH}"),
                     ));
                 }
+                let remaining = MAX_LITERAL_NODES.saturating_sub(seen);
+                if arr.len() > remaining {
+                    return Err(ExprError::new(
+                        ExprProblem::Nodes,
+                        format!("literal exceeds {MAX_LITERAL_NODES} JSON values"),
+                    ));
+                }
+                seen += arr.len();
                 for item in arr.iter().rev() {
                     stack.push((item, next));
                 }
+                *peak_stack = (*peak_stack).max(stack.len());
             }
             Value::Object(map) => {
                 let next = depth + 1;
@@ -288,6 +297,14 @@ pub(super) fn check_literal(root: &Value) -> Result<ExprType, ExprError> {
                         format!("literal nesting exceeds maximum depth of {MAX_LITERAL_DEPTH}"),
                     ));
                 }
+                let remaining = MAX_LITERAL_NODES.saturating_sub(seen);
+                if map.len() > remaining {
+                    return Err(ExprError::new(
+                        ExprProblem::Nodes,
+                        format!("literal exceeds {MAX_LITERAL_NODES} JSON values"),
+                    ));
+                }
+                seen += map.len();
                 for k in map.keys() {
                     if k.starts_with('$') {
                         return Err(ExprError::new(
@@ -307,6 +324,7 @@ pub(super) fn check_literal(root: &Value) -> Result<ExprType, ExprError> {
                 for v in map.values().rev() {
                     stack.push((v, next));
                 }
+                *peak_stack = (*peak_stack).max(stack.len());
             }
         }
     }
@@ -457,4 +475,33 @@ pub fn check(
     schema: &dyn ExprSchema,
 ) -> Result<ExprType, ExprError> {
     check_atom(&expr.0, current_step, schema, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wide_array_and_object_never_queue_children_past_budget() {
+        let huge_arr = Value::Array(vec![Value::Null; 1_000_000]);
+        let mut peak = 0;
+        let err = check_literal_tracked(&huge_arr, &mut peak).unwrap_err();
+        assert_eq!(err.problem, ExprProblem::Nodes);
+        assert_eq!(
+            peak, 1,
+            "1,000,000-element array must refuse before pushing any child"
+        );
+
+        let mut wide_obj = Map::new();
+        for i in 0..1_000 {
+            wide_obj.insert(format!("k{i}"), Value::Null);
+        }
+        let mut obj_peak = 0;
+        let err = check_literal_tracked(&Value::Object(wide_obj), &mut obj_peak).unwrap_err();
+        assert_eq!(err.problem, ExprProblem::Nodes);
+        assert_eq!(
+            obj_peak, 1,
+            "1,000-key object must refuse before pushing any child"
+        );
+    }
 }

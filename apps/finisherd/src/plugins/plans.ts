@@ -237,7 +237,10 @@ export function autoUpdatable(plan: InstallPlan): boolean {
   const wf = plan.workflowDiff;
   const workflowsChanged =
     wf !== undefined &&
-    ((wf.added?.length ?? 0) > 0 || (wf.changed?.length ?? 0) > 0 || (wf.removed?.length ?? 0) > 0);
+    (wf.installedUnknown === true ||
+      (wf.added?.length ?? 0) > 0 ||
+      (wf.changed?.length ?? 0) > 0 ||
+      (wf.removed?.length ?? 0) > 0);
   const warned = plan.warnings?.some((w) => w.code === "thirdPartyCode" || w.code === "yanked" || w.code === "registryChanged" || (w.code === "advisory" && w.details?.action === "disable")) ?? false;
   return plan.action === "update" && plan.plugin.kind === "content" && plan.agentFacing !== true && plan.behaviourChanging !== true && !workflowsChanged && !widens && !warned && plan.licence.class === "permissive";
 }

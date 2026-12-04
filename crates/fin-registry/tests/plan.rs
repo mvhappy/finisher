@@ -887,6 +887,7 @@ fn behaviour_changing_plan_and_workflow_diff() {
             added: vec!["auto-cut".into(), "keep-me".into()],
             changed: Vec::new(),
             removed: Vec::new(),
+            installed_unknown: false,
         })
     );
 
@@ -953,6 +954,7 @@ fn behaviour_changing_plan_and_workflow_diff() {
             added: vec!["brand-new".into()],
             changed: vec!["auto-cut".into()],
             removed: vec!["keep-me".into()],
+            installed_unknown: false,
         })
     );
     assert_ne!(plan_same.digest, plan_diff.digest);
@@ -973,6 +975,7 @@ fn behaviour_changing_plan_and_workflow_diff() {
             added: Vec::new(),
             changed: Vec::new(),
             removed: vec!["auto-cut".into(), "keep-me".into()],
+            installed_unknown: false,
         })
     );
 
@@ -999,4 +1002,94 @@ fn behaviour_changing_plan_and_workflow_diff() {
         .unwrap();
     assert!(plan_prof.behaviour_changing);
     assert_eq!(plan_prof.workflow_diff, None);
+}
+
+#[test]
+fn unreadable_installed_manifest_fails_closed() {
+    let fx = Fx::new();
+    let files = default_files();
+
+    // Installed manifest missing on disk (e.g. `storeMissing` row): updating to a version with no
+    // workflows must fail closed rather than treating prior workflows as empty.
+    let missing_installed = InstalledPlugin {
+        id: "@acme/pack".into(),
+        version: "1.0.0".into(),
+        kind: fin_plugin_api::PluginKind::Content,
+        source: SourceKind::Registry,
+        registry_id: Some("team".into()),
+        permissions: Vec::new(),
+        tree_hash: "0".repeat(64),
+        target_sha256: None,
+        dir: "store/@acme/pack/1.0.0-missing".into(),
+        commands: Vec::new(),
+    };
+    let v2 = content("@acme/pack", "1.1.0");
+    let plan_missing = fx
+        .plan(
+            PlanInput::Registry(Box::new(fx.target(&v2, &files))),
+            &PlanRequest {
+                id: "@acme/pack".into(),
+                update: true,
+                installed: Some(missing_installed),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(
+        plan_missing.behaviour_changing,
+        "missing installed manifest must mark update behaviour_changing"
+    );
+    assert_eq!(
+        plan_missing.workflow_diff,
+        Some(fin_registry::plan::WorkflowDiff {
+            installed_unknown: true,
+            ..Default::default()
+        }),
+        "missing installed manifest must populate workflow_diff.installed_unknown"
+    );
+
+    // Corrupt (unparseable JSON) installed manifest also fails closed.
+    let corrupt_rel = "store/@acme/pack/1.0.0-corrupt";
+    let corrupt_dir = fx.store.base().join(corrupt_rel);
+    std::fs::create_dir_all(&corrupt_dir).unwrap();
+    std::fs::write(
+        corrupt_dir.join(fin_plugin_api::MANIFEST_FILE),
+        b"{not valid json",
+    )
+    .unwrap();
+    let corrupt_installed = InstalledPlugin {
+        id: "@acme/pack".into(),
+        version: "1.0.0".into(),
+        kind: fin_plugin_api::PluginKind::Content,
+        source: SourceKind::Registry,
+        registry_id: Some("team".into()),
+        permissions: Vec::new(),
+        tree_hash: "0".repeat(64),
+        target_sha256: None,
+        dir: corrupt_rel.into(),
+        commands: Vec::new(),
+    };
+    let plan_corrupt = fx
+        .plan(
+            PlanInput::Registry(Box::new(fx.target(&v2, &files))),
+            &PlanRequest {
+                id: "@acme/pack".into(),
+                update: true,
+                installed: Some(corrupt_installed),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(
+        plan_corrupt.behaviour_changing,
+        "corrupt installed manifest must mark update behaviour_changing"
+    );
+    assert_eq!(
+        plan_corrupt.workflow_diff,
+        Some(fin_registry::plan::WorkflowDiff {
+            installed_unknown: true,
+            ..Default::default()
+        }),
+        "corrupt installed manifest must populate workflow_diff.installed_unknown"
+    );
 }

@@ -4,8 +4,9 @@ import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  checkKernelSteps,
   checkStepOutputs,
-  checkStepTable,
+  extractKernelSteps,
   extractStepNames,
   extractStepOutputs,
   files,
@@ -13,30 +14,26 @@ import {
   outputs,
   render,
   schemaPointerIsString,
-  serverSideCommands,
 } from "./workflow-steps.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
-test("serverSideCommands excludes path-arg, empty-rpc, dynamic, file, tx.commit, and client-local commands", () => {
-  const reg = {
-    commands: [
-      { id: "branch.new", composable: false, rpcs: [{ method: "branch.create" }], argKinds: {} },
-      { id: "asset.add", composable: true, rpcs: [{ method: "tx.commit" }], argKinds: { path: "path" } },
-      { id: "clip.insert", composable: true, rpcs: [{ method: "tx.commit" }], argKinds: {} },
-      { id: "batch", composable: false, rpcs: [{ method: "tx.commit" }], argKinds: {} },
-      { id: "try", composable: false, rpcs: [{ method: "branch.create" }], argKinds: {} },
-      { id: "status", composable: false, rpcs: [{ method: "project.status" }], argKinds: {} },
-      { id: "render", composable: false, rpcs: [{ method: "media.render" }], argKinds: { out: "path" } },
-      { id: "view", composable: false, rpcs: [], argKinds: {} },
-      { id: "plugin.file", composable: false, rpcs: [{ method: "plugin.file.run" }], argKinds: { from: "path", out: "path" } },
-      { id: "plugin.files", composable: false, rpcs: [{ method: "plugin.file.list" }], argKinds: {} },
-      { id: "plugin:<id>/<command>", dynamic: true, composable: false, rpcs: [{ method: "plugin.command.run" }], argKinds: {} },
-      { id: "analysis.run", composable: false, rpcs: [{ method: "analysis.run" }], argKinds: {} },
-      { id: "asset.reprobe", composable: false, rpcs: [{ method: "asset.reprobe" }, { method: "tx.commit" }], argKinds: {} },
-    ],
-  };
-  assert.deepEqual(serverSideCommands(reg), ["analysis.run", "asset.reprobe", "branch.new"]);
+test("extractKernelSteps parses sorted allow-list and fails on malformed entries", () => {
+  const good = `
+pub const KERNEL_STEPS: &[&str] = &[
+    // comment
+    "asset.hash",
+    "branch.new",
+];
+`;
+  assert.deepEqual(extractKernelSteps(good), ["asset.hash", "branch.new"]);
+
+  for (const bad of [
+    `pub const KERNEL_STEPS: &[&str] = &[ "bad_name" ];`,
+    `pub const KERNEL_STEPS: &[&str] = &[ not_a_string ];`,
+  ]) {
+    assert.throws(() => extractKernelSteps(bad), /cannot parse/i);
+  }
 });
 
 test("extractStepOutputs and extractStepNames parse declared kernel steps from KERNEL_STEP_OUTPUTS", () => {
@@ -100,43 +97,18 @@ pub const KERNEL_STEP_OUTPUTS: &[(&str, &[KernelStepOutput])] = &[
   }
 });
 
-test("serverSideCommands excludes client-local and tx.commit builder commands from registry.json", () => {
+test("checkKernelSteps accepts single-RPC server rows and refuses multi-RPC, path, file, composable, dynamic, client-only, and unknown commands", () => {
   const reg = JSON.parse(readFileSync(join(REPO, "packages/contracts/registry.json"), "utf8"));
-  const allowed = new Set(serverSideCommands(reg));
-  for (const excluded of [
-    "try",
-    "try.keep",
-    "try.drop",
-    "status",
-    "context",
-    "asset.refresh",
-    "plugin.install",
-    "batch",
-    "clip.insert",
-    "item.split",
-    "caption.split",
-    "caption.merge",
-  ]) {
-    assert.ok(!allowed.has(excluded), `${excluded} must not be admitted as a server-side kernel step`);
-  }
-  for (const kept of [
-    "branch.new",
-    "project.status",
-    "checkpoint",
-    "analysis.run",
-    "media.proxy",
-    "asset.reprobe",
-    "job.show",
-  ]) {
-    assert.ok(allowed.has(kept), `${kept} should be admitted as a server-side kernel step`);
-  }
-});
 
-test("checkStepTable refuses client-side, client-local, tx.commit builder, file, dynamic, and unknown commands", () => {
-  const reg = JSON.parse(readFileSync(join(REPO, "packages/contracts/registry.json"), "utf8"));
-  const allowed = serverSideCommands(reg);
+  assert.deepEqual(checkKernelSteps(["asset.hash", "branch.new", "checkpoint", "project.status"], reg), [
+    { command: "asset.hash", rpc: "asset.hash" },
+    { command: "branch.new", rpc: "branch.create" },
+    { command: "checkpoint", rpc: "history.checkpoint" },
+    { command: "project.status", rpc: "project.status" },
+  ]);
 
-  assert.doesNotThrow(() => checkStepTable(["branch.new", "project.status", "analysis.run", "asset.reprobe"], allowed, reg));
+  assert.throws(() => checkKernelSteps(["branch.new", "asset.hash"], reg), /must be sorted/i);
+  assert.throws(() => checkKernelSteps(["branch.new", "branch.new"], reg), /duplicate/i);
 
   for (const [cmd, re] of [
     ["asset.add", /path argument/i],
@@ -148,24 +120,68 @@ test("checkStepTable refuses client-side, client-local, tx.commit builder, file,
     ["plugin.file", /file command/i],
     ["plugin.files", /file command/i],
     ["plugin:<id>/<command>", /dynamic/i],
-    ["clip.insert", /tx\.commit builder/i],
+    ["clip.insert", /composable|tx\.commit/i],
     ["batch", /tx\.commit builder/i],
-    ["try", /client-local/i],
-    ["try.keep", /client-local/i],
-    ["try.drop", /client-local/i],
-    ["status", /client-local/i],
-    ["context", /client-local/i],
-    ["asset.refresh", /client-local/i],
-    ["plugin.install", /client-local/i],
+    ["analysis.run", /single RPC/i],
+    ["asset.reprobe", /single RPC/i],
+    ["project.acknowledge", /single RPC/i],
     ["no.such.command", /not in .*registry\.json/i],
   ]) {
-    assert.throws(() => checkStepTable([cmd], allowed, reg), re, `expected ${cmd} to be refused`);
+    assert.throws(() => checkKernelSteps([cmd], reg), re, `expected ${cmd} to be refused`);
   }
 });
 
-test("checkStepOutputs refuses outputs missing or non-string in the RPC result schema", async () => {
+test("committed KERNEL_STEPS allow-list excludes multi-RPC, client-orchestrated, file-reading, and client-local commands", () => {
+  const stepsSource = readFileSync(join(REPO, "crates/fin-plugin-api/src/workflow/steps.rs"), "utf8");
+  const allowed = new Set(extractKernelSteps(stepsSource));
+  for (const excluded of [
+    "plugin.update",
+    "plugin.install",
+    "diagnostics.export",
+    "agent.spawn",
+    "analysis.run",
+    "asset.reprobe",
+    "eval.audio",
+    "eval.frame",
+    "fonts.fetch",
+    "fonts.ls",
+    "library.files",
+    "library.scan",
+    "library.set",
+    "library.show",
+    "listen",
+    "log",
+    "media.pcm",
+    "media.proxy",
+    "media.thumbs",
+    "media.wave",
+    "note",
+    "plugin.commands",
+    "project.acknowledge",
+    "project.rebuild",
+    "project.takeover",
+    "review.decide",
+    "review.merge",
+    "workspace.gc",
+    "try",
+    "try.keep",
+    "try.drop",
+    "status",
+    "context",
+    "asset.refresh",
+    "batch",
+    "clip.insert",
+  ]) {
+    assert.ok(!allowed.has(excluded), `${excluded} must not be in KERNEL_STEPS`);
+  }
+  for (const kept of ["asset.hash", "asset.relink", "branch.new", "checkpoint", "job.show", "media.probe", "project.status"]) {
+    assert.ok(allowed.has(kept), `${kept} should be in KERNEL_STEPS`);
+  }
+});
+
+test("checkStepOutputs refuses outputs missing, non-allow-listed, or non-string in the RPC result schema", async () => {
   const reg = JSON.parse(readFileSync(join(REPO, "packages/contracts/registry.json"), "utf8"));
-  const allowed = serverSideCommands(reg);
+  const allowList = ["asset.hash", "branch.new", "project.status"];
   const rpcSchemas = await loadRpcResultSchemas(REPO);
 
   assert.doesNotThrow(() =>
@@ -174,10 +190,22 @@ test("checkStepOutputs refuses outputs missing or non-string in the RPC result s
         { command: "branch.new", outputs: [{ name: "branch", kind: "Branch", pointer: "/branchInfo/id" }] },
         { command: "asset.hash", outputs: [{ name: "asset", kind: "Asset", pointer: "/asset" }, { name: "job", kind: "Job", pointer: "/job" }] },
       ],
-      allowed,
+      allowList,
       reg,
       rpcSchemas,
     ),
+  );
+
+  // Command not in allow-list is refused even if its RPC exists.
+  assert.throws(
+    () =>
+      checkStepOutputs(
+        [{ command: "job.show", outputs: [{ name: "job", kind: "Job", pointer: "/id" }] }],
+        allowList,
+        reg,
+        rpcSchemas,
+      ),
+    /not in KERNEL_STEPS/i,
   );
 
   // `project.status` returns `branches` (an array) and has no `/branch` field.
@@ -185,7 +213,7 @@ test("checkStepOutputs refuses outputs missing or non-string in the RPC result s
     () =>
       checkStepOutputs(
         [{ command: "project.status", outputs: [{ name: "branch", kind: "Branch", pointer: "/branch" }] }],
-        allowed,
+        allowList,
         reg,
         rpcSchemas,
       ),
@@ -195,7 +223,7 @@ test("checkStepOutputs refuses outputs missing or non-string in the RPC result s
     () =>
       checkStepOutputs(
         [{ command: "project.status", outputs: [{ name: "branch", kind: "Branch", pointer: "/branches" }] }],
-        allowed,
+        allowList,
         reg,
         rpcSchemas,
       ),
@@ -204,6 +232,110 @@ test("checkStepOutputs refuses outputs missing or non-string in the RPC result s
   // Root pointer `""` resolves on a bare-string result schema.
   assert.equal(schemaPointerIsString({ schema: { type: "string" } }, ""), true);
   assert.equal(schemaPointerIsString({ schema: { type: "object", properties: {} } }, ""), false);
+});
+
+test("schemaPointerIsString requires string or nullable string in every variant", () => {
+  // Type array mixing string and number must be refused.
+  assert.equal(
+    schemaPointerIsString(
+      { schema: { type: "object", properties: { id: { type: ["string", "number"] } } } },
+      "/id",
+    ),
+    false,
+  );
+  // Nullable string type array is accepted; null-only is refused.
+  assert.equal(
+    schemaPointerIsString(
+      { schema: { type: "object", properties: { id: { type: ["string", "null"] } } } },
+      "/id",
+    ),
+    true,
+  );
+  assert.equal(
+    schemaPointerIsString(
+      { schema: { type: "object", properties: { id: { type: ["null"] } } } },
+      "/id",
+    ),
+    false,
+  );
+  // Object union where one variant's /id is string and another's is number must be refused.
+  assert.equal(
+    schemaPointerIsString(
+      {
+        schema: {
+          oneOf: [
+            { type: "object", properties: { id: { type: "string" } } },
+            { type: "object", properties: { id: { type: "number" } } },
+          ],
+        },
+      },
+      "/id",
+    ),
+    false,
+  );
+  // Object union where one variant omits /id must be refused.
+  assert.equal(
+    schemaPointerIsString(
+      {
+        schema: {
+          anyOf: [
+            { type: "object", properties: { id: { type: "string" } } },
+            { type: "object", properties: { other: { type: "string" } } },
+          ],
+        },
+      },
+      "/id",
+    ),
+    false,
+  );
+  // Object union where every variant has /id as string or string|null is accepted.
+  assert.equal(
+    schemaPointerIsString(
+      {
+        schema: {
+          oneOf: [
+            { type: "object", properties: { id: { type: "string" } } },
+            {
+              type: "object",
+              properties: { id: { anyOf: [{ type: "string" }, { type: "null" }] } },
+            },
+          ],
+        },
+      },
+      "/id",
+    ),
+    true,
+  );
+  // allOf where one variant has non-string /id must be refused.
+  assert.equal(
+    schemaPointerIsString(
+      {
+        schema: {
+          allOf: [
+            { type: "object", properties: { id: { type: "string" } } },
+            { type: "object", properties: { id: { type: "number" } } },
+          ],
+        },
+      },
+      "/id",
+    ),
+    false,
+  );
+  // Nullable intermediate object cannot guarantee /obj/id resolves in the null variant.
+  assert.equal(
+    schemaPointerIsString(
+      {
+        schema: {
+          type: "object",
+          properties: {
+            obj: { type: ["object", "null"], properties: { id: { type: "string" } } },
+          },
+        },
+      },
+      "/obj/id",
+    ),
+    false,
+  );
 });
 
 test("committed steps.rs and steps_gen.rs match packages/contracts/registry.json and RPC result schemas", async () => {
@@ -215,10 +347,14 @@ test("committed steps.rs and steps_gen.rs match packages/contracts/registry.json
   assert.deepEqual(await outputs(REPO, "index"), []);
 });
 
-test("render is deterministic and includes every command on its own line", () => {
-  const a = render(["analysis.run", "branch.new"]);
-  const b = render(["analysis.run", "branch.new"]);
+test("render is deterministic and includes every (command, rpc) pair on its own line", () => {
+  const pairs = [
+    { command: "asset.hash", rpc: "asset.hash" },
+    { command: "branch.new", rpc: "branch.create" },
+  ];
+  const a = render(pairs);
+  const b = render(pairs);
   assert.equal(a, b);
-  assert.match(a, /"analysis\.run",/);
-  assert.match(a, /"branch\.new",/);
+  assert.match(a, /\("asset\.hash", "asset\.hash"\),/);
+  assert.match(a, /\("branch\.new", "branch\.create"\),/);
 });
