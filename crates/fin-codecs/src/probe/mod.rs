@@ -59,7 +59,7 @@
 mod clip;
 mod encoder;
 pub mod guidance;
-mod open_failure;
+pub(crate) mod open_failure;
 
 #[cfg(target_os = "macos")]
 mod apple;

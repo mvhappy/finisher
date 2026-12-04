@@ -77,13 +77,15 @@ impl EncoderBackend for VideoToolboxEncoderBackend {
     }
 
     /// H.264 High (8-bit); HEVC Main and Main 10, which the policy allows only for test
-    /// fixtures (not decided here).
+    /// fixtures (not decided here). None where VideoToolbox makes no session
+    /// (`super::videotoolbox_available`).
     fn encodes(&self, codec: VideoCodec, profile: Option<Profile>) -> bool {
-        match codec {
+        let claims = match codec {
             VideoCodec::H264 => matches!(profile, None | Some(Profile::High)),
             VideoCodec::Hevc => matches!(profile, None | Some(Profile::Main | Profile::Main10)),
             _ => false,
-        }
+        };
+        claims && super::videotoolbox_available()
     }
 
     fn open(&self, cfg: &EncoderConfig, _: OpenToken) -> Result<Box<dyn VideoEncoder>, CoreError> {
@@ -116,6 +118,12 @@ impl EncoderBackend for VtSoftware {
     fn open(&self, cfg: &EncoderConfig, _: OpenToken) -> Result<Box<dyn VideoEncoder>, CoreError> {
         Ok(Box::new(VtEncoder::open(cfg, false)?))
     }
+}
+
+/// The VideoToolbox gate's check (`super::gate`, #228): `cfg` (`super::gate::check_config`)
+/// opened as a proxy's encoder is (made, configured, its primer encoded), then dropped.
+pub(super) fn session_check(cfg: &EncoderConfig) -> Result<(), CoreError> {
+    VtEncoder::open(cfg, true).map(drop)
 }
 
 /// `kVTCouldNotFindVideoEncoderErr`, `kVTVideoEncoderNotAvailableNowErr`: no encoder here.

@@ -164,6 +164,7 @@ async function file(job, v) {
   if (v.gate) await held(600_000, v.gate);
   if (v.sleepMs) await new Promise((r) => setTimeout(r, v.sleepMs));
   if (v.crash) process.exit(3);
+  if (v.fail) return { [FAIL]: v.fail };
   const after = v.rewrite === undefined ? undefined : () => fs.writeFileSync(join(process.env.FIN_PLUGIN_ROOT_OUT, v.rewrite.name), v.rewrite.text);
   if (v.answer !== undefined) return after === undefined ? v.answer : { [AFTER]: after, value: v.answer };
   if (v.answerFrom !== undefined) return JSON.parse(fs.readFileSync(new URL(`./${v.answerFrom}`, import.meta.url), "utf8"));

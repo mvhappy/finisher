@@ -54,6 +54,7 @@ pub use file::{
     FILE_KIND, FILE_KIND_VERSION, FileExported, FileInput, FileOutput, FilePlaced, FilePlacedAt,
     FileReceipt, FileResult, FileRun, FileSnapshot, FileTx, MAX_EXPORT_BYTES, MAX_EXPORT_FILES,
     MAX_FILE_INPUT_BYTES, MAX_FILE_NAME_BYTES, MAX_RECEIPT_TEXT_BYTES, file_name_ok,
+    receipt_url_ok,
 };
 pub use file_rpc::{
     PluginFileImported, PluginFileInfo, PluginFileList, PluginFileRunRequest, PluginFileRunResult,
