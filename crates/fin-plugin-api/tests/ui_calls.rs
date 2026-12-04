@@ -16,7 +16,13 @@ fn ui_host_methods_decode_with_their_types() {
         json!({"surface": "takes", "documentJson": "{}"})
     );
     // Only the calling plugin's own surfaces: a call names no plugin.
-    assert!(decode_params(set, &json!({"surface": "takes", "documentJson": "{}", "plugin": "@x/y"})).is_err());
+    assert!(
+        decode_params(
+            set,
+            &json!({"surface": "takes", "documentJson": "{}", "plugin": "@x/y"})
+        )
+        .is_err()
+    );
     // State travels as text, never an open value.
     assert!(decode_params(set, &json!({"surface": "takes", "state": {}})).is_err());
 
@@ -25,10 +31,22 @@ fn ui_host_methods_decode_with_their_types() {
     assert!(decode_params(notify, &json!({"toast": "done", "text": "hi"})).is_err());
 
     let reveal = HostMethod::from_name("ui.reveal").expect("ui.reveal is a host method");
-    assert!(decode_params(reveal, &json!({"surface": "takes", "args": {"takes": ["a1_x", "a2_x"]}})).is_ok());
+    assert!(
+        decode_params(
+            reveal,
+            &json!({"surface": "takes", "args": {"takes": ["a1_x", "a2_x"]}})
+        )
+        .is_ok()
+    );
     assert!(decode_params(reveal, &json!({"surface": "takes"})).is_ok());
     // Ids only: no text, no recipients, no project or branch of the caller's choosing.
-    assert!(decode_params(reveal, &json!({"surface": "takes", "args": {"note": "pick one"}})).is_err());
+    assert!(
+        decode_params(
+            reveal,
+            &json!({"surface": "takes", "args": {"note": "pick one"}})
+        )
+        .is_err()
+    );
     assert!(decode_params(reveal, &json!({"surface": "takes", "to": ["console"]})).is_err());
     assert!(decode_params(reveal, &json!({"surface": "takes", "branch": "b"})).is_err());
 }
@@ -37,6 +55,9 @@ fn ui_host_methods_decode_with_their_types() {
 fn ui_calls_are_served_features() {
     let served = host_features();
     for m in ["ui.state.set", "ui.notify", "ui.reveal"] {
-        assert!(served.contains(&FeatureId::call(m)), "call:{m} is not served");
+        assert!(
+            served.contains(&FeatureId::call(m)),
+            "call:{m} is not served"
+        );
     }
 }

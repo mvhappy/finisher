@@ -52,7 +52,8 @@ export function makeUiHub(): UiHub {
   /** The live principal of `s`, while it is still who subscribed and reaches the project. */
   const live = (s: UiSubscriber): Principal | undefined => {
     const p = s.principal();
-    return p !== undefined && p.kind === s.who.kind && p.id === s.who.id && (p.projects === "*" || p.projects.includes(s.projectId)) ? p : undefined;
+    const same = p !== undefined && p.kind === s.who.kind && p.id === s.who.id; // kind-check: the same principal as subscribed, not a class of kinds
+    return same && (p.projects === "*" || p.projects.includes(s.projectId)) ? p : undefined;
   };
   const each = (projectId: string, branch: string | undefined, f: (s: UiSubscriber, p: Principal) => void): void => {
     for (const s of subs) {

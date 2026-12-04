@@ -88,7 +88,10 @@ fn ui_rate_limited_registered_and_typed() {
         "UI_RATE_LIMITED",
         json!({"plugin": "@acme/glue", "method": "ui.notify", "retryAfterMs": 9000}),
     );
-    bad("UI_RATE_LIMITED", json!({"plugin": "@acme/glue", "method": "ui.notify"}));
+    bad(
+        "UI_RATE_LIMITED",
+        json!({"plugin": "@acme/glue", "method": "ui.notify"}),
+    );
     bad(
         "UI_RATE_LIMITED",
         json!({"plugin": "@acme/glue", "method": "ui.notify", "retryAfterMs": -1}),

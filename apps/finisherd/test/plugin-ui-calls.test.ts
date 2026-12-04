@@ -36,6 +36,7 @@ import { uiHandlers } from "../src/plugins/ui/rpc.ts";
 import { makeUiService, type UiService } from "../src/plugins/ui/service.ts";
 import { CONSOLE } from "../src/principal.ts";
 import { BUNDLED_ROLES } from "./support/agents-pack.ts";
+import { until } from "./support/jobs.ts";
 import { type CommandRig, commandRig, errorOf, value } from "./support/plugin-command-rig.ts";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "plugins", "probe");
@@ -114,11 +115,12 @@ afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
 });
 
-/** A gate a read waits on while closed (the race tests hold a read open). */
+/** A gate a read waits on while closed (the race tests hold a read open); `waiting`: the reads held now. */
 function gate() {
   let open: () => void = () => {};
   let p: Promise<void> | undefined;
-  return {
+  const g = {
+    waiting: 0,
     close() {
       p = new Promise((r) => (open = r));
     },
@@ -126,8 +128,14 @@ function gate() {
       p = undefined;
       open();
     },
-    wait: () => p ?? Promise.resolve(),
+    async wait() {
+      if (p === undefined) return;
+      g.waiting++;
+      await p;
+      g.waiting--;
+    },
   };
+  return g;
 }
 
 interface Rig extends CommandRig {
@@ -142,6 +150,8 @@ interface Rig extends CommandRig {
   offered: boolean;
   /** Held while closed: the UI service's snapshot reads. */
   readonly reads: ReturnType<typeof gate>;
+  /** Waits until every stream subscribed has registered (or failed) and has read every item pushed to it. */
+  settle(): Promise<void>;
   ask(client: number, tag: string, payload: unknown): Promise<Exit.Exit<unknown, FinError>>;
   subscribe(client: number, branch?: string): Sub;
   branch(name: string): Promise<string>;
@@ -207,6 +217,13 @@ async function rig(o: { policies?: (control: ControlStore) => ReadonlyArray<Poli
   });
   // As `rpc.ts` wires it: the plugin host's UI calls are the service's.
   r.host.ui = ui.hostCalls;
+  // The streams' flow, for `settle`: subscriptions not yet registered, items pushed and read.
+  const flow = { pending: 0, pushed: 0, got: 0 };
+  const add = ui.hub.add;
+  (ui.hub as { add: typeof add }).add = (sub) => {
+    flow.pending--;
+    return add({ ...sub, push: (i) => (flow.pushed++, sub.push(i)) });
+  };
   const connections = new Connections("socket", () => "/sd/run/fin.sock");
   for (const [id, p] of Object.entries(PRINCIPALS)) {
     connections.attach(Number(id), { close() {}, closeAfterReply() {}, terminate() {} });
@@ -233,12 +250,23 @@ async function rig(o: { policies?: (control: ControlStore) => ReadonlyArray<Poli
     connections,
     mainId,
     reads,
+    settle: () => until(() => flow.pending === 0 && flow.got === flow.pushed).then(() => undefined),
     ask: (client: number, tag: string, payload: unknown) => Effect.runPromiseExit(chained[tag]!(payload, opts(client)) as Effect.Effect<unknown, FinError>),
     subscribe(client: number, branch = "main"): Sub {
       const got: PluginUiStreamItem[] = [];
       let failure: FinError | undefined;
       const stream = chained["plugin.ui.subscribe"]!({ projectId: r.projectId, branch }, opts(client)) as Stream.Stream<PluginUiStreamItem, FinError>;
-      const fiber = Effect.runFork(Stream.runForEach(stream, (i) => Effect.sync(() => void got.push(i))).pipe(Effect.catch((e: FinError) => Effect.sync(() => void (failure = e)))));
+      flow.pending++;
+      const fiber = Effect.runFork(
+        Stream.runForEach(stream, (i) => Effect.sync(() => void (got.push(i), flow.got++))).pipe(
+          Effect.catch((e: FinError) =>
+            Effect.sync(() => {
+              failure = e;
+              flow.pending--;
+            }),
+          ),
+        ),
+      );
       const sub = {
         got,
         get failure() {
@@ -269,8 +297,6 @@ async function rig(o: { policies?: (control: ControlStore) => ReadonlyArray<Poli
   return self;
 }
 
-/** Lets the streams run. */
-const settle = () => new Promise((r) => setTimeout(r, 50));
 const reveals = (s: Sub) => s.got.filter((i): i is Extract<PluginUiStreamItem, { kind: "reveal" }> => i.kind === "reveal");
 const toasts = (s: Sub) => s.got.filter((i): i is Extract<PluginUiStreamItem, { kind: "toast" }> => i.kind === "toast");
 const states = (s: Sub) => s.got.filter((i): i is Extract<PluginUiStreamItem, { kind: "stateChanged" }> => i.kind === "stateChanged");
@@ -315,7 +341,7 @@ describe("ui.state.set", () => {
   test("state_set_4_per_second_per_surface: four a second per surface from a command; the person's render answers the state set, with no job", async () => {
     const r = await rig();
     const person = r.subscribe(1);
-    await settle();
+    await r.settle();
     const answers = await r.act(CONSOLE, [1, 2, 3, 4, 5].map((n) => setState("takes", [{ title: `Set ${n}` }])).concat([setState("other", [{ title: "Other" }])]));
     expect(answers).toEqual([{ status: null }, { status: null }, { status: null }, { status: null }, { error: "UI_RATE_LIMITED" }, { status: null }]);
     expect(r.ui.budgets.dropped(ID)).toBe(1);
@@ -325,7 +351,7 @@ describe("ui.state.set", () => {
     expect(uiJobs(r)).toEqual([]);
     // The state never enters a job's result (its args are the test's own calls).
     expect(JSON.stringify(r.engine.list({ limit: 100 }).jobs.map((j) => [j.result, j.error]))).not.toContain("Set 1");
-    await settle();
+    await r.settle();
     // Its watcher was told, as JSON text, under its authority.
     expect(states(person).map((s) => [s.surface, JSON.parse(s.documentJson)])).toEqual([
       ["takes", { rows: [{ title: "Set 1" }] }],
@@ -354,14 +380,14 @@ describe("ui.state.set", () => {
     // The render's host calls run under its live viewer (the rig's one live invoker).
     r.as(CONSOLE);
     const person = r.subscribe(1);
-    await settle();
+    await r.settle();
     const got = value(await r.ask(1, "plugin.ui.render", { projectId: r.projectId, plugin: ID, surface: "calls" })) as PluginUiRenderResult;
     expect(JSON.parse(JSON.parse(got.documentJson!).text)).toEqual([{ value: "ok" }, { error: "INVALID_REQUEST", reason: "surfaceJob" }, { error: "INVALID_REQUEST", reason: "surfaceJob" }]);
     // The same viewer's render of `takes` answers the state its render set, with no job of its own.
     const takes = value(await r.ask(1, "plugin.ui.render", { projectId: r.projectId, plugin: ID, surface: "takes" })) as PluginUiRenderResult;
     expect(JSON.parse(takes.documentJson!)).toEqual({ rows: [{ title: "From a render" }] });
     expect(uiJobs(r)).toHaveLength(1);
-    await settle();
+    await r.settle();
     expect(toasts(person)).toEqual([]);
     expect(reveals(person)).toEqual([]);
     expect(states(person).map((x) => x.surface)).toEqual(["takes"]);
@@ -371,9 +397,9 @@ describe("ui.state.set", () => {
   test("agent_state_never_served_to_person: a state set by a command an agent ran is the agent's; a person's stream and render never see it", async () => {
     const r = await rig({ agentsUnasked: true });
     const person = r.subscribe(1);
-    await settle();
+    await r.settle();
     expect(await r.act(AGENT, [setState("takes", [{ title: "Agent only" }])])).toEqual([{ status: null }]);
-    await settle();
+    await r.settle();
     expect(states(person)).toEqual([]);
     const got = value(await r.ask(1, "plugin.ui.render", { projectId: r.projectId, plugin: ID, surface: "takes" })) as PluginUiRenderResult;
     expect(JSON.parse(got.documentJson!)).toEqual({ rows: [{ title: "Rendered" }] });
@@ -385,14 +411,14 @@ describe("ui.notify", () => {
     const r = await rig({ agentsUnasked: true });
     const person = r.subscribe(1);
     const other = r.subscribe(2);
-    await settle();
+    await r.settle();
     // The command's answer of the call is an empty acknowledgement: nothing of the toast.
     expect(await r.act(AGENT, [{ method: "ui.notify", params: { toast: "done" } }])).toEqual([{ status: null }]);
-    await settle();
+    await r.settle();
     for (const s of [person, other]) expect(toasts(s)).toEqual([{ kind: "toast", plugin: ID, toast: "done", projectId: r.projectId, origin: "agent" }]);
     // An agent has no stream to receive it on (people only).
     const mine = r.subscribe(3);
-    await settle();
+    await r.settle();
     expect(mine.failure?.code).toBe("SCOPE_DENIED");
     // An unknown toast is refused.
     r.now += 60_000;
@@ -402,13 +428,13 @@ describe("ui.notify", () => {
   test("notify_and_reveal_share_budget: a toast then a reveal from one command within 10 s: the reveal is dropped and counted", async () => {
     const r = await rig();
     const person = r.subscribe(1);
-    await settle();
+    await r.settle();
     expect(await r.act(CONSOLE, [{ method: "ui.notify", params: { toast: "done" } }, { method: "ui.reveal", params: { surface: "takes" } }, { method: "ui.notify", params: { toast: "done" } }])).toEqual([
       { status: null },
       { error: "UI_RATE_LIMITED" },
       { error: "UI_RATE_LIMITED" },
     ]);
-    await settle();
+    await r.settle();
     expect(toasts(person)).toHaveLength(1);
     expect(reveals(person)).toEqual([]);
     expect(r.ui.budgets.dropped(ID)).toBe(2);
@@ -424,7 +450,7 @@ describe("ui.reveal", () => {
   test("person_reveal_opens and agent_reveal_is_suggestion_never_focus", async () => {
     const r = await rig({ agentsUnasked: true });
     const person = r.subscribe(1);
-    await settle();
+    await r.settle();
     expect(value(await reveal(r, 2))).toEqual({});
     r.now += 10_000;
     expect(value(await reveal(r, 3))).toEqual({});
@@ -433,7 +459,7 @@ describe("ui.reveal", () => {
     expect(await r.act(AGENT, [{ method: "ui.reveal", params: { surface: "takes", args: { timeline: "tl1" } } }])).toEqual([{ status: null }]);
     r.now += 10_000;
     expect(await r.act(CONSOLE, [{ method: "ui.reveal", params: { surface: "bare" } }])).toEqual([{ status: null }]);
-    await settle();
+    await r.settle();
     expect(reveals(person).map((x) => [x.surface, x.mode, x.origin])).toEqual([
       ["takes", "open", "person"],
       ["takes", "suggest", "agent"],
@@ -446,11 +472,11 @@ describe("ui.reveal", () => {
   test("repeated_reveal_collapses: the same reveal again is one, and spends the budget once", async () => {
     const r = await rig();
     const person = r.subscribe(1);
-    await settle();
+    await r.settle();
     expect(value(await reveal(r, 1, { args: { takes: ["tl1"] } }))).toEqual({});
     r.now += 2_000;
     expect(value(await reveal(r, 1, { args: { takes: ["tl1"] } }))).toEqual({});
-    await settle();
+    await r.settle();
     expect(reveals(person)).toHaveLength(1);
     expect(r.ui.budgets.dropped(ID)).toBe(0);
     // Another reveal within the 10 s is not a repeat.
@@ -460,12 +486,12 @@ describe("ui.reveal", () => {
   test("reveal_only_enabled_revealable: a surface not revealable, an unknown one, or a plugin disabled: refused, nothing sent", async () => {
     const r = await rig();
     const person = r.subscribe(1);
-    await settle();
+    await r.settle();
     expect(errorOf(await reveal(r, 1, { surface: "plain" }))).toMatchObject({ code: "UI_SURFACE_UNKNOWN", details: { plugin: ID, surface: "plain", reason: "notRevealable" } });
     expect(errorOf(await reveal(r, 1, { surface: "nope" }))).toMatchObject({ code: "UI_SURFACE_UNKNOWN", details: { plugin: ID, surface: "nope" } });
     r.rowPatch = { enabled: false };
     expect(code(await reveal(r, 1))).toBe("PLUGIN_NOT_FOUND");
-    await settle();
+    await r.settle();
     expect(reveals(person)).toEqual([]);
     // None of them spent the budget.
     r.rowPatch = {};
@@ -486,10 +512,10 @@ describe("ui.reveal", () => {
     const onlyOnB = await r.track("b");
     const person = r.subscribe(1);
     const onB = r.subscribe(2, "b");
-    await settle();
+    await r.settle();
     expect(errorOf(await reveal(r, 1, { args: { take: onlyOnB } }))).toMatchObject({ code: "NOT_FOUND", details: { id: onlyOnB, branch: r.mainId } });
     expect(value(await reveal(r, 1, { branch: "b", args: { take: onlyOnB } }))).toEqual({});
-    await settle();
+    await r.settle();
     expect(reveals(person)).toEqual([]);
     expect(reveals(onB).map((x) => [x.branch, x.args])).toEqual([[b, { take: onlyOnB }]]);
   });
@@ -497,11 +523,11 @@ describe("ui.reveal", () => {
   test("reveal_plugin_enabled_in_project: PLUGIN_NOT_ENABLED_FOR_PROJECT, nothing sent", async () => {
     const r = await rig();
     const person = r.subscribe(1);
-    await settle();
+    await r.settle();
     r.offered = false;
     expect(code(await reveal(r, 1))).toBe("PLUGIN_NOT_ENABLED_FOR_PROJECT");
     expect(await r.act(CONSOLE, [{ method: "ui.reveal", params: { surface: "takes" } }])).toEqual([{ error: "PLUGIN_NOT_ENABLED_FOR_PROJECT" }]);
-    await settle();
+    await r.settle();
     expect(reveals(person)).toEqual([]);
   });
 
@@ -510,7 +536,7 @@ describe("ui.reveal", () => {
     await r.branch("b");
     const onMain = r.subscribe(1);
     const onB = r.subscribe(2, "b");
-    await settle();
+    await r.settle();
     // The agent's session reaches `main` alone.
     expect(code(await reveal(r, 3, { branch: "b" }))).toBe("BRANCH_NOT_ALLOWED");
     // A project outside its credential.
@@ -518,7 +544,7 @@ describe("ui.reveal", () => {
     expect(code(await reveal(r, 3))).toBe("PROJECT_NOT_FOUND");
     // A project that does not exist, for a person.
     expect(code(await reveal(r, 1, { projectId: "01P0000000000000000000000Y" }))).toBe("PROJECT_NOT_FOUND");
-    await settle();
+    await r.settle();
     expect([...reveals(onMain), ...reveals(onB)]).toEqual([]);
   });
 
@@ -528,10 +554,10 @@ describe("ui.reveal", () => {
     const onMain = r.subscribe(1);
     const onB = r.subscribe(2, "b");
     const alsoMain = r.subscribe(5);
-    await settle();
+    await r.settle();
     // The caller cannot name recipients or their branch: whatever it adds, the viewers of `main` get it.
     expect(value(await reveal(r, 1, { to: [2], viewers: ["socket:2"], recipients: { branch: b } }))).toEqual({});
-    await settle();
+    await r.settle();
     expect(reveals(onMain)).toHaveLength(1);
     expect(reveals(alsoMain)).toHaveLength(1);
     expect(reveals(onB)).toEqual([]);
@@ -541,12 +567,12 @@ describe("ui.reveal", () => {
     const r = await rig();
     const b = await r.branch("b");
     const sub = r.subscribe(2);
-    await settle();
+    await r.settle();
     expect(value(await r.ask(2, "plugin.ui.subscribe.update", { projectId: r.projectId, branch: "b" }))).toEqual({});
     expect(value(await reveal(r, 1))).toEqual({});
     r.now += 10_000;
     expect(value(await reveal(r, 1, { branch: "b" }))).toEqual({});
-    await settle();
+    await r.settle();
     expect(reveals(sub).map((x) => x.branch)).toEqual([b]);
     expect(sub.failure).toBeUndefined();
     // A connection with no subscription on the project has nothing to move.
@@ -558,7 +584,7 @@ describe("ui.reveal", () => {
     const blind = r.subscribe(4);
     const agent = r.subscribe(3);
     const reader = r.subscribe(2);
-    await settle();
+    await r.settle();
     expect(blind.failure?.code).toBe("SCOPE_DENIED");
     expect(agent.failure?.code).toBe("SCOPE_DENIED");
     expect(reader.failure).toBeUndefined();
@@ -568,10 +594,10 @@ describe("ui.reveal", () => {
   test("nothing_returns_to_agent: the agent's reveal answers {}, and it can neither open it nor watch for it", async () => {
     const r = await rig({ agentsUnasked: true });
     const person = r.subscribe(1);
-    await settle();
+    await r.settle();
     const answer = value(await reveal(r, 3, { args: { timeline: "tl1" } }));
     expect(answer).toEqual({});
-    await settle();
+    await r.settle();
     const [sent] = reveals(person);
     expect(code(await open(r, 3, sent!.reveal))).toBe("SCOPE_DENIED");
   });
@@ -600,17 +626,17 @@ describe("reveal rules (M5, M6)", () => {
     const both = asks("local.reveals");
     const r = await rig({ policies: production({ grants: both.port, rules: [rule] }) });
     const person = r.subscribe(1);
-    await settle();
+    await r.settle();
     expect(errorOf(await reveal(r, 3))).toMatchObject({ code: "APPROVAL_REQUIRED", details: { reason: expect.stringContaining("default.plugin-egress") } });
     expect(both.seen).toEqual([
       { command: `plugin:${ID}/reveal:takes`, rule: "local.reveals" },
       { command: `plugin:${ID}/reveal:takes`, rule: "default.plugin-egress" },
     ]);
-    await settle();
+    await r.settle();
     expect(reveals(person)).toEqual([]);
     // A person is not held by them.
     expect(value(await reveal(r, 1))).toEqual({});
-    await settle();
+    await r.settle();
     expect(reveals(person).map((x) => x.origin)).toEqual(["person"]);
 
     // Ticked "agents may call this plugin unasked": only the person's own rule asks.
@@ -621,9 +647,9 @@ describe("reveal rules (M5, M6)", () => {
     // Ticked and no rule of the person's: the reveal goes, a suggestion.
     const free = await rig({ agentsUnasked: true, policies: production() });
     const watching = free.subscribe(1);
-    await settle();
+    await free.settle();
     expect(value(await reveal(free, 3))).toEqual({});
-    await settle();
+    await free.settle();
     expect(reveals(watching).map((x) => [x.mode, x.origin])).toEqual([["suggest", "agent"]]);
   });
 
@@ -637,9 +663,9 @@ describe("the open of a reveal (fc §5.15: reach checked again at click)", () =>
   test("reveal_reach_rechecked_on_open: it opens once; then after a disable, an offer withdrawn, the surface no longer revealable or the opener's rights narrowed, nothing opens", async () => {
     const r = await rig();
     const person = r.subscribe(1);
-    await settle();
+    await r.settle();
     expect(value(await reveal(r, 2, { args: { timeline: "tl1" } }))).toEqual({});
-    await settle();
+    await r.settle();
     const [sent] = reveals(person);
     // Opens: the render runs, and the reveal's ids reach it.
     expect(JSON.parse((value(await open(r, 1, sent!.reveal)) as PluginUiRenderResult).documentJson!)).toEqual({ rows: [{ title: "Rendered" }] });
@@ -676,9 +702,9 @@ describe("the open of a reveal (fc §5.15: reach checked again at click)", () =>
     const r = await rig();
     const t = await r.track();
     const person = r.subscribe(1);
-    await settle();
+    await r.settle();
     expect(value(await reveal(r, 1, { args: { take: t } }))).toEqual({});
-    await settle();
+    await r.settle();
     const [sent] = reveals(person);
     await r.drop(t);
     expect(errorOf(await open(r, 1, sent!.reveal))).toMatchObject({ code: "NOT_FOUND", details: { id: t, branch: r.mainId } });
@@ -688,9 +714,9 @@ describe("the open of a reveal (fc §5.15: reach checked again at click)", () =>
   test("a surface opened without its reveal gets none of the reveal's args", async () => {
     const r = await rig();
     const person = r.subscribe(1);
-    await settle();
+    await r.settle();
     expect(value(await reveal(r, 1, { args: { timeline: "tl1" } }))).toEqual({});
-    await settle();
+    await r.settle();
     expect(reveals(person)).toHaveLength(1);
     value(await r.ask(1, "plugin.ui.render", { projectId: r.projectId, plugin: ID, surface: "takes" }));
     expect((uiJobs(r)[0]!.params as { args?: unknown }).args).toBeUndefined();
@@ -703,26 +729,26 @@ describe("races", () => {
     const b = await r.branch("b");
     const sub = r.subscribe(2);
     const stay = r.subscribe(1);
-    await settle();
+    await r.settle();
     r.reads.close();
     const pending = reveal(r, 1, { args: { timeline: "tl1" } });
-    await settle();
+    await until(() => r.reads.waiting === 1);
     // The reveal holds its read of `main`; the client switches meanwhile.
     expect(value(await r.ask(2, "plugin.ui.subscribe.update", { projectId: r.projectId, branch: "b" }))).toEqual({});
     r.reads.open();
     expect(value(await pending)).toEqual({});
-    await settle();
+    await r.settle();
     expect(reveals(sub)).toEqual([]);
     expect(reveals(stay).map((x) => x.branch)).toEqual([r.mainId]);
     // And back: moved to main while a reveal for b is held, it gets nothing of b's.
     r.now += 10_000;
     r.reads.close();
     const forB = reveal(r, 1, { branch: "b", args: { timeline: "tl1" } });
-    await settle();
+    await until(() => r.reads.waiting === 1);
     expect(value(await r.ask(2, "plugin.ui.subscribe.update", { projectId: r.projectId, branch: "main" }))).toEqual({});
     r.reads.open();
     expect(value(await forB)).toEqual({});
-    await settle();
+    await r.settle();
     expect(reveals(sub)).toEqual([]);
     void b;
   });
@@ -730,13 +756,13 @@ describe("races", () => {
   test("race_disable_vs_click: the plugin disabled while an open is being checked: nothing opens", async () => {
     const r = await rig();
     const person = r.subscribe(1);
-    await settle();
+    await r.settle();
     expect(value(await reveal(r, 1, { args: { timeline: "tl1" } }))).toEqual({});
-    await settle();
+    await r.settle();
     const [sent] = reveals(person);
     r.reads.close();
     const clicked = open(r, 1, sent!.reveal);
-    await settle();
+    await until(() => r.reads.waiting === 1);
     r.rowPatch = { enabled: false };
     r.reads.open();
     expect(code(await clicked)).toBe("PLUGIN_NOT_FOUND");
@@ -746,12 +772,12 @@ describe("races", () => {
   test("race_concurrent_reveals_budget: five reveals at once: one is sent, four are dropped and counted", async () => {
     const r = await rig();
     const person = r.subscribe(1);
-    await settle();
+    await r.settle();
     const all = await Promise.all(["tl1", "t1", "t2", "tl1", "t1"].map((id, i) => reveal(r, 1, { args: { [`a${i}`]: id } })));
     expect(all.filter(Exit.isSuccess)).toHaveLength(1);
     expect(all.map(code).filter((c) => c !== undefined)).toEqual(["UI_RATE_LIMITED", "UI_RATE_LIMITED", "UI_RATE_LIMITED", "UI_RATE_LIMITED"]);
     expect(r.ui.budgets.dropped(ID)).toBe(4);
-    await settle();
+    await r.settle();
     expect(reveals(person)).toHaveLength(1);
   });
 });

@@ -124,9 +124,20 @@ fn render_context_has_no_live_sources() {
 /// not hold come back, in order; a project that does not decode is an error.
 #[test]
 fn reveal_ids_missing_on_the_branch() {
-    let project = fin_core::model::new_project("p1".into(), "P".into(), fin_core::time::Rational::new(30, 1).unwrap()).unwrap();
+    let project = fin_core::model::new_project(
+        "p1".into(),
+        "P".into(),
+        fin_core::time::Rational::new(30, 1).unwrap(),
+    )
+    .unwrap();
     let json = serde_json::to_string(&project).unwrap();
-    assert_eq!(plugin_ui::missing_ids(&json, r#"["tl1","t1","t2"]"#).unwrap(), Vec::<String>::new());
-    assert_eq!(plugin_ui::missing_ids(&json, r#"["t1","gone","tl1","x"]"#).unwrap(), vec!["gone".to_string(), "x".to_string()]);
+    assert_eq!(
+        plugin_ui::missing_ids(&json, r#"["tl1","t1","t2"]"#).unwrap(),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        plugin_ui::missing_ids(&json, r#"["t1","gone","tl1","x"]"#).unwrap(),
+        vec!["gone".to_string(), "x".to_string()]
+    );
     assert!(plugin_ui::missing_ids("{}", r#"["t1"]"#).is_err());
 }

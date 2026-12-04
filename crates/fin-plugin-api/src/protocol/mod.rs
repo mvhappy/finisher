@@ -80,7 +80,7 @@ pub use ui::{
     UI_RENDER_TIMEOUT_S, UiRender, UiRenderOut, render_context,
 };
 pub use ui_calls::{
-    PluginUiStreamItem, PluginUiRevealRequest, PluginUiSubscribeRequest, RevealArg, RevealArgs,
+    PluginUiRevealRequest, PluginUiStreamItem, PluginUiSubscribeRequest, RevealArg, RevealArgs,
     RevealMode, UiNotify, UiOrigin, UiReveal, UiStateSet,
 };
 

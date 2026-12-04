@@ -56,5 +56,8 @@ pub fn missing_ids(project_json: &str, ids_json: &str) -> Result<Vec<String>, St
     let ids: Vec<String> =
         serde_json::from_str(ids_json).map_err(|e| format!("the ids are no list: {e}"))?;
     let held: std::collections::HashSet<&str> = project.entity_ids().into_iter().collect();
-    Ok(ids.into_iter().filter(|id| !held.contains(id.as_str())).collect())
+    Ok(ids
+        .into_iter()
+        .filter(|id| !held.contains(id.as_str()))
+        .collect())
 }
