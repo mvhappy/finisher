@@ -69,7 +69,7 @@ else if (cmd === "echo") { process.stdout.write(JSON.stringify({ argv: process.a
 else if (cmd === "json") { process.stdout.write('{"ok":1}\\n'); }
 else if (cmd === "text") { process.stdout.write("plain words\\n"); }
 else if (cmd === "fail") { process.stderr.write("e".repeat(5000) + "THE-END"); process.stdout.write('{"error":{"code":"USAGE"}}'); process.exit(3); }
-else if (cmd === "spawn") { const c = spawn("sleep", ["30"], { stdio: "ignore" }); fs.writeFileSync(rest[0], String(c.pid)); setInterval(() => {}, 1000); }
+else if (cmd === "spawn") { spawn("/bin/sh", ["-c", 'echo $$ > "$1.part" && mv "$1.part" "$1" && exec sleep 30', "sh", rest[0]], { stdio: "ignore" }); setInterval(() => {}, 1000); }
 `,
   );
   chmodSync(path, 0o755);
@@ -135,25 +135,26 @@ describe.skipIf(!posix)("fin tool", () => {
 
   test("timeout_kills_tree", async () => {
     const fin = fakeFin();
-    // Under load the call can time out before `fin` has started its child (#1108). Such a run
-    // kills no tree, so it tests nothing: the call runs again with twice the time until the child
-    // was there to be killed.
+    // `spawn`'s child records its own pid, whole (by rename), so a child the call left alive
+    // records itself even when the timeout came first. Under load the timeout can come before
+    // `fin` has started the child at all (#1108): that run kills no tree and tests nothing, so
+    // the call runs again with twice the time.
     for (let timeoutMs = 400; ; timeoutMs *= 2) {
       const pidFile = join(tmp, `child-${timeoutMs}.pid`);
       const r = await runFinTool({ callId: CALL, argv: ["spawn", pidFile] }, env(fin, { timeoutMs }));
       expect(r).toMatchObject({ ok: false, output: { error: { code: "TOOL_TIMEOUT" } } });
-      const written = existsSync(pidFile) ? readFileSync(pidFile, "utf8") : "";
-      if (written === "") {
-        expect(timeoutMs, "fin never started its child before the timeout").toBeLessThan(6_400);
+      const t0 = Date.now();
+      // wall-clock: a child the call left alive gets this long to record itself.
+      while (!existsSync(pidFile) && Date.now() - t0 < 500) await new Promise((res) => setTimeout(res, 20));
+      if (!existsSync(pidFile)) {
+        expect(timeoutMs, "fin never started its child before the timeout").toBeLessThan(3_200);
         continue;
       }
-      const child = Number(written);
-      const t0 = Date.now();
-      while (alive(child) && Date.now() - t0 < 3000) await new Promise((res) => setTimeout(res, 20));
-      expect(alive(child)).toBe(false);
+      const child = Number(readFileSync(pidFile, "utf8"));
+      await expect.poll(() => alive(child), { timeout: 3_000 }).toBe(false);
       return;
     }
-  });
+  }, 20_000);
 
   test("an_abort_stops_the_call_and_its_tree", async () => {
     // A budget stop past its grace aborts the running calls (6b review): the executor answers at

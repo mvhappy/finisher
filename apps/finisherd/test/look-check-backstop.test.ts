@@ -212,10 +212,14 @@ describe.each([svgKind, templateKind])("the backstop of a look's $name check (#5
     const job = s.fake.jobs[0] as FakeJob;
     job.state = "running";
     s.held.expireFirst(job);
-    // The backstop reads the job, sees it running, leaves it alone and starts waiting again.
+    // The backstop reads the job, sees it running, leaves it alone and starts waiting again;
+    // and again on the next read.
     await until(() => s.fake.calls.get > 0 && s.held.waiting(job) === 1);
     expect([s.fake.calls.failQueued, s.fake.calls.cancel, ended]).toEqual([0, 0, false]);
-    expect(s.fake.calls.get).toBeGreaterThan(0);
+    const reads = s.fake.calls.get;
+    s.held.expireFirst(job);
+    await until(() => s.fake.calls.get > reads && s.held.waiting(job) === 1);
+    expect([s.fake.calls.failQueued, s.fake.calls.cancel, ended]).toEqual([0, 0, false]);
     s.pass(job);
     await look;
     expect(job.state).toBe("succeeded");
@@ -324,6 +328,5 @@ test("past the detached holds' bound a paused job is failed", async () => {
   expect(s.staged(await stagedBlake3(b))).toBeUndefined();
   // The first job ends: its hold is let go.
   j1.end({ id: "j1", state: "cancelled" } as unknown as JobView);
-  await until(() => looks.detached === 0);
-  expect(s.stageFiles()).toBe(0);
+  await until(() => looks.detached === 0 && s.stageFiles() === 0);
 }, 30_000);
