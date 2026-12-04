@@ -1,7 +1,8 @@
 //! The process: a `fin_jobs::worker` family named `plugin` serving `plugin.command` v1 (and
 //! `plugin.hook` v1 for a plugin with [`Plugin::HOOKS`], 7F Decision 20; `plugin.analyze` v1
 //! for one with [`Plugin::ANALYZERS`], 8C Task 26; `plugin.file` v1 for one with
-//! [`Plugin::FILE_COMMANDS`], 8L Task 3), run in the runtime's
+//! [`Plugin::FILE_COMMANDS`], 8L Task 3; `plugin.ui` v1 for one with [`Plugin::SURFACES`], 8K
+//! Task 8), run in the runtime's
 //! plugin mode (plan 8B Decision 21). `fin_jobs` owns the wire: `hello`, the
 //! reader and its cancel routing, `alive`, `call`/`reply`, `result`/`error`, `ready` when warm,
 //! exit 0 after a cold job, exit 70 when the host is gone, a caught panic answered
@@ -9,7 +10,7 @@
 //! ends `JOB_CANCELLED` whatever the command returns, and a result or error is checked
 //! against the 1 MiB line before `fin_jobs` sends it (`PLUGIN_PROTOCOL {reason: tooLarge}`).
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use fin_jobs::codec::{self, CodecError};
 use fin_jobs::worker::{Channel, Family, JobCtx};
@@ -18,7 +19,7 @@ use fin_plugin_api::features::TX_FLOOR;
 use fin_plugin_api::protocol::{
     ANALYZE_KIND, ANALYZE_KIND_VERSION, AnalyzeRun, COMMAND_KIND, COMMAND_KIND_VERSION, CommandOut,
     CommandRun, FILE_KIND, FILE_KIND_VERSION, FileResult, FileRun, HOOK_KIND, HOOK_KIND_VERSION,
-    HookRun, PluginContext,
+    HookRun, PluginContext, UI_KIND, UI_KIND_VERSION, UiRender, UiRenderOut,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -29,6 +30,7 @@ use crate::file_command::{FileCall, check_result};
 use crate::hook::HookCall;
 use crate::host::Host;
 use crate::roots::Roots;
+use crate::surface::SurfaceCall;
 
 /// The family every plugin process names in `hello` (Decision 3: one family for all plugins).
 pub const FAMILY: &str = "plugin";
@@ -40,29 +42,39 @@ const COMMAND: KindVersion = KindVersion::new(COMMAND_KIND, COMMAND_KIND_VERSION
 const HOOK: KindVersion = KindVersion::new(HOOK_KIND, HOOK_KIND_VERSION);
 const ANALYZE: KindVersion = KindVersion::new(ANALYZE_KIND, ANALYZE_KIND_VERSION);
 const FILE: KindVersion = KindVersion::new(FILE_KIND, FILE_KIND_VERSION);
+const UI: KindVersion = KindVersion::new(UI_KIND, UI_KIND_VERSION);
 
 /// The kinds `hello` announces: `plugin.command` v1, then `plugin.hook` v1 with
 /// [`Plugin::HOOKS`], `plugin.analyze` v1 with [`Plugin::ANALYZERS`] and `plugin.file` v1 with
 /// [`Plugin::FILE_COMMANDS`].
 pub fn kinds_for(hooks: bool, analyzers: bool, files: bool) -> &'static [KindVersion] {
-    static C: [KindVersion; 1] = [COMMAND];
-    static CH: [KindVersion; 2] = [COMMAND, HOOK];
-    static CA: [KindVersion; 2] = [COMMAND, ANALYZE];
-    static CF: [KindVersion; 2] = [COMMAND, FILE];
-    static CHA: [KindVersion; 3] = [COMMAND, HOOK, ANALYZE];
-    static CHF: [KindVersion; 3] = [COMMAND, HOOK, FILE];
-    static CAF: [KindVersion; 3] = [COMMAND, ANALYZE, FILE];
-    static CHAF: [KindVersion; 4] = [COMMAND, HOOK, ANALYZE, FILE];
-    match (hooks, analyzers, files) {
-        (false, false, false) => &C,
-        (true, false, false) => &CH,
-        (false, true, false) => &CA,
-        (false, false, true) => &CF,
-        (true, true, false) => &CHA,
-        (true, false, true) => &CHF,
-        (false, true, true) => &CAF,
-        (true, true, true) => &CHAF,
-    }
+    kinds_with(hooks, analyzers, files, false)
+}
+
+/// [`kinds_for`], then `plugin.ui` v1 with [`Plugin::SURFACES`] (8K Task 8).
+pub fn kinds_with(
+    hooks: bool,
+    analyzers: bool,
+    files: bool,
+    surfaces: bool,
+) -> &'static [KindVersion] {
+    static TABLE: OnceLock<Vec<Vec<KindVersion>>> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        (0..16u8)
+            .map(|bits| {
+                let mut kinds = vec![COMMAND];
+                for (bit, kind) in [(1, HOOK), (2, ANALYZE), (4, FILE), (8, UI)] {
+                    if bits & bit != 0 {
+                        kinds.push(kind);
+                    }
+                }
+                kinds
+            })
+            .collect()
+    });
+    let bits =
+        u8::from(hooks) | u8::from(analyzers) << 1 | u8::from(files) << 2 | u8::from(surfaces) << 3;
+    &table[usize::from(bits)]
 }
 
 /// [`kinds_for`] of a plugin without file commands.
@@ -120,7 +132,7 @@ impl<P: Plugin + Send> Family for PluginFamily<P> {
     }
 
     fn kinds(&self) -> &'static [KindVersion] {
-        kinds_for(P::HOOKS, P::ANALYZERS, P::FILE_COMMANDS)
+        kinds_with(P::HOOKS, P::ANALYZERS, P::FILE_COMMANDS, P::SURFACES)
     }
 
     fn warm(&self) -> bool {
@@ -143,7 +155,7 @@ impl<P: Plugin> PluginFamily<P> {
             Call::Command(c) => Some(c.rev),
             // A file run reads the snapshot held at submit: its pages are of that rev.
             Call::File(f) => f.run.snapshot.as_ref().map(|s| s.rev),
-            Call::Hook(_) | Call::Analyze(_) => None,
+            Call::Hook(_) | Call::Analyze(_) | Call::Surface(_) => None,
         };
         let host = Host::new(
             ctx.reporter(),
@@ -162,6 +174,11 @@ impl<P: Plugin> PluginFamily<P> {
                 encode(self.plugin.command(&host, c).map(|o| stamp(o, floor)))
             }
             Call::Hook(h) => encode(self.plugin.hook(&host, h)),
+            Call::Surface(c) => encode(
+                self.plugin
+                    .surface(&host, c)
+                    .map(|state| UiRenderOut { state }),
+            ),
             Call::Analyze(a) => encode(self.plugin.analyzer(&host, *a)),
             Call::File(f) => {
                 let floor = host.has_feature(TX_FLOOR.id().as_str());
@@ -309,11 +326,13 @@ enum Call {
     Hook(HookCall),
     Analyze(Box<AnalyzerCall>),
     File(Box<FileCall>),
+    Surface(SurfaceCall),
 }
 
 /// The job's call and context; `PLUGIN_PROTOCOL {reason: kind | params | context}`. A
 /// `plugin.hook` job is a `kind` error for a plugin without hooks, a `plugin.analyze` job for
-/// one without analyzers, a `plugin.file` job for one without file commands.
+/// one without analyzers, a `plugin.file` job for one without file commands, a `plugin.ui` job
+/// for one without surfaces.
 fn decode<P: Plugin>(job: &StartJob) -> Result<(Call, PluginContext), crate::PluginError> {
     let v = job.kind_version;
     let bad_params = |what: &str, e: serde_json::Error| {
@@ -335,8 +354,12 @@ fn decode<P: Plugin>(job: &StartJob) -> Result<(Call, PluginContext), crate::Plu
         let run: FileRun =
             serde_json::from_value(job.params.clone()).map_err(|e| bad_params("file run", e))?;
         Call::File(Box::new(run.into()))
+    } else if P::SURFACES && job.kind == UI_KIND && v == UI_KIND_VERSION {
+        let run: UiRender =
+            serde_json::from_value(job.params.clone()).map_err(|e| bad_params("render", e))?;
+        Call::Surface(run.into())
     } else {
-        let serves: Vec<String> = kinds_for(P::HOOKS, P::ANALYZERS, P::FILE_COMMANDS)
+        let serves: Vec<String> = kinds_with(P::HOOKS, P::ANALYZERS, P::FILE_COMMANDS, P::SURFACES)
             .iter()
             .map(|k| format!("{} v{}", k.kind, k.version))
             .collect();

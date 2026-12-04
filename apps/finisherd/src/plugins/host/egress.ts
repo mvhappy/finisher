@@ -5,6 +5,8 @@
 //    nothing is sent (no header is ever added for a plugin);
 // 2. is `https:` (`http:`, `ws:`, `wss:` and every other scheme: `EGRESS_NOT_HTTPS`) to exactly
 //    one of the job's approved `net` origins (scheme, host, port; `EGRESS_DENIED {origin}`);
+//    a surface's render (`plugin.ui`, 8K Task 8) is refused before anything else
+//    (`EGRESS_DENIED {reason: surfaceJob}`): it has no egress at all;
 // 3. is within the plugin's rate (10 a second) and its in-flight cap (4 at once; 64 over all
 //    plugins), else `EGRESS_RATE_LIMITED`; its body within 768,000 bytes (`EGRESS_TOO_LARGE`);
 //    hop-by-hop and broker-owned headers, names that are not tokens and values with CR, LF or
@@ -88,7 +90,16 @@ export interface EgressCall {
   /** `<id>@<version>` (the rate and the counters are per plugin id). */
   readonly plugin: string;
   readonly origins: ReadonlyArray<string>;
+  /** The job's kind: a surface's render (`plugin.ui`) has no egress (fc §5.1 U7). */
+  readonly kind?: string;
 }
+
+/**
+ * The job kinds that never reach the network, whatever the plugin's grants (fc §5.1 U7): a
+ * surface's render runs on every visible change, so a pane that needs the network calls one of
+ * the plugin's commands (`EGRESS_DENIED {reason: surfaceJob, kind}`).
+ */
+export const SURFACE_KINDS: ReadonlySet<string> = new Set(["plugin.ui"]);
 
 /** Per plugin counters, for `plugin.stats` (Task 15). */
 export interface EgressCounters {
@@ -419,6 +430,10 @@ export function makeEgress(opts: { readonly hooks?: EgressTestHooks; readonly no
     async fetch(call: EgressCall, params: NetFetch): Promise<NetFetchReply> {
       const c = countersOf(pluginIdOf(call.plugin));
       try {
+        // Before anything else: no origin is looked up and nothing is sent.
+        if (call.kind !== undefined && SURFACE_KINDS.has(call.kind)) {
+          throw finError("EGRESS_DENIED", "a surface's render has no network access; run one of the plugin's commands for it", { reason: "surfaceJob", kind: call.kind });
+        }
         return await fetchAll(call, params, c);
       } catch (e) {
         const err = e instanceof FinError ? e : finError("EGRESS_UNREACHABLE", "the request failed", { reason: "internal" });

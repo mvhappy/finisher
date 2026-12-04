@@ -16193,6 +16193,13 @@
             "null"
           ]
         },
+        "surface": {
+          "description": "A surface's render (`plugin.ui`, 8K Task 8): the surface's id, with `name` `<plugin>:<surface>`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "timeoutS": {
           "format": "double",
           "type": [
@@ -22505,6 +22512,71 @@
       ],
       "type": "object"
     },
+    "UiStateInvalid": {
+      "additionalProperties": false,
+      "description": "`UI_STATE_INVALID` (fc §5.4; 8K Task 8): the state document a `plugin.ui` render answered is\noutside its surface's declared `state` schema, or over 64 KiB serialised (one problem, `path`\nempty, `reason: size`). Nothing is cached or shown. The render's answer (people only) carries\nevery problem; the failed job's error, which any `jobs.read` caller sees, keeps each problem's\n`reason` alone, its `path` and `message` empty (they name the document's keys and values).",
+      "properties": {
+        "plugin": {
+          "description": "The plugin's id.",
+          "type": "string"
+        },
+        "problems": {
+          "items": {
+            "$ref": "#/$defs/UiStateProblem"
+          },
+          "type": "array"
+        },
+        "surface": {
+          "description": "The surface's id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "plugin",
+        "surface",
+        "problems"
+      ],
+      "type": "object"
+    },
+    "UiStateProblem": {
+      "additionalProperties": false,
+      "description": "One way a state document misses its schema: where (an RFC 6901 pointer into the document),\nwhy (the schema subset's reason) and a message; never the value itself.",
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "reason",
+        "message"
+      ],
+      "type": "object"
+    },
+    "UiSurfaceUnknown": {
+      "additionalProperties": false,
+      "description": "`UI_SURFACE_UNKNOWN` (fc §5.4; 8K Task 8, the first to raise it): a request names a surface\nthe plugin's installed version does not declare (a status item or pane, by `id`).",
+      "properties": {
+        "plugin": {
+          "description": "The plugin's id.",
+          "type": "string"
+        },
+        "surface": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "plugin",
+        "surface"
+      ],
+      "type": "object"
+    },
     "UiToolGestureUnsupported": {
       "additionalProperties": false,
       "description": "`UI_TOOL_GESTURE_UNSUPPORTED` (fc §5.12; 8K Task 3): a client that does not draw a tool's\ngesture skips the tool and says so in `plugin.ui.contributions` (`fin-plugin-api`\n`manifest::ui::tools::unsupported`).",
@@ -27602,6 +27674,22 @@
       "code": "UI_SPACE_UNKNOWN",
       "details": {
         "$ref": "#/$defs/UiSpaceUnknown"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "UI_STATE_INVALID",
+      "details": {
+        "$ref": "#/$defs/UiStateInvalid"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "UI_SURFACE_UNKNOWN",
+      "details": {
+        "$ref": "#/$defs/UiSurfaceUnknown"
       },
       "feature": "plugins"
     },

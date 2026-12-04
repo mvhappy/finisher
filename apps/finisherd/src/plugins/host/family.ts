@@ -70,6 +70,8 @@ export interface PluginFamilyDeps {
   readonly onKey?: (key: string, cold?: { readonly job: string; readonly plugin: string }) => void;
   /** Host calls (Task 7). */
   readonly onCall?: FamilySpec["onCall"];
+  /** A job's result before the engine records it (8K Task 8: a `plugin.ui` render's document, `plugins/ui/documents.ts`). */
+  readonly workerResult?: FamilySpec["workerResult"];
   /** The processes' stderr (Task 7): scrubbed and capped into the server log. */
   readonly onStderr?: FamilySpec["onStderr"];
   /** Tests: the runtime's Node, platform and versions (`process.*` otherwise). */
@@ -203,6 +205,7 @@ export function pluginFamily(deps: PluginFamilyDeps): FamilySpec {
     warm: PLUGIN_WARM,
     ...(deps.onCall === undefined ? {} : { onCall: deps.onCall }),
     ...(deps.onStderr === undefined ? {} : { onStderr: deps.onStderr }),
+    ...(deps.workerResult === undefined ? {} : { workerResult: deps.workerResult }),
     memory: { interactive: PLUGIN_MEMORY, batch: PLUGIN_MEMORY },
     mapError: mapPluginError,
     // A cold kind reads its own answers first (8C Task 29); the rest keep only the codes a plugin may pass on.

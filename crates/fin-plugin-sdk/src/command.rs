@@ -13,6 +13,7 @@ use crate::analyzer::AnalyzerCall;
 use crate::file_command::FileCall;
 use crate::hook::HookCall;
 use crate::host::Host;
+use crate::surface::SurfaceCall;
 
 /// A plugin: one value per process, made with `Default` before `hello`, serving every command,
 /// hook and analyzer job the process gets (a warm process serves many, one at a time; an
@@ -29,6 +30,11 @@ pub trait Plugin: Default {
     /// Whether the plugin has file commands (its manifest's `contributes.fileCommands`): `hello`
     /// then announces `plugin.file` v1, and file jobs reach [`Plugin::file_commands`].
     const FILE_COMMANDS: bool = false;
+
+    /// Whether the plugin renders surfaces (a status item or pane of its `contributes.ui` that
+    /// declares `state`): `hello` then announces `plugin.ui` v1, and render jobs reach
+    /// [`Plugin::surface`].
+    const SURFACES: bool = false;
 
     /// Runs the manifest command `call.name`. A name the plugin does not implement answers
     /// [`CommandCall::unknown`] (the default, for a plugin with hooks only).
@@ -59,6 +65,14 @@ pub trait Plugin: Default {
     /// the SDK checks before it sends it. A name the plugin does not implement answers
     /// [`FileCall::unknown`] (the default).
     fn file_commands(&mut self, host: &Host, call: FileCall) -> Result<FileResult, PluginError> {
+        let _ = host;
+        Err(call.unknown())
+    }
+
+    /// Renders the surface `call.surface` (a warm job, at most 2 s): its state document, which
+    /// the host checks against the surface's `state` schema. A surface the plugin does not
+    /// implement answers [`SurfaceCall::unknown`] (the default).
+    fn surface(&mut self, host: &Host, call: SurfaceCall) -> Result<Value, PluginError> {
         let _ = host;
         Err(call.unknown())
     }

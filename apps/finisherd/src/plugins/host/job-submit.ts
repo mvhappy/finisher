@@ -10,7 +10,8 @@
 //   miss's `ARTIFACT_NOT_FOUND {fingerprint}`. The analyze kind's `prepare` checks the rest of
 //   the params (the recipe is this run's). An analyzer the calling job's project does not offer
 //   (`managed`'s `forbid.plugins` or `forbid.kinds: analyzers`, a person's own off; the offer
-//   `analyzerRefusal` answers) is refused by why, `PLUGIN_NOT_ENABLED_FOR_PROJECT`. The host does not make the input's `pcm16m` feed for
+//   `analyzerRefusal` answers) is refused by why, `PLUGIN_NOT_ENABLED_FOR_PROJECT`. A surface's
+//   render (`plugin.ui`, 8K Task 8) submits nothing: `{reason: surfaceJob}`. The host does not make the input's `pcm16m` feed for
 //   a plugin's submit (Decision 16 covers `analysis.run` and the stage): an analysis whose feed
 //   is missing fails at its `media.pcm` call, `ARTIFACT_NOT_FOUND {reason: feedMissing}`.
 // - **The job** copies the calling job's owner (the invoker), its `via` and its project. Its
@@ -36,6 +37,7 @@ import { finError } from "../../errors.ts";
 import type { SubmitSpec } from "../../jobs/api.ts";
 import { gated, offeredLanguages, PICKER_FIX, subsetRefusal, unsupported } from "../../analysis/model-choice.ts";
 import { ANALYZE_KIND, type InstalledAnalyzer } from "../../jobs/kinds/analyze.ts";
+import { SURFACE_KINDS } from "./egress.ts";
 import { splitVia } from "./program.ts";
 import { type HashedRights, rightsHash } from "./rights.ts";
 
@@ -121,6 +123,8 @@ export function makeJobSubmits() {
     admit: (job: string, fingerprint: string) => void = () => {},
   ): Effect.Effect<unknown, FinError> =>
     Effect.gen(function* () {
+      // A surface's render reaches no egress (8K Task 8, fc U7): a child job would (an analysis's `net`).
+      if (SURFACE_KINDS.has(job.kind)) return yield* Effect.fail(denied(`a ${job.kind} job submits no jobs`, { kind: p.kind, reason: "surfaceJob" }));
       if (deps === undefined) return yield* Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not take plugin submits", { method: "job.submit" }));
       const via = job.via?.plugin ?? "";
       if (p.kind !== ANALYZE_KIND) return yield* Effect.fail(denied(`${p.kind} is not a kind it may submit`, { kind: p.kind, reason: "kind" }));

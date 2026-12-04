@@ -23971,6 +23971,9 @@
               "$ref": "#/$defs/PluginFileEvent"
             },
             {
+              "$ref": "#/$defs/PluginUiEvent"
+            },
+            {
               "$ref": "#/$defs/AnalysisRun"
             },
             {
@@ -29364,6 +29367,45 @@
             "stderrDropped"
           ],
           "type": "object"
+        },
+        "PluginUiEvent": {
+          "description": "`plugin.ui`: one render of a plugin surface (`ui.render`).",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/Code"
+            },
+            "micros": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "outcome": {
+              "$ref": "#/$defs/PluginUiOutcome"
+            },
+            "plugin": {
+              "$ref": "#/$defs/PluginRef"
+            },
+            "surface": {
+              "$ref": "#/$defs/Hashed"
+            }
+          },
+          "required": [
+            "plugin",
+            "surface",
+            "outcome",
+            "micros"
+          ],
+          "type": "object"
+        },
+        "PluginUiOutcome": {
+          "description": "How a render ended.",
+          "enum": [
+            "ok",
+            "invalid",
+            "timeout",
+            "failed"
+          ],
+          "type": "string"
         },
         "PreviewStats": {
           "type": "object"
