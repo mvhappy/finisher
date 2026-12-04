@@ -88,7 +88,8 @@ Running `fin-plugin test <copy> --profile analyzer` exits `3` with `PLUGIN_TEST_
 (`ANALYZER_NOT_RUN`): expected for `@finisher/speech` forks because the plugin declares models and
 the test harness has no model store. For a reference model-backed run of the stock bundled pack and
 its own `@e2e/speech` fork (not `<copy>`), see `pnpm e2e -- speech` (`scripts/e2e/speech.mjs`,
-requires `FIN_MODELS_DIR`).
+requires an absolute `FIN_MODELS_DIR`; it skips without one, without ONNX Runtime or without a
+plugin sandbox profile on the host).
 
 Running `fin-plugin` directly on any bundled folder is refused because `@finisher` is a reserved
 publisher scope (first-class design §2.3). Runnable third-party examples that already use a
