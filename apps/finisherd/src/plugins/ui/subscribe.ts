@@ -5,18 +5,21 @@
 // the subscriptions alone, never from the caller of what raised it:
 // - a **toast** goes to every subscriber of its project;
 // - a **reveal** to the subscribers of its project viewing its branch when it is sent (a client
-//   that moved away meanwhile gets nothing), and the hub answers which connections it reached:
-//   only they may open it;
+//   that moved away meanwhile gets nothing), each viewer its own item (`notices.ts`: only the
+//   person who raised it gets `open`), and the hub answers which connections it reached: only
+//   they may open it;
 // - a **state change** to the subscribers of its project and branch whose own authority for the
 //   plugin is the one the state was set under (an agent's state never reaches a person).
 // A subscriber whose connection now carries another principal, or one that no longer reaches the
 // project, gets nothing. Each subscriber holds a bounded queue; the oldest items go first when a
-// slow client falls behind.
+// slow client falls behind. A connection holds at most `UI_STREAMS_PER_CONNECTION` streams.
 import type { Principal } from "@finisher/contracts";
 import type { PluginUiStreamItem } from "@finisher/core-types";
 
 /** The most items a subscriber's queue holds before the oldest go. */
 export const UI_STREAM_BUFFER = 256;
+/** The most `plugin.ui.subscribe` streams one connection holds at once. */
+export const UI_STREAMS_PER_CONNECTION = 8;
 
 export interface UiSubscriber {
   /** `<transport>:<client id>`: the connection. */
@@ -32,15 +35,15 @@ export interface UiSubscriber {
 }
 
 export interface UiHub {
-  /** Adds `s`; the returned function removes it. */
-  add(s: UiSubscriber): () => void;
+  /** Adds `s`; the returned function removes it. `undefined`: its connection holds `UI_STREAMS_PER_CONNECTION` already, and nothing was added. */
+  add(s: UiSubscriber): (() => void) | undefined;
   /** Moves `conn`'s subscriptions on `projectId` to `branch`; false when it has none. */
   move(conn: string, projectId: string, branch: string): boolean;
   /** The connection closed: its subscriptions go. */
   close(conn: string): void;
   toast(projectId: string, item: PluginUiStreamItem): void;
-  /** Sends `item` to the viewers of `projectId`'s `branch`; the connections it reached. */
-  reveal(projectId: string, branch: string, item: PluginUiStreamItem): ReadonlySet<string>;
+  /** Sends each viewer of `projectId`'s `branch` its own item (`itemFor` its principal now); the connections it reached. */
+  reveal(projectId: string, branch: string, itemFor: (viewer: Principal) => PluginUiStreamItem): ReadonlySet<string>;
   /** Sends `item` to the viewers of `projectId`'s `branch` for whom `mine` holds (their authority is the state's). */
   state(projectId: string, branch: string, mine: (p: Principal) => boolean, item: PluginUiStreamItem): void;
   /** How many subscriptions there are (tests). */
@@ -64,6 +67,7 @@ export function makeUiHub(): UiHub {
   };
   return {
     add(s) {
+      if ([...subs].filter((x) => x.conn === s.conn).length >= UI_STREAMS_PER_CONNECTION) return undefined;
       subs.add(s);
       return () => void subs.delete(s);
     },
@@ -80,10 +84,10 @@ export function makeUiHub(): UiHub {
       for (const s of subs) if (s.conn === conn) subs.delete(s);
     },
     toast: (projectId, item) => each(projectId, undefined, (s) => s.push(item)),
-    reveal(projectId, branch, item) {
+    reveal(projectId, branch, itemFor) {
       const to = new Set<string>();
-      each(projectId, branch, (s) => {
-        s.push(item);
+      each(projectId, branch, (s, p) => {
+        s.push(itemFor(p));
         to.add(s.conn);
       });
       return to;

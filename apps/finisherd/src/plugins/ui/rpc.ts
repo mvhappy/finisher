@@ -127,7 +127,12 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
     ui = makeUiService({
       host,
       engine: commands.engine,
-      projects: ctx.registry,
+      // A project is known when it is open, or its folder is indexed (a reveal names no other).
+      projects: {
+        known: (id) => ctx.registry.isOpen(id) || ctx.registry.indexedDirOf(id) !== undefined,
+        resolveBranch: (id, branch) => ctx.registry.resolveBranch(id, branch),
+        snapshot: (id, branch) => ctx.registry.snapshot(id, branch),
+      },
       installed: (id) => tables.installedFull(id),
       grantRows: (id) => tables.grants(id),
       reach: () => host.reach(),
@@ -138,6 +143,8 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
       onRender: (ev) => journalUiRender(journal, ev),
       // The open project's offer (its rule opened it), as a command run asks it.
       ...(e === undefined ? {} : { offer: (projectId: string, pluginId: string) => e.check(projectId, pluginId, "open") }),
+      // An agent's job's reveal meets the command rules, as `plugin.ui.reveal` does.
+      rules: { check: ctx.commandPolicy, projects: ctx.projects },
     });
     services.set(commands, ui);
     // The plugin host serves `ui.state.set`, `ui.notify` and `ui.reveal` through it.

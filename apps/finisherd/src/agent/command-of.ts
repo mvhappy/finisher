@@ -259,11 +259,14 @@ const REVEAL_SURFACE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 /**
  * `plugin:<id>/reveal:<surface>` of a `plugin.ui.reveal` (8K Task 9): the plugin whose surface it
  * shows, so `default.plugin-egress` and a person's own rules hold an agent's reveal as any call
- * of that plugin (fc §5.15, M5, M6). A payload of any other shape is not named.
+ * of that plugin (fc §5.15, M5, M6). A payload of any other shape is named an unresolved plugin's
+ * reveal, `plugin:?/reveal:<surface>` (`?` for a surface of no surface's shape), so a rule on an
+ * unresolved plugin's calls holds it: it fails closed, never as the bare RPC alone.
  */
-function revealName(payload: unknown): string | undefined {
+function revealName(payload: unknown): string {
   const p = payload as { plugin?: unknown; surface?: unknown } | null;
-  return typeof p?.plugin === "string" && typeof p.surface === "string" && REVEAL_PLUGIN.test(p.plugin) && REVEAL_SURFACE.test(p.surface) ? `plugin:${p.plugin}/reveal:${p.surface}` : undefined;
+  const surface = typeof p?.surface === "string" && REVEAL_SURFACE.test(p.surface) ? p.surface : undefined;
+  return typeof p?.plugin === "string" && REVEAL_PLUGIN.test(p.plugin) && surface !== undefined ? `plugin:${p.plugin}/reveal:${surface}` : `${UNRESOLVED_PLUGIN}reveal:${surface ?? "?"}`;
 }
 
 /** `plugin:<id>/<command>` of a transaction the plugin host says a plugin committed. */

@@ -3921,15 +3921,17 @@ export type PluginUiStreamItem =
       surface: string;
     };
 /**
- * Whose call raised a toast or reveal: a person's, or anyone else's (an agent's, a credential's).
+ * Whose call raised a toast or reveal, as the server recorded it: a person's (the console, a
+ * paired device), an agent session's, or anyone else's (`fin`, an MCP client, the server's own).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "UiOrigin".
  */
-export type UiOrigin = "person" | "agent";
+export type UiOrigin = "person" | "agent" | "other";
 /**
- * How a client shows a reveal: a person's opens the surface; anyone else's is a host-drawn
- * suggestion naming the plugin, which never takes focus (fc §5.15).
+ * How a client shows a reveal: a person's own reveal opens the surface on that person's own
+ * connections; every other viewer, and anyone else's reveal, gets a host-drawn suggestion naming
+ * the plugin, which never takes focus (fc §5.7, §5.15).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "RevealMode".

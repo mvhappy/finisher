@@ -28351,7 +28351,7 @@
       "description": "One reveal argument: an id, or a list of ids."
     },
     "RevealMode": {
-      "description": "How a client shows a reveal: a person's opens the surface; anyone else's is a host-drawn\nsuggestion naming the plugin, which never takes focus (fc §5.15).",
+      "description": "How a client shows a reveal: a person's own reveal opens the surface on that person's own\nconnections; every other viewer, and anyone else's reveal, gets a host-drawn suggestion naming\nthe plugin, which never takes focus (fc §5.7, §5.15).",
       "enum": [
         "open",
         "suggest"
@@ -34240,10 +34240,11 @@
       "type": "object"
     },
     "UiOrigin": {
-      "description": "Whose call raised a toast or reveal: a person's, or anyone else's (an agent's, a credential's).",
+      "description": "Whose call raised a toast or reveal, as the server recorded it: a person's (the console, a\npaired device), an agent session's, or anyone else's (`fin`, an MCP client, the server's own).",
       "enum": [
         "person",
-        "agent"
+        "agent",
+        "other"
       ],
       "type": "string"
     },

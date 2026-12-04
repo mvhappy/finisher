@@ -1,42 +1,50 @@
-// A plugin's reveals and toasts (plan 8K Task 9; first-class spec §5.9, §5.15, §6.4): `ui.reveal`
-// and `ui.notify` from its running code, `plugin.ui.reveal` from an agent or a person, and the
-// open of a reveal (`plugin.ui.render` with `reveal`). A reveal, in order:
-// 1. is bound to its caller's reach: the project and branch must lie in the caller's rights (a
-//    job's narrowed rights; an RPC caller's own, an agent's within its session's subtree):
-//    `PROJECT_NOT_FOUND` or `BRANCH_NOT_ALLOWED` otherwise, and the branch resolves to its id;
+// A plugin's reveals and toasts (plan 8K Task 9; first-class spec §5.7, §5.9, §5.15, §6.4):
+// `ui.reveal` and `ui.notify` from its running code, `plugin.ui.reveal` from an agent or a
+// person, and the open of a reveal (`plugin.ui.render` with `reveal`). A reveal, in order:
+// 1. is bound to its caller's reach: the project must be known to the server and, with the
+//    branch, lie in the caller's rights (a job's narrowed rights; an RPC caller's own, an agent's
+//    within its session's subtree): `PROJECT_NOT_FOUND` or `BRANCH_NOT_ALLOWED` otherwise, and the
+//    branch resolves to its id;
 // 2. names a plugin installed, enabled and active (`PLUGIN_NOT_FOUND`) and offered in the project
 //    (`PLUGIN_NOT_ENABLED_FOR_PROJECT`), and one of its panes or panels that is revealable
 //    (`UI_SURFACE_UNKNOWN`, `{reason: notRevealable}` for one that is not);
-// 3. carries ids only (`fin_plugin_api` `check_args`), each resolving on that branch, which is
-//    read (`NOT_FOUND {id, branch}`; an unknown project or branch is refused there): an id of
-//    another branch reveals nothing;
-// 4. collapses into an identical one sent within `REVEAL_COLLAPSE_MS` (answered, nothing sent,
-//    no budget spent), then spends the plugin's notice budget (`budget.ts`: `UI_RATE_LIMITED
-//    {retryAfterMs}`, dropped and counted);
-// 5. is sent to the subscribers viewing that project and branch now (`subscribe.ts`), never to
-//    anyone its caller names. A person's reveal opens the surface (`mode: open`); anyone else's
-//    (an agent's, a job an agent ran) is a host-drawn suggestion that never takes focus
-//    (`suggest`). The caller is answered `{}`: nothing of who saw it, or of the surface, returns.
-// The checks that read (the plugin's manifest, the branch's ids) run before the budget; the
-// plugin's enablement is read again in the same synchronous step that spends it and sends.
+// 3. collapses into an identical one (same caller, plugin, surface, project, branch and ids) sent
+//    within `REVEAL_COLLAPSE_MS` (answered, nothing sent, no budget spent), or is refused when the
+//    plugin's notice budget is spent (`budget.ts`, peeked: `UI_RATE_LIMITED {retryAfterMs}`,
+//    dropped and counted), before anything costly is read;
+// 4. carries ids only (`fin_plugin_api` `check_args`), each resolving on that branch, which is
+//    read only when there are ids (`NOT_FOUND {id, branch}`): an id of another branch reveals
+//    nothing;
+// 5. in one synchronous step: the plugin is still the version and tree that was checked
+//    (`PLUGIN_NOT_FOUND` when gone, `CONFLICT {reason: pluginChanged}` when updated), the collapse
+//    is read again, the budget is spent, and it is sent to the subscribers viewing that project
+//    and branch now (`subscribe.ts`), never to anyone its caller names.
+// A person's reveal opens the surface on that person's own connections (`mode: open`); every other
+// viewer gets a host-drawn suggestion that never takes focus (`suggest`): a plugin cannot raise
+// itself on anyone else's screen (§5.7). Anyone else's reveal (an agent's, a job an agent ran,
+// `fin`'s) is a suggestion to everyone. Its `origin` is the server's record of the caller (`person`,
+// `agent`, or `other`), kept with the reveal. The caller is answered `{}`: nothing of who saw it,
+// or of the surface, returns.
 // Opening a reveal checks it all again for the opener: it was sent to this connection for this
 // project, branch, plugin and surface (`NOT_FOUND {kind: reveal}` otherwise, as for an unknown or
 // expired one), the plugin is still enabled and offered, the surface still revealable, the
-// opener still reaches the project and branch, and every id still resolves there; the
-// enablement once more just before the render. Nothing opens after any of those changed.
+// opener still reaches the project and branch, and every id still resolves there; the plugin's
+// version and tree once more at the end, and the render refuses any other (`render.ts`).
 // A toast names one of the plugin's declared toasts (`ui.surfaces.toasts`, `UI_SURFACE_UNKNOWN`
 // otherwise), spends the same budget, and goes to every person watching the job's project,
 // labelled with its plugin and origin; never into an agent's session.
 import { randomBytes } from "node:crypto";
 import { type FinError, type Principal, RULE_WHO, type Session } from "@finisher/contracts";
-import type { JobRights, Pane, Permission, PluginUiStreamItem, RevealArg, UiContributions, UiPanel } from "@finisher/core-types";
+import type { JobRights, Pane, Permission, PluginUiStreamItem, RevealArg, UiContributions, UiOrigin, UiPanel } from "@finisher/core-types";
 import { pluginUiMissingIds } from "@finisher/fin-node";
 import { Effect } from "effect";
+import { outOfReach } from "../../chain/fixes.ts";
 import { finError, toFinError } from "../../errors.ts";
 import { checkBranch, type ReachDeps } from "../host/reach.ts";
 import { type Invoker, type SessionReach, sessionReach } from "../host/rights.ts";
 import type { InstalledFull } from "../tables.ts";
 import type { UiBudgets } from "./budget.ts";
+import { pluginChanged } from "./render.ts";
 import { contextDigest } from "./state.ts";
 import type { UiHub } from "./subscribe.ts";
 
@@ -53,6 +61,8 @@ export const REVEALS_KEPT = 1024;
 export interface NoticeDeps {
   readonly host: { rightsOf(invoker: Invoker, grants: ReadonlyArray<Permission>, sessionRoot?: SessionReach): JobRights };
   readonly projects: {
+    /** Whether the server knows the project, open or indexed (`main` resolves without it). */
+    known(projectId: string): boolean;
     resolveBranch(projectId: string, branch: string): Effect.Effect<string, FinError>;
     snapshot(projectId: string, branch: string): Effect.Effect<{ readonly project: unknown }, FinError>;
   };
@@ -70,8 +80,11 @@ export interface NoticeDeps {
   readonly clock: () => number;
 }
 
+/** Who calls: kind and id. */
+type Who = { readonly kind: string; readonly id: string };
+
 /** Who asks: a person's or agent's RPC (its principal), or a plugin job (its narrowed rights and owner). */
-export type NoticeCaller = { readonly principal: Principal } | { readonly rights: JobRights; readonly owner: { readonly kind: string; readonly id: string } };
+export type NoticeCaller = { readonly principal: Principal } | { readonly rights: JobRights; readonly owner: Who };
 
 export interface RevealAsk {
   readonly projectId: string;
@@ -83,14 +96,23 @@ export interface RevealAsk {
   readonly method: string;
 }
 
+/** A sent reveal, as the server keeps it for its open (and for what later tasks read: its origin). */
 interface Sent {
   readonly plugin: string;
   readonly surface: string;
   readonly projectId: string;
   readonly branch: string;
   readonly args: RevealArgs;
+  readonly origin: UiOrigin;
+  readonly by: Who;
   readonly to: ReadonlySet<string>;
   readonly at: number;
+}
+
+/** What an open checked: the reveal's ids, and the plugin version and tree its checks read. */
+export interface Opened {
+  readonly args: RevealArgs;
+  readonly checked: Pick<InstalledFull, "version" | "treeHash">;
 }
 
 const invokerOf = (p: Principal): Invoker => ({ kind: p.kind, id: p.id, scopes: p.scopes, projects: p.projects });
@@ -104,8 +126,8 @@ export const rateLimited = (plugin: string, method: string, retryAfterMs: number
 /** Whether the plugin is installed, enabled and active. */
 const usable = (row: InstalledFull | undefined): row is InstalledFull => row !== undefined && row.enabled && row.state === "active";
 
-/** A person's call opens; anyone else's suggests. */
-const isPerson = (who: { readonly kind: string }): boolean => RULE_WHO.people.test(who as Principal);
+/** The server's record of a caller: a person (the console, a paired device), an agent session, or anyone else. */
+export const originOf = (who: Who): UiOrigin => (RULE_WHO.people.test(who as Principal) ? "person" : who.kind === "agent" ? "agent" : "other");
 
 export function makeUiNotices(d: NoticeDeps) {
   const sent = new Map<string, Sent>();
@@ -114,12 +136,13 @@ export function makeUiNotices(d: NoticeDeps) {
 
   const rightsOf = (c: NoticeCaller, plugin: string): JobRights => ("rights" in c ? c.rights : d.host.rightsOf(invokerOf(c.principal), d.grants(plugin), sessionReach(d.sessionOf?.(c.principal))));
 
-  /** The branch id of `projectId`'s `branch` when `rights` reach it. */
+  /** The branch id of `projectId`'s `branch` when the project is known and `rights` reach it. */
   const reachOf = (rights: JobRights, projectId: string, branch: string): Effect.Effect<string, FinError> =>
     Effect.gen(function* () {
       const reach = d.reach();
       if (reach === undefined) return yield* Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not run plugins", {}));
       const checked = yield* checkBranch(rights, projectId, branch, reach);
+      if (!d.projects.known(projectId)) return yield* Effect.fail(outOfReach(projectId));
       return yield* d.projects.resolveBranch(projectId, checked);
     });
 
@@ -141,23 +164,23 @@ export function makeUiNotices(d: NoticeDeps) {
       if (s.revealable !== true) return yield* Effect.fail(unknownSurface(row.id, surface, true));
     });
 
-  /**
-   * Every id of `args` resolves on `projectId`'s `branch` (an id): `NOT_FOUND {id, branch}` for the
-   * first that does not. The branch is read whatever the ids: an unknown project or branch is
-   * refused here (`main` resolves without the project).
-   */
+  /** Every id of `args` resolves on `projectId`'s `branch` (an id), read only when there are ids: `NOT_FOUND {id, branch}` for the first that does not. */
   const resolves = (projectId: string, branch: string, args: RevealArgs): Effect.Effect<void, FinError> =>
     Effect.gen(function* () {
-      const snap = yield* d.projects.snapshot(projectId, branch);
       const ids = Object.values(args).flatMap((a) => (typeof a === "string" ? [a] : [...a]));
       if (ids.length === 0) return;
+      const snap = yield* d.projects.snapshot(projectId, branch);
       const missing = yield* Effect.try({ try: () => pluginUiMissingIds(JSON.stringify(snap.project), ids), catch: toFinError });
       const first = missing[0];
       if (first !== undefined) return yield* Effect.fail(finError("NOT_FOUND", `${first} is not on this branch`, { id: first, branch }));
     });
 
-  /** Still enabled, read in the synchronous step that acts. */
-  const stillUsable = (plugin: string): FinError | undefined => (usable(d.installed(plugin)) ? undefined : notFound(plugin));
+  /** The plugin is still the version and tree `checked` read: read in the synchronous step that acts. */
+  const stillChecked = (checked: InstalledFull, surface: string): FinError | undefined => {
+    const now = d.installed(checked.id);
+    if (!usable(now)) return notFound(checked.id);
+    return now.version === checked.version && now.treeHash === checked.treeHash ? undefined : pluginChanged(checked.id, surface);
+  };
 
   const keep = (id: string, s: Sent): void => {
     const now = d.clock();
@@ -167,6 +190,12 @@ export function makeUiNotices(d: NoticeDeps) {
     for (const [k, at] of recent) if (now - at >= REVEAL_COLLAPSE_MS) recent.delete(k);
   };
 
+  /** Whether an identical reveal was sent within `REVEAL_COLLAPSE_MS`. */
+  const collapsed = (same: string): boolean => {
+    const last = recent.get(same);
+    return last !== undefined && d.clock() - last < REVEAL_COLLAPSE_MS;
+  };
+
   /** `ui.reveal` and `plugin.ui.reveal` (module docs): `{}`, whoever saw it. */
   const reveal = (c: NoticeCaller, a: RevealAsk): Effect.Effect<Record<string, never>, FinError> =>
     Effect.gen(function* () {
@@ -174,21 +203,25 @@ export function makeUiNotices(d: NoticeDeps) {
       const row = yield* offered(a.plugin, a.projectId);
       yield* revealable(row, a.surface);
       const args = a.args ?? {};
+      const by: Who = "principal" in c ? { kind: c.principal.kind, id: c.principal.id } : c.owner;
+      const origin = originOf(by);
+      const same = JSON.stringify([by.kind, by.id, a.plugin, a.surface, a.projectId, branch, contextDigest(args)]);
+      // Before anything costly: a repeat is answered, a spent budget refused.
+      if (collapsed(same)) return {};
+      const early = d.budgets.notice(a.plugin, true);
+      if (early !== undefined) return yield* Effect.fail(rateLimited(a.plugin, a.method, early));
       yield* resolves(a.projectId, branch, args);
-      const who = "principal" in c ? c.principal : c.owner;
-      const mode = isPerson(who) ? "open" : "suggest";
-      // One synchronous step: enabled still, collapsed, budget, sent.
-      const gone = stillUsable(a.plugin);
-      if (gone !== undefined) return yield* Effect.fail(gone);
-      const same = JSON.stringify([a.plugin, a.surface, a.projectId, branch, mode, contextDigest(args)]);
-      const last = recent.get(same);
-      if (last !== undefined && d.clock() - last < REVEAL_COLLAPSE_MS) return {};
+      // One synchronous step: the plugin checked still, collapsed, budget, sent.
+      const changed = stillChecked(row, a.surface);
+      if (changed !== undefined) return yield* Effect.fail(changed);
+      if (collapsed(same)) return {};
       const wait = d.budgets.notice(a.plugin);
       if (wait !== undefined) return yield* Effect.fail(rateLimited(a.plugin, a.method, wait));
       const id = randomBytes(16).toString("hex");
-      const item: PluginUiStreamItem = { kind: "reveal", reveal: id, plugin: a.plugin, surface: a.surface, projectId: a.projectId, branch, ...(Object.keys(args).length === 0 ? {} : { args }), mode, origin: mode === "open" ? "person" : "agent" };
-      const to = d.hub.reveal(a.projectId, branch, item);
-      keep(id, { plugin: a.plugin, surface: a.surface, projectId: a.projectId, branch, args, to, at: d.clock() });
+      const base = { kind: "reveal" as const, reveal: id, plugin: a.plugin, surface: a.surface, projectId: a.projectId, branch, ...(Object.keys(args).length === 0 ? {} : { args }), origin };
+      // A person's own connections open it; every other viewer is only told (§5.7).
+      const to = d.hub.reveal(a.projectId, branch, (viewer): PluginUiStreamItem => ({ ...base, mode: origin === "person" && viewer.kind === by.kind && viewer.id === by.id ? "open" : "suggest" }));
+      keep(id, { plugin: a.plugin, surface: a.surface, projectId: a.projectId, branch, args, origin, by, to, at: d.clock() });
       recent.set(same, d.clock());
       return {};
     });
@@ -199,20 +232,20 @@ export function makeUiNotices(d: NoticeDeps) {
       const row = yield* offered(a.plugin, a.projectId);
       const ui = yield* d.uiOf(row);
       if (!(ui?.surfaces?.toasts ?? []).some((t) => t.id === a.toast)) return yield* Effect.fail(unknownSurface(a.plugin, a.toast));
-      const gone = stillUsable(a.plugin);
-      if (gone !== undefined) return yield* Effect.fail(gone);
+      const changed = stillChecked(row, a.toast);
+      if (changed !== undefined) return yield* Effect.fail(changed);
       const wait = d.budgets.notice(a.plugin);
       if (wait !== undefined) return yield* Effect.fail(rateLimited(a.plugin, "ui.notify", wait));
-      d.hub.toast(a.projectId, { kind: "toast", plugin: a.plugin, toast: a.toast, projectId: a.projectId, origin: isPerson(c.owner) ? "person" : "agent" });
+      d.hub.toast(a.projectId, { kind: "toast", plugin: a.plugin, toast: a.toast, projectId: a.projectId, origin: originOf(c.owner) });
       return {};
     });
 
   /**
    * The open of reveal `id` on connection `conn` by `principal`, for `projectId`'s `branch`,
-   * `plugin`'s `surface` (module docs): the reveal's ids, every check passed; the render follows
-   * at once (it reads the plugin's enablement first, synchronously).
+   * `plugin`'s `surface` (module docs): what it checked; the render follows at once and refuses
+   * any other plugin version or tree.
    */
-  const open = (conn: string, principal: Principal, id: string, q: { readonly projectId: string; readonly branch: string; readonly plugin: string; readonly surface: string }): Effect.Effect<RevealArgs, FinError> =>
+  const open = (conn: string, principal: Principal, id: string, q: { readonly projectId: string; readonly branch: string; readonly plugin: string; readonly surface: string }): Effect.Effect<Opened, FinError> =>
     Effect.gen(function* () {
       const s = sent.get(id);
       if (s === undefined || d.clock() - s.at > REVEAL_OPEN_MS || !s.to.has(conn) || s.projectId !== q.projectId || s.plugin !== q.plugin || s.surface !== q.surface) return yield* Effect.fail(noReveal(id));
@@ -221,12 +254,18 @@ export function makeUiNotices(d: NoticeDeps) {
       const row = yield* offered(s.plugin, s.projectId);
       yield* revealable(row, s.surface);
       yield* resolves(s.projectId, s.branch, s.args);
-      const gone = stillUsable(s.plugin);
-      if (gone !== undefined) return yield* Effect.fail(gone);
-      return s.args;
+      const changed = stillChecked(row, s.surface);
+      if (changed !== undefined) return yield* Effect.fail(changed);
+      return { args: s.args, checked: { version: row.version, treeHash: row.treeHash } };
     });
 
-  return { reveal, notify, open, sentCount: () => sent.size };
+  /** The server's record of a sent reveal (its origin, who raised it, where): later tasks read it, never a client's word. */
+  const record = (id: string): Pick<Sent, "plugin" | "surface" | "projectId" | "branch" | "origin" | "by"> | undefined => {
+    const s = sent.get(id);
+    return s === undefined ? undefined : { plugin: s.plugin, surface: s.surface, projectId: s.projectId, branch: s.branch, origin: s.origin, by: s.by };
+  };
+
+  return { reveal, notify, open, record, sentCount: () => sent.size };
 }
 
 export type UiNotices = ReturnType<typeof makeUiNotices>;

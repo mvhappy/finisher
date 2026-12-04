@@ -10,7 +10,7 @@ import { authorityKey } from "../host/authority.ts";
 import type { ReachDeps } from "../host/reach.ts";
 import type { Invoker } from "../host/rights.ts";
 import { makeUiBudgets, type UiBudgets } from "./budget.ts";
-import { makeUiHostCalls, type UiHostCalls } from "./host-calls.ts";
+import { makeUiHostCalls, type UiHostCalls, type UiHostCallsDeps } from "./host-calls.ts";
 import { makeUiNotices, type NoticeDeps, type UiNotices } from "./notices.ts";
 import { makeUiRender, type UiRenderDeps, type UiRenderService } from "./render.ts";
 import { makeUiHub, type UiHub } from "./subscribe.ts";
@@ -26,6 +26,8 @@ export interface UiServiceDeps extends Omit<UiRenderDeps, "projects" | "grants" 
   readonly sessionOf?: (p: Principal) => Session | undefined;
   /** The budgets' and reveals' clock (default `Date.now`; the renders' pace has its own, `clock`). */
   readonly noticeClock?: () => number;
+  /** The command rules an agent's job's reveal meets (`host-calls.ts`); absent, none. */
+  readonly rules?: UiHostCallsDeps["rules"];
 }
 
 export interface UiService {
@@ -69,6 +71,8 @@ export function makeUiService(d: UiServiceDeps): UiService {
     notices,
     hub,
     budgets,
+    ...(d.offer === undefined ? {} : { offer: d.offer }),
+    ...(d.rules === undefined ? {} : { rules: d.rules }),
     // As a render keys its viewer (`render.ts`): the person's own rights for the plugin.
     authorityOf: (p, plugin) => {
       const r = d.host.rightsOf(invokerOf(p), grants(plugin));

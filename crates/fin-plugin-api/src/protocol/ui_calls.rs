@@ -162,8 +162,9 @@ pub struct PluginUiSubscribeRequest {
     pub branch: String,
 }
 
-/// How a client shows a reveal: a person's opens the surface; anyone else's is a host-drawn
-/// suggestion naming the plugin, which never takes focus (fc §5.15).
+/// How a client shows a reveal: a person's own reveal opens the surface on that person's own
+/// connections; every other viewer, and anyone else's reveal, gets a host-drawn suggestion naming
+/// the plugin, which never takes focus (fc §5.7, §5.15).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum RevealMode {
@@ -171,12 +172,14 @@ pub enum RevealMode {
     Suggest,
 }
 
-/// Whose call raised a toast or reveal: a person's, or anyone else's (an agent's, a credential's).
+/// Whose call raised a toast or reveal, as the server recorded it: a person's (the console, a
+/// paired device), an agent session's, or anyone else's (`fin`, an MCP client, the server's own).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum UiOrigin {
     Person,
     Agent,
+    Other,
 }
 
 /// One item of `plugin.ui.subscribe`.

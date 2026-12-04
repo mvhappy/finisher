@@ -123,6 +123,8 @@ interface Ask {
   /** The ids of the reveal it opens (8K Task 9). */
   readonly args?: RevealArgs | undefined;
   readonly key: string;
+  /** When it was asked (`UiStates.supersede`): a state the plugin set after it is newer than its answer. */
+  readonly asked: number;
 }
 
 /** A viewer's renders: whether one runs, when the last started, its timers, and the next (the latest ask and every waiter it holds). */
@@ -142,6 +144,10 @@ const notFound = (id: string): FinError => finError("PLUGIN_NOT_FOUND", `${id} i
 
 const timedOut = (plugin: string, surface: string): FinError =>
   finError("PLUGIN_TIMEOUT", `${plugin}'s surface ${surface} did not render within ${UI_RENDER_TIMEOUT_S} s`, { name: `${plugin}:${surface}`, surface, timeoutS: UI_RENDER_TIMEOUT_S }, "Its plugin is too slow to show this surface; try again, or turn the plugin off for this project.");
+
+/** A reveal whose plugin was updated or reinstalled since its checks: not opened (8K Task 9). */
+export const pluginChanged = (plugin: string, surface: string): FinError =>
+  finError("CONFLICT", `${plugin} changed while its surface ${surface} was being revealed; nothing was shown`, { reason: "pluginChanged", name: `plugin:${plugin}/reveal:${surface}`, why: "its installed version or files changed since the reveal was checked" }, "Reveal it again.");
 
 const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(Effect.result(e));
 
@@ -260,7 +266,7 @@ export function makeUiRender(d: UiRenderDeps) {
         return { ok: false, error: finError("INTERNAL", "the render's document is gone", { job: done.id }) };
       }
       // Kept only while its context is still the one its viewer asked last.
-      states.set(a.key, doc.state);
+      states.set(a.key, doc.state, a.asked);
       report(a, "ok", started);
       return { ok: true, state: doc.state };
     }
@@ -389,11 +395,16 @@ export function makeUiRender(d: UiRenderDeps) {
     });
   };
 
-  /** `plugin.ui.render` for `principal` (who views the surface); `args`: the ids of the reveal it opens, checked (8K Task 9). */
-  const render = (principal: Principal, req: PluginUiRenderRequest, opts: { readonly args?: RevealArgs } = {}): Effect.Effect<PluginUiRenderResult, FinError> =>
+  /**
+   * `plugin.ui.render` for `principal` (who views the surface). For an opened reveal (8K Task 9):
+   * `args`, its checked ids, and `checked`, the plugin version and tree its checks read: any
+   * other installed now is refused (`CONFLICT {reason: pluginChanged}`), never rendered.
+   */
+  const render = (principal: Principal, req: PluginUiRenderRequest, opts: { readonly args?: RevealArgs; readonly checked?: Pick<InstalledFull, "version" | "treeHash"> } = {}): Effect.Effect<PluginUiRenderResult, FinError> =>
     Effect.gen(function* () {
       const row = d.installed(req.plugin);
       if (row === undefined || !row.enabled || row.state !== "active") return yield* Effect.fail(notFound(req.plugin));
+      if (opts.checked !== undefined && (row.version !== opts.checked.version || row.treeHash !== opts.checked.treeHash)) return yield* Effect.fail(pluginChanged(row.id, req.surface));
       if (d.offer !== undefined) yield* d.offer(req.projectId, row.id);
       const { surface } = yield* found(req.plugin, req.surface);
       // Host context alone: nothing to render.
@@ -406,8 +417,8 @@ export function makeUiRender(d: UiRenderDeps) {
       const key = stateKey(parts, opts.args === undefined ? context : { ...context, "#reveal": opts.args });
       if (states.has(key)) return { documentJson: JSON.stringify(states.get(key)) };
       // Only the latest context's state is served (fc §5.4): another context's goes.
-      states.supersede(key);
-      const r = yield* Effect.promise(() => schedule({ principal, row, surface, rights, parts, context, args: opts.args, key }));
+      const asked = states.supersede(key);
+      const r = yield* Effect.promise(() => schedule({ principal, row, surface, rights, parts, context, args: opts.args, key, asked }));
       return r.ok ? { documentJson: JSON.stringify(r.state) } : yield* Effect.fail(r.error);
     });
 

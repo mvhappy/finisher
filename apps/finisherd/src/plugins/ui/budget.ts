@@ -4,7 +4,8 @@
 // and `NOTICE_PER_MINUTE` a minute. Each window slides. A call over budget is dropped and
 // counted (`dropped`), and its caller is told when the oldest call in the way leaves the window
 // (`retryAfterMs`). A check takes the budget in the same synchronous step, so concurrent calls
-// never both pass. Kept in memory only.
+// never both pass; a call may `peek` first, before its costly checks (a call refused there is
+// dropped and counted the same, a call that fits takes nothing yet). Kept in memory only.
 
 /** `ui.state.set` calls a second, per surface (`fin_plugin_api::protocol::ui_calls`). */
 export const STATE_SET_PER_SECOND = 4;
@@ -27,8 +28,8 @@ const NOTICE: readonly Window[] = [
 export interface UiBudgets {
   /** Takes one of `plugin`'s `surface` state sets; the wait before the next one may pass when over budget. */
   stateSet(plugin: string, surface: string): number | undefined;
-  /** Takes one of `plugin`'s notices (a toast or a reveal); the wait when over budget. */
-  notice(plugin: string): number | undefined;
+  /** Takes one of `plugin`'s notices (a toast or a reveal); the wait when over budget. `peek`: takes nothing when it fits. */
+  notice(plugin: string, peek?: boolean): number | undefined;
   /** How many of `plugin`'s calls were dropped over budget. */
   dropped(plugin: string): number;
 }
@@ -39,7 +40,7 @@ export function makeUiBudgets(o: { readonly clock?: () => number } = {}): UiBudg
   const taken = new Map<string, number[]>();
   const drops = new Map<string, number>();
 
-  const take = (plugin: string, key: string, windows: readonly Window[]): number | undefined => {
+  const take = (plugin: string, key: string, windows: readonly Window[], peek = false): number | undefined => {
     const now = clock();
     const longest = Math.max(...windows.map((w) => w.ms));
     const times = (taken.get(key) ?? []).filter((t) => t > now - longest);
@@ -55,14 +56,15 @@ export function makeUiBudgets(o: { readonly clock?: () => number } = {}): UiBudg
       drops.set(plugin, (drops.get(plugin) ?? 0) + 1);
       return wait;
     }
-    times.push(now);
-    taken.set(key, times);
+    if (!peek) times.push(now);
+    if (times.length === 0) taken.delete(key);
+    else taken.set(key, times);
     return undefined;
   };
 
   return {
     stateSet: (plugin, surface) => take(plugin, JSON.stringify(["state", plugin, surface]), STATE_SET),
-    notice: (plugin) => take(plugin, JSON.stringify(["notice", plugin]), NOTICE),
+    notice: (plugin, peek) => take(plugin, JSON.stringify(["notice", plugin]), NOTICE, peek === true),
     dropped: (plugin) => drops.get(plugin) ?? 0,
   };
 }

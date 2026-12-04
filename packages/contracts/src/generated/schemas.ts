@@ -1277,7 +1277,7 @@ export const RevealArgSchema = Schema.Union([Schema.String, Schema.mutable(Schem
 export const revealArgMatches: Same<typeof RevealArgSchema.Type, T.RevealArg> = true;
 export const RevealModeSchema = Schema.Literals(["open", "suggest"]);
 export const revealModeMatches: Same<typeof RevealModeSchema.Type, T.RevealMode> = true;
-export const UiOriginSchema = Schema.Literals(["person", "agent"]);
+export const UiOriginSchema = Schema.Literals(["person", "agent", "other"]);
 export const uiOriginMatches: Same<typeof UiOriginSchema.Type, T.UiOrigin> = true;
 export const PluginUiStreamItemSchema = Schema.Union([Schema.Struct({
   kind: Schema.Literal("toast"),

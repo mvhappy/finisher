@@ -69,19 +69,32 @@ export interface UiStates {
   /** The state kept under `key` (`undefined`: none, or its viewer's latest context is another), now the most recently used. */
   get(key: string): unknown;
   has(key: string): boolean;
-  /** Keeps `state` as `key`'s viewer's one state, only while `key` is its viewer's latest ask (`supersede`): a stale render's, or one whose viewer's marker was evicted meanwhile, is not kept. */
-  set(key: string, state: unknown): void;
-  /** `key` is its viewer's latest ask: another context's state goes, and a render of another context ending later is not kept. */
-  supersede(key: string): void;
+  /**
+   * Keeps `state` as `key`'s viewer's one state, only while `key` is its viewer's latest ask
+   * (`supersede`): a stale render's, or one whose viewer's marker was evicted meanwhile, is not
+   * kept; nor a render asked (`asked`, `supersede`'s answer) before the plugin last `put` one.
+   */
+  set(key: string, state: unknown, asked?: number): void;
+  /** `key` is its viewer's latest ask: another context's state goes, and a render of another context ending later is not kept. Answers the ask's sequence number (`set`'s `asked`). */
+  supersede(key: string): number;
   /** `ui.state.set`: `state` is the viewer's (`viewerKey`) for the context it asked last, or the next it asks. */
   put(viewer: string, state: unknown): void;
   readonly size: () => number;
 }
 
+/** A viewer's entry: the key it asked last, its kept state (only ever that key's), and when the plugin last put one. */
+interface Entry {
+  want: string;
+  doc?: { readonly key: string; readonly state: unknown };
+  /** The sequence number of the last `put`: a render asked before it is not kept. */
+  put?: number;
+}
+
 export function makeUiStates(keep = UI_STATES_KEPT): UiStates {
-  /** Per viewer: the key it asked last, and its kept state (only ever that key's). */
-  const kept = new Map<string, { want: string; doc?: { readonly key: string; readonly state: unknown } }>();
-  const touch = (viewer: string, e: { want: string; doc?: { readonly key: string; readonly state: unknown } }): void => {
+  const kept = new Map<string, Entry>();
+  /** Asks and puts, in order. */
+  let seq = 0;
+  const touch = (viewer: string, e: Entry): void => {
     kept.delete(viewer);
     kept.set(viewer, e);
     while (kept.size > keep) kept.delete(kept.keys().next().value as string);
@@ -93,7 +106,7 @@ export function makeUiStates(keep = UI_STATES_KEPT): UiStates {
       if (e?.doc === undefined) return undefined;
       // A put state answers the viewer's first ask, which it is then bound to.
       if (e.doc.key === anyContext(viewer)) {
-        touch(viewer, { want: key, doc: { key, state: e.doc.state } });
+        touch(viewer, { want: key, doc: { key, state: e.doc.state }, ...(e.put === undefined ? {} : { put: e.put }) });
         return e.doc.state;
       }
       if (e.doc.key !== key) return undefined;
@@ -105,22 +118,25 @@ export function makeUiStates(keep = UI_STATES_KEPT): UiStates {
       const doc = kept.get(viewer)?.doc;
       return doc !== undefined && (doc.key === key || doc.key === anyContext(viewer));
     },
-    set(key, state) {
+    set(key, state, asked = Number.POSITIVE_INFINITY) {
       const viewer = viewerOf(key);
       const e = kept.get(viewer);
       // Every render's ask supersedes first, so no marker means it was evicted: the viewer may have asked another context since.
       if (e?.want !== key) return;
-      touch(viewer, { want: key, doc: { key, state } });
+      // The plugin set a newer state after this render was asked: the render's is older.
+      if (e.put !== undefined && e.put > asked) return;
+      touch(viewer, { want: key, doc: { key, state }, ...(e.put === undefined ? {} : { put: e.put }) });
     },
     supersede(key) {
+      const n = ++seq;
       const viewer = viewerOf(key);
       const e = kept.get(viewer);
-      if (e?.want === key) return;
-      touch(viewer, { want: key });
+      if (e?.want !== key) touch(viewer, { want: key });
+      return n;
     },
     put(viewer, state) {
       const key = kept.get(viewer)?.want ?? anyContext(viewer);
-      touch(viewer, { want: key, doc: { key, state } });
+      touch(viewer, { want: key, doc: { key, state }, put: ++seq });
     },
     size: () => [...kept.values()].filter((e) => e.doc !== undefined).length,
   };

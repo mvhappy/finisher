@@ -6,8 +6,9 @@
 // its viewers to look. A reveal's arguments are checked for shape by `fin-plugin-api`'s own type
 // (ids only: `INVALID_REQUEST {reason: revealArgs}`), and an agent's reveal is held to the plugin
 // it was decided on (`egress-authorization.ts` `drift`: `CONFLICT {reason: pluginChanged}`).
-// A connection is `<transport>:<client id>`: one subscription per connection and project, which
-// `update` moves and the connection's close ends.
+// A connection is `<transport>:<client id>`: its subscriptions on a project are what `update`
+// moves, its close ends them, and it holds at most `UI_STREAMS_PER_CONNECTION` (`INVALID_REQUEST
+// {reason: tooManyStreams}` past them).
 import { FinError, type Principal, RULE_WHO } from "@finisher/contracts";
 import type { PluginUiRenderRequest, PluginUiRenderResult, PluginUiStreamItem, PluginUiSubscribeRequest, RevealArg } from "@finisher/core-types";
 import { decodePluginCall } from "@finisher/fin-node";
@@ -18,7 +19,7 @@ import type { Connections } from "../../connections.ts";
 import { finError } from "../../errors.ts";
 import { ANONYMOUS } from "../../principal.ts";
 import type { UiService } from "./service.ts";
-import { UI_STREAM_BUFFER } from "./subscribe.ts";
+import { UI_STREAM_BUFFER, UI_STREAMS_PER_CONNECTION } from "./subscribe.ts";
 
 /** A reveal's arguments: name → an id or ids (`fin_plugin_api` `RevealArgs`). */
 type RevealArgs = Readonly<Record<string, RevealArg>>;
@@ -106,10 +107,11 @@ export function uiCallHandlers(d: UiCallHandlerDeps) {
         if (conn === undefined || clientId === undefined) return Stream.die(new Error("plugin.ui.subscribe has no connection"));
         return Stream.unwrap(
           Effect.map(s.resolveBranch(payload.projectId, payload.branch), (branch) =>
-            Stream.callback<PluginUiStreamItem>(
+            Stream.callback<PluginUiStreamItem, FinError>(
               (queue) =>
                 Effect.gen(function* () {
                   const off = s.hub.add({ conn, projectId: payload.projectId, branch, who: { kind: p.kind, id: p.id }, principal: () => d.connections.get(clientId)?.principal, push: (i) => void Queue.offerUnsafe(queue, i) });
+                  if (off === undefined) return yield* Effect.fail(finError("INVALID_REQUEST", `a connection watches at most ${UI_STREAMS_PER_CONNECTION} plugin UI streams`, { reason: "tooManyStreams", limit: UI_STREAMS_PER_CONNECTION }, "Close a stream this connection no longer reads, or move one with plugin.ui.subscribe.update."));
                   yield* Effect.addFinalizer(() => Effect.sync(off));
                 }),
               { bufferSize: UI_STREAM_BUFFER, strategy: "sliding" },
@@ -137,8 +139,8 @@ export function uiCallHandlers(d: UiCallHandlerDeps) {
       if (s === undefined) return Effect.fail(unavailable());
       const conn = connOf(options);
       if (conn === undefined) return Effect.fail(finError("NOT_FOUND", "there is no such reveal to open", { kind: "reveal", id: req.reveal }));
-      return Effect.flatMap(s.notices.open(conn, p, req.reveal, { projectId: req.projectId, branch: req.branch ?? "main", plugin: req.plugin, surface: req.surface }), (args) =>
-        s.render.render(p, req, Object.keys(args).length === 0 ? {} : { args }),
+      return Effect.flatMap(s.notices.open(conn, p, req.reveal, { projectId: req.projectId, branch: req.branch ?? "main", plugin: req.plugin, surface: req.surface }), ({ args, checked }) =>
+        s.render.render(p, req, Object.keys(args).length === 0 ? { checked } : { args, checked }),
       );
     },
   };
