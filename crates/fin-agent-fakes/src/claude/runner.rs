@@ -39,6 +39,8 @@ enum Ev {
     Control(String),
     /// An interrupt ended the open turn.
     Interrupted,
+    /// An SDK server's handshake moved on, during `mcp_wait` only (it re-checks at once).
+    Mcp,
     Timeout,
     Eof,
 }
@@ -116,6 +118,8 @@ struct Runner {
     pending: VecDeque<Value>,
     started: bool,
     init_sent: bool,
+    /// `mcp_wait` is running: a handshake answer ends `next` (every other wait reads past it).
+    wake_on_mcp: bool,
     turn_open: bool,
     /// An interrupt ended the turn: its remaining steps are skipped.
     interrupted: bool,
@@ -213,6 +217,7 @@ impl Runner {
             pending: VecDeque::new(),
             started: false,
             init_sent: false,
+            wake_on_mcp: false,
             turn_open: false,
             interrupted: false,
             eof: false,
@@ -312,7 +317,7 @@ impl Runner {
                     json!({"requestId": v["response"]["request_id"], "subtype": v["response"]["subtype"], "raw": raw}),
                 );
                 if self.mcp_answer(&v) {
-                    None
+                    self.wake_on_mcp.then_some(Ev::Mcp)
                 } else {
                     Some(Ev::Answer(v, raw))
                 }
