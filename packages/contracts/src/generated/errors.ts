@@ -9138,7 +9138,6 @@ export interface WorkflowChanged {
    * Qualified workflow id whose content changed from its pin.
    */
   id: string;
-  project?: string | null;
 }
 /**
  * `WORKFLOW_NOT_ENABLED` (fc §3.9, §9; plan 8L Task 11, Tasks 14–16): a workflow trigger is not
@@ -9150,7 +9149,6 @@ export interface WorkflowChanged {
  */
 export interface WorkflowNotEnabled {
   id?: string | null;
-  project?: string | null;
   reason?: string | null;
 }
 /**
@@ -9165,10 +9163,6 @@ export interface WorkflowStepFailed {
    * Underlying error code returned by the step.
    */
   code: string;
-  /**
-   * Command name of the step that failed, when reported.
-   */
-  run?: string | null;
   /**
    * 0-based index of the step that failed.
    */
@@ -9186,10 +9180,6 @@ export interface WorkflowUnknown {
    * Qualified workflow id (`@publisher/name:<workflow>`), when given.
    */
   id?: string | null;
-  /**
-   * Workflow name as requested, when given.
-   */
-  workflow?: string | null;
 }
 /**
  * `WORKSPACE_FULL`: the session's workspace would hold `used` bytes, past its `limit`.
@@ -13781,24 +13771,20 @@ export const WorkerUnavailableSchema = Schema.Struct({
 export const workerUnavailableMatches: Same<typeof WorkerUnavailableSchema.Type, WorkerUnavailable> = true;
 export const WorkflowChangedSchema = Schema.Struct({
   id: Schema.String,
-  project: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const workflowChangedMatches: Same<typeof WorkflowChangedSchema.Type, WorkflowChanged> = true;
 export const WorkflowNotEnabledSchema = Schema.Struct({
   id: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  project: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const workflowNotEnabledMatches: Same<typeof WorkflowNotEnabledSchema.Type, WorkflowNotEnabled> = true;
 export const WorkflowStepFailedSchema = Schema.Struct({
   code: Schema.String,
-  run: Schema.optionalKey(Schema.NullOr(Schema.String)),
   step: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
 export const workflowStepFailedMatches: Same<typeof WorkflowStepFailedSchema.Type, WorkflowStepFailed> = true;
 export const WorkflowUnknownSchema = Schema.Struct({
   id: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  workflow: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const workflowUnknownMatches: Same<typeof WorkflowUnknownSchema.Type, WorkflowUnknown> = true;
 export const WorkspaceFullSchema = Schema.Struct({

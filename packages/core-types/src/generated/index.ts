@@ -1857,6 +1857,14 @@ export type CommandAudience = "agent" | "ui";
  */
 export type CommandInput = "none" | "selection";
 /**
+ * The typed id kind a workflow step output may carry (fc §3.9, plan 8L Decision 10): only
+ * server-resolved ids flow between steps, never free text or arbitrary plugin data.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "OutputIdKind".
+ */
+export type OutputIdKind = "branch" | "item" | "asset" | "job";
+/**
  * What a command returns, at most one envelope line (1 MiB). `tx` is committed by the host
  * under the invoker with `baseRev = rev` and `via` set by the host only; plugins propose,
  * fin-core decides (spec §2.5).
@@ -3575,14 +3583,6 @@ export type OriginalState = "ok" | "missing" | "link" | "cloudOnly" | "escapes" 
  * via the `definition` "Os".
  */
 export type Os = "linux" | "macos" | "windows";
-/**
- * The typed id kind a workflow step output may carry (fc §3.9, plan 8L Decision 10): only
- * server-resolved ids flow between steps, never free text or arbitrary plugin data.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "OutputIdKind".
- */
-export type OutputIdKind = "branch" | "item" | "asset" | "job";
 /**
  * Where a parameter lives. An effect's paths are `<kind>.<param>`; on an item they are
  * addressed as `effects.<fx>.<param>`.
@@ -8682,6 +8682,11 @@ export interface CommandContribution {
    */
   name: string;
   /**
+   * Typed id outputs read from `data` by JSON pointer for workflow steps (fc §3.9, plan 8L
+   * Decision 10). Host feature `field:commands[].outputs`.
+   */
+  outputs?: CommandOutput[];
+  /**
    * Seconds, 1 to 60; 10 when absent.
    */
   timeoutS?: number;
@@ -8693,6 +8698,28 @@ export interface CommandContribution {
    * Whether the command returns a transaction (`project.write` for the invoker).
    */
   writes?: boolean;
+}
+/**
+ * One declared typed-id output of a plugin command (`commands[].outputs[]`, fc §3.9, plan 8L
+ * Decision 10): read from the command's returned `data` at RFC 6901 JSON pointer `pointer`,
+ * then resolved and reach-checked by the server before flowing into later workflow steps.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommandOutput".
+ */
+export interface CommandOutput {
+  /**
+   * Typed id kind (`branch | item | asset | job`) that the value at `pointer` must resolve to.
+   */
+  id: OutputIdKind;
+  /**
+   * `[a-z][a-zA-Z0-9_-]{0,63}`, unique within the command.
+   */
+  name: string;
+  /**
+   * Non-empty RFC 6901 JSON pointer into the command's `data` (e.g. `"/clipId"`).
+   */
+  pointer: string;
 }
 /**
  * A live alias's notice (`deprecated: {command, use}`, `fin`'s shape): `command` the full

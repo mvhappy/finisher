@@ -4512,6 +4512,13 @@
           "description": "`[a-z0-9][a-z0-9-]{0,63}`, unique in the plugin.",
           "type": "string"
         },
+        "outputs": {
+          "description": "Typed id outputs read from `data` by JSON pointer for workflow steps (fc §3.9, plan 8L\nDecision 10). Host feature `field:commands[].outputs`.",
+          "items": {
+            "$ref": "#/$defs/CommandOutput"
+          },
+          "type": "array"
+        },
         "timeoutS": {
           "description": "Seconds, 1 to 60; 10 when absent.",
           "format": "uint16",
@@ -4641,6 +4648,34 @@
           "type": "string"
         }
       ]
+    },
+    "CommandOutput": {
+      "additionalProperties": false,
+      "description": "One declared typed-id output of a plugin command (`commands[].outputs[]`, fc §3.9, plan 8L\nDecision 10): read from the command's returned `data` at RFC 6901 JSON pointer `pointer`,\nthen resolved and reach-checked by the server before flowing into later workflow steps.",
+      "properties": {
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/OutputIdKind"
+            }
+          ],
+          "description": "Typed id kind (`branch | item | asset | job`) that the value at `pointer` must resolve to."
+        },
+        "name": {
+          "description": "`[a-z][a-zA-Z0-9_-]{0,63}`, unique within the command.",
+          "type": "string"
+        },
+        "pointer": {
+          "description": "Non-empty RFC 6901 JSON pointer into the command's `data` (e.g. `\"/clipId\"`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "id",
+        "pointer"
+      ],
+      "type": "object"
     },
     "CommandRun": {
       "description": "A command run: the host has checked `args` against the command's schema and pinned `rev`\nto the head of `branch`. Decoded leniently (a field from a newer host is ignored).",

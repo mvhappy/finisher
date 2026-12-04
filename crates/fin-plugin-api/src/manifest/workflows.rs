@@ -11,10 +11,27 @@ use serde_json::Value;
 
 use crate::protocol::HookEvent;
 use crate::schema_subset::SchemaSubset;
+use crate::workflow::OutputIdKind;
 use crate::workflow::expr::WorkflowExpr;
 
 /// The most steps one workflow may declare (fc §6.4).
 pub const MAX_WORKFLOW_STEPS: usize = 32;
+/// The most declared typed-id outputs one plugin command may list (plan 8L Decision 10).
+pub const MAX_COMMAND_OUTPUTS: usize = 32;
+
+/// One declared typed-id output of a plugin command (`commands[].outputs[]`, fc §3.9, plan 8L
+/// Decision 10): read from the command's returned `data` at RFC 6901 JSON pointer `pointer`,
+/// then resolved and reach-checked by the server before flowing into later workflow steps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommandOutput {
+    /// `[a-z][a-zA-Z0-9_-]{0,63}`, unique within the command.
+    pub name: String,
+    /// Typed id kind (`branch | item | asset | job`) that the value at `pointer` must resolve to.
+    pub id: OutputIdKind,
+    /// Non-empty RFC 6901 JSON pointer into the command's `data` (e.g. `"/clipId"`).
+    pub pointer: String,
+}
 
 /// What happens when a workflow step fails (`on.fail`, default `stop`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]

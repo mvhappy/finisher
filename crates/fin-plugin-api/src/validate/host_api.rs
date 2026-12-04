@@ -20,8 +20,8 @@ use super::{Invalid, PackageFiles};
 use crate::contribution::ContributionKind;
 use crate::features::{
     ANALYZER_ARTIFACT_SCHEMA, ANALYZER_QUALIFIED_KIND, COMMAND_ALIASES, COMMAND_AUDIENCE,
-    COMMAND_CATEGORY, COMMAND_ICON, COMMAND_INPUT, DERIVED_FIELDS, FILE_PUBLISH, Feature,
-    FeatureId, HOOK_ON_TIMEOUT, LEGACY_MINORS, MODEL_LANGUAGES, PREVIEW, TEMPLATE_ENCODER,
+    COMMAND_CATEGORY, COMMAND_ICON, COMMAND_INPUT, COMMAND_OUTPUTS, DERIVED_FIELDS, FILE_PUBLISH,
+    Feature, FeatureId, HOOK_ON_TIMEOUT, LEGACY_MINORS, MODEL_LANGUAGES, PREVIEW, TEMPLATE_ENCODER,
     UI_SURFACE_REVEALABLE, host_features,
 };
 use crate::manifest::{AnalyzerInputs, FileDirection, Manifest};
@@ -81,6 +81,8 @@ fn uses_field(m: &Manifest, files: &dyn PackageFiles, f: Feature) -> bool {
         m.contributes.commands.iter().any(|c| c.icon.is_some())
     } else if f == COMMAND_INPUT {
         m.contributes.commands.iter().any(|c| c.input.is_some())
+    } else if f == COMMAND_OUTPUTS {
+        m.contributes.commands.iter().any(|c| c.outputs.is_some())
     } else if f == UI_SURFACE_REVEALABLE {
         m.contributes.ui.as_ref().is_some_and(|ui| {
             ui.surfaces

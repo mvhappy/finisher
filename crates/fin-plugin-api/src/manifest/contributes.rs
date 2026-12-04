@@ -17,7 +17,7 @@ use super::file_commands::FileCommandContribution;
 use super::id::PluginId;
 use super::slots::SlotContribution;
 use super::ui::UiContributions;
-use super::workflows::WorkflowContribution;
+use super::workflows::{CommandOutput, WorkflowContribution};
 use crate::contribution::ContributionKind;
 use crate::protocol::{HookEvent, HookOnTimeout};
 use crate::schema_subset::SchemaSubset;
@@ -168,6 +168,15 @@ pub struct CommandContribution {
     )]
     #[schemars(with = "CommandInput")]
     pub input: Option<CommandInput>,
+    /// Typed id outputs read from `data` by JSON pointer for workflow steps (fc §3.9, plan 8L
+    /// Decision 10). Host feature `field:commands[].outputs`.
+    #[serde(
+        default,
+        deserialize_with = "super::ui::not_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Vec<CommandOutput>")]
+    pub outputs: Option<Vec<CommandOutput>>,
 }
 
 impl CommandContribution {

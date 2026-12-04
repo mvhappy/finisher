@@ -2,6 +2,7 @@
 //! JSON expression form with its pure evaluator. No I/O.
 
 pub mod expr;
+pub mod steps;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

@@ -23662,12 +23662,6 @@
         "id": {
           "description": "Qualified workflow id whose content changed from its pin.",
           "type": "string"
-        },
-        "project": {
-          "type": [
-            "string",
-            "null"
-          ]
         }
       },
       "required": [
@@ -23680,12 +23674,6 @@
       "description": "`WORKFLOW_NOT_ENABLED` (fc §3.9, §9; plan 8L Task 11, Tasks 14–16): a workflow trigger is not\nenabled in the project, or cannot run because the enabler lost rights (`reason: enabler`) or\nread reach on the base (`reason: baseReach`).",
       "properties": {
         "id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "project": {
           "type": [
             "string",
             "null"
@@ -23708,13 +23696,6 @@
           "description": "Underlying error code returned by the step.",
           "type": "string"
         },
-        "run": {
-          "description": "Command name of the step that failed, when reported.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "step": {
           "description": "0-based index of the step that failed.",
           "format": "uint32",
@@ -23734,13 +23715,6 @@
       "properties": {
         "id": {
           "description": "Qualified workflow id (`@publisher/name:<workflow>`), when given.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "workflow": {
-          "description": "Workflow name as requested, when given.",
           "type": [
             "string",
             "null"

@@ -16,10 +16,16 @@ use serde_json::Value;
 
 use super::Invalid;
 use crate::content_ref::is_content_name;
-use crate::manifest::{MAX_WORKFLOW_STEPS, Manifest, PluginKind, WorkflowContribution};
+use crate::manifest::{
+    CommandContribution, MAX_COMMAND_OUTPUTS, MAX_WORKFLOW_STEPS, Manifest, PluginKind,
+    WorkflowContribution,
+};
 use crate::protocol::HookEvent;
 use crate::workflow::OutputIdKind;
 use crate::workflow::expr::{self, ExprProblem, ExprSchema, ExprType};
+use crate::workflow::steps::{
+    is_json_pointer, is_kernel_file_command, is_kernel_step, is_output_name, kernel_step_outputs,
+};
 
 const TRIGGER_EVENTS: &[HookEvent] = &[
     HookEvent::JobDone,
@@ -27,20 +33,62 @@ const TRIGGER_EVENTS: &[HookEvent] = &[
     HookEvent::PostRender,
 ];
 
-/// Seed kernel step outputs used in Task 11 before Task 12 adds the complete registry-checked
-/// `workflow::steps` table.
-fn seed_kernel_outputs(run: &str) -> &'static [(&'static str, OutputIdKind)] {
-    match run {
-        "branch.new" | "try" | "status" | "agent.spawn" => &[("branch", OutputIdKind::Branch)],
-        "clip.insert" | "image.insert" | "graphic.insert" | "item.insert" | "item.split"
-        | "caption.split" | "caption.merge" => &[("item", OutputIdKind::Item)],
-        "asset.hash" => &[("asset", OutputIdKind::Asset), ("job", OutputIdKind::Job)],
-        "asset.relink" | "media.probe" | "media.status" => &[("asset", OutputIdKind::Asset)],
-        "analysis.run" | "media.proxy" | "media.thumbs" | "media.pcm" | "media.wave" => {
-            &[("job", OutputIdKind::Job), ("asset", OutputIdKind::Asset)]
+/// Validates `commands[].outputs` (fc §3.9, plan 8L Task 12, Decision 10): at most
+/// [`MAX_COMMAND_OUTPUTS`] outputs, valid unique names, and valid RFC 6901 JSON pointers into
+/// `data`. The typed id kind (`branch | item | asset | job`) is enforced by [`OutputIdKind`].
+pub(super) fn check_command_outputs(c: &CommandContribution, base: &str, out: &mut Vec<Invalid>) {
+    let Some(outputs) = &c.outputs else { return };
+    let list_path = format!("{base}/outputs");
+    if outputs.len() > MAX_COMMAND_OUTPUTS {
+        out.push(
+            Invalid::manifest(
+                &list_path,
+                "tooManyCommandOutputs",
+                format!(
+                    "command {} declares {} outputs; at most {MAX_COMMAND_OUTPUTS}",
+                    c.name,
+                    outputs.len()
+                ),
+            )
+            .with("count", outputs.len())
+            .with("max", MAX_COMMAND_OUTPUTS),
+        );
+    }
+    let mut seen = BTreeSet::new();
+    for (j, o) in outputs.iter().enumerate() {
+        let item = format!("{list_path}/{j}");
+        if !is_output_name(&o.name) {
+            out.push(Invalid::manifest(
+                &format!("{item}/name"),
+                "commandOutputName",
+                format!(
+                    "{:?} is not a command output name [a-z][a-zA-Z0-9_-]{{0,63}}",
+                    o.name
+                ),
+            ));
+        } else if !seen.insert(o.name.as_str()) {
+            out.push(
+                Invalid::manifest(
+                    &format!("{item}/name"),
+                    "duplicateCommandOutput",
+                    format!("output {} of command {} is listed twice", o.name, c.name),
+                )
+                .with("name", o.name.as_str()),
+            );
         }
-        "library.scan" | "job.show" | "job.cancel" => &[("job", OutputIdKind::Job)],
-        _ => &[],
+        if !is_json_pointer(&o.pointer) {
+            out.push(
+                Invalid::manifest(
+                    &format!("{item}/pointer"),
+                    "commandOutputPointer",
+                    format!(
+                        "{:?} is not a non-empty RFC 6901 JSON pointer (must start with '/' with valid ~0/~1 escapes)",
+                        o.pointer
+                    ),
+                )
+                .with("pointer", o.pointer.as_str()),
+            );
+        }
     }
 }
 
@@ -246,7 +294,7 @@ fn check_step_run(
             );
             return outputs;
         }
-        if !m.contributes.commands.iter().any(|c| c.name == cmd_name) {
+        let Some(cmd) = m.contributes.commands.iter().find(|c| c.name == cmd_name) else {
             out.push(
                 Invalid::manifest(
                     path,
@@ -255,30 +303,41 @@ fn check_step_run(
                 )
                 .with("command", run),
             );
+            return outputs;
+        };
+        for o in cmd.outputs.iter().flatten() {
+            outputs.insert(o.name.clone(), o.id);
         }
         return outputs;
     }
 
-    // Kernel command name.
-    let syntax_ok = !run.is_empty()
-        && run.len() <= 64
-        && run.as_bytes()[0].is_ascii_lowercase()
-        && run
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b".-".contains(&b));
-    if !syntax_ok {
+    // Kernel command name: file commands and client-side / unknown commands are refused.
+    if is_kernel_file_command(run) {
         out.push(
             Invalid::manifest(
                 path,
-                "stepCommand",
-                format!("{run:?} is not a valid kernel command name"),
+                "fileCommandStep",
+                format!("file command {run:?} cannot be a workflow step"),
+            )
+            .with("command", run),
+        );
+        return outputs;
+    }
+    if !is_kernel_step(run) {
+        out.push(
+            Invalid::manifest(
+                path,
+                "unknownKernelStep",
+                format!(
+                    "{run:?} is not a server-side kernel workflow step (client-side commands with path arguments and client-only commands are not steps)"
+                ),
             )
             .with("command", run),
         );
         return outputs;
     }
 
-    for &(k, kind) in seed_kernel_outputs(run) {
+    for &(k, kind) in kernel_step_outputs(run) {
         outputs.insert(k.to_owned(), kind);
     }
     outputs

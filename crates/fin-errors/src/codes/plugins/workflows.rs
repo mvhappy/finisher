@@ -15,9 +15,6 @@ pub struct WorkflowUnknown {
     /// Qualified workflow id (`@publisher/name:<workflow>`), when given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
-    /// Workflow name as requested, when given.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workflow: Option<String>,
 }
 
 impl Details for WorkflowUnknown {
@@ -33,9 +30,6 @@ pub struct WorkflowStepFailed {
     pub step: u32,
     /// Underlying error code returned by the step.
     pub code: String,
-    /// Command name of the step that failed, when reported.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub run: Option<String>,
 }
 
 impl Details for WorkflowStepFailed {
@@ -50,8 +44,6 @@ impl Details for WorkflowStepFailed {
 pub struct WorkflowNotEnabled {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub project: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
@@ -68,8 +60,6 @@ impl Details for WorkflowNotEnabled {
 pub struct WorkflowChanged {
     /// Qualified workflow id whose content changed from its pin.
     pub id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub project: Option<String>,
 }
 
 impl Details for WorkflowChanged {

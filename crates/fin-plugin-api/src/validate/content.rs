@@ -372,6 +372,7 @@ fn commands(m: &Manifest, out: &mut Vec<Invalid>) {
                 );
             }
         }
+        super::workflows::check_command_outputs(c, &base, out);
     }
 }
 

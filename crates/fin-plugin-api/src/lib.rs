@@ -52,14 +52,14 @@ pub use lenient::Lenient;
 pub use licence::{LicenceClass, classify};
 pub use manifest::{
     AnalyzerContribution, COMMAND_CATEGORIES, CaptionStyleContribution, CommandAlias,
-    CommandAliasState, CommandAudience, CommandContribution, CommandInput, Contributes,
-    FileCommandContribution, FileDirection, FontCatalogContribution, FormatTemplateContribution,
-    HookContribution, IdError, LOCAL_SERVER_PACK, LOCAL_USER_PACK, MANIFEST_FILE,
-    MAX_COMMAND_ALIASES, Manifest, ModelFile, ModelRef, Platform, PluginFilter, PluginId,
-    PluginKind, ProfileContribution, Publisher, Runtime, SettingContribution, SettingScope,
-    SettingType, SlotContribution, SlotOn, SuggestionContribution, WorkflowContribution,
-    WorkflowFailPolicy, WorkflowStep, WorkflowStepOn, WorkflowTrigger, WorkflowTriggerBase,
-    is_command_category,
+    CommandAliasState, CommandAudience, CommandContribution, CommandInput, CommandOutput,
+    Contributes, FileCommandContribution, FileDirection, FontCatalogContribution,
+    FormatTemplateContribution, HookContribution, IdError, LOCAL_SERVER_PACK, LOCAL_USER_PACK,
+    MANIFEST_FILE, MAX_COMMAND_ALIASES, Manifest, ModelFile, ModelRef, Platform, PluginFilter,
+    PluginId, PluginKind, ProfileContribution, Publisher, Runtime, SettingContribution,
+    SettingScope, SettingType, SlotContribution, SlotOn, SuggestionContribution,
+    WorkflowContribution, WorkflowFailPolicy, WorkflowStep, WorkflowStepOn, WorkflowTrigger,
+    WorkflowTriggerBase, is_command_category,
 };
 pub use model_info::{ModelChoiceEvent, ModelEvent, ModelInfo, ModelState};
 pub use permission::{

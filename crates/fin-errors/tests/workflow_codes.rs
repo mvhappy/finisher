@@ -35,16 +35,11 @@ fn workflow_details_are_typed() {
 
     ok("WORKFLOW_UNKNOWN", json!({}));
     ok("WORKFLOW_UNKNOWN", json!({ "id": "@acme/tools:auto" }));
-    ok("WORKFLOW_UNKNOWN", json!({ "workflow": "auto" }));
     bad("WORKFLOW_UNKNOWN", json!({ "unknown": 1 }));
 
     ok(
         "WORKFLOW_STEP_FAILED",
         json!({ "step": 2, "code": "APPROVAL_REQUIRED" }),
-    );
-    ok(
-        "WORKFLOW_STEP_FAILED",
-        json!({ "step": 0, "code": "CONFLICT", "run": "branch.new" }),
     );
     bad("WORKFLOW_STEP_FAILED", json!({ "step": 0 }));
     bad("WORKFLOW_STEP_FAILED", json!({ "code": "CONFLICT" }));
@@ -57,15 +52,11 @@ fn workflow_details_are_typed() {
     ok("WORKFLOW_NOT_ENABLED", json!({ "reason": "enabler" }));
     ok(
         "WORKFLOW_NOT_ENABLED",
-        json!({ "id": "@acme/tools:auto", "project": "p1", "reason": "baseReach" }),
+        json!({ "id": "@acme/tools:auto", "reason": "baseReach" }),
     );
     bad("WORKFLOW_NOT_ENABLED", json!({ "extra": true }));
 
     ok("WORKFLOW_CHANGED", json!({ "id": "@acme/tools:auto" }));
-    ok(
-        "WORKFLOW_CHANGED",
-        json!({ "id": "@acme/tools:auto", "project": "p1" }),
-    );
     bad("WORKFLOW_CHANGED", json!({}));
     bad(
         "WORKFLOW_CHANGED",

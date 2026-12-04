@@ -40,8 +40,8 @@ pub use runtime::{Platform, Runtime};
 pub use slots::{MAX_SLOT_BYTES, SlotContribution, SlotOn};
 pub use ui::{UiContributions, UiOverlays, UiSurfaces};
 pub use workflows::{
-    MAX_WORKFLOW_STEPS, WorkflowContribution, WorkflowFailPolicy, WorkflowStep, WorkflowStepOn,
-    WorkflowTrigger, WorkflowTriggerBase,
+    CommandOutput, MAX_COMMAND_OUTPUTS, MAX_WORKFLOW_STEPS, WorkflowContribution,
+    WorkflowFailPolicy, WorkflowStep, WorkflowStepOn, WorkflowTrigger, WorkflowTriggerBase,
 };
 
 use crate::contribution::ContributionKind;
