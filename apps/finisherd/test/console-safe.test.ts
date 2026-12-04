@@ -81,8 +81,10 @@ describe("the approval screen", () => {
     expect(copyleft).toBe(true);
     for (const line of lines) expect(line, line).not.toMatch(BAD);
     const text = lines.join("\n");
-    expect(text).toContain("Codec backend av[2J]0;pwn31mevil: MIT OR GPL-3.0-only[2J]0;pwn31mevil (copyleft)");
-    expect(text).toContain("Licence: MIT (copyleft) through codec backend av[2J]0;pwn31mevil (MIT OR GPL-3.0-only[2J]0;pwn31mevil)");
+    // Each hostile character shown escaped (`safe`, pinned above), never passed on.
+    const h = safe(HOSTILE);
+    expect(text).toContain(`Codec backend av${h}: MIT OR GPL-3.0-only${h} (copyleft)`);
+    expect(text).toContain(`Licence: MIT (copyleft) through codec backend av${h} (MIT OR GPL-3.0-only${h})`);
   });
 
   test("listings_info_and_registry_lines_are_plain", () => {
