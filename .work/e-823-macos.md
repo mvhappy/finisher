@@ -22,4 +22,4 @@
 - Owed, no host/owner: D31-minimum row; row 10 owner uploads + Safari; row 4 VFR/edit-listed owner fixtures; row 11 CI; Linux row 8 SMB.
 
 ## Last verification
-- 2026-12-04 21:58 CET (Mac child, e-1114-aac-mix): audio_toolbox_stack + toolbox tests, fin-workers audio 51/51, media 48/48, fin-codecs clippy clean. Full suites/gates on e67132ae8 running on the Mac.
+- 2026-12-04 22:45 CET Mac at 726d0a322: clippy fin-codecs+fin-workers clean; fin-codecs 382/0/3ign; fin-workers (SERVER=1) 634/0/5ign; pnpm gates 65/65 (check-test-waits fixed 726d0a322). AT decoder thread +3.7 us/packet. FIN_REQUIRE_MEDIA=1 rerun pending.
