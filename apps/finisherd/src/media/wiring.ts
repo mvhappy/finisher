@@ -215,7 +215,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
   const exportsSwept =
     serverData === undefined
       ? undefined
-      : sweepExportTemporaries(serverData).then(
+      : sweepExportTemporaries(serverData, undefined, { left: (path) => log(`finisherd: an export's recorded removal left ${path}: another file than the one it placed is there`) }).then(
           (removed) => removed.length > 0 && log(`finisherd: removed ${removed.length} export commit temporar${removed.length === 1 ? "y" : "ies"} a stopped server left`),
           (e: unknown) => log(`finisherd: the export temporaries sweep failed: ${e instanceof Error ? e.message : String(e)}`),
         );

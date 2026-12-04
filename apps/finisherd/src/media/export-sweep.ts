@@ -5,8 +5,8 @@
 
 import { hostname } from "node:os";
 import { dirname } from "node:path";
-import { sweepExportTemps } from "@finisher/fin-node";
-import { readExportRecord } from "./destination.ts";
+import { pluginFileRemove, sweepExportTemps } from "@finisher/fin-node";
+import { dropExports, type ExportRecordEntry, readExportRecord } from "./destination.ts";
 import { ORIGINAL_FS } from "./original-fs.ts";
 
 const errno = (e: unknown): unknown => (e as { code?: unknown }).code;
@@ -25,6 +25,8 @@ function pidAlive(pid: number): boolean {
 /** Test seams of the sweep: `removing` runs before the removals in a recorded folder. */
 export interface SweepSeams {
   removing?(dir: string): void | Promise<void>;
+  /** Told each file a recorded removal left because another file is there (`pluginFileRemove`'s `other`). */
+  left?(path: string): void;
 }
 
 /**
@@ -38,19 +40,38 @@ export interface SweepSeams {
  * listed and removed relative to the folder's handle (#939 review round 4): a link on the way
  * since (an agent's swap in its own workspace) or a changed root removes nothing, and no removal
  * is by path.
+ *
+ * A file export's entries (#942 review round 3) are narrower: one with a `nonce` removes only the
+ * temporary of that nonce (a name no one could know before it was recorded), never a name of the
+ * temporaries' form at large; one with an `id` removes `path` itself only while it is a regular
+ * file of that identity with the recorded size and hash (`pluginFileRemove`), and is dropped once
+ * that settles (removed, gone, or another file's: left, and told to `seams.left`). An I/O error
+ * keeps it for the next start.
  */
 export async function sweepExportTemporaries(serverData: string, alive: (pid: number) => boolean = pidAlive, seams: SweepSeams = {}): Promise<string[]> {
   const removed: string[] = [];
   const seen = new Set<string>();
   const here = hostname();
-  for (const { path, host, pid, root, rootId } of await readExportRecord(serverData)) {
-    const key = `${pid}:${path}:${root ?? ""}:${rootId ?? ""}`;
+  const settled = new Set<ExportRecordEntry>();
+  for (const entry of await readExportRecord(serverData)) {
+    const { path, host, pid, root, rootId, nonce, id } = entry;
+    const key = `${pid}:${path}:${root ?? ""}:${rootId ?? ""}:${nonce ?? ""}:${id ?? ""}`;
     if (host !== here || seen.has(key) || alive(pid)) continue;
     seen.add(key);
     const dir = dirname(path);
     try {
       await seams.removing?.(dir);
-      const opts = root === undefined ? undefined : { confineRoot: root, ...(rootId === undefined ? {} : { confineRootId: rootId }) };
+      if (id !== undefined) {
+        // Only beneath a recorded root: a removal is always confined.
+        if (root === undefined || rootId === undefined) continue;
+        // Never by identity alone (an identity is reused once its file is gone): no content recorded, nothing removed.
+        const r = entry.bytes === undefined || entry.blake3 === undefined ? "other" : await ORIGINAL_FS.call(dir, () => pluginFileRemove(root, rootId, path, id, { bytes: entry.bytes!, blake3: entry.blake3! }));
+        if (r === "removed") removed.push(path);
+        if (r === "other") seams.left?.(path);
+        settled.add(entry);
+        continue;
+      }
+      const opts = root === undefined && nonce === undefined ? undefined : { ...(root === undefined ? {} : { confineRoot: root }), ...(rootId === undefined ? {} : { confineRootId: rootId }), ...(nonce === undefined ? {} : { nonce }) };
       // The destination's folder is the user's (a share, a NAS): under the shared limiter (#218).
       const swept = await ORIGINAL_FS.call(dir, () => sweepExportTemps(path, pid, opts));
       removed.push(...swept);
@@ -58,5 +79,6 @@ export async function sweepExportTemporaries(serverData: string, alive: (pid: nu
       // Gone, refused (a link on the way, a changed root), or not ours to remove: left, and listed by Task 23's residual.
     }
   }
+  if (settled.size > 0) await dropExports(serverData, (e) => [...settled].some((s) => s.job === e.job && s.path === e.path && s.id === e.id)).catch(() => undefined);
   return removed;
 }

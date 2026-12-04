@@ -522,7 +522,7 @@ describe("plugin.file export", () => {
       expect(errorOf(await d.call(false))).toMatchObject({ code: "FILE_OUTPUT_INVALID", details: { file: "b.vtt", reason: "changed" } });
       expect(r.ls(EXPORTS)).toEqual([]);
       // The 2nd of 3 first moves (the copies out of `out/`) refused alike: no stage stays.
-      r.hooks.refuse = (step, to) => (step === "stage" && to.includes("-1.fin-export") ? "noSpace" : undefined);
+      r.hooks.refuse = (step, to) => (step === "stage" && /-1-[0-9]+\.fin-export\.tmp$/u.test(to) ? "noSpace" : undefined);
       const staged = await direct(r, "01jobpartialstage000000000", three);
       expect(errorOf(await staged.call(false))).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "space" } });
       expect(r.ls(EXPORTS)).toEqual([]);
@@ -664,25 +664,22 @@ describe("plugin.file export", () => {
       const d = await direct(r);
       const seen: string[] = [];
       r.hooks.moving = async (step, to) => {
-        // Before any record changes, the sweep ran; every move (a copy may leave a temporary
-        // beside its target) is in the record first: the stage in the sweep's own form, and
-        // what any copy would leave beside the stage or the final name.
+        // Before any record changes, the sweep ran; every move is in the record first, by the
+        // nonce its copy's temporary will be named with (#942 review round 3): the stage's name
+        // carries it too, so neither is a name anyone could know before it was recorded.
         if (!awaited) throw new Error("the record changed before the sweep ran");
         const entries = (await readExportRecord(r.cold.serverData)).filter((e) => e.job.startsWith(`${d.id}:`));
-        const paths = entries.map((e) => e.path);
-        if (step === "stage") {
-          const base = entries.find((e) => e.job === `${d.id}:stage`)?.path ?? "";
-          if (!new RegExp(`^\\.${basename(base).replace(/[.]/gu, "\\.")}\\.fin-shm-${process.pid}-\\d+\\.tmp$`, "u").test(basename(to))) throw new Error(`the stage ${to} is not of the sweep's form`);
-          if (!paths.includes(to)) throw new Error(`the copy beside ${to} is not in the record`);
-        } else if (!paths.includes(to)) throw new Error(`the ${step} move to ${to} is not in the record`);
+        const entry = entries.find((e) => e.job === `${d.id}:${step}:0`);
+        if (entry?.path !== to || entry.nonce === undefined || entry.id !== undefined) throw new Error(`the ${step} move to ${to} is not in the record by its nonce`);
+        if (step === "stage" && !basename(to).endsWith(`-${entry.nonce}.fin-export.tmp`)) throw new Error(`the stage ${to} is not named with its nonce`);
         seen.push(step);
       };
       value(await d.call(false));
       expect(seen).toEqual(["stage", "place"]);
-      // Once placed, its entries are settled (prunable).
+      // Once placed: the place's temporary entry is gone, the stage's is by its identity and settled.
       const mine = (await readExportRecord(r.cold.serverData)).filter((e) => e.job.startsWith(`${d.id}:`));
-      expect(mine.length).toBe(3);
-      for (const x of mine) expect(x).toMatchObject({ settled: true });
+      expect(mine.map((e) => e.job)).toEqual([`${d.id}:stage:0`]);
+      expect(mine[0]).toMatchObject({ settled: true, id: expect.any(String), bytes: VTT.length });
     },
     LONG,
   );

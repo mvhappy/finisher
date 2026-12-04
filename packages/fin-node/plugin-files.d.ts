@@ -51,6 +51,12 @@ export interface PluginFileMoveOptions {
   expectSize?: number | null;
   /** Test-hooks builds only: the no-replace rename takes the link fallback (a final move that copies). */
   linkFallback?: boolean | null;
+  /**
+   * A copy's temporary beside `to` is named with this nonce (decimal digits, a `u64`), made
+   * exclusively: `.<name>.fin-shm-<pid>-<tempNonce>.tmp`, what `sweepExportTemps` with `nonce`
+   * removes and nothing else.
+   */
+  tempNonce?: string | null;
 }
 
 /**
@@ -65,10 +71,13 @@ export declare function pluginFileMove(from: string, to: string, cap: number, op
 
 /**
  * Removes `path` (absolute, below `root` of identity `rootId`) if it is still the file of
- * identity `id`: its folder reached from the root's handle without following a link or making
- * anything, the name unlinked relative to it. Resolves whether it was removed.
+ * identity `id` and, with `evidence`, still exactly `evidence.bytes` long with BLAKE3
+ * `evidence.blake3` (an identity can be reused once its file is gone): its folder reached from
+ * the root's handle without following a link or making anything, the name opened and checked
+ * there, then unlinked relative to it. Resolves `removed`, `gone` (nothing there) or `other`
+ * (another file, left as it is); rejects on an I/O error, nothing removed.
  */
-export declare function pluginFileRemove(root: string, rootId: string, path: string, id: string): Promise<boolean>;
+export declare function pluginFileRemove(root: string, rootId: string, path: string, id: string, evidence?: { readonly bytes: number; readonly blake3: string }): Promise<"removed" | "gone" | "other">;
 
 /**
  * A `plugin.file` job's answer as fin-plugin-api's `FileResult::decode_checked` reads it against

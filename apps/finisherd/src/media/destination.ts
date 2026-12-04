@@ -461,6 +461,16 @@ export interface ExportRecordEntry {
   readonly rootId?: string;
   readonly postRender?: boolean;
   readonly settled?: boolean;
+  /**
+   * A file export's (8L Task 6, #942 review round 3): with `nonce`, the sweep removes exactly the
+   * commit temporary of that nonce beside `path`; with `id` (and `bytes`, `blake3`), `path` itself
+   * while it is that file with that content, its entry dropped once that is settled (removed,
+   * gone, or another file's: left).
+   */
+  readonly nonce?: string;
+  readonly id?: string;
+  readonly bytes?: number;
+  readonly blake3?: string;
 }
 
 /** The recorded entries, in the order recorded; none when the record is missing or unusable (an entry without its host and pid is left out). */
@@ -474,7 +484,7 @@ export async function readExportRecord(serverData: string): Promise<ExportRecord
   const list = typeof raw === "object" && raw !== null ? (raw as { exports?: unknown }).exports : undefined;
   if (!Array.isArray(list)) return [];
   return list.flatMap((e: unknown) => {
-    const { job, path, host, pid, root, rootId, postRender, settled } = (typeof e === "object" && e !== null ? e : {}) as Record<string, unknown>;
+    const { job, path, host, pid, root, rootId, postRender, settled, nonce, id, bytes, blake3 } = (typeof e === "object" && e !== null ? e : {}) as Record<string, unknown>;
     if (typeof job !== "string" || typeof path !== "string" || !isAbsolute(path)) return [];
     if (typeof host !== "string" || typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) return [];
     return [
@@ -487,6 +497,9 @@ export async function readExportRecord(serverData: string): Promise<ExportRecord
         ...(typeof rootId === "string" ? { rootId } : {}),
         ...(postRender === true ? { postRender: true } : {}),
         ...(settled === true ? { settled: true } : {}),
+        ...(typeof nonce === "string" && /^[0-9]{1,20}$/u.test(nonce) ? { nonce } : {}),
+        ...(typeof id === "string" && /^[0-9]+:[0-9]+$/u.test(id) ? { id } : {}),
+        ...(typeof bytes === "number" && Number.isSafeInteger(bytes) && bytes >= 0 && typeof blake3 === "string" && /^[0-9a-f]{64}$/u.test(blake3) ? { bytes, blake3 } : {}),
       },
     ];
   });
@@ -533,6 +546,11 @@ export function recordExport(serverData: string, entry: ExportRecordEntry): Prom
     }
     return entries;
   });
+}
+
+/** Drops the entries `gone` names (a removal the sweep settled). */
+export function dropExports(serverData: string, gone: (e: ExportRecordEntry) => boolean): Promise<void> {
+  return updateRecord(serverData, (entries) => entries.filter((e) => !gone(e)));
 }
 
 /** Marks the entries whose job `ended` says has ended (it can run no hook again): prunable from then on. */

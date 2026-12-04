@@ -107,6 +107,7 @@ pub fn commit_output_with(
         confine: opts.confine,
         confine_id: opts.confine_id,
         keep_source: false,
+        temp_nonce: None,
     };
     commit(from, to, cap, &plan, None).map(|_| ())
 }
@@ -132,6 +133,23 @@ pub fn commit_output_identified(
     keep_source: bool,
     expect: Option<Expect>,
 ) -> Result<(u64, u64), CoreError> {
+    commit_output_nonced(from, to, cap, opts, keep_source, expect, None)
+}
+
+/// [`commit_output_identified`] whose copy's temporary beside `to` is named with the caller's
+/// `temp_nonce` (`.<name>.fin-shm-<pid>-<temp_nonce>.tmp`, made exclusively: one already there
+/// refuses the move) instead of this process's counter, so a caller that recorded the nonce
+/// first can sweep exactly that name after a crash ([`sweep_export_temporary`]) and nothing it
+/// did not make (#942 review round 3).
+pub fn commit_output_nonced(
+    from: &Path,
+    to: &Path,
+    cap: u64,
+    opts: &CommitOptions,
+    keep_source: bool,
+    expect: Option<Expect>,
+    temp_nonce: Option<u64>,
+) -> Result<(u64, u64), CoreError> {
     let plan = Plan {
         copy: opts.copy || (opts.public_mode && cfg!(windows)),
         replace: opts.replace,
@@ -144,6 +162,7 @@ pub fn commit_output_identified(
         confine: opts.confine,
         confine_id: opts.confine_id,
         keep_source,
+        temp_nonce,
     };
     commit(from, to, cap, &plan, expect)
 }
@@ -172,7 +191,36 @@ pub fn remove_confined(
     path: &Path,
     id: (u64, u64),
 ) -> Result<bool, CoreError> {
-    os::remove_confined(root, root_id, path, id).map_err(|f| to_error(path, f))
+    let removed = os::remove_confined(root, root_id, path, id, &|_: &File| Ok(true))
+        .map_err(|f| to_error(path, f))?;
+    Ok(removed == Removal::Removed)
+}
+
+/// What [`remove_confined_verified`] found at the name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Removal {
+    /// The file of the identity, which `verify` accepted, was removed.
+    Removed,
+    /// Nothing is there (or its folder is gone).
+    Gone,
+    /// Something else is there: another kind or identity, or a file `verify` did not accept. It
+    /// is left as it is.
+    Other,
+}
+
+/// [`remove_confined`] that also holds the file to evidence beyond its identity (#942 review
+/// round 3: an identity can be reused once its file is gone): the name is opened relative to its
+/// folder's handle without following a link, must be a regular file of identity `id`, and
+/// `verify` reads that open file (its size and hash, say); only when it answers `true` is the
+/// name removed. A `verify` that fails is the removal's error, nothing removed.
+pub fn remove_confined_verified(
+    root: &Path,
+    root_id: Option<(u64, u64)>,
+    path: &Path,
+    id: (u64, u64),
+    verify: &dyn Fn(&File) -> std::io::Result<bool>,
+) -> Result<Removal, CoreError> {
+    os::remove_confined(root, root_id, path, id, verify).map_err(|f| to_error(path, f))
 }
 
 /// An export's commit (plan 6E Decision 16): never over an existing destination, landing
@@ -209,6 +257,8 @@ pub(crate) struct Plan<'a> {
     pub confine_id: Option<(u64, u64)>,
     /// A copy leaves the source in place ([`commit_output_identified`]).
     pub keep_source: bool,
+    /// [`commit_output_nonced`]'s: the copy's temporary is named with it.
+    pub temp_nonce: Option<u64>,
 }
 
 impl Plan<'_> {
@@ -221,6 +271,7 @@ impl Plan<'_> {
             confine: None,
             confine_id: None,
             keep_source: false,
+            temp_nonce: None,
         }
     }
 
@@ -338,18 +389,31 @@ pub(crate) fn copy_exact(src: &File, size: u64, dst: &mut File, plan: &Plan) -> 
 /// How often a copy looks at its cancel flag (Decision 16: between 8 MiB chunks).
 pub(crate) const CANCEL_EVERY: u64 = 8 << 20;
 
-/// A temporary name beside a destination: `.<name>.fin-shm-<pid>-<n>.tmp`.
-pub(crate) fn temp_name(name: &std::ffi::OsStr) -> std::ffi::OsString {
+/// A temporary name beside a destination: `.<name>.fin-shm-<pid>-<n>.tmp`, `n` the caller's
+/// nonce or else this process's counter.
+pub(crate) fn temp_name(name: &std::ffi::OsStr, nonce: Option<u64>) -> std::ffi::OsString {
     use std::sync::atomic::{AtomicU64, Ordering};
     static N: AtomicU64 = AtomicU64::new(0);
     let mut s = std::ffi::OsString::from(".");
     s.push(name);
-    s.push(format!(
-        ".fin-shm-{}-{}.tmp",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
+    let n = nonce.unwrap_or_else(|| N.fetch_add(1, Ordering::Relaxed));
+    s.push(format!(".fin-shm-{}-{n}.tmp", std::process::id()));
     s
+}
+
+/// [`is_temp_name_for`], or with `nonce` exactly `.<file_name>.fin-shm-<pid>-<nonce>.tmp`.
+pub(crate) fn is_swept_temp(
+    entry: &std::ffi::OsStr,
+    file_name: &std::ffi::OsStr,
+    pid: u32,
+    nonce: Option<u64>,
+) -> bool {
+    match nonce {
+        None => is_temp_name_for(entry, file_name, pid),
+        Some(n) => file_name.to_str().is_some_and(|f| {
+            entry.to_str() == Some(format!(".{f}.fin-shm-{pid}-{n}.tmp").as_str())
+        }),
+    }
 }
 
 /// Whether `entry` has [`temp_name`]'s form for `file_name` and `pid`:
@@ -416,6 +480,28 @@ pub fn sweep_export_temporaries(
     root: Option<&Path>,
     root_id: Option<(u64, u64)>,
 ) -> Result<Vec<std::path::PathBuf>, CoreError> {
+    sweep_temporaries(target, pid, None, root, root_id)
+}
+
+/// [`sweep_export_temporaries`] of the one temporary a [`commit_output_nonced`] with `nonce`
+/// names: `.<file>.fin-shm-<pid>-<nonce>.tmp`, nothing else.
+pub fn sweep_export_temporary(
+    target: &Path,
+    pid: u32,
+    nonce: u64,
+    root: Option<&Path>,
+    root_id: Option<(u64, u64)>,
+) -> Result<Vec<std::path::PathBuf>, CoreError> {
+    sweep_temporaries(target, pid, Some(nonce), root, root_id)
+}
+
+fn sweep_temporaries(
+    target: &Path,
+    pid: u32,
+    nonce: Option<u64>,
+    root: Option<&Path>,
+    root_id: Option<(u64, u64)>,
+) -> Result<Vec<std::path::PathBuf>, CoreError> {
     if !target.is_absolute() || root.is_some_and(|r| !r.is_absolute()) {
         return Err(refusal(
             target,
@@ -423,5 +509,6 @@ pub fn sweep_export_temporaries(
             "the destination (and confining folder) must be absolute paths",
         ));
     }
-    os::sweep_export_temporaries(target, pid, root, root_id).map_err(|f| to_error(target, f))
+    os::sweep_export_temporaries(target, pid, nonce, root, root_id)
+        .map_err(|f| to_error(target, f))
 }

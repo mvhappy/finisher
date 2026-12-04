@@ -59,6 +59,7 @@ pub use open::{
     commit_output_identified, commit_output_no_replace, commit_output_with, confined_entry_exists,
     create_new_output, create_output, create_output_dir, open_confined_for_read, read_checked,
     remove_confined, remove_matching_confined, sweep_export_temporaries, write_input,
+    Removal, commit_output_nonced, remove_confined_verified, sweep_export_temporary,
     write_input_from,
 };
 pub use ring::{RingReader, RingWriter, SlotState};

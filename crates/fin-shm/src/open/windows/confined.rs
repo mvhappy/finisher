@@ -382,7 +382,7 @@ fn commit_held(
     plan.check_cancel()?;
     // Create the temporary strictly relative to the held folder's handle (`OBJ_DONT_REPARSE`,
     // `FILE_OPEN_REPARSE_POINT`, sharing nothing), never by path.
-    let tmp_name: Vec<u16> = temp_name(to.file_name().unwrap_or_default())
+    let tmp_name: Vec<u16> = temp_name(to.file_name().unwrap_or_default(), plan.temp_nonce)
         .encode_wide()
         .collect();
     let mut out = File::from(

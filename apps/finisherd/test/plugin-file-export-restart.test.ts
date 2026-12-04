@@ -1,0 +1,314 @@
+// A file export across a real restart (#942 review round 3): the export runs as a `plugin.file`
+// job of the real engine, a test seam holds it at one point of its placement, the engine is
+// crashed there (`crashColdRig`: the row stays in `phase: hooks`), the disk is changed as a user or
+// an agent could, and the next server starts over the same data: the start-up sweep of commit
+// temporaries (`sweepExportTemporaries`, the stopped process's pid dead), then a new engine whose
+// recovery re-runs the job's `onSucceeded` (`jobs/restart.ts`), and the job's terminal end deletes
+// its folder (`jobs/engine.ts`). Invariants: nothing the export did not provably create is removed
+// or replaced; after a failure no file of it stays, unless its removal failed, whose record then
+// outlives the job and is tried again at the next start.
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import type { FinError, JobView, Principal } from "@finisher/contracts";
+import type { CommittedTx, FileExported, Permission } from "@finisher/core-types";
+import { Effect, Exit, Scope } from "effect";
+import { afterEach, describe, expect, test } from "vitest";
+import { authorOf } from "../src/chain/policy.ts";
+import type { KindSpec } from "../src/jobs/kinds.ts";
+import { FILE_KIND, type FileOutputCtx, fileKind } from "../src/jobs/kinds/plugin.file.ts";
+import { readExportRecord } from "../src/media/destination.ts";
+import { sweepExportTemporaries } from "../src/media/export-sweep.ts";
+import { type ExportHooks, PLACED, type PlacedEntry } from "../src/plugins/files/export.ts";
+import { makeFileRun } from "../src/plugins/files/run.ts";
+import { LOCAL } from "../src/principal.ts";
+import { makeProjectRegistry, type ProjectRegistryShape } from "../src/projects.ts";
+import { until } from "./support/jobs.ts";
+import { addAsset, insert, tx } from "./support/ndjson-client.ts";
+import { closeColdRigs, type ColdRig, coldRig, crashColdRig, ID, probeDir, restartColdRig, VERSION } from "./support/plugin-cold-rig.ts";
+
+const LONG = 120_000;
+const VTT = "WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n";
+const ARGS = { type: "object", additionalProperties: true, properties: {} };
+const EXPORT = { name: "vtt", title: "Export VTT", direction: "export", produces: ["text/vtt"], args: ARGS };
+const GRANTS: Permission[] = [{ perm: "project:read" }];
+const EXPORTS = "workspace/shared/exports/probe";
+
+const cleanups: Array<() => Promise<void> | void> = [];
+afterEach(async () => {
+  for (const c of cleanups.splice(0).reverse()) await c();
+  await closeColdRigs();
+});
+
+/** The probe's export of `names`, each `VTT`. */
+const files = (...names: string[]) => ({
+  outputs: names.map((name) => ({ name, text: VTT })),
+  answer: { direction: "export", files: names.map((name) => ({ name, mediaType: "text/vtt", bytes: VTT.length })) },
+});
+
+const idOf = (path: string): string => {
+  const st = lstatSync(path, { bigint: true });
+  return `${st.dev}:${st.ino}`;
+};
+
+interface Rig {
+  readonly cold: ColdRig;
+  readonly dir: string;
+  readonly hooks: ExportHooks;
+  /** The export of `probe`, left running (a crash ends nothing). */
+  start(probe: Record<string, unknown>): Promise<Exit.Exit<FileExported, FinError>>;
+  /** The export job (the only one). */
+  job(): JobView;
+  jobDir(job: JobView): string;
+  ls(rel: string): string[];
+  /** The next server: the sweep, then an engine that recovers the job; answers the job's end. */
+  restart(job: JobView): Promise<{ end: JobView; swept: string[]; left: string[] }>;
+}
+
+async function rig(): Promise<Rig> {
+  let run: ReturnType<typeof makeFileRun> | undefined;
+  const hooks: ExportHooks = {};
+  const cold = await coldRig({
+    manifest: { contributes: { fileCommands: [EXPORT] } },
+    register: (r, host, serverData) => {
+      r.registerKind(fileKind({ serverData, host, tables: { installedFull: (id) => cold?.tables.installedFull(id) }, directions: { export: (ctx: FileOutputCtx) => run!.directions.export(ctx) } }) as unknown as KindSpec);
+    },
+  });
+  writeFileSync(join(probeDir(cold.serverData), "kinds.json"), JSON.stringify([{ kind: FILE_KIND, version: 1 }]));
+  const scope = Effect.runSync(Scope.make());
+  const projects: ProjectRegistryShape = await Effect.runPromise(Scope.provide(scope)(makeProjectRegistry(join(cold.serverData, "registry"))));
+  cleanups.push(() => Effect.runPromise(Scope.close(scope, Exit.void)));
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "fin-file-export-restart-")));
+  cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+  const { projectId } = await Effect.runPromise(projects.create(join(home, "p"), "Exports", "30"));
+  const committed = (await Effect.runPromise(projects.commit(projectId, tx("t-asset", 0, [addAsset()])))) as CommittedTx;
+  await Effect.runPromise(projects.commit(projectId, tx("t-base", 1, [insert(0, 5, committed.bindings["$a"])])));
+  const dir = realpathSync(projects.dirOf(projectId)!);
+  mkdirSync(join(dir, "workspace", "shared"), { recursive: true });
+  const live: Principal = LOCAL;
+  cold.host.serve({ live: () => live, reach: { subtree: (_p, _root, _project, branch) => Effect.succeed(branch) }, snapshot: (id, branch) => projects.snapshot(id, branch) });
+  run = makeFileRun({ host: cold.host, engine: cold.engine, projects, authorOf, serverData: cold.serverData, exportHooks: hooks });
+  const jobs = () => cold.engine.list({ limit: 50 }).jobs.filter((j) => j.kind === FILE_KIND);
+  return {
+    cold,
+    dir,
+    hooks,
+    start: (probe) => Effect.runPromiseExit(run!.runExport(live, { projectId, plugin: { id: ID, version: VERSION, grants: [...GRANTS] }, command: EXPORT as never, args: { probe } })),
+    job: () => jobs()[0]!,
+    jobDir: (job) => join(cold.serverData, "jobs", job.id),
+    ls: (rel) => (existsSync(join(dir, rel)) ? readdirSync(join(dir, rel)).sort() : []),
+    async restart(job) {
+      await crashColdRig(cold);
+      const left: string[] = [];
+      const swept = await sweepExportTemporaries(cold.serverData, () => false, { left: (p) => left.push(p) });
+      let again: ReturnType<typeof makeFileRun> | undefined;
+      let ready!: (r: ReturnType<typeof makeFileRun>) => void;
+      const made = new Promise<ReturnType<typeof makeFileRun>>((r) => (ready = r));
+      const next = await restartColdRig(cold, (reg, host, serverData) => {
+        reg.registerKind(fileKind({ serverData, host, tables: { installedFull: (id) => cold.tables.installedFull(id) }, directions: { export: (ctx: FileOutputCtx) => Effect.promise(() => made).pipe(Effect.flatMap((r) => r.directions.export(ctx))) } }) as unknown as KindSpec);
+      });
+      again = makeFileRun({ host: next.host, engine: next.engine, projects, authorOf, serverData: cold.serverData });
+      ready(again);
+      return { end: await next.wait(job.id, LONG / 2), swept, left };
+    },
+  };
+}
+
+/** Holds the export at `at` (the seam's step and target), forever: what a crash there leaves. */
+function holdAt(r: Rig, which: "moving" | "moved", at: (step: "stage" | "place", to: string) => boolean, then?: (to: string) => void): Promise<string> {
+  return new Promise((held) => {
+    r.hooks[which] = (step, to) => {
+      if (!at(step, to)) return;
+      then?.(to);
+      held(to);
+      return new Promise<void>(() => undefined);
+    };
+  });
+}
+
+const placed = (r: Rig, job: JobView): Record<string, PlacedEntry> => (JSON.parse(readFileSync(join(r.jobDir(job), PLACED), "utf8")) as { files: Record<string, PlacedEntry> }).files;
+
+describe("a file export across a restart", () => {
+  test(
+    "rollback_never_removes_a_file_that_reused_the_placed_identity",
+    async () => {
+      const r = await rig();
+      // Crash with `a.vtt` placed and recorded, before `b.vtt`'s move.
+      const held = holdAt(r, "moving", (step, to) => step === "place" && basename(to) === "b.vtt");
+      void r.start(files("a.vtt", "b.vtt"));
+      await held;
+      const job = r.job();
+      // The user replaces `a.vtt` with a file of their own; its identity is taken for the placed
+      // one's (as an inode reused once the first file was deleted).
+      const a = join(r.dir, EXPORTS, "a.vtt");
+      unlinkSync(a);
+      writeFileSync(a, "the user's own a.vtt");
+      const theirs = idOf(a);
+      const record = JSON.parse(readFileSync(join(r.jobDir(job), PLACED), "utf8")) as { version: number; files: Record<string, PlacedEntry> };
+      record.files["a.vtt"] = { ...record.files["a.vtt"]!, placed: { path: a, id: theirs } };
+      writeFileSync(join(r.jobDir(job), PLACED), JSON.stringify(record));
+      // The re-run's outputs' check refuses `b.vtt`: the undo must not take the user's file.
+      truncateSync(join(r.jobDir(job), "out", "b.vtt"), 3);
+      const { end } = await r.restart(job);
+      expect(end).toMatchObject({ state: "failed", error: { code: "FILE_OUTPUT_INVALID", details: { file: "b.vtt", reason: "size" } } });
+      expect([idOf(a), readFileSync(a, "utf8")]).toEqual([theirs, "the user's own a.vtt"]);
+      expect(r.ls(EXPORTS)).toEqual(["a.vtt"]);
+    },
+    LONG,
+  );
+
+  test(
+    "sweep_never_removes_a_file_at_a_recorded_stage_name",
+    async () => {
+      const r = await rig();
+      // Stopped after the stage was recorded and registered, before its move; a file is at the
+      // stage's name by then (its owner learnt it): never the export's.
+      let occupant = "";
+      const held = holdAt(
+        r,
+        "moving",
+        (step) => step === "stage",
+        (to) => {
+          writeFileSync(to, "an occupant");
+          occupant = idOf(to);
+        },
+      );
+      void r.start(files("subs.vtt"));
+      const stage = await held;
+      const job = r.job();
+      const { end, swept } = await r.restart(job);
+      expect(swept).not.toContain(stage);
+      expect([idOf(stage), readFileSync(stage, "utf8")]).toEqual([occupant, "an occupant"]);
+      // The re-run staged again under a new name and placed the file.
+      expect(end).toMatchObject({ state: "succeeded" });
+      expect(r.ls(EXPORTS)).toEqual([basename(stage), "subs.vtt"].sort());
+    },
+    LONG,
+  );
+
+  test(
+    "a_crash_mid_copy_leaves_only_its_temporary_which_the_next_start_removes",
+    async () => {
+      const r = await rig();
+      // A crash while the stage is copied: its temporary (by the nonce recorded before it) is
+      // what is left; the next start removes exactly that name.
+      let temp = "";
+      const held = holdAt(
+        r,
+        "moving",
+        (step) => step === "stage",
+        (to) => {
+          const nonce = /-([0-9]+)\.fin-export\.tmp$/u.exec(basename(to))![1];
+          temp = join(to, "..", `.${basename(to)}.fin-shm-${process.pid}-${nonce}.tmp`);
+          writeFileSync(temp, "half a copy");
+        },
+      );
+      void r.start(files("subs.vtt"));
+      await held;
+      const job = r.job();
+      const { end, swept } = await r.restart(job);
+      expect(swept).toContain(temp);
+      expect(end).toMatchObject({ state: "succeeded" });
+      expect(r.ls(EXPORTS)).toEqual(["subs.vtt"]);
+    },
+    LONG,
+  );
+
+  test(
+    "validation_failure_after_an_unrecorded_rename_undoes_it",
+    async () => {
+      const r = await rig();
+      // Crash right after `a.vtt`'s rename, before it was recorded placed.
+      const held = holdAt(r, "moved", (step, to) => step === "place" && basename(to) === "a.vtt");
+      void r.start(files("a.vtt", "b.vtt"));
+      await held;
+      const job = r.job();
+      expect(placed(r, job)["a.vtt"]?.placed).toBeUndefined();
+      truncateSync(join(r.jobDir(job), "out", "b.vtt"), 3);
+      const { end } = await r.restart(job);
+      expect(end).toMatchObject({ state: "failed", error: { code: "FILE_OUTPUT_INVALID", details: { file: "b.vtt", reason: "size" } } });
+      expect(r.ls(EXPORTS)).toEqual([]);
+      expect(existsSync(r.jobDir(job))).toBe(false);
+    },
+    LONG,
+  );
+
+  test(
+    "a_linked_output_refused_before_the_handler_still_undoes_the_placement",
+    async () => {
+      const r = await rig();
+      const held = holdAt(r, "moved", (step, to) => step === "place" && basename(to) === "a.vtt");
+      void r.start(files("a.vtt", "b.vtt"));
+      await held;
+      const job = r.job();
+      // 5C's tree check refuses a link in `out/` before the handler runs at all.
+      const b = join(r.jobDir(job), "out", "b.vtt");
+      unlinkSync(b);
+      symlinkSync(join(r.jobDir(job), "out", "a.vtt"), b);
+      const { end } = await r.restart(job);
+      expect(end).toMatchObject({ state: "failed", error: { code: "FILE_OUTPUT_INVALID", details: { file: "b.vtt", reason: "link" } } });
+      expect(r.ls(EXPORTS)).toEqual([]);
+    },
+    LONG,
+  );
+
+  test(
+    "a_failed_removal_outlives_the_job_and_the_next_start_retries_it",
+    async () => {
+      const r = await rig();
+      // `b.vtt`'s move is refused; removing `a.vtt` fails (an I/O error), once.
+      r.hooks.refuse = (step, to) => (step === "place" && basename(to) === "b.vtt" ? "noSpace" : undefined);
+      let fail = true;
+      r.hooks.removing = (path) => {
+        if (basename(path) === "a.vtt" && fail) {
+          fail = false;
+          throw new Error("EIO");
+        }
+      };
+      const exit = await r.start(files("a.vtt", "b.vtt"));
+      expect(Exit.isFailure(exit)).toBe(true);
+      const job = r.job();
+      // The engine's terminal path ran: the job's folder (and its `placed.json`) is gone.
+      await until(() => !existsSync(r.jobDir(job)), LONG / 4);
+      expect(r.ls(EXPORTS)).toEqual(["a.vtt"]);
+      const pending = (await readExportRecord(r.cold.serverData)).filter((e) => e.job.startsWith(`${job.id}:remove:`));
+      expect(pending.map((e) => basename(e.path))).toEqual(["a.vtt"]);
+      // The next start's sweep removes it, under the same checks, and drops its record.
+      const { swept } = await r.restart(job);
+      expect(swept).toEqual([join(r.dir, EXPORTS, "a.vtt")]);
+      expect(r.ls(EXPORTS)).toEqual([]);
+      expect((await readExportRecord(r.cold.serverData)).filter((e) => e.job.startsWith(`${job.id}:remove:`))).toEqual([]);
+    },
+    LONG,
+  );
+
+  test(
+    "a_corrupt_record_places_and_removes_nothing_and_is_kept",
+    async () => {
+      for (const corrupt of ["truncated", "nullEntry"] as const) {
+        const r = await rig();
+        const held = holdAt(r, "moving", (step, to) => step === "place" && basename(to) === "b.vtt");
+        void r.start(files("a.vtt", "b.vtt"));
+        await held;
+        const job = r.job();
+        const path = join(r.jobDir(job), PLACED);
+        const text = readFileSync(path, "utf8");
+        const bad = corrupt === "truncated" ? text.slice(0, Math.floor(text.length / 2)) : JSON.stringify({ ...JSON.parse(text), files: { ...JSON.parse(text).files, "a.vtt": null } });
+        writeFileSync(path, bad);
+        const a = join(r.dir, EXPORTS, "a.vtt");
+        const mine = idOf(a);
+        const { end, swept } = await r.restart(job);
+        expect(end, corrupt).toMatchObject({ state: "failed", error: { code: "EXPORT_DESTINATION", details: { reason: "record" } } });
+        // The re-run placed and removed nothing: `a.vtt` stays as it was. Only the sweep removed
+        // `b.vtt`'s stage, by the identity and content it recorded in the server's data.
+        expect(swept.map((p) => basename(p)), corrupt).toEqual([expect.stringMatching(/-1-[0-9]+\.fin-export\.tmp$/u)]);
+        expect(r.ls(EXPORTS), corrupt).toEqual(["a.vtt"]);
+        expect(idOf(a), corrupt).toBe(mine);
+        expect(readFileSync(join(r.cold.serverData, "media", "export-records", `${job.id}.json`), "utf8"), corrupt).toBe(bad);
+        await closeColdRigs();
+        for (const c of cleanups.splice(0).reverse()) await c();
+      }
+    },
+    LONG * 2,
+  );
+});

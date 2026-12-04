@@ -28,8 +28,8 @@ export async function pluginFileMove(from, to, cap, options, cancel) {
 }
 
 /** `path` removed if it is still the file of identity `id`; see `plugin-files.d.ts`. */
-export async function pluginFileRemove(root, rootId, path, id) {
-  return JSON.parse(await call(sync(() => native.pluginFileRemove(root, rootId, path, id))));
+export async function pluginFileRemove(root, rootId, path, id, evidence) {
+  return JSON.parse(await call(sync(() => native.pluginFileRemove(root, rootId, path, id, evidence?.bytes ?? null, evidence?.blake3 ?? null))));
 }
 
 /** A `plugin.file` job's answer decoded and checked against its run; see `plugin-files.d.ts`. */

@@ -9,7 +9,7 @@ import { Cause, Duration, Effect, Exit, Fiber } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import { checkNoLinks, type JobDirs, jobDirs } from "./files.ts";
 import { checkTree, openMapped } from "./fsafe.ts";
-import { plantedError } from "./planted.ts";
+import { plantedError, plantedRollback } from "./planted.ts";
 import { helperNames } from "./helpers.ts";
 import { type KindSpec, resolveOrFn } from "./kinds.ts";
 import type { RunControl } from "./run-control.ts";
@@ -123,7 +123,10 @@ export async function runOnSucceeded(
     await checkNoLinks(dirs.job, ["tmp/", ...files.map((f) => f.name), ...helperNames(l.helpers)]);
     await checkTree(dirs.job, files);
   } catch (e) {
-    return { ok: false, error: plantedError(kind.kind, toFinError(e), row as JobView, result) };
+    const error = plantedError(kind.kind, toFinError(e), row as JobView, result);
+    // What an earlier run of the hook did outside the folder is undone first (#942 review round 3).
+    await awaitFiber(env.run(plantedRollback(kind.kind, error, { job: row as JobView, dir: dirs.job, host: row.host, result, rerun })) as Fiber.Fiber<unknown, unknown>).catch(() => undefined);
+    return { ok: false, error };
   }
   // `out/` back on this host before the hook reads it (#327: the local materialiser's is nothing).
   const m = env.registry.family(kind.family)?.materialiser;

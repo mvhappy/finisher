@@ -19,7 +19,7 @@ use std::path::{Component, Path, PathBuf};
 
 use super::{DIR_FLAGS, cname, facts_of, openat, stat_fd, stat_nofollow};
 use crate::checks::{Fail, Kind, Reason};
-use crate::open::is_temp_name_for;
+use crate::open::{Removal, is_swept_temp};
 
 fn escapes(message: impl Into<String>) -> Fail {
     Fail::new(Reason::Escapes, message)
@@ -329,6 +329,7 @@ impl Drop for DirStream {
 pub(crate) fn sweep_temps(
     target: &Path,
     pid: u32,
+    nonce: Option<u64>,
     root: Option<&Path>,
     root_id: Option<(u64, u64)>,
 ) -> Result<Vec<PathBuf>, Fail> {
@@ -346,7 +347,7 @@ pub(crate) fn sweep_temps(
             Err(f) => return Err(f),
         },
     };
-    let removed = unlink_matching(&dir_fd, &|n| is_temp_name_for(n, file_name, pid))?;
+    let removed = unlink_matching(&dir_fd, &|n| is_swept_temp(n, file_name, pid, nonce))?;
     Ok(removed.into_iter().map(|n| dir.join(n)).collect())
 }
 
@@ -417,33 +418,50 @@ fn unlink_matching(
     Ok(removed)
 }
 
-/// `commit::remove_confined`: `path`'s folder walked from `/` through `root` (verifying
-/// `root_id`, nothing made), then the name unlinked relative to that folder's handle if it is a
-/// file of identity `id`. A swap of the name between the check and the unlink is a race inside
-/// the walked folder only.
+/// `commit::remove_confined_verified`: `path`'s folder walked from `/` through `root`
+/// (verifying `root_id`, nothing made), the name opened relative to that folder's handle without
+/// following a link (nor blocking on a FIFO), held to a regular file of identity `id` that
+/// `verify` accepts, then unlinked relative to the folder's handle while the name still holds
+/// that identity. A swap of the name between the check and the unlink is a race inside the
+/// walked folder only.
 pub(crate) fn remove(
     root: &Path,
     root_id: Option<(u64, u64)>,
     path: &Path,
     id: (u64, u64),
-) -> Result<bool, Fail> {
+    verify: &dyn Fn(&File) -> io::Result<bool>,
+) -> Result<Removal, Fail> {
     let Some((dfd, name)) = walk_existing_dir(root, root_id, path)? else {
-        return Ok(false);
+        return Ok(Removal::Gone);
     };
+    let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+    let file = match openat(dfd.as_raw_fd(), &name, flags, 0) {
+        Ok(fd) => File::from(fd),
+        Err(e) if e.raw_os_error() == Some(libc::ENOENT) => return Ok(Removal::Gone),
+        // A link (`ELOOP`), or what cannot be opened for reading, is not the file recorded.
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ELOOP) | Some(libc::ENXIO)) => {
+            return Ok(Removal::Other);
+        }
+        Err(e) => return Err(Fail::io(e)),
+    };
+    let held = facts_of(&stat_fd(file.as_raw_fd()).map_err(Fail::io)?);
+    if held.kind != Kind::File || held.id != id || !verify(&file).map_err(Fail::io)? {
+        return Ok(Removal::Other);
+    }
     match stat_nofollow(dfd.as_raw_fd(), &name) {
         Ok(st) if facts_of(&st).kind == Kind::File && facts_of(&st).id == id => {}
-        Ok(_) => return Ok(false),
-        Err(e) if e.raw_os_error() == Some(libc::ENOENT) => return Ok(false),
+        Ok(_) => return Ok(Removal::Other),
+        Err(e) if e.raw_os_error() == Some(libc::ENOENT) => return Ok(Removal::Gone),
         Err(e) => return Err(Fail::io(e)),
     }
     // SAFETY: a valid descriptor and C string; `unlinkat` never follows a link at `name`.
     if unsafe { libc::unlinkat(dfd.as_raw_fd(), name.as_ptr(), 0) } < 0 {
         let e = io::Error::last_os_error();
         return if e.raw_os_error() == Some(libc::ENOENT) {
-            Ok(false)
+            Ok(Removal::Gone)
         } else {
             Err(Fail::io(e))
         };
     }
-    Ok(true)
+    Ok(Removal::Removed)
 }

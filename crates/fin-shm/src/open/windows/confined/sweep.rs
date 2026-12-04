@@ -10,11 +10,13 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::path::Path;
 
-use windows_sys::Wdk::Storage::FileSystem::{FILE_NON_DIRECTORY_FILE, FILE_OPEN};
+use windows_sys::Wdk::Storage::FileSystem::{
+    FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT,
+};
 use windows_sys::Win32::Foundation::{ERROR_NO_MORE_FILES, HANDLE};
 use windows_sys::Win32::Storage::FileSystem::{
-    DELETE, FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES,
-    FileIdBothDirectoryInfo, GetFileInformationByHandleEx,
+    DELETE, FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_READ_DATA,
+    FileIdBothDirectoryInfo, GetFileInformationByHandleEx, SYNCHRONIZE,
 };
 
 use super::super::confined_nt::{
@@ -23,6 +25,7 @@ use super::super::confined_nt::{
 };
 use super::super::info;
 use crate::checks::{Fail, Kind, Reason};
+use crate::open::Removal;
 
 /// `commit::remove_matching_confined`: `dir` reached from its volume's root (a missing folder
 /// holds nothing), then its matching regular files deleted ([`delete_matching`]).
@@ -114,33 +117,39 @@ pub(crate) fn delete_matching(
 /// `commit::remove_confined`: `path`'s folder reached from the volume root through `root`
 /// (verifying `root_id`, nothing made; a missing folder holds nothing), the name opened relative
 /// to it without following a reparse point, and deleted by its handle if it is a file of
-/// identity `id`.
+/// identity `id` that `verify` accepts (it reads the same handle, opened for synchronous reads).
 pub(crate) fn remove(
     root: &Path,
     root_id: Option<(u64, u64)>,
     path: &Path,
     id: (u64, u64),
-) -> Result<bool, Fail> {
+    verify: &dyn Fn(&std::fs::File) -> io::Result<bool>,
+) -> Result<Removal, Fail> {
     let Some((dir, name)) = walk_existing_dir(root, root_id, path, DIR_TRAVERSE, DIR_HOLD_SHARE)?
     else {
-        return Ok(false);
+        return Ok(Removal::Gone);
     };
     let h = match nt_create_rel(
         &dir,
         &name,
-        DELETE | FILE_READ_ATTRIBUTES,
+        DELETE | FILE_READ_ATTRIBUTES | FILE_READ_DATA | SYNCHRONIZE,
         DIR_ALL_SHARE,
         FILE_OPEN,
-        FILE_NON_DIRECTORY_FILE,
+        FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT,
     ) {
         Ok(h) => h,
-        Err(f) if is_missing(&f) => return Ok(false),
+        Err(f) if is_missing(&f) => return Ok(Removal::Gone),
         Err(f) => return Err(f),
     };
     let f = info(&h)?;
     if f.kind != Kind::File || f.id != id {
-        return Ok(false);
+        return Ok(Removal::Other);
     }
+    let file = std::fs::File::from(h);
+    if !verify(&file).map_err(Fail::io)? {
+        return Ok(Removal::Other);
+    }
+    let h = OwnedHandle::from(file);
     delete_now(&h).map_err(Fail::io)?;
-    Ok(true)
+    Ok(Removal::Removed)
 }

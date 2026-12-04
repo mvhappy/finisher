@@ -15,7 +15,7 @@ import { AnalysisCache, analysisArtifactRef, blake3Hex } from "@finisher/fin-nod
 import { type Clock, Effect, Layer } from "effect";
 import { analysesOver } from "../../src/analysis/api.ts";
 import { ControlStoreTag, type ControlStore, openControlStore } from "../../src/control/db.ts";
-import type { JobEngine } from "../../src/jobs/engine.ts";
+import { crashJobEngineForTest, type JobEngine } from "../../src/jobs/engine.ts";
 import { JobEventSinkTag, memorySink } from "../../src/jobs/events.ts";
 import type { KindRegistry, KindSpec } from "../../src/jobs/kinds.ts";
 import { buildJobEngine } from "../../src/jobs/layer.ts";
@@ -154,7 +154,7 @@ export async function coldRig(opts: RigOptions = {}): Promise<ColdRig> {
   );
   host.bind(engine);
   cleanups.push(async () => {
-    await Effect.runPromise(engine.close());
+    if (!crashed.has(engine)) await Effect.runPromise(engine.close());
     await Effect.runPromise(host.close());
     await cache.close();
     await control.close();
@@ -207,6 +207,60 @@ export async function coldRig(opts: RigOptions = {}): Promise<ColdRig> {
     },
   };
   return rig;
+}
+
+/** Engines a test crashed (`crashColdRig`): never closed, as a killed server's is not. */
+const crashed = new WeakSet<JobEngine>();
+
+/** `r`'s engine stopped as a killed server's stops (nothing ends, the rows stay as they are). */
+export async function crashColdRig(r: ColdRig): Promise<void> {
+  crashed.add(r.engine);
+  await crashJobEngineForTest(r.engine);
+}
+
+/** The next server over a crashed rig's data (`crashColdRig`): its own control store, plugin host and engine with `register`'s kinds, whose start recovers what the crash left. */
+export interface Restarted {
+  readonly control: ControlStore;
+  readonly host: PluginHost;
+  readonly tables: PluginTables;
+  readonly engine: JobEngine;
+  wait(id: string, ms?: number): Promise<JobView>;
+}
+
+export async function restartColdRig(r: ColdRig, register: (reg: KindRegistry, host: PluginHost, serverData: string) => void): Promise<Restarted> {
+  const { serverData } = r;
+  const control = openControlStore(serverData, { serverId: "sid-test", checkpoint: false });
+  const tables = new PluginTables(control);
+  const host = makePluginHost({ serverData, control, tables });
+  const engine = await Effect.runPromise(
+    buildJobEngine(serverData, {
+      testKinds: false,
+      cgroups: "off",
+      cores: 4,
+      timing: { killWaitMs: 2000 },
+      register: (reg) => {
+        host.register(reg);
+        register(reg, host, serverData);
+      },
+    }).pipe(Effect.provide(Layer.mergeAll(Layer.succeed(ControlStoreTag, control), Layer.succeed(JobEventSinkTag, memorySink())))),
+  );
+  host.bind(engine);
+  // Run in reverse: closed before the first rig's cleanup removes the data.
+  cleanups.push(async () => {
+    await Effect.runPromise(engine.close());
+    await Effect.runPromise(host.close());
+    await control.close();
+  });
+  return {
+    control,
+    host,
+    tables,
+    engine,
+    async wait(id, ms = 30_000) {
+      const [v] = await Effect.runPromise(engine.wait([id], { timeoutMs: guardMs(ms) }));
+      return v as JobView;
+    },
+  };
 }
 
 /** The probe, installed by hand into `serverData`, naming the cold kinds it serves; `manifest` over its own fields. */

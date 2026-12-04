@@ -498,7 +498,7 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(
         ));
     };
     plan.check_cancel()?;
-    let tmp = dir.join(temp_name(name));
+    let tmp = dir.join(temp_name(name, plan.temp_nonce));
     let mut out = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -543,8 +543,9 @@ pub(crate) fn confined_entry_exists(
 pub(crate) fn sweep_export_temporaries(
     target: &Path,
     pid: u32,
+    nonce: Option<u64>,
     root: Option<&Path>,
     root_id: Option<(u64, u64)>,
 ) -> Result<Vec<std::path::PathBuf>, Fail> {
-    confined_nt::sweep_temps(target, pid, root, root_id)
+    confined_nt::sweep_temps(target, pid, nonce, root, root_id)
 }

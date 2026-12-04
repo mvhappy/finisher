@@ -539,7 +539,7 @@ fn copy_across(
     plan: &Plan,
 ) -> Result<(u64, u64), Fail> {
     plan.check_cancel()?;
-    let tmp = cname(&temp_name(os_name))?;
+    let tmp = cname(&temp_name(os_name, plan.temp_nonce))?;
     let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
     let fd = openat(dir.as_raw_fd(), &tmp, flags, 0o600).map_err(Fail::io)?;
     let mut out = File::from(fd);

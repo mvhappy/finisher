@@ -56,6 +56,8 @@ pub enum PluginFileCall {
         root_id: (u64, u64),
         path: PathBuf,
         id: (u64, u64),
+        /// The size and BLAKE3 the file must still have (`pluginFileRemove`'s evidence).
+        evidence: Option<(u64, String)>,
     },
 }
 
@@ -71,6 +73,8 @@ pub struct MoveCall {
     root_id: (u64, u64),
     expect: Option<fin_shm::Expect>,
     cancel: Option<fin_shm::CommitCancel>,
+    /// The copy's temporary is named with it (`fin_shm::commit_output_nonced`).
+    temp_nonce: Option<u64>,
     /// Test hooks only: the move's no-replace rename takes the link fallback (on this pool thread).
     #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
     link_fallback: bool,
@@ -88,13 +92,14 @@ impl MoveCall {
         };
         #[cfg(feature = "test-hooks")]
         fin_shm::hooks::force_link_fallback(self.link_fallback);
-        let moved = fin_shm::commit_output_identified(
+        let moved = fin_shm::commit_output_nonced(
             &self.from,
             &self.to,
             self.cap,
             &opts,
             self.keep_source,
             self.expect,
+            self.temp_nonce,
         );
         #[cfg(feature = "test-hooks")]
         fin_shm::hooks::force_link_fallback(false);
@@ -167,9 +172,20 @@ impl Task for PluginFileTask {
                     root_id,
                     path,
                     id,
-                } => encode(
-                    &fin_shm::remove_confined(root, Some(*root_id), path, *id).map_err(reject)?,
-                ),
+                    evidence,
+                } => {
+                    let verify = |f: &std::fs::File| match evidence {
+                        Some((bytes, blake3)) => out::file_is(f, *bytes, blake3),
+                        None => Ok(true),
+                    };
+                    let r = fin_shm::remove_confined_verified(root, Some(*root_id), path, *id, &verify)
+                        .map_err(reject)?;
+                    encode(&match r {
+                        fin_shm::Removal::Removed => "removed",
+                        fin_shm::Removal::Gone => "gone",
+                        fin_shm::Removal::Other => "other",
+                    })
+                }
             },
             || {},
         )
@@ -265,6 +281,9 @@ pub struct PluginFileMoveOptions {
     pub expect_size: Option<f64>,
     /// Test hooks only: the no-replace rename takes the link fallback (a final move that copies).
     pub link_fallback: Option<bool>,
+    /// A copy's temporary beside `to` is named with this nonce (decimal, a `u64`), made
+    /// exclusively: `.<name>.fin-shm-<pid>-<tempNonce>.tmp` (`sweepExportTemps`' `nonce`).
+    pub temp_nonce: Option<String>,
 }
 
 /// Moves `from` to `to` by fin-shm's confined, no-replace commit (`commit_output_identified`):
@@ -307,25 +326,58 @@ pub fn plugin_file_move(
             root: options.root.into(),
             expect,
             cancel: cancel.map(crate::media::CommitCancel::flag),
+            temp_nonce: options
+                .temp_nonce
+                .as_deref()
+                .map(|n| nonce_of("tempNonce", n))
+                .transpose()?,
             link_fallback: cfg!(feature = "test-hooks") && options.link_fallback == Some(true),
         }),
     ))))
 }
 
+/// A nonce (decimal digits, a `u64`).
+pub(crate) fn nonce_of(field: &str, s: &str) -> Result<u64> {
+    s.parse::<u64>()
+        .ok()
+        .filter(|_| s.bytes().all(|b| b.is_ascii_digit()))
+        .ok_or_else(|| {
+            reject(CoreError::new(
+                "INVALID_REQUEST",
+                format!("{field} is not a decimal u64"),
+            ))
+        })
+}
+
 /// Removes `path` (below `root`, of identity `rootId`) if it is still the file of identity `id`
-/// (`fin_shm::remove_confined`): resolves whether it was removed.
+/// and, with `bytes` and `blake3`, still exactly that content (`fin_shm::remove_confined_verified`,
+/// #942 review round 3): resolves `"removed"`, `"gone"` (nothing there) or `"other"` (another
+/// file, left as it is).
 #[napi(catch_unwind)]
 pub fn plugin_file_remove(
     root: String,
     root_id: String,
     path: String,
     id: String,
+    bytes: Option<f64>,
+    blake3: Option<String>,
 ) -> Result<AsyncTask<PluginFileTask>> {
+    let evidence = match (bytes, blake3) {
+        (Some(b), Some(h)) if b.is_finite() && b >= 0.0 => Some((b as u64, h)),
+        (None, None) => None,
+        _ => {
+            return Err(reject(CoreError::new(
+                "INVALID_REQUEST",
+                "bytes and blake3 go together",
+            )));
+        }
+    };
     Ok(AsyncTask::new(PluginFileTask(PluginFileCall::Remove {
         root_id: id_of("rootId", &root_id)?,
         id: id_of("id", &id)?,
         root: root.into(),
         path: path.into(),
+        evidence,
     })))
 }
 
