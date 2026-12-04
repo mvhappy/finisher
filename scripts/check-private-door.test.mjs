@@ -106,6 +106,11 @@ test("dev_prefix_check_refused", () => {
   assert.deepEqual(rules(out), ["1 P4", "2 P4", "3 P4", "4 P4", "5 P4"]);
 });
 
+test("local_scope_check_refused", () => {
+  const out = run({ [ELSEWHERE]: ['if (id.startsWith("@local/")) go();', 'const p = "@local/";', "if (is_local(id)) go();", "if (is_local_pack(id)) go();", "if (LOCAL_PUBLISHER) go();", 'const unrelated = "local/foo";'].join("\n") });
+  assert.deepEqual(rules(out), ["1 P4", "2 P4", "3 P4", "4 P4", "5 P4"]);
+});
+
 test("plugin_id_literal_refused", () => {
   const out = run({ [ELSEWHERE]: ['const a = "@finisher/speech";', "const b = 'finisher/speech';", 'const c = "@official/thing";', 'const d = "@finisher/agents:editor";', 'const e = "finisher/speech:speech";', 'const f = "@acme/agents:editor";'].join("\n") });
   assert.deepEqual(rules(out), ["1 P5", "2 P5", "3 P5", "4 P5", "5 P5"]);
