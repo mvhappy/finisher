@@ -28,12 +28,17 @@ pub enum PluginCmd {
     Ls,
     Suggest(SuggestArgs),
     Install(InstallArgs),
+    Plan(crate::commands::plugin_plan::PlanArgs),
     Update(InstallArgs),
     Rm(RmArgs),
     Enable(IdArgs),
     Disable(IdArgs),
     Agents(AgentsArgs),
     Commands(CommandsArgs),
+    /// The file commands you can run (8L): `fin plugin file <name>` runs one.
+    Files(crate::commands::plugin_file::LsArgs),
+    /// Runs a file command: an import commits what its plugin returns, an export writes files.
+    File(crate::commands::plugin_file::FileArgs),
 }
 
 /// "Agents may call this plugin unasked" (8J Task 2): `allow` lets agents call a plugin holding
@@ -193,7 +198,7 @@ pub struct ForgetArgs {
 }
 
 /// `@pub/name@1.2.0` → (`@pub/name`, `Some("1.2.0")`); the id's own `@` is its first byte.
-fn split_version(spec: &str) -> (&str, Option<&str>) {
+pub(crate) fn split_version(spec: &str) -> (&str, Option<&str>) {
     match spec.get(1..).and_then(|rest| rest.find('@')) {
         Some(i) => (&spec[..i + 1], Some(&spec[i + 2..])),
         None => (spec, None),
@@ -285,6 +290,7 @@ pub fn plugin(backend: &dyn Backend, g: &Globals, cmd: &PluginCmd) -> Result<Val
             let req = json!({ "id": a.id, "reason": a.reason, "projectId": project_id });
             backend.server_call("plugin.suggest", req)
         }
+        PluginCmd::Plan(a) => crate::commands::plugin_plan::show(backend, a),
         PluginCmd::Install(a) => install(backend, a, false),
         PluginCmd::Update(a) => install(backend, a, true),
         PluginCmd::Rm(a) => {
@@ -309,6 +315,8 @@ pub fn plugin(backend: &dyn Backend, g: &Globals, cmd: &PluginCmd) -> Result<Val
             json!({ "id": a.id, "unasked": a.answer == AgentsAnswer::Allow }),
         ),
         PluginCmd::Commands(a) => crate::commands::plugin_cmd::list(backend, a.id.as_deref()),
+        PluginCmd::Files(a) => crate::commands::plugin_file::ls(backend, a),
+        PluginCmd::File(a) => crate::commands::plugin_file::run(backend, g, a),
     }
 }
 

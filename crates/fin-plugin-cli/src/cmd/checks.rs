@@ -11,7 +11,7 @@ use std::path::Path;
 
 use fin_fonts::FontCatalog;
 use fin_plugin_api::{ContentChecks, Invalid, Manifest, PackageFiles, PluginId, PluginKind};
-use fin_registry::{Store, package::DirFiles};
+use fin_registry::{Store, package::LinkFreeDirFiles};
 use serde_json::{Map, json};
 
 pub struct HostChecks {
@@ -33,7 +33,7 @@ impl HostChecks {
                 .into_iter()
                 .filter(|(_, m)| m.kind == PluginKind::Content)
                 .map(|(dir, m)| {
-                    let files = DirFiles(&dir);
+                    let files = LinkFreeDirFiles(&dir);
                     let cats = m
                         .contributes
                         .font_catalogs

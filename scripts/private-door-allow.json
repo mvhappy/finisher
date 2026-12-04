@@ -271,6 +271,27 @@
       "why": "the source names on the wire and their parse; a local source is content only"
     },
     {
+      "path": "crates/fin-plugin-api/src/provenance.rs",
+      "rule": "P2",
+      "sites": 1,
+      "row": "keyChords",
+      "why": "reserved chords are rebindable by the person's own @local/user bindings only"
+    },
+    {
+      "path": "packages/contracts/src/ui-keys/resolve.ts",
+      "rule": "P5",
+      "sites": 1,
+      "row": "keyChords",
+      "why": "the pure key resolver names the person's own pack, @local/user, whose bindings alone may rebind a reserved chord"
+    },
+    {
+      "path": "packages/contracts/src/ui-keys/resolve.ts",
+      "rule": "taint",
+      "sites": 1,
+      "row": "keyChords",
+      "why": "the user-layer pack bindings ask for that id, as fin-plugin-api provenance::binds_reserved_chords does"
+    },
+    {
       "path": "crates/fin-plugin-api/src/manifest/id.rs",
       "rule": "P4",
       "sites": 6,

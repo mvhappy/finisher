@@ -269,6 +269,11 @@ export class Engine {
     return this.#hook("autoSeedRebuildRunningForTest")();
   }
 
+  /** @internal Test builds only: what the last long call or close that stopped a running seed rebuild found it had done. */
+  autoSeedRebuildStopForTest() {
+    return this.#hook("autoSeedRebuildStopForTest")();
+  }
+
   /** @internal Test builds only: the next in-session seed rebuild's reconnect after its swap fails (#762). */
   failNextSeedRebuildReconnectForTest() {
     this.#hook("failNextSeedRebuildReconnectForTest")();

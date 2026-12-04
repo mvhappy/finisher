@@ -42,7 +42,7 @@ beforeEach(async () => {
   if (!POSIX) return;
   const h = (await resolveCliHome("claudeCode", "linux", { HOME: home }))!;
   const input = { home, serverData: data, sessionDir: join(data, "agents", "s1") } as Parameters<typeof unconfinedGuard>[0];
-  const u = await unconfinedGuard(input, "linux", h, "linux", (_os, i) => [i.serverData, join(i.home, ".ssh")]);
+  const u = await unconfinedGuard(input, "linux", h, "linux", (_os, i) => [{ path: i.serverData, source: "serverData" as const }, { path: join(i.home, ".ssh"), source: "sensitive" as const }]);
   rule = cliHomeRule(h, ws, "linux", u);
   // The whole HOME is one case-insensitive folder (`chattr +F` on it before it was filled).
   env = casefoldDir({ ...hostEnv("linux"), platform: "linux" }, home);

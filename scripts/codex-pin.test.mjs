@@ -291,6 +291,30 @@ test("check_mode_compares_fresh_schema: a fresh generation is compared with the 
   assert.ok(checkSnapshot({ bin: "/c/codex", snapshotDir: snap, workDir: join(dir, "w4"), run: fake("{\"a\":1}") }).some((d) => /features\.txt/.test(d)));
 });
 
+test("check_mode_names_bundle_drift_by_the_shared_schema_diff (#874): added, approval or sandbox, incompatible", () => {
+  const dir = tmp();
+  const snap = join(dir, "committed");
+  // `ReviewDecision` is an approval type as Codex's is: an approval response reaches it.
+  const approval = { ExecCommandApprovalResponse: { type: "object", properties: { decision: { $ref: "#/definitions/ReviewDecision" } } } };
+  const bundle = (extra) => JSON.stringify({ definitions: { ...approval, ReviewDecision: { enum: ["approved"], type: "string" }, Turn: { type: "object", properties: { id: { type: "string" } } }, ...extra } });
+  const fake = (content) => (cmd, args) => {
+    const out = args.indexOf("--out");
+    if (out !== -1) {
+      const d = args[out + 1];
+      mkdirSync(d, { recursive: true });
+      for (const f of EXPERIMENTAL_FILES) writeFileSync(join(d, f), content);
+    }
+    return { status: 0, stdout: args[0] === "features" ? "f stable true\n" : "", stderr: "" };
+  };
+  generateArtifacts({ bin: "/c/codex", outDir: snap, workDir: join(dir, "w1"), run: fake(bundle({})) });
+  const diffs = checkSnapshot({ bin: "/c/codex", snapshotDir: snap, workDir: join(dir, "w2"), run: fake(bundle({ ReviewDecision: { enum: ["approved", "maybe"], type: "string" }, Goal: { type: "string" } })) });
+  const bundleFile = "schema-experimental/codex_app_server_protocol.schemas.json";
+  assert.ok(diffs.includes(`${bundleFile}: added Goal`), diffs.join("\n"));
+  assert.ok(diffs.includes(`${bundleFile}: approval or sandbox ReviewDecision`), diffs.join("\n"));
+  const removed = checkSnapshot({ bin: "/c/codex", snapshotDir: snap, workDir: join(dir, "w3"), run: fake(JSON.stringify({ definitions: { ...approval, ReviewDecision: { enum: ["approved"], type: "string" } } })) });
+  assert.ok(removed.includes(`${bundleFile}: incompatible Turn`), removed.join("\n"));
+});
+
 test("check_mode_needs_the_host_target: --check over targets this host cannot run fails, before any download", () => {
   const host = `${process.platform}-${process.arch}`;
   const other = ["linux-x64", "darwin-arm64"].find((t) => t !== host);

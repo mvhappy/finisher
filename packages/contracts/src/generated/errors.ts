@@ -7031,7 +7031,8 @@ export interface ExecPolicyFile {
  * what Finisher needs (`missing`, the `item`, the `version` it reports): an isolation gap (a
  * layer's `kind`, `path`, `name`), a thread's sandbox plan (`reason`, `mode`, `sandbox`,
  * `approvalPolicy`, `approvalsReviewer`), a refused thread start (`rpcError`, its message), a
- * probe that did not answer in `timeoutMs`, an MCP server's `status`, a version it `got`.
+ * probe that did not answer in `timeoutMs`, an MCP server's `status`, a version it `got`, the
+ * protocol types or paths a Codex schema `changed` against the pinned one (#874).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "ProviderVersion".
@@ -7039,6 +7040,7 @@ export interface ExecPolicyFile {
 export interface ProviderVersion {
   approvalPolicy?: string | null;
   approvalsReviewer?: string | null;
+  changed?: string[] | null;
   /**
    * The probe's exit (`code`, `signal`) before its answer, init or result; the probe turn's
    * `cost` (USD).
@@ -8009,7 +8011,8 @@ export interface SettingsWriteFailed {
  * `changed`, `exists`, `cancelled`, `io` (with the OS error as `cause`) …. A staged matte chunk
  * names its `producer` (or null), `media.matte.encode` a chunk's `size` and the `cap`. A job's
  * commit names the file relative to the job; a worker adds its `fix`, a frame feed's job the
- * `job`.
+ * `job`. `cleanup: "failed"` says something the refused commit made could not be removed and
+ * may remain (a confined export commit, #1057).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "ShmRefused".
@@ -8018,6 +8021,7 @@ export interface ShmRefused {
   asset?: string | null;
   cap?: number | null;
   cause?: string | null;
+  cleanup?: string | null;
   file: string;
   fix?: string | null;
   job?: string | null;
@@ -12559,6 +12563,7 @@ export const providerUnavailableMatches: Same<typeof ProviderUnavailableSchema.T
 export const ProviderVersionSchema = Schema.Struct({
   approvalPolicy: Schema.optionalKey(Schema.NullOr(Schema.String)),
   approvalsReviewer: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  changed: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
   code: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
   cost: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   floor: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -13067,6 +13072,7 @@ export const ShmRefusedSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   cap: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cleanup: Schema.optionalKey(Schema.NullOr(Schema.String)),
   file: Schema.String,
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),

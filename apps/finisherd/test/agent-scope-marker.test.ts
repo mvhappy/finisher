@@ -260,11 +260,11 @@ describe.runIf(RECORDS)("the sandbox records its marker", () => {
     const seen: Array<string[] | undefined> = [];
     // A CLI home (the fake's, test hooks) makes the open build its guard after the record: it fails there.
     const parent = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: join(tmp, "home"), LANG: "C.UTF-8", FIN_FAKE_HOME: join(tmp, "home", ".fake") };
-    const agentDenyRead = (() => {
+    const agentDenyEntries = (() => {
       seen.push(readMarkers(dir));
       throw new Error("no deny list");
-    }) as unknown as NonNullable<SessionSandboxDeps["agentDenyRead"]>;
-    await expect(openBox({ parent, agentDenyRead })).rejects.toThrow();
+    }) as unknown as NonNullable<SessionSandboxDeps["agentDenyEntries"]>;
+    await expect(openBox({ parent, agentDenyEntries })).rejects.toThrow();
     expect(seen).toHaveLength(1);
     expect(seen[0]).toHaveLength(1);
     expect(existsSync(fileIn(dir))).toBe(false);

@@ -42,9 +42,9 @@ export const DEFAULT_RULES: readonly Rule[] = [
 
 /**
  * The agent calls that run a plugin's code, each named per plugin by `commandsOf`:
- * `plugin.command.run` (`plugin:<id>/<cmd>`), the host's `tx.commit` of a command run (the same
+ * `plugin.command.run` and `plugin.file.run` (`plugin:<id>/<cmd>`), the host's `tx.commit` of a command run (the same
  * name, from the host's `via`), and `analysis.run` / `analysis.runLibrary`
  * (`plugin:<id>/analyze:<analyzer>`, the analyzer's plugin). Not `library.set`: the stages it
  * activates are refused for agents when they can send data out (module docs).
  */
-export const PLUGIN_RUNNING_CALLS: ReadonlySet<string> = new Set(["plugin.command.run", "tx.commit", "analysis.run", "analysis.runLibrary"]);
+export const PLUGIN_RUNNING_CALLS: ReadonlySet<string> = new Set(["plugin.command.run", "plugin.file.run", "tx.commit", "analysis.run", "analysis.runLibrary"]);

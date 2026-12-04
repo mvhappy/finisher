@@ -30,6 +30,10 @@ pub(crate) struct Hooks {
     ticks: AtomicU64,
     /// A write's folder phase held by `holdNextWritePhaseForTest`: (reached, released).
     phase: std::sync::Arc<(std::sync::Mutex<(bool, bool)>, std::sync::Condvar)>,
+    /// The store's tick hooks, kept when a tick point is armed: probing or releasing a held
+    /// tick never waits for the store mutex, so a tick that holds the mutex at its point (a
+    /// regression) fails the test instead of blocking the JS thread (#1061).
+    tick: std::sync::Mutex<Option<fin_store::TickHooks>>,
 }
 
 impl Hooks {
@@ -309,7 +313,7 @@ impl Engine {
     #[napi(catch_unwind)]
     pub fn hang_next_tick_for_test(&self, point: String) -> Result<()> {
         let point = tick_point(&point)?;
-        self.tick_hooks()?.hang(point);
+        self.armed_tick_hooks()?.hang(point);
         Ok(())
     }
 
@@ -318,21 +322,33 @@ impl Engine {
     #[napi(catch_unwind)]
     pub fn panic_next_tick_io_for_test(&self, point: String) -> Result<()> {
         let point = tick_point(&point)?;
-        self.tick_hooks()?.panic_at(point);
+        self.armed_tick_hooks()?.panic_at(point);
         Ok(())
     }
 
-    /// Whether a tick is stopped at the point `hangNextTickForTest` armed.
+    /// Whether a tick is stopped at the point `hangNextTickForTest` armed (false when none was
+    /// armed). Never takes the store mutex.
     #[napi(catch_unwind)]
-    pub fn tick_hung_for_test(&self) -> Result<bool> {
-        Ok(self.tick_hooks()?.is_hung())
+    pub fn tick_hung_for_test(&self) -> bool {
+        lock(&self.inner.hooks.tick)
+            .as_ref()
+            .is_some_and(fin_store::TickHooks::is_hung)
     }
 
-    /// Lets the stopped tick go on.
+    /// Lets the stopped tick go on (nothing when no point was armed). Never takes the store
+    /// mutex.
     #[napi(catch_unwind)]
-    pub fn release_tick_for_test(&self) -> Result<()> {
-        self.tick_hooks()?.release();
-        Ok(())
+    pub fn release_tick_for_test(&self) {
+        if let Some(h) = &*lock(&self.inner.hooks.tick) {
+            h.release();
+        }
+    }
+
+    /// What the last long call or close that stopped a running seed rebuild found it had done:
+    /// `cancelled`, `built`, `failed`, `reported` (it told the store itself), or `none`.
+    #[napi(catch_unwind)]
+    pub fn auto_seed_rebuild_stop_for_test(&self) -> String {
+        self.inner.auto.rebuild_stop_for_test().to_owned()
     }
 
     /// The grace period between compaction's phases is `ms` (instead of 10 min or 24 h).
@@ -376,12 +392,15 @@ fn tick_point(point: &str) -> Result<fin_store::TickPoint> {
 }
 
 impl Engine {
-    /// The store's tick hooks (the store is never held across a tick's folder I/O).
-    fn tick_hooks(&self) -> Result<fin_store::TickHooks> {
-        match &*lock(&self.inner.state) {
-            crate::engine::State::Open(s) => Ok(s.tick_hooks()),
-            other => Err(reject(other.unavailable())),
-        }
+    /// The store's tick hooks, kept for `tickHungForTest` and `releaseTickForTest` (arming
+    /// happens before the tick runs, so taking the store mutex here waits for no hold).
+    fn armed_tick_hooks(&self) -> Result<fin_store::TickHooks> {
+        let hooks = match &*lock(&self.inner.state) {
+            crate::engine::State::Open(s) => s.tick_hooks(),
+            other => return Err(reject(other.unavailable())),
+        };
+        *lock(&self.inner.hooks.tick) = Some(hooks.clone());
+        Ok(hooks)
     }
 }
 

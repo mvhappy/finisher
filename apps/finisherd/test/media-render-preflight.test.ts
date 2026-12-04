@@ -2,7 +2,7 @@
 // rules (`media/destination.ts`, shared with looks), free space (`media/space.ts`), the start-up
 // sweep of commit temporaries, the layer verdicts this build can give before 6D, and the facts
 // gathered over a real engine (`media/preflight.ts`) into fin-node's `exportPreflight`.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, watch, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
@@ -13,7 +13,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite
 import { toFinError } from "../src/errors.ts";
 import { lookDestination as lookFromKind } from "../src/jobs/kinds/media.look.ts";
 import { mediaCapabilities } from "../src/media/caps.ts";
-import { EXPORT_NAME_MAX, EXPORTS_RECORD, exportDestination, exportScopes, lookDestination, readExportRecord, recordExport, sweepExportTemporaries } from "../src/media/destination.ts";
+import { EXPORT_NAME_MAX, EXPORTS_RECORD, exportDestination, exportScopes, lookDestination, readExportRecord, recordExport } from "../src/media/destination.ts";
+import { sweepExportTemporaries } from "../src/media/export-sweep.ts";
+import { ORIGINAL_FS } from "../src/media/original-fs.ts";
 import { exportPreflightOf, layerFacts, resolveTemplate, UNKNOWN_FREE_BYTES } from "../src/media/preflight.ts";
 import { freeBytes } from "../src/media/space.ts";
 import { packTemplate } from "./support/pack-templates.ts";
@@ -245,6 +247,60 @@ describe("confinement by file identity (Task 14 review)", () => {
       vi.resetModules();
     }
   });
+
+  test("export_destination_pin_for_person_commit (#1057)", async () => {
+    const dir = project();
+    const dirSt = statSync(dir, { bigint: true });
+    // Inside the project: pinned to the project root, without creating folders.
+    const inProj = await exportDestination(dir, "deliver/sub/x.mp4", "export", "x", false, [], { pin: true });
+    expect(inProj.problem).toBeUndefined();
+    expect(inProj.confined).toEqual({ root: dir, rootId: `${dirSt.dev}:${dirSt.ino}`, path: join(dir, "deliver", "sub", "x.mp4") });
+    expect(existsSync(join(dir, "deliver"))).toBe(false);
+    // Outside the project: pinned to the nearest existing folder, without creating folders.
+    const outside = realpathSync(mkdtempSync(join(work, "pin-ext-")));
+    const outSt = statSync(outside, { bigint: true });
+    const extMissing = await exportDestination(dir, join(outside, "nested", "x.mp4"), "export", "x", false, [], { pin: true });
+    expect(extMissing.problem).toBeUndefined();
+    expect(extMissing.confined).toEqual({ root: outside, rootId: `${outSt.dev}:${outSt.ino}`, path: join(outside, "nested", "x.mp4") });
+    expect(existsSync(join(outside, "nested"))).toBe(false);
+    const existingSub = join(outside, "here");
+    mkdirSync(existingSub);
+    const subSt = statSync(existingSub, { bigint: true });
+    const extHere = await exportDestination(dir, join(existingSub, "x.mp4"), "export", "x", false, [], { pin: true });
+    expect(extHere.problem).toBeUndefined();
+    expect(extHere.confined).toEqual({ root: existingSub, rootId: `${subSt.dev}:${subSt.ino}`, path: join(existingSub, "x.mp4") });
+  });
+
+  test.skipIf(process.platform === "win32")("export_destination_guard_refuses_link_to_protected_descendant_after_resolve (#1057)", async () => {
+    const dir = project();
+    const assetsDeep = join(dir, "assets", "deep");
+    mkdirSync(join(assetsDeep, "sub"), { recursive: true });
+    const outside = realpathSync(mkdtempSync(join(work, "guard-gap-")));
+    const deliver = join(outside, "deliver");
+    const sub = join(deliver, "sub");
+    mkdirSync(sub, { recursive: true });
+    // Between `resolveThroughLinks` and `guard()`'s ancestor identity scan, swap `deliver`
+    // for a symlink directly to `assets/deep` (a protected descendant not itself in `guarded`).
+    let swapped = false;
+    const origRealpath = ORIGINAL_FS.realpath.bind(ORIGINAL_FS);
+    const spy = vi.spyOn(ORIGINAL_FS, "realpath").mockImplementation(async (p, o) => {
+      const res = await origRealpath(p, o);
+      if (!swapped && res === sub) {
+        swapped = true;
+        rmSync(deliver, { recursive: true });
+        symlinkSync(assetsDeep, deliver);
+      }
+      return res;
+    });
+    try {
+      const d = await exportDestination(dir, join(sub, "x.mp4"), "export", "x", false, [], { pin: true });
+      expect(swapped).toBe(true);
+      expect(d.problem).toBe("protected");
+      expect(d.confined).toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
 
 describe("free space", () => {
@@ -299,6 +355,25 @@ describe("the start-up sweep (Decision 16)", () => {
     mkdirSync(join(empty, "media"));
     writeFileSync(join(empty, ...EXPORTS_RECORD), "{ not json");
     expect(await sweepExportTemporaries(empty)).toEqual([]);
+  });
+
+  test.skipIf(process.platform === "win32")("sweep_refuses_swapped_folder_link_and_leaves_target_untouched (#1057)", async () => {
+    const sd = realpathSync(mkdtempSync(join(work, "sd-sweep-swap-")));
+    const dir = project();
+    const assetsDir = join(dir, "assets");
+    const deliver = join(dir, "deliver");
+    mkdirSync(deliver);
+    const dead = 2 ** 31 - 5;
+    const victim = join(assetsDir, `.reel.mp4.fin-shm-${dead}-0.tmp`);
+    writeFileSync(victim, "must survive");
+    const dirSt = statSync(dir, { bigint: true });
+    await recordExport(sd, { job: "j-pinned", path: join(deliver, "reel.mp4"), host: hostname(), pid: dead, root: dir, rootId: `${dirSt.dev}:${dirSt.ino}` });
+    // Also an older entry without root/rootId: walking from `/` without following links still refuses.
+    await recordExport(sd, { job: "j-legacy", path: join(deliver, "reel.mp4"), host: hostname(), pid: dead });
+    rmSync(deliver, { recursive: true });
+    symlinkSync(assetsDir, deliver);
+    expect(await sweepExportTemporaries(sd)).toEqual([]);
+    expect(readFileSync(victim, "utf8")).toBe("must survive");
   });
 });
 
@@ -470,6 +545,32 @@ function tree(dir: string): string[] {
   return (readdirSync(dir, { recursive: true }) as string[]).sort();
 }
 
+/**
+ * Resolves once the project's lease folder holds this server's beat (`leases/<deviceHash>.beat`,
+ * created by the lease's first beat, then rewritten in place): the beat thread writes it some
+ * time after the engine takes the lease, so a tree snapshot before it can see a file appear that
+ * nothing under test wrote (#1044's race, here in TS). Event-driven: no polling, the test's
+ * timeout the only guard.
+ */
+async function beaten(projectDir: string): Promise<void> {
+  const leases = join(projectDir, ".finisher", "leases");
+  const has = () => readdirSync(leases).some((n) => n.endsWith(".beat"));
+  await new Promise<void>((resolve, reject) => {
+    const w = watch(leases, () => {
+      if (has()) {
+        w.close();
+        resolve();
+      }
+    });
+    w.on("error", reject);
+    // Checked after the watch is armed, so a beat between the two is not missed.
+    if (has()) {
+      w.close();
+      resolve();
+    }
+  });
+}
+
 /** A real engine over a project whose audio track holds a 1 s WAV (ok, decodable). */
 async function setup() {
   const serverData = realpathSync(mkdtempSync(join(work, "sd-")));
@@ -508,6 +609,8 @@ const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
 describe("the facts gathered (Decision 9)", () => {
   test("preflight_touches_no_job_dir_and_submits_nothing", async () => {
     const s = await setup();
+    // The lease's one beat file first: it is the engine's, not the preflight's (#1044).
+    await beaten(s.dir);
     const before = { sd: tree(s.serverData), dir: tree(s.dir) };
     const deps = { serverData: s.serverData, projects: s.projects, caps: s.caps.current, freeBytes: async () => 1e12 };
     const ok = await run(exportPreflightOf(deps, { projectId: s.pid, branch: "main", timeline: "tl1", template: av1Web(), purpose: "export" }));
@@ -526,6 +629,21 @@ describe("the facts gathered (Decision 9)", () => {
     writeFileSync(join(s.dir, "workspace", "shared", "exports", "tl1-av1-web.mp4"), "old");
     const exists = await run(exportPreflightOf(deps, { projectId: s.pid, branch: "main", timeline: "tl1", template: av1Web(), purpose: "export" }));
     expect(exists.report.refusals.map((r) => [r.code, (r.details as { reason?: string }).reason])).toEqual([["EXPORT_DESTINATION", "exists"]]);
+    expect(s.submits).toEqual([]);
+    // `--overwrite` onto it: allowed on macOS and Linux; on Windows refused before any work, for
+    // a person's export and an agent's alike, until plan 6E Batch G (#1057 ruling).
+    const req = { projectId: s.pid, branch: "main", timeline: "tl1", template: av1Web(), purpose: "export", overwrite: true } as const;
+    const replaces = await run(exportPreflightOf({ ...deps, platform: "linux" }, req));
+    expect(replaces.report.refusals).toEqual([]);
+    expect(replaces.destination.replaces).toBe(true);
+    for (const confine of [false, true]) {
+      const refused = await Effect.runPromise(Effect.flip(exportPreflightOf({ ...deps, platform: "win32" }, { ...req, confine })));
+      expect(refused, String(confine)).toMatchObject({ code: "EXPORT_DESTINATION", message: "an export does not replace a file on Windows yet", details: { reason: "exists", file: { external: false, path: "workspace/shared/exports/tl1-av1-web.mp4" } }, fix: "remove the existing file or export under a new name" });
+    }
+    // A new name on Windows is no replace: not refused.
+    const fresh = await run(exportPreflightOf({ ...deps, platform: "win32" }, { ...req, out: "workspace/shared/exports/new.mp4" }));
+    expect(fresh.report.refusals).toEqual([]);
+    expect(readFileSync(join(s.dir, "workspace", "shared", "exports", "tl1-av1-web.mp4"), "utf8")).toBe("old");
     expect(s.submits).toEqual([]);
   });
 

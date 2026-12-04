@@ -35,7 +35,7 @@ import { sandboxMode } from "../sandbox-input.ts";
 import { currentSandboxStatus } from "../../sandbox/status.ts";
 import { sessionDirs } from "../session-dirs.ts";
 import { type CodexLaunch, codexLaunch, codexPinFacts } from "./launch.ts";
-import { codexInstallRead } from "./install.ts";
+import { binaryDeniedRefusal, codexInstallRead } from "./install.ts";
 import { finServerKind, type ProofResult, runProof } from "./probe-proof.ts";
 import { type AgentPlaces, checkAgentRoots, checkConfig, checkInitialize, checkInstance, checkRequirements, checkThread, configPaths, type InstanceFacts, instancePaths, isPlaces, listPaths, type Placer, threadStartRefused, versionError } from "./probe-check.ts";
 import { placerFor } from "./agent-places.ts";
@@ -319,7 +319,7 @@ async function runInstance(box: SessionSandbox, deps: CodexProbeDeps, key: Probe
   const binary = launch.argv[0]!;
   const node = deps.node ?? process.execPath;
   // The user's Codex install is read, as for a session (`adapter.ts`, `install.ts`).
-  const child = await run(box.spawn(launch.argv, { cwd: box.workspace, stdio: "pipe", env: probeSpawnEnv(launch.env, codexHome, os), extraRead: [...codexInstallRead(binary, os), node] }));
+  const child = await run(box.spawn(launch.argv, { cwd: box.workspace, stdio: "pipe", env: probeSpawnEnv(launch.env, codexHome, os), extraRead: [...codexInstallRead(binary, os), node] }).pipe(Effect.mapError((e) => binaryDeniedRefusal(e, binary))));
   child.stderr.resume();
   const rpc = codexRpc({ stdin: child.stdin, stdout: child.stdout }, { probe: true });
   // The host directory (`agents/host-<id>`): `TMPDIR` is its `tmp/` (`session-dirs.ts`).

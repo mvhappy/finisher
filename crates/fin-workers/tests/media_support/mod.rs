@@ -28,6 +28,53 @@ use fin_media::{ColourTags, Rotation, Size, frame_at};
 
 use crate::support::{Job, bound_dir, bound_file, write_manifest};
 
+/// `p` as the disk spells it: on Windows its canonical path in Windows' own form (each 8.3
+/// short name, such as a CI runner's `C:\Users\RUNNER~1` temp folder, expanded and each
+/// component in its on-disk case; never `canonicalize`'s `\\?\` form), as `finisherd` hands
+/// out every worker path (#870): a contained worker's opens need the exact on-disk spelling.
+/// Elsewhere `p` itself.
+pub fn on_disk(p: &Path) -> PathBuf {
+    if cfg!(windows) {
+        let full = std::fs::canonicalize(p).unwrap();
+        PathBuf::from(without_verbatim(&full.to_string_lossy()))
+    } else {
+        p.to_path_buf()
+    }
+}
+
+/// A verbatim drive or share path (`\\?\C:\…`, `\\?\UNC\server\share\…`) in Windows'
+/// own form; any other path (a volume GUID path has no plain form) as it is.
+pub fn without_verbatim(s: &str) -> String {
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    match s.strip_prefix(r"\\?\") {
+        Some(rest)
+            if rest.as_bytes().get(1) == Some(&b':')
+                && rest.as_bytes()[0].is_ascii_alphabetic() =>
+        {
+            rest.to_owned()
+        }
+        _ => s.to_owned(),
+    }
+}
+
+#[test]
+fn a_verbatim_path_is_given_in_windows_own_form() {
+    assert_eq!(
+        without_verbatim(r"\\?\C:\Users\runneradmin\AppData\Local\Temp\.tmp1"),
+        r"C:\Users\runneradmin\AppData\Local\Temp\.tmp1"
+    );
+    assert_eq!(without_verbatim(r"\\?\UNC\nas\share\sd"), r"\\nas\share\sd");
+    for kept in [
+        r"\\?\Volume{0b1c2d3e-0000-0000-0000-100000000000}\sd",
+        r"C:\Users\RUNNER~1\x",
+        "/tmp/x",
+    ] {
+        assert_eq!(without_verbatim(kept), kept);
+    }
+}
+
 pub const CLIP_FRAMES: u32 = 64;
 pub const CLIP_SIZE: Size = Size::new(320, 180);
 /// Every look renders at this size (the 1920×1080 timeline at a third).
@@ -37,13 +84,35 @@ pub const OUT: Size = Size::new(640, 360);
 /// provisional ([`final_caps`]).
 pub const CAPS_ASKS: u32 = 5;
 
+/// How long [`final_caps`] waits before each ask after a provisional answer (#1018): growing,
+/// as `finisherd`'s re-probe waits (`REPROBE_AFTER_MS`, minutes there), so ten copies of a test
+/// probing at once beside busy loops do not all meet the same contention again. 15 s at most.
+pub const CAPS_WAITS: [std::time::Duration; 4] = [
+    std::time::Duration::from_secs(1),
+    std::time::Duration::from_secs(2),
+    std::time::Duration::from_secs(4),
+    std::time::Duration::from_secs(8),
+];
+
 /// The first of up to [`CAPS_ASKS`] `media.capabilities` answers (`ask`'s) that is final; `answer`
 /// is an ask's JSON answer. Under load the probe can run out of time (#1018): its answer is then
 /// `provisional`, a codec row whose encoder or decoder timed out says `unknown`, never `none`,
 /// and the next ask probes again, as the server's re-probe does. A provisional answer is checked
-/// for that and asked again. Every answer is checked for [`known_encoders_opened`].
-pub fn final_caps<T>(mut ask: impl FnMut() -> T, answer: impl Fn(&T) -> serde_json::Value) -> T {
-    for _ in 0..CAPS_ASKS {
+/// for that and asked again after a growing wait ([`CAPS_WAITS`]). Every answer is checked for [`known_encoders_opened`].
+pub fn final_caps<T>(ask: impl FnMut() -> T, answer: impl Fn(&T) -> serde_json::Value) -> T {
+    final_caps_waiting(ask, answer, std::thread::sleep)
+}
+
+/// [`final_caps`] with its wait between asks ([`CAPS_WAITS`]) given.
+pub fn final_caps_waiting<T>(
+    mut ask: impl FnMut() -> T,
+    answer: impl Fn(&T) -> serde_json::Value,
+    mut wait: impl FnMut(std::time::Duration),
+) -> T {
+    for n in 0..CAPS_ASKS {
+        if n > 0 {
+            wait(CAPS_WAITS[n as usize - 1]);
+        }
         let got = ask();
         let a = answer(&got);
         known_encoders_opened(&a);
@@ -72,8 +141,18 @@ pub fn final_caps<T>(mut ask: impl FnMut() -> T, answer: impl Fn(&T) -> serde_js
                 assert_ne!(row["decode"], "none", "a timeout said `none`: {row}");
             }
         }
+        let limits: Vec<_> = (a["encoders"].as_array().into_iter().flatten())
+            .map(|e| {
+                (
+                    e["backend"].clone(),
+                    e["codec"].clone(),
+                    e["sessionLimit"].clone(),
+                )
+            })
+            .collect();
         eprintln!(
-            "notice: a provisional capabilities answer (a timeout or an open failure under load); asking again"
+            "notice: a provisional capabilities answer (a timeout or an open failure under load); asking again: excluded {}, dropped {}, encoders {limits:?}",
+            a["excluded"], a["dropped"]
         );
     }
     panic!("no final capabilities answer in {CAPS_ASKS} asks");
@@ -86,6 +165,40 @@ const KNOWN_HW_ENCODERS: &[&str] = if cfg!(target_os = "macos") {
 } else {
     &[]
 };
+
+#[test]
+fn a_provisional_answer_is_asked_again_after_a_growing_wait() {
+    // #1018: under contention the probe can stay provisional for a moment (an open failure
+    // retried, a session count that opened nothing); asking again at once meets the same load,
+    // so each ask after a provisional answer waits longer, as `finisherd`'s re-probe does.
+    let answers = [true, true, true, true, false];
+    // Asks and waits in the order they happen: the first ask at once, each later one after its
+    // wait.
+    #[derive(Debug, PartialEq)]
+    enum Step {
+        Ask(usize),
+        Wait(std::time::Duration),
+    }
+    let log = std::cell::RefCell::new(Vec::new());
+    let got = final_caps_waiting(
+        || {
+            let n = (log.borrow().iter())
+                .filter(|s| matches!(s, Step::Ask(_)))
+                .count();
+            log.borrow_mut().push(Step::Ask(n + 1));
+            serde_json::json!({ "provisional": answers[n], "n": n + 1 })
+        },
+        Clone::clone,
+        |d| log.borrow_mut().push(Step::Wait(d)),
+    );
+    assert_eq!(got["n"], 5);
+    let mut want = vec![Step::Ask(1)];
+    for (n, &d) in CAPS_WAITS.iter().enumerate() {
+        want.extend([Step::Wait(d), Step::Ask(n + 2)]);
+    }
+    assert_eq!(log.into_inner(), want);
+    assert!(CAPS_WAITS.windows(2).all(|w| w[0] < w[1]));
+}
 
 /// A known hardware encoder ([`KNOWN_HW_ENCODERS`]) left out because its test clip's session
 /// did not open may be the machine's load, whatever its code (#1018, orch decision 2026-12-01,
@@ -357,7 +470,8 @@ impl Fixture {
     /// fixture's): a VFR or edit-listed clip, say.
     pub fn with_clip(spec: ClipSpec) -> Fixture {
         let dir = tempfile::tempdir().unwrap();
-        let av1 = dir.path().join("pattern.mp4");
+        let base = on_disk(dir.path());
+        let av1 = base.join("pattern.mp4");
         let spec = ClipSpec {
             frames: CLIP_FRAMES,
             size: CLIP_SIZE,
@@ -365,7 +479,7 @@ impl Fixture {
             ..spec
         };
         std::fs::write(&av1, pattern_clip(&spec).unwrap()).unwrap();
-        let h264 = dir.path().join("other.mp4");
+        let h264 = base.join("other.mp4");
         std::fs::write(&h264, h264_file()).unwrap();
         let video = |w, h| VideoInfo {
             width: w,

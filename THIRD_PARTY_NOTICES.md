@@ -1949,12 +1949,14 @@ status: planned
 ## Codex (Apache-2.0) — bundled agent CLI
 status: planned
 
-## OpenAI Codex CLI 0.167.0 (Apache-2.0) — the bundled `codex` and `rg` executables (sub-project 7E)
-status: used (sub-project 7E, Task 2), **unmodified, as separate executables** that Finisher
-starts as a child process (`finisherd` never links them): `codex` (`bin/codex[.exe]`) and the
-`rg` (ripgrep, Unlicense OR MIT) that ships beside it (`codex-path/rg[.exe]`), from the npm
-platform packages `@openai/codex@0.167.0-<target>` pinned by sha512 in `vendor/codex/pin.json`
-and fetched by `pnpm codex:pin` (never committed). **Never shipped:** the package's
+## OpenAI Codex CLI 0.167.0 (Apache-2.0) — the pinned `codex` and `rg` executables (sub-project 7E)
+status: used in development and CI only (sub-project 7E, Task 2; #874: Finisher runs the user's
+own Codex, and no install, build or package fetches or ships this one), **unmodified, as separate
+executables** started as child processes (`finisherd` never links them): `codex`
+(`bin/codex[.exe]`) and the `rg` (ripgrep, Unlicense OR MIT) beside it (`codex-path/rg[.exe]`),
+from the npm platform packages `@openai/codex@0.167.0-<target>` pinned by sha512 in
+`vendor/codex/pin.json` and fetched by `pnpm codex:pin`, a dev/CI tool (never committed), to
+regenerate and check the schema snapshot and run the real-binary tests. **Never fetched:** the package's
 `codex-resources/bwrap` (LGPL-2.0-or-later, spec §17) and its code-mode host;
 `scripts/check-codex-pin.mjs` refuses either in the pin. `vendor/codex/0.167.0/` also holds the
 generated app-server JSON schema and the feature list of that binary (Apache-2.0 data), with

@@ -2974,6 +2974,43 @@
       "argKinds": {},
       "composable": false,
       "group": "plugin",
+      "id": "plugin.plan",
+      "identity": [
+        "id",
+        "version",
+        "registry"
+      ],
+      "mutates": true,
+      "name": "plugin.plan",
+      "rpcs": [
+        {
+          "match": {
+            "update": {
+              "present": false
+            }
+          },
+          "method": "plugin.plan"
+        },
+        {
+          "match": {
+            "update": false
+          },
+          "method": "plugin.plan"
+        },
+        {
+          "match": {
+            "update": true
+          },
+          "method": "plugin.plan"
+        }
+      ],
+      "toolName": "plugin_plan",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "plugin",
       "id": "plugin.rm",
       "identity": [
         "id"
@@ -3056,6 +3093,43 @@
         }
       ],
       "toolName": "plugin_commands",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "plugin",
+      "id": "plugin.files",
+      "identity": [],
+      "mutates": false,
+      "name": "plugin.files",
+      "rpcs": [
+        {
+          "method": "plugin.file.list"
+        }
+      ],
+      "toolName": "plugin_files",
+      "write": false
+    },
+    {
+      "argKinds": {
+        "from": "path",
+        "out": "path"
+      },
+      "composable": false,
+      "group": "plugin",
+      "id": "plugin.file",
+      "identity": [
+        "name"
+      ],
+      "mutates": true,
+      "name": "plugin.file",
+      "rpcs": [
+        {
+          "method": "plugin.file.run"
+        }
+      ],
+      "toolName": "plugin_file",
       "write": false
     },
     {
