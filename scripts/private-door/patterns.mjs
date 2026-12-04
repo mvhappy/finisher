@@ -3,8 +3,9 @@
 // - P1 a `source` (or `source.kind`) compared with a source literal, either side, or a `switch`
 //   on it with such a case;
 // - P3 a derived bundled flag read: `.bundled`, `bundled?.(`;
-// - P4 a publisher-scope read: `is_reserved(`, `is_dev(`, `RESERVED_PUBLISHERS`, `DEV_PUBLISHER`,
-//   `startsWith("@dev/")`, a `"@dev/"` literal, `.publisher()` compared with a literal;
+// - P4 a publisher-scope read: `is_reserved(`, `is_dev(`, `is_local(`, `is_local_pack(`,
+//   `RESERVED_PUBLISHERS`, `DEV_PUBLISHER`, `LOCAL_PUBLISHER`, `startsWith("@dev/")` /
+//   `startsWith("@local/")`, a `"@dev/"` or `"@local/"` literal, `.publisher()` compared with a literal;
 // - P5 a plugin-id literal: `"@<reserved>/<name>"` with no further `/`, not a workspace package
 //   name, and every bundled manifest's id in both spellings, either one also as a qualified
 //   contribution id (`"@finisher/agents:editor"`) (`finisher/speech` too; an unscoped
@@ -35,7 +36,7 @@ const P1 = [new RegExp(String.raw`${SRC}\s*[!=]==?\s*${Q}(?:${LIT})${Q}`), new R
 const SWITCH = new RegExp(String.raw`\bswitch\s*\(\s*[\w$?.\[\]"']*${SRC}\s*\)`);
 const CASE = new RegExp(String.raw`\bcase\s+${Q}(?:${LIT})${Q}\s*:`);
 const P3 = [/\??\.\s*bundled\b(?!\s*:)/, /\bbundled\s*\?\.\s*\(/];
-const P4 = [/\bis_reserved\s*\(/, /\bis_dev\s*\(/, /\bRESERVED_PUBLISHERS\b/, /\bDEV_PUBLISHER\b/, /startsWith\(\s*["'\x60]@?dev\//, /["'\x60]@dev\/["'\x60]/, /\.publisher\(\)\s*[!=]==?\s*["'\x60]/, /["'\x60][^"'\x60]*["'\x60]\s*[!=]==?\s*[\w$?.]*\.publisher\(\)/];
+const P4 = [/\bis_reserved\s*\(/, /\bis_dev\s*\(/, /\bis_local(?:_pack)?\s*\(/, /\bRESERVED_PUBLISHERS\b/, /\bDEV_PUBLISHER\b/, /\bLOCAL_PUBLISHER\b/, /startsWith\(\s*["'\x60]@?(?:dev|local)\//, /["'\x60]@(?:dev|local)\/["'\x60]/, /\.publisher\(\)\s*[!=]==?\s*["'\x60]/, /["'\x60][^"'\x60]*["'\x60]\s*[!=]==?\s*[\w$?.]*\.publisher\(\)/];
 const P5 = new RegExp(String.raw`(["'\x60])(@(?:${RESERVED.join("|")})\/[a-z0-9][a-z0-9._-]*)(?::[\w.-]+)?\1`, "g");
 const P6 = /\bBUNDLED_PLUGINS\b/;
 /** A `source` member read; S1 when it decides (the decision forms below). */

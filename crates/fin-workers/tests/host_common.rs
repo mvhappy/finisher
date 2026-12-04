@@ -699,7 +699,10 @@ fn shutdown_closes_stdin_then_kills() {
 /// `kill(-pgid)` while its leader is still unreaped.
 #[test]
 fn close_group_ends_what_a_member_left() {
-    let mut h = host();
+    // Clocked: nothing here waits on a host deadline, and a worker's start on a loaded Windows
+    // runner can outlast the plain host's 10 s wait for an event (#228).
+    let clock = Arc::new(TestClock::new());
+    let mut h = host_clocked(&clock, |_| {});
     let g = h.group();
     let p = h.worker(g);
     h.hello(p);

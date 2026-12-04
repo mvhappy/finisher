@@ -458,7 +458,7 @@ test("no rule names a kind list", () => {
     const only = (rule as { only?: string }).only;
     if (only !== undefined) expect(Object.keys(RULE_WHO), tag).toContain(only);
   }
-  expect(Object.values(RPC_SCOPES).filter((r) => (r as { only?: string }).only !== undefined)).toHaveLength(33);
+  expect(Object.values(RPC_SCOPES).filter((r) => (r as { only?: string }).only !== undefined)).toHaveLength(35);
 });
 
 /** The chain's stage-2 answer (`chain/authorize.ts`, in its order), spelled out from the kind lists. */

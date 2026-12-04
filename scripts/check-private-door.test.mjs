@@ -1,7 +1,7 @@
 // fc §2.4 gate 3, no private door (P0 Task 1): each rule on a small tree, then the repository.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -103,6 +103,11 @@ test("derived_bundled_flag_refused", () => {
 
 test("dev_prefix_check_refused", () => {
   const out = run({ [ELSEWHERE]: ['if (id.startsWith("@dev/")) go();', "const ok = is_reserved(p);", "if (RESERVED_PUBLISHERS.length) go();", "if (DEV_PUBLISHER) go();", 'if (m.publisher() === "finisher") go();'].join("\n") });
+  assert.deepEqual(rules(out), ["1 P4", "2 P4", "3 P4", "4 P4", "5 P4"]);
+});
+
+test("local_scope_check_refused", () => {
+  const out = run({ [ELSEWHERE]: ['if (id.startsWith("@local/")) go();', 'const p = "@local/";', "if (is_local(id)) go();", "if (is_local_pack(id)) go();", "if (LOCAL_PUBLISHER) go();", 'const unrelated = "local/foo";'].join("\n") });
   assert.deepEqual(rules(out), ["1 P4", "2 P4", "3 P4", "4 P4", "5 P4"]);
 });
 
@@ -229,6 +234,13 @@ test("rows_match_spec_table", () => {
 test("real_tree_passes", () => {
   const root = fileURLToPath(new URL("..", import.meta.url));
   assert.deepEqual(check(root), []);
+});
+
+test("real_tree_has_no_debts", () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const allow = JSON.parse(readFileSync(join(root, "scripts", "private-door-allow.json"), "utf8"));
+  const leftover = allow.entries.filter((e) => e.row === "debt" && (e.rule === "content" || /^P0 Task (9|11)\b/.test(e.closes ?? "")));
+  assert.deepEqual(leftover, [], "the allow-list holds no content debt or debt closing P0 Task 9 or Task 11");
 });
 
 // Rust (P0 Task 2): the source enums the fixtures declare, where the gate looks for them.

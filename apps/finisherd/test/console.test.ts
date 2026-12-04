@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { answerChallenge, issueChallenge } from "../src/auth/challenges.ts";
 import { authDir } from "../src/auth/keys.ts";
 import { connectConsole } from "../src/console/client.ts";
@@ -16,6 +16,7 @@ import { exitCodeOf } from "@finisher/contracts/errors";
 import { printFailure } from "../src/console/format.ts";
 import { isServeCommand, runConsole } from "../src/console/main.ts";
 import type { Prompt } from "../src/console/prompt.ts";
+import { AgentServer } from "./support/agent-server.ts";
 import { TEST_TIMEOUT_MS } from "./support/hang-guard.ts";
 import { person } from "./support/person.ts";
 import type { Connection } from "../src/connections.ts";
@@ -25,9 +26,13 @@ const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 
 let tmp: string;
 let serverData: string;
-let server: RunningServer | undefined;
+let server: RunningServer | AgentServer | undefined;
+
+/** The server's own switches: a test server never takes them from the environment the tests run in. */
+const SERVER_SWITCHES = ["DO_NOT_TRACK", "FIN_DIAGNOSTICS", "FIN_TRAINING", "FIN_SERVER_DATA"] as const;
 
 beforeEach(() => {
+  for (const k of SERVER_SWITCHES) vi.stubEnv(k, undefined);
   tmp = mkdtempSync(join(tmpdir(), "finisherd-console-"));
   serverData = join(tmp, "server-data");
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
@@ -36,6 +41,7 @@ beforeEach(() => {
 afterEach(async () => {
   await server?.stop();
   server = undefined;
+  vi.unstubAllEnvs();
   rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -44,9 +50,28 @@ function env(): NodeJS.ProcessEnv {
   return rest;
 }
 
-async function start(): Promise<RunningServer> {
-  server = await startServer(serverData, 15_000, env());
-  return server;
+/**
+ * A fresh server in this process (its own server data, socket, `finisherd.json` and console
+ * key): what these tests check is the console against a server, not the server's process. A
+ * spawned one costs ~1 CPU-s to load the server graph per test; the tests that prove the process
+ * (`serve` from the command line, the graceful stop's exit) spawn it (`spawnedServer`). On
+ * Windows it is spawned too: a server there takes native state the process keeps after its stop
+ * (the ACL broker's handles, the token's and threads' DACLs), which belongs to a child.
+ */
+async function start(): Promise<Pick<AgentServer, "info" | "serverData">> {
+  if (process.platform === "win32") return spawnedServer();
+  const s = new AgentServer(serverData);
+  s.quietStdout = true;
+  server = s;
+  await s.start();
+  return s;
+}
+
+/** `node src/main.ts` as a process, for the tests that prove the process itself. */
+async function spawnedServer(): Promise<RunningServer> {
+  const s = await startServer(serverData, 15_000, env());
+  server = s;
+  return s;
 }
 
 const NOT_A_TERMINAL: Prompt = { isInteractive: () => false, show: () => undefined, ask: async () => "" };
@@ -346,7 +371,7 @@ describe("read-only, service and confirmed commands", () => {
   // beside six CPU burners (#1058; the graceful stop itself took under 0.4 s). So the test takes the run's own timeout
   // (`hang-guard.ts`), never vitest's 5 s default when it runs without this repository's config.
   test("stop_shuts_down_gracefully", { timeout: TEST_TIMEOUT_MS }, async () => {
-    const s = await start();
+    const s = await spawnedServer();
     // `fin` is not the owner: `server.stop` is human-only for it, and the refused call leaves the server running.
     // Asked of this server: a second server only for this cost the test another start.
     const local = await connectProved(s, "local");

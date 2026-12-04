@@ -7,6 +7,7 @@ import { Schema } from "effect";
 import { ClientContext } from "./client-context.ts";
 import * as G from "./generated/schemas.ts";
 import { kept } from "./kept.ts";
+import { EmptySuccess } from "./rpc-results.ts";
 import { strictStruct } from "./strict.ts";
 
 export type {
@@ -76,7 +77,7 @@ export const PluginUiRevealPayload = Schema.Struct({
   surface: Schema.String,
   args: Schema.optional(RevealArgs),
 });
-export const PluginUiRevealSuccess = Schema.Struct({});
+export const PluginUiRevealSuccess = EmptySuccess;
 
 /**
  * `plugin.ui.subscribe` (a person's client, `project.read`): the plugin UI events of `projectId`
@@ -86,7 +87,7 @@ export const PluginUiRevealSuccess = Schema.Struct({});
  */
 export const PluginUiSubscribePayload = Schema.Struct({ projectId: Schema.String, branch: Schema.String });
 export const PluginUiStreamItemSuccess = kept(G.PluginUiStreamItemSchema);
-export const PluginUiSubscribeUpdateSuccess = Schema.Struct({});
+export const PluginUiSubscribeUpdateSuccess = EmptySuccess;
 
 /**
  * `plugin.ui.act` (a person's client, 8K Task 10; fc §5.4): runs the action `actionRef` names, as

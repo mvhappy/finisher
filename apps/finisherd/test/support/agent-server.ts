@@ -3,6 +3,7 @@
 // branch created through the registry as the `local` starter, as the runtime does (`agent-open.ts`).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { formatWithOptions } from "node:util";
 import type { CredentialFile } from "@finisher/contracts";
 import { Cause, Effect, Exit as Ended, Fiber } from "effect";
 import { expect } from "vitest";
@@ -29,10 +30,42 @@ export const loopbackFetch: typeof fetch = (input, init) => {
   return fetch(input, init);
 };
 
+/**
+ * Collects what this process prints to stdout (`process.stdout.write`, and the console methods
+ * that print there) until the returned function restores them and answers it; each still prints.
+ * Native code writing to descriptor 1 itself is not seen: only a spawned server shows that.
+ */
+function captureStdout(): () => string {
+  const out: string[] = [];
+  const stdout = process.stdout;
+  const write = stdout.write;
+  stdout.write = function (this: unknown, chunk: unknown, ...rest: unknown[]): boolean {
+    out.push(typeof chunk === "string" ? chunk : Buffer.from(chunk as Uint8Array).toString());
+    return (write as (...a: unknown[]) => boolean).call(this, chunk, ...rest);
+  } as typeof write;
+  const c = console as unknown as Record<string, (...a: unknown[]) => void>;
+  const saved = (["log", "info", "debug"] as const).map((m) => [m, c[m]!] as const);
+  for (const [m, f] of saved) c[m] = (...a: unknown[]) => (out.push(`${formatWithOptions({}, ...a)}\n`), f.apply(console, a));
+  return () => {
+    stdout.write = write;
+    for (const [m, f] of saved) c[m] = f;
+    return out.join("");
+  };
+}
+
 export class AgentServer {
   readonly clients: NdjsonClient[] = [];
+  /**
+   * `stop()` fails when anything printed to stdout while the server ran, as a spawned server's
+   * does (`startServer`): a server's stdout is not its log. Off by default, since a test of its
+   * own may print; the files that moved from a spawned server to this one turn it on.
+   */
+  quietStdout = false;
+  #stdout: (() => string) | undefined;
   readonly time = testClock();
   #running: { fiber: Fiber.Fiber<unknown, unknown>; info: ServerInfo; core: AgentCore; agents: AgentRuntimeParts } | undefined;
+  /** The server while it starts: a test that times out before it is ready still stops it. */
+  #starting: Fiber.Fiber<unknown, unknown> | undefined;
 
   readonly serverData: string;
   /** The agent runtime's options (7A Task 12: the fake harness's scripts, no timers). */
@@ -63,6 +96,7 @@ export class AgentServer {
   }
 
   async start(): Promise<void> {
+    if (this.quietStdout && this.#stdout === undefined) this.#stdout = captureStdout();
     let ready!: (i: ServerInfo) => void;
     const info = new Promise<ServerInfo>((r) => (ready = r));
     let core: AgentCore | undefined;
@@ -78,6 +112,7 @@ export class AgentServer {
         onReady: (i) => ready(i as ServerInfo),
       }).pipe(Effect.provide(StderrLogger)),
     );
+    this.#starting = fiber;
     // A start that fails (a socket path too long for macOS's deep `TMPDIR`, say) fails here, not
     // with the test's timeout.
     const ended = Effect.runPromise(Fiber.await(fiber)).then((exit) => {
@@ -85,15 +120,21 @@ export class AgentServer {
     });
     const got = await Promise.race([info, ended]);
     ended.catch(() => undefined);
+    this.#starting = undefined;
     this.#running = { fiber, info: got, core: core!, agents: agents! };
     useRegistry(core!, agents!);
   }
 
   async stop(): Promise<void> {
     for (const c of this.clients.splice(0)) await c.close();
-    if (this.#running === undefined) return;
-    await Effect.runPromise(Fiber.interrupt(this.#running.fiber));
+    const starting = this.#starting;
+    this.#starting = undefined;
+    if (starting !== undefined) await Effect.runPromise(Fiber.interrupt(starting));
+    if (this.#running !== undefined) await Effect.runPromise(Fiber.interrupt(this.#running.fiber));
     this.#running = undefined;
+    const printed = this.#stdout?.();
+    this.#stdout = undefined;
+    if (printed) throw new Error(`finisherd wrote to stdout: ${printed}`);
   }
 
   async local(): Promise<NdjsonClient> {
