@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ValidationReport } from "@finisher/core-types";
 import { validateManifest } from "@finisher/fin-node";
+import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { loadRoles } from "../src/agent/roles.ts";
@@ -64,7 +65,7 @@ test("a linked server data folder is resolved once: retargeting it later reads n
   const c = customiseWiring({
     serverData: link,
     control,
-    plugins: { tables: new PluginTables(control), content: { useLocal: () => {}, useOffer: () => {} } as never },
+    plugins: { tables: new PluginTables(control), content: { useLocal: () => {}, useOffer: () => {}, useForbidden: () => {}, sync: () => Effect.void } as never },
     agent: { roleCatalogue: { promptRoleOf: (_pack, name) => ROLES.get(name) }, packContent: NO_PACK_CONTENT, ruleStore: { trustOf: () => undefined, moveCustomiseTrust: () => false } },
     projects: { dirOf: () => undefined, indexedDirOf: () => undefined },
     log: () => {},

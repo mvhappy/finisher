@@ -71,6 +71,9 @@ export const AUDIT_KINDS = [
   // "Agents may call this plugin unasked" (8J Task 2): set by a person (`plugin.agents.set`, an
   // install's tick) or automatically (a bundled install's preset, a widening update's reset).
   "plugin.agents",
+  // A person switched a plugin off for one project that guards a blocking event (8I Task 11b,
+  // `plugin.project.set`): its hooks stop there; `{rpc, pluginId, projectId, hooks: true}`.
+  "plugin.project.disable",
   "registry.add",
   "registry.remove",
   "registry.trust",
@@ -409,6 +412,8 @@ export const AUDIT_FOLDER_KINDS: ReadonlySet<AuditKind> = new Set<AuditKind>(["m
 
 const PlainDetails = Schema.Struct({ ...COMMON, ...SERVER });
 const PluginDetails = Schema.Struct({ ...COMMON, ...PLUGIN_FIELDS });
+/** `plugin.project.disable` (8I Task 11b): a plugin's, and `hooks: true` (its blocking hooks stop for the project). */
+const PluginProjectDisableDetails = Schema.Struct({ ...COMMON, ...PLUGIN_FIELDS, hooks: Schema.optional(Schema.Literal(true)) });
 const RuleDetails = Schema.Struct({ ...COMMON, ...RULE_FIELDS });
 const DenialDetails = Schema.Struct({ ...COMMON, ...DENIAL_FIELDS });
 const SandboxDetails = Schema.Struct({ ...COMMON, ...SANDBOX });
@@ -441,6 +446,7 @@ function detailsSchema(kind: AuditKind): DetailsSchema {
   if (kind === "auth.denied") return DenialDetails;
   if (AUDIT_RULE_KINDS.has(kind)) return RuleDetails;
   if (AUDIT_REVIEW_KINDS.has(kind)) return ReviewDetails;
+  if (kind === "plugin.project.disable") return PluginProjectDisableDetails;
   if (AUDIT_PLUGIN_KINDS.has(kind)) return PluginDetails;
   if (AUDIT_ADDRESS_KINDS.has(kind)) return AddressedDetails;
   if (AUDIT_LIBRARY_KINDS.has(kind)) return LibraryDetails;
@@ -467,6 +473,7 @@ const DECODE = {
   folder: Schema.decodeUnknownExit(FolderDetails),
   review: Schema.decodeUnknownExit(ReviewDetails),
   named: Schema.decodeUnknownExit(NamedDetails),
+  pluginProject: Schema.decodeUnknownExit(PluginProjectDisableDetails),
   addressed: Schema.decodeUnknownExit(AddressedDetails),
 };
 
@@ -488,6 +495,8 @@ export function auditDetailsValid(kind: AuditKind, details: unknown): boolean {
     ? DECODE.rule
     : AUDIT_REVIEW_KINDS.has(kind)
     ? DECODE.review
+    : kind === "plugin.project.disable"
+    ? DECODE.pluginProject
     : AUDIT_PLUGIN_KINDS.has(kind)
       ? DECODE.plugin
       : AUDIT_ADDRESS_KINDS.has(kind)

@@ -1,4 +1,4 @@
-// `finisherd plugin search|info|ls|install|update|rm|enable|disable|agents` (plan 8A Task 12b; spec §5.3,
+// `finisherd plugin search|info|ls|install|update|rm|enable|disable|agents|project` (plan 8A Task 12b; spec §5.3,
 // Decisions 19–21): the owner's plugin lifecycle. Reading needs no terminal. Everything that
 // changes something needs one, and installs and updates go: `plugin.plan` (nothing runs; the plan
 // is staged and checked) → the plan printed with its risks → the owner answers `y` (or, for
@@ -7,8 +7,11 @@
 // the plugin's data, so it takes the plugin's id typed back too. The digest is the one the server printed, so the owner approves exactly
 // what was staged. "Agents may call this plugin unasked" (8J Task 2) is the plan's tick, given as
 // `--agents allow|ask` and sent only when the plan offers it; `plugin agents` changes it later.
+// `plugin project set <projectId> <id> on|off` (8I Task 11b) is a person's own per-project switch;
+// off stops the plugin's hooks for the project too, so one that guards a blocking event (the
+// server's `plugin.project.list` says `blockingHooks`) takes its id typed back.
 import type { InstallPlan } from "@finisher/core-types";
-import type { BundledAsksMore, InstalledRow, PluginInfoResult, PluginInstallSuccess, PluginSearchResult } from "@finisher/contracts";
+import type { BundledAsksMore, InstalledRow, PluginInfoResult, PluginInstallSuccess, PluginProjectEntry, PluginProjectList, PluginSearchResult } from "@finisher/contracts";
 import { ConsoleError, consoleError, valueOf } from "./client.ts";
 import { ask, confirmed, proceed, requireTty, typeName, withChallenge } from "./confirm.ts";
 import type { CommandContext } from "./commands/context.ts";
@@ -42,6 +45,8 @@ export async function plugin(ctx: CommandContext): Promise<number> {
       return setEnabled(ctx, sub, rest);
     case "agents":
       return agents(ctx, rest);
+    case "project":
+      return project(ctx, rest);
     default:
       return usage(sub === undefined ? "plugin needs a command" : `unknown plugin command: ${sub}`);
   }
@@ -237,5 +242,40 @@ async function agents(ctx: CommandContext, rest: ReadonlyArray<string>): Promise
   const what = unasked ? `This lets agents call ${id} without asking you.` : `This has agents ask you before calling ${id}.`;
   await withConnection(ctx, (c) => confirmed<{ installed: InstalledRow }>(c, ctx.prompt, what, proceed, "plugin.agents.set", { id, unasked }));
   ctx.output.out(unasked ? `Agents may now call ${id} without asking you.` : `Agents now ask you before calling ${id}.`);
+  return 0;
+}
+
+/** `plugin project set <projectId> <id> on|off` (8I Task 11b): a person's own switch of a plugin for one project. */
+async function project(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<number> {
+  onlyFlags(ctx.args, "plugin project", []);
+  const [sub, projectId, arg, answer, ...more] = rest;
+  if (sub !== "set") return usage(sub === undefined ? "plugin project needs a command: set" : `unknown plugin project command: ${sub}`);
+  if (projectId === undefined || more.length > 0 || (answer !== "on" && answer !== "off")) usage("plugin project set takes a project id, a plugin id and on or off");
+  const id = idOf(arg, "plugin project set");
+  const enabled = answer === "on";
+  requireTty(ctx.prompt, "plugin project set");
+  const set = await withConnection(ctx, async (c) => {
+    // Whether it guards a blocking event, as the server sees it now: then off is typed back.
+    const listed = valueOf<PluginProjectList>(await c.call("plugin.project.list", { projectId }));
+    const guards = listed.plugins.find((p) => p.id === id)?.blockingHooks === true;
+    const where = `project ${safe(projectId)}`;
+    const what = enabled
+      ? `This switches ${id} back on for ${where} (the server's switch and the other terms still apply).`
+      : guards
+        ? `This switches ${id} off for ${where}: its commands and content are hidden there, and its hooks stop there too, including a handler that guards a blocking event.`
+        : `This switches ${id} off for ${where}: its commands, content and hooks stop there.`;
+    await ask(ctx.prompt, what, !enabled && guards ? typeName("plugin's id", id) : proceed, "plugin.project.set");
+    const body = { projectId, id, enabled, ...(!enabled && guards ? { confirm: id } : {}) };
+    try {
+      return await withChallenge<{ pluginProject: PluginProjectEntry }>(c, "plugin.project.set", body);
+    } catch (e) {
+      // An update added a guard since the list: the server asks for the id typed back, once.
+      if (!(e instanceof ConsoleError && e.error.code === "CONFIRMATION_REQUIRED" && (e.error.details as { reason?: unknown } | undefined)?.reason === "blockingHooks" && body.confirm === undefined)) throw e;
+      await ask(ctx.prompt, `${id} now guards a blocking event: switching it off for ${where} stops that guard there too.`, typeName("plugin's id", id), "plugin.project.set");
+      return withChallenge<{ pluginProject: PluginProjectEntry }>(c, "plugin.project.set", { ...body, confirm: id });
+    }
+  });
+  const entry = set.pluginProject;
+  ctx.output.out(`${safe(entry.id)} is now ${enabled ? "on" : "off"} for project ${safe(projectId)}${entry.offered ? "." : `; it is not offered there (${entry.narrowedBy.map((n) => n.by).join(", ")}).`}`);
   return 0;
 }

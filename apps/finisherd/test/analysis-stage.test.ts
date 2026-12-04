@@ -10,7 +10,8 @@ import { pathToFileURL } from "node:url";
 import { Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { TRANSCRIPTS_EXTENSION, type TranscriptMatch } from "../src/analysis/catalog-ext.ts";
-import type { AnalyzerRow } from "../src/analysis/choose.ts";
+import { type AnalyzerRow, setAnalyzerOffer } from "../src/analysis/choose.ts";
+import { kindRefused } from "../src/customise/offered.ts";
 import { ModelManager } from "../src/analysis/models.ts";
 import { makeAnalysisStages, stageNameOf, stageVersionOf } from "../src/analysis/stage.ts";
 import { scanLibrary, setLibrary } from "../src/library/admin.ts";
@@ -61,6 +62,37 @@ describe("registration", () => {
       expect(stageNameOf("@finisher/speech", "speech")).toBe("analyze:finisher.speech:speech");
       const long = stageNameOf(`@${"s".repeat(39)}/${"n".repeat(60)}`, "a".repeat(32));
       expect(long).toMatch(/^analyze:[0-9a-f]{16}$/);
+    },
+    T,
+  );
+
+  test(
+    "forbidden_analyzer_has_no_library_stage (8I Task 11c review B2)",
+    async () => {
+      // `managed` forbids the analyzers kind: the server-wide offer refuses the plugin's analyzer.
+      let forbidden = true;
+      const undo = setAnalyzerOffer((projectId) => Effect.succeed((id: string) => (forbidden ? kindRefused(projectId, id, "analyzers") : undefined)));
+      try {
+        const rig = await stageRig({ files: ["a.wav"] });
+        await rig.stages.start();
+        expect(rig.registered).toEqual([]);
+        const fa = await rig.fp("a.wav");
+        await eventually(async () => (await run(rig.live.svc.stageStates(fa))).some((r) => r.stage === "pcm16m" && r.state === "done"));
+        expect(jobsOf(rig, fa)).toEqual([]);
+        // Offered again: registered on the next sync, and the pump runs it.
+        forbidden = false;
+        await rig.stages.sync();
+        expect(rig.registered.map((s) => s.name)).toEqual([STAGE]);
+        await done(rig, fa);
+        // Forbidden after it registered: its params refuse a job until the sync unregisters it.
+        forbidden = true;
+        const spec = rig.registered[0]!;
+        await expect(spec.params([{ fp: fa } as never], { library: "l", pools: [] } as never)).rejects.toMatchObject({ code: "PLUGIN_NOT_ENABLED_FOR_PROJECT" });
+        await rig.stages.sync();
+        expect(rig.unregistered).toContain(STAGE);
+      } finally {
+        undo();
+      }
     },
     T,
   );

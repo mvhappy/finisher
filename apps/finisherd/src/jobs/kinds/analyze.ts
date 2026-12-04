@@ -36,7 +36,7 @@ import { analysisArtifactRef, analyzeResultCheck } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { versionRefusal } from "../../agent/egress-authorization.ts";
 import type { AnalysesService } from "../../analysis/api.ts";
-import { analyzersFor, qualifiedAnalyzer } from "../../analysis/choose.ts";
+import { analyzerRefusal, analyzersFor, qualifiedAnalyzer } from "../../analysis/choose.ts";
 import { detectedLanguageError, gated, offeredLanguages, PICKER_FIX, subsetRefusal, unsupported } from "../../analysis/model-choice.ts";
 import type { OrtRuntime } from "../../analysis/ort.ts";
 import { finError, toFinError } from "../../errors.ts";
@@ -89,6 +89,8 @@ export interface AnalyzeKindDeps {
   readonly modelDirs: (models: ReadonlyArray<ModelPath>) => Effect.Effect<ReadonlyArray<{ readonly id: string; readonly dir: string }>, FinError>;
   /** Whether a person chose model `sha256` for `plugin` on this server (8C Task 29, `models.choose`). */
   readonly chosen: (plugin: string, sha256: string) => boolean;
+  /** Why a plugin's analyzer may not run for a project now (default: `analyzerRefusal`, the installed offer). */
+  readonly refused?: (projectId: string | undefined) => Effect.Effect<(pluginId: string) => FinError | undefined, FinError>;
 }
 
 export interface ManifestView {
@@ -184,6 +186,10 @@ function prepareAnalyze(d: AnalyzeKindDeps, job: JobView & { params: AnalyzeRun 
   return Effect.gen(function* () {
     const p = job.params;
     const { manifest, analyzer } = yield* jobAnalyzer(d, job);
+    // Offered where it runs now (8I Task 11c review): a job queued before `managed` forbade its
+    // plugin or the `analyzers` kind (a person's off for its project too) never starts.
+    const why = (yield* (d.refused ?? analyzerRefusal)(job.project))(splitVia(job.via?.plugin ?? "").id);
+    if (why !== undefined) return yield* Effect.fail(why);
     const made = yield* Effect.try({ try: () => analysisArtifactRef(p.recipe, analyzer.artifact), catch: toFinError });
     if (made !== p.artifact) return yield* Effect.fail(paramsInvalid("artifact", "is not the id its recipe makes for the analyzer's kind"));
     // The recipe is this analyzer's run, field for field: a submitter (a plugin's own `job.submit`,
