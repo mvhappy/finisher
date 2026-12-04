@@ -6,9 +6,11 @@
 //! - `workflowEmpty`, `tooManySteps {count, max}`;
 //! - `stepCommand`, `contentPackPluginStep {command}`, `foreignPluginStep {command, plugin}`,
 //!   `fileCommandStep {command}`, `unknownPluginCommand {command}`, `unknownKernelStep {command}`;
-//! - kernel step arguments: `missingStepArg {command, arg}` (one its `fin` command would fill in
-//!   client-side, `KERNEL_STEP_REQUIRED_ARGS`), `reservedStepArg {command, arg}` (one the run
-//!   supplies, `RESERVED_STEP_ARGS`);
+//! - kernel step arguments, against the step's closed argument set (`KERNEL_STEP_ARGS`):
+//!   `missingStepArg {command, arg}` (one its `fin` command sends with the ones stated),
+//!   `reservedStepArg {command, arg}` (one the run supplies, `RESERVED_STEP_ARGS`),
+//!   `unknownStepArg {command, arg}` (one it never sends), `stepArgCombination {command, args}`
+//!   (ones it never sends together);
 //! - expressions: `exprTemplate`, `exprOperator`, `exprShape`, `exprDepth`, `exprNodes`,
 //!   `exprNestedComparison`, `exprRef`, `unknownParam {param}`, `stepRefOrder`,
 //!   `undeclaredOutput {name}`, `comparisonType`;
@@ -28,8 +30,8 @@ use crate::protocol::HookEvent;
 use crate::workflow::OutputIdKind;
 use crate::workflow::expr::{self, ExprProblem, ExprSchema, ExprType};
 use crate::workflow::steps::{
-    KernelStepOutput, is_json_pointer, is_kernel_file_command, is_kernel_step, is_output_name,
-    is_reserved_step_arg, kernel_step_outputs, kernel_step_required_args,
+    KernelStepOutput, StepArgProblem, is_json_pointer, is_kernel_file_command, is_kernel_step,
+    is_output_name, kernel_step_arg_problems, kernel_step_outputs,
 };
 
 const TRIGGER_EVENTS: &[HookEvent] = &[
@@ -302,42 +304,47 @@ fn check_workflow<'m>(
     }
 }
 
-/// A kernel step's arguments are its RPC's payload fields: the ones its `fin` command fills in
-/// client-side must be stated, and the ones the run supplies cannot be (see
-/// `workflow::steps`).
+/// A kernel step's arguments are its RPC's payload fields, in a combination its `fin` command
+/// sends (`workflow::steps::KERNEL_STEP_ARGS`): nothing else, and nothing the run supplies.
 fn check_kernel_step_args(step: &WorkflowStep, step_base: &str, out: &mut Vec<Invalid>) {
-    for arg in kernel_step_required_args(&step.run) {
-        if !step.args.contains_key(*arg) {
-            out.push(
-                Invalid::manifest(
-                    &format!("{step_base}/args"),
-                    "missingStepArg",
-                    format!(
-                        "workflow step {:?} must state {arg:?}: its fin command fills it in client-side, which a step cannot rely on",
-                        step.run
-                    ),
-                )
-                .with("command", step.run.as_str())
-                .with("arg", *arg),
-            );
-        }
-    }
-    for arg in step.args.keys().filter(|a| is_reserved_step_arg(a)) {
-        out.push(
-            Invalid::manifest(
-                &format!(
-                    "{step_base}/args/{}",
-                    arg.replace('~', "~0").replace('/', "~1")
-                ),
+    let command = step.run.as_str();
+    let arg_ptr = |arg: &str| {
+        format!(
+            "{step_base}/args/{}",
+            arg.replace('~', "~0").replace('/', "~1")
+        )
+    };
+    for problem in kernel_step_arg_problems(command, step.args.keys().map(String::as_str)) {
+        let inv = match &problem {
+            StepArgProblem::Reserved(arg) => Invalid::manifest(
+                &arg_ptr(arg),
                 "reservedStepArg",
-                format!(
-                    "workflow step {:?} cannot state {arg:?}: the run supplies it",
-                    step.run
-                ),
+                format!("workflow step {command:?} cannot state {arg:?}: the run supplies it"),
             )
-            .with("command", step.run.as_str())
             .with("arg", arg.as_str()),
-        );
+            StepArgProblem::Unknown(arg) => Invalid::manifest(
+                &arg_ptr(arg),
+                "unknownStepArg",
+                format!("workflow step {command:?} cannot state {arg:?}: its fin command never sends it"),
+            )
+            .with("arg", arg.as_str()),
+            StepArgProblem::Missing(arg) => Invalid::manifest(
+                &format!("{step_base}/args"),
+                "missingStepArg",
+                format!("workflow step {command:?} must state {arg:?}: its fin command sends it with the arguments stated"),
+            )
+            .with("arg", *arg),
+            StepArgProblem::Combination => Invalid::manifest(
+                &format!("{step_base}/args"),
+                "stepArgCombination",
+                format!("workflow step {command:?} states arguments its fin command never sends together"),
+            )
+            .with(
+                "args",
+                step.args.keys().cloned().collect::<Vec<_>>(),
+            ),
+        };
+        out.push(inv.with("command", command));
     }
 }
 

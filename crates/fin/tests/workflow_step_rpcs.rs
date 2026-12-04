@@ -1,131 +1,550 @@
-//! Every kernel workflow step's `fin` command sends exactly its one advertised RPC (plan 8L
-//! Task 12, Decision 10; `fin_plugin_api::workflow::steps`). A step runs in the server as that
-//! one call with the step's own arguments, so whatever the CLI does around it (a default branch
-//! from `fin-config.json` checked with `branch.list`, a `tx.get` replaying an idempotency key, a
-//! second call) is a difference the registry metadata cannot show. Each step's CLI runs here
-//! against a recording fake server, with a `fin-config.json` default branch present and the
-//! arguments a workflow must state (`KERNEL_STEP_REQUIRED_ARGS`) given explicitly: besides the
-//! project binding (`project.open`, which a run supplies) it must send that one RPC and nothing
-//! else, carrying the stated values and never the configured default.
+//! Every kernel workflow step's `fin` command sends exactly its one advertised RPC, whose payload
+//! is the step's arguments (plan 8L Task 12, Decision 10; `fin_plugin_api::workflow::steps`). A
+//! step runs in the server as that one call with the step's own arguments, so whatever the CLI
+//! does around it (a default branch from `fin-config.json` checked with `branch.list`, a `tx.get`
+//! replaying an idempotency key, a second call, a field it adds) is a difference the registry
+//! metadata cannot show. Each step's CLI runs here once per argument form (and once with its
+//! optional fields) against a recording fake server answering as the contract does, with a
+//! `fin-config.json` default branch present. It must exit 0 and send the project binding
+//! (`project.open`) only where the step's RPC takes the run's project, then that one RPC, whose
+//! payload is exactly the stated arguments plus what the run supplies (`StepArgs::run`).
 
 use crate::support;
 
 use fin_plugin_api::workflow::steps::{
-    KERNEL_STEP_REQUIRED_ARGS, KERNEL_STEPS, kernel_step_required_args, kernel_step_rpc,
+    KERNEL_STEP_RPCS, KERNEL_STEPS, kernel_step_arg_problems, kernel_step_args, kernel_step_rpc,
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use support::scripted::{Reply, Scripted, basics};
 
 const PROJECT_ID: &str = "01fakeproject0000000000000";
 /// The default branch `fin-config.json` names: no step may send it or look it up.
 const CONFIGURED: &str = "configured-default";
-/// What the test states for a required branch-like argument.
-const EXPLICIT: &str = "explicit-branch";
+/// What the test states for a branch-like argument.
+const E: &str = "explicit-branch";
+const ROOT_SHA: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
-/// The `fin` line of kernel step `cmd`, with only the arguments its CLI cannot do without
-/// (none a workflow must state: [`required_flags`] adds those).
-fn argv(cmd: &str) -> Option<&'static [&'static str]> {
+/// The invocations of kernel step `cmd`: a `fin` line and the arguments a workflow states for the
+/// payload it sends. Together they cover every form of the step and each optional field.
+fn cases(cmd: &str) -> Option<Vec<(Vec<&'static str>, Value)>> {
+    let c = |argv: &[&'static str], args: Value| (argv.to_vec(), args);
     Some(match cmd {
-        "agent.interrupt" => &["agent", "interrupt", "s1"],
-        "agent.ls" => &["agent", "ls"],
-        "agent.resume" => &["agent", "resume", "s1", "go on"],
-        "agent.rollback" => &["agent", "rollback", "s1", "--to-run", "1"],
-        "agent.send" => &["agent", "send", "s1", "hello"],
-        "agent.stop" => &["agent", "stop", "s1"],
-        "agent.wait" => &["agent", "wait", "s1"],
-        "analysis.marks" => &[
-            "analysis",
-            "marks",
-            "ar:x",
-            "--set",
-            "words",
-            "--from-ms",
-            "0",
-            "--to-ms",
-            "1000",
+        "agent.interrupt" => vec![c(&["agent", "interrupt", "s1"], json!({"sessionId": "s1"}))],
+        "agent.ls" => vec![c(&["agent", "ls"], json!({}))],
+        "agent.resume" => vec![
+            c(&["agent", "resume", "s1"], json!({"sessionId": "s1"})),
+            c(
+                &["agent", "resume", "s1", "go on"],
+                json!({"sessionId": "s1", "prompt": "go on"}),
+            ),
+            c(
+                &["agent", "resume", "s1", "--resend-returned"],
+                json!({"sessionId": "s1", "resendReturned": true}),
+            ),
         ],
-        "approval.ls" => &["approval", "ls"],
-        "approval.wait" => &["approval", "wait", "ap1"],
-        "asset.hash" => &["asset", "hash", "a1"],
-        "asset.relink" => &["asset", "relink", "a1"],
-        "branch.archive" => &["branch", "archive", "b1"],
-        "branch.ls" => &["branch", "ls"],
-        "branch.new" => &["branch", "new", "nb"],
-        "branch.rename" => &["branch", "rename", "b1", "b2"],
-        "cache.gc" => &["cache", "gc"],
-        "cache.status" => &["cache", "status"],
-        "checkpoint" => &["checkpoint", "c1"],
-        "cherry-pick" => &["cherry-pick", "tx1"],
-        "diagnostics.consent" => &["diagnostics", "consent", "diagnostics", "off"],
-        "diagnostics.project" => &["diagnostics", "project", "never"],
-        "diagnostics.purge" => &["diagnostics", "purge"],
-        "drop" => &["drop", "tx1", "--from", "b1"],
-        "fonts.status" => &["fonts", "status"],
-        "guide" => &["guide"],
-        "job.cancel" => &["job", "cancel", "j1"],
-        "job.ls" => &["job", "ls"],
-        "job.pause" => &["job", "pause", "j1"],
-        "job.resume" => &["job", "resume", "j1"],
-        "job.show" => &["job", "show", "j1"],
-        "library.ls" => &["library", "ls"],
-        "library.search" => &["library", "search", "hello"],
-        "library.status" => &["library", "status", "l1"],
-        "media.caps" => &["media", "caps"],
-        "media.probe" => &["media", "probe", "a1"],
-        "media.status" => &["media", "status", "a1"],
-        "merge" => &["merge", "b1"],
-        "models.fetch" => &["models", "fetch", "m1"],
-        "models.ls" => &["models", "ls"],
-        "plugin.agents" => &["plugin", "agents", "@acme/x", "allow"],
-        "plugin.disable" => &["plugin", "disable", "@acme/x"],
-        "plugin.enable" => &["plugin", "enable", "@acme/x"],
-        "plugin.info" => &["plugin", "info", "@acme/x"],
-        "plugin.ls" => &["plugin", "ls"],
-        "plugin.rm" => &["plugin", "rm", "@acme/x"],
-        "plugin.search" => &["plugin", "search"],
-        "plugin.suggest" => &["plugin", "suggest", "@acme/x", "--reason", "fits"],
-        "project.compact" => &["project", "compact"],
-        "project.list" => &["project", "list"],
-        "project.status" => &["project", "status"],
-        "redo" => &["redo"],
-        "registry.forget" => &["registry", "forget", "--root", ROOT_SHA],
-        "registry.ls" => &["registry", "ls"],
-        "registry.refresh" => &["registry", "refresh"],
-        "registry.rm" => &["registry", "rm", "r1"],
-        "registry.status" => &["registry", "status", "r1"],
-        "revert" => &["revert", "m1"],
-        "review.close" => &["review", "close", "i1", "--dismissed"],
-        "review.comment" => &["review", "comment", "i1", "looks good"],
-        "review.ls" => &["review", "ls"],
-        "review.refresh" => &["review", "refresh", "i1"],
-        "review.request" => &["review", "request", "--title", "t"],
-        "review.show" => &["review", "show", "i1"],
-        "search" => &["search", "hello"],
-        "undo" => &["undo"],
-        "workspace.ls" => &["workspace", "ls"],
+        "agent.rollback" => vec![c(
+            &["agent", "rollback", "s1", "--to-run", "1"],
+            json!({"sessionId": "s1", "toRun": 1}),
+        )],
+        "agent.send" => vec![c(
+            &["agent", "send", "s1", "hello"],
+            json!({"sessionId": "s1", "text": "hello"}),
+        )],
+        "agent.stop" => vec![c(&["agent", "stop", "s1"], json!({"sessionId": "s1"}))],
+        "agent.wait" => vec![
+            c(
+                &["agent", "wait", "s1", "--timeout", "5"],
+                json!({"ids": ["s1"], "timeoutMs": 5000}),
+            ),
+            c(
+                &["agent", "wait", "s1", "s2", "--timeout", "5", "--any"],
+                json!({"ids": ["s1", "s2"], "timeoutMs": 5000, "any": true}),
+            ),
+        ],
+        "analysis.marks" => vec![c(
+            &[
+                "analysis",
+                "marks",
+                "ar:x",
+                "--set",
+                "words",
+                "--from-ms",
+                "0",
+                "--to-ms",
+                "1000",
+                "--max-marks",
+                "150",
+            ],
+            json!({"ref": "ar:x", "set": "words", "fromMs": 0, "toMs": 1000, "maxMarks": 150}),
+        )],
+        "approval.ls" => vec![
+            c(&["approval", "ls"], json!({})),
+            c(
+                &["approval", "ls", "--status", "open", "--session", "s1"],
+                json!({"status": "open", "sessionId": "s1"}),
+            ),
+        ],
+        "approval.wait" => vec![c(
+            &["approval", "wait", "ap1", "--timeout", "5"],
+            json!({"id": "ap1", "timeoutMs": 5000}),
+        )],
+        "asset.hash" => vec![
+            c(
+                &["asset", "hash", "a1", "--branch", E],
+                json!({"asset": "a1", "branch": E}),
+            ),
+            // fin's own wait budget, which a step states (the server's default is shorter).
+            c(
+                &["asset", "hash", "a1", "--branch", E, "--wait"],
+                json!({"asset": "a1", "branch": E, "wait": true, "timeoutMs": 90_000}),
+            ),
+        ],
+        "asset.relink" => vec![c(
+            &["asset", "relink", "a1", "--branch", E],
+            json!({"asset": "a1", "branch": E}),
+        )],
+        "branch.archive" => vec![
+            c(
+                &["branch", "archive", "b1"],
+                json!({"branch": "b1", "archived": true}),
+            ),
+            c(
+                &["branch", "archive", "b1", "--restore"],
+                json!({"branch": "b1", "archived": false}),
+            ),
+        ],
+        "branch.ls" => vec![
+            c(&["branch", "ls"], json!({"all": false})),
+            c(&["branch", "ls", "--all"], json!({"all": true})),
+        ],
+        "branch.new" => vec![
+            c(
+                &["branch", "new", "nb", "--from", E],
+                json!({"name": "nb", "from": E}),
+            ),
+            c(
+                &["branch", "new", "nb", "--from", "b1@3"],
+                json!({"name": "nb", "from": "b1", "at": {"seq": 3}}),
+            ),
+        ],
+        "branch.rename" => vec![c(
+            &["branch", "rename", "b1", "b2"],
+            json!({"branch": "b1", "name": "b2"}),
+        )],
+        "cache.gc" => vec![
+            c(&["cache", "gc"], json!({})),
+            c(&["cache", "gc", "--to", "1.5"], json!({"toGiB": 1.5})),
+        ],
+        "cache.status" => vec![c(&["cache", "status"], json!({}))],
+        "checkpoint" => vec![c(
+            &["checkpoint", "c1", "--branch", E],
+            json!({"name": "c1", "branch": E}),
+        )],
+        "cherry-pick" => vec![c(
+            &["cherry-pick", "tx1", "--into", E],
+            json!({"origin": "tx1", "into": E}),
+        )],
+        "diagnostics.consent" => vec![c(
+            &["diagnostics", "consent", "diagnostics", "off"],
+            json!({"purpose": "diagnostics", "value": "off"}),
+        )],
+        "diagnostics.project" => vec![c(
+            &["diagnostics", "project", "never"],
+            json!({"collect": "never"}),
+        )],
+        "diagnostics.purge" => vec![c(
+            &["diagnostics", "purge", "--all"],
+            json!({"selector": "all"}),
+        )],
+        "drop" => vec![
+            c(
+                &["drop", "tx1", "--from", "b1", "--into", E],
+                json!({"drops": ["tx1"], "from": "b1", "into": E}),
+            ),
+            c(
+                &["drop", "tx1", "--from", "b1", "--into", E, "--undo"],
+                json!({"undrops": ["tx1"], "from": "b1", "into": E}),
+            ),
+        ],
+        "fonts.status" => vec![c(&["fonts", "status"], json!({}))],
+        "guide" => vec![
+            c(&["guide"], json!({})),
+            c(&["guide", "workflows"], json!({"topic": "workflows"})),
+        ],
+        "job.cancel" => vec![c(&["job", "cancel", "j1"], json!({"job": "j1"}))],
+        "job.ls" => vec![
+            c(&["job", "ls"], json!({})),
+            c(
+                &[
+                    "job",
+                    "ls",
+                    "--state",
+                    "running",
+                    "--kind",
+                    "media.hash",
+                    "--mine",
+                    "--limit",
+                    "5",
+                    "--cursor",
+                    "c1",
+                ],
+                json!({"state": ["running"], "kind": "media.hash", "mine": true, "limit": 5, "cursor": "c1"}),
+            ),
+        ],
+        "job.pause" => vec![
+            c(&["job", "pause", "j1"], json!({"job": "j1"})),
+            c(&["job", "pause", "--all"], json!({"all": true})),
+        ],
+        "job.resume" => vec![
+            c(&["job", "resume", "j1"], json!({"job": "j1"})),
+            c(&["job", "resume", "--all"], json!({"all": true})),
+        ],
+        "job.show" => vec![c(&["job", "show", "j1"], json!({"job": "j1"}))],
+        "library.ls" => vec![c(&["library", "ls"], json!({}))],
+        "library.search" => search_cases(&["library", "search"]),
+        "library.status" => vec![c(&["library", "status", "l1"], json!({"id": "l1"}))],
+        "media.caps" => vec![
+            c(&["media", "caps"], json!({})),
+            c(
+                &["media", "caps", "--requalify"],
+                json!({"requalify": true}),
+            ),
+        ],
+        "media.probe" => vec![c(
+            &["media", "probe", "a1", "--branch", E],
+            json!({"asset": "a1", "branch": E}),
+        )],
+        "media.status" => vec![c(
+            &["media", "status", "a1", "--branch", E],
+            json!({"asset": "a1", "branch": E}),
+        )],
+        "merge" => vec![
+            c(
+                &["merge", "b1", "--into", E],
+                json!({"from": "b1", "into": E}),
+            ),
+            c(
+                &[
+                    "merge",
+                    "b1",
+                    "--into",
+                    E,
+                    "--skip-conflicting",
+                    "--include",
+                    "t1,t2",
+                    "--up-to",
+                    "3",
+                ],
+                json!({"from": "b1", "into": E, "skipConflicting": true, "include": ["t1", "t2"], "sourceUpTo": 3}),
+            ),
+        ],
+        "models.fetch" => vec![c(&["models", "fetch", "m1"], json!({"models": ["m1"]}))],
+        "models.ls" => vec![c(&["models", "ls"], json!({}))],
+        "plugin.agents" => vec![c(
+            &["plugin", "agents", "@acme/x", "allow"],
+            json!({"id": "@acme/x", "unasked": true}),
+        )],
+        "plugin.disable" => vec![c(
+            &["plugin", "disable", "@acme/x"],
+            json!({"id": "@acme/x"}),
+        )],
+        "plugin.enable" => vec![c(
+            &["plugin", "enable", "@acme/x"],
+            json!({"id": "@acme/x"}),
+        )],
+        "plugin.info" => vec![c(&["plugin", "info", "@acme/x"], json!({"id": "@acme/x"}))],
+        "plugin.ls" => vec![c(&["plugin", "ls"], json!({}))],
+        "plugin.rm" => vec![
+            c(&["plugin", "rm", "@acme/x"], json!({"id": "@acme/x"})),
+            c(
+                &["plugin", "rm", "@acme/x", "--purge-data"],
+                json!({"id": "@acme/x", "purgeData": true}),
+            ),
+        ],
+        "plugin.search" => vec![
+            c(&["plugin", "search"], json!({})),
+            c(
+                &[
+                    "plugin",
+                    "search",
+                    "cut",
+                    "--kind",
+                    "content",
+                    "--registry",
+                    "r1",
+                ],
+                json!({"text": "cut", "kind": "content", "registry": "r1"}),
+            ),
+        ],
+        "plugin.suggest" => vec![c(
+            &["plugin", "suggest", "@acme/x", "--reason", "fits"],
+            json!({"id": "@acme/x", "reason": "fits"}),
+        )],
+        "project.compact" => vec![c(&["project", "compact"], json!({}))],
+        "project.list" => vec![c(&["project", "list"], json!({}))],
+        "project.status" => vec![c(&["project", "status"], json!({}))],
+        "redo" => vec![c(&["redo", "--branch", E], json!({"branch": E}))],
+        "registry.forget" => vec![c(
+            &["registry", "forget", "--root", ROOT_SHA],
+            json!({"rootSha256": ROOT_SHA}),
+        )],
+        "registry.ls" => vec![c(&["registry", "ls"], json!({}))],
+        "registry.refresh" => vec![
+            c(&["registry", "refresh"], json!({})),
+            c(&["registry", "refresh", "r1"], json!({"id": "r1"})),
+        ],
+        "registry.rm" => vec![c(&["registry", "rm", "r1"], json!({"id": "r1"}))],
+        "registry.status" => vec![c(&["registry", "status", "r1"], json!({"id": "r1"}))],
+        "revert" => vec![c(
+            &["revert", "m1", "--branch", E],
+            json!({"mergeId": "m1", "branch": E}),
+        )],
+        "review.close" => vec![c(
+            &["review", "close", "i1", "--dismissed"],
+            json!({"itemId": "i1", "state": "dismissed"}),
+        )],
+        "review.comment" => vec![
+            c(
+                &["review", "comment", "i1", "looks good"],
+                json!({"itemId": "i1", "body": "looks good"}),
+            ),
+            c(
+                &[
+                    "review",
+                    "comment",
+                    "i1",
+                    "looks good",
+                    "--tx",
+                    "tx1",
+                    "--at",
+                    "3/2",
+                ],
+                json!({"itemId": "i1", "body": "looks good", "txId": "tx1", "at": "3/2"}),
+            ),
+        ],
+        "review.ls" => vec![
+            c(&["review", "ls"], json!({})),
+            c(
+                &["review", "ls", "--state", "open", "--kind", "merge"],
+                json!({"state": "open", "kind": "merge"}),
+            ),
+        ],
+        "review.refresh" => vec![c(&["review", "refresh", "i1"], json!({"itemId": "i1"}))],
+        "review.request" => vec![
+            c(
+                &["review", "request", "--title", "t", "--branch", E],
+                json!({"source": E, "title": "t"}),
+            ),
+            c(
+                &[
+                    "review",
+                    "request",
+                    "--title",
+                    "t",
+                    "--branch",
+                    E,
+                    "--into",
+                    "main",
+                    "--summary",
+                    "s",
+                ],
+                json!({"source": E, "title": "t", "into": "main", "summary": "s"}),
+            ),
+        ],
+        "review.show" => vec![c(&["review", "show", "i1"], json!({"itemId": "i1"}))],
+        "search" => search_cases(&["search"]),
+        "undo" => vec![
+            c(&["undo", "--branch", E], json!({"branch": E})),
+            c(
+                &["undo", "--branch", E, "--to", "c1"],
+                json!({"branch": E, "to": "c1"}),
+            ),
+        ],
+        "workspace.ls" => vec![
+            c(&["workspace", "ls"], json!({})),
+            c(
+                &["workspace", "ls", "--session", "s1"],
+                json!({"session": "s1"}),
+            ),
+            c(
+                &["workspace", "ls", "--all", "--registered"],
+                json!({"all": true, "registered": true}),
+            ),
+        ],
         _ => return None,
     })
 }
 
-const ROOT_SHA: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+/// `library search` and `search` send the same payload.
+fn search_cases(head: &[&'static str]) -> Vec<(Vec<&'static str>, Value)> {
+    let line = |tail: &[&'static str]| head.iter().chain(tail).copied().collect::<Vec<_>>();
+    vec![
+        (line(&[]), json!({})),
+        (
+            line(&[
+                "hello",
+                "--lib",
+                "l1",
+                "--kind",
+                "video",
+                "--min-duration",
+                "1s",
+                "--max-duration",
+                "2s",
+                "--min-width",
+                "640",
+                "--min-height",
+                "480",
+                "--since",
+                "5",
+                "--state",
+                "present",
+                "--limit",
+                "10",
+                "--cursor",
+                "c1",
+            ]),
+            json!({
+                "query": "hello", "libraries": ["l1"], "kind": "video", "duration": {"min": 1000, "max": 2000},
+                "width": {"min": 640}, "height": {"min": 480}, "since": 5, "state": "present", "limit": 10,
+                "cursor": "c1",
+            }),
+        ),
+    ]
+}
 
-/// The `fin` flags stating required argument `arg` of `cmd`, and the value the RPC must carry.
-fn required_flags(cmd: &str, arg: &str) -> Option<(&'static [&'static str], Value)> {
-    Some(match (cmd, arg) {
-        (_, "branch") | ("review.request", "source") => (&["--branch", EXPLICIT], json!(EXPLICIT)),
-        ("cherry-pick" | "drop" | "merge", "into") => (&["--into", EXPLICIT], json!(EXPLICIT)),
-        ("branch.new", "from") => (&["--from", EXPLICIT], json!(EXPLICIT)),
-        // `fin branch archive` always states it (`--restore` makes it false).
-        ("branch.archive", "archived") => (&[], json!(true)),
-        ("diagnostics.purge", "selector") => (&["--all"], json!("all")),
-        ("agent.wait" | "approval.wait", "timeoutMs") => (&["--timeout", "1"], json!(1000)),
-        ("analysis.marks", "maxMarks") => (&["--max-marks", "150"], json!(150)),
-        _ => return None,
+/// The declared outputs of every `fin` command (`fin schema --outputs`).
+fn outputs() -> &'static Value {
+    static OUT: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    OUT.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../packages/contracts/fin-outputs.json")).unwrap()
     })
+}
+
+/// The smallest value `schema` admits: required fields only, the first type, enum value or
+/// union branch, `null` where allowed, `minItems` items, `minLength` characters.
+fn minimal(schema: &Value, defs: &Value, depth: usize) -> Value {
+    assert!(depth < 48, "schema too deep: {schema}");
+    if let Some(r) = schema["$ref"].as_str() {
+        let name = r.rsplit('/').next().unwrap();
+        return minimal(&defs[name], defs, depth + 1);
+    }
+    if let Some(c) = schema.get("const") {
+        return c.clone();
+    }
+    if let Some(e) = schema["enum"].as_array() {
+        return e[0].clone();
+    }
+    for key in ["anyOf", "oneOf", "allOf"] {
+        if let Some(branches) = schema[key].as_array() {
+            if key != "allOf" && branches.iter().any(|b| b["type"] == "null") {
+                return Value::Null;
+            }
+            return minimal(&branches[0], defs, depth + 1);
+        }
+    }
+    let ty = match &schema["type"] {
+        Value::Array(types) if types.iter().any(|t| t == "null") => return Value::Null,
+        Value::Array(types) => types[0].as_str().unwrap_or("null"),
+        other => other.as_str().unwrap_or("null"),
+    };
+    let min = |k: &str| schema[k].as_u64().unwrap_or(0);
+    match ty {
+        "object" => {
+            let mut o = Map::new();
+            for k in schema["required"].as_array().into_iter().flatten() {
+                let k = k.as_str().unwrap();
+                o.insert(k.into(), minimal(&schema["properties"][k], defs, depth + 1));
+            }
+            Value::Object(o)
+        }
+        "array" => {
+            let n = min("minItems") as usize;
+            Value::Array(vec![minimal(&schema["items"], defs, depth + 1); n])
+        }
+        "string" => json!("x".repeat(min("minLength").max(1) as usize)),
+        "integer" | "number" => json!(min("minimum")),
+        "boolean" => json!(false),
+        _ => Value::Null,
+    }
+}
+
+/// A committed history record as `branch.set` and the history writes answer it (the contract's
+/// `CommittedTx`, whose `rev` and `tx.txId` the commands print).
+fn committed() -> Value {
+    json!({ "rev": 2, "tx": { "txId": "tx-run", "branch": E, "author": "fin", "ops": [] } })
+}
+
+/// An agent session as the contract's `sessionInfo` carries it.
+fn session() -> Value {
+    json!({
+        "id": "s1", "projectId": PROJECT_ID, "harness": "h", "provider": "openrouter", "model": "m",
+        "weights": "open", "role": "worker", "mode": "plan", "base": { "branch": "main", "seq": 0 },
+        "status": "starting", "credentialId": "c1", "budget": {},
+        "usage": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "reasoning": 0, "moneyMicros": 0 },
+        "creator": { "principal": { "kind": "anonymous", "id": "p1" } }, "createdAt": 0
+    })
+}
+
+/// A success answer of `rpc`, from the contract. Where the step's command prints the answer as
+/// it is (most do; the steps sharing an RPC declare the same output), its declared output's
+/// smallest value; where it reshapes the answer, the RPC's own result with what it reads.
+fn reply(rpc: &str) -> Value {
+    match rpc {
+        "branch.set" | "history.checkpoint" | "history.drop" => return committed(),
+        "branch.create" => {
+            return json!({
+                "branchInfo": {
+                    "author": "fin", "display": "nb", "forkSeq": 0, "head": 2, "id": "nb", "name": "nb",
+                    "state": "active"
+                },
+                "dryRun": false,
+                "record": committed()
+            });
+        }
+        "history.undo" | "history.redo" | "history.revert" | "history.cherryPick" => {
+            return json!({ "committed": [committed()], "dryRun": false, "undone": [] });
+        }
+        "history.merge" => {
+            return json!({
+                "committed": [committed()], "dryRun": false, "excluded": [], "mergeId": "m1",
+                "merged": [], "skipped": [], "sourceState": "active"
+            });
+        }
+        "agent.session.interrupt" | "agent.session.end" | "agent.session.resume" => {
+            return json!({ "sessionInfo": session() });
+        }
+        "agent.session.rollback" => {
+            return json!({
+                "sessionInfo": session(), "undone": [], "branches": [], "conversation": "rolledBack"
+            });
+        }
+        "agent.session.wait" => return json!({ "children": [] }),
+        "media.capabilities" => {
+            return json!({
+                "audioCodecs": [], "codecs": [], "encoders": [],
+                "gpu": null,
+                "workerInfo": { "renderVersion": 0, "sandbox": "none", "version": "1" }
+            });
+        }
+        _ => {}
+    }
+    let Some((cmd, _)) = KERNEL_STEP_RPCS.iter().find(|(_, r)| *r == rpc) else {
+        return json!({});
+    };
+    let declared = &outputs()["outputs"][*cmd];
+    let out = minimal(declared, &declared["$defs"], 0);
+    match rpc {
+        // `fin` wraps these answers.
+        "project.status" => out["projectStatus"].clone(),
+        "project.compact" => out["report"].clone(),
+        "plugin.search" => out["plugins"].clone(),
+        _ => out,
+    }
 }
 
 fn fake() -> Scripted {
-    let fake = Scripted::start(|tag, _| basics(tag).unwrap_or_else(|| Reply::Ok(json!({}))));
+    let fake = Scripted::start(|tag, _| basics(tag).unwrap_or_else(|| Reply::Ok(reply(tag))));
     std::fs::create_dir_all(&fake.sd).unwrap();
     std::fs::write(
         fake.sd.join("fin-config.json"),
@@ -135,77 +554,128 @@ fn fake() -> Scripted {
     fake
 }
 
-/// The requests `fin args` sent, the project binding left out.
-fn sent(fake: &Scripted, args: &[&str]) -> Vec<Value> {
+/// What is wrong with `fin argv` as an invocation of `cmd` stating `args`.
+fn check(fake: &Scripted, cmd: &str, argv: &[&str], args: &Value) -> Vec<String> {
+    let rpc = kernel_step_rpc(cmd).unwrap();
+    let set = kernel_step_args(cmd).unwrap();
+    let line = format!("fin {}", argv.join(" "));
+    let mut problems = Vec::new();
+    let stated: Vec<&str> = args
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let refused = kernel_step_arg_problems(cmd, stated.iter().copied());
+    if !refused.is_empty() {
+        problems.push(format!(
+            "{line}: a workflow cannot state {args}: {refused:?}"
+        ));
+    }
     fake.clear();
-    let _ = fake.run(args);
-    fake.requests()
-        .into_iter()
-        .filter(|f| f["tag"] != "project.open")
-        .collect()
+    let ran = fake.run(argv);
+    if ran.code != 0 {
+        problems.push(format!("{line}: exit {}: {}", ran.code, ran.stdout.trim()));
+    }
+    let requests = fake.requests();
+    let tags: Vec<&str> = requests
+        .iter()
+        .map(|f| f["tag"].as_str().unwrap_or(""))
+        .collect();
+    // The project binding is the run's, and only where the RPC takes the run's project.
+    let binds = set.run.contains(&"projectId");
+    let want: &[&str] = if binds {
+        &["project.open", rpc]
+    } else {
+        &[rpc]
+    };
+    if tags != want {
+        problems.push(format!("{line}: sent {tags:?}, not {want:?}"));
+        return problems;
+    }
+    let mut expect: Map<String, Value> = args.as_object().unwrap().clone();
+    let payload = requests.last().unwrap()["payload"].clone();
+    for field in set.run {
+        match *field {
+            "projectId" => {
+                expect.insert("projectId".into(), json!(PROJECT_ID));
+            }
+            // Not a dry run.
+            "dryRun" => {}
+            // The run's own record: tx id, author and argument hash, whatever their values.
+            other => match payload.get(other) {
+                Some(v @ Value::String(_)) => {
+                    expect.insert(other.into(), v.clone());
+                }
+                _ => problems.push(format!("{line}: {rpc} has no {other} of the run's")),
+            },
+        }
+    }
+    if payload != Value::Object(expect.clone()) {
+        problems.push(format!(
+            "{line}: {rpc} sent {payload}, not {}",
+            Value::Object(expect)
+        ));
+    }
+    if payload.to_string().contains(CONFIGURED) {
+        problems.push(format!(
+            "{line}: {rpc} carries fin-config.json's default branch"
+        ));
+    }
+    problems
 }
 
 #[test]
-fn every_kernel_step_cli_sends_exactly_its_one_rpc() {
+fn every_kernel_step_cli_sends_exactly_its_arguments() {
     let fake = fake();
     let mut problems = Vec::new();
     for &cmd in KERNEL_STEPS {
-        let rpc = kernel_step_rpc(cmd).unwrap_or_else(|| panic!("{cmd}: no RPC"));
-        let Some(base) = argv(cmd) else {
+        let set = kernel_step_args(cmd).unwrap_or_else(|| panic!("{cmd}: no argument set"));
+        let Some(cases) = cases(cmd) else {
             problems.push(format!("{cmd}: no CLI line in this test; add one"));
             continue;
         };
-        let mut args: Vec<&str> = base.to_vec();
-        let mut expect = Vec::new();
-        for &arg in kernel_step_required_args(cmd) {
-            let Some((flags, value)) = required_flags(cmd, arg) else {
-                problems.push(format!("{cmd}: no CLI flag for required argument {arg:?}"));
-                continue;
-            };
-            args.extend_from_slice(flags);
-            expect.push((arg, value));
+        let mut forms = Vec::new();
+        let mut optional = Vec::new();
+        for (argv, args) in &cases {
+            problems.extend(check(&fake, cmd, argv, args));
+            let mut core: Vec<&str> = Vec::new();
+            for k in args.as_object().unwrap().keys() {
+                if set.optional.contains(&k.as_str()) {
+                    optional.push(k.clone());
+                } else {
+                    core.push(k);
+                }
+            }
+            core.sort_unstable();
+            forms.push(core.join(","));
         }
-        let requests = sent(&fake, &args);
-        let tags: Vec<&str> = requests
-            .iter()
-            .map(|f| f["tag"].as_str().unwrap_or(""))
-            .collect();
-        if tags != [rpc] {
-            problems.push(format!(
-                "fin {}: sent {tags:?}, not [{rpc:?}]",
-                args.join(" ")
-            ));
-            continue;
-        }
-        let payload = &requests[0]["payload"];
-        for (arg, value) in &expect {
-            if payload[*arg] != *value {
-                problems.push(format!(
-                    "fin {}: {rpc} {arg} is {}, not the stated {value}",
-                    args.join(" "),
-                    payload[*arg]
-                ));
+        // Every form is proven, and every optional field.
+        for form in set.forms {
+            if !forms.contains(&form.join(",")) {
+                problems.push(format!("{cmd}: no case sends the form {form:?}"));
             }
         }
-        if payload.to_string().contains(CONFIGURED) {
-            problems.push(format!(
-                "fin {}: {rpc} carries fin-config.json's default branch: {payload}",
-                args.join(" ")
-            ));
+        for f in set.optional {
+            if !optional.iter().any(|o| o == f) {
+                problems.push(format!("{cmd}: no case sends the optional {f:?}"));
+            }
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-/// The check above sees what the registry cannot: a step's CLI without its required branch
-/// looks the configured default up first, and one given an idempotency key replays it first.
+/// The check above sees what the registry cannot: a step's CLI without its branch looks the
+/// configured default up first, and one given an idempotency key replays it first.
 #[test]
 fn the_recording_check_sees_hidden_pre_calls() {
     let fake = fake();
     let tags = |args: &[&str]| -> Vec<String> {
-        sent(&fake, args)
-            .iter()
-            .filter_map(|f| f["tag"].as_str().map(str::to_string))
+        fake.clear();
+        let _ = fake.run(args);
+        fake.tags()
+            .into_iter()
+            .filter(|t| t != "project.open")
             .collect()
     };
     assert_eq!(tags(&["asset", "hash", "a1"])[0], "branch.list");
@@ -213,36 +683,14 @@ fn the_recording_check_sees_hidden_pre_calls() {
         tags(&["review", "request", "--title", "t"])[0],
         "branch.list"
     );
-    let replayed = tags(&[
-        "branch",
-        "new",
-        "nb",
-        "--from",
-        EXPLICIT,
-        "--idem-key",
-        "k1",
-    ]);
+    let replayed = tags(&["branch", "new", "nb", "--from", E, "--idem-key", "k1"]);
     assert_eq!(replayed, ["tx.get", "branch.create"]);
-}
-
-#[test]
-fn required_args_name_allow_listed_steps_in_order() {
-    let names: Vec<&str> = KERNEL_STEP_REQUIRED_ARGS.iter().map(|(c, _)| *c).collect();
-    let mut sorted = names.clone();
-    sorted.sort_unstable();
-    sorted.dedup();
-    assert_eq!(
-        names, sorted,
-        "KERNEL_STEP_REQUIRED_ARGS must be sorted and unique"
+    // And a case whose arguments leave out a field its CLI sends is refused.
+    let problems = check(
+        &fake,
+        "branch.rename",
+        &["branch", "rename", "b1", "b2"],
+        &json!({"branch": "b1"}),
     );
-    for (cmd, args) in KERNEL_STEP_REQUIRED_ARGS {
-        assert!(KERNEL_STEPS.contains(cmd), "{cmd} is not a kernel step");
-        assert!(!args.is_empty(), "{cmd}: empty required arguments");
-        for arg in *args {
-            assert!(
-                required_flags(cmd, arg).is_some(),
-                "{cmd}: no CLI flag for {arg:?}"
-            );
-        }
-    }
+    assert!(problems.iter().any(|p| p.contains("not {")), "{problems:?}");
 }

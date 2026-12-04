@@ -5,8 +5,10 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   checkKernelSteps,
+  checkStepArgs,
   checkStepOutputs,
   extractKernelSteps,
+  extractStepArgs,
   extractStepNames,
   extractStepOutputs,
   files,
@@ -391,6 +393,70 @@ test("schemaPointerIsString refuses optional segments and branches that are not 
     schemaPointerIsString({ schema: { type: "string", anyOf: [req({ id: { type: "string" } }, ["id"])] } }, "/id"),
     false,
   );
+});
+
+test("schemaPointerIsString decodes $ref tokens (RFC 6901) and fails closed on other references", () => {
+  const obj = (ref) => ({ type: "object", properties: { id: { $ref: ref } }, required: ["id"] });
+  // `foo~1bar` names the definition `foo/bar` (a number), not the one literally named `foo~1bar`.
+  const definitions = { "foo/bar": { type: "number" }, "foo~1bar": { type: "string" }, "a~b": { type: "string" } };
+  assert.equal(schemaPointerIsString({ schema: obj("#/definitions/foo~1bar"), definitions }, "/id"), false);
+  // `~01` decodes to `~1` (`~1` first, then `~0`): the string definition named literally `foo~1bar`.
+  assert.equal(schemaPointerIsString({ schema: obj("#/definitions/foo~01bar"), definitions }, "/id"), true);
+  assert.equal(schemaPointerIsString({ schema: obj("#/definitions/a~0b"), definitions }, "/id"), true);
+  // A nested, remote, malformed or cyclic reference resolves to nothing.
+  for (const ref of ["#/definitions/foo/bar", "other.json#/definitions/a~0b", "#/definitions/a~b", "#/definitions/missing"]) {
+    assert.equal(schemaPointerIsString({ schema: obj(ref), definitions }, "/id"), false, ref);
+  }
+  const cyclic = { x: { $ref: "#/definitions/y" }, y: { $ref: "#/definitions/x" } };
+  assert.equal(schemaPointerIsString({ schema: obj("#/definitions/x"), definitions: cyclic }, "/id"), false);
+  // A `$defs` reference looks only in `$defs`.
+  assert.equal(schemaPointerIsString({ schema: obj("#/$defs/a~0b"), definitions }, "/id"), false);
+  assert.equal(schemaPointerIsString({ schema: obj("#/$defs/a~0b"), $defs: definitions }, "/id"), true);
+});
+
+test("extractStepArgs reads forms, optional and run lists, named consts included", () => {
+  const src = `const NONE: &[&str] = &[];
+const PROJECT: &[&str] = &["projectId"];
+pub const KERNEL_STEP_ARGS: &[(&str, StepArgs)] = &[
+    // comment
+    ("asset.hash", StepArgs { forms: &[&["asset", "branch"], &["asset", "branch", "timeoutMs", "wait"]], optional: NONE, run: PROJECT }),
+    ("job.ls", StepArgs { forms: &[&[]], optional: &["kind", "limit"], run: NONE }),
+];`;
+  assert.deepEqual(extractStepArgs(src), [
+    { command: "asset.hash", forms: [["asset", "branch"], ["asset", "branch", "timeoutMs", "wait"]], optional: [], run: ["projectId"] },
+    { command: "job.ls", forms: [[]], optional: ["kind", "limit"], run: [] },
+  ]);
+  assert.throws(() => extractStepArgs(src.replace("run: NONE", "run: ELSEWHERE")), /cannot parse/);
+  assert.throws(() => extractStepArgs(src.replace('&["kind", "limit"]', "&[kind]")), /cannot parse/);
+});
+
+test("checkStepArgs ties every argument set to its RPC's payload schema", () => {
+  const obj = (properties, required = []) => ({ schema: { type: "object", properties, required } });
+  const payloads = new Map([
+    ["branch.set", obj({ projectId: {}, txId: {}, branch: {}, name: {}, archived: {} }, ["projectId", "txId", "branch"])],
+    ["fonts.status", { schema: { not: { type: "null" } } }],
+  ]);
+  const pairs = [{ command: "branch.rename", rpc: "branch.set" }, { command: "fonts.status", rpc: "fonts.status" }];
+  const reserved = ["projectId", "txId"];
+  const entry = (forms, optional = [], run = ["projectId", "txId"]) => [
+    { command: "branch.rename", forms, optional, run },
+    { command: "fonts.status", forms: [[]], optional: [], run: [] },
+  ];
+  checkStepArgs(entry([["branch", "name"]]), pairs, payloads, reserved);
+  // A field the payload lacks, a payload-required field neither every form nor the run has.
+  assert.throws(() => checkStepArgs(entry([["branch", "nmae"]]), pairs, payloads, reserved), /does not have/);
+  assert.throws(() => checkStepArgs(entry([["name"]]), pairs, payloads, reserved), /requires "branch"/);
+  assert.throws(() => checkStepArgs(entry([["branch", "name"]], [], ["projectId"]), pairs, payloads, reserved), /requires "txId"/);
+  // Run fields are reserved ones and the step's own never; forms sorted; optional outside forms.
+  assert.throws(() => checkStepArgs(entry([["branch", "name"]], [], ["name", "projectId", "txId"]), pairs, payloads, reserved), /not in RESERVED_STEP_ARGS/);
+  assert.throws(() => checkStepArgs(entry([["branch", "name", "txId"]]), pairs, payloads, reserved), /both the run's and the step's/);
+  assert.throws(() => checkStepArgs(entry([["name", "branch"]]), pairs, payloads, reserved), /not sorted/);
+  assert.throws(() => checkStepArgs(entry([["branch", "name"]], ["name"]), pairs, payloads, reserved), /both in a form and optional/);
+  // A no-argument RPC admits nothing; every step has an entry, in order.
+  const bad = entry([["branch", "name"]]);
+  bad[1] = { ...bad[1], optional: ["family"] };
+  assert.throws(() => checkStepArgs(bad, pairs, payloads, reserved), /does not have/);
+  assert.throws(() => checkStepArgs(entry([["branch", "name"]]).reverse(), pairs, payloads, reserved), /exactly the KERNEL_STEPS/);
 });
 
 test("committed steps.rs and steps_gen.rs match packages/contracts/registry.json and RPC result schemas", async () => {

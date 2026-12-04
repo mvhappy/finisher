@@ -138,7 +138,7 @@ fn content_pack() -> Value {
                     },
                     {
                         "run": "checkpoint",
-                        "args": { "branch": { "$ref": "steps.0.branch" } }
+                        "args": { "branch": { "$ref": "steps.0.branch" }, "name": "c1" }
                     }
                 ]
             }
@@ -279,7 +279,7 @@ fn ref_to_later_step_refused() {
         code_plugin(),
         "/contributes/workflows/0/steps",
         json!([
-            { "run": "checkpoint", "args": { "branch": { "$ref": "steps.1.branch" } } },
+            { "run": "checkpoint", "args": { "branch": { "$ref": "steps.1.branch" }, "name": "c1" } },
             { "run": "branch.new", "args": { "name": "b", "from": "main" } }
         ]),
     );
@@ -453,7 +453,7 @@ fn json_container_literals_accepted_and_bounded() {
     ] {
         let v = set(
             code_plugin(),
-            "/contributes/workflows/0/steps/0/args/options",
+            "/contributes/workflows/0/steps/1/args/options",
             lit.clone(),
         );
         assert!(
@@ -475,7 +475,7 @@ fn json_container_literals_accepted_and_bounded() {
     }
     let v_deep = set(
         code_plugin(),
-        "/contributes/workflows/0/steps/0/args/options",
+        "/contributes/workflows/0/steps/1/args/options",
         deep_lit.clone(),
     );
     let e_deep = one(&v_deep);
@@ -489,7 +489,7 @@ fn json_container_literals_accepted_and_bounded() {
     let wide_lit = Value::Array(vec![json!(1); 300]);
     let v_wide = set(
         code_plugin(),
-        "/contributes/workflows/0/steps/0/args/options",
+        "/contributes/workflows/0/steps/1/args/options",
         wide_lit.clone(),
     );
     let e_wide = one(&v_wide);

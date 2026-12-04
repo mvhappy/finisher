@@ -257,14 +257,22 @@ describe("the console", () => {
     rmSync(path);
     writeFileSync(path, text);
   };
-  // A missing installed manifest, and valid JSON that is not a full manifest of this plugin (`{}`,
-  // one missing `version`): neither reads as "no workflows".
+  // A missing installed manifest, valid JSON that is not a full manifest of this plugin (`{}`, one
+  // missing `version`), and one with a `contributes` key install refuses: none reads as "no
+  // workflows".
   const unreadable: ReadonlyArray<[string, (path: string) => void]> = [
     ["missing", (path) => rmSync(path)],
     ["empty_object", (path) => replace(path, "{}")],
     ["missing_version", (path) => {
       const { version: _v, ...rest } = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
       replace(path, JSON.stringify(rest));
+    }],
+    // A complete manifest whose workflows sit under a key install refuses (`workflow`).
+    ["unsupported_contributes_key", (path) => {
+      const m = JSON.parse(readFileSync(path, "utf8")) as { contributes?: Record<string, unknown> };
+      const steps = [{ run: "project.status", args: {} }];
+      const workflow = [{ name: "auto-cut", title: "wf.title", params: { type: "object", additionalProperties: false }, steps }];
+      replace(path, JSON.stringify({ ...m, contributes: { ...m.contributes, workflow } }));
     }],
   ];
   for (const [name, spoil] of unreadable) {

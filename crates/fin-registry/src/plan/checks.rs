@@ -295,8 +295,8 @@ pub(super) fn workflow_diff(
 
 /// The installed version's workflows by name (canonical JSON). The installed manifest must pass
 /// install's schema stage again: at most `MAX_MANIFEST_BYTES` of UTF-8 without a byte-order mark
-/// that parses into the full [`Manifest`] type (required fields, typed contributions), with
-/// `manifestVersion` 1 and the same plugin id. Anything else is `Err` (unknown), never an empty
+/// that parses into the full [`Manifest`] type (required fields, typed contributions, no
+/// unsupported `contributes` key), with `manifestVersion` 1 and the same plugin id. Anything else is `Err` (unknown), never an empty
 /// set: valid JSON such as `{}` would otherwise read as "no workflows" and let an update that
 /// drops them auto-install. Install's later stages are not re-run: they depend on the host's
 /// features and the source at install time, so a host upgrade would hold every update.
@@ -313,7 +313,12 @@ fn read_installed_workflows(
         return Err(());
     }
     let installed: Manifest = serde_json::from_str(text).map_err(|_| ())?;
-    if installed.manifest_version != 1 || installed.id != *id {
+    // A `contributes` key install refuses (`PLUGIN_CONTRIBUTION_UNSUPPORTED`; e.g. a misspelt
+    // `workflow`) may be one carrying workflows: unknown, never "none".
+    if installed.manifest_version != 1
+        || installed.id != *id
+        || !installed.contributes.unsupported().is_empty()
+    {
         return Err(());
     }
     Ok(installed

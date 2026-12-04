@@ -945,7 +945,7 @@ fn behaviour_changing_plan_and_workflow_diff() {
     let v_diff = pack_with_wfs(
         "1.1.0",
         json!([
-            wf("auto-cut", "branch.ls"),
+            wf("auto-cut", "fonts.status"),
             wf("brand-new", "project.status"),
         ]),
     );
@@ -1115,8 +1115,18 @@ fn unreadable_installed_manifest_fails_closed() {
         "steps": [{ "run": "project.status", "args": {} }]
     }]);
     let other_id = content("@acme/other", "1.0.0");
+    // A complete manifest of this plugin whose workflows sit under a key install refuses
+    // (`contributes.workflow`): unsupported, so unknown rather than "no workflows".
+    let mut typo_key = content("@acme/pack", "1.0.0");
+    typo_key["contributes"]["workflow"] = json!([{
+        "name": "auto-cut",
+        "title": "wf.title",
+        "params": { "type": "object", "additionalProperties": false },
+        "steps": [{ "run": "project.status", "args": {} }]
+    }]);
     for (label, doc) in [
         ("empty", json!({})),
+        ("unsupportedContributesKey", typo_key),
         ("noVersion", no_version),
         ("workflowsNoVersion", wf_no_version),
         ("otherPlugin", other_id),

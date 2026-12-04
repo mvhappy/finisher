@@ -13,9 +13,8 @@ use fin_plugin_api::features::{COMMAND_OUTPUTS, DERIVED_FIELDS, FeatureId, HOST_
 use fin_plugin_api::manifest::CommandOutput;
 use fin_plugin_api::workflow::OutputIdKind;
 use fin_plugin_api::workflow::steps::{
-    KERNEL_STEP_OUTPUTS, KERNEL_STEP_REQUIRED_ARGS, KERNEL_STEP_RPCS, KERNEL_STEPS,
-    KernelStepOutput, RESERVED_STEP_ARGS, is_json_pointer, is_kernel_step, kernel_step_outputs,
-    kernel_step_required_args, kernel_step_rpc,
+    KERNEL_STEP_OUTPUTS, KERNEL_STEP_RPCS, KERNEL_STEPS, KernelStepOutput, is_json_pointer,
+    is_kernel_step, kernel_step_args, kernel_step_outputs, kernel_step_rpc,
 };
 use fin_plugin_api::{Invalid, Manifest, SourceClass, ValidateCtx, host_features};
 use serde_json::{Value, json};
@@ -45,7 +44,7 @@ fn step_files() -> MemFiles {
     MemFiles::full().with("i18n/en.json", en.to_string().as_bytes())
 }
 
-fn plugin_with_steps(steps: Value) -> Value {
+pub(crate) fn plugin_with_steps(steps: Value) -> Value {
     let v = set(fixture("code-node"), "/messages", json!("i18n"));
     let v = set(v, "/locales", json!(["en"]));
     let v = set(v, "/hostApi", json!("^1.6"));
@@ -103,11 +102,11 @@ fn plugin_with_steps(steps: Value) -> Value {
     )
 }
 
-fn run(v: &Value) -> Result<Manifest, Vec<Invalid>> {
+pub(crate) fn run(v: &Value) -> Result<Manifest, Vec<Invalid>> {
     check_with(v, &step_files(), &with_wf_and_outputs())
 }
 
-fn one(v: &Value) -> Invalid {
+pub(crate) fn one(v: &Value) -> Invalid {
     let errs = run(v).unwrap_err();
     assert_eq!(errs.len(), 1, "{errs:?}");
     errs.into_iter().next().unwrap()
@@ -196,8 +195,8 @@ fn client_side_command_not_a_step() {
         );
     }
 
-    // Allow-listed single-RPC server-side registry commands are accepted, with the arguments
-    // their CLI would fill in stated.
+    // Allow-listed single-RPC server-side registry commands are accepted, with the arguments of
+    // one of their forms stated.
     for cmd in [
         "branch.new",
         "project.status",
@@ -211,79 +210,13 @@ fn client_side_command_not_a_step() {
     ] {
         assert!(is_kernel_step(cmd), "{cmd} should be a kernel step");
         assert!(kernel_step_rpc(cmd).is_some(), "{cmd} must map to an RPC");
-        let args: serde_json::Map<String, Value> = kernel_step_required_args(cmd)
+        let args: serde_json::Map<String, Value> = kernel_step_args(cmd).unwrap().forms[0]
             .iter()
             .map(|a| (a.to_string(), json!("main")))
             .collect();
         let v = plugin_with_steps(json!([{ "run": cmd, "args": args }]));
         assert!(run(&v).is_ok(), "{cmd}: {:?}", run(&v));
     }
-}
-
-#[test]
-fn kernel_step_states_what_its_cli_fills_in() {
-    // A step whose `fin` command would fill an argument in client-side (the branch from
-    // `fin-config.json` after a `branch.list`, an operation-selecting constant) must state it.
-    for (cmd, arg) in [
-        ("agent.wait", "timeoutMs"),
-        ("analysis.marks", "maxMarks"),
-        ("approval.wait", "timeoutMs"),
-        ("asset.hash", "branch"),
-        ("asset.relink", "branch"),
-        ("branch.archive", "archived"),
-        ("branch.new", "from"),
-        ("checkpoint", "branch"),
-        ("cherry-pick", "into"),
-        ("diagnostics.purge", "selector"),
-        ("drop", "into"),
-        ("media.probe", "branch"),
-        ("media.status", "branch"),
-        ("merge", "into"),
-        ("redo", "branch"),
-        ("revert", "branch"),
-        ("review.request", "source"),
-        ("undo", "branch"),
-    ] {
-        assert_eq!(kernel_step_required_args(cmd), &[arg], "{cmd}");
-        let v = plugin_with_steps(json!([{ "run": cmd, "args": {} }]));
-        let e = one(&v);
-        assert_eq!(e.reason(), Some("missingStepArg"), "{cmd}: {e:?}");
-        assert_eq!(
-            e.path(),
-            Some("/contributes/workflows/0/steps/0/args"),
-            "{cmd}"
-        );
-        assert_eq!(e.details["command"], cmd);
-        assert_eq!(e.details["arg"], arg);
-    }
-    assert_eq!(KERNEL_STEP_REQUIRED_ARGS.len(), 18);
-    // Stated by a literal, a parameter or an earlier step's output: accepted.
-    let stated = plugin_with_steps(json!([
-        { "run": "branch.new", "args": { "name": "b", "from": "main" } },
-        { "run": "asset.hash", "args": { "asset": "a1", "branch": { "$ref": "steps.0.branch" } } }
-    ]));
-    assert!(run(&stated).is_ok(), "{:?}", run(&stated));
-
-    // What the run supplies is never stated: no idempotency key to replay with `tx.get`.
-    for arg in RESERVED_STEP_ARGS {
-        let mut args = json!({ "from": "main" });
-        args[*arg] = json!("x");
-        let v = plugin_with_steps(json!([{ "run": "branch.new", "args": args }]));
-        let e = one(&v);
-        assert_eq!(e.reason(), Some("reservedStepArg"), "{arg}: {e:?}");
-        assert_eq!(
-            e.path().map(str::to_string),
-            Some(format!("/contributes/workflows/0/steps/0/args/{arg}"))
-        );
-        assert_eq!(e.details["command"], "branch.new");
-        assert_eq!(e.details["arg"], *arg);
-    }
-    assert!(RESERVED_STEP_ARGS.contains(&"idemKey"));
-    // A plugin command's arguments are its own schema's, not a kernel RPC's.
-    let plugin_arg = plugin_with_steps(json!([
-        { "run": "plugin:@acme/glue/make-item", "args": { "projectId": "p" } }
-    ]));
-    assert!(run(&plugin_arg).is_ok(), "{:?}", run(&plugin_arg));
 }
 
 #[test]
@@ -405,7 +338,7 @@ fn plugin_output_pointer_must_name_id_kind() {
         { "run": "plugin:@acme/glue/make-item", "args": {} },
         { "run": "plugin:@acme/glue/make-branch", "args": {} },
         {
-            "run": "project.status",
+            "run": "plugin:@acme/glue/make-item",
             "args": {
                 "item": { "$ref": "steps.0.clip" },
                 "branch": { "$ref": "steps.1.branch" },
@@ -430,7 +363,7 @@ fn plugin_output_pointer_must_name_id_kind() {
         { "run": "plugin:@acme/glue/make-item", "args": {} },
         { "run": "plugin:@acme/glue/make-branch", "args": {} },
         {
-            "run": "project.status",
+            "run": "plugin:@acme/glue/make-item",
             "args": {
                 "bad": { "$eq": [{ "$ref": "steps.0.clip" }, { "$ref": "steps.1.branch" }] }
             }
@@ -458,7 +391,7 @@ fn plugin_output_pointer_must_name_id_kind() {
     let root_ptr = set(
         plugin_with_steps(json!([
             { "run": "plugin:@acme/glue/make-item", "args": {} },
-            { "run": "project.status", "args": { "item": { "$ref": "steps.0.clip" } } }
+            { "run": "plugin:@acme/glue/make-item", "args": { "item": { "$ref": "steps.0.clip" } } }
         ])),
         "/contributes/commands/0/outputs/0/pointer",
         json!(""),
@@ -739,6 +672,8 @@ fn step_table_matches_registry() {
         ("CxNum", "Schema.Struct({ id: Schema.Number })"),
         ("CxStr", "Schema.Struct({ id: Schema.String })"),
         ("CxOptAlias", "Schema.optionalKey(Schema.String)"),
+        ("CX_NAMES", "{ id: \"assetId\" } as const"),
+        ("CX_SPREAD_NAMES", "{ ...CX_NAMES }"),
     ] {
         cx_defs.insert(name.to_string(), rhs.to_string());
     }
@@ -752,6 +687,15 @@ fn step_table_matches_registry() {
         ("cx.wireOverrideOk", "wire(CxNum, { id: Schema.String })"),
         ("cx.wireKeep", "wire(CxBase, {})"),
         ("cx.wireRenamed", "wire(CxBase, {}, { id: \"assetId\" })"),
+        // A names map given by a `const` is resolved, not read as no renames; one the verifier
+        // cannot read (a spread, an unknown identifier) fails closed.
+        ("cx.wireNamesConst", "wire(CxBase, {}, CX_NAMES)"),
+        ("cx.wireNamesSpread", "wire(CxBase, {}, CX_SPREAD_NAMES)"),
+        ("cx.wireNamesOpaque", "wire(CxBase, {}, ELSEWHERE_NAMES)"),
+        (
+            "cx.encodeKeysConst",
+            "Schema.Struct({ id: Schema.String }).pipe(Schema.encodeKeys(CX_NAMES))",
+        ),
         // With spreads and keys, the last definition of a field wins.
         (
             "cx.spreadLastWins",
@@ -788,6 +732,12 @@ fn step_table_matches_registry() {
     let refused = [
         ("cx.wireOverride", "/id"),
         ("cx.wireRenamed", "/id"),
+        ("cx.wireNamesConst", "/id"),
+        ("cx.wireNamesSpread", "/id"),
+        ("cx.wireNamesSpread", "/assetId"),
+        ("cx.wireNamesOpaque", "/id"),
+        ("cx.wireNamesOpaque", "/assetId"),
+        ("cx.encodeKeysConst", "/id"),
         ("cx.spreadLastWins", "/id"),
         ("cx.keyThenSpread", "/id"),
         ("cx.opaqueSpread", "/id"),
@@ -806,6 +756,8 @@ fn step_table_matches_registry() {
         ("cx.wireOverrideOk", "/id"),
         ("cx.wireKeep", "/id"),
         ("cx.wireRenamed", "/assetId"),
+        ("cx.wireNamesConst", "/assetId"),
+        ("cx.encodeKeysConst", "/assetId"),
         ("cx.spreadThenKey", "/id"),
         ("cx.renamedAway", "/assetId"),
     ];
@@ -1215,30 +1167,72 @@ enum FieldDef {
     Unknown,
 }
 
-/// Maps a wire key back to its struct key through an `encodeKeys`-style `{struct: "wire"}` map;
-/// `None` when the wire key is a struct key renamed to something else (absent on the wire).
-fn ts_unrename(names: &str, wire_key: &str) -> Option<String> {
-    let Some(body) = names
-        .trim()
-        .strip_prefix('{')
-        .and_then(|x| x.strip_suffix('}'))
-    else {
-        return Some(wire_key.to_string());
+/// Where a wire key comes from, through an `encodeKeys`-style `{struct: "wire"}` names map.
+enum Unrename {
+    /// The struct key carried under this wire key.
+    Key(String),
+    /// The wire key is a struct key renamed to something else: absent on the wire.
+    Absent,
+    /// The map is not a literal of quoted names (or a `const` naming one): fails closed.
+    Unknown,
+}
+
+/// Maps a wire key back to its struct key through names map `names`: an object literal of
+/// `key: "wireName"` entries, or a parsed `const` naming one (`as const` allowed). Anything else
+/// (a spread, a shorthand, a computed value, an unknown identifier) is [`Unrename::Unknown`].
+fn ts_unrename(names: &str, wire_key: &str, defs: &TsDefs, depth: usize) -> Unrename {
+    if depth > 16 {
+        return Unrename::Unknown;
+    }
+    let names = names.trim();
+    let names = names.strip_suffix("as const").map_or(names, str::trim);
+    let Some(body) = names.strip_prefix('{').and_then(|x| x.strip_suffix('}')) else {
+        return match ts_ident(names, defs) {
+            Some(rhs) => ts_unrename(rhs, wire_key, defs, depth + 1),
+            None => Unrename::Unknown,
+        };
+    };
+    let quoted = |t: &str| -> Option<String> {
+        let t = t.trim();
+        ["\"", "'"].into_iter().find_map(|q| {
+            t.strip_prefix(q)
+                .and_then(|x| x.strip_suffix(q))
+                .filter(|x| !x.contains(q))
+                .map(str::to_string)
+        })
     };
     let mut renamed_away = false;
     for entry in split_top_level(body, b',') {
-        if let Some((k, v)) = entry.split_once(':') {
-            let struct_key = k.trim().trim_matches('"').trim_matches('\'');
-            let mapped = v.trim().trim_matches('"').trim_matches('\'');
-            if mapped == wire_key {
-                return Some(struct_key.to_string());
-            }
-            if struct_key == wire_key {
-                renamed_away = true;
-            }
+        let entry = entry.trim();
+        if entry.is_empty() {
+            continue;
+        }
+        let Some((k, v)) = entry.split_once(':') else {
+            return Unrename::Unknown;
+        };
+        let k = k.trim();
+        let struct_key = quoted(k).unwrap_or_else(|| k.to_string());
+        let Some(mapped) = quoted(v) else {
+            return Unrename::Unknown;
+        };
+        if !struct_key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')
+        {
+            return Unrename::Unknown;
+        }
+        if mapped == wire_key {
+            return Unrename::Key(struct_key);
+        }
+        if struct_key == wire_key {
+            renamed_away = true;
         }
     }
-    (!renamed_away).then(|| wire_key.to_string())
+    if renamed_away {
+        Unrename::Absent
+    } else {
+        Unrename::Key(wire_key.to_string())
+    }
 }
 
 /// The winning definition of wire key `key` in object schema `expr`: in an object literal the
@@ -1255,9 +1249,10 @@ fn ts_field_def(expr: &str, key: &str, defs: &TsDefs, depth: usize) -> FieldDef 
             let Some(close) = find_matching_delim(tail, open, b'(', b')') else {
                 return FieldDef::Unknown;
             };
-            match ts_unrename(&tail[open + 1..close], key) {
-                Some(k) => k,
-                None => return FieldDef::Absent,
+            match ts_unrename(&tail[open + 1..close], key, defs, 0) {
+                Unrename::Key(k) => k,
+                Unrename::Absent => return FieldDef::Absent,
+                Unrename::Unknown => return FieldDef::Unknown,
             }
         }
         _ => key.to_string(),
@@ -1271,9 +1266,10 @@ fn ts_field_def(expr: &str, key: &str, defs: &TsDefs, depth: usize) -> FieldDef 
     if let Some(inner) = unwrap_call(s, "wire") {
         let args = split_top_level(inner, b',');
         let key = match args.get(2) {
-            Some(names) => match ts_unrename(names, key) {
-                Some(k) => k,
-                None => return FieldDef::Absent,
+            Some(names) => match ts_unrename(names, key, defs, 0) {
+                Unrename::Key(k) => k,
+                Unrename::Absent => return FieldDef::Absent,
+                Unrename::Unknown => return FieldDef::Unknown,
             },
             None => key.to_string(),
         };

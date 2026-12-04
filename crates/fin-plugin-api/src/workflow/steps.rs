@@ -1,38 +1,58 @@
-//! Closed kernel workflow step allow-list and typed-id output table (fc §3.9; plan 8L Task 12,
-//! Decision 10).
+//! Closed kernel workflow step allow-list, argument sets and typed-id output table (fc §3.9;
+//! plan 8L Task 12, Decision 10).
 //!
 //! **Invariant:** a kernel step runs in the daemon as exactly one call of the registry row's
-//! single server RPC, whose arguments are the step's own `args` (the RPC's payload fields) plus
-//! what the run itself supplies ([`RESERVED_STEP_ARGS`]). Nothing the `fin` CLI does client-side
-//! can be relied on: no local config (`fin-config.json`), no default it fills in, no call before
-//! or after the RPC (`branch.list` resolving a default branch, `tx.get` replaying an idempotency
-//! key, polling), no stdin, file or `@file` argument, no client-side verdict on the answer.
+//! single server RPC, whose payload is the step's own `args` plus what the run itself supplies
+//! ([`RESERVED_STEP_ARGS`]). Nothing the `fin` CLI does client-side can be relied on: no local
+//! config (`fin-config.json`), no default it fills in, no call before or after the RPC
+//! (`branch.list` resolving a default branch, `tx.get` replaying an idempotency key, polling),
+//! no stdin, file or `@file` argument, no client-side verdict on the answer. And a step's payload
+//! means exactly what some invocation of that command's CLI sends.
 //!
 //! **Criterion (explicit allow-list):** a `fin` registry command is a kernel workflow step iff
-//! its implementation under `crates/fin/src/commands/` sends exactly that one RPC, with every
-//! argument either the user's own or, where the CLI fills one in (the branch it defaults from
-//! `--branch`, the session, `fin-config.json` or `main`; an operation-selecting constant), listed
-//! in [`KERNEL_STEP_REQUIRED_ARGS`] so the workflow must state it; and it judges the answer no
-//! further than the RPC does. A command whose client-side default depends on its other
+//! its implementation under `crates/fin/src/commands/` sends exactly that one RPC and judges the
+//! answer no further than the RPC does. A command whose client-side default depends on its other
 //! arguments, or that turns a success answer into a failure, is not a step.
 //!
-//! Every entry in [`KERNEL_STEPS`] has been audited against `crates/fin/src/commands/`, and
-//! `crates/fin/tests/workflow_step_rpcs.rs` runs each one's CLI, with its required arguments
-//! stated and a `fin-config.json` default branch present, against a recording fake server: it
-//! must send nothing but the project binding (`project.open`, the run's) and that one RPC. Every
-//! output a kernel step exposes to later steps is a typed id (`branch | item | asset | job`) with
-//! the RFC 6901 JSON pointer into that command's server RPC result schema
-//! ([`KERNEL_STEP_OUTPUTS`]). Both `scripts/registries/workflow-steps.mjs` and
-//! `tests/workflow_steps.rs` verify that every allow-listed command exists in
-//! `packages/contracts/registry.json`, is server-side with a single non-`tx.commit` RPC, has no
-//! path arguments, is not a file command, and that every output pointer is required and a string
-//! (or nullable string) in every variant of that RPC's result schema.
+//! **Arguments (closed per step):** [`KERNEL_STEP_ARGS`] lists, for every step, the payload
+//! fields its CLI can send, as the combinations it sends them in ([`StepArgs`]): a field every
+//! invocation sends is required, so one the CLI fills in (the branch it defaults from the
+//! session, `fin-config.json` or `main`; a wait budget; an operation-selecting constant) is
+//! stated; one it sends only with others comes with them. Any other field or combination is
+//! refused (`unknownStepArg`, `stepArgCombination`; `reservedStepArg` for what the run
+//! supplies), so a step cannot reach a payload its CLI never sends (`branch.rename` cannot
+//! archive, `asset.hash` cannot wait on the server's default budget). The check is of fields;
+//! a field's value is the RPC's schema's to judge.
+//!
+//! **Errors:** `fin` retries an `ENGINE_BUSY` answer with the identical request
+//! (`crates/fin/src/busy_retry.rs`), and re-sends a history write whose answer was lost once
+//! with the same `txId`; that is transport, not the step's meaning. The workflow runner (plan 8L
+//! Task 13) surfaces `ENGINE_BUSY` as the step's error or retries the identical RPC; it never
+//! changes the payload.
+//!
+//! Every entry has been audited against `crates/fin/src/commands/`, and
+//! `crates/fin/tests/workflow_step_rpcs.rs` runs each step's CLI, once per argument form and
+//! with its optional fields, against a recording fake server answering as the contract does,
+//! with a `fin-config.json` default branch present: it must exit 0 and send nothing but the
+//! project binding (`project.open`, only where the RPC takes the run's project) and that one
+//! RPC, whose payload is exactly the step's arguments plus [`StepArgs::run`]. Every output a kernel step
+//! exposes to later steps is a typed id (`branch | item | asset | job`) with the RFC 6901 JSON
+//! pointer into that command's server RPC result schema ([`KERNEL_STEP_OUTPUTS`]).
+//! `scripts/registries/workflow-steps.mjs` and `tests/workflow_steps.rs` verify that every
+//! allow-listed command exists in `packages/contracts/registry.json`, is server-side with a
+//! single non-`tx.commit` RPC, has no path arguments and is not a file command, and that every
+//! output pointer is required and a string (or nullable string) in every variant of that RPC's
+//! result schema; the script also checks every admitted argument against the RPC's payload
+//! schema.
 
+#[path = "step_args.rs"]
+mod step_args;
 #[path = "steps_gen.rs"]
 mod steps_gen;
 
 use super::OutputIdKind;
 
+pub use step_args::KERNEL_STEP_ARGS;
 pub use steps_gen::KERNEL_STEP_RPCS;
 
 /// One declared typed-id output of a kernel workflow step (fc §3.9, plan 8L Decision 10).
@@ -48,155 +68,150 @@ pub struct KernelStepOutput {
 }
 
 /// Explicit, audited allow-list of `fin` registry commands permitted as kernel workflow steps
-/// (fc §3.9, plan 8L Decision 10). Sorted for binary search; each entry documents its single RPC
-/// and `crates/fin/src/commands/` implementation.
+/// (fc §3.9, plan 8L Decision 10). Sorted for binary search; each entry names its
+/// `crates/fin/src/commands/` implementation and its single RPC (its arguments:
+/// [`KERNEL_STEP_ARGS`]).
 pub const KERNEL_STEPS: &[&str] = &[
-    // `commands/agent.rs`: single `agent.session.interrupt` RPC with `sessionId`.
+    // `commands/agent.rs`: `agent.session.interrupt`.
     "agent.interrupt",
-    // `commands/agent.rs`: single `agent.session.list` RPC for the project.
+    // `commands/agent.rs`: `agent.session.list`.
     "agent.ls",
-    // `commands/agent.rs`: single `agent.session.resume` RPC with `sessionId` and prompt/flag.
+    // `commands/agent.rs`: `agent.session.resume`.
     "agent.resume",
-    // `commands/agent.rs`: single `agent.session.rollback` RPC with `sessionId` and `toRun`.
+    // `commands/agent.rs`: `agent.session.rollback`.
     "agent.rollback",
-    // `commands/agent.rs`: single `agent.session.steer` RPC with `sessionId` and `text`.
+    // `commands/agent.rs`: `agent.session.steer`.
     "agent.send",
-    // `commands/agent.rs`: single `agent.session.end` RPC with `sessionId`.
+    // `commands/agent.rs`: `agent.session.end`.
     "agent.stop",
-    // `commands/agent.rs`: one `agent.session.wait` RPC with `ids` and `any`; `timeoutMs` required
-    // (the CLI fills fin's wait).
+    // `commands/agent.rs`: `agent.session.wait`.
     "agent.wait",
-    // `commands/analysis.rs`: one `analysis.marks` RPC for a time window; `maxMarks` required
-    // (the CLI defaults it to 200).
+    // `commands/analysis.rs`: `analysis.marks`.
     "analysis.marks",
-    // `commands/approval.rs`: single `agent.approval.list` RPC with status/session filters.
+    // `commands/approval.rs`: `agent.approval.list`.
     "approval.ls",
-    // `commands/approval.rs`: one `agent.approval.wait` RPC with `id`; `timeoutMs` required.
+    // `commands/approval.rs`: `agent.approval.wait`.
     "approval.wait",
-    // `commands/asset.rs`: one `asset.hash` RPC; `branch` required (the CLI defaults it). `wait`
-    // and `timeoutMs` are the RPC's own (absent `timeoutMs`: the server's wait, not fin's).
+    // `commands/asset.rs`: `asset.hash`.
     "asset.hash",
-    // `commands/asset.rs`: one `asset.relink` RPC with `asset`; `branch` required.
+    // `commands/asset.rs`: `asset.relink`.
     "asset.relink",
-    // `commands/branch.rs`: one `branch.set` RPC; `archived` required (the CLI sets it from
-    // `--restore`).
+    // `commands/branch.rs`: `branch.set`.
     "branch.archive",
-    // `commands/branch.rs`: single `branch.list` RPC listing project branches.
+    // `commands/branch.rs`: `branch.list`.
     "branch.ls",
-    // `commands/branch.rs`: one `branch.create` RPC; `from` required (the CLI defaults it, and
-    // splits `b@seq` into `from` and `at` client-side). No `idemKey` (reserved): no `tx.get` replay.
+    // `commands/branch.rs`: `branch.create`.
     "branch.new",
-    // `commands/branch.rs`: single `branch.set` RPC renaming a branch.
+    // `commands/branch.rs`: `branch.set`.
     "branch.rename",
-    // `commands/cache.rs`: single `media.cache.gc` RPC with optional `toGiB`.
+    // `commands/cache.rs`: `media.cache.gc`.
     "cache.gc",
-    // `commands/cache.rs`: single `media.cache.status` RPC returning cache totals.
+    // `commands/cache.rs`: `media.cache.status`.
     "cache.status",
-    // `commands/history.rs`: one `history.checkpoint` RPC with `name`; `branch` required.
+    // `commands/history.rs`: `history.checkpoint`.
     "checkpoint",
-    // `commands/history.rs`: one `history.cherryPick` RPC with `origin`; `into` required.
+    // `commands/history.rs`: `history.cherryPick`.
     "cherry-pick",
-    // `commands/diagnostics.rs`: single `diagnostics.consent` RPC updating consent switch.
+    // `commands/diagnostics.rs`: `diagnostics.consent`.
     "diagnostics.consent",
-    // `commands/diagnostics.rs`: single `diagnostics.project` RPC setting project collection.
+    // `commands/diagnostics.rs`: `diagnostics.project`.
     "diagnostics.project",
-    // `commands/diagnostics.rs`: one `diagnostics.purge` RPC; `selector` required (the CLI
-    // defaults it to the nearest project).
+    // `commands/diagnostics.rs`: `diagnostics.purge`.
     "diagnostics.purge",
-    // `commands/drop.rs`: one `history.drop` RPC with `from` and `drops`/`undrops`; `into` required.
+    // `commands/drop.rs`: `history.drop`.
     "drop",
-    // `commands/fonts.rs`: single `fonts.status` RPC returning font cache state.
+    // `commands/fonts.rs`: `fonts.status`.
     "fonts.status",
-    // `commands/guide.rs`: single `agent.guide` RPC returning topic list or topic text.
+    // `commands/guide.rs`: `agent.guide`.
     "guide",
-    // `commands/job.rs`: single `jobs.cancel` RPC cancelling a job by id.
+    // `commands/job.rs`: `jobs.cancel`.
     "job.cancel",
-    // `commands/job.rs`: single `jobs.list` RPC listing one page of jobs.
+    // `commands/job.rs`: `jobs.list`.
     "job.ls",
-    // `commands/job.rs`: single `jobs.pause` RPC pausing one job or all jobs.
+    // `commands/job.rs`: `jobs.pause`.
     "job.pause",
-    // `commands/job.rs`: single `jobs.resume` RPC resuming one job or all jobs.
+    // `commands/job.rs`: `jobs.resume`.
     "job.resume",
-    // `commands/job.rs`: single `jobs.get` RPC returning one job's view.
+    // `commands/job.rs`: `jobs.get`.
     "job.show",
-    // `commands/library.rs`: single `library.list` RPC listing indexed libraries.
+    // `commands/library.rs`: `library.list`.
     "library.ls",
-    // `commands/search.rs`: single `library.search` RPC returning one ranked search page.
+    // `commands/search.rs`: `library.search`.
     "library.search",
-    // `commands/library.rs`: single `library.status` RPC returning one library's status.
+    // `commands/library.rs`: `library.status`.
     "library.status",
-    // `commands/media_caps.rs`: single `media.capabilities` RPC reporting worker capabilities.
+    // `commands/media_caps.rs`: `media.capabilities`.
     "media.caps",
-    // `commands/media_probe.rs`: one `media.probeDeep` RPC with `asset`; `branch` required.
+    // `commands/media_probe.rs`: `media.probeDeep`.
     "media.probe",
-    // `commands/media_proxy.rs`: one `media.proxy.status` RPC with `asset`; `branch` required.
+    // `commands/media_proxy.rs`: `media.proxy.status`.
     "media.status",
-    // `commands/history.rs`: one `history.merge` RPC with `from`; `into` required.
+    // `commands/history.rs`: `history.merge`.
     "merge",
-    // `commands/models.rs`: single `models.fetch` RPC requesting chosen model downloads.
+    // `commands/models.rs`: `models.fetch`.
     "models.fetch",
-    // `commands/models.rs`: single `models.list` RPC listing models named by enabled plugins.
+    // `commands/models.rs`: `models.list`.
     "models.ls",
-    // `commands/plugin.rs`: single `plugin.agents.set` RPC setting unasked agent access.
+    // `commands/plugin.rs`: `plugin.agents.set`.
     "plugin.agents",
-    // `commands/plugin.rs`: single `plugin.disable` RPC disabling a plugin by id.
+    // `commands/plugin.rs`: `plugin.disable`.
     "plugin.disable",
-    // `commands/plugin.rs`: single `plugin.enable` RPC enabling a plugin by id.
+    // `commands/plugin.rs`: `plugin.enable`.
     "plugin.enable",
-    // `commands/plugin.rs`: single `plugin.info` RPC returning plugin info by id.
+    // `commands/plugin.rs`: `plugin.info`.
     "plugin.info",
-    // `commands/plugin.rs`: single `plugin.list` RPC listing installed plugins.
+    // `commands/plugin.rs`: `plugin.list`.
     "plugin.ls",
-    // `commands/plugin.rs`: single `plugin.remove` RPC removing a plugin by id.
+    // `commands/plugin.rs`: `plugin.remove`.
     "plugin.rm",
-    // `commands/plugin.rs`: single `plugin.search` RPC searching configured registries.
+    // `commands/plugin.rs`: `plugin.search`.
     "plugin.search",
-    // `commands/plugin.rs`: single `plugin.suggest` RPC recording a plugin suggestion.
+    // `commands/plugin.rs`: `plugin.suggest`.
     "plugin.suggest",
-    // `commands/project.rs`: single `project.compact` RPC compacting project storage.
+    // `commands/project.rs`: `project.compact`.
     "project.compact",
-    // `commands/project.rs`: single `project.list` RPC listing known projects.
+    // `commands/project.rs`: `project.list`.
     "project.list",
-    // `commands/project.rs`: single `project.status` RPC returning project storage status.
+    // `commands/project.rs`: `project.status`.
     "project.status",
-    // `commands/history.rs`: one `history.redo` RPC; `branch` required.
+    // `commands/history.rs`: `history.redo`.
     "redo",
-    // `commands/plugin.rs`: single `registry.forget` RPC forgetting a trusted root SHA-256.
+    // `commands/plugin.rs`: `registry.forget`.
     "registry.forget",
-    // `commands/plugin.rs`: single `registry.list` RPC listing configured registries.
+    // `commands/plugin.rs`: `registry.list`.
     "registry.ls",
-    // `commands/plugin.rs`: single `registry.refresh` RPC refreshing one or all registries.
+    // `commands/plugin.rs`: `registry.refresh`.
     "registry.refresh",
-    // `commands/plugin.rs`: single `registry.remove` RPC removing a registry by id.
+    // `commands/plugin.rs`: `registry.remove`.
     "registry.rm",
-    // `commands/plugin.rs`: single `registry.status` RPC returning one registry's status.
+    // `commands/plugin.rs`: `registry.status`.
     "registry.status",
-    // `commands/history.rs`: one `history.revert` RPC with `mergeId`; `branch` required.
+    // `commands/history.rs`: `history.revert`.
     "revert",
-    // `commands/review.rs`: single `review.close` RPC closing a review item.
+    // `commands/review.rs`: `review.close`.
     "review.close",
-    // `commands/review.rs`: single `review.comment` RPC posting a review comment.
+    // `commands/review.rs`: `review.comment`.
     "review.comment",
-    // `commands/review.rs`: single `review.list` RPC listing project review items.
+    // `commands/review.rs`: `review.list`.
     "review.ls",
-    // `commands/review.rs`: single `review.refresh` RPC refreshing a review item's snapshot.
+    // `commands/review.rs`: `review.refresh`.
     "review.refresh",
-    // `commands/review.rs`: one `review.request` RPC with `title`; `source` required (the CLI
-    // defaults it to the current branch).
+    // `commands/review.rs`: `review.request`.
     "review.request",
-    // `commands/review.rs`: single `review.get` RPC returning one review item.
+    // `commands/review.rs`: `review.get`.
     "review.show",
-    // `commands/search.rs`: single `library.search` RPC returning one ranked search page.
+    // `commands/search.rs`: `library.search`.
     "search",
-    // `commands/history.rs`: one `history.undo` RPC; `branch` required.
+    // `commands/history.rs`: `history.undo`.
     "undo",
-    // `commands/workspace.rs`: single `workspace.list` RPC listing workspace files.
+    // `commands/workspace.rs`: `workspace.list`.
     "workspace.ls",
 ];
 
-/// Arguments the run supplies to every kernel step's RPC and a workflow never states
-/// (`PLUGIN_MANIFEST_INVALID {reason: reservedStepArg, command, arg}`): the run's project, its
-/// record ids and author, its argument hash and its dry run. In particular there is no
+/// Payload fields the run supplies and a workflow never states: the run's project, its own
+/// record ids and author, its argument hash and its dry run (each step's [`StepArgs::run`] says
+/// which of them its RPC takes). No step admits one but `review.comment`'s `txId`, which names
+/// an existing transaction to comment on, not the run's own; a stated one is `reservedStepArg`. In particular there is no
 /// `idemKey`, so no step replays a key with a `tx.get` before its RPC as `fin --idem-key` does.
 pub const RESERVED_STEP_ARGS: &[&str] = &[
     "argsHash",
@@ -207,32 +222,86 @@ pub const RESERVED_STEP_ARGS: &[&str] = &[
     "txId",
 ];
 
-/// Kernel steps whose `fin` command fills an RPC argument client-side when none is given, so a
-/// workflow must state it (`PLUGIN_MANIFEST_INVALID {reason: missingStepArg, command, arg}`).
-/// The branch a command acts on defaults to the session's, `fin-config.json`'s (checked with a
-/// `branch.list`) or `main`: in a workflow it is always explicit. So is a value the RPC requires
-/// and the CLI fills from its own budget or default (`timeoutMs`, `maxMarks`). Sorted for binary search;
-/// names are the RPC's payload fields.
-pub const KERNEL_STEP_REQUIRED_ARGS: &[(&str, &[&str])] = &[
-    ("agent.wait", &["timeoutMs"]),
-    ("analysis.marks", &["maxMarks"]),
-    ("approval.wait", &["timeoutMs"]),
-    ("asset.hash", &["branch"]),
-    ("asset.relink", &["branch"]),
-    ("branch.archive", &["archived"]),
-    ("branch.new", &["from"]),
-    ("checkpoint", &["branch"]),
-    ("cherry-pick", &["into"]),
-    ("diagnostics.purge", &["selector"]),
-    ("drop", &["into"]),
-    ("media.probe", &["branch"]),
-    ("media.status", &["branch"]),
-    ("merge", &["into"]),
-    ("redo", &["branch"]),
-    ("revert", &["branch"]),
-    ("review.request", &["source"]),
-    ("undo", &["branch"]),
-];
+/// The closed argument set of one kernel step ([`KERNEL_STEP_ARGS`]): the payload fields its
+/// `fin` command can send, as the combinations it sends them in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StepArgs {
+    /// The field sets some invocation sends (each sorted), `optional` aside: the stated fields
+    /// less `optional` must equal one of them. A field in every form is required; a field in
+    /// some forms comes only with the rest of one (`asset.hash`'s `wait` with `timeoutMs`), and
+    /// two forms can exclude each other (`job.pause`'s `job` or `all`).
+    pub forms: &'static [&'static [&'static str]],
+    /// Fields any invocation may add, alone or together.
+    pub optional: &'static [&'static str],
+    /// Fields the run supplies to this RPC and a workflow never states: `projectId` from the
+    /// run's project binding; for a history write also its own `txId`, `author`, `argsHash`
+    /// and, in a dry run only, `dryRun`.
+    pub run: &'static [&'static str],
+}
+
+/// What is wrong with the fields a workflow states for a kernel step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StepArgProblem {
+    /// A field the run supplies (`reservedStepArg`).
+    Reserved(String),
+    /// A field the step's `fin` command never sends (`unknownStepArg`).
+    Unknown(String),
+    /// A field the stated ones need, from the smallest form that holds them (`missingStepArg`).
+    Missing(&'static str),
+    /// Fields no invocation sends together (`stepArgCombination`).
+    Combination,
+}
+
+/// The problems with stating `stated` for kernel step `name` (none for a step that is not one).
+pub fn kernel_step_arg_problems<'a>(
+    name: &str,
+    stated: impl IntoIterator<Item = &'a str>,
+) -> Vec<StepArgProblem> {
+    let Some(set) = KERNEL_STEP_ARGS
+        .binary_search_by_key(&name, |(cmd, _)| *cmd)
+        .ok()
+        .map(|i| KERNEL_STEP_ARGS[i].1)
+    else {
+        return Vec::new();
+    };
+    let in_forms = |f: &str| set.forms.iter().any(|form| form.contains(&f));
+    let mut out = Vec::new();
+    let mut core: Vec<&str> = Vec::new();
+    for f in stated {
+        if in_forms(f) {
+            core.push(f);
+        } else if !set.optional.contains(&f) {
+            out.push(if is_reserved_step_arg(f) {
+                StepArgProblem::Reserved(f.to_string())
+            } else {
+                StepArgProblem::Unknown(f.to_string())
+            });
+        }
+    }
+    let holds = |form: &[&str]| core.iter().all(|f| form.contains(f));
+    if set
+        .forms
+        .iter()
+        .any(|form| form.len() == core.len() && holds(form))
+    {
+        return out;
+    }
+    match set
+        .forms
+        .iter()
+        .filter(|form| holds(form))
+        .min_by_key(|form| form.len())
+    {
+        Some(form) => out.extend(
+            form.iter()
+                .copied()
+                .filter(|f| !core.contains(f))
+                .map(StepArgProblem::Missing),
+        ),
+        None => out.push(StepArgProblem::Combination),
+    }
+    out
+}
 
 /// Closed table of allow-listed kernel steps that expose typed-id outputs to later workflow
 /// steps. Every command MUST be in [`KERNEL_STEPS`] and every `pointer` MUST resolve to a string
@@ -310,11 +379,12 @@ pub fn kernel_step_rpc(name: &str) -> Option<&'static str> {
         .map(|i| KERNEL_STEP_RPCS[i].1)
 }
 
-/// The RPC arguments a workflow must state for kernel step `name` (empty when none).
-pub fn kernel_step_required_args(name: &str) -> &'static [&'static str] {
-    KERNEL_STEP_REQUIRED_ARGS
+/// The closed argument set of kernel step `name`, if it is one.
+pub fn kernel_step_args(name: &str) -> Option<&'static StepArgs> {
+    KERNEL_STEP_ARGS
         .binary_search_by_key(&name, |(cmd, _)| *cmd)
-        .map_or(&[], |i| KERNEL_STEP_REQUIRED_ARGS[i].1)
+        .ok()
+        .map(|i| &KERNEL_STEP_ARGS[i].1)
 }
 
 /// Whether `arg` is one the run supplies to every kernel step ([`RESERVED_STEP_ARGS`]).
