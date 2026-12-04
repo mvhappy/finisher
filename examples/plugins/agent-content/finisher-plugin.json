@@ -1,0 +1,17 @@
+{
+  "manifestVersion": 1,
+  "id": "@example/agent-content",
+  "version": "0.1.0",
+  "kind": "content",
+  "hostApi": "^1.6",
+  "requires": ["kind:roles", "kind:prompts", "kind:skills"],
+  "license": "MIT",
+  "publisher": { "name": "Finisher examples" },
+  "messages": "messages",
+  "locales": ["en"],
+  "contributes": {
+    "roles": ["roles/pacer.json"],
+    "prompts": ["prompts/tighten-pacing.json"],
+    "skills": ["skills/pacing-checks.md"]
+  }
+}

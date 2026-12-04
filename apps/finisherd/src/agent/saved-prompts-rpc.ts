@@ -47,12 +47,12 @@ export function savedPromptHandlers(deps: SavedPromptRpcDeps) {
           Effect.try({
             try: () => {
               const viewer = viewerOf(options);
-              const prompt = prompts.find(req.projectId, req.name, viewer);
-              return { prompt, role: prompts.roleRefOf(prompt, viewer), text: expand(prompt, req.params ?? {}) };
+              const { prompt, record } = prompts.findRecord(req.projectId, req.name, viewer);
+              return { prompt, record, role: prompts.roleRefOf(prompt, viewer), text: expand(prompt, req.params ?? {}) };
             },
             catch: toFinError,
           }),
-          ({ prompt, role, text }) => {
+          ({ prompt, record, role, text }) => {
             const started = runtime.start(
               {
                 projectId: req.projectId,
@@ -72,6 +72,7 @@ export function savedPromptHandlers(deps: SavedPromptRpcDeps) {
               undefined,
               // The start resolves the role in the caller's view, as the prompt was found (fc §2.3).
               isAgentCaller(options),
+              record,
             );
             return deps.hooks === undefined ? started : deps.hooks.withWarnings(req.projectId, started);
           },

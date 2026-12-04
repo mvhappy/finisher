@@ -27,6 +27,8 @@ export interface Live {
   readonly sandbox: SessionSandbox | undefined;
   /** The sandbox's notices are written (once per instance). */
   noticed?: boolean;
+  /** The last `roleChanged` current hash noticed on this instance (`""` when missing). */
+  roleChangeNoticed?: string;
   readonly scope: Scope.Closeable;
   pump: Fiber.Fiber<void, never> | null;
   /** Set once its scope is being closed. */

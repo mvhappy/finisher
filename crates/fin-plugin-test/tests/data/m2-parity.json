@@ -1,0 +1,25 @@
+{
+  "about": "M2 data-path parity cases (spec fc §6.3 M2): `path` is whether the host's stripDataPaths changes `text` (apps/finisherd/src/plugins/scrub.ts), and so whether fin-plugin-test's has_data_path must find a path. Run by crates/fin-plugin-test/src/scan.rs and apps/finisherd/test/plugins-m2-parity.test.ts.",
+  "cases": [
+    { "text": "<path> a/b", "path": true },
+    { "text": "<path>\tx\\y", "path": true },
+    { "text": "<path>", "path": false },
+    { "text": "<path> words only", "path": false },
+    { "text": "A҈/word", "path": false },
+    { "text": "Á/word", "path": false },
+    { "text": "हि/word", "path": false },
+    { "text": "a;/srv/x", "path": true },
+    { "text": "{/srv/x}", "path": true },
+    { "text": "a|/srv/x", "path": true },
+    { "text": "a→/srv/x", "path": true },
+    { "text": "a​/srv/x", "path": true },
+    { "text": "Read /private.", "path": true },
+    { "text": "/srv/My Project/cut.mov", "path": true },
+    { "text": "file:///opt/data.txt", "path": true },
+    { "text": "C:secret\\x", "path": true },
+    { "text": "plain words", "path": false },
+    { "text": "https://example.com/a/b", "path": false },
+    { "text": "a/b ./c ~/d 10:30", "path": false },
+    { "text": "at 00:01:02 track v1, 3/4 done", "path": false }
+  ]
+}

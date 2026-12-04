@@ -7,6 +7,7 @@ import type { Principal, Session } from "@finisher/contracts";
 import type { Carve } from "./carve.ts";
 import type { OpenSession } from "./credentials.ts";
 import type { SessionPlan, StartRequest } from "./runtime-deps.ts";
+import type { PromptRecord } from "./store-rows.ts";
 import type { ChildOpen } from "./subagents.ts";
 
 export interface StartParts {
@@ -19,11 +20,13 @@ export interface StartParts {
   /** The reviewed branch a critic's root is made under (`review-link.ts` `criticUnder`). */
   readonly under: string | undefined;
   readonly trigger: "savedPrompt" | undefined;
+  /** The saved prompt's id and content hash when started from one (agent 0025, 8J Task 12). */
+  readonly promptRecord?: PromptRecord | undefined;
 }
 
 /** The `openSession` request of a start. */
 export function openRequest(p: StartParts): OpenSession {
-  const { req, plan, by, parent, child, carved, under, trigger } = p;
+  const { req, plan, by, parent, child, carved, under, trigger, promptRecord } = p;
   // An eval session's child is an eval session, of its tag when it has one (Decision 12; spec 7 §14 as built).
   const tag = req.eval ?? parent?.eval;
   return {
@@ -45,5 +48,7 @@ export function openRequest(p: StartParts): OpenSession {
     ...(tag === undefined && parent?.trigger !== "eval" ? {} : { trigger: "eval" as const, ...(tag === undefined ? {} : { eval: { runId: tag.runId, taskId: tag.taskId, variant: tag.variant } }) }),
     ...(plan.tools === undefined ? {} : { tools: plan.tools }),
     ...(plan.roleRecord === undefined ? {} : { roleRecord: plan.roleRecord }),
+    ...(plan.roleSnapshot === undefined ? {} : { roleSnapshot: plan.roleSnapshot }),
+    ...(promptRecord === undefined ? {} : { promptRecord }),
   };
 }

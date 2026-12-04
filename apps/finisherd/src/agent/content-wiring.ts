@@ -45,7 +45,7 @@ export interface AgentContent {
 export function agentContent(d: AgentContentDeps): AgentContent {
   const live = d.packContent === undefined ? pluginPackContent(d.control, d.serverData, d.log) : undefined;
   const packContent = d.packContent ?? live!;
-  const roleCatalogue = new RoleCatalogue({ ...(d.roles === undefined ? {} : { host: d.roles }), packs: packContent, recordOf: (id) => d.store.roleRecords.of(id)?.id });
+  const roleCatalogue = new RoleCatalogue({ ...(d.roles === undefined ? {} : { host: d.roles }), packs: packContent, recordOf: (id) => d.store.roleRecords.of(id)?.id, snapshotOf: (id) => d.store.roleRecords.snapshotOf(id) });
   return {
     packContent,
     roleCatalogue,

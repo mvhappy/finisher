@@ -39,7 +39,6 @@ use serde_json::json;
 use crate::worker::Worker;
 use crate::{encode, guarded, reject};
 use log::{About, action_name, lifecycle};
-use manifest_read::manifest_bytes;
 
 fn core(e: RegistryError) -> CoreError {
     CoreError {
@@ -570,14 +569,15 @@ pub fn validate_manifest<'e>(
         };
         let root = PathBuf::from(&dir);
         // A manifest that is there but cannot be read rejects (8I Task 7): a person's packs keep
-        // reports, and a transient error must not be kept as "missing".
-        if let Err(e) = manifest_bytes(&root) {
-            return Err(reject(
-                CoreError::new("IO_ERROR", format!("{dir}: {MANIFEST_FILE}: {e}"))
-                    .with_details(json!({ "path": MANIFEST_FILE, "reason": "read" })),
-            ));
-        }
-        let report = host::validate_dir(&root, source, node, server_data.as_deref());
+        // reports, and a transient error must not be kept as "missing". It is read once, the
+        // bytes validated (`manifest_read.rs`).
+        let report =
+            host::validate_dir_read(&root, source, node, server_data.as_deref()).map_err(|e| {
+                reject(
+                    CoreError::new("IO_ERROR", format!("{dir}: {MANIFEST_FILE}: {e}"))
+                        .with_details(json!({ "path": MANIFEST_FILE, "reason": "read" })),
+                )
+            })?;
         encode(&report)
     })
 }

@@ -18,7 +18,7 @@
 //   interrupts fibers; closing the socket ends the protocol's per-socket scope, so the link
 //   `protocol.ts` registers here closes it.
 import type { AgentMatch, Lineage, UnverifiedPeer } from "./agent/cli-lineage.ts";
-import { type FinError, isDevice, isProved, isRevocable, type ProtocolRange } from "@finisher/contracts";
+import { type ClientUi, type FinError, isDevice, isProved, isRevocable, type ProtocolRange } from "@finisher/contracts";
 import { Context } from "effect";
 import { ANONYMOUS, type Principal } from "./principal.ts";
 
@@ -62,6 +62,8 @@ export interface Connection {
   readonly openedAt: number;
   principal: Principal;
   hello?: Hello | undefined;
+  /** What the client renders, from its last hello (`ServerHelloPayload.ui`; 8K Task 7): `plugin.ui.contributions` serves only that. */
+  ui?: ClientUi | undefined;
   /** Set by a hello whose protocol range did not meet the server's: the next prove fails (arch D39). */
   mismatch?: { readonly serverRange: ProtocolRange; readonly clientRange: ProtocolRange } | undefined;
   failures: number;
