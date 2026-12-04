@@ -48,11 +48,14 @@ impl Details for PluginBundledMismatch {
 }
 
 /// `COPYLEFT_NOT_ACCEPTED` (8A Task 9b): a plan approved without accepting its copyleft
-/// licence (`spdx`).
+/// licence (`spdx`): the manifest's own, or (plan 8H Task 27) the codec `backend` whose licence
+/// made the plan copyleft.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct CopyleftNotAccepted {
     pub spdx: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
 }
 
 impl Details for CopyleftNotAccepted {

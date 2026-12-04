@@ -2,7 +2,7 @@
 // server (`codexServer`) and the adapter over a watched session sandbox (`openWatched`). Codex
 // runs on the user's own home (Task 9R): each case gives the server process a `HOME` of the
 // test's own (`<tmp>/home`, its `.codex` holding the sign-in), so the runner's never shows.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Node, ProviderEvent, Session } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
@@ -11,6 +11,7 @@ import { expect } from "vitest";
 import type { CallGate, ProviderSession, SessionSpec } from "../../src/agent/adapter.ts";
 import { CodexAdapter, type CodexDeps, type CodexRequests } from "../../src/agent/codex/adapter.ts";
 import type { CodexDetection } from "../../src/agent/codex/detect.ts";
+import { checkCodeModeHost } from "../../src/agent/codex/host.ts";
 import { CodexModelCache } from "../../src/agent/codex/models.ts";
 import { pinnedCodexVersion } from "../../src/agent/codex/pin.ts";
 import { openSessionSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps, type SpawnOptions } from "../../src/agent/sandbox.ts";
@@ -255,7 +256,7 @@ export async function openWatched(ctx: Ctx, script: Record<string, unknown>, opt
         };
       }),
   };
-  const detection: CodexDetection = { ...located(rig.fake.bin), version: PIN, pinned: PIN, signedIn: true, authMethod: "chatgpt", planType: "plus", ...opts.detection };
+  const detection: CodexDetection = { ...located(rig.fake.bin), host: checkCodeModeHost(realpathSync(rig.fake.bin), { platform: process.platform, dev: true }), version: PIN, pinned: PIN, signedIn: true, authMethod: "chatgpt", planType: "plus", ...opts.detection };
   const adapter = CodexAdapter({
     sandbox: rig.sandboxDeps,
     sessions: { get: (id) => (id === rig.session.id ? rig.session : undefined) },

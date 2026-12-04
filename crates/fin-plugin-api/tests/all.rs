@@ -9,6 +9,8 @@ mod analyzers;
 mod approval;
 #[path = "artifact_kinds.rs"]
 mod artifact_kinds;
+#[path = "codec_manifest.rs"]
+mod codec_manifest;
 #[path = "command_aliases.rs"]
 mod command_aliases;
 #[path = "command_fields.rs"]
@@ -44,6 +46,10 @@ mod host_api_pre_read;
 mod licence;
 #[path = "manifest.rs"]
 mod manifest;
+#[path = "media_files.rs"]
+mod media_files;
+#[path = "media_manifest.rs"]
+mod media_manifest;
 #[path = "model_languages.rs"]
 mod model_languages;
 #[path = "models_gate.rs"]
@@ -64,6 +70,10 @@ mod provenance;
 mod slots_manifest;
 #[path = "stage_abi.rs"]
 mod stage_abi;
+#[path = "stage_abi_validate.rs"]
+mod stage_abi_validate;
+#[path = "stage_abi_view.rs"]
+mod stage_abi_view;
 mod support;
 #[path = "ui_editors_cards.rs"]
 mod ui_editors_cards;

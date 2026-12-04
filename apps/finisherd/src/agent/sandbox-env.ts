@@ -45,8 +45,18 @@ export const CLAUDE_CODE_ENV: ReadonlyArray<string> = ["CLAUDE_CODE_TMPDIR", "DI
  */
 export function harnessExtra(harness: Harness): ReadonlyArray<string> {
   if (harness === "claudeCode") return CLAUDE_CODE_ENV;
-  return harness === "codex" ? ["NO_COLOR", "FIN_CALL"] : ["FIN_CALL"];
+  return harness === "codex" ? ["NO_COLOR", "FIN_CALL", CODEX_REMOTE_CONTROL_OFF] : ["FIN_CALL"];
 }
+
+/**
+ * Codex 0.167's switch for its app server's Remote Control (#831, fifth review): `1` starts it
+ * `DisabledEphemeral` (`codex-rs/app-server-transport/src/transport/remote_control/mod.rs`, read
+ * and removed at start-up), so no persisted enrollment can hand a Finisher-launched app server a
+ * turn over a second transport. The one `CODEX_INTERNAL_*` name that passes: set by Finisher on
+ * every Codex app server it starts, with that value, never inherited (`childEnv` drops the prefix).
+ */
+export const CODEX_REMOTE_CONTROL_OFF = "CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED";
+const finisherSwitch = (k: string, v: string | undefined, harness: Harness) => harness === "codex" && k === CODEX_REMOTE_CONTROL_OFF && v === "1";
 
 /** A call id as `fin` takes it from `FIN_CALL` (`agent/reach.ts`, `crates/fin/src/agent_env.rs`). */
 const CALL_ID = /^[0-9A-Za-z._:-]{1,128}$/;
@@ -63,6 +73,7 @@ const EXTRA_VALUES: Readonly<Record<string, (v: string, env: Readonly<Record<str
   DISABLE_AUTOUPDATER: (v) => v === "1",
   CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: (v) => v === "1",
   NO_COLOR: (v) => v === "1",
+  [CODEX_REMOTE_CONTROL_OFF]: (v) => v === "1",
   FIN_CALL: (v) => CALL_ID.test(v),
   // `finisherd`'s own value, an absolute path to an existing `bash.exe` (AM-14).
   CLAUDE_CODE_GIT_BASH_PATH: (v) => v !== "" && v === process.env.CLAUDE_CODE_GIT_BASH_PATH && isGitBashPath(v) && existsSync(v),
@@ -269,21 +280,9 @@ export interface AssertOptions {
    * Without it the home variable is refused and `HOME` is `tmp/home`.
    */
   readonly cli?: Readonly<Record<string, string>>;
+  /** A host sandbox's Codex process (the probe, #831): `CODEX_HOME` must be its throwaway home's `.codex`. */
+  readonly hostCodexHome?: { readonly written: string; readonly canonical: string };
   readonly platform?: NodeJS.Platform;
-}
-
-/**
- * The Codex home a host (probe) sandbox on Windows may name in `CODEX_HOME` (#861, judge ruling
- * on #832): Codex there reads its home through the Windows profile API, not `HOME`/`USERPROFILE`,
- * so the probe's throwaway `tmp/home` would not hold it; the probe sets `CODEX_HOME` to this one,
- * `$HOME\.codex` of the throwaway home. Only there: a session's process, and every other platform's
- * probe, keep the home variable out (plan 7D Task 19).
- */
-export const probeCodexHome = (home: string): string => win32.join(home, ".codex");
-
-/** Whether `CODEX_HOME=v` is the throwaway probe's own (`probeCodexHome`) in a host environment `env`. */
-function isProbeCodexHome(k: string, v: string, env: Readonly<Record<string, string | undefined>>, s: Pick<Session, "harness">, host: boolean, platform: NodeJS.Platform): boolean {
-  return host && platform === "win32" && s.harness === "codex" && k === "CODEX_HOME" && env.HOME !== undefined && v === probeCodexHome(env.HOME);
 }
 
 const ALLOW_LIST = new Set(["PATH", "HOME", "LANG", "TMPDIR", "Path", "USERPROFILE", "SYSTEMROOT", "SystemRoot", "TEMP", "TMP", "LOCALAPPDATA"]);
@@ -321,14 +320,15 @@ export function assertSessionEnv(env: Readonly<Record<string, string | undefined
   if (cli !== undefined && homeVar !== undefined && cli[homeVar] !== undefined) keys.add(homeVar);
   // Every harness's CLI process has `finisherd`'s own `HOME` and `SHELL`, the fake's too.
   for (const k of cliNames) if (cli?.[k] !== undefined) keys.add(k);
+  const hostCodex = host && opts.hostCodexHome !== undefined && s.harness === "codex" && cli === undefined;
+  if (hostCodex) keys.add("CODEX_HOME");
   const extra = new Set(opts.extra ?? []);
   for (const [k, v] of Object.entries(env)) {
     if (v === undefined) continue;
-    if (neverInSession(k)) fail("a variable that never passes", k);
+    if (neverInSession(k) && !finisherSwitch(k, v, s.harness)) fail("a variable that never passes", k);
     if (isKey(k)) fail("a secret", k);
     if (host && hasFolded(SESSION_ONLY, k)) fail("a session variable in a host sandbox", k);
-    const probeHome = cli === undefined && isProbeCodexHome(k, v, env, s, host, platform);
-    if (homeVar !== undefined && !probeHome && k.toUpperCase() === homeVar.toUpperCase() && (cli?.[homeVar] === undefined || k !== homeVar)) fail("a CLI home variable outside the CLI process", k);
+    if (homeVar !== undefined && k.toUpperCase() === homeVar.toUpperCase() && (cli?.[homeVar] === undefined || k !== homeVar) && !(hostCodex && k === "CODEX_HOME")) fail("a CLI home variable outside the CLI process", k);
     const value = EXTRA_VALUES[k];
     // `FIN_CALL` for every harness but Claude Code, whose calls no process of Finisher's runs (7D Task 20).
     const callId = k === "FIN_CALL" && s.harness !== "claudeCode";
@@ -340,7 +340,7 @@ export function assertSessionEnv(env: Readonly<Record<string, string | undefined
     }
     if (extra.has(k) && !keys.has(k)) continue;
     if (secretName(k)) fail("a secret", k);
-    if (!(ALLOW_LIST.has(k) || k.startsWith("LC_") || keys.has(k) || optional.has(k) || callId || probeHome)) fail("a variable outside the session's", k);
+    if (!(ALLOW_LIST.has(k) || k.startsWith("LC_") || keys.has(k) || optional.has(k) || callId)) fail("a variable outside the session's", k);
   }
   const need = (k: string): string => {
     const v = env[k];
@@ -364,6 +364,8 @@ export function assertSessionEnv(env: Readonly<Record<string, string | undefined
   under("TMPDIR", "tmp");
   under("GIT_CONFIG_GLOBAL", "git", "config");
   under("GNUPGHOME", "tmp", "gnupg");
+  // The throwaway home's `.codex` as written, passed canonical (as Codex canonicalizes it).
+  if (hostCodex && (opts.hostCodexHome!.written !== path.join(base, "tmp", "home", ".codex") || env.CODEX_HOME !== opts.hostCodexHome!.canonical)) fail("not the host sandbox's own Codex home", "CODEX_HOME");
   if (cli !== undefined) {
     // The CLI process (plan 7D Task 19): `finisherd`'s own home names, exactly.
     if (need("HOME") !== cli.HOME) fail("not finisherd's own home", "HOME");
@@ -408,7 +410,7 @@ export function assertSessionEnv(env: Readonly<Record<string, string | undefined
  * any case. The merged environment is then held to `assertSessionEnv` as a whole, which checks
  * the values (`EXTRA_VALUES`).
  */
-export function assertSpawnEnv(add: Readonly<Record<string, string>>, s: Pick<Session, "id" | "harness">, platform: NodeJS.Platform = process.platform, host = false): void {
+export function assertSpawnEnv(add: Readonly<Record<string, string>>, s: Pick<Session, "id" | "harness">, platform: NodeJS.Platform = process.platform): void {
   const fail = (reason: string, name: string): never => {
     throw finError("SANDBOX_ENV", `a process's environment is wrong: ${reason}`, { sessionId: s.id, name, reason });
   };
@@ -416,11 +418,9 @@ export function assertSpawnEnv(add: Readonly<Record<string, string>>, s: Pick<Se
   const allowed = harnessExtra(s.harness);
   for (const k of Object.keys(add)) {
     // Names in any case: Windows reads `fin_session` as `FIN_SESSION`.
-    if (neverInSession(k)) fail("a variable that never passes", k);
+    if (neverInSession(k) && !finisherSwitch(k, add[k], s.harness)) fail("a variable that never passes", k);
     if (isKey(k)) fail("a secret", k);
     if (hasFolded(session, k) || hasFolded(SESSION_ONLY, k) || hasFolded([SCOPE_ENV], k) || hasFolded(Object.keys(TOOLCHAIN_ROOT_ENV), k)) fail("a session variable", k);
-    // The probe's `CODEX_HOME` on Windows (`probeCodexHome`); its value is held to `assertSessionEnv` on the merge.
-    const probeHome = host && platform === "win32" && s.harness === "codex" && k === "CODEX_HOME";
-    if (!allowed.includes(k) && !probeHome) fail("a variable outside the harness's", k);
+    if (!allowed.includes(k)) fail("a variable outside the harness's", k);
   }
 }
