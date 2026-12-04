@@ -310,9 +310,11 @@ export abstract class AttemptBase {
       case "checkpoint":
         this.checkpoints.add(msg.data);
         return;
-      case "result":
-        this.answered({ value: msg.value });
+      case "result": {
+        const taken = family.workerResult?.(msg.value, row) ?? { value: msg.value };
+        this.answered("error" in taken ? { error: taken.error, retry: "never" } : { value: taken.value });
         return;
+      }
       case "error":
         for (const ie of msg.itemErrors ?? []) {
           if (!this.#takeItem(ie.item, { error: jobErr(ie.error) }, outcomeBytes(undefined, ie.error))) return;

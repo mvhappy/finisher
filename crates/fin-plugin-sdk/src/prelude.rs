@@ -7,6 +7,7 @@ pub use crate::hook::HookCall;
 pub use crate::host::{Host, HttpResponse, http_get};
 pub use crate::model::Op;
 pub use crate::roots::FileMode;
+pub use crate::surface::SurfaceCall;
 pub use crate::{
     AnalyzeResult, AnalyzeRun, ArtifactOut, CommandOut, FileOutput, FileReceipt, FileResult,
     FileRun, FileTx, Header, HookEvent, HookReply, HookRequest, HttpMethod, HttpRequest, Level,

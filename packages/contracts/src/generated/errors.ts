@@ -762,6 +762,8 @@ export interface ErrorDetails {
   UI_AGENT_PARITY: UiAgentParity;
   UI_LABEL_MISSING: UiLabelMissing;
   UI_SPACE_UNKNOWN: UiSpaceUnknown;
+  UI_STATE_INVALID: UiStateInvalid;
+  UI_SURFACE_UNKNOWN: UiSurfaceUnknown;
   UI_TOOL_GESTURE_UNSUPPORTED: UiToolGestureUnsupported;
   UNAUTHENTICATED: Unauthenticated;
   UNBOUND_PLACEHOLDER: UnboundPlaceholder;
@@ -6471,6 +6473,10 @@ export interface PluginTimeout {
    */
   reason?: string | null;
   signal?: string | null;
+  /**
+   * A surface's render (`plugin.ui`, 8K Task 8): the surface's id, with `name` `<plugin>:<surface>`.
+   */
+  surface?: string | null;
   timeoutS?: number | null;
 }
 /**
@@ -8752,6 +8758,53 @@ export interface UiSpaceUnknown {
   plugin?: string | null;
   problems?: ManifestProblem[] | null;
   space: string;
+}
+/**
+ * `UI_STATE_INVALID` (fc §5.4; 8K Task 8): the state document a `plugin.ui` render answered is
+ * outside its surface's declared `state` schema, or over 64 KiB serialised (one problem, `path`
+ * empty, `reason: size`). Nothing is cached or shown. The render's answer (people only) carries
+ * every problem; the failed job's error, which any `jobs.read` caller sees, keeps each problem's
+ * `reason` alone, its `path` and `message` empty (they name the document's keys and values).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UiStateInvalid".
+ */
+export interface UiStateInvalid {
+  /**
+   * The plugin's id.
+   */
+  plugin: string;
+  problems: UiStateProblem[];
+  /**
+   * The surface's id.
+   */
+  surface: string;
+}
+/**
+ * One way a state document misses its schema: where (an RFC 6901 pointer into the document),
+ * why (the schema subset's reason) and a message; never the value itself.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UiStateProblem".
+ */
+export interface UiStateProblem {
+  message: string;
+  path: string;
+  reason: string;
+}
+/**
+ * `UI_SURFACE_UNKNOWN` (fc §5.4; 8K Task 8, the first to raise it): a request names a surface
+ * the plugin's installed version does not declare (a status item or pane, by `id`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UiSurfaceUnknown".
+ */
+export interface UiSurfaceUnknown {
+  /**
+   * The plugin's id.
+   */
+  plugin: string;
+  surface: string;
 }
 /**
  * `UI_TOOL_GESTURE_UNSUPPORTED` (fc §5.12; 8K Task 3): a client that does not draw a tool's
@@ -12258,6 +12311,7 @@ export const PluginTimeoutSchema = Schema.Struct({
   name: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   signal: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  surface: Schema.optionalKey(Schema.NullOr(Schema.String)),
   timeoutS: Schema.optionalKey(Schema.NullOr(Schema.Number)),
 });
 export const pluginTimeoutMatches: Same<typeof PluginTimeoutSchema.Type, PluginTimeout> = true;
@@ -13510,6 +13564,23 @@ export const UiSpaceUnknownSchema = Schema.Struct({
   space: Schema.String,
 });
 export const uiSpaceUnknownMatches: Same<typeof UiSpaceUnknownSchema.Type, UiSpaceUnknown> = true;
+export const UiStateProblemSchema = Schema.Struct({
+  message: Schema.String,
+  path: Schema.String,
+  reason: Schema.String,
+});
+export const uiStateProblemMatches: Same<typeof UiStateProblemSchema.Type, UiStateProblem> = true;
+export const UiStateInvalidSchema = Schema.Struct({
+  plugin: Schema.String,
+  problems: Schema.mutable(Schema.Array(UiStateProblemSchema)),
+  surface: Schema.String,
+});
+export const uiStateInvalidMatches: Same<typeof UiStateInvalidSchema.Type, UiStateInvalid> = true;
+export const UiSurfaceUnknownSchema = Schema.Struct({
+  plugin: Schema.String,
+  surface: Schema.String,
+});
+export const uiSurfaceUnknownMatches: Same<typeof UiSurfaceUnknownSchema.Type, UiSurfaceUnknown> = true;
 export const UiToolGestureUnsupportedSchema = Schema.Struct({
   gesture: Schema.String,
   plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -14132,6 +14203,8 @@ export const ERROR_DETAILS_SCHEMA = {
   UI_AGENT_PARITY: UiAgentParitySchema,
   UI_LABEL_MISSING: UiLabelMissingSchema,
   UI_SPACE_UNKNOWN: UiSpaceUnknownSchema,
+  UI_STATE_INVALID: UiStateInvalidSchema,
+  UI_SURFACE_UNKNOWN: UiSurfaceUnknownSchema,
   UI_TOOL_GESTURE_UNSUPPORTED: UiToolGestureUnsupportedSchema,
   UNAUTHENTICATED: UnauthenticatedSchema,
   UNBOUND_PLACEHOLDER: UnboundPlaceholderSchema,

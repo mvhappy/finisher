@@ -267,7 +267,7 @@ export function makeHostCalls(h: HostCallsDeps) {
         case "net.fetch": {
           // The approved origins are the job's `net` grants (narrowing keeps grants as they are).
           const origins = (ctx.rights?.grants ?? []).flatMap((g) => (g.perm === "net" ? g.origins : []));
-          const call = { jobId: job.id, plugin, origins };
+          const call = { jobId: job.id, plugin, origins, kind: job.kind };
           return yield* Effect.tryPromise({ try: () => h.egress.fetch(call, params as unknown as NetFetch), catch: (e) => toFinError(e) });
         }
         case "net.read":
