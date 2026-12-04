@@ -320,7 +320,13 @@ fn denied(f: &Fail) -> bool {
 /// [`final_path`] with `flags` (`FILE_NAME_NORMALIZED` or `FILE_NAME_OPENED`; the DOS volume
 /// name either way).
 fn final_path_with(h: &impl AsRawHandle, flags: u32) -> Result<Vec<u16>, Fail> {
-    if flags == FILE_NAME_NORMALIZED && crate::hooks::denies_normalized_final_path() {
+    use crate::hooks::DenyFinalPath;
+    let refused = match crate::hooks::final_path_denial() {
+        DenyFinalPath::Nothing => false,
+        DenyFinalPath::Normalized => flags == FILE_NAME_NORMALIZED,
+        DenyFinalPath::DosVolume | DenyFinalPath::All => true,
+    };
+    if refused {
         return Err(Fail::io(io::Error::from_raw_os_error(5)));
     }
     let mut buf = vec![0u16; 512];

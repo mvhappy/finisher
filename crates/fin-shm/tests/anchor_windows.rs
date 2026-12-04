@@ -11,7 +11,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use fin_core::CoreError;
-use fin_shm::hooks::{deny_normalized_final_path, last_walk_start, pretend_contained};
+use fin_shm::hooks::{
+    DenyFinalPath, deny_dos_device_query, deny_final_path, deny_normalized_final_path,
+    last_walk_start, pretend_contained,
+};
 use fin_shm::{JobDir, checked_open, create_output};
 
 const CAP: u64 = 1 << 20;
@@ -97,6 +100,76 @@ fn a_refused_normalised_final_path_still_anchors_and_checks() {
     let through = dir.root.join("link").join("g");
     assert_eq!(reason(&checked_open(&through, CAP).unwrap_err()), "link");
     deny_normalized_final_path(false);
+}
+
+/// Next the runner's container was refused the name as opened too, both with the DOS volume
+/// name (#870, `normalised: Access is denied; as opened: Access is denied`): the mount
+/// manager's part. The NT device path, mapped to its drive letter, still says where the job
+/// directory is, and every check below and above the anchor holds.
+#[test]
+fn a_refused_dos_volume_name_still_anchors_and_checks() {
+    let (_t, root) = tmp();
+    let j = job(&root);
+    let elsewhere = root.join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    write(&elsewhere.join("g"), b"x");
+    deny_final_path(DenyFinalPath::DosVolume);
+    let dir = contained(&j).unwrap();
+    assert_eq!(lower(&dir.root), lower(&std::fs::canonicalize(&j).unwrap()));
+    let f = checked_open(&dir.input().join("f"), CAP).unwrap();
+    assert_eq!(f.metadata().unwrap().len(), 3);
+    drop(create_output(&dir.output().join("o")).unwrap());
+    junction(&dir.root.join("link"), &elsewhere);
+    let through = dir.root.join("link").join("g");
+    assert_eq!(reason(&checked_open(&through, CAP).unwrap_err()), "link");
+    // A link put above the anchor after it was recorded: the NT path shows it too.
+    let moved = root.join("jobs-moved");
+    std::fs::rename(root.join("jobs"), &moved).unwrap();
+    junction(&root.join("jobs"), &moved);
+    assert_eq!(
+        reason(&checked_open(&dir.input().join("f"), CAP).unwrap_err()),
+        "link"
+    );
+    deny_final_path(DenyFinalPath::Nothing);
+}
+
+/// When every query is refused, the report names each one and what it answered, so one CI run
+/// tells the mount manager, a filter on the name query and a refused drive-letter lookup apart.
+#[test]
+fn every_refused_final_path_query_is_named() {
+    let (_t, root) = tmp();
+    let j = job(&root);
+    deny_final_path(DenyFinalPath::All);
+    let e = contained(&j).unwrap_err();
+    deny_final_path(DenyFinalPath::Nothing);
+    assert_eq!(reason(&e), "io", "{e:?}");
+    assert_eq!(e.details["cause"], "5", "{e:?}");
+    for step in [
+        "its final path: ",
+        "normalised/DOS: ",
+        "opened/DOS: ",
+        "normalised/NT: ",
+        "opened/NT: ",
+        "opened/NONE: ",
+        "drives: ",
+    ] {
+        assert!(e.message.contains(step), "{step} in {}", e.message);
+    }
+}
+
+/// The NT path answered but the drive letters' devices were not: the report says which.
+#[test]
+fn a_refused_drive_letter_lookup_is_named_with_the_nt_path() {
+    let (_t, root) = tmp();
+    let j = job(&root);
+    deny_final_path(DenyFinalPath::DosVolume);
+    deny_dos_device_query(true);
+    let e = contained(&j).unwrap_err();
+    deny_dos_device_query(false);
+    deny_final_path(DenyFinalPath::Nothing);
+    assert_eq!(reason(&e), "io", "{e:?}");
+    assert!(e.message.contains("normalised/NT: ok \\Device\\"), "{}", e.message);
+    assert!(e.message.contains("QueryDosDevice: "), "{}", e.message);
 }
 
 #[test]
