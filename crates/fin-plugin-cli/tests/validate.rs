@@ -637,3 +637,49 @@ fn luts_get_the_hosts_parser() {
     let message = doc["details"]["problems"][0]["message"].as_str().unwrap();
     assert!(message.contains("LUT_INVALID rowCount"), "{message}");
 }
+
+/// `fin-plugin validate` reads the folder as the server does (`--plugin-dir`, an installed
+/// package): through no link below it (8K Task 7). A named file that is a link is `fileMissing`
+/// naming the link and saying to build or copy it into the package; a linked manifest is refused.
+#[cfg(unix)]
+#[test]
+fn validate_reads_no_link_below_the_folder() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scaffold(tmp.path(), "linked");
+    assert_eq!(validate(&dir).0, 0);
+
+    let outside = tmp.path().join("default.json");
+    std::fs::rename(dir.join("styles/default.json"), &outside).unwrap();
+    symlink(&outside, dir.join("styles/default.json")).unwrap();
+    let (code, doc) = validate(&dir);
+    assert_eq!(code, 3, "{doc}");
+    let d = &doc["details"]["problems"][0];
+    assert_eq!(d["details"]["reason"], "fileMissing", "{doc}");
+    assert_eq!(d["details"]["link"], "styles/default.json", "{doc}");
+    assert!(
+        d["message"].as_str().unwrap().contains("through a link"),
+        "{doc}"
+    );
+    std::fs::remove_file(dir.join("styles/default.json")).unwrap();
+    std::fs::rename(&outside, dir.join("styles/default.json")).unwrap();
+    assert_eq!(validate(&dir).0, 0);
+
+    let manifest = dir.join("finisher-plugin.json");
+    let moved = tmp.path().join("manifest.json");
+    std::fs::rename(&manifest, &moved).unwrap();
+    symlink(&moved, &manifest).unwrap();
+    let (code, doc) = validate(&dir);
+    assert_eq!(code, 3, "{doc}");
+    assert_eq!(doc["details"]["reason"], "link", "{doc}");
+
+    // Another spelling of the manifest: where the volume folds case (APFS, NTFS) it would resolve,
+    // and the server calls it missing, so `validate` does too.
+    std::fs::remove_file(&manifest).unwrap();
+    std::fs::rename(&moved, dir.join("Finisher-Plugin.json")).unwrap();
+    if manifest.exists() {
+        let (code, doc) = validate(&dir);
+        assert_eq!(code, 3, "{doc}");
+        assert_eq!(doc["details"]["reason"], "missing", "{doc}");
+    }
+}

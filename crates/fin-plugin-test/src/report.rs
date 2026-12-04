@@ -99,6 +99,21 @@ pub struct AnalyzerReport {
     pub longest_gap_ms: Option<u64>,
 }
 
+/// One declared content definition checked by the `content` profile (8J Task 15, fc §7.3).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentReport {
+    /// Contribution kind (`roles`, `prompts`, `skills`, `captionStyles`, `fontCatalogs`, `formatTemplates`).
+    pub kind: &'static str,
+    /// Qualified id (`@publisher/pack:<local>`).
+    pub id: String,
+    /// Package path of the definition file.
+    pub file: String,
+    /// Content SHA-256 (RFC 8785 canonical JSON for JSON definitions, raw bytes for skills).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+}
+
 /// A host call the plugin made, as the fake host answered it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -129,6 +144,8 @@ pub struct Report {
     pub hooks: Vec<HookReport>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub analyzers: Vec<AnalyzerReport>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub content: Vec<ContentReport>,
     pub calls: Vec<CallRecord>,
     pub findings: Vec<Finding>,
 }

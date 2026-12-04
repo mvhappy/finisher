@@ -18,7 +18,7 @@ USAGE:
   fin-plugin new content|code <dir>
   fin-plugin validate <dir> [--plugins <server-data>/plugins] [--features <id>…]
   fin-plugin pack <dir> -o <file.finpkg>
-  fin-plugin test <dir> [--profile command|hook] [--fixture <snapshot.json>] [--exec <path>] [--node <path>]
+  fin-plugin test <dir> [--profile command|hook|analyzer|content] [--fixture <snapshot.json>] [--exec <path>] [--node <path>]
         runs the plugin through a conformance profile on a fake host (`command`: every
         command answers in time with valid output, honours cancel, makes no call outside
         its permissions and logs no path or secret; `hook`: every hook handler answers a

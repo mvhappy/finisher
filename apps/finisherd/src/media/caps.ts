@@ -11,13 +11,14 @@
 //   (`WAIT_MS`) fails its callers with `WAIT_TIMEOUT` and starts the cache's failure keep, but the
 //   job runs on and stays the one in flight. A later call (past the keep) waits on it, no other is
 //   submitted while it is active, and its answer, whenever it ends, is applied (by `accept`).
-// - A **provisional** answer (`provisional: true`: a timeout left something out, an encoder's
-//   clip or intra-only clip hung or a decoder's fixture timed out, which a starved machine can
-//   cause; an answer from before the flag is provisional when an encoder is `excluded` as
-//   `hung`) is kept and answered, and asked for again in the background after each of
-//   `REPROBE_AFTER_MS` (three more probes at most per run, in one chain, until one is final; a
-//   failed re-probe counts). A newer answer replaces it; a final answer is never replaced, nor a
-//   newer one by an older (`accept`). `dispose` (server shutdown) cancels the pending re-probe.
+// - A **provisional** answer (`provisional: true`: a timeout left something out, an encoder's clip
+//   or intra-only clip hung or did not open for a transient reason, or a decoder's fixture timed
+//   out, which a starved machine can cause; an answer from before the flag is provisional when an
+//   encoder is `excluded` as `hung`) is kept and answered, and asked for again in the background
+//   after each of `REPROBE_AFTER_MS` (three more probes at most per run, in one chain, until one is
+//   final; a failed re-probe counts). A newer answer replaces it; a final answer is never replaced,
+//   nor a newer one by an older (`accept`). `dispose` (server shutdown) cancels the pending
+//   re-probe.
 // - Each answer kept sizes the `hwenc` pool (6B-1 Task 9, Decision 18): the smallest session
 //   limit the probe counted on a hardware encoder, else 2 (the pool's default, which a failed
 //   answer leaves as it is).

@@ -413,7 +413,7 @@ impl Store {
     }
 
     /// Read-only scan of `<base>/store` for installed package directories and their manifests,
-    /// without creating any directories.
+    /// without creating any directories; a manifest that is a link or no file is skipped.
     pub fn installed_manifests_in(base: &Path) -> Vec<(PathBuf, Manifest)> {
         let mut out = Vec::new();
         let level = |p: &Path| -> Vec<PathBuf> {
@@ -428,7 +428,18 @@ impl Store {
         for publisher in level(&base.join("store")) {
             for name in level(&publisher) {
                 for dir in level(&name) {
-                    let m = fs::read(dir.join(MANIFEST_FILE))
+                    // A manifest that is a link, or anything but a file (a FIFO would block the
+                    // scan), is never read: a store package holds no link (8K Task 7); nor one
+                    // spelt otherwise (a case alias on APFS or NTFS), as validation reads it.
+                    let path = dir.join(MANIFEST_FILE);
+                    if !fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file())
+                        || !fs::read_dir(&dir).is_ok_and(|mut entries| {
+                            entries.any(|e| e.is_ok_and(|e| e.file_name() == MANIFEST_FILE))
+                        })
+                    {
+                        continue;
+                    }
+                    let m = fs::read(&path)
                         .ok()
                         .and_then(|b| serde_json::from_slice::<Manifest>(&b).ok());
                     if let Some(m) = m {

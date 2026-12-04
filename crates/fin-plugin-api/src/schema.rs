@@ -170,6 +170,7 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<crate::manifest::ui::zones::LayoutFallbackReason>();
     g.subschema_for::<crate::manifest::ui::selection::UiSelectionRequest>();
     g.subschema_for::<crate::manifest::ui::selection::UiSelection>();
+    g.subschema_for::<crate::manifest::ui::served::PluginUiContributions>();
     g.subschema_for::<crate::validate::ui::contrast::ContrastIssue>();
     g.subschema_for::<crate::validate::ui::contrast::LowContrastWarning>();
     // 8K Task 5: command placement/audience enums and menus, keybindings, keymaps.
