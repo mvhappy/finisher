@@ -10,8 +10,9 @@
 - Row 1 at d63d8ef60 on the Mac, first pass posted (#823 comment 22463): gates 66/66; cargo all green but `fin --test all` (harness: run before fin-node build); vitest 1 failure (plugin-sdk analyzer.test.ts "no progress after the job has ended", ticks 2 < 3); e2e green through workspace, preview setup failed (wasm-bindgen 0.2.129 missing in the target dir), later scenarios unrun. Logs: path in the relaunch message.
 - Row 6 harness for the Mac side is written (path in the relaunch message): clips-only 10 s 1920x1080 project, av1-web + master-16x9-1080p + social-9x16-1080p, each T5-checked with reference_render --export and kept with its aside-<name>/ and report.
 
-- Relaunched 2026-12-04 14:35 on worker2 (no heavy builds here; no SSH key to t3code/pc-worker: use T3 children). Mac down: macOS rows 0/2/3 of Next step wait for it.
+- Relaunched 2026-12-04 14:35 on worker2 (no heavy builds here; no SSH key to t3code/pc-worker: use T3 children). Mac back 17:2x CET, linked full-access.
 - Running: child thread on olhapi-t3code "e child: #823 row 1 Linux" (row 1 at a3fe80231, CARGO_TARGET_DIR ~/.cache/fin-targets/lane-e there, logs ~/archive-e/823-row1/; scratch branch e-823-row1-linux, delete after). Post its table on #823.
+- Running: Mac child "e child: #823 macOS rows 1 and 6" (env b05e88d6, worktree lane-e-823 on the Mac): row 1 finish, row 6 Mac exports + zip, Windows set decoded on the Mac, posts on #823.
 - Asked p3b (lane-msg 22528) for the Windows cross set's originals so Linux can decode its av1-web with reference_render.
 
 ## Next step
