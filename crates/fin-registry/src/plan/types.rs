@@ -46,6 +46,11 @@ pub struct InstallPlan {
     /// `net` or `secrets`. Not part of the digest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_access: Option<super::AgentAccess>,
+    /// What the package's roles, saved prompts and skills say and let an agent do (8J Task 14),
+    /// with the text diff of every agent-facing file on an update. Absent when the package
+    /// contributes none and an update removes none. Part of the digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_content: Option<super::AgentContent>,
     /// `package::tree_hash` of the staged tree; re-checked at commit.
     pub tree_hash: String,
     /// The signed target's SHA-256, for registry plans.
@@ -126,7 +131,10 @@ pub struct PlanModel {
 /// minor, fc §3.14), `lowContrast {theme, roles, pairs}` (a theme whose resolved tokens fall
 /// below WCAG AA, fc §5.6; `pairs` lists each failing `{role, against, ratio, required}`),
 /// `uiOnlySole {command}` (a `ui`-only command when the manifest exposes no
-/// analyzer, slot or agent-callable read command, fc §5.15).
+/// analyzer, slot or agent-callable read command, fc §5.15), `blockingHooks {handlers}` (each
+/// handler that can refuse an action, `[{event, handler, onTimeout}]`, with the policy a failure
+/// follows: `block` or `allow`, fc §4.6, §9) and `addsAgentContext {events}` (the events whose
+/// handlers may answer `context`, which the host puts in front of an agent, fc §6.3).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PlanWarning {

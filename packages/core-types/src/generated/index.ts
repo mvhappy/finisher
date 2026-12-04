@@ -119,6 +119,21 @@ export type Body =
  */
 export type BlobHash = string;
 /**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DiffWithheldReason".
+ */
+export type DiffWithheldReason = "notPresent";
+/**
+ * The session mode a role's ceiling and a saved prompt's `mode` name, for a crate that reads
+ * definitions and has no `fin-core` of its own (the SDK makes no `fin_core` type reachable).
+ * A mirror of `fin-core`'s `AgentMode`: the same variants and wire form, kept equal by the
+ * exhaustive [`From`] below (a new variant there does not compile here) and `session_mode_*`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SessionMode".
+ */
+export type SessionMode = "plan" | "draft" | "auto";
+/**
  * How `fin` inside the sandbox reaches `finisherd` (spec §8.2–8.4).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -4353,6 +4368,159 @@ export interface BlobRef {
   bytes: number;
   hash: BlobHash;
   mediaType: Name;
+}
+/**
+ * The plan's `agentContent`: present when the package contributes a role, saved prompt or
+ * skill, or an update takes agent-facing files away.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AgentContent".
+ */
+export interface AgentContent {
+  /**
+   * An update's or downgrade's unified text diff of every agent-facing file that changed
+   * (roles, saved prompts and skills, added and removed ones too); absent on a first
+   * install and when none changed.
+   */
+  diff?: string;
+  /**
+   * With `diff_too_large`: the true size of the full text diff, which `diff` (a summary) is not.
+   */
+  diffBytes?: number;
+  /**
+   * The diff is more than [`MAX_DIFF_BYTES`], so `diff` is a summary of the changed files and
+   * their sizes instead of their text. The update needs a person's approval all the same.
+   */
+  diffTooLarge?: boolean;
+  /**
+   * Set by `finisherd`, never here: the plan as a caller who is not a person present is shown
+   * it, with `diff` left out and its size said (fc §6.3).
+   */
+  diffWithheld?: DiffWithheld;
+  prompts: PlanPrompt[];
+  roles: PlanRole[];
+  skills: PlanSkill[];
+}
+/**
+ * Why and how much of a plan's diff a caller was not shown.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DiffWithheld".
+ */
+export interface DiffWithheld {
+  /**
+   * The size of the withheld diff.
+   */
+  bytes: number;
+  reason: DiffWithheldReason;
+}
+/**
+ * A saved prompt: the role it starts and in which mode.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PlanPrompt".
+ */
+export interface PlanPrompt {
+  budget?: PromptBudget;
+  /**
+   * `<plugin id>:<name>`.
+   */
+  id: string;
+  mode: SessionMode;
+  /**
+   * The role as the prompt names it (a local name or a qualified id).
+   */
+  role: string;
+}
+/**
+ * A saved prompt's budget: the session's limits (`0` allowed, as `agent.session.start`'s).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PromptBudget".
+ */
+export interface PromptBudget {
+  modelCallsPerRun?: number;
+  moneyMicros?: number;
+  tokens?: number;
+  toolCallsPerRun?: number;
+  wallMs?: number;
+}
+/**
+ * A role: what a session of it may do.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PlanRole".
+ */
+export interface PlanRole {
+  budget: RoleBudget;
+  /**
+   * The role declares itself the critic (`critic: true`, 8J Task 5), so what it approves
+   * counts as a review. The declaration, not the name.
+   */
+  critic: boolean;
+  /**
+   * `<plugin id>:<name>`, the id the role has once installed.
+   */
+  id: string;
+  modeCeiling: SessionMode;
+  models: RoleModels;
+  /**
+   * The roles it may start, absent when it may start none.
+   */
+  spawn?: RoleSpawn;
+  title: string;
+  /**
+   * `tools.allow`.
+   */
+  tools: string[];
+}
+/**
+ * The role's budget: lower than the server's defaults, never higher.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RoleBudget".
+ */
+export interface RoleBudget {
+  modelCallsPerRun?: number;
+  moneyMicros?: number;
+  tokens?: number;
+  toolCallsPerRun?: number;
+  wallMs?: number;
+}
+/**
+ * The model a session of the role uses when the starter names none, per harness (and preset).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RoleModels".
+ */
+export interface RoleModels {
+  builtin?: string;
+  claudeCode?: string;
+  codex?: string;
+  local?: string;
+}
+/**
+ * The roles a session of this one may start as children.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RoleSpawn".
+ */
+export interface RoleSpawn {
+  maxChildren?: number;
+  roles: string[];
+}
+/**
+ * A skill (a `fin guide` topic an agent can read).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PlanSkill".
+ */
+export interface PlanSkill {
+  /**
+   * `<plugin id>:<slug>`.
+   */
+  id: string;
+  title: string;
 }
 /**
  * A CLI agent session (spec §8.1, §8.5, §8.6; plan 7C Decision 6, 7D Task 19).
@@ -11870,6 +12038,12 @@ export interface InstallPlan {
    */
   agentAccess?: AgentAccess;
   /**
+   * What the package's roles, saved prompts and skills say and let an agent do (8J Task 14),
+   * with the text diff of every agent-facing file on an update. Absent when the package
+   * contributes none and an update removes none. Part of the digest.
+   */
+  agentContent?: AgentContent;
+  /**
    * The package contributes agent-facing content (spec §4.2): an update of it never
    * installs without a person's approval (§5.3).
    */
@@ -12015,7 +12189,10 @@ export interface PlanSource {
  * minor, fc §3.14), `lowContrast {theme, roles, pairs}` (a theme whose resolved tokens fall
  * below WCAG AA, fc §5.6; `pairs` lists each failing `{role, against, ratio, required}`),
  * `uiOnlySole {command}` (a `ui`-only command when the manifest exposes no
- * analyzer, slot or agent-callable read command, fc §5.15).
+ * analyzer, slot or agent-callable read command, fc §5.15), `blockingHooks {handlers}` (each
+ * handler that can refuse an action, `[{event, handler, onTimeout}]`, with the policy a failure
+ * follows: `block` or `allow`, fc §4.6, §9) and `addsAgentContext {events}` (the events whose
+ * handlers may answer `context`, which the host puts in front of an agent, fc §6.3).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "PlanWarning".
@@ -15637,19 +15814,6 @@ export interface ProjectViewText {
   text: string;
 }
 /**
- * A saved prompt's budget: the session's limits (`0` allowed, as `agent.session.start`'s).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "PromptBudget".
- */
-export interface PromptBudget {
-  modelCallsPerRun?: number;
-  moneyMicros?: number;
-  tokens?: number;
-  toolCallsPerRun?: number;
-  wallMs?: number;
-}
-/**
  * The proxy's audio track (recipe v2, 6C plan Task 20): the source's audio at 48 kHz in its
  * canonical layout (a mono source stays one channel), as Opus at 128 kb/s stereo or 64 kb/s
  * mono; its edit list presents exactly the source's samples after `priming`.
@@ -16435,19 +16599,6 @@ export interface ReviewPlan {
   truncated: boolean;
 }
 /**
- * The role's budget: lower than the server's defaults, never higher.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "RoleBudget".
- */
-export interface RoleBudget {
-  modelCallsPerRun?: number;
-  moneyMicros?: number;
-  tokens?: number;
-  toolCallsPerRun?: number;
-  wallMs?: number;
-}
-/**
  * A role definition as its file writes it.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -16471,18 +16622,6 @@ export interface RoleDefinition {
   spawn?: RoleSpawn;
   title: string;
   tools: RoleTools;
-}
-/**
- * The model a session of the role uses when the starter names none, per harness (and preset).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "RoleModels".
- */
-export interface RoleModels {
-  builtin?: string;
-  claudeCode?: string;
-  codex?: string;
-  local?: string;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -16529,16 +16668,6 @@ export interface RuleWhere {
    */
   pluginHolds?: PluginHold[];
   preset?: string;
-}
-/**
- * The roles a session of this one may start as children.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "RoleSpawn".
- */
-export interface RoleSpawn {
-  maxChildren?: number;
-  roles: string[];
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema

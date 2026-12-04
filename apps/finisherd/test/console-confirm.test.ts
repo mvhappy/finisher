@@ -82,9 +82,14 @@ describe("what the person is asked", () => {
 
   test("the_name_is_shown_plain_and_must_match_exactly", async () => {
     const how = typeName("library's name", "R\u0007aw\u202e");
-    const p = person("raw", "Raw");
+    // A control or bidi character is shown escaped (`\\u{…}`), and what is shown is what is typed.
+    const p = person("raw", "R\\u{7}aw\\u{202e}");
     await ask(p, "This removes it.", how);
-    expect(p.shown).toEqual(["This removes it.", "To confirm, type the library's name: Raw", "That is not Raw. Type it exactly as shown, or press Enter to cancel."]);
+    expect(p.shown).toEqual([
+      "This removes it.",
+      "To confirm, type the library's name: R\\u{7}aw\\u{202e}",
+      "That is not R\\u{7}aw\\u{202e}. Type it exactly as shown, or press Enter to cancel.",
+    ]);
     expect(p.asked).toEqual(["Type the library's name to confirm: ", "Type the library's name to confirm: "]);
   });
 });

@@ -284,7 +284,7 @@ describe("developer mode", () => {
     expect(screen).toContain("Permissions (2), granted until this server stops:");
     expect(screen).toContain("  [low] project:read");
     expect(screen).toContain("  [medium] project:write");
-    expect(screen).toContain("by Evil[2JCorp");
+    expect(screen).toContain("by Evil\\u{1b}[2J\\u{202e}Corp");
     expect(screen).not.toMatch(/[\u001b‮]/);
     expect(screen).toContain("Proceed? [y/N]");
     expect(screen).not.toContain("PLUGINS_UNCONFINED");
