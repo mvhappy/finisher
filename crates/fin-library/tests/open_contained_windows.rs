@@ -182,20 +182,26 @@ fn a_folder_swapped_for_a_junction_between_the_two_opens_is_refused() {
     assert!(matches!(got, OpenError::NameSurrogate), "{got:?}");
 }
 
-/// Makes `dir` (new, empty) case-sensitive; `false` where this Windows cannot.
-/// Makes `dir` case-sensitive; whether two names differing only in case now coexist in it
-/// (on some hosts `setCaseSensitiveInfo` succeeds and a sibling of another case still collides,
-/// #870's Windows 11 run: `mklink /J A a` → "file already exists").
+/// Makes `dir` (new, empty) case-sensitive: `false` where this Windows cannot, or where two
+/// names differing only in case still collide in it (on some hosts `setCaseSensitiveInfo`
+/// succeeds and a sibling of another case does not: #870's Windows 11 run, `mklink /J A a` →
+/// "file already exists"). Any other failure of the probe fails the test.
 fn case_sensitive(dir: &Path) -> bool {
     fs::create_dir(dir).unwrap();
     let d = dir.to_str().unwrap();
     if run("fsutil.exe", &["file", "setCaseSensitiveInfo", d, "enable"]).is_none() {
         return false;
     }
-    let coexist =
-        fs::create_dir(dir.join("probe")).is_ok() && fs::create_dir(dir.join("PROBE")).is_ok();
-    let _ = fs::remove_dir(dir.join("PROBE"));
-    let _ = fs::remove_dir(dir.join("probe"));
+    fs::create_dir(dir.join("probe")).unwrap();
+    let coexist = match fs::create_dir(dir.join("PROBE")) {
+        Ok(()) => {
+            fs::remove_dir(dir.join("PROBE")).unwrap();
+            true
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
+        Err(e) => panic!("{}: {e}", dir.join("PROBE").display()),
+    };
+    fs::remove_dir(dir.join("probe")).unwrap();
     coexist
 }
 
