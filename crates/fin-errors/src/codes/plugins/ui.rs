@@ -112,8 +112,9 @@ pub struct UiStateInvalid {
     pub problems: Vec<UiStateProblem>,
 }
 
-/// One way a state document misses its schema: where (an RFC 6901 pointer into the document),
-/// why (the schema subset's reason) and a message; never the value itself.
+/// One way a state document (or a surface write's input, `UI_INPUT_INVALID`) misses its schema:
+/// where (an RFC 6901 pointer into the document, or the command's arguments), why (the schema
+/// subset's reason) and a message; never the value itself.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct UiStateProblem {
@@ -166,4 +167,109 @@ pub struct UiRateLimited {
 
 impl Details for UiRateLimited {
     const CODE: &'static str = "UI_RATE_LIMITED";
+}
+
+/// `UI_CONFIRMATION_REQUIRED` (fc §5.4; 8K Task 10): a write a surface started (`plugin.ui.act`)
+/// that the host confirms with the person: a `writes: true` or `publish` command from a surface
+/// of a plugin without the project's surfaces-edit record, or of an agent's origin (a reveal it
+/// raised, a card on a result its call produced) whatever the record says. The client draws the
+/// confirmation from these fields (the command's own `title` message key and the resolved
+/// `args`, never the button's label) and, on the person's yes, sends `plugin.ui.confirm` with
+/// `token` on the same connection; nothing ran.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct UiConfirmationRequired {
+    /// The plugin that owns the command.
+    pub plugin: String,
+    /// The command's name in its manifest.
+    pub command: String,
+    /// The command's `title`, a message key of the plugin's catalogue.
+    pub title: String,
+    /// The arguments the write would run with, resolved from the reference's record and the inputs.
+    pub args: serde_json::Value,
+    /// One-use, 60 s.
+    pub token: String,
+    /// Who the write comes from, by the server's record: `person`, or `agent` (a reveal or card).
+    pub origin: String,
+    /// Where it was started, for display only: `<kind>:<id or pointer>` (`pane:takes`, `menu:/menus/0`).
+    pub via: String,
+}
+
+impl Details for UiConfirmationRequired {
+    const CODE: &'static str = "UI_CONFIRMATION_REQUIRED";
+}
+
+/// `UI_CONFIRMATION_INVALID` (fc §5.4; 8K Task 10): a `plugin.ui.confirm` whose token is unknown,
+/// past its 60 s, or bound to another action reference, instance, connection or principal.
+/// Nothing ran; act again for a new token.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct UiConfirmationInvalid {
+    pub reason: UiConfirmationReason,
+}
+
+/// Why a token is refused.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum UiConfirmationReason {
+    Expired,
+    Unknown,
+    Mismatch,
+}
+
+impl Details for UiConfirmationInvalid {
+    const CODE: &'static str = "UI_CONFIRMATION_INVALID";
+}
+
+/// `UI_ACTION_REF_INVALID` (fc §5.4, §5.14; 8K Task 10): a surface write with no action
+/// reference (`missing`), one the server never minted or no longer knows (`unknown`), one ended
+/// (a fifth render since, the surface withdrawn, the plugin disabled, updated or its grants
+/// changed, the connection closed, or minted on a history generation the branch has left, also
+/// when the store answers `HISTORY_REWOUND`: `ended`), or one minted for another connection, or
+/// for a panel a command or target its instance holds none for (`mismatch`, `field`). Nothing
+/// ran; re-render the surface.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct UiActionRefInvalid {
+    pub reason: UiActionRefReason,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<UiActionRefField>,
+}
+
+/// Why a reference is refused.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum UiActionRefReason {
+    Missing,
+    Unknown,
+    Ended,
+    Mismatch,
+}
+
+/// What a `mismatch` is about.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum UiActionRefField {
+    Connection,
+    Command,
+    Target,
+}
+
+impl Details for UiActionRefInvalid {
+    const CODE: &'static str = "UI_ACTION_REF_INVALID";
+}
+
+/// `UI_INPUT_INVALID` (fc §5.4; 8K Task 10): a surface write's gesture input `name` that its
+/// action does not declare, or whose value is outside the declared schema (`problems`, as the
+/// argument schema subset reports them, pointers into the command's arguments), or an id that
+/// does not resolve on the reference's branch. Nothing ran.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct UiInputInvalid {
+    pub name: String,
+    pub problems: Vec<UiStateProblem>,
+}
+
+impl Details for UiInputInvalid {
+    const CODE: &'static str = "UI_INPUT_INVALID";
 }

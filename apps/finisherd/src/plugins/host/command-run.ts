@@ -31,7 +31,10 @@
 //    pluginChanged}` before any job; the job carries the decision (`host.egress`), and the run's
 //    own commit a host-only `RunAuthorization`, so its egress rule is not asked a second time. Once
 //    the job is submitted, plugin code may run: a later failure no longer gives back the one-time
-//    grant the run consumed (`spend`).
+//    grant the run consumed (`spend`). A surface write (8K Task 10, `ui/confirm.ts`) is held the
+//    same way to the plugin its action reference was rendered with (`pinned`), with no egress
+//    decision.
+// `clientContext` (arch D50; 8K Task 10) goes to the plugin as `CommandRun.clientContext`, as sent.
 // A name that is a live alias of the command (#727) runs it as its current name (the job, the
 // transaction's `via` and the journal name the command), and the answer carries the host's
 // `deprecated: {command, use}` notice; a retired alias is `COMMAND_RETIRED` at step 1.
@@ -60,7 +63,7 @@ import { scrubLogText } from "./log.ts";
 import { checkBranch, type ReachDeps } from "./reach.ts";
 import { type Invoker, requirePermission, type SessionReach } from "./rights.ts";
 import type { JobRights, Permission } from "@finisher/core-types";
-import { type CallDecision, drift, egressHost, grantsDigest, type RunAuthorization } from "../../agent/egress-authorization.ts";
+import { type CallDecision, drift, egressHost, grantsDigest, type PluginAuthorization, type RunAuthorization } from "../../agent/egress-authorization.ts";
 
 /**
  * What a run did, for the journal (Task 15): never its data or the ops themselves. A name that
@@ -88,8 +91,8 @@ export interface CommandRunEvent {
 // The commit itself is `commit-tx.ts`' (shared with 8L's file imports); re-exported for its users here.
 export { type CommitAsInvoker, opCounts } from "./commit-tx.ts";
 
-/** What the chain decided for a run (module docs, step 6). */
-export type RunDecision = CallDecision;
+/** What the chain decided for a run (module docs, step 6), and the plugin a surface write's reference pins. */
+export type RunDecision = CallDecision & { readonly pinned?: PluginAuthorization };
 
 export interface CommandRunDeps {
   readonly registry: CommandRegistry;
@@ -198,7 +201,8 @@ export function makeCommandRun(d: CommandRunDeps) {
       if (!checked.ok) return yield* Effect.fail(finError("PLUGIN_COMMAND_ARGS", `the arguments of ${e.info.name} do not match its schema`, { name: e.info.name, problems: checked.problems }, "Check the command's arguments with `fin help`."));
       seen = { args };
       // The plugin decided on, resolved again here (step 6).
-      const changed = drift(decided.authorization, { plugin: e.row.id, version: e.row.version, grants: grantsDigest(e.grants), entry: e.info.command });
+      const actual = { plugin: e.row.id, version: e.row.version, grants: grantsDigest(e.grants), entry: e.info.command };
+      const changed = drift(decided.authorization, actual) ?? drift(decided.pinned, actual);
       if (changed !== undefined) return yield* Effect.fail(changed);
       const sessionRoot = d.sessionRootOf?.(principal);
       const rights = d.host.rightsOf({ kind: principal.kind, id: principal.id, scopes: principal.scopes, projects: principal.projects }, e.grants, sessionRoot);
@@ -224,7 +228,7 @@ export function makeCommandRun(d: CommandRunDeps) {
       return yield* Effect.acquireUseRelease(
         Effect.sync(() => d.host.calls.hold(req.projectId, branch, pin)),
         (held) => Effect.gen(function* () {
-          const params: CommandRun = { command: e.info.command, args, project: req.projectId, branch, rev: pin.rev, snapshot: held.id };
+          const params: CommandRun = { command: e.info.command, args, project: req.projectId, branch, rev: pin.rev, snapshot: held.id, ...(req.clientContext == null ? {} : { clientContext: req.clientContext }) };
           const { job, out } = yield* runJob(principal, e, params, rights, decided);
           // A read-only command's transaction is refused before fin-core applies anything.
           if (!e.info.writes && (out as { kind?: unknown } | null)?.kind === "tx") return yield* Effect.fail(readOnly(e.info.name));

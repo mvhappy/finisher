@@ -92,6 +92,14 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   // command for it.
   "plugin.ui.contributions",
   "plugin.ui.render",
+  // 8K Task 10: surface writes and the surfaces-edit choice, a person's client's own (`fin` runs
+  // commands through `plugin.command.run`).
+  "plugin.ui.act",
+  "plugin.ui.confirm",
+  "plugin.ui.actions",
+  "plugin.ui.card",
+  "plugin.ui.edit.set",
+  "plugin.ui.edit.list",
   "ops.subscribe",
   // Arch D50 (#320): for clients without the core; `fin` replays ops.
   "patches.subscribe",

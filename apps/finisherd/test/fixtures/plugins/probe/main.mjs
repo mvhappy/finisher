@@ -13,6 +13,8 @@
 // a `plugin.file` job (8L Task 4) by `file()`, driven by `params.args.probe`.
 // `plugin.ui` jobs (8K Task 8) are served by `ui()` from `ui.json` beside it, read at each job:
 // `{surfaces: {<surface>: {state?, echo?, calls?, sleepMs?, fail?}}}` (`kinds.json` names the kind).
+// A `plugin.command` run of a command named `ctx` (8K Task 10) answers its arguments and the run's
+// `clientContext` as data.
 import { existsSync, readFileSync, watch } from "node:fs";
 import { createInterface } from "node:readline";
 
@@ -272,6 +274,7 @@ async function run(job) {
   // `args.script` (a JSON string) is the probe for a file command installed through manifest validation, whose argument schema cannot hold an open object.
   if (job.kind === "plugin.file") return file(job, job.params?.args?.probe ?? (typeof job.params?.args?.script === "string" ? JSON.parse(job.params.args.script) : {}));
   if (job.params?.value?.op === "cold") return cold(job, job.params.value);
+  if (job.kind === "plugin.command" && job.params?.command === "ctx") return { kind: "data", value: { args: job.params.args ?? {}, clientContext: job.params.clientContext ?? null } };
   // `test.echo` carries the op in `value`, a `plugin.command` in its `args`.
   const v = job.params?.value ?? job.params?.args ?? {};
   switch (v.op) {
