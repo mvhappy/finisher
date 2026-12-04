@@ -24,8 +24,7 @@ Windows CI `media_sandbox_windows` green (#870): `SHM_REFUSED … jobs\job-…: 
   documented in leaf.rs step 3).
 
 ## Next step
-- Read PR #2 ci (windows-2025) on d4990bcc1 (orch re-pushed 21897); ubuntu failed there only
-  on fin-errors raised (hook env name had no not_codes row), fixed at the head.
+- Read PR #2 ci (windows-2025) on d4990bcc1; its ubuntu fin-errors failure is fixed at head.
 - If green: Codex check of the commits after d08b298ce (test-only), gates at the head, land via
   queue; remove ~/.cache/fin-targets/l3-870.
 
