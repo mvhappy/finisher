@@ -82,9 +82,9 @@
     {
       "path": "apps/finisherd/src/plugins/provenance.ts",
       "rule": "P4",
-      "sites": 1,
+      "sites": 3,
       "row": "publisherScopes",
-      "why": "the @dev scope developer mode loads"
+      "why": "the @dev scope developer mode loads and LOCAL_PUBLISHER for a person's own @local/<layer> packs"
     },
     {
       "path": "apps/finisherd/src/plugins/provenance.ts",

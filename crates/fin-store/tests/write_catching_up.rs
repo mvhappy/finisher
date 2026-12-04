@@ -255,8 +255,11 @@ fn a_block_waiting_for_a_segment_keeps_only_its_own_branch_from_idle_release() {
     assert!(a.acquire_for_test(side));
     assert!(a.acquire_for_test(other));
     assert_eq!(a.read_only_for(other), None, "other's block lifted");
+    // Stepped: a heartbeat thread starved on a loaded host would self-fence `side` over these
+    // 50 s, and the assertion below would read that as an idle release (#228).
+    let leases = tables(&[&a]);
     for _ in 0..25 {
-        e.advance(2);
+        e.advance_stepped(&leases, 2);
         e.poll(&mut a);
     }
     let until = std::time::Instant::now() + Duration::from_secs(5);
