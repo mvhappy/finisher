@@ -11,13 +11,13 @@
 use std::ffi::OsString;
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{ChildStdin, Command, ExitStatus, Stdio};
+use std::process::{ChildStdin, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use fin_jobhost::ProcessTree;
+use fin_jobhost::{ProcessTree, TreeCommand};
 use fin_jobs::codec::{self, Decoded, Line, MAX_LINE};
 use fin_jobs::plugin_wire::{self, PLUGIN_PROTOCOL_MINOR, PluginStart};
 use fin_jobs::{HostMsg, WorkerMsg};
@@ -217,18 +217,16 @@ impl PluginProcess {
         if warm {
             args.push(WARM_ARG.into());
         }
-        let mut cmd = Command::new(program);
-        cmd.args(&args)
-            .env_clear()
-            .envs(child_env(&plugin.dir, dirs))
-            .current_dir(&dirs.tmp)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        let cmd = TreeCommand {
+            program: program.to_path_buf(),
+            args,
+            env: child_env(&plugin.dir, dirs),
+            cwd: dirs.tmp.clone(),
+        };
         // In a kill domain of its own before it runs (a new process group on Unix; created
         // suspended and placed in a kill-on-close Job Object on Windows), so `kill` also ends
         // every subprocess it starts. A failed placement fails the start.
-        let mut tree = ProcessTree::spawn(&mut cmd).map_err(|e| {
+        let mut tree = ProcessTree::spawn(&cmd).map_err(|e| {
             HarnessError::new(
                 "PLUGIN_RUNTIME_UNAVAILABLE",
                 format!("{} does not start: {e}", program.display()),
@@ -343,15 +341,27 @@ impl PluginProcess {
 
     /// The exit status once the process ends within `within`; `None` if it is still running.
     pub fn wait_exit(&mut self, within: Duration) -> Option<ExitStatus> {
-        let until = Instant::now() + within;
+        self.wait_exit_by(Instant::now() + within)
+    }
+
+    /// The exit status if it is observed by `deadline`; `None` otherwise. The deadline is
+    /// checked before every poll and after it, so an exit seen past the deadline is never
+    /// reported as within it, and the sleeps between polls never cross it.
+    pub fn wait_exit_by(&mut self, deadline: Instant) -> Option<ExitStatus> {
         loop {
-            if let Some(status) = self.exited() {
-                return Some(status);
-            }
-            if Instant::now() >= until {
+            if Instant::now() >= deadline {
                 return None;
             }
-            std::thread::sleep(Duration::from_millis(10));
+            let status = self.exited();
+            let now = Instant::now();
+            if now > deadline {
+                return None;
+            }
+            if status.is_some() {
+                return status;
+            }
+            let left = deadline.saturating_duration_since(now);
+            std::thread::sleep(left.min(Duration::from_millis(10)));
         }
     }
 

@@ -38,3 +38,7 @@ regex-automata = { version = "0.4.18", default-features = false, features = ["st
 # `ProcessTree`: a plugin process in its own process group (Unix) or kill-on-close Job Object
 # (Windows, assigned before it runs), so a hung or crashed plugin's descendants always end with it.
 fin-jobhost = { path = "../fin-jobhost" }
+
+# The Windows descendant test keeps the grandchild's process handle to see that very process end.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }

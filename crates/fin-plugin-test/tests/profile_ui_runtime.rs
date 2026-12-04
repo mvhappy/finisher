@@ -89,12 +89,12 @@ fn write_runtime_plugin(panes: Value, script: &str, extra_perms: Value) -> TempD
     tmp
 }
 
-/// Where the fixture's grandchild reports itself: its pid (Unix) and a sentinel it appends to
-/// every 0.2 s (Unix) or 1 s (Windows) for about 20 s.
+/// Where the fixture's grandchild reports itself: its pid and a sentinel it appends to every
+/// 0.2 s for about 20 s. On Windows the grandchild (this test binary, [`windows_grandchild`])
+/// starts writing only once the test has opened it by pid and created `go`, so a growing
+/// sentinel proves the handle the test holds is the grandchild's.
 struct Descendant {
     _dir: TempDir,
-    /// Read on Unix only (Windows checks the sentinel alone).
-    #[cfg_attr(windows, allow(dead_code))]
     pid: PathBuf,
     sentinel: PathBuf,
 }
@@ -157,19 +157,23 @@ IFS= read -r _start\n\
 
     #[cfg(windows)]
     let exe_path = {
+        let _ = marker;
         let path = tmp.path().join("bin/native-ui.cmd");
         let sentinel = desc.sentinel.display();
-        // `start /b … >nul 2>&1` gives the grandchild the null device for stdout and stderr;
-        // it appends to the sentinel about once a second, 20 times.
+        let exe = std::env::current_exe().unwrap();
+        // The grandchild is this test binary running `windows_grandchild`, with the null device
+        // for stdout and stderr.
         let grandchild = format!(
-            "start /b \"\" cmd /c \"for /l %%i in (1,1,20) do (echo x>>\"{sentinel}\" & ping -n 2 127.0.0.1 >nul) & rem {marker}\""
+            "set \"FIN_UI_GRANDCHILD={}\"\r\nstart /b \"\" \"{}\" windows_grandchild --exact --test-threads=1 >nul 2>&1\r\n",
+            desc.pid.parent().unwrap().display(),
+            exe.display()
         );
         let body = if crash_immediately {
             format!(
-                "{grandchild} >nul 2>&1\r\n:wait\r\nif exist \"{sentinel}\" goto done\r\nping -n 1 127.0.0.1 >nul\r\ngoto wait\r\n:done\r\nexit /b 7\r\n"
+                "{grandchild}:wait\r\nif exist \"{sentinel}\" goto done\r\nping -n 1 127.0.0.1 >nul\r\ngoto wait\r\n:done\r\nexit /b 7\r\n"
             )
         } else {
-            format!("{grandchild}\r\nping -n 20 127.0.0.1 >nul\r\n")
+            format!("{grandchild}ping -n 20 127.0.0.1 >nul\r\n")
         };
         let script = format!(
             "@echo off\r\n\
@@ -220,11 +224,81 @@ set /p _start=\r\n\
     (tmp, exe_path, desc)
 }
 
+/// What the test holds to see the grandchild end: on Windows its process handle, opened by
+/// [`watch_grandchild`] while the run goes on.
+#[cfg(windows)]
+type Watch = std::thread::JoinHandle<std::os::windows::io::OwnedHandle>;
+#[cfg(not(windows))]
+struct Watch;
+
+/// Windows: opens the grandchild by the pid it writes while it waits for `go` (so the pid is
+/// still its own), then creates `go`. Unix: nothing (its pid is checked zombie-aware).
+fn watch_grandchild(desc: &Descendant) -> Watch {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::{FromRawHandle as _, OwnedHandle};
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        };
+        let (pid_file, go) = (desc.pid.clone(), desc.pid.with_file_name("grandchild.go"));
+        std::thread::spawn(move || {
+            let until = Instant::now() + Duration::from_secs(10);
+            let pid: u32 = loop {
+                if let Some(n) = fs::read_to_string(&pid_file)
+                    .ok()
+                    .and_then(|s| s.trim().parse().ok())
+                {
+                    break n;
+                }
+                assert!(Instant::now() < until, "the grandchild never wrote its pid");
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            // SAFETY: opens a process by pid; no handle is lent.
+            let h = unsafe {
+                OpenProcess(
+                    PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                    0,
+                    pid,
+                )
+            };
+            assert!(
+                !h.is_null(),
+                "OpenProcess({pid}): {}",
+                std::io::Error::last_os_error()
+            );
+            // SAFETY: a fresh handle nobody else owns.
+            let h = unsafe { OwnedHandle::from_raw_handle(h) };
+            fs::write(&go, b"go").unwrap();
+            h
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = desc;
+        Watch
+    }
+}
+
 /// The fixture's grandchild started (its sentinel has content) and is gone: on Unix its pid no
-/// longer names a live process, and on every platform the sentinel stops growing.
-fn assert_descendant_ended(desc: &Descendant) {
+/// longer names a live process (a zombie counts as gone); on Windows the process handle opened by
+/// [`watch_grandchild`] (the grandchild's, since the sentinel grows only after it was opened)
+/// becomes signalled; and on every platform the sentinel stops growing.
+fn assert_descendant_ended(desc: &Descendant, watch: Watch) {
     let len = || fs::metadata(&desc.sentinel).map(|m| m.len()).unwrap_or(0);
+    #[cfg(windows)]
+    let handle = watch.join().expect("the grandchild was not opened");
+    #[cfg(not(windows))]
+    let _ = watch;
     assert!(len() > 0, "the grandchild never started");
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle as _;
+        use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+        use windows_sys::Win32::System::Threading::WaitForSingleObject;
+        // SAFETY: a process handle we own, with SYNCHRONIZE access.
+        let waited = unsafe { WaitForSingleObject(handle.as_raw_handle(), 3_000) };
+        assert_eq!(waited, WAIT_OBJECT_0, "the grandchild survived the run");
+    }
     #[cfg(unix)]
     {
         let pid = fs::read_to_string(&desc.pid).unwrap();
@@ -245,12 +319,8 @@ fn assert_descendant_ended(desc: &Descendant) {
             std::thread::sleep(Duration::from_millis(25));
         }
     }
-    // Longer than the grandchild's write interval (0.2 s on Unix, about 1 s on Windows).
-    let quiet = if cfg!(windows) {
-        Duration::from_millis(2500)
-    } else {
-        Duration::from_millis(700)
-    };
+    // Longer than the grandchild's 0.2 s write interval.
+    let quiet = Duration::from_millis(700);
     let until = Instant::now() + Duration::from_secs(8);
     let mut last = len();
     loop {
@@ -264,6 +334,39 @@ fn assert_descendant_ended(desc: &Descendant) {
             "the grandchild still writes its sentinel after the run"
         );
         last = now;
+    }
+}
+
+/// Not a check: the Windows descendant fixture's grandchild, run as this test binary with
+/// `FIN_UI_GRANDCHILD` naming its directory (a no-op otherwise). It writes its pid, waits (at most
+/// 10 s) for the test to open it and create `go`, then appends to its sentinel every 0.2 s, 100
+/// times.
+#[cfg(windows)]
+#[test]
+fn windows_grandchild() {
+    let Some(dir) = std::env::var_os("FIN_UI_GRANDCHILD").map(PathBuf::from) else {
+        return;
+    };
+    let tmp = dir.join("grandchild.pid.tmp");
+    fs::write(&tmp, std::process::id().to_string()).unwrap();
+    fs::rename(&tmp, dir.join("grandchild.pid")).unwrap();
+    let until = Instant::now() + Duration::from_secs(10);
+    while !dir.join("grandchild.go").exists() {
+        if Instant::now() >= until {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    for _ in 0..100 {
+        use std::io::Write as _;
+        let mut f = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("grandchild.alive"))
+            .unwrap();
+        f.write_all(b"x\n").unwrap();
+        drop(f);
+        std::thread::sleep(Duration::from_millis(200));
     }
 }
 
@@ -401,6 +504,7 @@ send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", pl
 fn ui_render_hung_native_kills_descendants() {
     let marker = unique_marker("fin-ui-hung-grandchild");
     let (tmp, exe_path, desc) = write_native_descendant_plugin(&marker, false);
+    let watch = watch_grandchild(&desc);
     let opts = Options {
         profile: Profile::Ui,
         exec: Some(exe_path),
@@ -421,13 +525,14 @@ fn ui_render_hung_native_kills_descendants() {
         "hung native render took {elapsed:?}"
     );
     assert_no_orphans_on_linux(&tmp.path().to_string_lossy(), &marker);
-    assert_descendant_ended(&desc);
+    assert_descendant_ended(&desc, watch);
 }
 
 #[test]
 fn ui_render_crashed_native_kills_descendants() {
     let marker = unique_marker("fin-ui-crashed-grandchild");
     let (tmp, exe_path, desc) = write_native_descendant_plugin(&marker, true);
+    let watch = watch_grandchild(&desc);
     let opts = Options {
         profile: Profile::Ui,
         exec: Some(exe_path),
@@ -448,7 +553,7 @@ fn ui_render_crashed_native_kills_descendants() {
         "crashed native render took {elapsed:?}"
     );
     assert_no_orphans_on_linux(&tmp.path().to_string_lossy(), &marker);
-    assert_descendant_ended(&desc);
+    assert_descendant_ended(&desc, watch);
 }
 
 #[test]
@@ -794,7 +899,8 @@ fn run_dirs(work: &TempDir) -> RunDirs {
 }
 
 /// Stdout closing just before `hello`'s deadline does not stretch it: the exit is awaited only
-/// until the deadline (here already past), not for a fixed minimum.
+/// until the deadline (already past, or a few milliseconds away), not for a fixed minimum or a
+/// fixed poll interval.
 #[test]
 fn hello_eof_respects_the_deadline() {
     let script = r#"
@@ -819,11 +925,27 @@ setTimeout(() => process.exit(3), 15_000);
     let t = Instant::now();
     let err = FakeHost::hello_by(&mut p, t, Duration::from_secs(2)).unwrap_err();
     let took = t.elapsed();
-    p.kill();
     assert_eq!(err.0, "PLUGIN_CRASHED", "{err:?}");
     assert!(
         took < Duration::from_millis(50),
         "hello waited {took:?} past its deadline"
+    );
+    // A 3 ms budget: the exit wait ends at the deadline, not at the next 10 ms poll. The best of
+    // five tries is compared, so one descheduled try does not fail the test, while the 10 ms
+    // fixed sleep it guards against overshoots on every try.
+    let best = (0..5)
+        .map(|_| {
+            let deadline = Instant::now() + Duration::from_millis(3);
+            let err = FakeHost::hello_by(&mut p, deadline, Duration::from_secs(2)).unwrap_err();
+            assert_eq!(err.0, "PLUGIN_CRASHED", "{err:?}");
+            Instant::now().saturating_duration_since(deadline)
+        })
+        .min()
+        .unwrap();
+    p.kill();
+    assert!(
+        best < Duration::from_millis(5),
+        "hello returned {best:?} past a 3 ms deadline"
     );
 }
 

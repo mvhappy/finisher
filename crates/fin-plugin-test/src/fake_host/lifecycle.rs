@@ -31,10 +31,8 @@ impl FakeHost<'_> {
             Some(Event::Msg(WorkerMsg::Hello(h))) => h,
             Some(Event::Eof) => {
                 // Its exit code if it comes by the deadline (at most 1 s): never past it.
-                let wait = deadline
-                    .saturating_duration_since(Instant::now())
-                    .min(Duration::from_secs(1));
-                let code = p.wait_exit(wait).and_then(|s| s.code());
+                let by = deadline.min(Instant::now() + Duration::from_secs(1));
+                let code = p.wait_exit_by(by).and_then(|s| s.code());
                 return Err((
                     "PLUGIN_CRASHED",
                     format!("the process exited before hello (exit {code:?})"),
@@ -123,7 +121,7 @@ impl FakeHost<'_> {
                 SETTLE_WAIT.as_secs()
             ));
         }
-        match p.wait_exit(until.saturating_duration_since(Instant::now())) {
+        match p.wait_exit_by(until) {
             Some(s) if s.success() => Ok(()),
             Some(s) => Err(format!("the process exited {:?} on shutdown", s.code())),
             None => {

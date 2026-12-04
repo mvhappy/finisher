@@ -65,7 +65,7 @@ pub use spawner::{
     JobLimits, PathGrant, PlatformCommand, ProcessLimits, Profile, ProfileCaps, ProfileState,
     Program, Qos, Role, SpawnError, SpawnRequest, Spawner, UiLimits, Unsandboxed,
 };
-pub use tree::ProcessTree;
+pub use tree::{ProcessTree, TreeCommand};
 
 /// The host's timers, in milliseconds (Decisions 18, 19, 19a, 20). Tests shorten them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

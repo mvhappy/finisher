@@ -84,12 +84,12 @@ fn priority(qos: Qos) -> PROCESS_CREATION_FLAGS {
 }
 
 /// A `PROC_THREAD_ATTRIBUTE_LIST`. The values it points to must outlive its use.
-struct AttrList {
+pub(super) struct AttrList {
     buf: Vec<usize>,
 }
 
 impl AttrList {
-    fn new(count: u32) -> io::Result<AttrList> {
+    pub(super) fn new(count: u32) -> io::Result<AttrList> {
         let mut size = 0usize;
         // SAFETY: a size query (it fails with ERROR_INSUFFICIENT_BUFFER and sets `size`).
         unsafe { InitializeProcThreadAttributeList(std::ptr::null_mut(), count, 0, &mut size) };
@@ -104,12 +104,17 @@ impl AttrList {
         Ok(AttrList { buf })
     }
 
-    fn ptr(&mut self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
+    pub(super) fn ptr(&mut self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
         self.buf.as_mut_ptr().cast()
     }
 
     /// Adds one attribute; `value` must stay valid until the list is used.
-    fn set(&mut self, attribute: usize, value: *const c_void, len: usize) -> io::Result<()> {
+    pub(super) fn set(
+        &mut self,
+        attribute: usize,
+        value: *const c_void,
+        len: usize,
+    ) -> io::Result<()> {
         let list = self.ptr();
         // SAFETY: an initialised list with room for this attribute; `value` is `len` bytes.
         check(unsafe {

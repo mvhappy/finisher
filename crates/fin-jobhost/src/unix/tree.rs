@@ -3,14 +3,30 @@
 
 use std::io;
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
-use std::process::{Child, Command, ExitStatus};
+use std::process::{Command, ExitStatus, Stdio};
 
 use super::{kill_pgid, retry};
+use crate::tree::TreeCommand;
+
+pub(crate) type Child = std::process::Child;
 
 /// Nothing beyond the child: its pid is the group id while it is unreaped.
 pub(crate) struct OsTree;
 
-pub(crate) fn spawn(cmd: &mut Command) -> io::Result<(Child, OsTree)> {
+pub(crate) fn spawn(cmd: &TreeCommand) -> io::Result<(Child, OsTree)> {
+    let mut c = Command::new(&cmd.program);
+    c.args(&cmd.args)
+        .env_clear()
+        .envs(cmd.env.iter().map(|(k, v)| (k, v)))
+        .current_dir(&cmd.cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    spawn_command(&mut c)
+}
+
+/// Spawns `cmd` (its stdio as the caller set it) leading a new process group.
+pub(crate) fn spawn_command(cmd: &mut Command) -> io::Result<(Child, OsTree)> {
     cmd.process_group(0);
     Ok((cmd.spawn()?, OsTree))
 }
