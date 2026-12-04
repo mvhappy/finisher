@@ -20,7 +20,8 @@
 //   regular file, by identity, naming the same release); else `{reason: binaryChanged}`. At the
 //   exec it is resolved with the child's own `CODEX_HOME` too, which Finisher always sets
 //   (`childCodexHome`: none, or one with which Codex would pick another host, is
-//   `codeModeHostHome`). Codex starts the host lazily, at the first code-mode call, after
+//   `codeModeHostHome`; an uncertain manifest or another package in that answer, `binaryChanged`,
+//   whatever path it names). Codex starts the host lazily, at the first code-mode call, after
 //   Finisher's last check: a file swapped in between is a residual.
 // - **Granted** to the session's sandbox (`codexLaunchGuard`), never the probe's (it starts none),
 //   only from the resolver's answer for the detected, trusted `codex` (the trust binding the agent
@@ -54,7 +55,7 @@ import type { FinError } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
 import { fullyQualified } from "../platform-path.ts";
 import { checkProbed, type CliIdentity, cliIdentity, defaultCheck, defaultIsFile, sameIdentity } from "../cli/locate.ts";
-import { type CodexLayout, type HostFs, manifestCandidates, NODE_HOST_FS, resolveCodeModeHost, under } from "./host-resolve.ts";
+import { type CodexLayout, type HostFs, manifestCandidates, NODE_HOST_FS, resolveCodeModeHost, textOf, under } from "./host-resolve.ts";
 import { deniedGrantHolding } from "./install.ts";
 import { CODEX_SPEC } from "./locate.ts";
 import { isCodexVersion } from "./version.ts";
@@ -203,15 +204,15 @@ export function checkCodeModeHost(real: string, deps: CodexHostDeps): CodexHost 
  */
 const uncertainManifest = (manifest: string, real: string, host: string): FinError =>
   unavailable(
-    `Finisher cannot tell whether Codex accepts its package manifest ${manifest} (it holds what Codex's JSON reader and Finisher's may read apart: a duplicate key, a key starting with $serde_json, a lone surrogate escape, deep nesting or a layoutVersion that is no integer), so it does not know which code-mode host Codex starts`,
+    `Finisher cannot tell whether Codex accepts its package manifest ${manifest} (Finisher could not read it whole, or it holds what Codex's JSON reader and Finisher's may read apart: a duplicate key, a key starting with $serde_json, a lone surrogate escape, deep nesting or a layoutVersion that is no integer), so it does not know which code-mode host Codex starts`,
     "codeModeHostMismatch",
     real,
     host,
   );
 
 /** `codex-package.json`'s version, else `undefined`. */
-function versionIn(path: string | undefined, read: (p: string) => string | undefined): string | undefined {
-  const text = path === undefined ? undefined : read(path);
+function versionIn(path: string | undefined, read: HostFs["read"]): string | undefined {
+  const text = path === undefined ? undefined : textOf(read(path));
   if (text === undefined) return undefined;
   try {
     const v = (JSON.parse(text) as { version?: unknown }).version;
@@ -237,7 +238,7 @@ const core = (v: string) => (isCodexVersion(v) ? v.split(/[-+]/, 1)[0] : undefin
  * outside that package (`unplaced`) or in another package (`foreign`; module docs). No package:
  * presence only.
  */
-export function checkCodeModeHostVersion(host: Pick<CodexHost, "path" | "codex" | "manifest"> & Partial<Pick<CodexHost, "real" | "unplaced" | "foreign" | "manifestLinked" | "manifestRejected">>, version: string, read: (p: string) => string | undefined = NODE_HOST_FS.read): void {
+export function checkCodeModeHostVersion(host: Pick<CodexHost, "path" | "codex" | "manifest"> & Partial<Pick<CodexHost, "real" | "unplaced" | "foreign" | "manifestLinked" | "manifestRejected">>, version: string, read: HostFs["read"] = NODE_HOST_FS.read): void {
   const file = host.real !== undefined && host.real !== host.path ? ` (${host.real})` : "";
   if (host.manifestRejected !== undefined) {
     throw unavailable(`Codex's package manifest ${host.manifestRejected} beside codex ${version} is not one Codex accepts (malformed, naming another entrypoint, or not a readable regular file: a dangling link, a folder), so no release vouches for the code-mode host at ${host.path}${file}`, "codeModeHostMismatch", host.codex, host.path, { version });
@@ -318,7 +319,13 @@ export function recheckCodeModeHost(host: CodexHost | undefined, platform: NodeJ
       throw finError("PROVIDER_UNAVAILABLE", `Finisher does not start this Codex process: ${own.problem}, so which code-mode host it starts is not known`, { harness: HARNESS, reason: "codeModeHostHome" }, "try again; if it persists, report it: Finisher sets CODEX_HOME on every Codex process that can run a turn");
     }
     const home = own.home;
-    const there = resolveCodeModeHost(host.codex, platform, home, fs).path;
+    // The whole answer, not its path alone (Codex review of 68bbd246b): a manifest Finisher cannot
+    // tell Codex accepts, or another package, since the evidence checks above is a host Finisher
+    // never vouched for, even when this resolution still names the same path.
+    const second = resolveCodeModeHost(host.codex, platform, home, fs);
+    if (second.manifestUncertain !== undefined) throw changed(`its package manifest ${second.manifestUncertain} is now one Finisher cannot tell Codex accepts`);
+    if (second.layout?.packageDir !== again.layout?.packageDir) throw changed(`its codex's package is now ${second.layout?.packageDir ?? "none"}`);
+    const there = second.path;
     if (there !== host.path) {
       throw finError(
         "PROVIDER_UNAVAILABLE",

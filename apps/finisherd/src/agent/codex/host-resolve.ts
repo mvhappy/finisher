@@ -7,7 +7,8 @@
 //      and `entrypoint` naming this very file; the folder is the package and its `bin`. Its verdict
 //      (`wingetManifestVerdict`) is three-valued: accepted, rejected (Codex certainly rejects it
 //      too, and goes on as Codex does) or uncertain (where serde_json and `JSON.parse` may read it
-//      apart), which `host.ts` refuses whatever the steps below would find;
+//      apart, or Finisher cannot read it whole where Codex may), which `host.ts` refuses whatever
+//      the steps below would find;
 //    - a folder named `bin`, `codex-resources` (its sibling `bin`) or macOS's
 //      `CodexCLI.app/Contents/MacOS` (the bundle's sibling `bin`): that `bin` must be a folder and
 //      its parent hold `codex-package.json`, else there is no layout.
@@ -24,7 +25,7 @@
 //    else the binary's folder (canonical); else `<binary's folder>/<host>` as Codex names it last
 //    (a bundle's `Contents/MacOS` when its package's `bin` holds none). Not a regular file there:
 //    starting it fails, so Finisher refuses it (`found: false`).
-import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { posix, win32 } from "node:path";
 
 /** The host's name on `platform`. */
@@ -33,14 +34,26 @@ export const codeModeHostName = (platform: NodeJS.Platform) => (platform === "wi
 const MANIFEST = "codex-package.json";
 const RESOURCES = "codex-resources";
 
+/** A file Finisher could not read whole, though Codex might: why (an error code, its size). */
+export interface ReadUncertain {
+  readonly uncertain: string;
+}
+
+/** A file's text from `HostFs.read`, else `undefined`, whatever the reason. */
+export const textOf = (r: string | ReadUncertain | undefined): string | undefined => (typeof r === "string" ? r : undefined);
+
 /** What the resolver reads (tests: a fake file system). */
 export interface HostFs {
   /** A regular file, links followed (Rust's `Path::is_file`). */
   readonly isFile: (p: string) => boolean;
   /** A folder, links followed (`Path::is_dir`). */
   readonly isDir: (p: string) => boolean;
-  /** The file's text, `undefined` when it cannot be read or is not UTF-8 (a byte order mark kept). */
-  readonly read: (p: string) => string | undefined;
+  /**
+   * The file's text (a byte order mark kept); `undefined` only where Codex's read of it fails too
+   * (absent, a dangling link, a folder, invalid UTF-8); `{ uncertain }` where Finisher could not
+   * read it whole but Codex might (`NODE_HOST_FS`).
+   */
+  readonly read: (p: string) => string | ReadUncertain | undefined;
   /** The canonical path, `undefined` when it cannot be resolved. */
   readonly realpath: (p: string) => string | undefined;
   /**
@@ -62,16 +75,54 @@ const stat = (p: string) => {
 // no whitespace (Node's `utf8` would replace the one and the default decoder strip the other).
 const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
+/** Far above any real manifest (a few hundred bytes); a larger file is not read (`uncertain`). */
+export const MANIFEST_READ_CAP = 1 << 20;
+
+/**
+ * Read failures Codex's `std::fs::read` of the same path certainly shares: nothing there (a
+ * dangling link too), a path through a file, a folder. Every other one is Finisher's alone as far
+ * as it can tell (Codex review of 68bbd246b): a permission error (`EACCES`, `EPERM`) included,
+ * since Codex reads the manifest under its session's sandbox (on Windows another token, with the
+ * grant Finisher makes at launch), not as `finisherd`, and a Windows sharing violation passes.
+ */
+const CODEX_FAILS_TOO = new Set(["ENOENT", "ENOTDIR", "EISDIR"]);
+
+/**
+ * The file at `p` as Codex reads it (`HostFs.read`), capped at `MANIFEST_READ_CAP`: opened
+ * non-blocking (a FIFO never hangs `finisherd`), a folder `undefined`, any other non-regular file,
+ * a larger one, an unknown error `{ uncertain }`, invalid UTF-8 `undefined`.
+ */
+function readManifest(p: string): string | ReadUncertain | undefined {
+  let fd: number | undefined;
+  try {
+    fd = openSync(p, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    const st = fstatSync(fd);
+    if (st.isDirectory()) return undefined;
+    if (!st.isFile()) return { uncertain: "not a regular file" };
+    const tooLarge = { uncertain: `larger than ${MANIFEST_READ_CAP} bytes` };
+    if (st.size > MANIFEST_READ_CAP) return tooLarge;
+    // One byte over the cap: a file grown since `fstat` is seen, never read whole.
+    const buf = Buffer.alloc(MANIFEST_READ_CAP + 1);
+    let n = 0;
+    for (let k = -1; n < buf.length && k !== 0; n += k) k = readSync(fd, buf, n, buf.length - n, null);
+    if (n > MANIFEST_READ_CAP) return tooLarge;
+    try {
+      return UTF8.decode(buf.subarray(0, n));
+    } catch (e) {
+      return e instanceof TypeError ? undefined : { uncertain: String(e) };
+    }
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    return code !== undefined && CODEX_FAILS_TOO.has(code) ? undefined : { uncertain: code ?? String(e) };
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
 export const NODE_HOST_FS: HostFs = {
   isFile: (p) => stat(p)?.isFile() === true,
   isDir: (p) => stat(p)?.isDirectory() === true,
-  read: (p) => {
-    try {
-      return UTF8.decode(readFileSync(p));
-    } catch {
-      return undefined;
-    }
-  },
+  read: readManifest,
   realpath: (p) => {
     try {
       // The OS's realpath, as Rust's `canonicalize` (Node's JS one folds `..` lexically: `link/..`).
@@ -190,22 +241,24 @@ function ambiguous(text: string): boolean {
 }
 
 /**
- * What Codex certainly makes of a WinGet manifest (`text`, `undefined` when unreadable or not
- * UTF-8) beside a binary named `entrypoint`: `metadata["layoutVersion"] == 1` and its `entrypoint`
+ * What Codex certainly makes of a WinGet manifest (`text`, as `HostFs.read` gives it) beside a binary named `entrypoint`: `metadata["layoutVersion"] == 1` and its `entrypoint`
  * naming the binary, read with `serde_json::from_slice::<serde_json::Value>` (Codex reviews of
  * be8ea51ba and 88067b937). Finisher does not chase serde_json's every reading; it answers only
  * where it is sure:
  * - `accepted`: plain JSON Finisher fully understands, an object whose `layoutVersion` is the
  *   integer token `1` and whose `entrypoint` is `entrypoint`;
- * - `rejected`: Codex rejects it too: unreadable, invalid UTF-8, invalid JSON (a byte order mark
+ * - `rejected`: Codex rejects it too: absent (a dangling link), a folder, invalid UTF-8, invalid JSON (a byte order mark
  *   included), not an object, no such `entrypoint`, a `layoutVersion` absent, not a number or
  *   another integer token (`as_i64` parses the text: `2`, `-1`, `10000000000000000000`);
  * - `uncertain`: where the two parsers may disagree (`ambiguous`), a `layoutVersion` token that is
  *   no integer (`1.0`, `1e0`: serde_json keeps the text), or no token to read (`JSON.parse`'s
- *   reviver `context.source`, Node 21+). `host.ts` refuses it: never the package-less path.
+ *   reviver `context.source`, Node 21+), or a file Finisher could not read whole where Codex may
+ *   (`ReadUncertain`: larger than `MANIFEST_READ_CAP`, not a regular file, a permission or I/O
+ *   error; Codex review of 68bbd246b). `host.ts` refuses it: never the package-less path.
  */
-export function wingetManifestVerdict(text: string | undefined, entrypoint: string): "accepted" | "rejected" | "uncertain" {
+export function wingetManifestVerdict(text: string | ReadUncertain | undefined, entrypoint: string): "accepted" | "rejected" | "uncertain" {
   if (text === undefined) return "rejected";
+  if (typeof text !== "string") return "uncertain";
   const tokens = new WeakMap<object, Map<string, string>>();
   const reviver = function (this: object, key: string, v: unknown, context?: { readonly source?: string }): unknown {
     if (typeof v === "number" && typeof context?.source === "string") tokens.set(this, (tokens.get(this) ?? new Map<string, string>()).set(key, context.source));

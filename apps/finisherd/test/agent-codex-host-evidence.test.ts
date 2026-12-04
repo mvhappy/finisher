@@ -2,7 +2,7 @@
 // `codex/host.ts`): the package manifest is granted at its own path only, never a link's target;
 // the release a manifest names is required, the host is the codex's own package's, and both are
 // checked again at launch.
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
 import type { FinError, Session } from "@finisher/contracts";
@@ -11,7 +11,7 @@ import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { type CodexDetectDeps, detectCodex, invalidateCodexDetection } from "../src/agent/codex/detect.ts";
 import { checkCodeModeHost, checkCodeModeHostVersion, codeModeHostName, codexLaunchGuard, type HostFs, recheckCodeModeHost, resolveCodeModeHost } from "../src/agent/codex/host.ts";
-import { NODE_HOST_FS } from "../src/agent/codex/host-resolve.ts";
+import { MANIFEST_READ_CAP, NODE_HOST_FS, wingetManifestVerdict } from "../src/agent/codex/host-resolve.ts";
 import { referenceSchema } from "../src/agent/codex/drift.ts";
 import { type PinDeps, pinnedCodexVersion } from "../src/agent/codex/pin.ts";
 import { openSessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
@@ -511,6 +511,8 @@ describe("Windows manifests as Codex's resolver reads them (Codex review of be8e
     "an escaped serde_json key": manifest("1", ',"note":{"\\u0024serde_json::private::Number":"2"}'),
     "a duplicate key spelled with an escape": manifest("1", ',"note":1,"\\u006eote":2'),
     "a duplicate key in a nested object": manifest("1", ',"o":{"a":1,"a":2}'),
+    "a duplicate key holding an escaped quote": manifest("1", ',"a\\"b":1,"a\\u0022b":2'),
+    "a duplicate key ending in an escaped backslash": manifest("1", ',"a\\\\":1,"a\\u005c":2'),
     "a later 1.0 wins": `{"layoutVersion":1,"entrypoint":"codex.exe","version":"1.0.0","layoutVersion":1.0}`,
     "a later 1 wins": `{"layoutVersion":1.0,"entrypoint":"codex.exe","version":"1.0.0","layoutVersion":1}`,
     "1.0": manifest("1.0"),
@@ -585,6 +587,9 @@ describe("Windows manifests as Codex's resolver reads them (Codex review of be8e
       "64 levels of nesting": manifest("1", `,"deep":${deep(63)}`),
       "the same key in two objects": manifest("1", ',"a":{"note":1},"b":{"note":2},"note":[{"note":3}]'),
       "a dollar key of another name": manifest("1", ',"$schema":"x","serde_json":1'),
+      // A scan that lost its place in a string would see a key here, or a duplicate.
+      "escaped quotes and backslashes in a key and a value": manifest("1", ',"a\\"b\\\\":"c\\\\\\"d","a\\"c":"\\\\","e":"\\",\\"e\\":"'),
+      "a serde_json name as an ordinary value": manifest("1", ',"note":"$serde_json::private::Number","list":["$serde_json::private::RawValue",{"k":"$serde_json"}]'),
       // serde_json with `arbitrary_precision` keeps an out-of-range number as its text.
       "a number beyond f64": manifest("1", ',"big":1e400'),
       "whitespace": ` {\n\t"layoutVersion" : 1 ,\r\n "entrypoint":"codex.exe", "version":"1.0.0" } `,
@@ -596,6 +601,80 @@ describe("Windows manifests as Codex's resolver reads them (Codex review of be8e
       expect(host.manifestRejected, why).toBeUndefined();
       expect(() => checkCodeModeHostVersion(host, "1.0.0", t.fs.read), why).not.toThrow();
     }
+  });
+
+  test("a_manifest_finisher_cannot_read_whole_is_uncertain_not_rejected", () => {
+    // Codex review of 68bbd246b, 1: a read failure Codex need not share is no rejection (Codex may
+    // read it and accept it, starting the resource host): uncertain, refused whatever the host.
+    const at = (name: string, content?: string) => {
+      const f = join(tmp, name);
+      if (content !== undefined) writeFileSync(f, content);
+      return f;
+    };
+    const big = at("big.json", manifest("1") + " ".repeat(MANIFEST_READ_CAP));
+    expect(NODE_HOST_FS.read(big)).toEqual({ uncertain: `larger than ${MANIFEST_READ_CAP} bytes` });
+    expect(NODE_HOST_FS.read(at("fits.json", manifest("1") + " ".repeat(MANIFEST_READ_CAP - manifest("1").length)))).toMatch(/^\{/);
+    const cases: [string, string][] = [["larger than the cap", big]];
+    if (!WIN && process.getuid?.() !== 0) {
+      const locked = at("locked.json", manifest("1"));
+      chmodSync(locked, 0o000);
+      expect(NODE_HOST_FS.read(locked)).toEqual({ uncertain: "EACCES" });
+      cases.push(["a permission error", locked]);
+    }
+    for (const [why, file] of cases) {
+      const t = twoHosts("");
+      const fs: HostFs = { ...t.fs, read: (p) => (p === t.manifest ? NODE_HOST_FS.read(file) : t.fs.read(p)) };
+      expect(resolveCodeModeHost(t.codex, "win32", undefined, fs).manifestUncertain, why).toBe(t.manifest);
+      const e = thrown(() => checkCodeModeHost(t.codex, { platform: "win32", fs, isFile: fs.isFile }));
+      expect(e, why).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "codeModeHostMismatch" } });
+      expect(e?.message, why).toContain(`cannot tell whether Codex accepts its package manifest ${t.manifest}`);
+    }
+    // Failures Codex's own read shares stay rejections: nothing there, a folder.
+    mkdirSync(join(tmp, "folder.json"));
+    for (const file of [join(tmp, "absent.json"), join(tmp, "folder.json")]) expect(NODE_HOST_FS.read(file), file).toBeUndefined();
+    expect(wingetManifestVerdict({ uncertain: "EIO" }, "codex.exe")).toBe("uncertain");
+    expect(wingetManifestVerdict(undefined, "codex.exe")).toBe("rejected");
+  });
+
+  test("a_manifest_that_turns_uncertain_before_the_child_homes_resolution_is_refused_at_the_exec", () => {
+    // Codex review of 68bbd246b, 2: the exec's resolution with the child's CODEX_HOME names the same
+    // path while the manifest that appeared since the evidence checks is one Codex may accept,
+    // starting its resource host. The manifest is put there when the guard resolves the child's
+    // home, between the two resolutions.
+    const real = join(tmp, "sibling-host.exe");
+    writeFileSync(real, "");
+    const t = twoHosts("");
+    t.files.delete(t.manifest);
+    const home = "C:\\home";
+    let inject: string | undefined;
+    const fs: HostFs = {
+      ...t.fs,
+      isDir: (p) => p === home || t.fs.isDir(p),
+      realpath: (p) => {
+        if (p === home) {
+          if (inject !== undefined) t.files.set(t.manifest, inject);
+          return p;
+        }
+        return p === t.sibling ? real : t.fs.realpath(p);
+      },
+    };
+    const checked = checkCodeModeHost(t.codex, { platform: "win32", fs, isFile: fs.isFile });
+    expect(checked).toMatchObject({ path: t.sibling, real });
+    expect(checked.manifest).toBeUndefined();
+    const child = { CODEX_HOME: home };
+    expect(recheckCodeModeHost(checked, "win32", fs, child)).toBe(real);
+    const refused = (text: string, expected: string) => {
+      t.files.delete(t.manifest);
+      inject = text;
+      const e = thrown(() => recheckCodeModeHost(checked, "win32", fs, child));
+      expect(e, text).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "binaryChanged", at: t.sibling } });
+      expect(e?.message, text).toContain(expected);
+    };
+    refused(manifest("1", ',"note":"\\ud800","note":"ok"'), `its package manifest ${t.manifest} is now one Finisher cannot tell Codex accepts`);
+    refused(manifest("1"), "its codex's package is now C:\\w");
+    inject = undefined;
+    t.files.delete(t.manifest);
+    expect(recheckCodeModeHost(checked, "win32", fs, child)).toBe(real);
   });
 
   test("the_manifest_reader_refuses_invalid_utf8_and_keeps_a_byte_order_mark", () => {
