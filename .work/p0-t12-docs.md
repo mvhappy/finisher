@@ -1,14 +1,14 @@
 # p0-t12-docs (#978: P0 Task 12)
 
 ## Goal
-- Record P0b as built in fc (§2.4, §2.5, §8.1, §8.2), the P0 plan (Tasks 8–12) and `docs/plugins/README.md` (fc §7.4).
+- Finish P0 Task 12 ("P0b as built"): spec, plan and plugin handbook updates plus merged-integration verification.
 
 ## Status
-- Docs updated on `p0-t12-docs` (stacked on `p0-t11-agents-debt`, #977).
+- Stacked on `p0-t11-agents-debt` (#977), which is awaiting land on integration; review round 1 fixes pending re-check.
 
 ## Next step
 - Rebase onto integration once #977 (`p0-t11-agents-debt`) lands.
-- Run `pnpm gates` and `pnpm e2e -- fork deletion render agent` on merged integration after #977 lands; record in the plan and tick Task 12.
+- Run `pnpm gates` and `pnpm e2e -- fork deletion render agent` on merged integration after #977 lands; record the runs in the plan, tick Task 12 and flip fc §8.1 row P0's P0b status to done.
 
 ## Blockers
 - Waiting for #977 (`p0-t11-agents-debt`) to land on integration.
