@@ -69,15 +69,26 @@ copy its folder, rewrite its `@finisher/` id (and any intra-pack qualified refer
 - `fin-plugin pack <dir> -o <file.finpkg>`
 
 `@finisher/speech` needs one extra step because the tracked folder holds no `fin-analyze`
-executable and its manifest lists all four platforms. Assemble a single-platform copy first:
+executable and its manifest lists all four platforms. Assemble a single-platform copy for the host
+platform first:
 
-- `node scripts/bundle-native-plugins.mjs --out <dir> [--exec <fin-analyze>] [--platform <platform>]`
-  (without `--exec` it builds `fin-analyze` in release mode and narrows `speech/finisher-plugin.json`
-  to the target platform),
+- `node scripts/bundle-native-plugins.mjs --out <dir>` (builds `fin-analyze` in release mode for
+  the host platform and narrows `speech/finisher-plugin.json` to that platform; if you override
+  `--platform <platform>`, also pass a matching prebuilt binary with `--exec <fin-analyze>`, because
+  without `--exec` the script builds the host binary and copies it into the overridden platform
+  path).
 
-then copy `<dir>/speech`, rewrite its `@finisher/` id to your own publisher scope, and run
-`fin-plugin validate <copy>`, `fin-plugin test <copy> --profile analyzer` (or `pnpm e2e -- speech`
-with `FIN_MODELS_DIR` for a model-backed run) and `fin-plugin pack <copy> -o <file.finpkg>`.
+Then copy `<dir>/speech`, rewrite its `@finisher/` id to your own publisher scope, and validate and
+pack it:
+
+- `fin-plugin validate <copy>`
+- `fin-plugin pack <copy> -o <file.finpkg>`
+
+Running `fin-plugin test <copy> --profile analyzer` exits `3` with `PLUGIN_TEST_FAILED`
+(`ANALYZER_NOT_RUN`): expected for `@finisher/speech` forks because the plugin declares models and
+the test harness has no model store. For a reference model-backed run of the stock bundled pack and
+its own `@e2e/speech` fork (not `<copy>`), see `pnpm e2e -- speech` (`scripts/e2e/speech.mjs`,
+requires `FIN_MODELS_DIR`).
 
 Running `fin-plugin` directly on any bundled folder is refused because `@finisher` is a reserved
 publisher scope (first-class design §2.3). Runnable third-party examples that already use a

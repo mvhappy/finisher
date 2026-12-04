@@ -4,7 +4,7 @@
 - Finish P0 Task 12 ("P0b as built"): spec, plan and plugin handbook updates plus merged-integration verification.
 
 ## Status
-- Stacked on `p0-t11-agents-debt` (#977), which is awaiting land on integration; review round 1 fixes pending re-check.
+- Stacked on `p0-t11-agents-debt` (#977), which is awaiting land on integration; review round 2 fixes pending re-check.
 
 ## Next step
 - Rebase onto integration once #977 (`p0-t11-agents-debt`) lands.
