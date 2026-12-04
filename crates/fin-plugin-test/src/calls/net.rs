@@ -128,36 +128,30 @@ impl Calls {
 }
 
 /// A file command's `net.*` call (plan 8L Decision 3): answered as the real broker answers a job
-/// whose grants lost every origin (`fileGrants`): `net.fetch` is `EGRESS_DENIED {origin}`,
-/// `net.read` `INVALID_REQUEST {reason: unknownHandle}` (no body is ever held). Either is the
-/// profile's finding `EGRESS_DENIED {method, reason: fileCommand}` (with the origin, or the
-/// broker's code as `answered`), so it is never taken for a plugin's own bad handle.
+/// whose grants lost every origin (`fileGrants`), in its order (`egress.ts` `fetchAll`):
+/// `net.fetch` with a `grant` is `SECRET_MISSING`, then a URL that is no HTTPS one is the
+/// broker's refusal of it (`EGRESS_NOT_HTTPS`, `INVALID_REQUEST`), and any other is
+/// `EGRESS_DENIED {origin}`; `net.read` is `INVALID_REQUEST {reason: unknownHandle}` (no body is
+/// ever held). Each is the profile's finding `EGRESS_DENIED {method, reason: fileCommand}` (with
+/// the origin, or the broker's code as `answered`), so it is never taken for a plugin's own bad
+/// handle or URL.
 pub(super) fn no_egress(m: HostMethod, method: &str, params: &Value) -> Answer {
     let message =
         format!("called {method} in a file command that has no egress (only a publish has)");
-    let (reply, finding) = if matches!(m, HostMethod::NetFetch) {
-        let origin = params
-            .pointer("/request/url")
-            .and_then(Value::as_str)
-            .and_then(|u| parse_https(u).ok())
-            .map(|t| t.origin);
-        let shown = origin.clone().unwrap_or_default();
-        let reply = err(
-            "EGRESS_DENIED",
-            format!("{shown} is not an origin this plugin was approved to reach"),
-            json!({ "origin": origin }),
-        );
-        let finding = json!({ "method": method, "origin": origin, "reason": "fileCommand" });
-        (reply, finding)
+    let reply = if matches!(m, HostMethod::NetFetch) {
+        fetch_refusal(params)
     } else {
-        let reply = err(
+        err(
             "INVALID_REQUEST",
             "net.read names no body this job holds",
             json!({ "reason": "unknownHandle" }),
-        );
-        let finding =
-            json!({ "method": method, "answered": "INVALID_REQUEST", "reason": "fileCommand" });
-        (reply, finding)
+        )
+    };
+    let finding = match reply.details.get("origin") {
+        Some(origin) if reply.code == "EGRESS_DENIED" => {
+            json!({ "method": method, "origin": origin, "reason": "fileCommand" })
+        }
+        _ => json!({ "method": method, "answered": reply.code, "reason": "fileCommand" }),
     };
     Answer {
         reply: Err(reply),
@@ -166,5 +160,38 @@ pub(super) fn no_egress(m: HostMethod, method: &str, params: &Value) -> Answer {
             message,
             finding: Some(("EGRESS_DENIED".into(), finding)),
         }),
+    }
+}
+
+/// The broker's answer to a `net.fetch` of a job with no origin, in its order.
+fn fetch_refusal(params: &Value) -> fin_jobs::JobError {
+    if let Some(grant) = params.get("grant").filter(|g| !g.is_null()) {
+        let name = clip(
+            &grant
+                .as_str()
+                .map_or_else(|| grant.to_string(), String::from),
+        );
+        return err(
+            "SECRET_MISSING",
+            format!(
+                "no secret named {name} is bound to this plugin (secret injection is not served before 8G)"
+            ),
+            json!({ "name": name }),
+        );
+    }
+    let url = params
+        .pointer("/request/url")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    match parse_https(url) {
+        Err(e) => e,
+        Ok(t) => {
+            let origin = clip(&t.origin);
+            err(
+                "EGRESS_DENIED",
+                format!("{origin} is not an origin this plugin was approved to reach"),
+                json!({ "origin": origin }),
+            )
+        }
     }
 }

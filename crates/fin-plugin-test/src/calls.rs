@@ -541,6 +541,39 @@ mod tests {
                 json!({ "method": "net.fetch", "origin": "https://api.example.org", "reason": "fileCommand" })
             ))
         );
+        // In the broker's order (`egress.ts` `fetchAll`): a grant is `SECRET_MISSING` before the
+        // URL is read, then a scheme other than HTTPS is `EGRESS_NOT_HTTPS`. Each is still the
+        // attempt's permission finding, with the broker's code as `answered`.
+        for (params, code, details) in [
+            (
+                json!({ "request": { "method": "GET", "url": "http://api.example.org/x", "headers": [] } }),
+                "EGRESS_NOT_HTTPS",
+                json!({ "scheme": "http" }),
+            ),
+            (
+                json!({ "request": { "method": "GET", "url": "https://api.example.org/x", "headers": [] }, "grant": "token" }),
+                "SECRET_MISSING",
+                json!({ "name": "token" }),
+            ),
+            (
+                json!({ "request": { "method": "GET", "url": "http://api.example.org/x", "headers": [] }, "grant": "token" }),
+                "SECRET_MISSING",
+                json!({ "name": "token" }),
+            ),
+        ] {
+            let a = calls.answer("net.fetch", &params);
+            let e = a.reply.unwrap_err();
+            assert_eq!((e.code.as_str(), &e.details), (code, &details), "{params}");
+            let v = a.violation.unwrap();
+            assert_eq!(v.check, "permission");
+            assert_eq!(
+                v.finding,
+                Some((
+                    "EGRESS_DENIED".into(),
+                    json!({ "method": "net.fetch", "answered": code, "reason": "fileCommand" })
+                ))
+            );
+        }
         // `net.read`: the broker holds no body for such a job, `INVALID_REQUEST {reason:
         // unknownHandle}`; the profile's finding names its own rule, not the broker's code.
         let read = json!({ "handle": "b1", "offset": 0, "length": 16 });
