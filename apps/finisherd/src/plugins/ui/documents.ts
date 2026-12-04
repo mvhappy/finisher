@@ -57,7 +57,8 @@ export function makeUiDocuments(keep = UI_DOCUMENTS_HELD): UiDocuments {
       held.delete(job);
       held.set(job, doc);
       // Only outcomes no render waits for are evicted, oldest first.
-      let over = held.size - awaited.size - keep;
+      // A reservation counts only once its outcome is held.
+      let over = held.size - [...awaited].filter((k) => held.has(k)).length - keep;
       for (const k of held.keys()) {
         if (over <= 0) break;
         if (!awaited.has(k)) {

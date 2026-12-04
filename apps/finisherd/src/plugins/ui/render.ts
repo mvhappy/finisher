@@ -213,18 +213,27 @@ export function makeUiRender(d: UiRenderDeps) {
   /**
    * Cancels `job` and waits until the engine says it ended, however long: its viewer's next
    * render waits for it (never two at once). Each `UI_RENDER_SETTLE_MS` without its end is logged
-   * and the cancel asked again; a job the engine no longer knows has ended.
+   * and the cancel asked again once its last ask has answered; a job the engine no longer knows
+   * has ended. The wait for the job's end never waits on the cancel, which may never answer.
    */
   const settled = async (a: Ask, job: JobView): Promise<JobView> => {
+    let asking: Promise<void> | undefined;
+    let c: Awaited<ReturnType<typeof run<JobView>>> | undefined;
     for (let round = 1; ; round++) {
-      const c = await run(d.engine.cancel(job.id));
-      if (c._tag === "Success" && ended(c.success)) return c.success;
-      if (c._tag === "Failure" && c.failure.code === "JOB_NOT_FOUND") return job;
+      if (asking === undefined) {
+        c = undefined;
+        asking = run(d.engine.cancel(job.id)).then((r) => void (c = r));
+      }
       const w = await run(d.engine.wait([job.id], { timeoutMs: UI_RENDER_SETTLE_MS }));
       if (w._tag === "Success" && ended(w.success[0])) return w.success[0];
       if (w._tag === "Failure" && w.failure.code === "JOB_NOT_FOUND") return job;
+      if (c?._tag === "Success" && ended(c.success)) return c.success;
+      if (c?._tag === "Failure" && c.failure.code === "JOB_NOT_FOUND") return job;
+      // Answered: asked again next round.
+      if (c !== undefined) asking = undefined;
+      const why = c === undefined ? " (the cancel has not answered)" : c._tag === "Failure" ? ` (the cancel failed: ${c.failure.code})` : "";
       try {
-        d.log?.(`ui.render: ${a.row.id}'s surface ${a.parts.surface}: job ${job.id} has not ended ${Math.round((round * UI_RENDER_SETTLE_MS) / 1000)} s after its cancel${c._tag === "Failure" ? ` (the cancel failed: ${c.failure.code})` : ""}; its viewer's renders wait for it`);
+        d.log?.(`ui.render: ${a.row.id}'s surface ${a.parts.surface}: job ${job.id} has not ended ${Math.round((round * UI_RENDER_SETTLE_MS) / 1000)} s after its cancel${why}; its viewer's renders wait for it`);
       } catch {
         // The log never ends the wait.
       }

@@ -12,6 +12,7 @@ import type { JobRights, UiContributions } from "@finisher/core-types";
 import { Effect, Exit } from "effect";
 import { describe, expect, test } from "vitest";
 import { makeUiDocuments, uiWorkerResult } from "../src/plugins/ui/documents.ts";
+import { makeUiStates } from "../src/plugins/ui/state.ts";
 import { makeUiRender, type UiRenderDeps } from "../src/plugins/ui/render.ts";
 import type { InstalledFull } from "../src/plugins/tables.ts";
 import { LOCAL } from "../src/principal.ts";
@@ -75,7 +76,7 @@ interface FakeJob {
  * dispatched (`startedAt`, the row entering `running`) at its submit unless the test says it
  * waited in the queue (`start`); its result goes through the family's `workerResult`.
  */
-function fakeEngine(clock: Clock, docs: ReturnType<typeof makeUiDocuments>, opts: { cancelFails?: boolean } = {}) {
+function fakeEngine(clock: Clock, docs: ReturnType<typeof makeUiDocuments>, opts: { cancelFails?: boolean; cancelHangs?: boolean } = {}) {
   const workerResult = uiWorkerResult(docs);
   const jobs: FakeJob[] = [];
   const waiters: Array<() => void> = [];
@@ -115,7 +116,9 @@ function fakeEngine(clock: Clock, docs: ReturnType<typeof makeUiDocuments>, opts
       }),
     // The engine takes the request; the job ends when its process does (the test's `cancelled`).
     cancel: (id) =>
-      opts.cancelFails === true
+      opts.cancelHangs === true
+        ? Effect.never
+        : opts.cancelFails === true
         ? Effect.fail({ code: "INTERNAL", message: "the cancel failed", details: {} } as unknown as FinError)
         : Effect.sync(() => {
             const j = jobs.find((x) => x.id === id)!;
@@ -164,10 +167,10 @@ const row = (source: "registry" | "dev" = "registry"): InstalledFull =>
 
 const RIGHTS = { principal: { kind: "local", id: "local" }, class: "person", scopes: ["project.read"], projects: "all", libraries: [], grants: [], rightsHash: "a".repeat(32), generation: 0 } as unknown as JobRights;
 
-function rig(opts: { source?: "registry" | "dev"; schema?: () => object; cancelFails?: boolean } = {}) {
+function rig(opts: { source?: "registry" | "dev"; schema?: () => object; cancelFails?: boolean; cancelHangs?: boolean } = {}) {
   const clock = testClock();
   const docs = makeUiDocuments();
-  const fake = fakeEngine(clock, docs, { cancelFails: opts.cancelFails ?? false });
+  const fake = fakeEngine(clock, docs, { cancelFails: opts.cancelFails ?? false, cancelHangs: opts.cancelHangs ?? false });
   const logged: string[] = [];
   const schema = opts.schema ?? (() => ROWS);
   const ui = makeUiRender({
@@ -296,6 +299,29 @@ describe("ui.render cancellation", () => {
   });
 });
 
+describe("ui.render cancel that never answers", () => {
+  test("hung_cancel_still_logged_and_slot_held: a cancel that never answers is waited on beside the job's end, logged each round", async () => {
+    const r = rig({ cancelHangs: true });
+    const a = r.ask(1);
+    await r.clock.to(50);
+    const b = r.ask(2);
+    await r.clock.to(2000);
+    expect(JSON.stringify(a.exit)).toContain("PLUGIN_TIMEOUT");
+    await r.clock.to(120_000);
+    expect(r.fake.jobs).toHaveLength(1);
+    expect(b.exit).toBeUndefined();
+    expect(r.logged.length).toBeGreaterThanOrEqual(3);
+    expect(r.logged[0]).toContain("j1");
+    expect(r.logged[0]).toContain("has not answered");
+    r.fake.cancelled("j1");
+    await r.clock.to(120_000);
+    expect(r.fake.jobs).toHaveLength(2);
+    r.fake.succeed("j2", { n: 2 });
+    await r.clock.to(120_000);
+    expect(doc(b.exit)).toEqual({ n: 2 });
+  });
+});
+
 describe("ui.render documents", () => {
   test("awaited_document_never_evicted: a render's document outlives any number of others put meanwhile", async () => {
     const r = rig();
@@ -335,6 +361,13 @@ describe("ui.render documents", () => {
     expect(r.docs.size()).toBe(0);
   });
 
+  test("pending_reservation_does_not_raise_the_bound: a render still waiting for its worker leaves the bound on held outcomes as it is", () => {
+    const docs = makeUiDocuments(2);
+    docs.expect("pending");
+    for (let i = 0; i < 5; i++) docs.put(`x${i}`, { ok: true, state: i });
+    expect(docs.size()).toBe(2);
+  });
+
   test("unawaited_document_dropped_at_job_end: a document no render waits for goes when its job ends", () => {
     const docs = makeUiDocuments(4);
     docs.put("x", { ok: true, state: 1 });
@@ -357,6 +390,19 @@ describe("ui.render documents", () => {
 });
 
 describe("ui.render state cache", () => {
+  test("evicted_marker_never_admits_a_stale_render: a viewer whose latest ask was evicted keeps no render's state", () => {
+    const states = makeUiStates(2);
+    states.supersede("v1#A");
+    states.supersede("v1#B");
+    // Other viewers' asks push v1's marker (B) out.
+    states.supersede("v2#x");
+    states.supersede("v3#x");
+    // A, asked before B, ends now: it is not kept.
+    states.set("v1#A", { n: "old" });
+    expect(states.has("v1#A")).toBe(false);
+    expect(states.get("v1#A")).toBeUndefined();
+  });
+
   test("older_render_never_repopulates: A runs, B is asked, A ends; asking A again renders it, and a failed B leaves no A", async () => {
     const r = rig();
     const a = r.ask(1);

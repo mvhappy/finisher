@@ -64,7 +64,7 @@ export interface UiStates {
   /** The state kept under `key` (`undefined`: none, or its viewer's latest context is another), now the most recently used. */
   get(key: string): unknown;
   has(key: string): boolean;
-  /** Keeps `state` as `key`'s viewer's one state, unless its viewer asked another context since (a stale render's). */
+  /** Keeps `state` as `key`'s viewer's one state, only while `key` is its viewer's latest ask (`supersede`): a stale render's, or one whose viewer's marker was evicted meanwhile, is not kept. */
   set(key: string, state: unknown): void;
   /** `key` is its viewer's latest ask: another context's state goes, and a render of another context ending later is not kept. */
   supersede(key: string): void;
@@ -91,7 +91,8 @@ export function makeUiStates(keep = UI_STATES_KEPT): UiStates {
     set(key, state) {
       const viewer = viewerOf(key);
       const e = kept.get(viewer);
-      if (e !== undefined && e.want !== key) return;
+      // Every render's ask supersedes first, so no marker means it was evicted: the viewer may have asked another context since.
+      if (e?.want !== key) return;
       touch(viewer, { want: key, doc: { key, state } });
     },
     supersede(key) {

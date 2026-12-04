@@ -271,6 +271,8 @@ describe("ui.render", () => {
     const branch = await Effect.runPromise(r.projects.resolveBranch(r.projectId, "main"));
     // What an agent's authority made for this surface and context (as `ui.state.set` under an agent would, Task 9).
     const forAgent = await Effect.runPromise(r.ui.keyOf(agent, { plugin: ID, surface: "takes", project: r.projectId, branch, context: { "selection.count": 1 } }));
+    // As the agent's own ask would: its viewer's latest context, then its state.
+    r.ui.states.supersede(forAgent);
     r.ui.states.set(forAgent, { rows: [{ title: "agent-only" }] });
     const person = await r.render("takes", { "selection.count": 1 });
     expect(stateOf(person)).toEqual({ rows: [{ title: "Take 1" }] });
