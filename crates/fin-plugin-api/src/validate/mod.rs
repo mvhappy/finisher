@@ -45,6 +45,7 @@ pub mod models;
 mod permissions;
 mod slots;
 pub mod ui;
+mod workflows;
 
 use std::collections::BTreeSet;
 

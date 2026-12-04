@@ -94,10 +94,12 @@ pub enum ContributionKind {
     Profiles,
     /// Values and aliases proposed for a person's `user` layer (§3.5, 8I).
     Suggestions,
+    /// Declarative step sequences over server-side commands (fc §3.9, plan 8L).
+    Workflows,
 }
 
 impl ContributionKind {
-    pub const ALL: [ContributionKind; 44] = [
+    pub const ALL: [ContributionKind; 45] = [
         ContributionKind::FontCatalogs,
         ContributionKind::CaptionStyles,
         ContributionKind::Commands,
@@ -142,6 +144,7 @@ impl ContributionKind {
         ContributionKind::Settings,
         ContributionKind::Profiles,
         ContributionKind::Suggestions,
+        ContributionKind::Workflows,
     ];
 
     /// The key in `contributes`; a UI kind's is `ui.<surface>`, its key in `contributes.ui`.
@@ -191,6 +194,7 @@ impl ContributionKind {
             ContributionKind::Settings => "settings",
             ContributionKind::Profiles => "profiles",
             ContributionKind::Suggestions => "suggestions",
+            ContributionKind::Workflows => "workflows",
         }
     }
 
@@ -223,8 +227,7 @@ impl ContributionKind {
 
     /// Content that changes what a person's switch or a policy does (first-class §4.7 rule 1):
     /// an update that adds or changes it is a widening and never automatic, as for
-    /// [`Self::agent_facing`] content. `workflows` (§3.9) joins by key until 8L types it
-    /// ([`behaviour_changing_key`]).
+    /// [`Self::agent_facing`] content.
     pub fn behaviour_changing(self) -> bool {
         matches!(
             self,
@@ -232,17 +235,14 @@ impl ContributionKind {
                 | ContributionKind::Suggestions
                 | ContributionKind::UiKeymaps
                 | ContributionKind::QaProfiles
+                | ContributionKind::Workflows
         )
     }
 }
 
-/// The `contributes` key of not-yet-typed behaviour-changing content (§3.9).
-const WORKFLOWS_KEY: &str = "workflows";
-
-/// Whether the `contributes` key `key` is behaviour-changing content: a kind that
-/// [`ContributionKind::behaviour_changing`] says is, or `workflows` by name.
+/// Whether the `contributes` key `key` is behaviour-changing content.
 pub fn behaviour_changing_key(key: &str) -> bool {
-    key == WORKFLOWS_KEY || ContributionKind::from_key(key).is_some_and(|k| k.behaviour_changing())
+    ContributionKind::from_key(key).is_some_and(ContributionKind::behaviour_changing)
 }
 
 /// A contribution kind's stability mark (fc §3.14): a manifest contributing a `preview` kind

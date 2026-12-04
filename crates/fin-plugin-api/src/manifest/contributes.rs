@@ -17,6 +17,7 @@ use super::file_commands::FileCommandContribution;
 use super::id::PluginId;
 use super::slots::SlotContribution;
 use super::ui::UiContributions;
+use super::workflows::WorkflowContribution;
 use crate::contribution::ContributionKind;
 use crate::protocol::{HookEvent, HookOnTimeout};
 use crate::schema_subset::SchemaSubset;
@@ -266,6 +267,9 @@ pub struct Contributes {
     /// The plugin's own slots (fc §3.7, plan 8H Task 11): `Some` whenever the key is present, as
     /// `hooks`; refused until the host announces `kind:slots` (8H Task 13).
     pub slots: Option<Vec<SlotContribution>>,
+    /// Declarative workflows (fc §3.9, plan 8L Task 11): `Some` whenever the key is present;
+    /// refused until the host announces `kind:workflows` (8L Task 14).
+    pub workflows: Option<Vec<WorkflowContribution>>,
     unsupported: Vec<String>,
 }
 
@@ -329,6 +333,9 @@ impl Contributes {
         if self.slots.is_some() {
             v.push(ContributionKind::Slots);
         }
+        if self.workflows.is_some() {
+            v.push(ContributionKind::Workflows);
+        }
         if let Some(ui) = &self.ui {
             v.extend(ui.kinds());
         }
@@ -384,6 +391,9 @@ impl Serialize for Contributes {
         }
         if let Some(x) = &self.slots {
             m.serialize_entry(ContributionKind::Slots.key(), x)?;
+        }
+        if let Some(x) = &self.workflows {
+            m.serialize_entry(ContributionKind::Workflows.key(), x)?;
         }
         if let Some(ui) = &self.ui {
             m.serialize_entry("ui", ui)?;
@@ -460,6 +470,12 @@ impl<'de> Deserialize<'de> for Contributes {
                 }
                 "slots" => {
                     c.slots = Some(
+                        serde_json::from_value(value)
+                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
+                    );
+                }
+                "workflows" => {
+                    c.workflows = Some(
                         serde_json::from_value(value)
                             .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
                     );

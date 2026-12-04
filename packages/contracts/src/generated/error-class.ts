@@ -513,6 +513,10 @@ export const ERROR_CLASS = {
   WORKER_PROTOCOL: "internal",
   WORKER_PROTOCOL_MISMATCH: "unavailable",
   WORKER_UNAVAILABLE: "unavailable",
+  WORKFLOW_CHANGED: "unavailable",
+  WORKFLOW_NOT_ENABLED: "unavailable",
+  WORKFLOW_STEP_FAILED: "conflict",
+  WORKFLOW_UNKNOWN: "validation",
   WORKSPACE_FULL: "conflict",
 } as const satisfies Record<string, ErrorClass>;
 

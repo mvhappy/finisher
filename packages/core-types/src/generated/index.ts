@@ -2015,7 +2015,8 @@ export type ContributionKind =
     )
   | "settings"
   | "profiles"
-  | "suggestions";
+  | "suggestions"
+  | "workflows";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ProjectId".
@@ -2640,6 +2641,22 @@ export type ExprOp = "path" | "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "and" | 
  * via the `definition` "ExprProblem".
  */
 export type ExprProblem = "operator" | "shape" | "nodes" | "depth" | "path" | "liveSource";
+/**
+ * What is wrong with a workflow expression at static validation.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExprProblem2".
+ */
+export type ExprProblem2 =
+  | "template"
+  | "operator"
+  | "shape"
+  | "nestedComparison"
+  | "ref"
+  | "unknownParam"
+  | "stepOrder"
+  | "unknownOutput"
+  | "typeMismatch";
 /**
  * A host-API feature id, `<area>:<name>` (`kind:commands`, `call:media.pcm`). It decodes from
  * any string so a manifest's `requires` reports a bad entry at its index
@@ -3559,6 +3576,14 @@ export type OriginalState = "ok" | "missing" | "link" | "cloudOnly" | "escapes" 
  */
 export type Os = "linux" | "macos" | "windows";
 /**
+ * The typed id kind a workflow step output may carry (fc §3.9, plan 8L Decision 10): only
+ * server-resolved ids flow between steps, never free text or arbitrary plugin data.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "OutputIdKind".
+ */
+export type OutputIdKind = "branch" | "item" | "asset" | "job";
+/**
  * Where a parameter lives. An effect's paths are `<kind>.<param>`; on an item they are
  * addressed as `effects.<fx>.<param>`.
  *
@@ -4199,6 +4224,34 @@ export type WorkerScope =
        */
       write?: string[];
     };
+/**
+ * A workflow argument expression (fc §3.9, Decision 9): a JSON literal (no `${...}` templates), `{"$ref": "params.<name>" | "steps.<i>.<output>"}`, or a flat comparison `{"$eq"|"$ne"|"$lt"|"$le"|"$gt"|"$ge": [a, b]}` of two atoms.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WorkflowExpr".
+ */
+export type WorkflowExpr = unknown;
+/**
+ * Which branch a triggered workflow run branches from (plan 8L Decision 13).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WorkflowTriggerBase".
+ */
+export type WorkflowTriggerBase = "event" | "main";
+/**
+ * Closed operator keys of a workflow expression object (Decision 9).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WorkflowExprOp".
+ */
+export type WorkflowExprOp = "$ref" | "$eq" | "$ne" | "$lt" | "$le" | "$gt" | "$ge";
+/**
+ * What happens when a workflow step fails (`on.fail`, default `stop`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WorkflowFailPolicy".
+ */
+export type WorkflowFailPolicy = "stop" | "continue";
 
 export interface FinCore {
   [k: string]: unknown;
@@ -18413,6 +18466,89 @@ export interface WorkerInput {
    * A private temporary directory (read and write).
    */
   tmp: string;
+}
+/**
+ * One declarative workflow contribution (`contributes.workflows[]`, fc §3.9).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WorkflowContribution".
+ */
+export interface WorkflowContribution {
+  /**
+   * `[a-z0-9][a-z0-9-]{0,63}`, unique in the pack.
+   */
+  name: string;
+  params: SchemaSubset;
+  /**
+   * Ordered sequence of 1 to 32 steps.
+   */
+  steps: WorkflowStep[];
+  /**
+   * A message key in the `en` catalogue.
+   */
+  title: string;
+  /**
+   * Optional automation triggers (human-enabled per project).
+   */
+  triggers?: WorkflowTrigger[];
+}
+/**
+ * One step of a workflow: a server-side kernel command or one of the same plugin's `commands`,
+ * with arguments in the closed JSON expression form.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WorkflowStep".
+ */
+export interface WorkflowStep {
+  /**
+   * Arguments keyed by name; each value is a closed [`WorkflowExpr`].
+   */
+  args?: {
+    [k: string]: WorkflowExpr;
+  };
+  /**
+   * Failure handling (`on.fail: stop | continue`); absent means `stop`.
+   */
+  on?: WorkflowStepOn;
+  /**
+   * Server-side kernel command id or `plugin:<same id>/<command>`.
+   */
+  run: string;
+}
+/**
+ * Step error-handling options (`steps[].on`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WorkflowStepOn".
+ */
+export interface WorkflowStepOn {
+  /**
+   * What happens when a workflow step fails (`on.fail`, default `stop`).
+   */
+  fail?: "stop" | "continue";
+}
+/**
+ * One trigger on a workflow (`triggers[]`, fc §3.9, Decision 13): human-enabled per project,
+ * pinned with `{id, sha256}`, running on a new branch under `local:automation`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WorkflowTrigger".
+ */
+export interface WorkflowTrigger {
+  /**
+   * Base branch policy (`event` default, or `main`; Decision 13).
+   */
+  base?: WorkflowTriggerBase;
+  /**
+   * Event that fires the workflow (`JobDone`, `BranchReady`, or `PostRender`).
+   */
+  event: HookEvent;
+  /**
+   * Optional equality filter on server-resolved event fields (e.g. `{"kind": "media.proxy"}`).
+   */
+  match?: {
+    [k: string]: unknown;
+  };
 }
 /**
  * The branches a write may change, by branch id (`br<n>`, `main`). The default guards

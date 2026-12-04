@@ -550,11 +550,11 @@ fn behaviour_changing_kinds() {
             ContributionKind::UiKeymaps,
             ContributionKind::Profiles,
             ContributionKind::Suggestions,
+            ContributionKind::Workflows,
         ]
     );
     // Agent-facing and behaviour-changing are separate sets.
     assert!(kinds.iter().all(|k| !k.agent_facing()));
-    // `workflows` by name until 8L types it.
     assert!(behaviour_changing_key("workflows"));
     for key in ["profiles", "suggestions", "ui.keymaps", "qaProfiles"] {
         assert!(behaviour_changing_key(key), "{key}");
@@ -562,7 +562,7 @@ fn behaviour_changing_kinds() {
     for key in ["settings", "skills", "ui.themes", "nope"] {
         assert!(!behaviour_changing_key(key), "{key}");
     }
-    assert_eq!(ContributionKind::ALL.len(), 44);
+    assert_eq!(ContributionKind::ALL.len(), 45);
     for (k, key) in [
         (ContributionKind::Settings, "settings"),
         (ContributionKind::Profiles, "profiles"),

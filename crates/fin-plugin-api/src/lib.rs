@@ -39,6 +39,7 @@ pub mod stage_abi;
 /// The argument and slot schema subset, from its leaf crate (audit PLUG-8).
 pub use fin_schema_subset as schema_subset;
 pub mod validate;
+pub mod workflow;
 
 pub use approval::{Approval, Reapproval, reapproval_reasons, requires_reapproval};
 pub use canonical::{CanonicalError, canonical_json, canonical_sha256};
@@ -56,7 +57,9 @@ pub use manifest::{
     HookContribution, IdError, LOCAL_SERVER_PACK, LOCAL_USER_PACK, MANIFEST_FILE,
     MAX_COMMAND_ALIASES, Manifest, ModelFile, ModelRef, Platform, PluginFilter, PluginId,
     PluginKind, ProfileContribution, Publisher, Runtime, SettingContribution, SettingScope,
-    SettingType, SlotContribution, SlotOn, SuggestionContribution, is_command_category,
+    SettingType, SlotContribution, SlotOn, SuggestionContribution, WorkflowContribution,
+    WorkflowFailPolicy, WorkflowStep, WorkflowStepOn, WorkflowTrigger, WorkflowTriggerBase,
+    is_command_category,
 };
 pub use model_info::{ModelChoiceEvent, ModelEvent, ModelInfo, ModelState};
 pub use permission::{

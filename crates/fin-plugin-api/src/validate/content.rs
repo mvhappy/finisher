@@ -79,6 +79,9 @@ pub(super) fn check(
     if eaten.contains(&ContributionKind::FileCommands) {
         super::file_commands::check(m, out);
     }
+    if eaten.contains(&ContributionKind::Workflows) {
+        super::workflows::check(m, out);
+    }
     super::agent_content::check(m, files, &eaten, out);
 }
 

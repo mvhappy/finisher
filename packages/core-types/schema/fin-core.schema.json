@@ -5268,6 +5268,11 @@
           "const": "suggestions",
           "description": "Values and aliases proposed for a person's `user` layer (§3.5, 8I).",
           "type": "string"
+        },
+        {
+          "const": "workflows",
+          "description": "Declarative step sequences over server-side commands (fc §3.9, plan 8L).",
+          "type": "string"
         }
       ]
     },
@@ -8532,6 +8537,56 @@
         {
           "const": "liveSource",
           "description": "A path that is a live source.",
+          "type": "string"
+        }
+      ]
+    },
+    "ExprProblem2": {
+      "description": "What is wrong with a workflow expression at static validation.",
+      "oneOf": [
+        {
+          "const": "template",
+          "description": "String contains a `${...}` template (no string templates).",
+          "type": "string"
+        },
+        {
+          "const": "operator",
+          "description": "Object key is not a closed `$op` (e.g. `$fn`, `$concat`, or plain object key).",
+          "type": "string"
+        },
+        {
+          "const": "shape",
+          "description": "Malformed shape (array, empty object, multiple keys, wrong operand count, non-string `$ref`).",
+          "type": "string"
+        },
+        {
+          "const": "nestedComparison",
+          "description": "Comparison nested inside a comparison (operands must be literals or `$ref`s).",
+          "type": "string"
+        },
+        {
+          "const": "ref",
+          "description": "`$ref` string is not `params.<name>` or `steps.<i>.<output>`.",
+          "type": "string"
+        },
+        {
+          "const": "unknownParam",
+          "description": "`$ref` names an undeclared workflow parameter.",
+          "type": "string"
+        },
+        {
+          "const": "stepOrder",
+          "description": "`$ref` targets the current step or a later step (`i >= current_step`).",
+          "type": "string"
+        },
+        {
+          "const": "unknownOutput",
+          "description": "`$ref` names an output not declared by step `i`.",
+          "type": "string"
+        },
+        {
+          "const": "typeMismatch",
+          "description": "Comparison operands have incompatible types or ordering on non-numbers.",
           "type": "string"
         }
       ]
@@ -20584,6 +20639,16 @@
         "macos",
         "windows",
         "other"
+      ],
+      "type": "string"
+    },
+    "OutputIdKind": {
+      "description": "The typed id kind a workflow step output may carry (fc §3.9, plan 8L Decision 10): only\nserver-resolved ids flow between steps, never free text or arbitrary plugin data.",
+      "enum": [
+        "branch",
+        "item",
+        "asset",
+        "job"
       ],
       "type": "string"
     },
@@ -35644,6 +35709,162 @@
             "helperDir"
           ],
           "type": "object"
+        }
+      ]
+    },
+    "WorkflowContribution": {
+      "additionalProperties": false,
+      "description": "One declarative workflow contribution (`contributes.workflows[]`, fc §3.9).",
+      "properties": {
+        "name": {
+          "description": "`[a-z0-9][a-z0-9-]{0,63}`, unique in the pack.",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/$defs/SchemaSubset"
+        },
+        "steps": {
+          "description": "Ordered sequence of 1 to 32 steps.",
+          "items": {
+            "$ref": "#/$defs/WorkflowStep"
+          },
+          "type": "array"
+        },
+        "title": {
+          "description": "A message key in the `en` catalogue.",
+          "type": "string"
+        },
+        "triggers": {
+          "description": "Optional automation triggers (human-enabled per project).",
+          "items": {
+            "$ref": "#/$defs/WorkflowTrigger"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "title",
+        "params",
+        "steps"
+      ],
+      "type": "object"
+    },
+    "WorkflowExpr": {
+      "description": "A workflow argument expression (fc §3.9, Decision 9): a JSON literal (no `${...}` templates), `{\"$ref\": \"params.<name>\" | \"steps.<i>.<output>\"}`, or a flat comparison `{\"$eq\"|\"$ne\"|\"$lt\"|\"$le\"|\"$gt\"|\"$ge\": [a, b]}` of two atoms."
+    },
+    "WorkflowExprOp": {
+      "description": "Closed operator keys of a workflow expression object (Decision 9).",
+      "enum": [
+        "$ref",
+        "$eq",
+        "$ne",
+        "$lt",
+        "$le",
+        "$gt",
+        "$ge"
+      ],
+      "type": "string"
+    },
+    "WorkflowFailPolicy": {
+      "description": "What happens when a workflow step fails (`on.fail`, default `stop`).",
+      "oneOf": [
+        {
+          "const": "stop",
+          "description": "Stop the workflow run immediately and report `WORKFLOW_STEP_FAILED` (default).",
+          "type": "string"
+        },
+        {
+          "const": "continue",
+          "description": "Record the step failure and continue to the next step.",
+          "type": "string"
+        }
+      ]
+    },
+    "WorkflowStep": {
+      "additionalProperties": false,
+      "description": "One step of a workflow: a server-side kernel command or one of the same plugin's `commands`,\nwith arguments in the closed JSON expression form.",
+      "properties": {
+        "args": {
+          "additionalProperties": {
+            "$ref": "#/$defs/WorkflowExpr"
+          },
+          "default": {},
+          "description": "Arguments keyed by name; each value is a closed [`WorkflowExpr`].",
+          "type": "object"
+        },
+        "on": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/WorkflowStepOn"
+            }
+          ],
+          "description": "Failure handling (`on.fail: stop | continue`); absent means `stop`."
+        },
+        "run": {
+          "description": "Server-side kernel command id or `plugin:<same id>/<command>`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "run"
+      ],
+      "type": "object"
+    },
+    "WorkflowStepOn": {
+      "additionalProperties": false,
+      "description": "Step error-handling options (`steps[].on`).",
+      "properties": {
+        "fail": {
+          "$ref": "#/$defs/WorkflowFailPolicy",
+          "default": "stop"
+        }
+      },
+      "type": "object"
+    },
+    "WorkflowTrigger": {
+      "additionalProperties": false,
+      "description": "One trigger on a workflow (`triggers[]`, fc §3.9, Decision 13): human-enabled per project,\npinned with `{id, sha256}`, running on a new branch under `local:automation`.",
+      "properties": {
+        "base": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/WorkflowTriggerBase"
+            }
+          ],
+          "description": "Base branch policy (`event` default, or `main`; Decision 13)."
+        },
+        "event": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/HookEvent"
+            }
+          ],
+          "description": "Event that fires the workflow (`JobDone`, `BranchReady`, or `PostRender`)."
+        },
+        "match": {
+          "additionalProperties": true,
+          "description": "Optional equality filter on server-resolved event fields (e.g. `{\"kind\": \"media.proxy\"}`).",
+          "type": "object"
+        }
+      },
+      "required": [
+        "event"
+      ],
+      "type": "object"
+    },
+    "WorkflowTriggerBase": {
+      "description": "Which branch a triggered workflow run branches from (plan 8L Decision 13).",
+      "oneOf": [
+        {
+          "const": "event",
+          "description": "The event's branch when it carries one, else `main` (default).",
+          "type": "string"
+        },
+        {
+          "const": "main",
+          "description": "Always `main`'s head at trigger time, ignoring the event's branch.",
+          "type": "string"
         }
       ]
     },

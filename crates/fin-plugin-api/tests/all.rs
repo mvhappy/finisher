@@ -97,3 +97,5 @@ mod validate;
 mod validate_agent_content;
 #[path = "validate_command_text.rs"]
 mod validate_command_text;
+#[path = "workflows.rs"]
+mod workflows;
