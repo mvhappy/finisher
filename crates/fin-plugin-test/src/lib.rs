@@ -72,7 +72,9 @@ impl Profile {
             _ => {
                 return Err(HarnessError::new(
                     "USAGE",
-                    format!("unknown profile {name:?}; the profiles are: command, hook, analyzer, file"),
+                    format!(
+                        "unknown profile {name:?}; the profiles are: command, hook, analyzer, file"
+                    ),
                 ));
             }
         };

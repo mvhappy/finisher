@@ -249,7 +249,9 @@ impl Calls {
             return Answer::violation(
                 e,
                 "permission",
-                format!("called {method} in a file command that has no egress (only a publish has)"),
+                format!(
+                    "called {method} in a file command that has no egress (only a publish has)"
+                ),
             );
         }
         // The params decoded by their type above, so these conversions hold.

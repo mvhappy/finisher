@@ -100,7 +100,10 @@ fn file_profile_runs_import_on_fixture_snapshot() {
     let r = file_profile(ts_tools(), None);
     assert!(r.ok, "{:?}", r.findings);
     let import = &r.file_commands[0];
-    assert_eq!(import.input.as_deref(), Some("sample.srt (application/x-subrip)"));
+    assert_eq!(
+        import.input.as_deref(),
+        Some("sample.srt (application/x-subrip)")
+    );
     let cold = import.cold.as_ref().unwrap();
     assert_eq!((cold.outcome, cold.ops), ("tx", Some(3)));
     // It read the snapshot the run held, through the host call, in its cold run.
@@ -175,14 +178,18 @@ fn file_profile_flags_undeclared_output() {
         ("wrong-direction", vec![("answer", "PLUGIN_OUTPUT_INVALID")]),
         (
             "fetches",
-            vec![("permission", "EGRESS_DENIED"), ("answer", "EGRESS_DENIED")],
+            vec![("answer", "EGRESS_DENIED"), ("permission", "EGRESS_DENIED")],
         ),
         ("ok-export", vec![]),
         ("ok-import", vec![]),
     ];
     for (command, want) in expect {
         assert_eq!(found(&r, command, "cold"), want, "{command}: {shown}");
-        assert_eq!(found(&r, command, "cancel"), [], "{command} cancel: {shown}");
+        assert_eq!(
+            found(&r, command, "cancel"),
+            [],
+            "{command} cancel: {shown}"
+        );
     }
     // The file and the rule are named, never a path.
     let reason = |command: &str| {
@@ -193,11 +200,23 @@ fn file_profile_flags_undeclared_output() {
             .unwrap();
         (f.details["file"].clone(), f.details["reason"].clone())
     };
-    assert_eq!(reason("undeclared-type"), (json!("cue.edl"), json!("extension")));
-    assert_eq!(reason("unlisted-file"), (json!("b.vtt"), json!("undeclared")));
+    assert_eq!(
+        reason("undeclared-type"),
+        (json!("cue.edl"), json!("extension"))
+    );
+    assert_eq!(
+        reason("unlisted-file"),
+        (json!("b.vtt"), json!("undeclared"))
+    );
     assert_eq!(reason("short-file"), (json!("short.vtt"), json!("size")));
-    assert_eq!(reason("missing-file"), (json!("ghost.vtt"), json!("missing")));
-    assert!(!shown.contains("/tmp") && !shown.contains("fin-plugin-test-"), "{shown}");
+    assert_eq!(
+        reason("missing-file"),
+        (json!("ghost.vtt"), json!("missing"))
+    );
+    assert!(
+        !shown.contains("/tmp") && !shown.contains("fin-plugin-test-"),
+        "{shown}"
+    );
 }
 
 #[test]
@@ -211,5 +230,8 @@ fn file_profile_needs_file_commands_and_parses() {
         ..Options::new(echo)
     };
     let e = fin_plugin_test::run(&opts).unwrap_err();
-    assert_eq!((e.code.as_str(), &e.details["profile"]), ("USAGE", &json!("file")));
+    assert_eq!(
+        (e.code.as_str(), &e.details["profile"]),
+        ("USAGE", &json!("file"))
+    );
 }

@@ -100,14 +100,25 @@ fn out_problem(out: &Path, files: &[(String, u64)]) -> Option<(String, &'static 
         .into_iter()
         .flatten()
         .flatten()
-        .map(|e| e.file_name().into_string().unwrap_or_else(|_| "\u{0}".into()))
+        .map(|e| {
+            e.file_name()
+                .into_string()
+                .unwrap_or_else(|_| "\u{0}".into())
+        })
         .filter(|n| !files.iter().any(|(f, _)| f == n))
         .collect();
     extra.sort();
     // A name the plugin chose is shown only when it is a plain one, as the host shows it.
-    extra
-        .first()
-        .map(|n| (if file_name_ok(n) { n.clone() } else { "#out".into() }, "undeclared"))
+    extra.first().map(|n| {
+        (
+            if file_name_ok(n) {
+                n.clone()
+            } else {
+                "#out".into()
+            },
+            "undeclared",
+        )
+    })
 }
 
 /// One file command and what its runs need.
@@ -133,7 +144,14 @@ impl Runner<'_> {
             Ok(d) => d,
             Err(e) => {
                 let details = Value::Object(e.details);
-                let f = finding("answer", &e.code, Some(name), Some(phase), e.message, details);
+                let f = finding(
+                    "answer",
+                    &e.code,
+                    Some(name),
+                    Some(phase),
+                    e.message,
+                    details,
+                );
                 self.findings.push(f);
                 return None;
             }
@@ -142,7 +160,14 @@ impl Runner<'_> {
             Some((media_type, file, text)) => {
                 if let Err(e) = std::fs::write(dirs.input.join(file), text) {
                     let msg = format!("the sample input could not be staged: {e}");
-                    let f = finding("answer", "IO_ERROR", Some(name), Some(phase), msg, Value::Null);
+                    let f = finding(
+                        "answer",
+                        "IO_ERROR",
+                        Some(name),
+                        Some(phase),
+                        msg,
+                        Value::Null,
+                    );
                     self.findings.push(f);
                     return None;
                 }
@@ -255,7 +280,14 @@ impl Runner<'_> {
         };
         if phase == "cancel" && r.after_cancel_ms.is_some() {
             let msg = format!("{name} answered a result after its cancel");
-            let f = finding("cancel", "JOB_NOT_CANCELLED", Some(name), Some(phase), msg, Value::Null);
+            let f = finding(
+                "cancel",
+                "JOB_NOT_CANCELLED",
+                Some(name),
+                Some(phase),
+                msg,
+                Value::Null,
+            );
             self.findings.push(f);
             return summary;
         }
@@ -265,11 +297,21 @@ impl Runner<'_> {
             Err(e) => {
                 summary.outcome = "invalid";
                 summary.code = Some(e.code.clone());
-                let check = if e.code == "FILE_OUTPUT_INVALID" { "output" } else { "protocol" };
+                let check = if e.code == "FILE_OUTPUT_INVALID" {
+                    "output"
+                } else {
+                    "protocol"
+                };
                 let msg = format!("{name}'s result is refused: {}", e.message);
                 let details = Value::Object(e.details);
-                self.findings
-                    .push(finding(check, &e.code, Some(name), Some(phase), msg, details));
+                self.findings.push(finding(
+                    check,
+                    &e.code,
+                    Some(name),
+                    Some(phase),
+                    msg,
+                    details,
+                ));
                 return summary;
             }
         };
@@ -284,9 +326,19 @@ impl Runner<'_> {
                 if let Some((code, message, details)) =
                     self.judge.tx_problem(name, true, &v["tx"]["ops"], ops)
                 {
-                    let check = if code == "PLUGIN_PERMISSION_DENIED" { "permission" } else { "ops" };
-                    self.findings
-                        .push(finding(check, code, Some(name), Some(phase), message, details));
+                    let check = if code == "PLUGIN_PERMISSION_DENIED" {
+                        "permission"
+                    } else {
+                        "ops"
+                    };
+                    self.findings.push(finding(
+                        check,
+                        code,
+                        Some(name),
+                        Some(phase),
+                        message,
+                        details,
+                    ));
                 }
             }
             FileResult::Export { files: declared } => {
@@ -344,9 +396,16 @@ pub fn run(plugin: &Plugin, snapshot: &Snapshot) -> Result<Report, HarnessError>
             cancel: None,
             files: Vec::new(),
         };
-        let mut skip = |runner: &mut Runner<'_>, report: &mut FileCommandReport, why: String| {
+        let skip = |runner: &mut Runner<'_>, report: &mut FileCommandReport, why: String| {
             report.skipped = Some(format!("{why}: not run"));
-            let f = finding("args", "FILE_NOT_RUN", Some(&c.name), None, format!("{} was not tested: {why}", c.name), Value::Null);
+            let f = finding(
+                "args",
+                "FILE_NOT_RUN",
+                Some(&c.name),
+                None,
+                format!("{} was not tested: {why}", c.name),
+                Value::Null,
+            );
             runner.findings.push(f);
         };
         if c.direction == FileDirection::Publish {
@@ -443,13 +502,25 @@ mod tests {
         let a = |bytes| vec![("a.vtt".to_string(), bytes)];
         assert_eq!(out_problem(dir.path(), &a(5)), None);
         // Each rule, against a fixture that breaks exactly it.
-        assert_eq!(out_problem(dir.path(), &a(4)), Some(("a.vtt".into(), "size")));
+        assert_eq!(
+            out_problem(dir.path(), &a(4)),
+            Some(("a.vtt".into(), "size"))
+        );
         let ghost = vec![("ghost.vtt".to_string(), 1)];
-        assert_eq!(out_problem(dir.path(), &ghost), Some(("ghost.vtt".into(), "missing")));
-        assert_eq!(out_problem(dir.path(), &[]), Some(("a.vtt".into(), "undeclared")));
+        assert_eq!(
+            out_problem(dir.path(), &ghost),
+            Some(("ghost.vtt".into(), "missing"))
+        );
+        assert_eq!(
+            out_problem(dir.path(), &[]),
+            Some(("a.vtt".into(), "undeclared"))
+        );
         std::fs::create_dir(dir.path().join("dir.vtt")).unwrap();
         let d = vec![("dir.vtt".to_string(), 0)];
-        assert_eq!(out_problem(dir.path(), &d), Some(("dir.vtt".into(), "notRegular")));
+        assert_eq!(
+            out_problem(dir.path(), &d),
+            Some(("dir.vtt".into(), "notRegular"))
+        );
     }
 
     #[cfg(unix)]
@@ -461,14 +532,20 @@ mod tests {
         assert_eq!(out_problem(dir.path(), &l), Some(("l.vtt".into(), "link")));
         std::fs::hard_link(dir.path().join("a.vtt"), dir.path().join("h.vtt")).unwrap();
         let h = vec![("h.vtt".to_string(), 5)];
-        assert_eq!(out_problem(dir.path(), &h), Some(("h.vtt".into(), "linked")));
+        assert_eq!(
+            out_problem(dir.path(), &h),
+            Some(("h.vtt".into(), "linked"))
+        );
     }
 
     #[test]
     fn a_name_that_is_not_plain_is_not_echoed() {
         let dir = out_with(&[("ok.vtt", "x"), ("bad name.vtt", "y")]);
         let ok = vec![("ok.vtt".to_string(), 1)];
-        assert_eq!(out_problem(dir.path(), &ok), Some(("#out".into(), "undeclared")));
+        assert_eq!(
+            out_problem(dir.path(), &ok),
+            Some(("#out".into(), "undeclared"))
+        );
     }
 
     #[test]
