@@ -24,6 +24,9 @@ export type FileGot = { readonly absent: true } | { readonly error: string } | {
 
 /** Not following a FIFO into a blocking open (0 where the platform has no such flag). */
 const NONBLOCK = constants.O_NONBLOCK ?? 0;
+// Windows has no `O_NOFOLLOW` (0): every no-follow open below is emulated there as `media/no-follow.ts`
+// does: `lstat` (no link, a regular file), open, then the descriptor's `(dev, ino)` against a fresh
+// `lstat`. A link swapped in between the first `lstat` and the open is opened but never read.
 const NOFOLLOW = constants.O_NOFOLLOW ?? 0;
 
 const codeOf = (e: unknown): unknown => (e as { code?: unknown } | null)?.code;
