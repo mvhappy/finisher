@@ -28,7 +28,7 @@ import type { Enablement } from "../../customise/offered.ts";
 
 export interface PluginCommandsService {
   readonly registry: CommandRegistry;
-  readonly host: Pick<PluginHost, "rightsOf" | "calls" | "reach" | "rootsOf" | "stageReach">;
+  readonly host: Pick<PluginHost, "rightsOf" | "calls" | "reach" | "rootsOf" | "stageReach" | "uiDocuments">;
   readonly engine: Pick<JobEngine, "submit" | "wait" | "cancel">;
   /** The journal's `plugin.command` (Task 15). */
   readonly onRun?: (e: CommandRunEvent) => void;
@@ -55,8 +55,8 @@ export interface CommandHandlerDeps {
   readonly data?: CommandDataDeps;
   /** What a project offers (8I Task 11a, `customise/offered.ts`); absent: nothing is narrowed. */
   readonly offer?: {
-    /** Whether `projectId` offers each plugin, its project file read from `dir` (the captured folder). */
-    readonly offered: (projectId: string, dir: string | undefined) => Effect.Effect<Offered, FinError>;
+    /** Whether `projectId` (none: the server, `managed` alone) offers each plugin, its project file read from `dir` (the captured folder). */
+    readonly offered: (projectId: string | undefined, dir: string | undefined) => Effect.Effect<Offered, FinError>;
     readonly check: (projectId: string, pluginId: string) => Effect.Effect<void, FinError>;
   };
   /** The project's folder the chain captured for the call (`RuleFacts.projectDirs`). */
@@ -102,10 +102,11 @@ export function commandHandlers(d: CommandHandlerDeps) {
           const p = principalOf(options);
           if (d.service === undefined || p === undefined) return Effect.fail(unavailable());
           const all = d.service.registry.list(p);
-          // A project's list (8I Task 11a): only the plugins it offers, with that list's digest.
+          // A project's list (8I Task 11a): only the plugins it offers, with that list's digest;
+          // without a project, those `managed` does not forbid (Task 11b).
           const offer = d.offer;
-          if (projectId === undefined || offer === undefined) return all;
-          return Effect.flatMap(offer.offered(projectId, d.authorizedDir?.(options, projectId)), (offered) => Effect.map(all, (list) => offeredCommands(list, offered, commandsDigest)));
+          if (offer === undefined) return all;
+          return Effect.flatMap(offer.offered(projectId, projectId === undefined ? undefined : d.authorizedDir?.(options, projectId)), (offered) => Effect.map(all, (list) => offeredCommands(list, offered, commandsDigest)));
         }),
       ),
     "plugin.command.run": (req: PluginCommandRunRequest, options: object) =>
@@ -137,11 +138,11 @@ export function serverPluginCommands(d: { readonly serverData: string; readonly 
   };
 }
 
-/** The offer as the command handlers ask it: the list from the captured folder (`projectReach`), a run from the open one (`project`). */
+/** The offer as the command handlers ask it, for the `commands` kind (Task 11c): the list from the captured folder (`projectReach`), a run from the open one (`project`). */
 function offerOf(e: Enablement): NonNullable<CommandHandlerDeps["offer"]> {
   return {
-    offered: (projectId, dir) => Effect.map(e.offer(projectId, { captured: dir }), (o) => o.offered),
-    check: (projectId, pluginId) => e.check(projectId, pluginId, "open"),
+    offered: (projectId, dir) => Effect.map(e.offer(projectId, { captured: dir }), (o) => (id: string) => o.offeredKind(id, "commands")),
+    check: (projectId, pluginId) => e.check(projectId, pluginId, "open", "commands"),
   };
 }
 

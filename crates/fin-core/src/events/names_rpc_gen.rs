@@ -173,6 +173,8 @@ pub(super) const RPC_METHOD_NAMES: &[&str] = &[
     "plugin.remove",
     "plugin.search",
     "plugin.suggest",
+    "plugin.ui.contributions",
+    "plugin.ui.render",
     "presence.subscribe",
     "presence.update",
     "project.acknowledgeRewind",

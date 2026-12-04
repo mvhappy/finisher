@@ -1,6 +1,6 @@
 // `JobDone` (7F plan Task 8, Decision 18; spec §9.1) from the job engine's `onDone`: one
 // observe-only event per finished job, `match` tested against the job kind, the project's own
-// hooks only (a job of no project: the server layers only), never for a `plugin.hook` job (recursion) nor for a job a hook's own
+// hooks only (a job of no project: the server layers only), never for a `plugin.hook` job (recursion) or a `plugin.ui` render (8K Task 8) nor for a job a hook's own
 // credential submitted; `PreRender`/`PostRender` are no longer inert (6E Task 14: the
 // `media.render` RPC and kind fire them, never `JobDone`'s listener). A real job engine (the test kinds) and a real hook engine (the fake hook,
 // `direct`).
@@ -144,6 +144,18 @@ describe("JobDone (Decision 18)", () => {
     // A `plugin.hook` job's end, as the engine would hand it over (the kind is Task 10's).
     expect(PLUGIN_HOOK_KIND).toBe("plugin.hook");
     r.listener({ ...done, kind: PLUGIN_HOOK_KIND, family: "plugin" });
+    await r.hooks.settled();
+    expect(r.hooks.stats().events.JobDone.runs).toBe(1);
+  });
+
+  test("surface_render_jobs_fire_no_job_done: a plugin.ui render's end runs no hook (fc U7: a surface reaches no egress, a hook's included)", async () => {
+    const r = await rig();
+    user(r, [hook("all", "JobDone", [])]);
+    const done = await r.jobs.runJob("test.echo", { value: 1 }, { project: "p1" });
+    await r.hooks.settled();
+    expect(r.hooks.stats().events.JobDone.runs).toBe(1);
+    // A `plugin.ui` job's end (8K Task 8): its outcome is the `plugin.ui` journal row's, never a hook's.
+    r.listener({ ...done, kind: "plugin.ui", family: "plugin" });
     await r.hooks.settled();
     expect(r.hooks.stats().events.JobDone.runs).toBe(1);
   });

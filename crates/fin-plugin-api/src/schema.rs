@@ -51,6 +51,11 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<protocol::PluginCommandRunRequest>();
     g.subschema_for::<protocol::CommandOutcome>();
     g.subschema_for::<protocol::PluginCommandRunResult>();
+    // 8K Task 8: the `plugin.ui` v1 params and answer, and `plugin.ui.render`.
+    g.subschema_for::<protocol::UiRender>();
+    g.subschema_for::<protocol::UiRenderOut>();
+    g.subschema_for::<protocol::PluginUiRenderRequest>();
+    g.subschema_for::<protocol::PluginUiRenderResult>();
     // 8L Task 7: the file commands' client RPCs.
     g.subschema_for::<protocol::PluginFileInfo>();
     g.subschema_for::<protocol::PluginFileList>();
@@ -170,6 +175,7 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<crate::manifest::ui::zones::LayoutFallbackReason>();
     g.subschema_for::<crate::manifest::ui::selection::UiSelectionRequest>();
     g.subschema_for::<crate::manifest::ui::selection::UiSelection>();
+    g.subschema_for::<crate::manifest::ui::served::PluginUiContributions>();
     g.subschema_for::<crate::validate::ui::contrast::ContrastIssue>();
     g.subschema_for::<crate::validate::ui::contrast::LowContrastWarning>();
     // 8K Task 5: command placement/audience enums and menus, keybindings, keymaps.

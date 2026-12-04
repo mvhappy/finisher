@@ -697,18 +697,42 @@ fn failed_intra_clip_keeps_the_session_limit() {
 
 #[test]
 fn refused_intra_clip_leaves_the_report_final() {
-    // An intra-only clip whose session does not open (a refused property, a transient status
-    // to the open-failure rule) is the encoder's answer: listed without all-intra, and the
-    // report stays final (#1018 final review O1). Only a deadline miss makes it provisional.
+    // An intra-only clip whose session does not open for a definite reason (the open-failure
+    // rule) is the encoder's answer: listed without all-intra, and the report stays final
+    // (#1018 final review O1).
     let fake = (FakeEncoderBackend::new("mf-hw", true, &[H264]))
         .honouring_intra()
-        .intra_behaving(EncodeBehaviour::FailOpen)
+        .intra_behaving(EncodeBehaviour::UnsupportedOpen)
         .session_limit(2);
     let r = probe_of(vec![fake.arc()]);
     assert!(r.excluded.is_empty(), "{:?}", r.excluded);
     let e = &r.encoders[0];
     assert_eq!((e.intra_only, e.intra_fps), (false, None), "{e:?}");
     assert!(!r.provisional);
+}
+
+#[test]
+fn a_busy_intra_clip_leaves_the_report_provisional() {
+    // #1018 (owner decision 2026-12-03): an intra-only clip whose session does not open for a
+    // transient reason (VideoToolbox's -12900 on `quality` under contention) is retried once,
+    // alone; failing again, the encoder stays listed (its clip passed) without all-intra, and
+    // the report is provisional, so the false all-intra answer is not kept and a later probe
+    // asks again.
+    let vt = (FakeEncoderBackend::new("videotoolbox", true, &[H264]))
+        .honouring_intra()
+        .intra_behaving(EncodeBehaviour::BusyOpen)
+        .session_limit(3);
+    let vt = vt.arc();
+    let r = probe_of(vec![vt.clone()]);
+    assert!(r.excluded.is_empty(), "{:?}", r.excluded);
+    // The clip, the intra-only clip beside it and once more alone (its retry), then the count:
+    // three sessions and the open that finds the limit.
+    assert_eq!(vt.attempts.load(Ordering::SeqCst), 1 + 2 + 4, "one retry");
+    let e = &r.encoders[0];
+    assert!(e.hw && e.session_limit == Some(3), "{e:?}");
+    assert_eq!((e.intra_only, e.intra_fps), (false, None), "{e:?}");
+    assert_eq!(rows(&r, H264)[0].encode, CapLevel::Hw);
+    assert!(r.provisional, "{r:?}");
 }
 
 /// A fake AV1 platform decoder (VideoToolbox's name and class) beside dav1d, and SVT-AV1 to

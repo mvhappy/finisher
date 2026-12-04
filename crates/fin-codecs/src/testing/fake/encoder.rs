@@ -36,6 +36,9 @@ pub enum EncodeBehaviour {
     /// `open` fails as VideoToolbox does with no encoder for the codec:
     /// `CODEC_UNAVAILABLE {status: -12908}` (`kVTCouldNotFindVideoEncoderErr`), a definite failure.
     UnsupportedOpen,
+    /// `open` fails as VideoToolbox's did under contention (#1018 c16810):
+    /// `ENCODE_FAILED {reason: property, property: quality, status: -12900}`, a transient failure.
+    BusyOpen,
     /// `open` blocks for good.
     HangOpen,
     /// Frames come out in B-frame order, two by two: frame `2k + 1` (dts `2k`) before frame
@@ -380,7 +383,12 @@ impl EncoderBackend for FakeEncoderBackend {
             n.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
                 .is_err()
         });
-        if self.behaviour == EncodeBehaviour::UnsupportedOpen {
+        // An intra-only session opens as its own behaviour says, when one is set.
+        let opens_as = match self.intra_behaviour {
+            Some(b) if cfg.gop.intra_only => b,
+            _ => self.behaviour,
+        };
+        if opens_as == EncodeBehaviour::UnsupportedOpen {
             return Err(
                 CoreError::new("CODEC_UNAVAILABLE", "no encoder for the codec")
                     .with_details(json!({ "backend": self.name, "status": -12908 })),
@@ -388,7 +396,8 @@ impl EncoderBackend for FakeEncoderBackend {
         }
         let busy = (self.fail_open_first)
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
-            .is_ok();
+            .is_ok()
+            || opens_as == EncodeBehaviour::BusyOpen;
         if busy {
             return Err(
                 CoreError::new("ENCODE_FAILED", "refused the configuration").with_details(json!({
@@ -397,9 +406,7 @@ impl EncoderBackend for FakeEncoderBackend {
                 })),
             );
         }
-        let intra_open_fails =
-            cfg.gop.intra_only && self.intra_behaviour == Some(EncodeBehaviour::FailOpen);
-        if self.behaviour == EncodeBehaviour::FailOpen || intra_open_fails || taken {
+        if opens_as == EncodeBehaviour::FailOpen || taken {
             return Err(
                 CoreError::new("ENCODE_FAILED", "the fake encoder did not open")
                     .with_details(json!({ "backend": self.name })),

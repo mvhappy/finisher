@@ -20,4 +20,6 @@ export const PLUGIN_PAYLOADS: { readonly [T in Extract<FinRpcTag, `plugin.${stri
   "plugin.file.run": { projectId: P, name: "plugin:@acme/tools/import-srt", from: "subs.srt", args: {} },
   "plugin.project.set": { projectId: P, id: "@acme/pack", enabled: false },
   "plugin.project.list": { projectId: P },
+  "plugin.ui.contributions": { projectId: P },
+  "plugin.ui.render": { projectId: P, plugin: "@acme/pack", surface: "takes" },
 };

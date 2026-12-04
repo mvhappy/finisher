@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { FinIndex, pathValues, runFinTool, type SessionEnv, STDOUT_MAX } from "../src/agent/builtin/fin-tool.ts";
 import { builtinEnvironment } from "../src/agent/builtin/environment.ts";
 import { builtinTools, isWrite, systemHash } from "../src/agent/builtin/tools.ts";
@@ -136,9 +136,21 @@ describe.skipIf(!posix)("fin tool", () => {
   test("timeout_kills_tree", async () => {
     const fin = fakeFin();
     const pidFile = join(tmp, "child.pid");
-    const r = await runFinTool({ callId: CALL, argv: ["spawn", pidFile] }, env(fin, { timeoutMs: 400 }));
+    // The timeout fires only once `fin` has started its child (#1108): on a loaded host a real
+    // 400 ms timer could kill `fin` before it wrote `child.pid`, leaving no tree to check.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let child: number;
+    let r: Awaited<ReturnType<typeof runFinTool>>;
+    try {
+      const running = runFinTool({ callId: CALL, argv: ["spawn", pidFile] }, env(fin, { timeoutMs: 400 }));
+      while (!existsSync(pidFile) || readFileSync(pidFile, "utf8") === "") await new Promise((res) => setImmediate(res));
+      child = Number(readFileSync(pidFile, "utf8"));
+      vi.advanceTimersByTime(400);
+      r = await running;
+    } finally {
+      vi.useRealTimers();
+    }
     expect(r).toMatchObject({ ok: false, output: { error: { code: "TOOL_TIMEOUT" } } });
-    const child = Number(readFileSync(pidFile, "utf8"));
     const t0 = Date.now();
     while (alive(child) && Date.now() - t0 < 3000) await new Promise((res) => setTimeout(res, 20));
     expect(alive(child)).toBe(false);

@@ -861,3 +861,240 @@ fn a_substituted_temp_is_not_published() {
         "nothing published under the content name"
     );
 }
+
+/// The Windows rows of the link refusals (#1104): a junction or a directory symbolic link at
+/// `sources`, swapped in during placement or met by the sweep, is opened as itself
+/// (`FILE_OPEN_REPARSE_POINT`) and refused; and a case-only name difference on NTFS's
+/// case-insensitive default. Build-checked on Linux with `--target x86_64-pc-windows-gnu`.
+#[cfg(windows)]
+mod windows {
+    use std::fs::{self, OpenOptions};
+    use std::io;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use std::path::Path;
+    use std::time::{Duration, SystemTime};
+
+    use fin_probe::ingest_place::{hooks, sweep_temps};
+    use windows_sys::Win32::Foundation::ERROR_PRIVILEGE_NOT_HELD;
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+
+    use super::{Fixture, fixture, hex16, media, reason, temp_name};
+
+    const FSCTL_SET_REPARSE_POINT: u32 = 0x0009_00A4;
+    const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+    /// Makes `link` (a new folder) a junction (a mount point) to the folder `target` (absolute),
+    /// by `FSCTL_SET_REPARSE_POINT`: no privilege needed.
+    fn junction(link: &Path, target: &Path) -> io::Result<()> {
+        fs::create_dir(link)?;
+        let target = target.to_str().expect("a UTF-8 temp path");
+        let subst: Vec<u16> = format!(r"\??\{target}").encode_utf16().collect();
+        let print: Vec<u16> = target.encode_utf16().collect();
+        // MountPointReparseBuffer: the substitute and print names' offsets and lengths (bytes),
+        // then both names, each NUL-terminated.
+        let (sl, pl) = (subst.len() * 2, print.len() * 2);
+        let mut names = subst;
+        names.push(0);
+        names.extend_from_slice(&print);
+        names.push(0);
+        let data_len = 8 + names.len() * 2;
+        let mut buf = Vec::with_capacity(8 + data_len);
+        buf.extend_from_slice(&IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes());
+        buf.extend_from_slice(&u16::try_from(data_len).unwrap().to_le_bytes());
+        buf.extend_from_slice(&0u16.to_le_bytes());
+        for v in [0, sl, sl + 2, pl] {
+            buf.extend_from_slice(&u16::try_from(v).unwrap().to_le_bytes());
+        }
+        for u in names {
+            buf.extend_from_slice(&u.to_le_bytes());
+        }
+        let dir = OpenOptions::new()
+            .access_mode(GENERIC_WRITE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(link)?;
+        let mut got = 0u32;
+        // SAFETY: a live folder handle and an input buffer of the length given; no output.
+        let ok = unsafe {
+            DeviceIoControl(
+                dir.as_raw_handle(),
+                FSCTL_SET_REPARSE_POINT,
+                buf.as_ptr().cast(),
+                u32::try_from(buf.len()).unwrap(),
+                std::ptr::null_mut(),
+                0,
+                &mut got,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    /// A directory symbolic link at `link` to `target`. It needs Developer Mode or an elevated
+    /// token: without either the test fails here, loudly, rather than passing untested.
+    fn dir_symlink(link: &Path, target: &Path) {
+        match std::os::windows::fs::symlink_dir(target, link) {
+            Ok(()) => {}
+            Err(e) if e.raw_os_error() == Some(ERROR_PRIVILEGE_NOT_HELD as i32) => panic!(
+                "a directory symlink needs Developer Mode or an elevated shell on this host \
+                 (ERROR_PRIVILEGE_NOT_HELD): turn Developer Mode on and run again"
+            ),
+            Err(e) => panic!("symlink_dir {}: {e}", link.display()),
+        }
+    }
+
+    fn victim(f: &Fixture) -> std::path::PathBuf {
+        let v = f.stage.parent().unwrap().join("victim");
+        fs::create_dir(&v).unwrap();
+        v
+    }
+
+    /// A link of either kind at `sources` refuses the placement before anything moves.
+    fn linked_sources_refused(link: fn(&Path, &Path)) {
+        let f = fixture();
+        let victim = victim(&f);
+        link(&f.sources(), &victim);
+        let e = f.place(&media(1000, 40), "a.mp4").unwrap_err();
+        assert_eq!(e.code, "INGEST_PLACE_REFUSED");
+        assert_eq!(reason(&e), "symlink");
+        assert_eq!(fs::read_dir(&victim).unwrap().count(), 0);
+        assert!(f.stage.join("data").exists(), "nothing moved");
+    }
+
+    #[test]
+    fn sources_junction_refused() {
+        linked_sources_refused(|l, t| junction(l, t).unwrap());
+    }
+
+    #[test]
+    fn sources_dir_symlink_refused() {
+        linked_sources_refused(dir_symlink);
+    }
+
+    /// `sources` swapped for a junction after the root is opened, before `sources` is reached:
+    /// refused, and nothing lands where the junction leads.
+    #[test]
+    fn ancestor_swapped_for_junction_refused() {
+        let f = fixture();
+        fs::create_dir(f.sources()).unwrap();
+        let victim = victim(&f);
+        let (sources, moved, v) = (f.sources(), f.root.join("sources.old"), victim.clone());
+        // Nothing holds `sources` yet (only the root is open), so the swap must succeed: the hook
+        // runs on this thread, and a failed swap fails the test.
+        hooks::after_root_open(move || {
+            fs::rename(&sources, &moved).expect("rename the unheld sources");
+            junction(&sources, &v).expect("junction at sources");
+            eprintln!("ancestor_swapped_for_junction_refused: swap Ok");
+        });
+        let e = f.place(&media(1000, 41), "a.mp4").unwrap_err();
+        assert_eq!(e.code, "INGEST_PLACE_REFUSED");
+        assert_eq!(reason(&e), "symlink");
+        assert_eq!(fs::read_dir(&victim).unwrap().count(), 0);
+        assert!(f.stage.join("data").exists(), "nothing moved");
+    }
+
+    /// `sources` swapped for a junction once the temporary is in it. The defence that fires on
+    /// Windows is the hold: placement keeps `sources` and the temporary open, and Windows
+    /// refuses to rename a folder with handles open beneath it (measured on Windows 11:
+    /// `ERROR_ACCESS_DENIED`), so the file lands in the real `sources`. Were the rename ever
+    /// allowed, the place still goes through the open `sources` handle: the file lands in the
+    /// moved folder, or the place is refused, and never where the junction leads. The swap
+    /// before `sources` is opened is `ancestor_swapped_for_junction_refused`.
+    #[test]
+    fn swapped_sources_junction_cannot_redirect() {
+        use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
+        let f = fixture();
+        fs::create_dir(f.sources()).unwrap();
+        let victim = victim(&f);
+        let (sources, moved, v) = (f.sources(), f.root.join("sources.old"), victim.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        hooks::before_place(move || {
+            let renamed = fs::rename(&sources, &moved);
+            if renamed.is_ok() {
+                junction(&sources, &v).unwrap();
+            }
+            tx.send(renamed).unwrap();
+        });
+        let bytes = media(5000, 42);
+        let placed = f.place(&bytes, "a.mp4");
+        let renamed = rx.recv().unwrap();
+        assert_eq!(
+            fs::read_dir(&victim).unwrap().count(),
+            0,
+            "the victim is untouched"
+        );
+        match renamed {
+            Err(e) => {
+                let held = [ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION].map(|c| c as i32);
+                assert!(
+                    e.raw_os_error().is_some_and(|c| held.contains(&c)),
+                    "the swap failed, not because the folder is held: {e}"
+                );
+                let p = placed.unwrap();
+                assert!(p.created);
+                assert_eq!(fs::read(f.sources().join(p.name)).unwrap(), bytes);
+            }
+            Ok(()) => match placed {
+                Ok(p) => assert_eq!(
+                    fs::read(f.root.join("sources.old").join(p.name)).unwrap(),
+                    bytes,
+                    "placed through the held handle, in the moved folder"
+                ),
+                Err(e) => assert_eq!(e.code, "INGEST_PLACE_REFUSED", "{e:?}"),
+            },
+        }
+    }
+
+    /// The sweep refuses a junction at `sources` and removes nothing where it leads.
+    #[test]
+    fn sweep_does_not_follow_a_junctioned_sources() {
+        let f = fixture();
+        let victim = victim(&f);
+        let t = temp_name();
+        fs::write(victim.join(&t), b"x").unwrap();
+        let file = OpenOptions::new()
+            .write(true)
+            .open(victim.join(&t))
+            .unwrap();
+        file.set_modified(SystemTime::now() - Duration::from_secs(3600))
+            .unwrap();
+        drop(file);
+        junction(&f.sources(), &victim).unwrap();
+        let e = sweep_temps(&f.root, f.expect, &[]).unwrap_err();
+        assert_eq!(e.code, "INGEST_PLACE_REFUSED");
+        assert_eq!(reason(&e), "symlink");
+        assert!(victim.join(&t).exists());
+    }
+
+    /// NTFS by default compares names without case: the same bytes under a case variant of the
+    /// short name are reused under the spelling on disk; other bytes there take the full-hash
+    /// name.
+    #[test]
+    fn case_only_name_difference_ntfs() {
+        let f = fixture();
+        let bytes = media(2000, 43);
+        let upper = format!("CLIP-{}.MP4", hex16(&bytes).to_uppercase());
+        fs::create_dir(f.sources()).unwrap();
+        fs::write(f.sources().join(&upper), &bytes).unwrap();
+        let same = f.place_as("a", &bytes, "clip.mp4").unwrap();
+        assert_eq!((same.name.as_str(), same.created), (upper.as_str(), false));
+        let other = media(2000, 44);
+        let other_upper = format!("CLIP-{}.MP4", hex16(&other).to_uppercase());
+        fs::write(f.sources().join(&other_upper), b"not these bytes").unwrap();
+        let full = f.place_as("b", &other, "clip.mp4").unwrap();
+        assert_eq!(
+            full.name,
+            format!("clip-{}.mp4", blake3::hash(&other).to_hex())
+        );
+        assert!(full.created);
+        let mut want = vec![full.name, other_upper, upper];
+        want.sort();
+        assert_eq!(f.listed(), want);
+    }
+}

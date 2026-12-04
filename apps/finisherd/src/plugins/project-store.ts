@@ -1,6 +1,7 @@
 // A person's own per-project switch of a plugin (8I Task 11a, fc §4.6): the only module that
 // touches `plugin_project` (plugins 0014, registered by `tables.ts`). Read by the enablement
-// (`customise/offered.ts`) and written by `plugin.project.set` (`project-handlers.ts`).
+// (`customise/offered.ts`) and the hook stops (`customise/hook-stops.ts`, Task 11b), and written by
+// `plugin.project.set` (`project-handlers.ts`).
 import type { ControlStore } from "../control/db.ts";
 
 /** The person's record for `pluginId` in a project. */
@@ -37,6 +38,12 @@ export class PluginProjects {
       .prepare("INSERT INTO plugin_project (projectId, pluginId, enabled, by, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (projectId, pluginId) DO UPDATE SET enabled = excluded.enabled, by = excluded.by, at = excluded.at")
       .run(projectId, pluginId, enabled ? 1 : 0, by, at);
     return { pluginId, enabled, by, at };
+  }
+
+  /** The record of `pluginId` in `projectId`, if any. */
+  get(projectId: string, pluginId: string): PersonSwitch | undefined {
+    const r = this.#control.db.prepare("SELECT pluginId, enabled, by, at FROM plugin_project WHERE projectId = ? AND pluginId = ?").get(projectId, pluginId) as unknown as Row | undefined;
+    return r === undefined ? undefined : switchOf(r);
   }
 
   /** Every record of `projectId`, by plugin id. */

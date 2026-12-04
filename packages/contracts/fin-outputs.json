@@ -23971,6 +23971,9 @@
               "$ref": "#/$defs/PluginFileEvent"
             },
             {
+              "$ref": "#/$defs/PluginUiEvent"
+            },
+            {
               "$ref": "#/$defs/AnalysisRun"
             },
             {
@@ -29364,6 +29367,45 @@
             "stderrDropped"
           ],
           "type": "object"
+        },
+        "PluginUiEvent": {
+          "description": "`plugin.ui`: one render of a plugin surface (`ui.render`).",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/Code"
+            },
+            "micros": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "outcome": {
+              "$ref": "#/$defs/PluginUiOutcome"
+            },
+            "plugin": {
+              "$ref": "#/$defs/PluginRef"
+            },
+            "surface": {
+              "$ref": "#/$defs/Hashed"
+            }
+          },
+          "required": [
+            "plugin",
+            "surface",
+            "outcome",
+            "micros"
+          ],
+          "type": "object"
+        },
+        "PluginUiOutcome": {
+          "description": "How a render ended.",
+          "enum": [
+            "ok",
+            "invalid",
+            "timeout",
+            "failed"
+          ],
+          "type": "string"
         },
         "PreviewStats": {
           "type": "object"
@@ -67298,6 +67340,49 @@
         "plugins"
       ],
       "title": "plugin.ls",
+      "type": "object"
+    },
+    "plugin.plan": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin plugin plan`: the plan's ids and the lines a person reads.",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "lines": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "planId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "planId",
+        "digest",
+        "lines"
+      ],
+      "title": "plugin.plan",
       "type": "object"
     },
     "plugin.rm": {

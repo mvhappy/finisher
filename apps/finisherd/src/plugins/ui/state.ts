@@ -1,0 +1,106 @@
+// State documents (plan 8K Task 8, Decision 6; first-class spec §5.4): the last state a surface's
+// render answered, kept per surface and viewer for its latest context only. A key names the
+// plugin version, the surface and the digest of its declaration (`state` schema and `dependsOn`:
+// a developer plugin edited in place under one version misses), the **authority** the render ran
+// under (`<class>.<rightsHash>.<generation>`, `host/authority.ts`), the project, the branch and
+// the digest of the render's context, so a state made under one authority (an agent's) is never
+// another's (a person's), and a declared dependency that changed misses. A viewer keeps one
+// state: another context's replaces it (A, B, then A renders A again). Kept in memory only (never
+// persisted: a restart renders again), at most `UI_STATES_KEPT` viewers, least recently used
+// first out; errors are never kept.
+import { createHash } from "node:crypto";
+
+/** How many state documents the server keeps (each ≤ 64 KiB). */
+export const UI_STATES_KEPT = 1024;
+
+/** `v` as JSON with every object's keys sorted, at any depth (the context's canonical form). */
+function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+  if (v !== null && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o)
+      .sort()
+      .filter((k) => o[k] !== undefined)
+      .map((k) => `${JSON.stringify(k)}:${canonical(o[k])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(v) ?? "null";
+}
+
+/** A render context's digest: the same paths and values in any order are the same digest. */
+export function contextDigest(context: Readonly<Record<string, unknown>>): string {
+  return createHash("sha256").update(canonical(context)).digest("hex").slice(0, 32);
+}
+
+/** A surface declaration's digest: its `state` schema and `dependsOn`. */
+export const surfaceDigest = (s: { readonly state?: unknown; readonly dependsOn?: ReadonlyArray<string> | null }): string => contextDigest({ state: s.state ?? null, dependsOn: s.dependsOn ?? [] });
+
+/** What a state is kept under. */
+export interface UiStateKeyParts {
+  /** `@publisher/name`. */
+  readonly plugin: string;
+  readonly version: string;
+  readonly surface: string;
+  /** `surfaceDigest` of the surface's declaration now. */
+  readonly schema: string;
+  /** The authority key the render runs under. */
+  readonly authority: string;
+  readonly project: string;
+  /** A branch id. */
+  readonly branch: string;
+}
+
+/** The viewer a render is paced for (Decision 6): one surface of one plugin version, under one authority, on one branch. */
+export const viewerKey = (p: UiStateKeyParts): string => JSON.stringify([p.plugin, p.version, p.surface, p.schema, p.authority, p.project, p.branch]);
+
+/** The key of the state the viewer's render of `context` answers. */
+export const stateKey = (p: UiStateKeyParts, context: Readonly<Record<string, unknown>>): string => `${viewerKey(p)}#${contextDigest(context)}`;
+
+/** The viewer part of a state key (`stateKey`'s, before the context's digest). */
+const viewerOf = (key: string): string => key.slice(0, Math.max(0, key.lastIndexOf("#")));
+
+/** The kept state documents: one per viewer, for the context it asked last. */
+export interface UiStates {
+  /** The state kept under `key` (`undefined`: none, or its viewer's latest context is another), now the most recently used. */
+  get(key: string): unknown;
+  has(key: string): boolean;
+  /** Keeps `state` as `key`'s viewer's one state, only while `key` is its viewer's latest ask (`supersede`): a stale render's, or one whose viewer's marker was evicted meanwhile, is not kept. */
+  set(key: string, state: unknown): void;
+  /** `key` is its viewer's latest ask: another context's state goes, and a render of another context ending later is not kept. */
+  supersede(key: string): void;
+  readonly size: () => number;
+}
+
+export function makeUiStates(keep = UI_STATES_KEPT): UiStates {
+  /** Per viewer: the key it asked last, and its kept state (only ever that key's). */
+  const kept = new Map<string, { want: string; doc?: { readonly key: string; readonly state: unknown } }>();
+  const touch = (viewer: string, e: { want: string; doc?: { readonly key: string; readonly state: unknown } }): void => {
+    kept.delete(viewer);
+    kept.set(viewer, e);
+    while (kept.size > keep) kept.delete(kept.keys().next().value as string);
+  };
+  return {
+    get(key) {
+      const viewer = viewerOf(key);
+      const e = kept.get(viewer);
+      if (e?.doc?.key !== key) return undefined;
+      touch(viewer, e);
+      return e.doc.state;
+    },
+    has: (key) => kept.get(viewerOf(key))?.doc?.key === key,
+    set(key, state) {
+      const viewer = viewerOf(key);
+      const e = kept.get(viewer);
+      // Every render's ask supersedes first, so no marker means it was evicted: the viewer may have asked another context since.
+      if (e?.want !== key) return;
+      touch(viewer, { want: key, doc: { key, state } });
+    },
+    supersede(key) {
+      const viewer = viewerOf(key);
+      const e = kept.get(viewer);
+      if (e?.want === key) return;
+      touch(viewer, { want: key });
+    },
+    size: () => [...kept.values()].filter((e) => e.doc !== undefined).length,
+  };
+}
