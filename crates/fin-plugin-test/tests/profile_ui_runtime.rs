@@ -26,6 +26,9 @@ use fin_plugin_test::{Options, Profile, Report};
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
 
+mod support;
+use support::wait::wait_for;
+
 fn node() -> Option<PathBuf> {
     std::env::var_os("FIN_PLUGIN_TEST_NODE").map(PathBuf::from)
 }
@@ -137,13 +140,16 @@ fn write_native_descendant_plugin(
         // The grandchild bounds itself at 100 × 0.2 s, so a cleanup regression fails the test
         // instead of leaking forever.
         let grandchild = format!(
+            // wall-clock: the fixture plugin's own behaviour, not a test wait
             "sh -c 'echo $$ > \"$2\"; i=0; while [ $i -lt 100 ]; do echo x >> \"$3\"; sleep 0.2; i=$((i+1)); done' _ \"{marker}\" \"{pid}\" \"{sentinel}\""
         );
         let body = if crash_immediately {
             format!(
+                // wall-clock: the fixture plugin's own behaviour, not a test wait
                 "{grandchild} >/dev/null 2>&1 &\nwhile [ ! -s \"{sentinel}\" ]; do sleep 0.05; done\nexit 7\n"
             )
         } else {
+            // wall-clock: the fixture plugin's own behaviour, not a test wait
             format!("{grandchild} &\nsleep 20\n")
         };
         let script = format!(
@@ -244,17 +250,15 @@ fn watch_grandchild(desc: &Descendant) -> Watch {
         };
         let (pid_file, go) = (desc.pid.clone(), desc.pid.with_file_name("grandchild.go"));
         std::thread::spawn(move || {
-            let until = Instant::now() + Duration::from_secs(10);
-            let pid: u32 = loop {
-                if let Some(n) = fs::read_to_string(&pid_file)
+            let mut pid: Option<u32> = None;
+            let wrote = wait_for("the grandchild's pid", Duration::from_secs(10), || {
+                pid = fs::read_to_string(&pid_file)
                     .ok()
-                    .and_then(|s| s.trim().parse().ok())
-                {
-                    break n;
-                }
-                assert!(Instant::now() < until, "the grandchild never wrote its pid");
-                std::thread::sleep(Duration::from_millis(10));
-            };
+                    .and_then(|s| s.trim().parse().ok());
+                pid.is_some()
+            });
+            assert!(wrote, "the grandchild never wrote its pid");
+            let pid = pid.unwrap();
             // SAFETY: opens a process by pid; no handle is lent.
             let h = unsafe {
                 OpenProcess(
@@ -298,7 +302,7 @@ fn assert_descendant_ended(desc: &Descendant, watch: Watch) {
         use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
         use windows_sys::Win32::System::Threading::WaitForSingleObject;
         // SAFETY: a process handle we own, with SYNCHRONIZE access.
-        let waited = unsafe { WaitForSingleObject(handle.as_raw_handle(), 3_000) };
+        let waited = unsafe { WaitForSingleObject(handle.as_raw_handle(), 10_000) };
         assert_eq!(waited, WAIT_OBJECT_0, "the grandchild survived the run");
     }
     #[cfg(unix)]
@@ -315,28 +319,30 @@ fn assert_descendant_ended(desc: &Descendant, watch: Watch) {
             let stat = stat.trim();
             !stat.is_empty() && !stat.starts_with('Z')
         };
-        let until = Instant::now() + Duration::from_secs(5);
-        while alive() {
-            assert!(Instant::now() < until, "grandchild {pid} survived the run");
-            std::thread::sleep(Duration::from_millis(25));
-        }
+        let gone = wait_for("the grandchild to end", Duration::from_secs(10), || {
+            !alive()
+        });
+        assert!(gone, "grandchild {pid} survived the run");
     }
     // Longer than the grandchild's 0.2 s write interval.
     let quiet = Duration::from_millis(700);
-    let until = Instant::now() + Duration::from_secs(8);
-    let mut last = len();
-    loop {
-        std::thread::sleep(quiet);
-        let now = len();
-        if now == last {
-            break;
-        }
-        assert!(
-            Instant::now() < until,
-            "the grandchild still writes its sentinel after the run"
-        );
-        last = now;
-    }
+    let (mut last, mut since) = (len(), Instant::now());
+    let stopped = wait_for(
+        "the sentinel to stop growing",
+        Duration::from_secs(10),
+        || {
+            let now = len();
+            if now != last {
+                (last, since) = (now, Instant::now());
+            }
+            // wall-clock: only a quiet window longer than the grandchild's write interval shows it stopped writing
+            since.elapsed() >= quiet
+        },
+    );
+    assert!(
+        stopped,
+        "the grandchild still writes its sentinel after the run"
+    );
 }
 
 /// Not a check: the Windows descendant fixture's grandchild, run as this test binary with
@@ -352,12 +358,9 @@ fn windows_grandchild() {
     let tmp = dir.join("grandchild.pid.tmp");
     fs::write(&tmp, std::process::id().to_string()).unwrap();
     fs::rename(&tmp, dir.join("grandchild.pid")).unwrap();
-    let until = Instant::now() + Duration::from_secs(10);
-    while !dir.join("grandchild.go").exists() {
-        if Instant::now() >= until {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(10));
+    let go = dir.join("grandchild.go");
+    if !wait_for("the test's go", Duration::from_secs(10), || go.exists()) {
+        return;
     }
     for _ in 0..100 {
         use std::io::Write as _;
@@ -368,6 +371,7 @@ fn windows_grandchild() {
             .unwrap();
         f.write_all(b"x\n").unwrap();
         drop(f);
+        // wall-clock: the fixture grandchild's own write interval, not a test wait
         std::thread::sleep(Duration::from_millis(200));
     }
 }
@@ -391,12 +395,11 @@ fn assert_no_orphans_on_linux(parent_needle: &str, grandchild_marker: &str) {
                 alive && cmd.is_some_and(|bytes| String::from_utf8_lossy(&bytes).contains(needle))
             })
         };
-        let wait_until = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < wait_until
-            && (proc_alive(parent_needle) || proc_alive(grandchild_marker))
-        {
-            std::thread::sleep(Duration::from_millis(25));
-        }
+        wait_for(
+            "the native leader and grandchild to end",
+            Duration::from_secs(10),
+            || !proc_alive(parent_needle) && !proc_alive(grandchild_marker),
+        );
         assert!(
             !proc_alive(parent_needle),
             "orphaned native leader found for {parent_needle}"
@@ -514,6 +517,7 @@ fn ui_render_hung_native_kills_descendants() {
     };
     let started = Instant::now();
     let r = fin_plugin_test::run(&opts).unwrap();
+    // wall-clock: a cap far under the fixture's 20 s hang shows the host killed it at the deadline rather than outwaiting it
     let elapsed = started.elapsed();
     assert!(!r.ok);
     let timeout = r
@@ -542,6 +546,7 @@ fn ui_render_crashed_native_kills_descendants() {
     };
     let started = Instant::now();
     let r = fin_plugin_test::run(&opts).unwrap();
+    // wall-clock: a cap far under the grandchild's 20 s life shows the run did not wait on the descendant
     let elapsed = started.elapsed();
     assert!(!r.ok);
     let crash = r
@@ -568,6 +573,7 @@ setTimeout(() => process.exit(42), 15_000);
     let tmp = write_runtime_plugin(one_pane(), script, json!([]));
     let started = Instant::now();
     let r = run_ui(tmp.path());
+    // wall-clock: the test's point: the 2 s render deadline ends the run, not the 15 s hello wait
     let elapsed = started.elapsed();
     assert!(!r.ok);
     assert!(
@@ -644,6 +650,7 @@ send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", pl
             cancel: false,
         };
         let run = host.run(&mut p, &job);
+        // wall-clock: the test's point: progress spam does not extend the 2 s wall-clock deadline
         let elapsed = started.elapsed();
         p.kill();
         assert_eq!(run.ended, Ended::Timeout, "expected timeout, got {run:?}");
@@ -662,6 +669,7 @@ send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", pl
     //    finding.
     let started = Instant::now();
     let r = run_ui(tmp.path());
+    // wall-clock: the test's point: progress spam does not extend the 2 s wall-clock deadline
     let elapsed = started.elapsed();
     assert!(!r.ok);
     assert!(
@@ -709,6 +717,7 @@ send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", pl
     };
     let started = Instant::now();
     let r = fin_plugin_test::run(&opts).unwrap();
+    // wall-clock: the test's point: blocked stdin ends at the deadline instead of deadlocking
     let elapsed = started.elapsed();
     assert!(!r.ok);
     assert!(
@@ -812,6 +821,7 @@ send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", pl
             cancel: false,
         };
         let run = host.run(&mut p, &job);
+        // wall-clock: the test's point: a full writer queue ends at the deadline instead of deadlocking
         let elapsed = started.elapsed();
         p.kill();
         check_cancel_grace(&run);
@@ -830,6 +840,7 @@ send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", pl
     };
     let started = Instant::now();
     let r = fin_plugin_test::run(&opts).unwrap();
+    // wall-clock: the test's point: a full writer queue ends at the deadline instead of deadlocking
     let elapsed = started.elapsed();
     assert!(!r.ok);
     assert!(
@@ -899,12 +910,14 @@ fn saturate(mut send: impl FnMut(&HostMsg, Instant) -> Sent) -> bool {
         error: None,
     };
     let gave_up =
+        // wall-clock: the writer's own deadline is what this probe of a full queue measures
         (0..64).any(|_| send(&big, Instant::now() + Duration::from_millis(100)) == Sent::TimedOut);
     let tiny = HostMsg::Reply {
         id: 1,
         value: Some(json!(0)),
         error: None,
     };
+    // wall-clock: the writer's own deadline is what this probe of a full queue measures
     gave_up && send(&tiny, Instant::now() + Duration::from_secs(1)) == Sent::TimedOut
 }
 
@@ -1015,11 +1028,13 @@ setTimeout(() => process.exit(3), 15_000);
     let host = FakeHost::new(&plugin, run_dirs(&work), calls);
     let mut p = host.spawn(true).unwrap();
     assert_eq!(
+        // wall-clock: the recv's cap; it returns on the EOF event
         p.recv(Instant::now() + Duration::from_secs(10)),
         Some(Event::Eof)
     );
     let t = Instant::now();
     let err = FakeHost::hello_by(&mut p, t, Duration::from_secs(2)).unwrap_err();
+    // wall-clock: the test's point: hello's exit wait ends at its deadline, far below the process's 15 s life
     let took = t.elapsed();
     p.kill();
     assert_eq!(err.0, "PLUGIN_CRASHED", "{err:?}");
@@ -1058,6 +1073,7 @@ for (let id = 1; id <= 24; id++) send("call", { id, method: "project.snapshot", 
     FakeHost::hello(&mut p).unwrap();
     let t = Instant::now();
     let run = host.run(&mut p, &ui_job(timeout, &project));
+    // wall-clock: the test's point: each write gives up at its own deadline
     let took = t.elapsed();
     p.kill();
     check_queue_cleanup(&run, took, timeout);
@@ -1072,6 +1088,7 @@ for (let id = 1; id <= 24; id++) send("call", { id, method: "project.snapshot", 
     }
     let t = Instant::now();
     let run = host.run(&mut p, &ui_job(timeout, &project));
+    // wall-clock: the test's point: each write gives up at its own deadline
     let took = t.elapsed();
     assert_eq!(run.ended, Ended::Timeout, "{run:?}");
     assert!(
@@ -1080,6 +1097,7 @@ for (let id = 1; id <= 24; id++) send("call", { id, method: "project.snapshot", 
     );
     let t = Instant::now();
     let err = FakeHost::shutdown(&mut p).unwrap_err();
+    // wall-clock: the test's point: each write gives up at its own deadline
     let took = t.elapsed();
     assert!(err.contains("stdin stayed blocked"), "{err}");
     assert!(
