@@ -115,23 +115,24 @@ const unavailable = (message: string, reason: string, real: string, host: string
   finError("PROVIDER_UNAVAILABLE", message, { harness: HARNESS, reason, at: host, ...more }, repair(real, host));
 
 /**
- * Where the canonical host file `real` lies against the `codex`'s package (`layout`): its own
- * package by Codex's package shapes (`bin`, `codex-resources`, `CodexCLI.app/Contents/MacOS`
- * beside the package's `codex-package.json`; on Windows also a folder holding one) must be the
- * `codex`'s (else `{foreign}`: a cross-package link, or a package host beside a `codex` of none),
- * and a `codex` with a package needs the file inside it (else `{unplaced}`). Nothing: the host is
- * the `codex`'s package's, or neither has one (presence only).
+ * Where the canonical host file `real` lies against the `codex`'s package (`layout`): every
+ * package it lies in by Codex's package shapes, the manifests the resolver tests for a binary in
+ * its folder (`manifestCandidates`: `bin`, `codex-resources`, `CodexCLI.app/Contents/MacOS`
+ * beside the package's `codex-package.json`; on Windows also one beside it, in a folder named
+ * `bin` too), must be the `codex`'s (else `{foreign}`: a cross-package link, a package host
+ * beside a `codex` of none, or a second package around the `codex`'s host), and a `codex` with a
+ * package needs the file inside it (else `{unplaced}`). Nothing: the host is the `codex`'s
+ * package's, or neither has one (presence only).
  */
 function hostPlacement(real: string, layout: CodexLayout | undefined, platform: NodeJS.Platform, fs: HostFs): { unplaced?: true; foreign?: string } {
   const p = platform === "win32" ? win32 : posix;
-  const dir = p.dirname(real);
-  const name = p.basename(dir);
-  const bundle = p.dirname(p.dirname(dir));
-  const pkg =
-    name === "bin" || name === "codex-resources" ? p.dirname(dir) : name === "MacOS" && p.basename(p.dirname(dir)) === "Contents" && p.basename(bundle) === "CodexCLI.app" ? p.dirname(bundle) : platform === "win32" ? dir : undefined;
-  // Any entry named `codex-package.json` (a dangling link too) makes the folder a package.
-  const own = pkg !== undefined && fs.exists(p.join(pkg, MANIFEST)) ? pkg : undefined;
-  if (own !== undefined && own !== layout?.packageDir) return { foreign: own };
+  // Any entry named `codex-package.json` (a dangling link too) makes its folder a package (Codex
+  // review of be8ea51ba: a flat manifest beside a host in `other\bin` was not looked for).
+  const other = manifestCandidates(real, platform)
+    .filter((m) => fs.exists(m))
+    .map((m) => p.dirname(m))
+    .find((pkg) => pkg !== layout?.packageDir);
+  if (other !== undefined) return { foreign: other };
   if (layout === undefined) return {};
   return under(real, layout.packageDir, platform) ? {} : { unplaced: true };
 }

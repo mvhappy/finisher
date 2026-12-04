@@ -4,13 +4,13 @@
 // checked again at launch.
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import type { FinError, Session } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { type CodexDetectDeps, detectCodex, invalidateCodexDetection } from "../src/agent/codex/detect.ts";
-import { checkCodeModeHost, checkCodeModeHostVersion, codeModeHostName, codexLaunchGuard, type HostFs, recheckCodeModeHost } from "../src/agent/codex/host.ts";
+import { checkCodeModeHost, checkCodeModeHostVersion, codeModeHostName, codexLaunchGuard, type HostFs, recheckCodeModeHost, resolveCodeModeHost } from "../src/agent/codex/host.ts";
 import { NODE_HOST_FS } from "../src/agent/codex/host-resolve.ts";
 import { referenceSchema } from "../src/agent/codex/drift.ts";
 import { type PinDeps, pinnedCodexVersion } from "../src/agent/codex/pin.ts";
@@ -437,5 +437,116 @@ describe("the release evidence at launch and in every layout (Codex review of 3b
       const e = thrown(() => recheckCodeModeHost(checked, process.platform, reads(v)));
       expect(e?.message, v).toContain("names another release now");
     }
+  });
+});
+
+// The fake file systems below match names exactly: Windows' case-insensitive lookup (`Bin`,
+// `CODEX-PACKAGE.JSON`) is not exercised here.
+describe("Windows manifests as Codex's resolver reads them (Codex review of be8ea51ba)", () => {
+  test("a_package_less_codexs_host_in_another_flat_package_in_a_bin_folder_is_foreign_at_detection_and_launch", () => {
+    // A codex of no package (`C:\bare`) whose host resolves into WinGet's flat layout in a folder
+    // named `bin` (`other/bin/codex-package.json` beside the host): that package's, not the codex's.
+    // The host's file is a real one, so the launch's recheck can take its identity; `win32` paths
+    // take its `/` as a separator.
+    const otherBin = join(tmp, "other", "bin");
+    mkdirSync(otherBin, { recursive: true });
+    const real = join(otherBin, "codex-code-mode-host.exe");
+    writeFileSync(real, "");
+    const flat = win32.join(otherBin, "codex-package.json");
+    const [codex, host] = ["C:\\bare\\codex.exe", "C:\\bare\\codex-code-mode-host.exe"];
+    let present = false;
+    const files = new Set([codex, host]);
+    const fs: HostFs = {
+      isFile: (p) => files.has(p),
+      isDir: (p) => p === "C:\\bare",
+      read: () => undefined,
+      realpath: (p) => (p === host ? real : files.has(p) || p === "C:\\bare" ? p : undefined),
+      exists: (p) => files.has(p) || p === "C:\\bare" || (present && p === flat),
+    };
+    const clean = checkCodeModeHost(codex, { platform: "win32", fs, isFile: fs.isFile });
+    expect(clean).toMatchObject({ path: host, real });
+    expect(clean.foreign).toBeUndefined();
+    expect(recheckCodeModeHost(clean, "win32", fs)).toBe(real);
+    present = true;
+    // At launch: the package that appeared around the same file since detection.
+    const e = thrown(() => recheckCodeModeHost(clean, "win32", fs));
+    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "binaryChanged", at: host } });
+    expect(e?.message).toContain(`another Codex package (${win32.dirname(flat)})`);
+    // At detection.
+    const foreign = checkCodeModeHost(codex, { platform: "win32", fs, isFile: fs.isFile });
+    expect(foreign.foreign).toBe(win32.dirname(flat));
+    const m = thrown(() => checkCodeModeHostVersion(foreign, "1.0.0", fs.read));
+    expect(m).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "codeModeHostMismatch", at: host, version: "1.0.0" } });
+  });
+
+  /** WinGet's flat folder `C:\w` with a host in `codex-resources` and another beside `codex.exe`, its manifest `text`. */
+  const twoHosts = (text: string) => {
+    const dir = "C:\\w";
+    const files = new Map<string, string>([
+      [`${dir}\\codex.exe`, ""],
+      [`${dir}\\codex-resources\\codex-code-mode-host.exe`, ""],
+      [`${dir}\\codex-code-mode-host.exe`, ""],
+      [`${dir}\\codex-package.json`, text],
+    ]);
+    const dirs = [dir, `${dir}\\codex-resources`];
+    const fs: HostFs = { isFile: (p) => files.has(p), isDir: (p) => dirs.includes(p), read: (p) => files.get(p), realpath: (p) => (files.has(p) || dirs.includes(p) ? p : undefined), exists: (p) => files.has(p) || dirs.includes(p) };
+    return { fs, codex: `${dir}\\codex.exe`, resources: `${dir}\\codex-resources\\codex-code-mode-host.exe`, sibling: `${dir}\\codex-code-mode-host.exe`, manifest: `${dir}\\codex-package.json` };
+  };
+  const manifest = (layoutVersion: string, more = "") => `{"layoutVersion":${layoutVersion},"entrypoint":"codex.exe","version":"1.0.0"${more}}`;
+
+  test("a_layout_version_codex_compares_as_no_integer_is_no_flat_layout", () => {
+    // Codex's `metadata["layoutVersion"] == 1` is serde_json's `as_i64() == Some(1)`, and the
+    // codex binary's serde_json parses the token itself (`arbitrary_precision`): `1.0` is not 1.
+    const deep = (n: number) => `${"[".repeat(n)}${"]".repeat(n)}`;
+    const rejected: Record<string, string> = {
+      "1.0": manifest("1.0"),
+      "1e0": manifest("1e0"),
+      "1E0": manifest("1E0"),
+      "10e-1": manifest("10e-1"),
+      "1.00": manifest("1.00"),
+      '"1"': manifest('"1"'),
+      "a later 1.0 wins": `{"layoutVersion":1,"entrypoint":"codex.exe","version":"1.0.0","layoutVersion":1.0}`,
+      "a byte order mark": `\uFEFF${manifest("1")}`,
+      "a lone surrogate in a value": manifest("1", ',"note":"\\ud800"'),
+      "a lone surrogate in a key": manifest("1", ',"\\udc00":0'),
+      "128 levels of nesting": manifest("1", `,"deep":${deep(127)}`),
+    };
+    for (const [why, text] of Object.entries(rejected)) {
+      const t = twoHosts(text);
+      // Codex sees no package: it starts the host beside the binary, not the resource one.
+      const r = resolveCodeModeHost(t.codex, "win32", undefined, t.fs);
+      expect(r, why).toMatchObject({ path: t.sibling, found: true });
+      expect(r.layout, why).toBeUndefined();
+      const host = checkCodeModeHost(t.codex, { platform: "win32", fs: t.fs, isFile: t.fs.isFile });
+      expect(host, why).toMatchObject({ path: t.sibling, manifestRejected: t.manifest });
+      const e = thrown(() => checkCodeModeHostVersion(host, "1.0.0", t.fs.read));
+      expect(e, why).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "codeModeHostMismatch", at: t.sibling } });
+    }
+    const accepted: Record<string, string> = {
+      "1": manifest("1"),
+      "a later 1 wins": `{"layoutVersion":1.0,"entrypoint":"codex.exe","version":"1.0.0","layoutVersion":1}`,
+      "a surrogate pair": manifest("1", ',"note":"\\ud83d\\ude00"'),
+      "127 levels of nesting": manifest("1", `,"deep":${deep(126)}`),
+      // serde_json with `arbitrary_precision` keeps an out-of-range number as its text.
+      "a number beyond f64": manifest("1", ',"big":1e400'),
+    };
+    for (const [why, text] of Object.entries(accepted)) {
+      const t = twoHosts(text);
+      const host = checkCodeModeHost(t.codex, { platform: "win32", fs: t.fs, isFile: t.fs.isFile });
+      expect(host, why).toMatchObject({ path: t.resources, manifest: t.manifest });
+      expect(host.manifestRejected, why).toBeUndefined();
+      expect(() => checkCodeModeHostVersion(host, "1.0.0", t.fs.read), why).not.toThrow();
+    }
+  });
+
+  test("the_manifest_reader_refuses_invalid_utf8_and_keeps_a_byte_order_mark", () => {
+    // Codex reads bytes (`serde_json::from_slice`): invalid UTF-8 anywhere is a rejected manifest,
+    // and a BOM is not whitespace to it.
+    const bad = join(tmp, "bad.json");
+    writeFileSync(bad, Buffer.concat([Buffer.from('{"layoutVersion":1,"entrypoint":"'), Buffer.from([0xff]), Buffer.from('"}')]));
+    expect(NODE_HOST_FS.read(bad)).toBeUndefined();
+    const bom = join(tmp, "bom.json");
+    writeFileSync(bom, `\uFEFF${manifest("1")}`);
+    expect(NODE_HOST_FS.read(bom)).toBe(`\uFEFF${manifest("1")}`);
   });
 });

@@ -4,7 +4,8 @@
 //
 // 1. **The package layout** (`CodexPackageLayout::from_exe`), from the binary's folder:
 //    - on Windows only, WinGet's: the folder holds `codex-package.json` with `layoutVersion: 1`
-//      and `entrypoint` naming this very file; the folder is the package and its `bin`;
+//      and `entrypoint` naming this very file; the folder is the package and its `bin`. Read as
+//      Codex reads it (`parseAsCodex`): the integer token `1` alone, never `1.0` or `1e0`;
 //    - a folder named `bin`, `codex-resources` (its sibling `bin`) or macOS's
 //      `CodexCLI.app/Contents/MacOS` (the bundle's sibling `bin`): that `bin` must be a folder and
 //      its parent hold `codex-package.json`, else there is no layout.
@@ -36,7 +37,7 @@ export interface HostFs {
   readonly isFile: (p: string) => boolean;
   /** A folder, links followed (`Path::is_dir`). */
   readonly isDir: (p: string) => boolean;
-  /** The file's text, `undefined` when it cannot be read. */
+  /** The file's text, `undefined` when it cannot be read or is not UTF-8 (a byte order mark kept). */
   readonly read: (p: string) => string | undefined;
   /** The canonical path, `undefined` when it cannot be resolved. */
   readonly realpath: (p: string) => string | undefined;
@@ -55,12 +56,16 @@ const stat = (p: string) => {
   }
 };
 
+// Codex reads the bytes (`serde_json::from_slice`): invalid UTF-8 is a rejected manifest, a BOM
+// no whitespace (Node's `utf8` would replace the one and the default decoder strip the other).
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
 export const NODE_HOST_FS: HostFs = {
   isFile: (p) => stat(p)?.isFile() === true,
   isDir: (p) => stat(p)?.isDirectory() === true,
   read: (p) => {
     try {
-      return readFileSync(p, "utf8");
+      return UTF8.decode(readFileSync(p));
     } catch {
       return undefined;
     }
@@ -121,8 +126,9 @@ function bundleParent(dir: string, platform: NodeJS.Platform): string | undefine
 
 /**
  * Every `codex-package.json` Codex's resolver tests for the canonical binary `exe` (module docs,
- * 1): on Windows the one beside it, and the package root's of a `bin`, `codex-resources` or
- * bundle folder. One present (any entry) that gave no layout is one Codex rejected (`host.ts`).
+ * 1): on Windows the one beside it (a folder named `bin` too), and the package root's of a `bin`,
+ * `codex-resources` or bundle folder. One present (any entry) that gave no layout is one Codex
+ * rejected; for a host's file, each one present makes its folder a package (`host.ts`).
  */
 export function manifestCandidates(exe: string, platform: NodeJS.Platform): readonly string[] {
   const p = pathOf(platform);
@@ -132,19 +138,61 @@ export function manifestCandidates(exe: string, platform: NodeJS.Platform): read
   return [...(platform === "win32" ? [p.join(dir, MANIFEST)] : []), ...(root === undefined ? [] : [p.join(root, MANIFEST)])];
 }
 
+/** serde_json's nesting limit (`remaining_depth: 128`, an error on reaching 0): 127 levels parse. */
+const MAX_DEPTH = 127;
+
+/** A lone UTF-16 surrogate, which serde_json refuses in a string or a key (`\ud800`). */
+const loneSurrogate = (s: string) => !s.isWellFormed();
+
+/**
+ * `text` as Codex's `serde_json::from_slice::<serde_json::Value>` (serde_json 1.0.149) parses it,
+ * else `undefined`; with each number's source text (`token(holder, key)`), as the `codex` binary's
+ * serde_json, built with `arbitrary_precision` (`codex-exec-server-protocol`'s feature), keeps it and
+ * compares it (`as_i64` parses the text: `1.0`, `1e0` are not 1). `JSON.parse` folds `1.0` into 1,
+ * so the token comes from the reviver's `context.source` (JSON.parse source text access, V8 since
+ * Node 21; the repo's engines are Node 26): without one, `token` is `undefined` and no layout
+ * follows (fails closed). Beyond `JSON.parse`'s grammar serde_json refuses a lone surrogate escape
+ * and nesting deeper than `MAX_DEPTH`; invalid UTF-8 and a BOM are the reader's (`NODE_HOST_FS`).
+ * A later duplicate key wins in both; an out-of-range number (`1e400`) parses in both.
+ */
+export function parseAsCodex(text: string): { readonly value: unknown; readonly token: (holder: object, key: string) => string | undefined } | undefined {
+  const tokens = new WeakMap<object, Map<string, string>>();
+  const depth = new WeakMap<object, number>();
+  let refused = false;
+  const reviver = function (this: object, key: string, v: unknown, context?: { readonly source?: string }): unknown {
+    if (loneSurrogate(key) || (typeof v === "string" && loneSurrogate(v))) refused = true;
+    if (typeof v === "number" && typeof context?.source === "string") {
+      const m = tokens.get(this) ?? new Map<string, string>();
+      tokens.set(this, m.set(key, context.source));
+    }
+    if (typeof v === "object" && v !== null) {
+      // Bottom-up: each child's depth is known when its holder is revived.
+      let d = 1;
+      for (const c of Object.values(v) as unknown[]) if (typeof c === "object" && c !== null) d = Math.max(d, 1 + (depth.get(c) ?? 0));
+      depth.set(v, d);
+      if (d > MAX_DEPTH) refused = true;
+    }
+    return v;
+  };
+  let value: unknown;
+  try {
+    value = JSON.parse(text, reviver as (this: unknown, key: string, v: unknown) => unknown);
+  } catch {
+    return undefined;
+  }
+  return refused ? undefined : { value, token: (holder, key) => tokens.get(holder)?.get(key) };
+}
+
 /** `CodexPackageLayout::from_exe` for the canonical binary `exe` (module docs, 1). */
 export function codexLayout(exe: string, platform: NodeJS.Platform, fs: HostFs = NODE_HOST_FS): CodexLayout | undefined {
   const p = pathOf(platform);
   const dir = p.dirname(exe);
   if (platform === "win32") {
     const text = fs.read(p.join(dir, MANIFEST));
-    let meta: { layoutVersion?: unknown; entrypoint?: unknown } | undefined;
-    try {
-      meta = text === undefined ? undefined : (JSON.parse(text) as typeof meta);
-    } catch {
-      meta = undefined;
-    }
-    if (meta?.layoutVersion === 1 && meta.entrypoint === p.basename(exe)) {
+    const parsed = text === undefined ? undefined : parseAsCodex(text);
+    const meta = parsed !== undefined && typeof parsed.value === "object" && parsed.value !== null && !Array.isArray(parsed.value) ? (parsed.value as { entrypoint?: unknown }) : undefined;
+    // `metadata["layoutVersion"] == 1`: serde_json's `as_i64() == Some(1)`, on the token's own text.
+    if (meta !== undefined && parsed?.token(meta, "layoutVersion") === "1" && meta.entrypoint === p.basename(exe)) {
       const res = p.join(dir, RESOURCES);
       return { packageDir: dir, binDir: dir, ...(fs.isDir(res) ? { resourcesDir: res } : {}) };
     }
