@@ -91,17 +91,19 @@
 // Replay (`FileOutputCtx.rerun`): the job directory's `placed.json` (the host's own, beside `out/`)
 // records per file the stage name with the checked size and hash before the first move, the
 // stage's identity after it, the name tried before each second move (`attempted`), and the placed
-// identity after it. A re-run answers a placed file still of its identity; a tried name holding the
-// stage's identity (renamed, not yet recorded); or, the stage gone, a tried name holding the
-// checked size and hash (the volume's copy fallback, not yet recorded). A stage is continued only
-// while it holds its recorded identity, never adopted by its bytes. Anything else is placed again
-// from `out/` (`EXPORT_DESTINATION {reason: changed}` if `out/` lost it).
+// identity after it. A re-run answers a placed file still of its identity, or a tried name holding
+// the stage's identity (renamed or linked in, not yet recorded). Ownership is identity only, never
+// bytes: a file at a tried name with the checked bytes but another identity (one that was there
+// first, or a copy across volumes the crash left unrecorded) is not the export's, and is never
+// answered nor removed. A stage is continued only while it holds its recorded identity. Anything
+// else is placed again from `out/` (`EXPORT_DESTINATION {reason: changed}` if `out/` lost it); a
+// re-run's refusal, of the outputs' check included, undoes what the earlier run placed.
 import { lstat, readlink } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { actsForAgent, type FinError, type Principal } from "@finisher/contracts";
 import type { ExportFile, FileExported, FileOutput, FilePlaced } from "@finisher/core-types";
-import { CommitCancel, pluginFileMatches, pluginFileMove, pluginFileOutputs, pluginFileRemove } from "@finisher/fin-node";
+import { CommitCancel, pluginFileMove, pluginFileOutputs, pluginFileRemove } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { pathNotAllowed } from "../../chain/fixes.ts";
 import { finError, toFinError } from "../../errors.ts";
@@ -159,6 +161,8 @@ export interface ExportHooks {
   refuse?(step: Step, to: string): string | undefined;
   /** The final move takes the volume's link fallback (fin-node test-hooks builds): a final move that copies. */
   linkFallback?: boolean;
+  /** Run before each removal of a terminal failure's clean-up; a throw stands for the removal's failure (an I/O error). */
+  removing?(path: string): void;
 }
 
 export interface PlaceDeps {
@@ -409,6 +413,9 @@ export function targetOf(host: unknown): ExportTarget | undefined {
   };
 }
 
+/** One output as `pluginFileOutputs` checked it. */
+type Checked = Awaited<ReturnType<typeof pluginFileOutputs>>[number];
+
 /** The kind's export handler (module docs, steps 2-5). */
 export function placeExport(d: PlaceDeps, ctx: FileOutputCtx): Effect.Effect<FileExported, FinError> {
   return Effect.gen(function* () {
@@ -422,7 +429,6 @@ export function placeExport(d: PlaceDeps, ctx: FileOutputCtx): Effect.Effect<Fil
     const recordPath = join(dirname(ctx.outDir), PLACED);
     const record = yield* Effect.promise(() => readPlaced(recordPath));
     const save = Effect.tryPromise({ try: () => writePlaced(recordPath, record), catch: toFinError });
-    const checked = yield* Effect.tryPromise({ try: () => pluginFileOutputs(ctx.outDir, declared, ctx.command.produces ?? [], Object.keys(record)), catch: toFinError });
     const w = yield* where(target, [d.serverData]);
     const report = (path: string): ExportFile => reportedFile(path, w.root);
     const cancel = new CommitCancel();
@@ -462,21 +468,39 @@ export function placeExport(d: PlaceDeps, ctx: FileOutputCtx): Effect.Effect<Fil
      * and the job's `exports.json` entries settle.
      */
     const cleanUp = Effect.gen(function* () {
+      let open = false;
       for (const [name, e] of Object.entries(record)) {
         const [path, id] = e.placed !== undefined ? [e.placed.path, e.placed.id] : [e.stage, e.stagedId];
         if (id === undefined) continue;
-        yield* Effect.promise(() => pluginFileRemove(w.walkRoot, w.walkRootId, path, id).catch(() => false));
+        const settled = yield* Effect.promise(() =>
+          Promise.resolve()
+            .then(() => d.hooks?.removing?.(path))
+            .then(() => pluginFileRemove(w.walkRoot, w.walkRootId, path, id))
+            .then(
+              () => true,
+              () => false,
+            ),
+        );
+        // A removal that failed keeps its entry (the identity a later attempt removes by) and the
+        // job's `exports.json` entries open (what the sweep removes a stage by).
+        if (!settled) {
+          open = true;
+          continue;
+        }
         record[name] = { stage: e.stage, k: e.k, bytes: e.bytes, blake3: e.blake3 };
       }
       yield* save.pipe(Effect.ignore);
-      yield* Effect.promise(() => settleExports(d.serverData, (id) => id === job || id.startsWith(`${job}:`)).catch(() => undefined));
+      if (!open) yield* Effect.promise(() => settleExports(d.serverData, (id) => id === job || id.startsWith(`${job}:`)).catch(() => undefined));
     });
     /** Every file staged first, then each staged one placed (module docs, step 4): a refusal of any
      * move is the whole export's (`cleanUp`), so no failure leaves part of it placed. */
     const placeAll = Effect.gen(function* () {
+      // The outputs' check is inside the clean-up's reach: a re-run that finds `out/` changed
+      // after a crash undoes what the earlier run placed (#942 review round 2).
+      const checked = yield* Effect.tryPromise({ try: () => pluginFileOutputs(ctx.outDir, declared, ctx.command.produces ?? [], Object.keys(record)), catch: toFinError });
       const answers: FilePlaced[] = [];
-      const staged: Array<{ readonly i: number; readonly f: (typeof checked)[number]; readonly e: PlacedEntry }> = [];
-      const answer = (i: number, f: (typeof checked)[number], path: string) => {
+      const staged: Array<{ readonly i: number; readonly f: Checked; readonly e: PlacedEntry }> = [];
+      const answer = (i: number, f: Checked, path: string) => {
         answers[i] = { name: f.name, mediaType: f.mediaType, bytes: f.bytes, placed: report(path) };
       };
       for (const [i, f] of checked.entries()) {
@@ -492,11 +516,13 @@ export function placeExport(d: PlaceDeps, ctx: FileOutputCtx): Effect.Effect<Fil
           e = undefined;
         } else if (e !== undefined && e.stagedId !== undefined) {
           const stageHeld = (yield* Effect.promise(() => idOf(e!.stage))) === e.stagedId;
+          // A tried name is the export's only when it holds the stage's identity (a rename or a
+          // link keeps it): never by its bytes, which a file that was there first may share
+          // (#942 review round 2). A copy across volumes is then a file of unknown owner, left.
           if (e.attempted === true && e.candidate !== undefined) {
             const candidate = e.candidate;
             const at = yield* Effect.promise(() => idOf(candidate));
-            const copied = !stageHeld && at !== undefined && (yield* Effect.tryPromise({ try: () => pluginFileMatches(candidate, e!.bytes, e!.blake3), catch: toFinError }));
-            if (at !== undefined && (at === e.stagedId || copied)) {
+            if (at !== undefined && at === e.stagedId) {
               record[f.name] = { ...e, placed: { path: candidate, id: at } };
               yield* save;
               answer(i, f, candidate);
