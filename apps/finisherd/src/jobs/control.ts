@@ -10,12 +10,23 @@ import { data, type Engine, finished } from "./engine.ts";
 import type { Pools } from "./pools.ts";
 import { isResumable } from "./restart.ts";
 import { LEVEL } from "./schedule.ts";
+import type { TransitionPatch } from "./store.ts";
 import { jobNotFound } from "./access.ts";
 
 export const CANCEL_GRACE_MS = 2000;
 export const CANCEL_GRACE_INTERACTIVE_MS = 500;
 export const PAUSE_GRACE_MS = 10_000;
 
+/**
+ * Ends a queued or paused job, which has no run for `close` to wait for: `close` waits for this
+ * end instead, so the store outlives its tail (the job dir's removal) and the caller's read of
+ * the view that follows it (#1112).
+ */
+function endUnrun(e: Engine, id: string, to: "failed" | "cancelled", patch: TransitionPatch): Promise<void> {
+  const ended = e.end(id, to, patch);
+  e.track(ended);
+  return ended;
+}
 
 /**
  * Fails a queued or paused job with `error` at once (sp8b Task 5: a plugin disabled, revoked or
@@ -26,7 +37,7 @@ export async function failQueuedJob(e: Engine, id: string, error: FinError): Pro
   if (row === undefined) throw jobNotFound(id);
   if (row.state === "queued" || row.state === "paused") {
     e.queue.remove(id);
-    await e.end(id, "failed", { error: data(error), pausedFrom: null });
+    await endUnrun(e, id, "failed", { error: data(error), pausedFrom: null });
   }
   return e.view(id) ?? row;
 }
@@ -64,7 +75,7 @@ export async function cancelJob(e: Engine, id: string): Promise<JobView> {
   if (finished(row) || (row.state === "running" && row.phase === "hooks")) return view(); // too late (Decision 40)
   if (row.state === "queued" || row.state === "paused") {
     e.queue.remove(id);
-    await e.end(id, "cancelled", { error: data(finError("JOB_CANCELLED", "the job was cancelled")), pausedFrom: null });
+    await endUnrun(e, id, "cancelled", { error: data(finError("JOB_CANCELLED", "the job was cancelled")), pausedFrom: null });
     return view();
   }
   const grace = row.priority === "interactive" ? CANCEL_GRACE_INTERACTIVE_MS : CANCEL_GRACE_MS;

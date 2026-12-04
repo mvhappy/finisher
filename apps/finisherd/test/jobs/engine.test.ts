@@ -118,21 +118,30 @@ describe("runs", () => {
     const v = await t.submit("test.echo", { value: 1 });
     const eng = t.engine as unknown as Engine;
     const add = eng.addWaiter.bind(eng);
-    let forced = false;
+    let cancelled: Promise<unknown> | undefined;
     eng.addWaiter = (id: string, w: () => void) => {
-      if (!forced && id === v.id) {
-        forced = true;
-        void cancelJob(eng, id);
-      }
+      if (cancelled === undefined && id === v.id) cancelled = cancelJob(eng, id);
       add(id, w);
     };
     const waited = Effect.runPromiseExit(t.engine.wait([v.id], { timeoutMs: 60_000 }));
     await tc.adjust(60_000);
     const exit = await waited;
-    expect(forced).toBe(true);
+    expect(cancelled).toBeDefined();
     expect(Exit.isSuccess(exit) ? exit.value[0]?.state : JSON.stringify(exit)).toBe("cancelled");
+    await cancelled; // #1112: never left to reject after the store closed
     await t.close();
     await tc.close();
+  });
+
+  // #1112: a queued job's cancel ends it outside any run. A close meanwhile waits for that end,
+  // so the cancel's read of the view after it never meets a closed store.
+  test("close_waits_for_a_queued_cancel", async () => {
+    const t = await testEngine();
+    await run(t.engine.pause({ all: true }));
+    const v = await t.submit("test.echo", { value: 1 });
+    const cancelled = cancelJob(t.engine as unknown as Engine, v.id);
+    await t.close();
+    expect((await cancelled).state).toBe("cancelled");
   });
 
   test("progress_events_are_throttled", async () => {
