@@ -82,13 +82,13 @@ fn hashed(out: &Path, f: &FileOutput, may_be_gone: bool) -> Result<Option<String
     }
 }
 
-/// The BLAKE3 of `file` read whole, when it is exactly `bytes` long (`None` otherwise).
 /// Whether `file` (read from its start) is exactly `bytes` long with the BLAKE3 `blake3`: the
 /// evidence an export's removal holds a file to beyond its identity (#942 review round 3).
 pub(crate) fn file_is(file: &std::fs::File, bytes: u64, blake3: &str) -> io::Result<bool> {
     exact_hash(file.try_clone()?, bytes).map(|h| h.as_deref() == Some(blake3))
 }
 
+/// The BLAKE3 of `file` read whole, when it is exactly `bytes` long (`None` otherwise).
 fn exact_hash(file: std::fs::File, bytes: u64) -> io::Result<Option<String>> {
     let mut hasher = blake3::Hasher::new();
     let mut reader = file.take(bytes.saturating_add(1));

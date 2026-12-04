@@ -25,10 +25,10 @@ use unix as os;
 use windows as os;
 
 pub use commit::{
-    CommitCancel, CommitOptions, Expect, commit_output, commit_output_copy,
-    commit_output_identified, commit_output_no_replace, commit_output_with, confined_entry_exists,
-    open_confined_for_read, remove_confined, remove_matching_confined, sweep_export_temporaries,
-    Removal, commit_output_nonced, remove_confined_verified, sweep_export_temporary,
+    CommitCancel, CommitOptions, Expect, Removal, commit_output, commit_output_copy,
+    commit_output_identified, commit_output_no_replace, commit_output_nonced, commit_output_with,
+    confined_entry_exists, open_confined_for_read, remove_confined, remove_confined_verified,
+    remove_matching_confined, sweep_export_temporaries, sweep_export_temporary,
 };
 pub(crate) use commit::{Plan, copy_exact, is_swept_temp, temp_name};
 pub use input::{read_checked, write_input_from};

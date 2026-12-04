@@ -509,6 +509,5 @@ fn sweep_temporaries(
             "the destination (and confining folder) must be absolute paths",
         ));
     }
-    os::sweep_export_temporaries(target, pid, nonce, root, root_id)
-        .map_err(|f| to_error(target, f))
+    os::sweep_export_temporaries(target, pid, nonce, root, root_id).map_err(|f| to_error(target, f))
 }

@@ -178,8 +178,9 @@ impl Task for PluginFileTask {
                         Some((bytes, blake3)) => out::file_is(f, *bytes, blake3),
                         None => Ok(true),
                     };
-                    let r = fin_shm::remove_confined_verified(root, Some(*root_id), path, *id, &verify)
-                        .map_err(reject)?;
+                    let r =
+                        fin_shm::remove_confined_verified(root, Some(*root_id), path, *id, &verify)
+                            .map_err(reject)?;
                     encode(&match r {
                         fin_shm::Removal::Removed => "removed",
                         fin_shm::Removal::Gone => "gone",
