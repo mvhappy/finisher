@@ -1,11 +1,11 @@
 # p3b-fix-sandbox-win (lane p3b handoff, 2026-12-04)
 
 ## Goal
-- Land 0608dfe04: integration d63d8ef60 failed `cargo build -p fin` on Windows (fin-sandbox `check_files`, #874's d3dd2cef8, used a Unix-only API). It is now `cfg(unix)`.
+- Land the Windows e2e render fix (260675dc8: steps 8-10 export under a new `--out`, since #1057 refuses `--overwrite` on Windows). The fin-sandbox Windows build break is fixed in integration by fu-831 (d42b4cc10, `cfg(target_os = "macos")`), which superseded 0608dfe04 in merge 912d7f385.
 - Lane-wide: finish #942 through its child, and deliver #823 row 6's Windows exports to lane e.
 
 ## Status
-- This branch: the sandbox build fix plus the e2e render fix, both verified on the Windows bench (cw2, cw3). `land submit` runs from t3code's worktree `p3b-8j-t14-plan-content-…` (switched to this branch; out: `~/.local/state/land/p3b-submit-sandbox.out` there); its check waits on t3code's heavy lock.
+- This branch: only the e2e render fix differs from integration. Land history: rejected once by an unrelated vitest teardown race (#1112), once by a conflict with fu-831; resubmitting after merging integration.
 - cw2 done: cross set on #823 (comment 22435, zip attached), e pinged. Its e2e render failed step 8 on Windows (`--overwrite` refused since #1057): fixed in this branch (260675dc8, cherry-picked from `p3b-e2e-render-win`, which goes away after the land).
 - cw3 at 0608dfe04 + the e2e fix: `pnpm e2e render` PASS on Windows; PCM/FLAC mixDigest on Windows = Linux's pinned f4636d18… (to post on #823).
 - #942 (branch `p3b-plugin-profiles`, head 22b2ae299: R1–R6 done; my round-5 review on #942 comment 22470 found B1–B3).
