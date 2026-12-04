@@ -13,10 +13,14 @@ use serde_json::Value;
 use crate::contribution::ContributionKind;
 use crate::definitions::{RoleDefinition, SavedPrompt, Skill};
 use crate::features::{Feature, FeatureId, HOST_FEATURES, PENDING_FEATURES, feature_summary};
+use crate::manifest::ui::{
+    Card, ClipOverlay, Editor, Handle, Inspector, Keybinding, Keymap, LayoutContribution,
+    MenuEntry, Panel, RailItem, ThemeContribution, Tool,
+};
 use crate::manifest::{
     AnalyzerContribution, CaptionStyleContribution, CodecBackendContribution, CommandContribution,
     FileCommandContribution, FontCatalogContribution, FormatTemplateContribution, HookContribution,
-    SlotContribution,
+    SlotContribution, UiOverlays, UiSurfaces,
 };
 use crate::protocol::HostMethod;
 use crate::protocol::calls::{Log, NetFetch, NetRead, ProjectSnapshot, ProjectView};
@@ -54,6 +58,22 @@ fn kind_schema(k: ContributionKind) -> Option<Value> {
         ContributionKind::Hooks => schema_of::<HookContribution>(),
         ContributionKind::FormatTemplates => schema_of::<FormatTemplateContribution>(),
         ContributionKind::Analyzers => schema_of::<AnalyzerContribution>(),
+        // The UI kinds (8K): an entry's type, or for `ui.surfaces` and `ui.overlays` the object
+        // of their targets.
+        ContributionKind::UiSurfaces => schema_of::<UiSurfaces>(),
+        ContributionKind::UiInspectors => schema_of::<Inspector>(),
+        ContributionKind::UiOverlays => schema_of::<UiOverlays>(),
+        ContributionKind::UiRailItems => schema_of::<RailItem>(),
+        ContributionKind::UiMenus => schema_of::<MenuEntry>(),
+        ContributionKind::UiKeybindings => schema_of::<Keybinding>(),
+        ContributionKind::UiKeymaps => schema_of::<Keymap>(),
+        ContributionKind::UiThemes => schema_of::<ThemeContribution>(),
+        ContributionKind::UiLayouts => schema_of::<LayoutContribution>(),
+        ContributionKind::UiHandles => schema_of::<Handle>(),
+        ContributionKind::UiTools => schema_of::<Tool>(),
+        ContributionKind::UiOverlaysClip => schema_of::<ClipOverlay>(),
+        ContributionKind::UiEditors => schema_of::<Editor>(),
+        ContributionKind::UiSurfacesCards => schema_of::<Card>(),
         // A `roles` entry is a package path; what it contributes is the role file (8J Task 9).
         ContributionKind::Roles => schema_of::<RoleDefinition>(),
         // A `prompts` entry is a package path; what it contributes is the saved-prompt file (8J Task 10).
@@ -62,6 +82,8 @@ fn kind_schema(k: ContributionKind) -> Option<Value> {
         ContributionKind::Skills => schema_of::<Skill>(),
         // 8L Task 7: file commands.
         ContributionKind::FileCommands => schema_of::<FileCommandContribution>(),
+        // Typed, not served yet (`PENDING_FEATURES`, 8K Task 17).
+        ContributionKind::UiPanels => schema_of::<Panel>(),
         // Typed, not served yet (`PENDING_FEATURES`, 8H Task 13).
         ContributionKind::Slots => schema_of::<SlotContribution>(),
         // Typed, not served yet (`PENDING_FEATURES`, 8H Task 31).

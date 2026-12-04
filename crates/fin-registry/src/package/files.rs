@@ -29,14 +29,18 @@ impl PackageFiles for DirFiles<'_> {
 /// installed package's folder read after install (a store folder, or a developer plugin's own),
 /// where a listed file or a folder on its path swapped for a link would serve content from
 /// outside the package under the package's identity. The root itself is the caller's (it may
-/// lie under a linked folder such as `/var` on macOS).
+/// lie under a linked folder such as `/var` on macOS). Residual: the checks and the read are by
+/// path, so a folder swapped and swapped back between them is not seen; that needs write access
+/// to the package folder, whose files are the user's own (fc §5.8, pl §24.4).
 pub struct LinkFreeDirFiles<'a>(pub &'a Path);
 
 impl PackageFiles for LinkFreeDirFiles<'_> {
     fn exists(&self, path: &str) -> bool {
+        // No link first: the exact-spelling walk lists each folder on the way, and must never
+        // list one reached through a link.
         check_path(path, &Limits::default()).is_ok()
-            && is_exact_file(self.0, path)
             && link_free(self.0, path)
+            && is_exact_file(self.0, path)
     }
 
     fn read(&self, path: &str) -> Option<Vec<u8>> {
@@ -47,6 +51,54 @@ impl PackageFiles for LinkFreeDirFiles<'_> {
         // Again after the read: a link put in place between the check and the read is refused too.
         link_free(self.0, path).then_some(bytes)
     }
+}
+
+/// A `fileMissing` (or a `panelEntry`) of [`LinkFreeDirFiles`] whose file is there through a
+/// link: the linked part in `details.link` and a message saying to build or copy the file into
+/// the package (fin-node `validateManifest` and `fin-plugin validate` alike); the error
+/// otherwise as it was.
+pub fn named_link(root: &Path, mut e: fin_plugin_api::Invalid) -> fin_plugin_api::Invalid {
+    // Only a path the package reader would look up (its name rules, so nothing outside the
+    // package is probed), and a panel entry only when its lookup alone failed (an `.html` file
+    // outside the host's reserved prefix): another failure keeps its own message.
+    let file = match e.reason() {
+        Some("fileMissing") => e.details.get("file"),
+        Some("panelEntry") => e.details.get("entry"),
+        _ => None,
+    }
+    .and_then(|f| f.as_str())
+    .filter(|f| check_path(f, &Limits::default()).is_ok())
+    .filter(|f| {
+        e.reason() != Some("panelEntry")
+            || (f.ends_with(".html")
+                && !format!("/{f}")
+                    .to_ascii_lowercase()
+                    .starts_with(fin_plugin_api::panel::HOST_RESERVED_PREFIX))
+    })
+    .map(str::to_owned);
+    let Some(file) = file else {
+        return e;
+    };
+    let mut at = root.to_path_buf();
+    let mut parts = Vec::new();
+    for c in file.split('/') {
+        at.push(c);
+        parts.push(c);
+        match std::fs::symlink_metadata(&at) {
+            Ok(m) if m.file_type().is_symlink() => {
+                let link = parts.join("/");
+                e.message = format!(
+                    "{file} is reached through a link ({link}); a package is read through no \
+                     link, so build or copy it into the package"
+                );
+                e.details.insert("link".into(), serde_json::json!(link));
+                return e;
+            }
+            Ok(_) => {}
+            Err(_) => return e,
+        }
+    }
+    e
 }
 
 /// Whether no component of `root/<path>` below `root` is a symbolic link (never followed).

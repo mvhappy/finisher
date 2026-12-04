@@ -38,6 +38,7 @@ import type { LocalContent } from "../plugins/content.ts";
 import type { InstalledFull } from "../plugins/tables.ts";
 import { publisherScopes } from "../plugins/provenance.ts";
 import { chainOf, stagingDir } from "./confined.ts";
+import { readPackageFile } from "./package-files.ts";
 import { jsonOf, localContent, messagesPath } from "./local-content.ts";
 import { PACK_DIR, SERVER_LAYER_DIR, USER_LAYER_DIR } from "./paths.ts";
 import type { CustomiseLayer, DefinitionsByKind } from "./types.ts";
@@ -202,13 +203,13 @@ function digestOf(files: ReadonlyMap<string, Buffer>): string {
   return `sha256:${h.digest("hex")}`;
 }
 
-/** The names of `m`'s format templates (each file's own `name`), from the package in `dir` (an installed pack's store folder). */
+/**
+ * The names of `m`'s format templates (each file's own `name`), from the package in `dir` (an
+ * installed pack's store folder): each listed file a package path read through no link
+ * (`readPackageFile`); anything else throws, and the pack's facts are not read.
+ */
 export function templateNames(dir: string, m: Manifest): string[] {
-  return (m.contributes?.formatTemplates ?? []).map((file) => {
-    const got = readBytesOnce(join(dir, file));
-    if (!("bytes" in got)) throw new Error(`${file}: ${"absent" in got ? "missing" : got.error}`);
-    return String((JSON.parse(got.bytes.toString("utf8")) as { name?: unknown }).name);
-  });
+  return (m.contributes?.formatTemplates ?? []).map((file) => String((JSON.parse(readPackageFile(dir, file).toString("utf8")) as { name?: unknown }).name));
 }
 
 /** The native decoders installed packs are served through (fin-node `Registry.canonicalStyle`, `canonicalTemplate`): each throws on bytes that do not parse. */

@@ -1,0 +1,28 @@
+{
+  "name": "pacer",
+  "title": "Pacing assistant",
+  "prompt": {
+    "text": "You review a timeline's pacing and tighten slow openings, dead air and trailing pauses on your session's branch.\n\nInspect the timeline with `fin context` and `fin view` before making any change, trim conservatively, and summarise each cut with its timestamp and reason.",
+    "skills": ["@example/agent-content:pacing-checks"]
+  },
+  "modeCeiling": "draft",
+  "defaultMode": "draft",
+  "models": {},
+  "rules": [
+    {
+      "id": "pacer.confirm-render",
+      "effect": "ask",
+      "command": "render"
+    }
+  ],
+  "tools": {
+    "allow": ["fin", "workspace_read", "workspace_list", "Read", "Grep", "Glob"]
+  },
+  "budget": {
+    "tokens": 120000,
+    "moneyMicros": 2000000,
+    "wallMs": 600000,
+    "modelCallsPerRun": 30,
+    "toolCallsPerRun": 60
+  }
+}

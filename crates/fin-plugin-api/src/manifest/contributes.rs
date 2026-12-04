@@ -458,12 +458,10 @@ fn typed<T: serde::de::DeserializeOwned, E: serde::de::Error>(
 // `suggestions` join it in the commit that consumes each (Tasks 12–14), with its feature row,
 // and 8J's `roles`, `prompts` and `skills` with the commit that consumes each (Tasks 9 to 11):
 // the manifest schema lists only what a host accepts (`tests/manifest_freeze.rs`), and their own
-// types are exported on their own (`export_schema`). `ui` joins it with the first `ui.*`
-// kind the host consumes, never before: `tests/manifest_freeze.rs` needs a `kind:ui.*` id in
-// `HOST_FEATURES` (consumed) or a `PENDING_FEATURES` row to cover its fields, and
-// `tests/ui_manifest.rs` (`contributes_schema_gains_ui_with_its_first_consumed_kind`) fails the
-// commit that consumes one without adding `ui` here. Until then `UiContributions` is exported on
-// its own (`crate::schema`).
+// types are exported on their own (`export_schema`). `ui` joined it with the first `ui.*`
+// kinds the host consumes (8K Task 7): each surface key is covered by its `kind:ui.*` id in
+// `HOST_FEATURES`, or `ui.panels`' row in `PENDING_FEATURES` (`tests/manifest_freeze.rs`), and
+// `tests/ui_manifest.rs` (`contributes_schema_gains_ui_with_its_first_consumed_kind`) pins it.
 #[derive(JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[allow(dead_code)]
@@ -499,6 +497,10 @@ struct ContributesSchema {
     /// Skill files (package paths, `<slug>.md`), once the host announces `kind:skills` (8J Task 11).
     #[serde(default)]
     skills: Vec<String>,
+    /// UI contributions by surface (8K), each surface its own `ui.*` kind; `ui.panels` once the
+    /// host announces `kind:ui.panels`. An object when present, never `null` (as the parser).
+    #[serde(default)]
+    ui: UiContributions,
 }
 
 impl JsonSchema for Contributes {

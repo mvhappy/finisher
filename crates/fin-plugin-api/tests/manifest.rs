@@ -181,10 +181,11 @@ fn manifest_schema_round_trips() {
     let keys: Vec<&String> = contributes.as_object().unwrap().keys().collect();
     // The typed kinds: those host API 1.3 consumes (8B Decision 14, 7F Decision 20, 6E Task
     // 2b), `analyzers`, typed by 8C Task 4 and consumable from the minor Task 15a takes, and
-    // `fileCommands`, typed by 8L Task 1 and consumable from `kind:fileCommands` (Task 7), and
-    // the agent content each 8J task consumes (`roles`, Task 9; `prompts`, Task 10; `skills`, Task 11),
-    // and `slots`, typed by 8H Task 11 and consumable from `kind:slots` (Task 13), and
-    // `codecBackends`, typed by 8H Task 27 and consumable from `kind:codecBackends` (Task 31).
+    // `fileCommands`, typed by 8L Task 1 and consumable from `kind:fileCommands` (Task 7), the
+    // agent content each 8J task consumes (`roles`, Task 9; `prompts`, Task 10; `skills`, Task
+    // 11), `slots`, typed by 8H Task 11 and consumable from `kind:slots` (Task 13), `ui`, the
+    // container of the `ui.*` kinds 8K Task 7 serves, and `codecBackends`, typed by 8H Task 27
+    // and consumable from `kind:codecBackends` (Task 31).
     assert_eq!(
         keys,
         [
@@ -199,7 +200,8 @@ fn manifest_schema_round_trips() {
             "prompts",
             "roles",
             "skills",
-            "slots"
+            "slots",
+            "ui"
         ]
     );
 }

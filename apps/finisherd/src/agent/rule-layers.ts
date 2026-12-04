@@ -7,9 +7,10 @@
 // server's own layers at start (`sayUnknownWhere`), and whatever a call's layers bring after.
 //
 // The `role` layer is the session's role by the id it recorded (8J Task 9, `definitions/roles.ts`
-// `ofSession`), a pack's or the host's, never the bundled role of its local name; a recorded role
-// that is not here now (its pack removed or disabled) denies every call (`role.unreadable`), as an
-// unreadable file does, so its rules are never silently dropped.
+// `ofSession`), a pack's or the host's, never the bundled role of its local name, as pinned at
+// start (agent 0025, 8J Task 12); a recorded role that is not here now (its pack removed, disabled
+// or revoked) or whose pin is unreadable denies every call (`role.unreadable`), as an unreadable
+// file does, whatever was stored, so its rules are never silently dropped.
 //
 // `${folder:<id>}` and `${library:<id>}` lines (#687 P5, `portable-roots.ts`): a deny is bound to
 // its root's registered folder, or (its root not mapped here) applies to nothing and is kept apart
