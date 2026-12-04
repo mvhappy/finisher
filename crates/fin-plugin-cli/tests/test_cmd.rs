@@ -105,3 +105,18 @@ fn nothing_to_run_is_an_error_with_its_code() {
     assert_eq!(code, 5, "{err}");
     assert!(err.contains("IO_ERROR"));
 }
+
+#[test]
+fn content_profile_passes_agent_content_example() {
+    let dir = path("examples/plugins/agent-content");
+    let (code, out, err) = test(&[&dir, "--profile", "content"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(err.is_empty(), "{err}");
+    let r: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(r["ok"], true);
+    assert_eq!(r["profile"], "content");
+    assert_eq!(r["plugin"], "@example/agent-content@0.1.0");
+    assert_eq!(r["runtime"], "content");
+    assert_eq!(r["findings"], serde_json::json!([]));
+    assert_eq!(r["content"].as_array().unwrap().len(), 3);
+}

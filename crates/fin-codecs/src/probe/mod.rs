@@ -43,7 +43,10 @@
 //!   ones (the codec or profile unsupported, the configuration refused), is tried once more
 //!   within the same [`RETRY_BUDGET`]; one that fails again (or finds the budget spent) is left
 //!   out as `openFailed`, its rows `unknown` with `EncoderBusyOpen` guidance, and the report
-//!   provisional. A definite failure is final: no retry, rows `none`.
+//!   provisional. A definite failure is final: no retry, rows `none`. An intra-only clip whose
+//!   session does not open (tried beside the clip's, then alone) for a transient reason leaves
+//!   the encoder listed without all-intra and the report provisional (owner decision
+//!   2026-12-03); for a definite one, final.
 //! - **Provisional reports** ([`Report::provisional`]): a timeout (an encoder's clip or
 //!   intra-only clip hung, a decoder's fixture timed out) or a transient open failure may be
 //!   the machine's load rather than the backend, and so may a session count that opened
@@ -59,7 +62,7 @@
 mod clip;
 mod encoder;
 pub mod guidance;
-mod open_failure;
+pub(crate) mod open_failure;
 
 #[cfg(target_os = "macos")]
 mod apple;
@@ -190,8 +193,8 @@ pub fn probe_with(
     // The excluded encoders whose session did not open for a transient reason, twice.
     let mut busy = Vec::new();
     let mut fixtures: Vec<(VideoCodec, Vec<u8>)> = Vec::new();
-    // An intra-only clip that hung after its clip passed (the encoder is listed, all-intra off),
-    // or a session count that opened nothing.
+    // An intra-only clip that hung or did not open for a transient reason after its clip passed
+    // (the encoder is listed, all-intra off), or a session count that opened nothing.
     let mut intra_hung = false;
     for e in backends.encoders() {
         let entry = e.entry();

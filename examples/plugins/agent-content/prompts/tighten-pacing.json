@@ -1,0 +1,15 @@
+{
+  "name": "tighten-pacing",
+  "title": "Tighten pacing",
+  "role": "pacer",
+  "mode": "draft",
+  "template": "Review the timeline's {{section}} for slow pacing and tighten dead air or trailing pauses on a draft branch. Keep every trim reversible and report the cuts you made.",
+  "params": [
+    {
+      "name": "section",
+      "type": "enum",
+      "values": ["intro", "body", "outro"],
+      "default": "intro"
+    }
+  ]
+}

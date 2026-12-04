@@ -126,7 +126,7 @@ describe("agent sessions from the console", () => {
     expect(session.projectId).toBe(p.id);
     await until(local, session.id, "idle");
     const ls = await run(["agent", "ls"]);
-    expect(ls.out).toContain(`${session.id}  idle  editor  draft  local/fake`);
+    expect(ls.out).toContain(`${session.id}  idle  @finisher/agents:editor  draft  local/fake`);
     expect((await run(["agent", "ls", "--status", "ended"])).out).toContain("No agent sessions.");
     const show = await run(["agent", "show", session.id, "--nodes"]);
     expect(show.code, show.err).toBe(0);

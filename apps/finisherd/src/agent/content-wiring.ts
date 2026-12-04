@@ -49,7 +49,7 @@ export function agentContent(d: AgentContentDeps): AgentContent {
   // Every consumer reads the gated content; the build checks read it ungated, so a forbidden kind
   // or plugin never stops the start (8I Task 11c, `kind-gate.ts`).
   const packContent = kindGated(d.packContent ?? live!);
-  const roleCatalogue = new RoleCatalogue({ ...(d.roles === undefined ? {} : { host: d.roles }), packs: packContent, recordOf: (id) => d.store.roleRecords.of(id)?.id });
+  const roleCatalogue = new RoleCatalogue({ ...(d.roles === undefined ? {} : { host: d.roles }), packs: packContent, recordOf: (id) => d.store.roleRecords.of(id)?.id, snapshotOf: (id) => d.store.roleRecords.snapshotOf(id) });
   return {
     packContent,
     roleCatalogue,

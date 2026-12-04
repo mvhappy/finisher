@@ -52,9 +52,11 @@ export function roleProblem(p: SavedPrompt, source: string, role: Role | undefin
 /** A qualified id, `@publisher/name:<local>`, as opposed to a short name (`names.ts`). */
 export { isQualified } from "./names.ts";
 
-/** One prompt of a pack: how it lists, whether its name may be short, and why it cannot run. */
+/** One prompt of a pack: how it lists, its canonical content hash, whether its name may be short, and why it cannot run. */
 export interface PackPromptEntry {
   readonly listed: ListedSavedPrompt;
+  /** The SHA-256 (hex) of the prompt definition's RFC 8785 canonical JSON (8J Task 12). */
+  readonly sha256: string;
   /** A bundled pack's: its local name takes part in the bundle's short names. */
   readonly short: boolean;
   readonly problem?: PromptProblem;
@@ -65,7 +67,7 @@ export function packPromptEntries(content: PackContent, roleOf: PromptRoleOf, vi
   return content.prompts().filter((d) => viewer.agent !== true || agentVisible.toAgents(d)).map((d) => {
     const listed: ListedSavedPrompt = { ...d.definition, id: d.id, source: "pack", packSource: d.source };
     const problem = roleProblem(d.definition, d.id, roleOf(d.pack, d.definition.role, viewer));
-    return { listed, short: d.shortName, ...(problem === undefined ? {} : { problem }) };
+    return { listed, sha256: d.sha256, short: d.shortName, ...(problem === undefined ? {} : { problem }) };
   });
 }
 

@@ -288,7 +288,10 @@ export function makeFontStage(deps: FontStageDeps): FontStage {
           deps.log(`fonts.url: the font asset file ${path} hashes to ${seen.sha}, not ${sha256}: hashMismatch`);
           return { refused: "hashMismatch" };
         }
-        const reused = await mintStaged(principal, sha256);
+        const reused = await mintStaged(principal, sha256).catch((e: unknown) => {
+          close();
+          throw e;
+        });
         if (reused !== undefined) {
           close();
           return reused;

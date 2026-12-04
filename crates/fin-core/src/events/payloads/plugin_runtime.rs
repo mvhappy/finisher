@@ -289,11 +289,12 @@ approx_struct!(PluginCommand {
 });
 
 /// The kinds [`plugin_payloads`] builds, with their payload versions.
-const KINDS: [(&str, u16); 4] = [
+const KINDS: [(&str, u16); 5] = [
     ("worker.exit", 2),
     ("plugin.exit", 1),
     ("plugin.stats", 1),
     ("plugin.command", 1),
+    ("plugin.file", 1),
 ];
 
 /// What [`plugin_payloads`] keys with: the journal's keyed hash and `IdRef` (each `None`
@@ -325,7 +326,7 @@ pub fn plugin_payloads(
         return Err(invalid(
             kind,
             format!(
-                "recordPlugin takes worker.exit v2, plugin.exit, plugin.stats and plugin.command v1, not {kind} v{kv}"
+                "recordPlugin takes worker.exit v2, plugin.exit, plugin.stats, plugin.command and plugin.file v1, not {kind} v{kv}"
             ),
         ));
     }
@@ -341,6 +342,9 @@ pub fn plugin_payloads(
         serde_json::to_value(&plugin).map_err(|e| invalid(kind, e.to_string()))?,
     );
     if kind == "plugin.command" && !command_fields(&mut obj, plugin_id, keys)? {
+        return Ok(Vec::new());
+    }
+    if kind == "plugin.file" && !super::plugin_file::file_fields(&mut obj, plugin_id, keys)? {
         return Ok(Vec::new());
     }
     let p = decode_payload(spec, &Value::Object(obj))?;

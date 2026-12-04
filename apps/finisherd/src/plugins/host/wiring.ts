@@ -70,8 +70,8 @@ export const pluginWiring = (d: PluginWiringDeps) =>
     const roots = { dirOf: (id: string) => d.projects.dirOf(id), serverDirs: serverRootDirs(() => d.projects.openDirs(), d.rootDirs), onChange: d.rootsChanged.subscribe };
     const host = makePluginHost({ serverData: d.serverData, control: d.control, tables, credentials: d.credentials, roots, audit: d.audit, journal: d.journal, log: (l, m) => d.log(l === "warning" || l === "error" ? "warning" : "debug", m), ...(d.egress === undefined ? {} : { egressHooks: d.egress }) });
     const commands = serverPluginCommands({ serverData: d.serverData, tables, host });
-    // 8L Task 7: file commands run as cold `plugin.file` jobs, served by `plugin.file.run`.
-    const files = serverPluginFiles({ serverData: d.serverData, tables, commands: commands.registry, host, projects: d.projects, swept: d.swept });
+    // 8L Task 7-8: file commands run as cold `plugin.file` jobs, served by `plugin.file.run`, journaled as `plugin.file` v1.
+    const files = serverPluginFiles({ serverData: d.serverData, tables, commands: commands.registry, host, projects: d.projects, swept: d.swept, journal: d.journal, log: d.log });
     return {
       tables,
       host,

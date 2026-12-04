@@ -99,8 +99,16 @@ test("large top-level inventory: timings and fail-closed boundary",async()=>{
  const timings:number[]=[];
  for(let i=0;i<5;i++){const t=performance.now();expect(cliHomeVerdict(r,ws,"Read",{file_path:plain})).toBe(false);timings.push(performance.now()-t);}
  console.log("PERF 5000 top-level files ms:",timings);
- for(let i=5000;i<=SCAN_BUDGET;i++)put(join(cfg,`unknown-${i}`));
- expect(cliHomeVerdict(r,ws,"Read",{file_path:plain})).toBe("incomplete");
+ // The boundary under a test budget (#1010's `scanBudget`): `SCAN_BUDGET`'s fifty thousand files
+ // took past a minute to create on Windows' NTFS. A folder of exactly the budget is read whole; one
+ // entry more fails closed.
+ const budgeted={...hostEnv(),scanBudget:5000};
+ expect(cliHomeVerdict(r,ws,"Read",{file_path:plain},budgeted)).toBe(false);
+ put(join(cfg,"unknown-5000"));
+ expect(cliHomeVerdict(r,ws,"Read",{file_path:plain},budgeted)).toBe("incomplete");
+ // Production's own budget holds the 5001 entries whole.
+ expect(SCAN_BUDGET).toBeGreaterThan(5001);
+ expect(cliHomeVerdict(r,ws,"Read",{file_path:plain})).toBe(false);
 },60000);
 
 // The subfolder tables and the code agree: a `whole` subfolder's file is an identity (its hardlink in
