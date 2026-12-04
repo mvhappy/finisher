@@ -18,7 +18,7 @@ use fin_jobs::{
 use fin_plugin_api::protocol::{
     ANALYZE_KIND, ANALYZE_KIND_VERSION, COMMAND_KIND, COMMAND_KIND_VERSION, CallLimits, CommandRun,
     HOOK_KIND, HOOK_KIND_VERSION, HandleAccess, HandleInfo, HandleKind, HookRun, MAX_MESSAGE_BYTES,
-    PluginContext, PluginHookRequest, PluginRefFull,
+    PluginContext, PluginHookRequest, PluginRefFull, UI_KIND, UI_KIND_VERSION, UiRender,
 };
 use fin_plugin_api::schema_subset::CompiledArgs;
 use serde_json::{Value, json};
@@ -76,6 +76,8 @@ pub enum JobBody<'a> {
     /// A cold `plugin.analyze` v1 job of the analyzer [`Job::command`] names: an `AnalyzeRun`,
     /// with `in/` (read) and `out/` (write) as the handles `in` and `out` ([`RunDirs::job`]).
     Analyze { run: Value },
+    /// A warm `plugin.ui` v1 job rendering the surface [`Job::command`] names (8K Tasks 8 & 13).
+    UiRender { render: UiRender },
 }
 
 /// One command or hook job to run.
@@ -283,6 +285,10 @@ impl<'a> FakeHost<'a> {
                 (HOOK_KIND, HOOK_KIND_VERSION, params)
             }
             JobBody::Analyze { run } => (ANALYZE_KIND, ANALYZE_KIND_VERSION, run.clone()),
+            JobBody::UiRender { render } => {
+                let params = serde_json::to_value(render).expect("a ui render serialises");
+                (UI_KIND, UI_KIND_VERSION, params)
+            }
         };
         let timeout_s = u16::try_from(job.timeout.as_secs()).unwrap_or(u16::MAX);
         let start = Start {
@@ -405,6 +411,7 @@ impl<'a> FakeHost<'a> {
             return done(Ended::Error(e), None);
         }
         self.calls.start_job(job.command, job.phase);
+        self.calls.surface_job = matches!(job.body, JobBody::UiRender { .. });
         let msg = self.start_msg(&id, job);
         match p.send_start(&msg) {
             Sent::Ok => {

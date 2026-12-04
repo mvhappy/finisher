@@ -310,6 +310,7 @@ pub fn run(plugin: &Plugin, snapshot: &Snapshot) -> Result<Report, HarnessError>
         hooks: hooks.into_iter().map(|h| h.report).collect(),
         analyzers: Vec::new(),
         content: Vec::new(),
+        ui: None,
         calls: std::mem::take(&mut runner.host.records),
         findings,
     })

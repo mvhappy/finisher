@@ -16,11 +16,11 @@ use std::collections::HashMap;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use fin_jobs::JobError;
-use fin_plugin_api::protocol::HostMethod;
 use fin_plugin_api::protocol::calls::{
     Log, NetFetch, NetRead, ProjectSnapshot, ProjectView, decode_params, reserved_method,
 };
 use fin_plugin_api::protocol::calls_analysis::MediaPcm;
+use fin_plugin_api::protocol::{HostMethod, UI_KIND};
 use fin_plugin_api::{FeatureId, Permission};
 use serde_json::{Value, json};
 
@@ -114,6 +114,8 @@ pub struct Calls {
     pub logs: Vec<LogLine>,
     /// The running analyzer job's input (`media.pcm`); none for a warm job.
     pub media: Option<Media>,
+    /// Whether the running job is a `plugin.ui` render (no `net.fetch`, no `job.submit`; #964).
+    pub surface_job: bool,
 }
 
 impl Calls {
@@ -127,6 +129,7 @@ impl Calls {
             job: (String::new(), ""),
             logs: Vec::new(),
             media: None,
+            surface_job: false,
         }
     }
 
@@ -148,6 +151,7 @@ impl Calls {
     pub fn end_job(&mut self) {
         self.bodies.clear();
         self.media = None;
+        self.surface_job = false;
     }
 
     fn origins(&self) -> Vec<&str> {
@@ -161,6 +165,33 @@ impl Calls {
     }
 
     pub fn answer(&mut self, raw_method: &str, params: &Value) -> Answer {
+        // A `plugin.ui` render job gets neither `net.fetch` nor `job.submit` (fc §5.1 U7; #964).
+        if self.surface_job {
+            if raw_method == "net.fetch" {
+                let e = err(
+                    "EGRESS_DENIED",
+                    "a plugin.ui render job may not call net.fetch",
+                    json!({ "reason": "surfaceJob", "kind": UI_KIND }),
+                );
+                return Answer::violation(
+                    e,
+                    "permission",
+                    "called net.fetch from a plugin.ui render job".into(),
+                );
+            }
+            if raw_method == "job.submit" {
+                let e = err(
+                    "PLUGIN_PERMISSION_DENIED",
+                    "a plugin.ui render job may not submit child jobs",
+                    json!({ "perm": "jobs:submit", "reason": "surfaceJob" }),
+                );
+                return Answer::violation(
+                    e,
+                    "permission",
+                    "called job.submit from a plugin.ui render job".into(),
+                );
+            }
+        }
         // Plugin text echoed in a reply is clipped, so the reply always fits one line.
         let method = clip(raw_method);
         let method = method.as_str();

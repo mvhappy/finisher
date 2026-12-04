@@ -29,7 +29,7 @@ use std::path::PathBuf;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-pub use report::{ContentReport, Finding, HookReport, Report};
+pub use report::{ContentReport, Finding, HookReport, Report, UiReport, UiSurfaceReport};
 
 /// A profile `fin-plugin test --profile` names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +47,11 @@ pub enum Profile {
     /// names are qualified and collide with nothing reserved, message keys exist and agent-facing
     /// text passes the scrubber.
     Content,
+    /// Headless UI (8K Task 13, fc §7.3): surfaces validate against the closed vocabulary, state
+    /// documents match their schemas under a fixture context, every button/tool/card/keybinding
+    /// names an existing command, themes pass token and contrast checks, keybindings avoid
+    /// reserved chords, and U7 agent parity and label lints hold.
+    Ui,
 }
 
 impl Profile {
@@ -56,24 +61,26 @@ impl Profile {
             Profile::Hook => "hook",
             Profile::Analyzer => "analyzer",
             Profile::Content => "content",
+            Profile::Ui => "ui",
         }
     }
 
-    /// `command`, `hook`, `analyzer` or `content`; a later batch's profile is refused with the
-    /// batch it arrives in.
+    /// `command`, `hook`, `analyzer`, `content` or `ui`; a later batch's profile is refused with
+    /// the batch it arrives in.
     pub fn parse(name: &str) -> Result<Profile, HarnessError> {
         let later = match name {
             "command" => return Ok(Profile::Command),
             "hook" => return Ok(Profile::Hook),
             "analyzer" => return Ok(Profile::Analyzer),
             "content" => return Ok(Profile::Content),
+            "ui" => return Ok(Profile::Ui),
             "provider" => "8G",
             "codec" | "matte" => "8H",
             _ => {
                 return Err(HarnessError::new(
                     "USAGE",
                     format!(
-                        "unknown profile {name:?}; the profiles are: command, hook, analyzer, content"
+                        "unknown profile {name:?}; the profiles are: command, hook, analyzer, content, ui"
                     ),
                 ));
             }
@@ -81,7 +88,7 @@ impl Profile {
         Err(HarnessError::new(
             "USAGE",
             format!(
-                "the {name} profile arrives with sub-project {later}; this harness has: command, hook, analyzer, content"
+                "the {name} profile arrives with sub-project {later}; this harness has: command, hook, analyzer, content, ui"
             ),
         )
         .with("profile", name)
@@ -102,6 +109,10 @@ pub struct Options {
     pub exec: Option<PathBuf>,
     /// The Node that runs a `node` plugin (`node` on `PATH` when absent).
     pub node: Option<PathBuf>,
+    /// For the `ui` profile: host-context path overrides merged onto the snapshot's fixture context.
+    pub ui_context: Option<Map<String, Value>>,
+    /// Validation provenance class (defaults to `fin_plugin_api::provenance::publishable()`).
+    pub source: Option<fin_plugin_api::SourceClass>,
 }
 
 impl Options {
@@ -112,6 +123,8 @@ impl Options {
             fixture: None,
             exec: None,
             node: None,
+            ui_context: None,
+            source: None,
         }
     }
 }
@@ -163,15 +176,18 @@ pub fn run(opts: &Options) -> Result<Report, HarnessError> {
     if opts.profile == Profile::Content {
         return profiles::content::run(&opts.dir);
     }
-    let plugin = plugin::load(&opts.dir, opts.exec.as_deref(), opts.node.as_deref())?;
     let snapshot = match &opts.fixture {
         Some(path) => fixtures::Snapshot::load(path)?,
         None => fixtures::Snapshot::builtin(),
     };
+    if opts.profile == Profile::Ui {
+        return profiles::ui::run(opts, &snapshot);
+    }
+    let plugin = plugin::load(&opts.dir, opts.exec.as_deref(), opts.node.as_deref())?;
     match opts.profile {
         Profile::Command => profiles::command::run(&plugin, &snapshot),
         Profile::Hook => profiles::hook::run(&plugin, &snapshot),
         Profile::Analyzer => profiles::analyzer::run(&plugin, &snapshot),
-        Profile::Content => unreachable!(),
+        Profile::Content | Profile::Ui => unreachable!(),
     }
 }

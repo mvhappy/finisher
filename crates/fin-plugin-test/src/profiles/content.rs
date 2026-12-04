@@ -579,6 +579,7 @@ pub fn run(dir: &Path) -> Result<Report, HarnessError> {
         hooks: Vec::new(),
         analyzers: Vec::new(),
         content,
+        ui: None,
         calls: Vec::new(),
         findings,
     })

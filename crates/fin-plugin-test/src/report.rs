@@ -114,6 +114,51 @@ pub struct ContentReport {
     pub sha256: Option<String>,
 }
 
+/// One declared UI surface checked by the `ui` profile (8K Task 13, fc §7.3).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiSurfaceReport {
+    /// Surface kind (`statusItem`, `badge`, `toast`, `pane`, `card`, `inspector`, `railItem`,
+    /// `handle`, `tool`, `overlay`, `clipOverlay`, `editor`, `panel`).
+    pub kind: &'static str,
+    /// The surface's id (or command name for a card).
+    pub id: String,
+    /// Whether the surface declares a `state` schema rendered via `plugin.ui` v1.
+    pub stateful: bool,
+    /// The filtered host context sent to `ui.render` (declared `dependsOn` paths only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<Value>,
+    /// The valid state document returned by `ui.render` (for snapshot assertions).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<Value>,
+    /// How the `ui.render` run ended, for a stateful surface on a code plugin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub render: Option<RunSummary>,
+}
+
+/// Summary of a `ui` conformance profile run (8K Task 13, fc §7.3).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiReport {
+    /// Contributed `ui.*` kinds in `ContributionKind::ALL` order.
+    pub kinds: Vec<&'static str>,
+    /// Declared surfaces and their `ui.render` outcomes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub surfaces: Vec<UiSurfaceReport>,
+    /// Declared theme names.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub themes: Vec<String>,
+    /// Declared keymap names.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keymaps: Vec<String>,
+    /// Declared layout names.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub layouts: Vec<String>,
+    /// Non-blocking accessibility lint warnings (e.g. `overlayUnlabelled`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<Value>,
+}
+
 /// A host call the plugin made, as the fake host answered it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -146,6 +191,8 @@ pub struct Report {
     pub analyzers: Vec<AnalyzerReport>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub content: Vec<ContentReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ui: Option<UiReport>,
     pub calls: Vec<CallRecord>,
     pub findings: Vec<Finding>,
 }

@@ -95,7 +95,7 @@ pub fn host_platform() -> Option<Platform> {
 }
 
 /// The executables the raw manifest's runtime names (before it is validated).
-fn raw_executables(bytes: &[u8]) -> Vec<String> {
+pub(crate) fn raw_executables(bytes: &[u8]) -> Vec<String> {
     let v: Value = serde_json::from_slice(bytes).unwrap_or(Value::Null);
     v.pointer("/runtime/exec")
         .and_then(Value::as_object)
@@ -106,6 +106,47 @@ fn raw_executables(bytes: &[u8]) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Resolves a code plugin's executable or Node runtime from its validated `manifest`.
+pub(crate) fn resolve_program(
+    dir: &Path,
+    manifest: &Manifest,
+    exec: Option<&Path>,
+    node: Option<&Path>,
+) -> Result<Program, HarnessError> {
+    if manifest.kind != PluginKind::Code {
+        return Err(HarnessError::new(
+            "PLUGIN_RUNTIME_UNAVAILABLE",
+            format!(
+                "{} is a content plugin: it runs no code to test",
+                manifest.id
+            ),
+        )
+        .with("reason", "notCode"));
+    }
+    match &manifest.runtime {
+        Some(Runtime::Native { exec: by_platform }) => native(dir, by_platform, exec),
+        Some(Runtime::Node { main, node: need }) => {
+            let main = dir.join(main);
+            if !main.is_file() {
+                return Err(HarnessError::new(
+                    "PLUGIN_RUNTIME_UNAVAILABLE",
+                    format!("the runtime's main file {} is missing", main.display()),
+                )
+                .with("reason", "noMain")
+                .fix("build the plugin's bundle first"));
+            }
+            let node = node.map_or_else(|| PathBuf::from("node"), Path::to_path_buf);
+            check_node(&node, need)?;
+            Ok(Program::Node { node, main })
+        }
+        None => Err(HarnessError::new(
+            "PLUGIN_RUNTIME_UNAVAILABLE",
+            "the manifest names no runtime",
+        )
+        .with("reason", "noRuntime")),
+    }
 }
 
 /// Reads and validates `dir`'s manifest and resolves its program. `exec` replaces a native
@@ -141,40 +182,7 @@ pub fn load(dir: &Path, exec: Option<&Path>, node: Option<&Path>) -> Result<Plug
         )
         .with("problems", json!(problems))
     })?;
-    if manifest.kind != PluginKind::Code {
-        return Err(HarnessError::new(
-            "PLUGIN_RUNTIME_UNAVAILABLE",
-            format!(
-                "{} is a content plugin: it runs no code to test",
-                manifest.id
-            ),
-        )
-        .with("reason", "notCode"));
-    }
-    let program = match &manifest.runtime {
-        Some(Runtime::Native { exec: by_platform }) => native(&dir, by_platform, exec)?,
-        Some(Runtime::Node { main, node: need }) => {
-            let main = dir.join(main);
-            if !main.is_file() {
-                return Err(HarnessError::new(
-                    "PLUGIN_RUNTIME_UNAVAILABLE",
-                    format!("the runtime's main file {} is missing", main.display()),
-                )
-                .with("reason", "noMain")
-                .fix("build the plugin's bundle first"));
-            }
-            let node = node.map_or_else(|| PathBuf::from("node"), Path::to_path_buf);
-            check_node(&node, need)?;
-            Program::Node { node, main }
-        }
-        None => {
-            return Err(HarnessError::new(
-                "PLUGIN_RUNTIME_UNAVAILABLE",
-                "the manifest names no runtime",
-            )
-            .with("reason", "noRuntime"));
-        }
-    };
+    let program = resolve_program(&dir, &manifest, exec, node)?;
     Ok(Plugin {
         manifest,
         dir,
