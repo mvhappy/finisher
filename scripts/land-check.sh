@@ -350,10 +350,12 @@ disk() {
     if [ "$size" -gt "$max" ]; then
       echo "target dir: still ${size} GB: cargo clean (the next build is a cold one)"
       cargo clean -q || die "cargo clean of $dir failed: the machine needs its target dir cleaned by hand"
+      # cargo clean removes the target dir itself: made again, so df below measures its filesystem.
+      mkdir -p "$dir"
     fi
   fi
   for d in . "$dir"; do
-    gb=$(free_gb "$d")
+    gb=$(free_gb "$d") && [[ $gb =~ ^[0-9]+$ ]] || machine "df could not measure the free space where $d is: the machine needs a look; the landing itself is not at fault"
     [ "$gb" -ge "$need" ] || machine "the machine has only ${gb} GB free where $d is (need $need): free space on it (old target dirs, archive/ scratch); the landing itself is not at fault"
   done
   # The skew builds run in <target>/client-gates after the check's other builds have grown the
