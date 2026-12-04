@@ -11,10 +11,11 @@
 - mixDigest pinned for Linux x86_64, macOS arm64, Windows x64 (be5be01e9).
 - Running: t3code child "e child: #823 row 1 Linux" (user unit e823-row1, at a3fe80231; scratch branch e-823-row1-linux, delete after). Post its table on #823.
 - Running: pc-worker child "e child: #823 release build for worker2 iGPU" (release fin/fin-node/examples at c2f50facc -> tarball to worker2 ~/incoming/823-rel/).
-- worker2 iGPU (UHD 630, `sg render -c`) = Linux row 2 GPU-reference host; row 0 slowest-class host. Harnesses in archive/sp6/ (6e22t-reel.mjs, 6e22t-run.sh, 6e22t-audio2h.mjs).
+- Row 2 first try on worker2 picked llvmpipe: worker sandbox denied /sys/devices/pci* (strace EACCES on GPU uevent) -> fixed a4af5038d (gpu.txt PCI row + test + spec notes). pc-worker child 'e child: #823 fin-node rebuild with PCI sysfs row' rebuilds fin-node + fin-sandbox lib test at a4af5038d, serves over tailnet HTTP.
+- worker2 iGPU (UHD 630, `sg render -c`) = Linux row 2 GPU-reference host; run worktree ~/.t3/worktrees/finisher/e-823-run (detached c2f50facc; move to a4af5038d with new fin-node), fonts ~/.cache/fin-fonts-e823; row 0 slowest-class host. Harnesses in archive/sp6/ (6e22t-reel.mjs, 6e22t-run.sh, 6e22t-audio2h.mjs).
 
 ## Next step
-1. Tarball arrives: unpack into ~/.cache/fin-targets/lane-e + packages/fin-node/; warm fonts; dry-run reel under sg render (caps gpu UHD 630, software:false); row 2 reel x3 + encoder-alone x3, then row 0 audio2h x3, one at a time; post by role; update §14 SVT-AV1 provisional figure.
+1. Row 0 audio2h x3 running on worker2 (c2f50facc binaries). New fin-node arrives: unpack into ~/.cache/fin-targets/lane-e + packages/fin-node/; warm fonts; dry-run reel under sg render (caps gpu UHD 630, software:false); row 2 reel x3 + encoder-alone x3, then row 0 audio2h x3, one at a time; post by role; update §14 SVT-AV1 provisional figure.
 2. Row 6 remaining: Linux decodes the Mac zip (worker2, reference_render from the tarball). Windows MF AV1 done (22841).
 3. Land (merge integration first: branch predates fu-831, no Windows build; Mac: full fin-codecs/fin-workers suites + clippy once on the merged head): full gates on branch+integration, review combined diff, `land submit --lane e --task 823`.
 
