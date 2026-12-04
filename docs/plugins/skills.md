@@ -10,7 +10,7 @@ pack contributes skills under `skills`; the parser is Rust
 ```json
 {
   "requires": ["kind:skills"],
-  "contributes": { "skills": ["skills/reading-a-timeline.md"] }
+  "contributes": { "skills": ["skills/balancing-dialogue.md"] }
 }
 ```
 
@@ -18,9 +18,9 @@ A skill file is Markdown with a front matter of exactly these four keys:
 
 ```markdown
 ---
-slug: reading-a-timeline
-title: Reading a timeline
-summary: How to read tracks, clips and gaps before changing anything.
+slug: balancing-dialogue
+title: Balancing dialogue
+summary: How to keep speech clear over music and effects.
 version: 1
 ---
 
@@ -48,8 +48,10 @@ list and `fin guide` answers `GUIDE_TOPIC_UNKNOWN`. A developer pack's skills ar
 person only, never to an agent.
 
 When the host serves a topic it checks the limits again and passes the title, summary and text
-through the scrubber that removes host paths and control characters, so write a skill as plain
-guidance with no location of your machine in it.
+through the path scrubber, which turns host locations into `<path>`, so write a skill as plain
+guidance with no location of your machine in it. The host does not strip control characters;
+`fin-plugin test --profile content` flags control, bidi and zero-width characters, so keep them
+out of the text.
 
 ## Check it
 

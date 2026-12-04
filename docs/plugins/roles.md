@@ -23,14 +23,14 @@ The file holds every field below except `spawn` and `critic`, which are optional
 {
   "name": "sound-editor",
   "title": "Sound editor",
-  "prompt": { "text": "You balance dialogue and music …", "skills": ["levels-and-loudness"] },
+  "prompt": { "text": "You balance dialogue and music …", "skills": ["@finisher/agents:levels-and-loudness"] },
   "modeCeiling": "draft",
   "defaultMode": "plan",
   "models": { "builtin": "anthropic/claude-sonnet-5.5", "claudeCode": "default" },
   "rules": [{ "id": "ask-render", "effect": "ask", "command": "render" }],
   "tools": { "allow": ["fin", "workspace_read", "workspace_list"] },
   "budget": {},
-  "spawn": { "roles": ["fixer"], "maxChildren": 2 }
+  "spawn": { "roles": ["@finisher/agents:fixer"], "maxChildren": 2 }
 }
 ```
 
@@ -40,7 +40,7 @@ The file holds every field below except `spawn` and `critic`, which are optional
 | `title` | What a person reads, 1 to 200 characters. |
 | `prompt.text` | The system prompt. `prompt.skills` names `fin guide` topics (see [skills](skills.md)) the role is told about. |
 | `modeCeiling`, `defaultMode` | `plan`, `draft` or `auto`. The default is at most the ceiling. |
-| `models` | A model per harness (`builtin`, `claudeCode`, `codex`, `local`); all optional. |
+| `models` | Required object: a model per harness (`builtin`, `claudeCode`, `codex`, `local`); each key optional. |
 | `rules` | The `role` rule layer: `{id, effect, command, where?}`. |
 | `tools.allow` | At least one of the tool names the host knows (`ROLE_TOOLS`: `fin`, `workspace_read|write|list`, `Read`, `Edit`, `Write`, `Grep`, `Glob`, `Bash`, `WebFetch`, `WebSearch`). |
 | `budget` | Limits lower than the server's defaults; `{}` keeps the defaults. |
