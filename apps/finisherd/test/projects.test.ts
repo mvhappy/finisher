@@ -3,6 +3,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
+import type { ProjectStatusView } from "@finisher/core-types";
 import { Engine } from "@finisher/fin-node";
 import { Cause, Effect, Exit, Fiber, Scope, Stream } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -448,16 +449,26 @@ describe("ProjectRegistry", () => {
     });
     const { projectId } = await run(r.create(from, "Demo", "30"));
     await run(r.commit(projectId, tx("tx-0", 0, [addAsset("$a0")])));
-    const ops = Effect.runFork(Effect.flip(r.subscribe(projectId, "main", 1).pipe(Stream.runDrain)));
-    await new Promise((res) => setTimeout(res, 20));
+    // The subscriber is live once its backlog (rev 1) came: on the hub, past its first reads.
+    // One still reading when the project closes reopens it at the replaced folder instead
+    // (NODE-9) and fails with that open's PROJECT_NOT_FOUND (#1110).
+    let liveNow = (): void => undefined;
+    const live = new Promise<void>((res) => (liveNow = res));
+    const ops = Effect.runFork(Effect.flip(r.subscribe(projectId, "main", 0).pipe(Stream.tap(() => Effect.sync(liveNow)), Stream.runDrain)));
+    await Promise.race([live, Effect.runPromise(Fiber.await(ops))]);
+    // The commit is exported (2 s after it) before the move, so the order of the two is not
+    // the host's (#1110): an export landing first would let the old engine's close release.
+    const exported = (s: ProjectStatusView) => s.branches.every((b) => b.exportedThrough === b.head);
+    while (!exported(await run(r.status(projectId)))) await new Promise((res) => setTimeout(res, 50));
     move(from, to);
     expect(await failure(r.open(to))).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { dir: to, projectId, reason: "changed" } });
     expect(await Effect.runPromise(Fiber.join(ops))).toMatchObject({ code: "ENGINE_CLOSED", details: { reason: "closed" } });
-    // Its commit never reached a folder (the move came first), so neither close released: a
-    // close with records unexported keeps the lease (spec 4 §3.5). The record is the failed
-    // engine's, left held where the folder went, and nothing was made at the path.
-    expect(lease(aside)).toMatchObject({ epoch: 2 });
-    expect(lease(aside)?.released).toBeUndefined();
+    // Nothing was left unexported, so the old engine's close released its lease (spec 4
+    // §3.5), through the folder's handle where it went (Linux and macOS), and the reopen at the
+    // new folder took none (the restart shortcut takes one only for unexported rows): the
+    // record is the old engine's, and nothing was made at the path.
+    expect(lease(aside)).toMatchObject({ epoch: 1 });
+    expect(lease(aside)?.released).toBe(releasedThroughHandle || undefined);
     expect(lease(to)).toBeUndefined();
     expect(r.engineOf(projectId)).toBeUndefined();
     expect([r.isOpen(projectId), r.dirOf(projectId)]).toEqual([true, to]);
