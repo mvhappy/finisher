@@ -9,7 +9,7 @@ import { type FinError, FinRpcs, type Principal, SCOPES } from "@finisher/contra
 import type { ConsentState, Envelope, ExportPage } from "@finisher/core-types";
 import { rpcMethods } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { withChain } from "../src/chain/chain.ts";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { settingsPath } from "../src/config.ts";
@@ -19,15 +19,20 @@ import { CONSOLE, LOCAL } from "../src/principal.ts";
 
 /** `LOCAL` without the owner's subject: the base of a non-person principal in these fixtures (arch D53). */
 const { subject: _ownerSubject, ...NOT_A_PERSON } = LOCAL;
+import { AgentServer } from "./support/agent-server.ts";
 import { confirmed, connectProved, type Exit as RpcExit, NdjsonClient, ok, type RunningServer, startServer } from "./support/ndjson-client.ts";
 import { connectWs } from "./support/ws-client.ts";
 
 let tmp: string;
 let serverData: string;
-let server: RunningServer | undefined;
+let server: RunningServer | AgentServer | undefined;
 const clients: NdjsonClient[] = [];
 
+/** The server's own switches: a test server never takes them from the environment the tests run in. */
+const SERVER_SWITCHES = ["DO_NOT_TRACK", "FIN_DIAGNOSTICS", "FIN_TRAINING", "FIN_SERVER_DATA"] as const;
+
 beforeEach(() => {
+  for (const k of SERVER_SWITCHES) vi.stubEnv(k, undefined);
   tmp = mkdtempSync(join(tmpdir(), "finisherd-diag-p-"));
   serverData = join(tmp, "server-data");
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
@@ -37,6 +42,7 @@ afterEach(async () => {
   await Promise.all(clients.splice(0).map((c) => c.close().catch(() => undefined)));
   await server?.stop();
   server = undefined;
+  vi.unstubAllEnvs();
   rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -45,9 +51,23 @@ function env(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   return { ...rest, ...extra };
 }
 
-async function start(extra: Record<string, string> = {}): Promise<RunningServer> {
-  server = await startServer(serverData, 15_000, env(extra));
-  return server;
+/**
+ * A fresh server in this process, under the environment `env(extra)` gives a spawned one (the
+ * server reads its switches from `process.env`): what these tests check is who may do what
+ * against a server, not the server's process, and a spawned one costs ~1 CPU-s to load the server
+ * graph per start. On Windows it is spawned: a server there takes native state the process keeps
+ * after its stop (the ACL broker's handles, the token's and threads' DACLs).
+ */
+async function start(extra: Record<string, string> = {}): Promise<RunningServer | AgentServer> {
+  if (process.platform === "win32") {
+    server = await startServer(serverData, 15_000, env(extra));
+    return server;
+  }
+  for (const [k, v] of Object.entries(extra)) vi.stubEnv(k, v);
+  const s = new AgentServer(serverData);
+  server = s;
+  await s.start();
+  return s;
 }
 
 async function client(credential: "local" | "console" = "local"): Promise<NdjsonClient> {
