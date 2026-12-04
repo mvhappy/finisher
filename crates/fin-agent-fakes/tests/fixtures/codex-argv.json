@@ -15,6 +15,10 @@
     "shell_environment_policy.set={PATH=\"/usr/bin:/bin\"}",
     "-c",
     "agents.enabled=false",
+    "-c",
+    "features.code_mode_host=true",
+    "-c",
+    "features.code_mode_interrupt=true",
     "--disable",
     "api_key_cyber_access_programs",
     "--disable",
@@ -31,10 +35,6 @@
     "browser_use_full_cdp_access",
     "--disable",
     "cli_daybreak",
-    "--disable",
-    "code_mode_host",
-    "--disable",
-    "code_mode_interrupt",
     "--disable",
     "computer_use",
     "--disable",
@@ -93,6 +93,10 @@
     "shell_environment_policy.set={PATH=\"/usr/bin:/bin\"}",
     "-c",
     "agents.enabled=false",
+    "-c",
+    "features.code_mode_host=true",
+    "-c",
+    "features.code_mode_interrupt=true",
     "--disable",
     "api_key_cyber_access_programs",
     "--disable",
@@ -109,10 +113,6 @@
     "browser_use_full_cdp_access",
     "--disable",
     "cli_daybreak",
-    "--disable",
-    "code_mode_host",
-    "--disable",
-    "code_mode_interrupt",
     "--disable",
     "computer_use",
     "--disable",
@@ -153,5 +153,15 @@
     "view_image",
     "--disable",
     "workspace_dependencies"
-  ]
+  ],
+  "env": {
+    "session": {
+      "NO_COLOR": "1",
+      "CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED": "1"
+    },
+    "probe": {
+      "NO_COLOR": "1",
+      "CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED": "1"
+    }
+  }
 }

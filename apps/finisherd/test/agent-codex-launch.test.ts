@@ -12,9 +12,14 @@ import { Schema } from "effect";
 import { describe, expect, test } from "vitest";
 import type { SessionSpec } from "../src/agent/adapter.ts";
 import {
+  APP_SERVER_ENV,
+  appServerArgs,
   type CodexLaunch,
   type CodexMode,
   codexLaunch,
+  DETECT_CONFIG,
+  DETECT_FEATURES,
+  pinnedFeatures,
   codexPinFacts,
   codexTools,
   disabledFeatures,
@@ -105,8 +110,6 @@ const OFF_0167 = [
   "browser_use_external",
   "browser_use_full_cdp_access",
   "cli_daybreak",
-  "code_mode_host",
-  "code_mode_interrupt",
   "computer_use",
   "daemon_auto_start",
   "fast_mode",
@@ -129,8 +132,14 @@ const OFF_0167 = [
   "workspace_dependencies",
 ];
 
-/** Codex's own shell and its snapshot (AM-9): on for a role that runs commands, else off. */
-const ROLE_0167 = ["shell_snapshot", "shell_tool", "unified_exec", "unified_exec_tty", "write_stdin_approval"];
+/**
+ * Codex's own shell and its snapshot (AM-9), and the code-mode host every 0.167.0 model runs its
+ * tools through (`tool_mode: code_mode_only`; the first validation run, #831): on for a role that
+ * runs commands, else off.
+ */
+const ROLE_0167 = ["code_mode_host", "code_mode_interrupt", "shell_snapshot", "shell_tool", "unified_exec", "unified_exec_tty", "write_stdin_approval"];
+/** The code-mode rows a command role has forced on with `-c` (#831). */
+const CODE_MODE = ["code_mode_host", "code_mode_interrupt"];
 /** The guardian's rows (AM-10): on in auto mode, off in manual mode. */
 const REVIEWER_0167 = ["guardian_approval", "guardian_reuse_parent_compaction"];
 /** `--disable`d for a role and mode, in `features.txt` order. */
@@ -191,6 +200,7 @@ function golden(os: Os, web: "disabled" | "live" = "disabled", mode: CodexMode =
     ...["-c", 'shell_environment_policy.inherit="none"'],
     ...["-c", tomlSet(envOf(os))],
     ...["-c", "agents.enabled=false"],
+    ...(commands ? ["-c", "features.code_mode_host=true", "-c", "features.code_mode_interrupt=true"] : []),
     ...(commands && mode === "manual" ? ["-c", "features.write_stdin_approval=true"] : []),
     ...offFor(commands, mode).flatMap((f) => ["--disable", f]),
   ];
@@ -255,12 +265,12 @@ describe("Codex launch plan", () => {
     for (const tools of [["fin"], ["Bash"], EDITOR, CRITIC]) {
       const m = launch("linux", { tools }, {}, undefined, "manual");
       expect(overrides(m.argv), tools.join(",")).toContain(FORCED);
-      expect(m.enabledFeatures).toEqual(["write_stdin_approval"]);
+      expect(m.enabledFeatures).toEqual([...CODE_MODE, "write_stdin_approval"]);
       expect(disables(m.argv)).not.toContain("write_stdin_approval");
       // Auto mode leaves it to the user or Codex (the guardian's, never judged by the backstop).
       const a = launch("linux", { tools }, {}, undefined, "auto");
       expect(overrides(a.argv), tools.join(",")).not.toContain(FORCED);
-      expect(a.enabledFeatures).toEqual([]);
+      expect(a.enabledFeatures).toEqual(CODE_MODE);
     }
     // A role without commands has the row `--disable`d in both modes, never forced on.
     for (const mode of ["auto", "manual"] as const) {
@@ -268,6 +278,30 @@ describe("Codex launch plan", () => {
       expect(overrides(l.argv).some((c) => c.startsWith("features.")), mode).toBe(false);
       expect(l.enabledFeatures).toEqual([]);
       expect(disables(l.argv)).toContain("write_stdin_approval");
+    }
+  });
+
+  test("command_role_forces_code_mode_on_over_user_config", () => {
+    // #831: every 0.167.0 model is `code_mode_only`; a user's `[features] code_mode_host = false`
+    // (or `code_mode_interrupt = false`) sits below `-c` (sessionFlags) and must not leave the
+    // session with no tools. Not `--disable`ing them is not enough: both are forced on, in both
+    // modes, and the probe reads each back (`enabledFeatures`).
+    for (const mode of ["auto", "manual"] as const) {
+      for (const tools of [["fin"], ["Bash"], EDITOR, CRITIC]) {
+        const l = launch("linux", { tools }, {}, undefined, mode);
+        for (const f of CODE_MODE) {
+          expect(overrides(l.argv), `${mode} ${tools.join(",")} ${f}`).toContain(`features.${f}=true`);
+          expect(l.enabledFeatures).toContain(f);
+          expect(disables(l.argv)).not.toContain(f);
+        }
+      }
+      // A role without commands keeps the explicit disable and forces nothing on.
+      const n = launch("linux", { tools: ["Read", "Edit"] }, {}, undefined, mode);
+      for (const f of CODE_MODE) {
+        expect(disables(n.argv)).toContain(f);
+        expect(overrides(n.argv)).not.toContain(`features.${f}=true`);
+      }
+      expect(n.enabledFeatures).toEqual([]);
     }
   });
 
@@ -286,9 +320,11 @@ describe("Codex launch plan", () => {
     for (const commands of [true, false]) {
       for (const mode of ["auto", "manual"] as const) expect(disabledFeatures(COMMITTED, { commands, mode }), `${commands} ${mode}`).toEqual(offFor(commands, mode));
     }
-    // Finisher's design, whatever the user configures: subagents, a skill's MCP install, code mode.
+    // Finisher's design, whatever the user configures: subagents, a skill's MCP install.
     const l = launch();
-    for (const f of ["multi_agent", "skill_mcp_dependency_install", "code_mode_host"]) expect(disables(l.argv), f).toContain(f);
+    for (const f of ["multi_agent", "skill_mcp_dependency_install"]) expect(disables(l.argv), f).toContain(f);
+    // A command role keeps the code-mode host its model's only tool (`exec`) runs in (#831).
+    for (const f of ["code_mode_host", "code_mode_interrupt"]) expect(disables(l.argv), f).not.toContain(f);
     // The user's extensions load (accepted trade-offs, spec §8.6.4).
     for (const f of ["hooks", "plugins", "apps", "skill_search"]) expect(disables(l.argv), f).not.toContain(f);
     // A row a re-pin turns on that the table lacks is no launch: decided at the re-pin, never by default.
@@ -433,8 +469,9 @@ describe("Codex launch plan", () => {
   test("env_passes_assert_session_env", () => {
     for (const os of ["linux", "darwin", "win32"] as const) {
       const l = launch(os);
-      // A process adds only Codex's own switch (Decision 5; `harnessExtra("codex")`).
-      expect(l.env).toEqual({ NO_COLOR: "1" });
+      // A process adds only Codex's own switches (Decision 5; `harnessExtra("codex")`): no colour,
+      // and Remote Control off (#831, fifth review: `DisabledEphemeral`, no second transport).
+      expect(l.env).toEqual({ NO_COLOR: "1", CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED: "1" });
       const merged = { ...envOf(os), ...l.env };
       expect(() => assertSessionEnv(merged, session, { extra: harnessExtra("codex"), platform: os, expect: envOf(os) })).not.toThrow();
       const d = dirs(os);
@@ -562,7 +599,7 @@ test("the fake's argv fixture is what codexLaunch builds now (FIN_UPDATE_FIXTURE
   const id = `host-${"0".repeat(26)}`;
   const env = hostEnv({ harness: "codex", dirs: sessionDirs("/fin/agents", id, "linux"), platform: "linux", parent: { PATH: "/usr/bin:/bin" } });
   const probe = probeLaunch({ env, workspace: `/fin/project/workspace/${id}` }, "linux", "auto", "codex");
-  const fixture = { session: flags(launch("linux")), probe: flags(probe) };
+  const fixture = { session: flags(launch("linux")), probe: flags(probe), env: { session: launch("linux").env, probe: probe.env } };
   // Neither role has `WebSearch`: the two differ by `--strict-config` alone (the probe's only).
   expect(fixture.session).not.toContain("--strict-config");
   expect(fixture.probe.filter((a) => a !== "--strict-config")).toEqual(fixture.session);
@@ -609,5 +646,30 @@ describe("fin's socket under a writable temp folder (Task 10)", () => {
     expect(keysOf(launch("linux", { env: { ...envOf("linux"), FIN_SERVER: "/tmp/fin.sock" } }, { codexSandbox: "unavailable" }))).toEqual([]);
     expect(keysOf(launch("linux", { env: { ...envOf("linux"), FIN_SERVER: "tcp:127.0.0.1:4000" } }, { finServer: "tcp" }))).toEqual([]);
     expect(keysOf(launch("win32"))).toEqual([]);
+  });
+});
+
+describe("every Codex app server Finisher starts (#831, fifth review)", () => {
+  const pin = codexPinFacts().version;
+  const detectArgv = appServerArgs(DETECT_CONFIG, disabledFeatures(pinnedFeatures(pin), DETECT_FEATURES));
+  const launches = (["auto", "manual"] as const).flatMap((mode) => [["fin"], ["Bash"], EDITOR, CRITIC, ["Read", "Edit"]].map((tools) => launch("linux", { tools }, {}, undefined, mode)));
+
+  test("remote_control_is_off: Codex's own switch, on the session's, the probe's and detection's account read", () => {
+    expect(APP_SERVER_ENV).toEqual({ CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED: "1" });
+    for (const l of launches) expect(l.env).toMatchObject(APP_SERVER_ENV);
+    // Detection's account read passes it on its spawn (`detect.ts`); the source says so.
+    expect(readFileSync(join(import.meta.dirname, "../src/agent/codex/detect.ts"), "utf8")).toMatch(/cliHome: true as const, env: APP_SERVER_ENV/);
+  });
+
+  test("code_mode_host_is_always_set_by_finisher: the user's [features.code_mode_host] table (disable_in_process_fallback) never survives", () => {
+    // 0.167 merges a `-c features.code_mode_host=<bool>` over a user's table by replacing it
+    // (it is not one of `is_structured_feature_path`'s), so neither `--disable` nor the forced
+    // `=true` leaves a user's `disable_in_process_fallback = true`, which would start the
+    // process-backed host for a role Finisher gave none (core/src/thread_manager.rs).
+    const sets = (argv: readonly string[]) => argv.some((a, i) => (argv[i - 1] === "--disable" && a === "code_mode_host") || (argv[i - 1] === "-c" && a === "features.code_mode_host=true"));
+    expect(sets(detectArgv)).toBe(true);
+    for (const l of launches) expect(sets(l.argv), l.argv.join(" ")).toBe(true);
+    // And Finisher never names the table form itself.
+    for (const argv of [detectArgv, ...launches.map((l) => l.argv)]) expect(argv.join(" ")).not.toMatch(/code_mode_host\.|disable_in_process_fallback/);
   });
 });

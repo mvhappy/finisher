@@ -2,7 +2,7 @@
 // 7D Task 3b): the mode from the `agent` profile's status, the launcher's endpoint per OS, the
 // profile input's check and the Windows grant counting. `sandbox.ts` starts the processes
 // (through `sandbox/launch.ts`).
-import { realpath } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
 import type { FinError, Harness } from "@finisher/contracts";
 import type { AgentInput, FinEndpoint } from "@finisher/core-types";
@@ -48,9 +48,34 @@ export interface SpawnOptions {
   /**
    * Called as the last step before the process is started, after every await of the spawn (the
    * cwd, the extra reads and their grants): a throw refuses the start (review of ec8451e37, #874:
-   * the CLI file is the one detection checked; `checkProbed`).
+   * the CLI file is the one detection checked; `checkProbed`). It gets the environment the process
+   * starts with (#831: the Codex home that decides which code-mode host Codex starts).
    */
-  readonly beforeExec?: () => void;
+  readonly beforeExec?: (env: Readonly<Record<string, string | undefined>>) => void;
+  /**
+   * A Codex process that can run a model turn, and so start the code-mode host (#831): its
+   * `CODEX_HOME` is set explicitly, never left to Codex's own resolution. `throwaway`: a host
+   * sandbox's (the probe's) throwaway home's `.codex`, made. `chosen`: the session's CLI process,
+   * the chosen home (the default `~/.codex` included) when it is a fully qualified existing folder.
+   * Detection's processes (`--version`, the schema, the account read) start no turn and set none.
+   */
+  readonly codexHome?: "throwaway" | "chosen";
+  /**
+   * The one program this process starts itself, also in `extraRead` (Codex's code-mode host,
+   * #831, after `codex/host.ts` checked it): under the launcher, off Windows, the input's
+   * `helper`, the only other file the agent profile may grant inside the harness's own denied
+   * CLI home (a standalone Codex's `~/.codex`, as one file, like the program; #874).
+   */
+  readonly helper?: string;
+  /**
+   * The program's package manifest (Codex's `codex-package.json`, #831), never in `extraRead`:
+   * its resolver tests it to find the package, and so the `helper`. It must be a regular file at
+   * this path (no link at it or above it: the spawn refuses one), passed as it is, never
+   * resolved. Under the launcher, off Windows, the input's `packageManifest`, which the agent
+   * profile grants only as the program's own package's manifest, as one regular file; on
+   * Windows under the launcher refused (`SANDBOX_UNAVAILABLE`: its broker grants by name).
+   */
+  readonly packageManifest?: string;
 }
 
 export interface SessionSandbox {
@@ -228,6 +253,22 @@ export function sandboxMode(m: SandboxMechanism, os: string, profile: "agent" | 
 }
 
 export const canonical = (p: string) => realpath(p).catch(() => p);
+
+/**
+ * `p` itself when it is a regular file at that very path (`lstat`, and no link above it: its
+ * realpath is `p`), else `PROVIDER_UNAVAILABLE {reason: codeModeHostMismatch}`: a Codex package
+ * manifest is granted as the file it is, never a link's target (#831).
+ */
+export async function ownFile(p: string): Promise<string> {
+  const [st, real] = await Promise.all([lstat(p).catch(() => undefined), realpath(p).catch(() => undefined)]);
+  if (st?.isFile() === true && real === p) return p;
+  throw finError(
+    "PROVIDER_UNAVAILABLE",
+    `Codex's package manifest ${p} is not a regular file at its own path${real !== undefined && real !== p ? ` (it leads to ${real})` : ""}, so the install is broken`,
+    { harness: "codex", reason: "codeModeHostMismatch", at: p },
+    "update or repair your Codex install (`npm install -g @openai/codex@latest`, or Codex's own installer again); then try again",
+  );
+}
 
 /** `p` is `dir` or inside it (both canonical). */
 export function within(p: string, dir: string): boolean {

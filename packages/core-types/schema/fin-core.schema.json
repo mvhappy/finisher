@@ -416,6 +416,10 @@
           ],
           "description": "`claudeCode`, `codex` or `fake`; the built-in agent needs no sandbox (spec §8.9)."
         },
+        "helper": {
+          "description": "The one program `program` starts itself, resolved (Codex's code-mode host, #831): another\nfile that may be granted inside the harness's own denied CLI home, on `program`'s terms (in\n`toolchains`, a regular file with one link), and only where `program`'s Codex looks for\nits host (`profile/codex_install.rs`); anywhere else it is an ordinary toolchain. The\nlauncher never execs it; finisherd checked its trust and identity first (`codex/host.ts`).",
+          "type": "string"
+        },
         "home": {
           "type": "string"
         },
@@ -430,8 +434,12 @@
         "mode": {
           "$ref": "#/$defs/AgentMode"
         },
+        "packageManifest": {
+          "description": "The launched program's package manifest at its own path, never resolved (Codex's\n`codex-package.json`, #831): Codex's resolver tests it to find its package, and so the\n`helper` it starts. Only where `program`'s Codex looks for it (`<package>/codex-package.json`,\nthe package by the program's folder), never a toolchain, always granted as one regular\nfile (a file root); inside the harness's own denied CLI home also with one link, like\n`helper`, and never in any other denied path.",
+          "type": "string"
+        },
         "program": {
-          "description": "The program this launch starts, resolved (links followed; Linux and macOS): the launcher\nrefuses an `argv[0]` that resolves to anything else, and execs this path. Only this file,\na regular file with one link, may be granted inside its harness's own denied CLI home\n(`toolchains`; Codex's standalone install in `~/.codex`, #874).",
+          "description": "The program this launch starts, resolved (links followed; Linux and macOS): the launcher\nrefuses an `argv[0]` that resolves to anything else, and execs this path. Only this file\n(and `helper`), a regular file with one link, may be granted inside its harness's own\ndenied CLI home (`toolchains`; Codex's standalone install in `~/.codex`, #874).",
           "type": "string"
         },
         "projectDir": {
@@ -1957,6 +1965,20 @@
       "required": [
         "id",
         "fingerprint"
+      ],
+      "type": "object"
+    },
+    "AssetInput": {
+      "additionalProperties": false,
+      "description": "An asset input (pl §10.4 point 3): names one of the entry's `assetRef` parameters, whose\nasset is bound as `texture_2d<f32>` after the static textures.",
+      "properties": {
+        "name": {
+          "description": "The `assetRef` parameter's name; the WGSL binding is `asset_<i>`, by declaration order.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
       ],
       "type": "object"
     },
@@ -4314,6 +4336,106 @@
       "type": "string",
       "x-fin-class": "meta"
     },
+    "CodecBackendCaps": {
+      "additionalProperties": false,
+      "description": "What one codec a backend decodes or encodes covers.",
+      "properties": {
+        "bitDepths": {
+          "description": "Bits per sample, 1 to 16, at least one.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "chroma": {
+          "description": "At least one.",
+          "items": {
+            "$ref": "#/$defs/CodecChroma"
+          },
+          "type": "array"
+        },
+        "codec": {
+          "description": "The codec, `[a-z][A-Za-z0-9]{0,31}` (`h264`, `vp9`, `proRes`, `opus`).",
+          "type": "string"
+        },
+        "profiles": {
+          "default": [],
+          "description": "The codec's profiles it covers, as the codec names them; empty: every profile.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "codec",
+        "bitDepths",
+        "chroma"
+      ],
+      "type": "object"
+    },
+    "CodecBackendContribution": {
+      "additionalProperties": false,
+      "description": "A codec backend: what it decodes, encodes and demuxes, how it ranks among backends that\ncan do the same, and its own licence. Templates ask for capabilities, never backends\n(media §9.2).",
+      "properties": {
+        "bitExact": {
+          "default": false,
+          "description": "Whether its decoded frames are bit-exact (the conformance profile checks it at T3).",
+          "type": "boolean"
+        },
+        "decode": {
+          "items": {
+            "$ref": "#/$defs/CodecBackendCaps"
+          },
+          "type": "array"
+        },
+        "demux": {
+          "description": "Containers it demuxes (`mp4`, `webm`), each `[a-z][a-z0-9]{0,15}`; needs `media:file`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "encode": {
+          "items": {
+            "$ref": "#/$defs/CodecBackendCaps"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "`[a-z][a-z0-9-]{0,31}`, unique in the plugin.",
+          "type": "string"
+        },
+        "licence": {
+          "description": "The backend's own SPDX expression, classed by its worst term: a copyleft or unknown one\nneeds the copyleft acknowledgement and a registry the owner added.",
+          "type": "string"
+        },
+        "priority": {
+          "default": 0,
+          "description": "Higher first among backends with the same capability.",
+          "format": "int16",
+          "maximum": 32767,
+          "minimum": -32768,
+          "type": "integer"
+        },
+        "seekCost": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/SeekCost"
+            }
+          ],
+          "description": "Required when it decodes or demuxes."
+        }
+      },
+      "required": [
+        "id",
+        "licence"
+      ],
+      "type": "object"
+    },
     "CodecCaps": {
       "description": "One codec (and profile and bit depth, when the row is about one) on this machine.",
       "properties": {
@@ -4356,6 +4478,16 @@
         "backends"
       ],
       "type": "object"
+    },
+    "CodecChroma": {
+      "description": "Chroma subsampling, as the capability report names it (`fin-media` `Chroma`).",
+      "enum": [
+        "mono",
+        "yuv420",
+        "yuv422",
+        "yuv444"
+      ],
+      "type": "string"
     },
     "CodecDirection": {
       "description": "Which way a backend serves a codec.",
@@ -5188,6 +5320,14 @@
           },
           "type": "array"
         },
+        "codecBackends": {
+          "default": [],
+          "description": "Codec backends, once the host announces `kind:codecBackends` (8H Task 31).",
+          "items": {
+            "$ref": "#/$defs/CodecBackendContribution"
+          },
+          "type": "array"
+        },
         "commands": {
           "default": [],
           "items": {
@@ -5312,6 +5452,11 @@
             "fileCommands",
             "embedders"
           ],
+          "type": "string"
+        },
+        {
+          "const": "generators",
+          "description": "Generator items' shaders (fc §3.3, arch D47; plan 8H Task 2).",
           "type": "string"
         },
         {
@@ -6255,6 +6400,82 @@
         "item",
         "id",
         "kind"
+      ],
+      "type": "object"
+    },
+    "EffectBounds": {
+      "additionalProperties": false,
+      "description": "How far an effect draws past its layer, in timeline pixels per side (pl §10.4): `pad`, or\n`padParam`, a `number` parameter whose value is the pad. At most 512 either way.",
+      "properties": {
+        "pad": {
+          "format": "double",
+          "type": "number"
+        },
+        "padParam": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "EffectContribution": {
+      "additionalProperties": false,
+      "description": "An `effects` entry.",
+      "properties": {
+        "bounds": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/EffectBounds"
+            }
+          ],
+          "description": "Output larger than the layer: a fixed pad, or the `number` parameter that gives it."
+        },
+        "inputs": {
+          "description": "At most 4, each naming an `assetRef` parameter.",
+          "items": {
+            "$ref": "#/$defs/AssetInput"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "description": "The bare kind, `[a-z][A-Za-z0-9]{0,63}`, not a built-in reserved at the lowest host the pack admits; unique among the pack's shader kinds.",
+          "type": "string"
+        },
+        "params": {
+          "description": "Its parameters, one `vec4f` slot each from byte 64 of binding 0, in this order.",
+          "items": {
+            "$ref": "#/$defs/PackParam"
+          },
+          "type": "array"
+        },
+        "passes": {
+          "description": "At most 8, each `same` or `{\"level\": k}`; one `same` pass at `main` when absent.",
+          "items": {
+            "$ref": "#/$defs/StagePassContribution"
+          },
+          "type": "array"
+        },
+        "stageAbi": {
+          "description": "`1`: stage ABI 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "textures": {
+          "description": "At most 4 PNGs, 4,096² each and 64 MiB decoded in all.",
+          "items": {
+            "$ref": "#/$defs/StaticTexture"
+          },
+          "type": "array"
+        },
+        "wgsl": {
+          "description": "The package path of the WGSL module, written against `stage_abi_1.wgsl`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "wgsl",
+        "stageAbi"
       ],
       "type": "object"
     },
@@ -10872,6 +11093,60 @@
       ],
       "type": "object"
     },
+    "GeneratorContribution": {
+      "additionalProperties": false,
+      "description": "A `generators` entry.",
+      "properties": {
+        "inputs": {
+          "description": "At most 4, each naming an `assetRef` parameter.",
+          "items": {
+            "$ref": "#/$defs/AssetInput"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "description": "The bare kind, `[a-z][A-Za-z0-9]{0,63}`; unique among the pack's shader kinds.",
+          "type": "string"
+        },
+        "params": {
+          "description": "Its parameters, one `vec4f` slot each from byte 64 of binding 0, in this order.",
+          "items": {
+            "$ref": "#/$defs/PackParam"
+          },
+          "type": "array"
+        },
+        "passes": {
+          "description": "At most 8, each `same` or `{\"level\": k}`; one `same` pass at `main` when absent.",
+          "items": {
+            "$ref": "#/$defs/StagePassContribution"
+          },
+          "type": "array"
+        },
+        "stageAbi": {
+          "description": "`1`: stage ABI 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "textures": {
+          "description": "At most 4 PNGs, 4,096² each and 64 MiB decoded in all.",
+          "items": {
+            "$ref": "#/$defs/StaticTexture"
+          },
+          "type": "array"
+        },
+        "wgsl": {
+          "description": "The package path of the WGSL module, written against `stage_abi_1.wgsl`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "wgsl",
+        "stageAbi"
+      ],
+      "type": "object"
+    },
     "Gesture": {
       "description": "A tool's gesture: what the host turns the pointer into.",
       "enum": [
@@ -12554,6 +12829,11 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "created": {
+          "default": false,
+          "description": "Whether the commit that returned it created its store directory: `false` when a\nverified copy of the same tree was already there (a reinstall, a refill, a tree kept\nfor a pin), which a rollback of that commit must leave. `false` outside a commit.",
+          "type": "boolean"
         },
         "dir": {
           "description": "The package directory, relative to `<server-data>/plugins` (`/`-separated).",
@@ -17252,6 +17532,25 @@
       ],
       "type": "object"
     },
+    "LutContribution": {
+      "additionalProperties": false,
+      "description": "A `luts` entry.",
+      "properties": {
+        "file": {
+          "description": "The package path of the `.cube` file.",
+          "type": "string"
+        },
+        "name": {
+          "description": "`[a-z0-9][a-z0-9-]{0,63}`, unique in the pack.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "file"
+      ],
+      "type": "object"
+    },
     "LutInfo": {
       "description": "A `.cube` LUT: its edge size.",
       "properties": {
@@ -20747,6 +21046,119 @@
       ],
       "type": "object"
     },
+    "PackParam": {
+      "additionalProperties": false,
+      "description": "One parameter of a pack effect, transition or generator.",
+      "properties": {
+        "animatable": {
+          "description": "Whether keyframes may animate it: `true` for `number`, `color` and `vec2` when absent,\n`false` otherwise.",
+          "type": "boolean"
+        },
+        "default": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/PackParamValue"
+            }
+          ],
+          "description": "Required for every type but `assetRef`, which has none."
+        },
+        "kinds": {
+          "description": "An `assetRef`'s asset kinds.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "max": {
+          "$ref": "#/$defs/PackParamBound"
+        },
+        "min": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/PackParamBound"
+            }
+          ],
+          "description": "A `number`'s or `vec2`'s inclusive bounds."
+        },
+        "name": {
+          "description": "1 to 64 bytes, no `.`, `#` or control character, not `enabled` in an effect; unique in the entry.",
+          "type": "string"
+        },
+        "type": {
+          "description": "`number`, `bool`, `enum`, `color`, `vec2` or `assetRef` (the pack subset).",
+          "type": "string"
+        },
+        "unit": {
+          "description": "A unit shown beside the value.",
+          "type": "string"
+        },
+        "values": {
+          "description": "An `enum`'s values.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ],
+      "type": "object"
+    },
+    "PackParamBound": {
+      "anyOf": [
+        {
+          "format": "double",
+          "type": "number"
+        },
+        {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      ],
+      "description": "A bound: a number's, or a `vec2`'s per component."
+    },
+    "PackParamValue": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "format": "double",
+          "type": "number"
+        },
+        {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "properties": {
+            "asset": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "asset"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "A parameter's default as a manifest writes it. A mirror of `fin-core`'s `ParamValue`: the\nsame variants and wire form, kept equal by the exhaustive crate-private conversions below (a\nnew variant on either side does not compile) and `pack_param_value_*`. They are methods, not\n`From` impls: a trait impl is public and would name `fin_core` in the API."
+    },
     "PaintBox": {
       "description": "The box behind each line: its colour, its padding around the line's ink box and its corner\nradius, in px.",
       "properties": {
@@ -21410,6 +21822,31 @@
         }
       ],
       "description": "A parameter value: finite numbers round-trip bit for bit through stored JSON (serde_json's\n`float_roundtrip`). Times, rationals, colours (`#rrggbb[aa]`) and enum values are text; an\nasset reference is `{\"asset\": id}`, so every id a value carries is found without the\nregistry (plan 4C Decision 24)."
+    },
+    "PassSize": {
+      "description": "The size a pass writes, relative to the stage's input (an effect), the frame (a transition\nor generator): `same`, or `{\"level\": k}`, `k` box levels below it. A pass is never finer\nthan any picture it reads (stage validation, `stagePasses`).",
+      "oneOf": [
+        {
+          "enum": [
+            "same"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "level": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "level"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "PatchKind": {
       "description": "The kinds of entity a patch upserts or removes, in the order a patch lists them.",
@@ -22392,6 +22829,27 @@
       ],
       "type": "string"
     },
+    "PlanBackendLicence": {
+      "additionalProperties": false,
+      "description": "A codec backend's licence, classed by its worst term (`classify_worst`).",
+      "properties": {
+        "class": {
+          "$ref": "#/$defs/LicenceClass"
+        },
+        "id": {
+          "type": "string"
+        },
+        "spdx": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "spdx",
+        "class"
+      ],
+      "type": "object"
+    },
     "PlanCrop": {
       "description": "A layer's crop, resolved at the plan's time: fractions of the item's size cut from each\nside, each in `[0, 1]`, every field present.",
       "properties": {
@@ -22422,7 +22880,15 @@
     },
     "PlanLicence": {
       "additionalProperties": false,
+      "description": "The manifest's licence, and its codec backends' own (plan 8H Task 27). `class` is the\nmanifest's, raised to `copyleft` when a backend's licence is held to the copyleft rules\n(`fin_plugin_api::licence::codec_needs_copyleft_rules`), so approving needs the copyleft\nacknowledgement.",
       "properties": {
+        "backends": {
+          "description": "Each codec backend's licence, in manifest order; absent when there is none.",
+          "items": {
+            "$ref": "#/$defs/PlanBackendLicence"
+          },
+          "type": "array"
+        },
         "class": {
           "$ref": "#/$defs/LicenceClass"
         },
@@ -22611,6 +23077,10 @@
         },
         "registryId": {
           "type": "string"
+        },
+        "registryRootSha256": {
+          "description": "The pinned root (SHA-256) of the registry a plan with a copyleft codec backend came\nfrom (plan 8H Task 27): the commit installs only while that same registry is added under\n`registryId`, not one removed since or another added under the id. Absent otherwise.",
+          "type": "string"
         }
       },
       "required": [
@@ -22711,7 +23181,7 @@
     },
     "PlanWarning": {
       "additionalProperties": false,
-      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running), `previewApi\n{kinds}` (the preview contribution kinds it contributes, which the host may change in a\nminor, fc §3.14), `lowContrast {theme, roles, pairs}` (a theme whose resolved tokens fall\nbelow WCAG AA, fc §5.6; `pairs` lists each failing `{role, against, ratio, required}`),\n`uiOnlySole {command}` (a `ui`-only command when the manifest exposes no\nanalyzer, slot or agent-callable read command, fc §5.15), `blockingHooks {handlers}` (each\nhandler that can refuse an action, `[{event, handler, onTimeout}]`, with the policy a failure\nfollows: `block` or `allow`, fc §4.6, §9) and `addsAgentContext {events}` (the events whose\nhandlers may answer `context`, which the host puts in front of an agent, fc §6.3).",
+      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx, class, backends?}` (`backends`: the codec\nbackends held to the copyleft rules, each `{id, spdx, class}`, 8H Task 27), `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running), `previewApi\n{kinds}` (the preview contribution kinds it contributes, which the host may change in a\nminor, fc §3.14), `lowContrast {theme, roles, pairs}` (a theme whose resolved tokens fall\nbelow WCAG AA, fc §5.6; `pairs` lists each failing `{role, against, ratio, required}`),\n`uiOnlySole {command}` (a `ui`-only command when the manifest exposes no\nanalyzer, slot or agent-callable read command, fc §5.15), `blockingHooks {handlers}` (each\nhandler that can refuse an action, `[{event, handler, onTimeout}]`, with the policy a failure\nfollows: `block` or `allow`, fc §4.6, §9) and `addsAgentContext {events}` (the events whose\nhandlers may answer `context`, which the host puts in front of an agent, fc §6.3).",
       "properties": {
         "code": {
           "type": "string"
@@ -29633,6 +30103,26 @@
         }
       ]
     },
+    "SeekCost": {
+      "description": "How far a seek may have to decode, which the `codec` conformance profile holds the backend\nto (media §13.5).",
+      "oneOf": [
+        {
+          "const": "frame",
+          "description": "Any frame decodes on its own (intra-only codecs).",
+          "type": "string"
+        },
+        {
+          "const": "keyframe",
+          "description": "From the nearest earlier key frame.",
+          "type": "string"
+        },
+        {
+          "const": "stream",
+          "description": "From the start of the stream.",
+          "type": "string"
+        }
+      ]
+    },
     "SeenGeneration": {
       "description": "A branch generation as `plugin.command.run`'s `seenGeneration` carries it: the database's\nincarnation and the branch's rewind count in it (fin-store's `Generation`, read alike: a\nkey it does not know is left out).",
       "properties": {
@@ -30498,6 +30988,28 @@
       ],
       "type": "object"
     },
+    "StagePassContribution": {
+      "additionalProperties": false,
+      "description": "One pass of a shader entry: a fragment entry point of its WGSL module and the size it\nwrites. Passes run in declaration order; the last writes the stage's result.",
+      "properties": {
+        "entry": {
+          "description": "The `@fragment` function's name.",
+          "type": "string"
+        },
+        "size": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/PassSize"
+            }
+          ],
+          "description": "`same` when absent."
+        }
+      },
+      "required": [
+        "entry"
+      ],
+      "type": "object"
+    },
     "Start": {
       "description": "`start`: the job, its limits, its mapped files, its helpers and directories.",
       "properties": {
@@ -30571,6 +31083,25 @@
         "kindVersion",
         "params",
         "attempt"
+      ],
+      "type": "object"
+    },
+    "StaticTexture": {
+      "additionalProperties": false,
+      "description": "A static texture in the package: a PNG (8 or 16 bit), read as raw values with no colour\nconversion (pl §10.4), bound after the host's inputs and the passes, in declaration order.",
+      "properties": {
+        "file": {
+          "description": "The package path of the PNG.",
+          "type": "string"
+        },
+        "name": {
+          "description": "A label for diagnostics; the WGSL binding is `texture_<i>`, by declaration order.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "file"
       ],
       "type": "object"
     },
@@ -33559,6 +34090,60 @@
       ],
       "type": "object"
     },
+    "TransitionContribution": {
+      "additionalProperties": false,
+      "description": "A `transitions` entry.",
+      "properties": {
+        "inputs": {
+          "description": "At most 4, each naming an `assetRef` parameter.",
+          "items": {
+            "$ref": "#/$defs/AssetInput"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "description": "The bare kind, `[a-z][A-Za-z0-9]{0,63}`, not `crossfade` or `dissolve`; unique among the pack's shader kinds.",
+          "type": "string"
+        },
+        "params": {
+          "description": "Its parameters, one `vec4f` slot each from byte 64 of binding 0, in this order.",
+          "items": {
+            "$ref": "#/$defs/PackParam"
+          },
+          "type": "array"
+        },
+        "passes": {
+          "description": "At most 8, every one `same`; one `same` pass at `main` when absent.",
+          "items": {
+            "$ref": "#/$defs/StagePassContribution"
+          },
+          "type": "array"
+        },
+        "stageAbi": {
+          "description": "`1`: stage ABI 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "textures": {
+          "description": "At most 4 PNGs, 4,096² each and 64 MiB decoded in all.",
+          "items": {
+            "$ref": "#/$defs/StaticTexture"
+          },
+          "type": "array"
+        },
+        "wgsl": {
+          "description": "The package path of the WGSL module, written against `stage_abi_1.wgsl`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "wgsl",
+        "stageAbi"
+      ],
+      "type": "object"
+    },
     "TransitionKindName": {
       "description": "A transition's kind: a built-in (`crossfade`, `dissolve`) or a pack's `@<publisher>/<name>:<kind>`; any other bare name is a later release's built-in, kept.",
       "pattern": "^([A-Za-z][A-Za-z0-9_-]{0,63}|@[a-z0-9][a-z0-9-]{0,38}/[a-z0-9][a-z0-9-]{0,63}:[A-Za-z][A-Za-z0-9_-]{0,63})$",
@@ -35266,6 +35851,81 @@
         "frames"
       ],
       "type": "object"
+    },
+    "ViewBudget": {
+      "description": "What a window draws: the visible views within the budget, in pane order, and the rest.",
+      "properties": {
+        "drawn": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "skipped": {
+          "items": {
+            "$ref": "#/$defs/ViewSkipped"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "drawn",
+        "skipped"
+      ],
+      "type": "object"
+    },
+    "ViewPane": {
+      "description": "A view pane of one window, in pane order.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "visible": {
+          "description": "A hidden pane draws nothing and does not count.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "visible"
+      ],
+      "type": "object"
+    },
+    "ViewPassesPerWindow": {
+      "const": 8,
+      "description": "Single-pass views one window draws per frame (fc §5.13, plan 8H ruling 14): a pass count, not a cost bound.",
+      "type": "integer"
+    },
+    "ViewSkipped": {
+      "description": "A view the budget skipped this frame, with the notice its pane shows.",
+      "properties": {
+        "notice": {
+          "type": "string"
+        },
+        "pane": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pane",
+        "notice"
+      ],
+      "type": "object"
+    },
+    "ViewSource": {
+      "description": "What a view runs over.",
+      "oneOf": [
+        {
+          "const": "preview",
+          "description": "The current preview frame.",
+          "type": "string"
+        },
+        {
+          "const": "item",
+          "description": "The selected item's own picture.",
+          "type": "string"
+        }
+      ]
     },
     "VolumeIdentity": {
       "additionalProperties": false,

@@ -112,6 +112,10 @@ pub const SOCKET_ENV: &[&str] = &[
 /// What the descriptor carries: a profile the launcher applies and its typed input.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "profile", content = "input")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one request per launch, read once from the descriptor: boxing saves nothing"
+)]
 pub enum LaunchRequest {
     Agent(AgentInput),
     Hook(HookInput),

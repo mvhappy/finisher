@@ -145,8 +145,8 @@ fn fake_config_read_reflects_overrides() {
     );
     assert_eq!(cfg["shell_environment_policy"]["inherit"], "none");
     // --disable F is features.F = false; a feature nobody named keeps its default (Task 9S:
-    // the session argv keeps Codex's shell, its snapshot and the guardian on).
-    for f in ["multi_agent", "code_mode_host", "view_image"] {
+    // the session argv keeps Codex's shell, its snapshot, its code-mode host and the guardian on).
+    for f in ["multi_agent", "view_image"] {
         assert_eq!(cfg["features"][f], false, "{f}");
     }
     for f in [
@@ -155,6 +155,7 @@ fn fake_config_read_reflects_overrides() {
         "shell_tool",
         "unified_exec",
         "shell_snapshot",
+        "code_mode_host",
         "guardian_approval",
     ] {
         assert_eq!(cfg["features"][f], true, "default-on {f} stays on");
@@ -566,10 +567,16 @@ fn fake_records_env_names_only() {
         .map(|w| w[1])
         .collect();
     assert_eq!(o["flags"]["disable"], json!(disabled));
-    for f in ["code_mode_host", "multi_agent"] {
+    for f in ["multi_agent", "view_image"] {
         assert!(disabled.contains(&f), "{f}");
     }
-    for f in ["hooks", "plugins", "shell_tool", "guardian_approval"] {
+    for f in [
+        "hooks",
+        "plugins",
+        "shell_tool",
+        "code_mode_host",
+        "guardian_approval",
+    ] {
         assert!(
             !disabled.contains(&f),
             "{f} is the user's (`default`), or on for a command role in auto mode"
