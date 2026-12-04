@@ -15,8 +15,9 @@ import { rootArg, walk } from "./walk.mjs";
 //   one in `crates/fin/src`, by name or through its `*_ENV` constant, is TEST_HOOK_UNGUARDED.
 const root = rootArg();
 // Test-only features: any crate's `test-hooks` or `test-http`, and `fin-compositor`'s CPU
-// reference (spec 6 §13.2: the oracle never ships; 6D Task 25 review).
-const TEST_ONLY_LINE = /(?: feature "(?:test-hooks|test-http)"|^fin-compositor feature "reference")/;
+// reference (spec 6 §13.2: the oracle never ships; 6D Task 25 review) and software-adapter
+// `oracle` harness (8H Task 20).
+const TEST_ONLY_LINE = /(?: feature "(?:test-hooks|test-http)"|^fin-compositor feature "(?:reference|oracle)")/;
 const TEST_ONLY = new RegExp(TEST_ONLY_LINE.source, "m");
 let failed = false;
 const r = spawnSync(

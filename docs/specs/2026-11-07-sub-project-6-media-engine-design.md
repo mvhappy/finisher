@@ -784,7 +784,8 @@ Chunked parallel export (GOP-aligned segments encoded on several workers and con
 
 ### 13.2 Tolerance tiers
 
-- **Open (owner question, 2026-11-19, #315):** pack effects (plugins §10.4) have no CPU reference twin, while T1 and T5 use the CPU reference as their oracle (decisions row 14): (a) pack effects untiered; (b, recommended) a software-adapter GPU render (lavapipe or WARP) as their oracle at the same T1/T5 numbers; (c) a CPU twin per pack (impractical). Options and recommendation are in plugins §10.4. *Decided (owner, 2026-11-23):* (b). Pack effects, pack transitions and pack generators (arch D47) share it: none has a CPU twin, and a software-adapter GPU render (lavapipe or WARP) of the same plan is their oracle at the same T1/T5 numbers. Decisions row 14 is amended when Task 7 of plan `2026-11-23-arch-vocabularies.md` lands.
+- **Open (owner question, 2026-11-19, #315):** pack effects (plugins §10.4) have no CPU reference twin, while T1 and T5 use the CPU reference as their oracle (decisions row 14): (a) pack effects untiered; (b, recommended) a software-adapter GPU render (lavapipe or WARP) as their oracle at the same T1/T5 numbers; (c) a CPU twin per pack (impractical). Options and recommendation are in plugins §10.4. *Decided (owner, 2026-11-23):* (b). Pack effects, pack transitions and pack generators (arch D47) share it: none has a CPU twin, and a software-adapter GPU render (lavapipe or WARP) of the same plan is their oracle at the same T1/T5 numbers. Decisions row 14 is amended (8H Task 20).
+  - *As built (8H Task 20):* the harness is `crates/fin-compositor/tests/oracle/` behind the `oracle` test feature (never a product path): it asks wgpu for `force_fallback_adapter`, checks the adapter is a CPU one, renders on it through the compositor, and compares at T1 (`fin_compositor::compare`) or T5 (`fin_media::quality`: PSNR ≥ 38 dB, SSIM ≥ 0.97), writing a diff PNG (`FIN_ORACLE_DIFF_DIR`, else the temp directory) when one fails. CI runs it in the `oracle` job on Ubuntu (lavapipe); plan 8H Task 40 runs it against Metal and D3D12.
 
 | Tier | Compared | Tolerance |
 |---|---|---|
@@ -1072,7 +1073,7 @@ Each sub-batch gets its own plan, is green on all three OSes before the next sta
 | 11 | Ducking is gain keyframes made at edit time, not a mixer feature (amends arch §12.7) | §8.5 |
 | 12 | `equalPower` = `sqrt`; constant-power pan for mono, balance for stereo; pitch-preserving WSOLA for speed ≠ 1; own scalar resampler | §8.1, §8.2 |
 | 13 | Built-in audio effects in the mixer (EQ, compressor, gate, de-esser); `AudioItem.effects` | §8.4 |
-| 14 | The CPU reference compositor is the golden oracle; no golden images are committed; `libm` pinned exactly | §13.2, §13.4 |
+| 14 | The CPU reference compositor is the golden oracle for the built-ins; no golden images are committed; `libm` pinned exactly. **Amended (owner, 2026-11-23; 8H Task 20):** pack effects, transitions and generators have no CPU twin; their oracle is the **software-adapter GPU render** (lavapipe on Linux, WARP on Windows, opened with `force_fallback_adapter`) of the same plan at the same T1/T5 numbers, through the `oracle` test harness (`crates/fin-compositor/tests/oracle`, `cargo test -p fin-compositor --features oracle`, a CI job on a lavapipe runner) | §13.2, §13.4 |
 | 15 | Colour emoji from a bitmap (CBDT) build until a COLRv1 painter exists | §11.4 |
 | 16 | Mattes are `matte` assets encoded by `media.matteEncode` | §11.3 |
 | 17 | Every codec backend carries a vendor class (`os`, `gpu`, `software`, `plugin`); export, QA renders and mattes never use a `gpu` encoder | §6.1, §6.2, §9.2 |
