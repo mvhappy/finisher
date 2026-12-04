@@ -19,3 +19,14 @@ retries = 0
 
 [profile.land.junit]
 path = "junit.xml"
+
+# fin-probe's worker_memory tests each peak near the worker's heap limit (about 2.4 GB at 16 Mi
+# samples a track). Their in-process `SERIAL` lock ran them one at a time under `cargo test`; nextest
+# gives every test its own process, so without this group they run side by side and overrun a
+# memory-capped land check (heavy's MemoryMax): the scope's OOM killer ends the run.
+[test-groups]
+worker-memory = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = 'binary_id(fin-probe::worker_memory)'
+test-group = 'worker-memory'
