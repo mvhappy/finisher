@@ -32,6 +32,7 @@ pub mod log;
 pub mod media;
 pub mod plugin;
 pub mod plugin_file;
+pub mod plugin_ui;
 pub mod plugin_runtime;
 pub mod reserved;
 pub mod review;
@@ -72,6 +73,7 @@ pub use plugin::{
     RiskName, log2_bucket,
 };
 pub use plugin_file::{PluginFileDirection, PluginFileEvent, PluginFileOutcome};
+pub use plugin_ui::{PluginUiEvent, PluginUiOutcome};
 pub use plugin_runtime::{
     ArgsOmitted, MAX_COMMAND_ARGS_BYTES, PluginCommand, PluginCommandOutcome, PluginEgressStats,
     PluginExit, PluginExitReason, PluginKeys, PluginMethodStats, PluginStats, plugin_payloads,
@@ -171,7 +173,7 @@ approx_fixed!(10 =>
     ReviewItemKind, Verdict, VerdictBy, VerdictVia,
     PluginOutcome, PluginSourceName, PluginKindName, RiskName,
     PluginExitReason, PluginCommandOutcome, ArgsOmitted,
-    PluginFileDirection, PluginFileOutcome,
+    PluginFileDirection, PluginFileOutcome, PluginUiOutcome,
     SandboxProfileName, SandboxOs, UnconfinedReason,
     PairOutcome, PairPlatform, PairRoute,
     AnalysisProvider,

@@ -45,7 +45,9 @@ pub const CODES: &[Entry] = &[
     // Plugin egress (8B Task 8, spec §9.3): an origin the plugin was not approved for
     // (`details.origin`), a scheme other than HTTPS, a name or literal that is (or resolves to)
     // a private, loopback, link-local, CGNAT, multicast or unspecified address, a request naming
-    // a secret grant (no injection before 8G; `details.name`).
+    // a secret grant (no injection before 8G; `details.name`). `EGRESS_DENIED {reason:
+    // surfaceJob, kind}` (8K Task 8, fc §5.1 U7): a surface's job (`plugin.ui`; `panel.call`, Task
+    // 17) has no `net.fetch` at all, whatever the method or origin, and nothing is sent.
     Entry::open(F, "EGRESS_DENIED", Denied),
     Entry::open(F, "EGRESS_NOT_HTTPS", Denied),
     Entry::open(F, "EGRESS_PRIVATE_ADDRESS", Denied),
@@ -83,6 +85,10 @@ pub const CODES: &[Entry] = &[
     // agent cannot call; a button, tool, handle or rail item without a label.
     Entry::typed::<UiAgentParity>(F, Validation),
     Entry::typed::<UiLabelMissing>(F, Validation),
+    // State documents (8K Task 8, fc §5.4): a render's state outside its surface's `state` schema
+    // or over 64 KiB; a render of a surface the plugin does not declare.
+    Entry::typed::<UiStateInvalid>(F, Validation),
+    Entry::typed::<UiSurfaceUnknown>(F, Validation),
     // The lifecycle (8A Task 9b): a plan gone or expired, or no longer what is installed;
     // nothing installed under that id; that version already installed; an older version
     // without `--allow-downgrade`; a bundled plugin (it updates with the app).
