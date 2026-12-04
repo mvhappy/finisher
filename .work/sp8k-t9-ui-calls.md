@@ -14,4 +14,4 @@ Lane A review; not submitted to the land queue.
 None.
 
 ## Last verification
-vitest plugin-ui-calls + 17 neighbouring files green; tsc clean; check-registries, generated types, error ledger green; cargo test (fin-plugin-api, fin-errors, fin-plugin-test, fin-node) 984 passed.
+pnpm gates: 66 of 66 green at f8b248f75; vitest plugin-ui-calls (27) + 17 neighbouring files green; cargo test (fin-plugin-api, fin-errors, fin-plugin-test, fin-node) 984 passed.
