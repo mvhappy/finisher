@@ -15,11 +15,11 @@
 
 ## Next step
 1. Tarball arrives: unpack into ~/.cache/fin-targets/lane-e + packages/fin-node/; warm fonts; dry-run reel under sg render (caps gpu UHD 630, software:false); row 2 reel x3 + encoder-alone x3, then row 0 audio2h x3, one at a time; post by role; update §14 SVT-AV1 provisional figure.
-2. Row 6 remaining: Linux decodes the Mac zip; Windows MF AV1 decode via --decoders platform (ask p3b after push).
-3. Land (Mac: full fin-codecs/fin-workers suites + clippy once on the merged head): full gates on branch+integration, review combined diff, `land submit --lane e --task 823`.
+2. Row 6 remaining: Linux decodes the Mac zip (worker2, reference_render from the tarball). Windows MF AV1 done (22841).
+3. Land (merge integration first: branch predates fu-831, no Windows build; Mac: full fin-codecs/fin-workers suites + clippy once on the merged head): full gates on branch+integration, review combined diff, `land submit --lane e --task 823`.
 
 ## Blockers/questions
 - Owed, no host/owner: D31-minimum row; row 10 owner uploads + Safari; row 4 VFR/edit-listed owner fixtures; row 11 CI; Linux row 8 SMB.
 
 ## Last verification
-- 2026-12-04 21:10 CET (Mac child): toolbox_sys an_empty_call_keeps_the_last_packet passes; clippy clean on e-823-row4. Full gates not yet run on this branch.
+- 2026-12-04 21:58 CET (Mac child, e-1114-aac-mix): audio_toolbox_stack + toolbox tests, fin-workers audio 51/51, media 48/48, fin-codecs clippy clean. Full suites/gates on e67132ae8 running on the Mac.
