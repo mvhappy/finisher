@@ -183,10 +183,20 @@ fn a_folder_swapped_for_a_junction_between_the_two_opens_is_refused() {
 }
 
 /// Makes `dir` (new, empty) case-sensitive; `false` where this Windows cannot.
+/// Makes `dir` case-sensitive; whether two names differing only in case now coexist in it
+/// (on some hosts `setCaseSensitiveInfo` succeeds and a sibling of another case still collides,
+/// #870's Windows 11 run: `mklink /J A a` → "file already exists").
 fn case_sensitive(dir: &Path) -> bool {
     fs::create_dir(dir).unwrap();
     let d = dir.to_str().unwrap();
-    run("fsutil.exe", &["file", "setCaseSensitiveInfo", d, "enable"]).is_some()
+    if run("fsutil.exe", &["file", "setCaseSensitiveInfo", d, "enable"]).is_none() {
+        return false;
+    }
+    let coexist =
+        fs::create_dir(dir.join("probe")).is_ok() && fs::create_dir(dir.join("PROBE")).is_ok();
+    let _ = fs::remove_dir(dir.join("PROBE"));
+    let _ = fs::remove_dir(dir.join("probe"));
+    coexist
 }
 
 #[test]
@@ -196,7 +206,7 @@ fn a_junction_to_a_sibling_of_another_case_is_refused_without_an_id() {
     if !case_sensitive(&root.join("cs")) {
         return skip(
             "a_junction_to_a_sibling_of_another_case_is_refused_without_an_id",
-            "fsutil setCaseSensitiveInfo is not available",
+            "no case-sensitive folder here (fsutil setCaseSensitiveInfo, or names differing in case collide)",
         );
     }
     fs::create_dir(root.join("cs/a")).unwrap();
