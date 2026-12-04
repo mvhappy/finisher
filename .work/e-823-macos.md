@@ -13,7 +13,7 @@
 ## Next step
 1. Read row 1's logs; compare failures with lane A's macOS run (11371) and the triage table (11685); post on #823; check each failure against open issues (#798, #845, #846, #849, #850) before filing.
 2. Run the row 6 harness on the Mac under heavy (TMPDIR short, CARGO_TARGET_DIR of lane e); zip the out dir and post it on #823; tell p3b (Windows decodes the Mac H.264 + av1-web files).
-3. Decode p3b's Windows cross files (zip on #823) and l2's Linux av1-web (location in l2's lane-msg 22363 on #833) on the Mac with reference_render --export; post the table.
+3. Decode p3b's Windows cross files (zip on #823, built at 0608dfe04 = d63d8ef60 + a Windows build fix) and l2's Linux av1-web (location in l2's lane-msg 22363 on #833) on the Mac with reference_render --export; post the table.
 
 ## Blockers/questions
 - Owed outside this Mac: Linux row 2 on a real-GPU host (Intel iGPU); row 0 on the slowest host; the D31-minimum row (no host); Windows row 2 (bench not idle); row 10 owner uploads and Safari playback; row 4 VFR/edit-listed owner fixtures and the per-frame distribution (oracle reads originals software-only); row 11 CI.
