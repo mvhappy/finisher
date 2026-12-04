@@ -6,14 +6,13 @@
 // `agent.session.start`) behaves alike on two copies of one project, naming each its own plugin.
 // All are packed with `fin-plugin pack`, published to throwaway registries (publishers `example`
 // and `e2e`), installed through a plan and enabled by a person.
-import { spawnSync } from "node:child_process";
 import { copyFileSync } from "node:fs";
 import { join } from "node:path";
-import { FIN, FIN_PLUGIN, ROOT, assertEqual, consoleCall, fin, log, socketCall } from "./lib.mjs";
+import { FIN, ROOT, assertEqual, consoleCall, fin, log, socketCall } from "./lib.mjs";
 import { waitSession } from "./agent-lib.mjs";
 import { finAsync } from "./auth-lib.mjs";
-import { agentSessionDiff, commandResultsDiff, findingsDiff, guideTopicDiff, savedPromptDiff } from "./fork-cases.mjs";
-import { installFork } from "./fork-lib.mjs";
+import { agentSessionDiff, commandResultsDiff, findingsDiff, guideListEntryDiff, guideTopicDiff, savedPromptDiff } from "./fork-cases.mjs";
+import { installFork, runProfile } from "./fork-lib.mjs";
 import { makeRegistry } from "./plugins-lib.mjs";
 import { API, EXAMPLES, TITLE, stageExamples } from "./plugin-code-lib.mjs";
 import { writeFixture } from "./fixture.mjs";
@@ -22,18 +21,6 @@ import { untag } from "./ids.mjs";
 const need = (cond, what) => {
   if (!cond) throw new Error(what);
 };
-
-/** `fin-plugin test <dir> --profile <profile>`: its exit status and JSON report (the failure's `details.report` when it failed). */
-function runProfile(dir, profile) {
-  const r = spawnSync(FIN_PLUGIN, ["test", dir, "--profile", profile], { cwd: ROOT, encoding: "utf8", timeout: 180_000 });
-  const text = (r.status === 0 ? r.stdout : r.stderr).trim();
-  let json;
-  try {
-    json = JSON.parse(text);
-  } catch {}
-  log(`fin-plugin test ${dir} --profile ${profile} (exit ${r.status}) → ${text.slice(0, 160)}`);
-  return { status: r.status, report: r.status === 0 ? json : json?.details?.report };
-}
 
 /** The originals packed and published to a registry of publisher `example`, planned, installed and enabled by a person. */
 async function installOriginal({ server, work, examples }) {
@@ -84,18 +71,19 @@ async function film(sd, tmp, name, clip) {
  */
 async function agentContentConsumers({ server, a, b, ids }) {
   const listedTopics = (await socketCall(server, "agent.guide", { projectId: a.projectId }, "console")).topics;
-  for (const id of [ids.from, ids.to]) {
-    need(listedTopics.some((t) => t.slug === `${id}:pacing-checks`), `agent.guide list missing ${id}:pacing-checks`);
-  }
+  const origEntry = listedTopics.find((t) => t.slug === `${ids.from}:pacing-checks`);
+  const forkEntry = listedTopics.find((t) => t.slug === `${ids.to}:pacing-checks`);
+  need(origEntry !== undefined && forkEntry !== undefined, `agent.guide list missing ${ids.from} or ${ids.to}:pacing-checks`);
+  assertEqual(guideListEntryDiff(origEntry, forkEntry, { ...ids, slug: "pacing-checks" }), [], `agent.guide list: ${ids.to} against ${ids.from}`);
   const origTopic = (await socketCall(server, "agent.guide", { projectId: a.projectId, topic: `${ids.from}:pacing-checks` }, "console")).topic;
   const forkTopic = (await socketCall(server, "agent.guide", { projectId: b.projectId, topic: `${ids.to}:pacing-checks` }, "console")).topic;
-  assertEqual(guideTopicDiff(origTopic, forkTopic, ids), [], `agent.guide topic: ${ids.to} against ${ids.from}`);
+  assertEqual(guideTopicDiff(origTopic, forkTopic, { ...ids, slug: "pacing-checks" }), [], `agent.guide topic: ${ids.to} against ${ids.from}`);
 
   const listedPrompts = (await socketCall(server, "agent.savedPrompt.list", { projectId: a.projectId }, "console")).prompts;
   const origPrompt = listedPrompts.find((p) => p.id === `${ids.from}:tighten-pacing`);
   const forkPrompt = listedPrompts.find((p) => p.id === `${ids.to}:tighten-pacing`);
   need(origPrompt !== undefined && forkPrompt !== undefined, `agent.savedPrompt.list missing ${ids.from} or ${ids.to}`);
-  assertEqual(savedPromptDiff(origPrompt, forkPrompt, ids), [], `agent.savedPrompt.list: ${ids.to} against ${ids.from}`);
+  assertEqual(savedPromptDiff(origPrompt, forkPrompt, { ...ids, name: "tighten-pacing", requireParameters: true, paramNames: ["section"] }), [], `agent.savedPrompt.list: ${ids.to} against ${ids.from}`);
 
   const runPrompt = async (side, pack) => {
     const started = await consoleCall(server, "agent.savedPrompt.run", { projectId: side.projectId, name: `${pack}:tighten-pacing`, params: { section: "intro" }, harness: "fake" });
