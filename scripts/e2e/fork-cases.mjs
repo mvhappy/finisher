@@ -4,6 +4,7 @@
 // differences it finds (empty when they agree). The provenance rows, which differ by design (the
 // fork warns `thirdPartyCode`, its journal entries are keyed, a bundled tree is refused by
 // `fin-plugin` as a reserved publisher's) are asserted by the scenario, never compared here.
+import { createHash } from "node:crypto";
 
 /** `text` with every spelling of the plugin id `from` (`@pub/name` and `pub/name`) changed to `to`'s. */
 const swapIn = (text, { from, to }) => text.split(from).join(to).split(from.slice(1)).join(to.slice(1));
@@ -114,17 +115,44 @@ export function aliasedTemplates(listed) {
 }
 
 const HEX64 = /^[0-9a-f]{64}$/;
+const nonEmpty = (v) => typeof v === "string" && v.trim().length > 0;
+const sha256Text = (text) => createHash("sha256").update(text, "utf8").digest("hex");
+
+function checkQualifiedId(field, who, value, pack, local) {
+  const expected = local === undefined ? `${pack}:…` : `${pack}:${local}`;
+  const ok = typeof value === "string" && (local === undefined ? value.startsWith(`${pack}:`) : value === `${pack}:${local}`);
+  return ok ? [] : [`${field}: ${who} is ${JSON.stringify(value)}, not ${expected}`];
+}
+
+/**
+ * Two `agent.guide` list entries (`{slug, title, summary}`) from a pack and its fork: equal on
+ * title and summary once the fork's pack id is read as the original's, with both naming `slug`
+ * (when given) under their own pack and carrying non-empty title and summary.
+ */
+export function guideListEntryDiff(orig, fork, { from, to, slug }) {
+  const out = [
+    ...checkQualifiedId("slug", "the original's", orig?.slug, from, slug),
+    ...checkQualifiedId("slug", "the fork's", fork?.slug, to, slug),
+  ];
+  for (const [who, e] of [["the original's", orig], ["the fork's", fork]]) {
+    if (!nonEmpty(e?.title) || !nonEmpty(e?.summary)) out.push(`${who} guide entry has no title or summary`);
+  }
+  const pick = (e) => ({ slug: e?.slug, title: e?.title, summary: e?.summary });
+  return [...out, ...differences(pick(orig), pick(retargeted(fork, { from: to, to: from })))].sort();
+}
 
 /**
  * Two `agent.guide` topic answers (`{slug, title, revision, text}`, `guide.ts`) from a pack and its
- * fork: equal once the fork's pack id is read as the original's, with the fork's `slug` naming `to`.
- * A topic with no `revision` or `text` is a difference too (the comparison would hold vacuously).
+ * fork: equal once the fork's pack id is read as the original's, with both naming `slug` (when
+ * given) under their own pack. A topic with no `revision` or an empty body is a difference too.
  */
-export function guideTopicDiff(orig, fork, { from, to }) {
-  const out = [];
-  if (typeof fork?.slug !== "string" || !fork.slug.startsWith(`${to}:`)) out.push(`slug: the fork's is ${JSON.stringify(fork?.slug)}, not ${to}:…`);
+export function guideTopicDiff(orig, fork, { from, to, slug }) {
+  const out = [
+    ...checkQualifiedId("slug", "the original's", orig?.slug, from, slug),
+    ...checkQualifiedId("slug", "the fork's", fork?.slug, to, slug),
+  ];
   for (const [who, t] of [["the original's", orig], ["the fork's", fork]]) {
-    if (!Number.isInteger(t?.revision) || typeof t?.text !== "string") out.push(`${who} topic has no revision or text`);
+    if (!Number.isInteger(t?.revision) || !nonEmpty(t?.text)) out.push(`${who} topic has no revision or non-empty text`);
   }
   const pick = (t) => ({ slug: t?.slug, title: t?.title, summary: t?.summary, revision: t?.revision, text: t?.text });
   return [...out, ...differences(pick(orig), pick(retargeted(fork, { from: to, to: from })))].sort();
@@ -132,12 +160,28 @@ export function guideTopicDiff(orig, fork, { from, to }) {
 
 /**
  * Two `agent.savedPrompt.list` rows from a pack and its fork: equal once the fork's pack id is
- * read as the original's, with the fork's `id` naming `to`.
+ * read as the original's, with both naming `name` (when given) under their own pack and carrying
+ * non-empty title, role, mode, template and valid parameters (each with non-empty `name` and
+ * `type`; non-empty when `requireParameters`; matching `paramNames` when given). `packSource`
+ * (bundled vs registry: `whatItIs`) is provenance, asserted by the scenario.
  */
-export function savedPromptDiff(orig, fork, { from, to }) {
-  const out = [];
-  if (typeof fork?.id !== "string" || !fork.id.startsWith(`${to}:`)) out.push(`id: the fork's is ${JSON.stringify(fork?.id)}, not ${to}:…`);
-  return [...out, ...differences(orig, retargeted(fork, { from: to, to: from }))].sort();
+export function savedPromptDiff(orig, fork, { from, to, name, requireParameters = false, paramNames }) {
+  const out = [
+    ...checkQualifiedId("id", "the original's", orig?.id, from, name),
+    ...checkQualifiedId("id", "the fork's", fork?.id, to, name),
+  ];
+  const validParam = (q) => q !== null && typeof q === "object" && nonEmpty(q.name) && nonEmpty(q.type);
+  for (const [who, p] of [["the original's", orig], ["the fork's", fork]]) {
+    const paramsOk = Array.isArray(p?.parameters) && p.parameters.every(validParam) && (!requireParameters || p.parameters.length > 0);
+    if (!nonEmpty(p?.title) || !nonEmpty(p?.role) || !nonEmpty(p?.mode) || !nonEmpty(p?.template) || !paramsOk) {
+      out.push(`${who} saved prompt is missing title, role, mode, template or parameters`);
+    } else if (Array.isArray(paramNames)) {
+      out.push(...differences(p.parameters.map((q) => q.name), paramNames, `${who} parameters`));
+    }
+  }
+  const { packSource: _a, ...a } = orig ?? {};
+  const { packSource: _b, ...b } = fork ?? {};
+  return [...out, ...differences(a, retargeted(b, { from: to, to: from }))].sort();
 }
 
 /**
@@ -172,4 +216,84 @@ export function agentSessionDiff(orig, fork, { from, to, prompted = false }) {
     title: s?.title,
   });
   return [...out, ...differences(pick(orig), pick(retargeted(fork, { from: to, to: from })))].sort();
+}
+
+/** The `# Skill topics` section of a system prompt (`{start, end, body}`), or `undefined`. */
+function skillTopicsSection(text) {
+  if (typeof text !== "string") return undefined;
+  const m = /^# Skill topics\r?\n/m.exec(text);
+  if (m === null) return undefined;
+  const start = m.index + m[0].length;
+  const next = /\r?\n# /.exec(text.slice(start));
+  const end = next === null ? text.length : start + next.index;
+  return { start, end, body: text.slice(start, end) };
+}
+
+/** The skill slugs listed in `# Skill topics` (`- <slug>: <summary>`). */
+export function extractSkillSlugs(text) {
+  const sec = skillTopicsSection(text);
+  if (sec === undefined) return [];
+  const slugs = [];
+  for (const m of sec.body.matchAll(/^- ([^\s]+): (.+)$/gm)) {
+    if (nonEmpty(m[2])) slugs.push(m[1]);
+  }
+  return slugs;
+}
+
+/** Replaces only parsed, verified `- <slug>: <non-empty summary>` rows inside `# Skill topics`. */
+function normalizeSkillSection(text, { from, to, verified }) {
+  const sec = skillTopicsSection(text);
+  if (sec === undefined) return text;
+  const allowed = new Set(verified);
+  const body = sec.body.replace(/^- ([^\s]+): (.+)$/gm, (line, slug, summary) =>
+    nonEmpty(summary) && allowed.has(slug) && slug.startsWith(`${to}:`)
+      ? `- ${from}:${slug.slice(to.length + 1)}: ${summary}`
+      : line,
+  );
+  return `${text.slice(0, sec.start)}${body}${text.slice(sec.end)}`;
+}
+
+/**
+ * What `fin-agent-fakes` (`fake-claude`) observed when two sessions started from a pack's role
+ * and its fork's (`{systemPrompt, tools, disallowedTools}`):
+ *   - both carry a non-empty `systemPrompt` with a non-empty `# Skill topics` block naming each
+ *     its own pack's skill ids (`from:<slug>` vs `to:<slug>`); a fork launch referencing bundled
+ *     skills fails before any normalization;
+ *   - once those verified skill ids are normalized to `from`, both system prompts hash to the
+ *     exact same SHA-256;
+ *   - both carry non-empty, equal `tools` and `disallowedTools` lists.
+ */
+export function agentLaunchDiff(orig, fork, { from, to, skills } = {}) {
+  const out = [];
+  for (const [who, l] of [["the original's", orig], ["the fork's", fork]]) {
+    if (!nonEmpty(l?.systemPrompt)) out.push(`${who} launch has no systemPrompt`);
+    if (!Array.isArray(l?.tools) || l.tools.length === 0) out.push(`${who} launch has no tools`);
+    if (!Array.isArray(l?.disallowedTools) || l.disallowedTools.length === 0) out.push(`${who} launch has no disallowedTools`);
+  }
+  const origSkills = extractSkillSlugs(orig?.systemPrompt);
+  const forkSkills = extractSkillSlugs(fork?.systemPrompt);
+  if (origSkills.length === 0) out.push("the original's launch has no skill topics");
+  if (forkSkills.length === 0) out.push("the fork's launch has no skill topics");
+  for (const s of origSkills) {
+    if (!s.startsWith(`${from}:`)) out.push(`the original's skill topic ${JSON.stringify(s)} does not name ${from}:…`);
+  }
+  for (const s of forkSkills) {
+    if (!s.startsWith(`${to}:`)) out.push(`the fork's skill topic ${JSON.stringify(s)} does not name ${to}:…`);
+  }
+  if (Array.isArray(skills) && skills.length > 0 && origSkills.length > 0 && forkSkills.length > 0) {
+    out.push(...differences(origSkills, skills.map((s) => `${from}:${s}`), "origSkills"));
+    out.push(...differences(forkSkills, skills.map((s) => `${to}:${s}`), "forkSkills"));
+  }
+  if (out.length === 0) {
+    const origHash = sha256Text(orig.systemPrompt);
+    const forkHash = sha256Text(normalizeSkillSection(fork.systemPrompt, { from, to, verified: forkSkills }));
+    out.push(...differences({ systemPromptSha256: origHash }, { systemPromptSha256: forkHash }));
+  }
+  if (Array.isArray(orig?.tools) && orig.tools.length > 0 && Array.isArray(fork?.tools) && fork.tools.length > 0) {
+    out.push(...differences(orig.tools, fork.tools, "tools"));
+  }
+  if (Array.isArray(orig?.disallowedTools) && orig.disallowedTools.length > 0 && Array.isArray(fork?.disallowedTools) && fork.disallowedTools.length > 0) {
+    out.push(...differences(orig.disallowedTools, fork.disallowedTools, "disallowedTools"));
+  }
+  return out.sort();
 }

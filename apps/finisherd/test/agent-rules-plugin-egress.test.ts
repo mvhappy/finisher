@@ -201,6 +201,9 @@ describe("the rule's names and patterns", () => {
       "analysis/stage.ts": [],
       // The analyze kind reading its own manifest, and its submit helper for the server's stages.
       "jobs/kinds/analyze.ts": [],
+      // A surface's render (8K): people-only (`plugin.ui.render`, no agent call), and its job has no
+      // egress at all (`EGRESS_DENIED {reason: surfaceJob}`, fc U7), so no egress rule lists it.
+      "plugins/ui/render.ts": [],
       // The file-command kind (8L): `plugin.file.run` submits it, and is listed.
       "jobs/kinds/plugin.file.ts": ["plugin.file.run"],
     };

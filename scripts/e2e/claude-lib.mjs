@@ -4,10 +4,13 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix, win32 } from "node:path";
 import { TARGET_DIR, consoleRpc, log } from "./lib.mjs";
 
-export const FAKE_CLAUDE = join(TARGET_DIR, "release", "fake-claude");
+/** The release `fake-claude` cargo builds under `targetDir` for `platform` (`fake-claude.exe` on Windows). */
+export const fakeClaudePath = (targetDir, platform = process.platform) =>
+  (platform === "win32" ? win32 : posix).join(targetDir, "release", platform === "win32" ? "fake-claude.exe" : "fake-claude");
+export const FAKE_CLAUDE = fakeClaudePath(TARGET_DIR);
 export const VERSION = "2.1.321";
 
 /** Every console answer of the run (and every refusal), named by its tag: the leak grep reads them. */
@@ -59,10 +62,20 @@ export function installFake(dir, { script, home }) {
     /** One record per CLI process of the session, in start order (`[]` before the first): its argv names the session's own settings. */
     records: (serverData, sessionId) => {
       const file = join(home, "observed.json");
-      const mine = (r) => r.argv.some((a) => a.includes(`${join(serverData, "agents", sessionId)}/`) || a.includes(`/agents/${sessionId}/`));
-      return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")).filter(mine) : [];
+      return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")).filter((r) => r.argv.some((a) => namesSessionDir(a, serverData, sessionId))) : [];
     },
   };
+}
+
+/**
+ * Whether the argv entry `arg` names a path inside the session's folder (`<serverData>/agents/<sessionId>/`,
+ * or any `…/agents/<sessionId>/`, as where the server data reached the CLI by another spelling), with
+ * `/` or `\` separators: a run of backslashes (a Windows path, JSON-escaped or not) reads as one `/`.
+ */
+export function namesSessionDir(arg, serverData, sessionId) {
+  const slashed = (s) => s.replace(/\\+/g, "/");
+  const a = slashed(arg);
+  return a.includes(`${slashed(serverData).replace(/\/+$/, "")}/agents/${sessionId}/`) || a.includes(`/agents/${sessionId}/`);
 }
 
 /**

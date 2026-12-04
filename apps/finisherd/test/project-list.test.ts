@@ -1,9 +1,9 @@
-// `project.list` and `project.open {projectId}` (arch D50, #318) on a real server.
+// `project.list` and `project.open {projectId}` (arch D50, #318) on a real server, in this process.
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProjectListEntry } from "@finisher/contracts";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { b64u, canonicalEndpoint, helloProof, proveMac, sameMac } from "../src/auth/crypto.ts";
 import { runConsole } from "../src/console/main.ts";
 import { confirmed, connectProved, hello, NdjsonClient, ok, type RunningServer, startServer } from "./support/ndjson-client.ts";
@@ -11,6 +11,7 @@ import { Effect, Exit } from "effect";
 import type { FinError } from "@finisher/contracts";
 import { finError, finErrorRaw } from "../src/errors.ts";
 import { byIdAnswer } from "../src/project-list.ts";
+import { AgentServer } from "./support/agent-server.ts";
 import { DIR_LINK } from "./support/link-or-skip.ts";
 
 type Exit = Awaited<ReturnType<NdjsonClient["call"]>>;
@@ -19,10 +20,14 @@ const detailsOf = (e: Exit) => (e.ok ? undefined : e.error.details);
 
 let tmp: string;
 let serverData: string;
-let server: RunningServer | undefined;
+let server: RunningServer | AgentServer | undefined;
 const clients: NdjsonClient[] = [];
 
+/** The server's own switches: a test server never takes them from the environment the tests run in. */
+const SERVER_SWITCHES = ["DO_NOT_TRACK", "FIN_DIAGNOSTICS", "FIN_TRAINING", "FIN_SERVER_DATA"] as const;
+
 beforeEach(() => {
+  for (const k of SERVER_SWITCHES) vi.stubEnv(k, undefined);
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "finisherd-project-list-")));
   serverData = join(tmp, "sd");
 });
@@ -30,13 +35,29 @@ afterEach(async () => {
   await Promise.all(clients.splice(0).map((c) => c.close().catch(() => undefined)));
   await server?.stop();
   server = undefined;
+  vi.unstubAllEnvs();
   rmSync(tmp, { recursive: true, force: true });
 });
 
-async function start(): Promise<RunningServer> {
+/**
+ * A fresh server on `serverData`, the one before it stopped first (a restart): what these tests
+ * check is the project list against a server, not the server's process, and a spawned one costs
+ * ~1 CPU-s to load the server graph per start. On Windows it is spawned: a server there takes
+ * native state the process keeps after its stop (the ACL broker's handles, the token's and
+ * threads' DACLs).
+ */
+async function start(): Promise<RunningServer | AgentServer> {
   await server?.stop();
-  server = await startServer(serverData, 60_000);
-  return server;
+  server = undefined;
+  if (process.platform === "win32") {
+    server = await startServer(serverData, 60_000);
+    return server;
+  }
+  const s = new AgentServer(serverData);
+  s.quietStdout = true;
+  server = s;
+  await s.start();
+  return s;
 }
 async function as(credential: "local" | "console" = "local"): Promise<NdjsonClient> {
   const c = await connectProved(server!, credential);

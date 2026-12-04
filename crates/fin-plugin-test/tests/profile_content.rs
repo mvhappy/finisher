@@ -499,3 +499,60 @@ fn fork_of_example_passes_fork_test() {
         .replace(fork_id, "@example/agent-content");
     assert_eq!(orig_json, fork_json);
 }
+
+#[test]
+fn role_bare_skill_matching_own_slug_passes_and_undeclared_self_ref_fails() {
+    // A registry pack may define its own `timeline-basics` and still name bare `timeline-basics`
+    // in a role to reach the bundled guide via §4.4 step 5: the profile must allow it.
+    let tmp = copy_example(None);
+    fs::write(
+        tmp.path().join("skills/timeline-basics.md"),
+        "---\nslug: timeline-basics\ntitle: Pack basics\nsummary: Pack take.\nversion: 1\n---\n\nPack body.\n",
+    )
+    .unwrap();
+    edit_json(&tmp.path().join("finisher-plugin.json"), |v| {
+        v["contributes"]["skills"] =
+            json!(["skills/pacing-checks.md", "skills/timeline-basics.md"]);
+    });
+    edit_json(&tmp.path().join("roles/pacer.json"), |v| {
+        v["prompt"]["skills"] = json!(["@example/agent-content:pacing-checks", "timeline-basics"]);
+    });
+    let ok_r = run_content(tmp.path());
+    assert!(ok_r.ok, "{:?}", ok_r.findings);
+
+    // A qualified self-reference to an undeclared skill fails with CONTENT_SKILL_UNKNOWN.
+    let bad = copy_example(None);
+    edit_json(&bad.path().join("roles/pacer.json"), |v| {
+        v["prompt"]["skills"] = json!(["@example/agent-content:undeclared-skill"]);
+    });
+    let bad_r = run_content(bad.path());
+    assert!(!bad_r.ok);
+    assert!(
+        bad_r
+            .findings
+            .iter()
+            .any(|f| f.check == "definition" && f.code == "CONTENT_SKILL_UNKNOWN"),
+        "{:?}",
+        bad_r.findings
+    );
+}
+
+#[test]
+fn bundled_agents_fork_passes_content_profile() {
+    // Pure plugin-id rewrite of the bundled `@finisher/agents` tree passes the content profile.
+    let tmp = TempDir::new().unwrap();
+    let bundled = Path::new(ROOT).join("resources/plugins/bundled/agents");
+    copy_tree(
+        &bundled,
+        tmp.path(),
+        Some(("@finisher/agents", "@e2e/agents")),
+    );
+    let r = run_content(tmp.path());
+    assert!(
+        r.ok,
+        "forked @finisher/agents failed content profile: {}",
+        serde_json::to_string_pretty(&r.findings).unwrap()
+    );
+    assert!(r.findings.is_empty());
+    assert_eq!(r.content.len(), 28);
+}

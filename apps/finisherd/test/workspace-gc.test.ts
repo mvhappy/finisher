@@ -377,13 +377,26 @@ describe("what gc deletes", () => {
 
   test("placement_waits_for_the_workspace_lock: staging and probing run while gc (or anyone) holds the lock; placing and its record wait for it", async () => {
     write("workspace/S1/logo.png", PNG);
+    const acquired = Effect.runSync(Deferred.make<void>());
     const release = Effect.runSync(Deferred.make<void>());
-    const held = Effect.runFork(store.placements.lock.with(P, Deferred.await(release)));
-    await new Promise((r) => setTimeout(r, 20));
+    const held = Effect.runFork(store.placements.lock.with(P, Effect.andThen(Deferred.succeed(acquired, undefined), Deferred.await(release))));
+    await Effect.runPromise(Deferred.await(acquired));
     let probed = false;
+    let onWaiting!: () => void;
+    const waiting = new Promise<void>((r) => (onWaiting = r));
+    const observedLock = new Proxy(store.placements.lock, {
+      get(t, prop) {
+        if (prop === "with") {
+          return <A, E, R>(projectId: string, effect: Effect.Effect<A, E, R>) => Effect.suspend(() => (onWaiting(), t.with(projectId, effect)));
+        }
+        const v = Reflect.get(t, prop, t);
+        return typeof v === "function" ? v.bind(t) : v;
+      },
+    });
     const target = (await workspaceTarget(dir, join(dir, "workspace/S1/logo.png")))!;
-    const placing = Effect.runPromise(placeWorkspaceFile(placeDepsOf(), P, dir, target, () => Effect.sync(() => ((probed = true), pngProbe))));
-    await new Promise((r) => setTimeout(r, 100));
+    const placing = Effect.runPromise(placeWorkspaceFile({ ...placeDepsOf(), lock: observedLock }, P, dir, target, () => Effect.sync(() => ((probed = true), pngProbe))));
+    await waiting;
+    await new Promise((r) => setImmediate(r));
     expect(probed).toBe(true);
     expect(existsSync(join(dir, "assets")) && readdirSync(join(dir, "assets")).length > 0).toBe(false);
     expect(store.placements.list(P)).toEqual([]);

@@ -161,6 +161,7 @@ impl Runner {
         let timeout =
             Duration::from_millis(self.script.mcp_timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
         let end = Instant::now() + timeout;
+        self.wake_on_mcp = true;
         while self.mcp.pending() && !self.eof {
             let left = end.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -172,6 +173,7 @@ impl Runner {
                 _ => {}
             }
         }
+        self.wake_on_mcp = false;
         for s in &mut self.mcp.servers {
             if s.state != State::Connected {
                 s.state = State::Failed;

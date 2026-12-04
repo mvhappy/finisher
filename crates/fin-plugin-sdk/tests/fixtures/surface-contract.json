@@ -1,0 +1,9 @@
+{
+  "about": "The surface contract both SDKs answer (plan 8K Task 8): tests/surface.rs and packages/plugin-sdk/test/surface.test.ts each run a test plugin whose surface `takes` answers {rows: [{title: '<selection.count> selected'}], renders: <its renders so far>} and whose surface `fails` throws MY_CODE. `render` is the first plugin.ui v1 job of a warm process: its context and the state the job answers ({state} wraps it). `unknown` is the error of a surface the plugin does not implement (details carry the surface's id too).",
+  "render": {
+    "surface": "takes",
+    "context": { "selection.count": 2, "project.id": "p1" },
+    "state": { "rows": [{ "title": "2 selected" }], "renders": 1 }
+  },
+  "unknown": { "code": "PLUGIN_PROTOCOL", "reason": "unknownSurface" }
+}
