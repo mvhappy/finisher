@@ -121,13 +121,32 @@ export function parseGetfacl(text: string, gid: number | undefined): AclEntry[] 
 type Exec = (cmd: string, args: readonly string[]) => string | undefined;
 /** A path's own macOS node and ACL as read (fin-node's `pathAcl`); throws when it cannot be read. */
 type ReadMacAcl = (p: string) => PathAclRead;
-const exec: Exec = (cmd, args) => {
-  try {
-    return execFileSync(cmd, args, { encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1024 * 1024 });
-  } catch {
+/** `execFileSync` with the options `exec` passes (a seam for tests). */
+export type ExecSync = (cmd: string, args: readonly string[], opts: { encoding: "utf8"; timeout: number; stdio: ["ignore", "pipe", "ignore"]; maxBuffer: number }) => string;
+/** Each try's limit: a second, longer one only after a run the host stalled or could not start. */
+export const EXEC_TIMEOUTS_MS = [5_000, 20_000] as const;
+/** Failures of the host, not of the command: timed out (`ETIMEDOUT`), or no process, memory or descriptor to start it. */
+const TRANSIENT = new Set(["ETIMEDOUT", "EAGAIN", "ENOMEM", "EMFILE", "ENFILE"]);
+/**
+ * A command's output, else `undefined`. A loaded host may stall `getfacl` past its limit or fail to
+ * start it, which read as an unreadable ACL and refused a trusted CLI (agent-claude-auto under a
+ * loaded presubmit): such a run is tried once more, longer. A command that ran and failed, or is
+ * missing, is not; and a second failure still answers `undefined`, which refuses.
+ */
+export function retryingExec(sync: ExecSync = execFileSync as ExecSync): Exec {
+  return (cmd, args) => {
+    for (const timeout of EXEC_TIMEOUTS_MS) {
+      try {
+        return sync(cmd, args, { encoding: "utf8", timeout, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1024 * 1024 });
+      } catch (e) {
+        const code = (e as { code?: unknown }).code;
+        if (typeof code !== "string" || !TRANSIENT.has(code)) return undefined;
+      }
+    }
     return undefined;
-  }
-};
+  };
+}
+const exec = retryingExec();
 
 /** Answers kept per path and status (an ACL change moves `ctime`), at most `KEPT`. */
 const KEPT = 4096;

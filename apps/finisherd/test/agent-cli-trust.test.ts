@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { pathAcl, type PathAclEntry, type PathAclRead } from "@finisher/fin-node";
 import { ADMIN_GID, type AclEntry, checkedTarget, hostTrust, macAclEntries, macPrincipal, parseGetfacl, type TrustFs, type TrustStat } from "../src/agent/cli/trust.ts";
+import { EXEC_TIMEOUTS_MS, type ExecSync, retryingExec } from "../src/sandbox/acl.ts";
 
 type Entry = [uid: number, gid: number, mode: number, kind: "d" | "f" | "l", target?: string];
 const UID = 501;
@@ -206,6 +207,46 @@ describe("ACL readers", () => {
     expect(checkedTarget("/x/u/codex", fs((g) => g === 1000, named))).toMatchObject({ real: "/x/u/codex" });
     expect(checkedTarget("/x/u/codex", fs(() => false, named))).toMatchObject({ problem: expect.stringMatching(/lets group 1000/) });
     expect(checkedTarget("/x/u/codex", fs(() => true, parseGetfacl("user:1001:-w-\n", 1000)!))).toMatchObject({ problem: expect.stringMatching(/lets user 1001/) });
+  });
+});
+
+describe("the host's runs (retryingExec)", () => {
+  const failing = (code: string | undefined, status: number | null) => Object.assign(new Error("x"), { code, status });
+  const seq = (outcomes: (string | Error)[]) => {
+    const timeouts: number[] = [];
+    const sync: ExecSync = (_c, _a, o) => {
+      timeouts.push(o.timeout);
+      const next = outcomes.shift()!;
+      if (next instanceof Error) throw next;
+      return next;
+    };
+    return { sync, timeouts };
+  };
+
+  test("a run the host stalled or could not start is tried once more, longer", () => {
+    for (const code of ["ETIMEDOUT", "EAGAIN", "ENOMEM", "EMFILE", "ENFILE"]) {
+      const r = seq([failing(code, null), "user::rwx\n"]);
+      expect(retryingExec(r.sync)("getfacl", ["-n", "/tmp"]), code).toBe("user::rwx\n");
+      expect(r.timeouts, code).toEqual([...EXEC_TIMEOUTS_MS]);
+    }
+  });
+
+  test("a second stall, a failed command or a missing one answers undefined (refused)", () => {
+    const twice = seq([failing("ETIMEDOUT", null), failing("ETIMEDOUT", null)]);
+    expect(retryingExec(twice.sync)("getfacl", [])).toBeUndefined();
+    expect(twice.timeouts).toEqual([...EXEC_TIMEOUTS_MS]);
+    for (const e of [failing(undefined, 1), failing("ENOENT", null)]) {
+      const r = seq([e, "never"]);
+      expect(retryingExec(r.sync)("getfacl", [])).toBeUndefined();
+      expect(r.timeouts).toEqual([EXEC_TIMEOUTS_MS[0]]);
+    }
+  });
+
+  test.skipIf(process.platform === "win32")("the real runner: output, a non-zero exit and a missing command", () => {
+    const run = retryingExec();
+    expect(run("echo", ["hi"])).toBe("hi\n");
+    expect(run("false", [])).toBeUndefined();
+    expect(run("finisher-no-such-command", [])).toBeUndefined();
   });
 });
 
