@@ -11,10 +11,11 @@ home on `C:`), every tool, every mode; the oracles model Windows (and each CLI's
 - Opus review of b3f4bbcef: B1 (absolute Glob root cut as Claude Code's Glob cuts it, separator
   dropped: `/d/*` searches `\d`, not `D:\`) and B2 (`\??\…`, `\Device\`, `\GLOBALROOT\`,
   `\DosDevices\` refused) fixed; 8.3 rule narrowed to the short-name shape.
-- Merged home/sp4c-edit-breadth. Not submitted to the land queue (coordinator's call).
+- Opus review round 3 of 68266342a: LAND (optional items dropped: rawOf platform in #capped/touchedBy only matters under a simulated platform; `/c/x` Codex patch refusal is documented fail-closed; cwd-drive assumption predates the branch).
+- Merged home/sp4c-edit-breadth (6f77dc46e); submitted to land without --task (#228 stays open for a Windows CI run).
 
 ## Next step
-- Coordinator: re-review, then land; confirm on a Windows CI run (the host oracle's Windows-only reviewed cases run only there).
+- land wait; then confirm on a Windows CI run (the host oracle's Windows-only cases run only there).
 
 ## Blockers/questions
 - none
