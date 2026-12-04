@@ -8,6 +8,7 @@ use fin_plugin_api::protocol::{CommandOut, FileTx};
 use fin_plugin_api::protocol::{
     FILE_KIND, FILE_KIND_VERSION, FileResult, FileRun, MAX_EXPORT_BYTES, MAX_EXPORT_FILES,
     MAX_FILE_INPUT_BYTES, MAX_FILE_NAME_BYTES, MAX_RECEIPT_TEXT_BYTES, file_name_ok,
+    receipt_url_ok,
 };
 use serde_json::{Value, json};
 
@@ -367,14 +368,77 @@ fn receipt_text_bounded_4_kib() {
             .is_ok()
     );
     // 4 KiB together, url, id and message.
-    let at = receipt(&"u".repeat(1000), &"i".repeat(1096), &"m".repeat(2000));
+    let url = format!("https://{}", "u".repeat(992));
+    let at = receipt(&url, &"i".repeat(1096), &"m".repeat(2000));
     assert!(at.check(&p, &[]).is_ok());
-    let over = receipt(&"u".repeat(1000), &"i".repeat(1097), &"m".repeat(2000));
+    let over = receipt(&url, &"i".repeat(1097), &"m".repeat(2000));
     let e = over.check(&p, &[]).expect_err("over 4 KiB");
     assert_eq!(e.code, "PLUGIN_OUTPUT_INVALID");
     assert_eq!(e.details["rule"], json!("receipt"));
     assert!(!e.message.contains("iiii"), "{}", e.message);
     // Bytes, not characters.
-    let wide = receipt("", "", &"é".repeat(2049));
+    let wide = receipt("https://a", "", &"é".repeat(2049));
     assert!(wide.check(&p, &[]).is_err());
+}
+
+#[test]
+fn receipt_url_is_an_https_link() {
+    let p = run("publish");
+    let with_url = |url: &str| result(json!({ "direction": "publish", "receipt": { "url": url } }));
+    for url in [
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "data:text/html,x",
+        "http://example.com",
+        "HTTPS://example.com",
+        "https://",
+        "https:///p",
+        "https://a b",
+        "https://a\\b",
+        "https://a\n",
+        "https://:",
+        "https://:443/p",
+        "https://a:x",
+        "https://a:65536",
+        "https://user@example.com",
+        "https://example.com/\u{FEFF}",
+        "https://example.com/\u{202E}gpj.exe",
+        "https://[::1",
+        "https://[::1]x",
+        "https://a]b",
+        "https://[not-ip]/",
+        "https://%/",
+        "https://[]/",
+        "https://example.com/\u{61C}x",
+        "https://exam\u{AD}ple.com",
+        "https://example.com/\u{E0041}",
+        "https://a:1:2",
+        "",
+    ] {
+        assert!(!receipt_url_ok(url), "{url:?}");
+        let e = with_url(url).check(&p, &[]).expect_err(url);
+        assert_eq!(e.code, "PLUGIN_OUTPUT_INVALID");
+        assert_eq!(e.details["rule"], json!("receiptUrl"));
+        assert!(url.is_empty() || !e.message.contains(url), "{}", e.message);
+    }
+    for url in [
+        "https://example.com",
+        "https://example.com/v/1?x=1#y",
+        "https://例え.jp/動画",
+    ] {
+        assert!(receipt_url_ok(url), "{url:?}");
+        assert!(with_url(url).check(&p, &[]).is_ok(), "{url:?}");
+    }
+    // An array is not a receipt: the decode refuses it.
+    let e = FileResult::decode_checked(r#"{"direction":"publish","receipt":[]}"#, &p, &[])
+        .expect_err("array");
+    assert_eq!(e.details["rule"], json!("decode"));
+    // A repeated key is refused, as the derived decoder refuses one.
+    let e = FileResult::decode_checked(
+        r#"{"direction":"publish","receipt":{"id":"first","id":"second"}}"#,
+        &p,
+        &[],
+    )
+    .expect_err("duplicate");
+    assert_eq!(e.details["rule"], json!("decode"));
 }

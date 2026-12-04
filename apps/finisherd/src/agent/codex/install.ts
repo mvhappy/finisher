@@ -3,9 +3,16 @@
 // `rg` Codex looks for in `vendor/<target triple>/codex-path/`: the triple's folder is granted.
 // Any other binary is granted as the one file it is (its folder may be `/usr/local/bin`, the
 // home or a temp root), except a `FIN_CODEX_BIN` stand-in (test-hooks builds), whose folder holds
-// its sidecar (`fake-codex.json`). Never a filesystem root, the home or a temp root.
+// its sidecar (`fake-codex.json`). Never a filesystem root, the home or a temp root, and never a
+// folder inside the Codex home (`~/.codex`, a path the agent profile denies): Codex's standalone
+// installer keeps its release there (`~/.codex/packages/standalone/releases/<release>/bin/codex`),
+// and the profile grants such a binary as the one file it is, nothing else of the home (#874).
+// Where the profile refuses even that (Windows, or a binary inside another denied path), the
+// spawn's refusal is `PROVIDER_UNAVAILABLE {reason: binaryDenied, at}` (`binaryDeniedRefusal`).
+import type { FinError } from "@finisher/contracts";
 import { homedir, tmpdir } from "node:os";
 import { posix, win32 } from "node:path";
+import { finError } from "../../errors.ts";
 import { devCodexBinary } from "./pin.ts";
 
 /** Whether a `FIN_CODEX_BIN` stand-in is in use (test-hooks builds; a bad one is none here, detection refuses it). */
@@ -31,6 +38,30 @@ export function codexInstallRead(real: string, platform: NodeJS.Platform = proce
     const [x, y] = [fold(p.normalize(a)), fold(p.normalize(b))];
     return x === y || y.startsWith(x.endsWith(p.sep) ? x : x + p.sep);
   };
-  const broad = p.parse(dir).root === dir || guarded.some((g) => holds(dir, g));
+  const codexHome = p.join(o.home ?? homedir(), ".codex");
+  const broad = p.parse(dir).root === dir || guarded.some((g) => holds(dir, g)) || (p.isAbsolute(codexHome) && holds(codexHome, dir));
   return [broad ? real : dir];
+}
+
+/**
+ * A spawn the agent profile refused because the Codex binary's grant lies in a path it denies
+ * (`SANDBOX_UNAVAILABLE`, `need: "toolchains: <grant> is inside the denied path <root>"`), where
+ * the grant is `real` itself (the binary, resolved from `path`) or the npm layout's triple folder
+ * holding it (`codexInstallRead`), as the refusal it is: `PROVIDER_UNAVAILABLE {reason:
+ * binaryDenied, at}`; any other error as it is. The code-mode host's twin is `codeModeHostDenied`
+ * (#831).
+ */
+export function binaryDeniedRefusal(e: FinError, real: string, path: string = real): FinError {
+  const need = String((e.details as { need?: unknown } | null)?.need ?? "");
+  const m = /toolchains: (.+?) is inside the denied path (.+)$/.exec(need);
+  if (e.code !== "SANDBOX_UNAVAILABLE" || m === null) return e;
+  const [, grant = "", root = ""] = m;
+  const sep = /^[a-z]:\\/i.test(real) ? "\\" : "/";
+  if (real !== grant && !real.startsWith(grant.endsWith(sep) ? grant : grant + sep)) return e;
+  return finError(
+    "PROVIDER_UNAVAILABLE",
+    `Codex's binary ${path} lies in ${grant}, inside ${root}, which a Codex sandbox never reads`,
+    { harness: "codex", reason: "binaryDenied", at: path },
+    `install Codex outside ${root} (\`npm install -g @openai/codex\` or \`brew install codex\`), or set agents.codex.path in settings.json to a copy outside it; then try again`,
+  );
 }

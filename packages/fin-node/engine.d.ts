@@ -309,6 +309,8 @@ export declare class Engine {
   pauseAutoSeedRebuildForTest(ms: number): void;
   /** @internal Test builds only: whether an in-session seed rebuild is running. */
   autoSeedRebuildRunningForTest(): boolean;
+  /** @internal Test builds only: what the last long call or close that stopped a running seed rebuild found it had done (`reported`: it told the store itself). */
+  autoSeedRebuildStopForTest(): "none" | "cancelled" | "built" | "failed" | "reported";
   /** @internal Test builds only: the next in-session seed rebuild's reconnect after its swap fails (#762). */
   failNextSeedRebuildReconnectForTest(): void;
   /** @internal Test builds only: the next reap of a running automatic backup waits, holding its slot, until a long call has the store and the backup has finished. */
@@ -333,9 +335,9 @@ export declare class Engine {
   panicNextTickIoForTest(point: TickPoint): void;
   /** @internal Test builds only: the grace period between compaction's phases is `ms`. */
   setCompactionGraceForTest(ms: number): void;
-  /** @internal Test builds only: whether a tick is stopped at the armed point. */
+  /** @internal Test builds only: whether a tick is stopped at the armed point (never waits for the store mutex). */
   tickHungForTest(): boolean;
-  /** @internal Test builds only: lets the stopped tick go on. */
+  /** @internal Test builds only: lets the stopped tick go on (never waits for the store mutex). */
   releaseTickForTest(): void;
   /**
    * @internal Test builds only: the next write's folder phase (U2 stage 3 Task 10) stops at

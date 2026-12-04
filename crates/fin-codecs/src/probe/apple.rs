@@ -2,6 +2,8 @@
 //! Hardware decode of a row without a fixture comes from `VTIsHardwareDecodeSupported`, and
 //! AV1's also needs a decompression session to open (the gate in `apple/mod.rs`,
 //! `av1_decode_available`); AAC is AudioToolbox's (6C Task 15), so macOS has no gap.
+//! VideoToolbox is offered at all only where its gate makes a session (`videotoolbox_available`,
+//! #228: not in a confined media worker of a macOS VM).
 
 use std::sync::Arc;
 

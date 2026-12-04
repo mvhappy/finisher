@@ -34,6 +34,61 @@ pub const MAX_EXPORT_BYTES: u64 = 1 << 30;
 /// The most bytes a publish receipt's text holds, `url`, `id` and `message` together (4 KiB).
 pub const MAX_RECEIPT_TEXT_BYTES: usize = 4096;
 
+/// Whether a publish receipt's `url` is one a host UI may render as a link: `https://` (lower
+/// case); an authority that is a non-empty host and at most a numeric port, with no userinfo
+/// (`user@`); and no whitespace, control, invisible or bidi character or backslash anywhere, so
+/// no `javascript:`, `data:`, `file:` or look-alike reaches a client. The plugin SDK's
+/// `receiptUrlOk` is the same rule.
+pub fn receipt_url_ok(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let (host, port) = if let Some(v6) = authority.strip_prefix('[') {
+        let Some((h, after)) = v6.split_once(']') else {
+            return false;
+        };
+        match (after, after.strip_prefix(':')) {
+            ("", _) => (h, None),
+            (_, Some(p)) => (h, Some(p)),
+            _ => return false,
+        }
+    } else {
+        let (h, p) = match authority.split_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (authority, None),
+        };
+        if h.contains(['[', ']']) {
+            return false;
+        }
+        (h, p)
+    };
+    let port_ok = port.is_none_or(|p| {
+        !p.is_empty()
+            && p.len() <= 5
+            && p.bytes().all(|b| b.is_ascii_digit())
+            && p.parse::<u32>().is_ok_and(|n| n <= 65535)
+    });
+    // An IPv6 literal is hex digits, colons and dots; a name has no percent escape.
+    let host_ok = if authority.starts_with('[') {
+        host.contains(':')
+            && host
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.')
+    } else {
+        !host.is_empty() && !host.contains('%')
+    };
+    host_ok && !authority.contains('@') && port_ok && !url.chars().any(refused_in_url)
+}
+
+/// Whitespace, control characters, the invisible and bidi format characters, and `\\`.
+fn refused_in_url(c: char) -> bool {
+    c.is_whitespace()
+        || c.is_control()
+        || c == '\\'
+        || matches!(c, '\u{AD}' | '\u{61C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}' | '\u{E0000}'..='\u{E007F}')
+}
+
 /// The file the host staged in this job's `in/` before the process started.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -156,7 +211,9 @@ pub struct FileOutput {
 }
 
 /// What a publish target answered: data shown to the invoker (scrubbed for agents, M2).
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+// Read from a JSON object only (the `Deserialize` below): serde would take a struct from an
+// array too, `[]` an empty receipt.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FileReceipt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -165,6 +222,40 @@ pub struct FileReceipt {
     pub id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for FileReceipt {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct Fields {
+            #[serde(default)]
+            url: Option<String>,
+            #[serde(default)]
+            id: Option<String>,
+            #[serde(default)]
+            message: Option<String>,
+        }
+        // A map only (no `visit_seq`), read field by field so a repeated key stays an error for a
+        // raw-JSON reader. The worker wire and the host parse to a value first (the last of a
+        // repeated key wins), so there the value checked is the one used.
+        struct Object;
+        impl<'de> serde::de::Visitor<'de> for Object {
+            type Value = Fields;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a receipt object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Fields, A::Error> {
+                Fields::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+            }
+        }
+        let f = d.deserialize_map(Object)?;
+        Ok(FileReceipt {
+            url: f.url,
+            id: f.id,
+            message: f.message,
+        })
+    }
 }
 
 /// Where the host placed an export's file (Decision 6), as `fin_media::jobs::ExportFile` names
@@ -218,7 +309,8 @@ pub enum FileResult {
 impl FileResult {
     /// The answer fits `run` (its direction) and, for an export, the command's `produces` (each
     /// file's type is one of them and its name's extension that type's) and Decision 6's
-    /// limits; a receipt is at most [`MAX_RECEIPT_TEXT_BYTES`]. `Err` is the host's refusal:
+    /// limits; a receipt is at most [`MAX_RECEIPT_TEXT_BYTES`] and its `url` passes
+    /// [`receipt_url_ok`]. `Err` is the host's refusal:
     /// `FILE_OUTPUT_INVALID {file, reason}` for an export's file, otherwise
     /// `PLUGIN_OUTPUT_INVALID {reason: schema, rule}`; no message repeats the plugin's text.
     pub fn check(&self, run: &FileRun, produces: &[String]) -> Result<(), PluginError> {
@@ -241,6 +333,12 @@ impl FileResult {
                     return Err(schema(
                         "receipt",
                         "the publish target's receipt is over 4 KiB of text",
+                    ));
+                }
+                if receipt.url.as_deref().is_some_and(|u| !receipt_url_ok(u)) {
+                    return Err(schema(
+                        "receiptUrl",
+                        "the publish target's receipt url is not an https link",
                     ));
                 }
                 Ok(())

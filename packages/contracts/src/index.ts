@@ -44,4 +44,7 @@ export * from "./analysis-models.ts";
 export * from "./model-picker.ts";
 export * from "./analysis.ts";
 export * from "./ui-expr.ts";
+export * from "./ui-keys/chords.ts";
+export * from "./ui-keys/actions.ts";
+export * from "./ui-keys/resolve.ts";
 export * from "./customise.ts";

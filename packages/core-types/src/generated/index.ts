@@ -376,6 +376,7 @@ export type AnyPayload =
   | PluginStats
   | PluginExit
   | PluginCommand
+  | PluginFileEvent
   | AnalysisRun
   | ModelFetch
   | ErrorInternal
@@ -1145,6 +1146,21 @@ export type ArgsOmitted = "tooLarge";
  */
 export type PluginCommandOutcome =
   ("conflict" | "timeout" | "failed") | "accepted" | "rebased" | "refused" | "invalid" | "data";
+/**
+ * Which direction a `plugin.file` run had (Decision 2).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginFileDirection".
+ */
+export type PluginFileDirection = "import" | "export" | "publish";
+/**
+ * How a `plugin.file` run ended (Decision 8).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginFileOutcome".
+ */
+export type PluginFileOutcome =
+  "ok" | "accepted" | "rebased" | "conflict" | "refused" | "invalid" | "timeout" | "failed";
 /**
  * How a model fetch ended: downloaded, already placed, failed, or stopped by a person taking
  * its choice back (8C Task 29: `model.fetch` v2; not a failure, what arrived is kept).
@@ -2559,6 +2575,11 @@ export type EventPayload =
       kind: "plugin.command";
       kv: 1;
       payload: PluginCommand;
+    }
+  | {
+      kind: "plugin.file";
+      kv: 1;
+      payload: PluginFileEvent;
     }
   | {
       kind: "analysis.run";
@@ -4372,6 +4393,13 @@ export interface AgentInput {
    */
   libraryRoots?: string[];
   mode: AgentMode;
+  /**
+   * The program this launch starts, resolved (links followed; Linux and macOS): the launcher
+   * refuses an `argv[0]` that resolves to anything else, and execs this path. Only this file,
+   * a regular file with one link, may be granted inside its harness's own denied CLI home
+   * (`toolchains`; Codex's standalone install in `~/.codex`, #874).
+   */
+  program?: string;
   projectDir: string;
   /**
    * Secret files the user's environment names, denied like the sensitive home paths (#189:
@@ -6641,6 +6669,34 @@ export interface PluginCommand {
     [k: string]: number;
   };
   outcome: PluginCommandOutcome;
+  plugin: PluginRef;
+  txId?: IdRef;
+}
+/**
+ * `plugin.file`: one run of a plugin file command (`plugin.file.run`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginFileEvent".
+ */
+export interface PluginFileEvent {
+  /**
+   * Input bytes as a log₂ bucket (`log2_bucket`; import and publish).
+   */
+  bytesInLog2?: number;
+  /**
+   * Total exported bytes as a log₂ bucket (`log2_bucket`; export).
+   */
+  bytesOutLog2?: number;
+  code?: Code;
+  command: Hashed;
+  direction: PluginFileDirection;
+  dryRun?: boolean;
+  /**
+   * Number of files placed by an export.
+   */
+  filesOut?: number;
+  micros: number;
+  outcome: PluginFileOutcome;
   plugin: PluginRef;
   txId?: IdRef;
 }

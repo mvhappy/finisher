@@ -25,9 +25,11 @@ import { finError } from "../../errors.ts";
 import type { HandlerCtx } from "../../handler-ctx.ts";
 import { type CommitAsInvoker } from "../host/commit-tx.ts";
 import { withHostCommit } from "../host/commit-channel.ts";
+import { callerOf } from "../host/command-data.ts";
 import { sessionReach } from "../host/rights.ts";
 import { resolveFileSource } from "./input.ts";
-import { type FileView } from "./registry.ts";
+import { type FileRunEventLike } from "./journal.ts";
+import { type FileEntry, type FileView } from "./registry.ts";
 import { type PluginFilesService } from "./service.ts";
 
 type Handler = (payload: unknown, options: object) => Effect.Effect<unknown, FinError>;
@@ -69,9 +71,27 @@ export function fileHandlers(d: FileHandlerDeps) {
       return d.service.registry.list(p, viewOf(p));
     });
 
-  const run = (s: PluginFilesService, p: Principal, req: PluginFileRunRequest, options: object): Effect.Effect<PluginFileRunResult, FinError> =>
-    Effect.gen(function* () {
+  const run = (s: PluginFilesService, p: Principal, req: PluginFileRunRequest, options: object): Effect.Effect<PluginFileRunResult, FinError> => {
+    const started = Date.now();
+    const caller = callerOf(options);
+    let resolved: FileEntry | undefined;
+    let bytesIn: number | undefined;
+    const report = (extra: Omit<FileRunEventLike, "plugin" | "command" | "direction" | "ms">) =>
+      Effect.sync(() => {
+        if (s.onRun === undefined || resolved === undefined) return;
+        s.onRun({
+          plugin: resolved.info.plugin,
+          command: resolved.command.name,
+          direction: resolved.command.direction,
+          ...(bytesIn === undefined ? {} : { bytesIn }),
+          ...(req.dryRun === true ? { dryRun: true } : {}),
+          ms: Date.now() - started,
+          ...extra,
+        });
+      });
+    const body = Effect.gen(function* () {
       const entry = yield* s.registry.resolve(p, req.name, viewOf(p));
+      resolved = entry;
       const checked = entry.args.validate(req.args ?? {});
       if (!checked.ok) return yield* Effect.fail(finError("PLUGIN_COMMAND_ARGS", `the arguments of ${entry.info.name} do not match its schema`, { name: entry.info.name, problems: checked.problems }, "Check the command's arguments with `fin plugin files`."));
       const [id, version] = [entry.row.id, entry.row.version];
@@ -95,10 +115,10 @@ export function fileHandlers(d: FileHandlerDeps) {
             return h({ projectId, tx, ...(generation === undefined ? {} : { generation }) }, withHostCommit(options, opts)) as Effect.Effect<never, FinError>;
           });
         const source = yield* resolveFileSource({ principal: p, projects: d.projects, projectId: req.projectId, projectDir, path: req.from });
-        const done = yield* s.runner.runImport(p, { ...base, source, ...(req.dryRun === true ? { dryRun: true } : {}), commit, decided });
+        const done = yield* s.runner.runImport(p, { ...base, source, ...(req.dryRun === true ? { dryRun: true } : {}), commit, decided, caller, onMeasured: (b) => void (bytesIn = b) });
         // A conflict is the error `CONFLICT`, as `fin` says it for a command's: nothing was committed.
         if (done.outcome === "conflict") return yield* Effect.fail(conflict(entry.info.name, done));
-        return { direction: "import", result: { outcome: done.outcome, ...(done.txId == null ? {} : { txId: done.txId }), ...(done.rev == null ? {} : { rev: done.rev }), ...(done.ops == null ? {} : { ops: done.ops }), ...(done.dryRun == null ? {} : { dryRun: done.dryRun }) } };
+        return { direction: "import" as const, result: { outcome: done.outcome, ...(done.txId == null ? {} : { txId: done.txId }), ...(done.rev == null ? {} : { rev: done.rev }), ...(done.ops == null ? {} : { ops: done.ops }), ...(done.dryRun == null ? {} : { dryRun: done.dryRun }) } };
       }
       if (req.from != null) return yield* Effect.fail(wrongField(req.name, "from", "export"));
       if (req.dryRun === true) return yield* Effect.fail(wrongField(req.name, "dryRun", "export"));
@@ -107,11 +127,23 @@ export function fileHandlers(d: FileHandlerDeps) {
         // roots, a paired device's allowed ones: `outFile` checked the `out` as sent. An agent has
         // its workspace's own confinement (`exportTarget`), a person on the server no roots.
         const roots = actsForAgent(p) ? undefined : yield* rootsOf(p, d.projects, req.projectId);
-        const done = yield* s.runner.runExport(p, { ...base, ...(req.out == null ? {} : { out: req.out }), ...(roots === undefined ? {} : { roots }), decided });
-        return { direction: "export", files: done.files };
+        const done = yield* s.runner.runExport(p, { ...base, ...(req.out == null ? {} : { out: req.out }), ...(roots === undefined ? {} : { roots }), decided, caller });
+        return { direction: "export" as const, files: done.files };
       }
       return yield* Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not publish through file commands yet", { kind: "plugin.file", reason: "publishNotServed" }));
     });
+    return body.pipe(
+      Effect.tap((r) => {
+        if (r.direction === "import") {
+          const outcome = r.result.outcome === "accepted" || r.result.outcome === "rebased" ? r.result.outcome : req.dryRun === true ? "accepted" : "ok";
+          return report({ outcome, ...(r.result.txId == null ? {} : { txId: r.result.txId }) });
+        }
+        const bytesOut = r.files.reduce((sum, f) => sum + f.bytes, 0);
+        return report({ outcome: "ok", bytesOut, filesOut: r.files.length });
+      }),
+      Effect.tapError((e) => report({ outcome: "error", code: e.code })),
+    );
+  };
 
   return {
     "plugin.file.list": (payload: object, options: object) => d.guard("plugin.file.list", list(payload, options)),

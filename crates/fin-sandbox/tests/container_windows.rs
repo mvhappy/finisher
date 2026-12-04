@@ -99,6 +99,7 @@ impl Setup {
             cli_home: vec![],
             secret_files: vec![],
             cli_tmp: None,
+            program: None,
             toolchains: vec![self.t.p("tools")],
             server_data: self.t.p("data"),
             home: self.t.p("home"),

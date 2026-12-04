@@ -11,7 +11,8 @@
 // a `plugin.analyze`, any job `via` a plugin) as a command's `data` is answered to it
 // (`plugins/host/command-data.ts`, 8J Task 3): scrubbed, spilled to its session's workspace when
 // large, so a job's result is never a way around the scrub; and its error as `plugin.command.run`
-// answers one (the plugin's fix dropped, the rest scrubbed).
+// answers one (the plugin's fix dropped, the rest scrubbed), and its progress phase scrubbed. A plugin job's result is shown
+// only once it succeeded (`checkedOnly`): before, it is the plugin's unchecked answer.
 import {
   type FinError,
   IDEM_KEY_MAX,
@@ -125,6 +126,17 @@ function target(req: { readonly job?: string | undefined; readonly all?: boolean
 const pluginJob = (v: JobView): boolean => v.family === "plugin" || v.via?.plugin !== undefined;
 
 /**
+ * A plugin job's `result` only once it succeeded: before (a running job in `phase: hooks`) or
+ * after a refusal (failed) it is the plugin's raw answer, which the kind's hook has not checked
+ * (a receipt's url, a file list), so no client sees it (#940 review).
+ */
+export const checkedOnly = (v: JobView): JobView => {
+  if (v.result === undefined || v.state === "succeeded" || !pluginJob(v)) return v;
+  const { result: _raw, ...rest } = v;
+  return rest as JobView;
+};
+
+/**
  * A plugin-family job's result as an agent caller views it (`forCaller`). A command's data
  * (`{kind: "data", value}`, what `plugin.command.run` answers from) keeps its `kind`: `value`
  * inline, else `spilled` or `truncated` beside it, as the run answers, and the spill is the run's
@@ -150,13 +162,17 @@ function resultForAgent(result: unknown, ctx: DataCtx): Effect.Effect<unknown> {
 function viewsFor(options: object, roots: readonly string[], data: CommandDataDeps): (v: JobView) => Effect.Effect<JobView> {
   let caller: ReturnType<typeof callerOf> | undefined;
   const who = () => (caller ??= callerOf(options));
-  return (v) => {
-    if (pluginJob(v) && (v.result !== undefined || v.error !== undefined)) {
+  return (answered) => {
+    const v = checkedOnly(answered);
+    if (pluginJob(v) && (v.result !== undefined || v.error !== undefined || v.progress?.phase !== undefined)) {
       if (!who().agent) return Effect.succeed(v);
       const command = (v.params as { readonly command?: unknown } | null)?.command;
       // The run's own spill name (`command-run.ts`): a view of a command's data reuses its file.
       const ctx = dataCtx(data, who(), v.project, `${typeof command === "string" ? command : v.kind}-${v.id}`);
-      const failed = v.error === undefined ? v : { ...v, error: errorForAgent(v.error, ctx.scrub()) };
+      const scrub = ctx.scrub();
+      // The plugin's progress phase is its text too (M2).
+      const phased = v.progress?.phase === undefined ? v : { ...v, progress: { ...v.progress, phase: scrub(v.progress.phase) } };
+      const failed = phased.error === undefined ? phased : { ...phased, error: errorForAgent(phased.error, scrub) };
       if (v.result === undefined) return Effect.succeed(failed);
       return Effect.map(resultForAgent(v.result, ctx), (result) => ({ ...failed, result: result as JobView["result"] & {} }));
     }
@@ -263,7 +279,7 @@ export function jobHandlers({ engine, guard, slots = new CallSlots(), heldRoots 
         Effect.flatMap(visible(engine, principalOf(options), job), () =>
           Effect.flatMap(engine.cancel(job), (v) =>
             v.state === "cancelled"
-              ? Effect.succeed(v)
+              ? shown(options)(v)
               : Effect.fail(finError("JOB_ENDED", `job ${job} had already ${v.state === "running" ? "passed its last cancellable phase" : `ended (${v.state})`}`, { job, state: v.state }, `fin job show ${job} shows how it ended`)),
           ),
         ),
