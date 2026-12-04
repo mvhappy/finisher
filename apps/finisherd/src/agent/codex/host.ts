@@ -40,7 +40,10 @@
 //   `codex`'s; also when a `codex-package.json` Codex's resolver tests is there (any entry, links not
 //   followed) and gave no package (`manifestRejected`: malformed, another entrypoint, a dangling
 //   link, a folder, unreadable): a present manifest takes the package path and must validate, never
-//   falling back to the package-less one. That catches a `codex` replaced by another release in a
+//   falling back to the package-less one; so is a WinGet manifest Finisher cannot tell Codex
+//   accepts (`manifestUncertain`: duplicate keys, serde_json's private keys, a lone surrogate, deep
+//   nesting, a non-integer `layoutVersion`), never the package-less path nor the package's `bin`,
+//   and at launch `binaryChanged`. That catches a `codex` replaced by another release in a
 //   package, not a host file copied in from another release; an install with no manifest entry
 //   where Codex looks (and a host in no package) is checked for presence only.
 //
@@ -167,6 +170,7 @@ export function checkCodeModeHost(real: string, deps: CodexHostDeps): CodexHost 
   const fs = deps.fs ?? (fake ? { isFile: deps.isFile!, isDir: () => false, read: () => undefined, realpath: (p: string) => p, exists: deps.isFile! } : NODE_HOST_FS);
   const r = resolveCodeModeHost(real, deps.platform, deps.codexHome, fs);
   const host = r.path;
+  if (r.manifestUncertain !== undefined) throw uncertainManifest(r.manifestUncertain, real, host);
   const manifest = r.layout === undefined ? undefined : (deps.platform === "win32" ? win32 : posix).join(r.layout.packageDir, MANIFEST);
   // The manifest is read and granted at its own path: a link there (to any file) is a broken install.
   const linked = manifest !== undefined && fs.realpath(manifest) !== manifest;
@@ -191,6 +195,19 @@ export function checkCodeModeHost(real: string, deps: CodexHostDeps): CodexHost 
   if ("problem" in c) throw untrusted(c.problem);
   return { ...placed({ real: c.real, ...(c.identity === undefined ? {} : { identity: c.identity }) }), trusted: true };
 }
+
+/**
+ * `PROVIDER_UNAVAILABLE {reason: codeModeHostMismatch}` for a WinGet manifest Finisher cannot tell
+ * Codex accepts (`host-resolve.ts` `wingetManifestVerdict`, Codex review of 88067b937): whichever
+ * host Finisher picked, Codex may start another, so none is vouched for.
+ */
+const uncertainManifest = (manifest: string, real: string, host: string): FinError =>
+  unavailable(
+    `Finisher cannot tell whether Codex accepts its package manifest ${manifest} (it holds what Codex's JSON reader and Finisher's may read apart: a duplicate key, a key starting with $serde_json, a lone surrogate escape, deep nesting or a layoutVersion that is no integer), so it does not know which code-mode host Codex starts`,
+    "codeModeHostMismatch",
+    real,
+    host,
+  );
 
 /** `codex-package.json`'s version, else `undefined`. */
 function versionIn(path: string | undefined, read: (p: string) => string | undefined): string | undefined {
@@ -282,6 +299,7 @@ export function recheckCodeModeHost(host: CodexHost | undefined, platform: NodeJ
   const changed = (why: string) =>
     finError("PROVIDER_UNAVAILABLE", `Codex's code-mode host changed since Finisher checked it (${host.path}: ${why})`, { harness: HARNESS, reason: "binaryChanged", at: host.path }, repair(host.codex, host.path));
   const again = resolveCodeModeHost(host.codex, platform, host.codexHome, fs);
+  if (again.manifestUncertain !== undefined) throw changed(`its package manifest ${again.manifestUncertain} is now one Finisher cannot tell Codex accepts`);
   if (again.path !== host.path) throw changed("Codex would now start another file");
   // The release evidence too: the same package, its manifest the same regular file naming the same release.
   const manifest = again.layout === undefined ? undefined : (platform === "win32" ? win32 : posix).join(again.layout.packageDir, MANIFEST);

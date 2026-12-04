@@ -4,8 +4,10 @@
 //
 // 1. **The package layout** (`CodexPackageLayout::from_exe`), from the binary's folder:
 //    - on Windows only, WinGet's: the folder holds `codex-package.json` with `layoutVersion: 1`
-//      and `entrypoint` naming this very file; the folder is the package and its `bin`. Read as
-//      Codex reads it (`parseAsCodex`): the integer token `1` alone, never `1.0` or `1e0`;
+//      and `entrypoint` naming this very file; the folder is the package and its `bin`. Its verdict
+//      (`wingetManifestVerdict`) is three-valued: accepted, rejected (Codex certainly rejects it
+//      too, and goes on as Codex does) or uncertain (where serde_json and `JSON.parse` may read it
+//      apart), which `host.ts` refuses whatever the steps below would find;
 //    - a folder named `bin`, `codex-resources` (its sibling `bin`) or macOS's
 //      `CodexCLI.app/Contents/MacOS` (the bundle's sibling `bin`): that `bin` must be a folder and
 //      its parent hold `codex-package.json`, else there is no layout.
@@ -103,6 +105,8 @@ export interface ResolvedHost {
   readonly found: boolean;
   /** The package, when the binary is in one: its manifest names the release. */
   readonly layout?: CodexLayout;
+  /** A WinGet manifest Finisher cannot tell Codex accepts (`wingetManifestVerdict`): which host Codex starts is not known. */
+  readonly manifestUncertain?: string;
 }
 
 const pathOf = (platform: NodeJS.Platform) => (platform === "win32" ? win32 : posix);
@@ -138,71 +142,117 @@ export function manifestCandidates(exe: string, platform: NodeJS.Platform): read
   return [...(platform === "win32" ? [p.join(dir, MANIFEST)] : []), ...(root === undefined ? [] : [p.join(root, MANIFEST)])];
 }
 
-/** serde_json's nesting limit (`remaining_depth: 128`, an error on reaching 0): 127 levels parse. */
-const MAX_DEPTH = 127;
+/** Nesting serde_json certainly parses (its limit is 127 levels): far below that limit. */
+const CERTAIN_DEPTH = 64;
 
-/** A lone UTF-16 surrogate, which serde_json refuses in a string or a key (`\ud800`). */
-const loneSurrogate = (s: string) => !s.isWellFormed();
+/** An integer token, the only number text Finisher reads as serde_json's `as_i64` does. */
+const INTEGER = /^-?(?:0|[1-9]\d*)$/;
 
 /**
- * `text` as Codex's `serde_json::from_slice::<serde_json::Value>` (serde_json 1.0.149) parses it,
- * else `undefined`; with each number's source text (`token(holder, key)`), as the `codex` binary's
- * serde_json, built with `arbitrary_precision` (`codex-exec-server-protocol`'s feature), keeps it and
- * compares it (`as_i64` parses the text: `1.0`, `1e0` are not 1). `JSON.parse` folds `1.0` into 1,
- * so the token comes from the reviver's `context.source` (JSON.parse source text access, V8 since
- * Node 21; the repo's engines are Node 26): without one, `token` is `undefined` and no layout
- * follows (fails closed). Beyond `JSON.parse`'s grammar serde_json refuses a lone surrogate escape
- * and nesting deeper than `MAX_DEPTH`; invalid UTF-8 and a BOM are the reader's (`NODE_HOST_FS`).
- * A later duplicate key wins in both; an out-of-range number (`1e400`) parses in both.
+ * Whether the valid JSON `text` holds anything `JSON.parse` and the `codex` binary's serde_json
+ * (1.0.149 with `arbitrary_precision`) may read apart: a duplicate key in any object (JSON.parse
+ * sees the last value only, serde_json parses each), a key starting with `$serde_json` (serde_json's
+ * private number and raw-value tokens: `{"$serde_json::private::Number":"1"}` is a number to it), a
+ * lone surrogate escape in a string or key, or nesting deeper than `CERTAIN_DEPTH`. Keys compare
+ * decoded (`"\u0061"` is `"a"`), as both parsers compare them. A plain scan: `text` already parsed,
+ * so a string after `{` or an object's `,` is a key and every other string a value.
  */
-export function parseAsCodex(text: string): { readonly value: unknown; readonly token: (holder: object, key: string) => string | undefined } | undefined {
+function ambiguous(text: string): boolean {
+  // Each open container: an object's keys so far, `undefined` for an array.
+  const open: (Set<string> | undefined)[] = [];
+  let atKey = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      const s = JSON.parse(text.slice(i, j + 1)) as string;
+      if (!s.isWellFormed()) return true;
+      const keys = open.at(-1);
+      if (atKey && keys !== undefined) {
+        if (s.startsWith("$serde_json") || keys.has(s)) return true;
+        keys.add(s);
+      }
+      atKey = false;
+      i = j;
+    } else if (c === "{" || c === "[") {
+      open.push(c === "{" ? new Set() : undefined);
+      if (open.length > CERTAIN_DEPTH) return true;
+      atKey = c === "{";
+    } else if (c === "}" || c === "]") {
+      open.pop();
+      atKey = false;
+    } else if (c === ",") {
+      atKey = open.at(-1) !== undefined;
+    }
+  }
+  return false;
+}
+
+/**
+ * What Codex certainly makes of a WinGet manifest (`text`, `undefined` when unreadable or not
+ * UTF-8) beside a binary named `entrypoint`: `metadata["layoutVersion"] == 1` and its `entrypoint`
+ * naming the binary, read with `serde_json::from_slice::<serde_json::Value>` (Codex reviews of
+ * be8ea51ba and 88067b937). Finisher does not chase serde_json's every reading; it answers only
+ * where it is sure:
+ * - `accepted`: plain JSON Finisher fully understands, an object whose `layoutVersion` is the
+ *   integer token `1` and whose `entrypoint` is `entrypoint`;
+ * - `rejected`: Codex rejects it too: unreadable, invalid UTF-8, invalid JSON (a byte order mark
+ *   included), not an object, no such `entrypoint`, a `layoutVersion` absent, not a number or
+ *   another integer token (`as_i64` parses the text: `2`, `-1`, `10000000000000000000`);
+ * - `uncertain`: where the two parsers may disagree (`ambiguous`), a `layoutVersion` token that is
+ *   no integer (`1.0`, `1e0`: serde_json keeps the text), or no token to read (`JSON.parse`'s
+ *   reviver `context.source`, Node 21+). `host.ts` refuses it: never the package-less path.
+ */
+export function wingetManifestVerdict(text: string | undefined, entrypoint: string): "accepted" | "rejected" | "uncertain" {
+  if (text === undefined) return "rejected";
   const tokens = new WeakMap<object, Map<string, string>>();
-  const depth = new WeakMap<object, number>();
-  let refused = false;
   const reviver = function (this: object, key: string, v: unknown, context?: { readonly source?: string }): unknown {
-    if (loneSurrogate(key) || (typeof v === "string" && loneSurrogate(v))) refused = true;
-    if (typeof v === "number" && typeof context?.source === "string") {
-      const m = tokens.get(this) ?? new Map<string, string>();
-      tokens.set(this, m.set(key, context.source));
-    }
-    if (typeof v === "object" && v !== null) {
-      // Bottom-up: each child's depth is known when its holder is revived.
-      let d = 1;
-      for (const c of Object.values(v) as unknown[]) if (typeof c === "object" && c !== null) d = Math.max(d, 1 + (depth.get(c) ?? 0));
-      depth.set(v, d);
-      if (d > MAX_DEPTH) refused = true;
-    }
+    if (typeof v === "number" && typeof context?.source === "string") tokens.set(this, (tokens.get(this) ?? new Map<string, string>()).set(key, context.source));
     return v;
   };
   let value: unknown;
   try {
     value = JSON.parse(text, reviver as (this: unknown, key: string, v: unknown) => unknown);
-  } catch {
-    return undefined;
+  } catch (e) {
+    // A grammar error is one in serde_json too; anything else (the stack) is not known.
+    return e instanceof SyntaxError ? "rejected" : "uncertain";
   }
-  return refused ? undefined : { value, token: (holder, key) => tokens.get(holder)?.get(key) };
+  if (ambiguous(text)) return "uncertain";
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "rejected";
+  const meta = value as { readonly layoutVersion?: unknown; readonly entrypoint?: unknown };
+  if (!Object.hasOwn(meta, "entrypoint") || meta.entrypoint !== entrypoint) return "rejected";
+  if (!Object.hasOwn(meta, "layoutVersion") || typeof meta.layoutVersion !== "number") return "rejected";
+  const token = tokens.get(meta)?.get("layoutVersion");
+  if (token === undefined || !INTEGER.test(token)) return "uncertain";
+  return token === "1" ? "accepted" : "rejected";
+}
+
+/**
+ * `CodexPackageLayout::from_exe` for the canonical binary `exe` (module docs, 1), with the WinGet
+ * manifest Finisher cannot tell Codex accepts (`uncertain`, `wingetManifestVerdict`), if any.
+ */
+export function codexLayoutVerdict(exe: string, platform: NodeJS.Platform, fs: HostFs = NODE_HOST_FS): { readonly layout?: CodexLayout; readonly uncertain?: string } {
+  const p = pathOf(platform);
+  const dir = p.dirname(exe);
+  let uncertain: string | undefined;
+  if (platform === "win32") {
+    const manifest = p.join(dir, MANIFEST);
+    const verdict = wingetManifestVerdict(fs.read(manifest), p.basename(exe));
+    if (verdict === "accepted") {
+      const res = p.join(dir, RESOURCES);
+      return { layout: { packageDir: dir, binDir: dir, ...(fs.isDir(res) ? { resourcesDir: res } : {}) } };
+    }
+    if (verdict === "uncertain") uncertain = manifest;
+  }
+  const name = p.basename(dir);
+  const root = name === "bin" || name === RESOURCES ? p.dirname(dir) : bundleParent(dir, platform);
+  const layout = root === undefined ? undefined : fromBin(name === "bin" ? dir : p.join(root, "bin"), platform, fs);
+  return { ...(layout === undefined ? {} : { layout }), ...(uncertain === undefined ? {} : { uncertain }) };
 }
 
 /** `CodexPackageLayout::from_exe` for the canonical binary `exe` (module docs, 1). */
-export function codexLayout(exe: string, platform: NodeJS.Platform, fs: HostFs = NODE_HOST_FS): CodexLayout | undefined {
-  const p = pathOf(platform);
-  const dir = p.dirname(exe);
-  if (platform === "win32") {
-    const text = fs.read(p.join(dir, MANIFEST));
-    const parsed = text === undefined ? undefined : parseAsCodex(text);
-    const meta = parsed !== undefined && typeof parsed.value === "object" && parsed.value !== null && !Array.isArray(parsed.value) ? (parsed.value as { entrypoint?: unknown }) : undefined;
-    // `metadata["layoutVersion"] == 1`: serde_json's `as_i64() == Some(1)`, on the token's own text.
-    if (meta !== undefined && parsed?.token(meta, "layoutVersion") === "1" && meta.entrypoint === p.basename(exe)) {
-      const res = p.join(dir, RESOURCES);
-      return { packageDir: dir, binDir: dir, ...(fs.isDir(res) ? { resourcesDir: res } : {}) };
-    }
-  }
-  const name = p.basename(dir);
-  if (name === "bin") return fromBin(dir, platform, fs);
-  if (name === RESOURCES) return fromBin(p.join(p.dirname(dir), "bin"), platform, fs);
-  const root = bundleParent(dir, platform);
-  return root === undefined ? undefined : fromBin(p.join(root, "bin"), platform, fs);
-}
+export const codexLayout = (exe: string, platform: NodeJS.Platform, fs: HostFs = NODE_HOST_FS): CodexLayout | undefined => codexLayoutVerdict(exe, platform, fs).layout;
 
 /** Whether `child` is `parent` or under it, component by component and case as written (Rust's `Path::starts_with` on canonical paths). */
 export function under(child: string, parent: string, platform: NodeJS.Platform): boolean {
@@ -218,12 +268,13 @@ export function under(child: string, parent: string, platform: NodeJS.Platform):
 export function resolveCodeModeHost(exe: string, platform: NodeJS.Platform, codexHome: string | undefined, fs: HostFs = NODE_HOST_FS): ResolvedHost {
   const p = pathOf(platform);
   const name = codeModeHostName(platform);
-  const layout = codexLayout(exe, platform, fs);
+  const { layout, uncertain } = codexLayoutVerdict(exe, platform, fs);
+  const more = uncertain === undefined ? {} : { manifestUncertain: uncertain };
   const home = codexHome === undefined || codexHome === "" ? undefined : fs.realpath(codexHome);
   const releaseDir = layout?.packageDir ?? p.dirname(exe);
   const standalone = home !== undefined && under(releaseDir, p.join(home, "packages", "standalone", "releases"), platform);
   const standaloneRes = standalone && fs.isDir(p.join(releaseDir, RESOURCES)) ? p.join(releaseDir, RESOURCES) : undefined;
-  const at = (path: string): ResolvedHost => ({ path, found: true, ...(layout === undefined ? {} : { layout }) });
+  const at = (path: string): ResolvedHost => ({ path, found: true, ...(layout === undefined ? {} : { layout }), ...more });
   for (const res of [layout?.resourcesDir, standaloneRes]) {
     if (res !== undefined && fs.isFile(p.join(res, name))) return at(p.join(res, name));
   }
@@ -231,5 +282,5 @@ export function resolveCodeModeHost(exe: string, platform: NodeJS.Platform, code
   if (dir !== undefined && fs.isFile(p.join(dir, name))) return at(p.join(dir, name));
   // Codex's last answer, used whatever it is: beside the binary.
   const last = p.join(p.dirname(exe), name);
-  return { path: last, found: fs.isFile(last), ...(layout === undefined ? {} : { layout }) };
+  return { path: last, found: fs.isFile(last), ...(layout === undefined ? {} : { layout }), ...more };
 }

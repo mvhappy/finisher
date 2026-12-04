@@ -490,45 +490,104 @@ describe("Windows manifests as Codex's resolver reads them (Codex review of be8e
     ]);
     const dirs = [dir, `${dir}\\codex-resources`];
     const fs: HostFs = { isFile: (p) => files.has(p), isDir: (p) => dirs.includes(p), read: (p) => files.get(p), realpath: (p) => (files.has(p) || dirs.includes(p) ? p : undefined), exists: (p) => files.has(p) || dirs.includes(p) };
-    return { fs, codex: `${dir}\\codex.exe`, resources: `${dir}\\codex-resources\\codex-code-mode-host.exe`, sibling: `${dir}\\codex-code-mode-host.exe`, manifest: `${dir}\\codex-package.json` };
+    return { fs, files, codex: `${dir}\\codex.exe`, resources: `${dir}\\codex-resources\\codex-code-mode-host.exe`, sibling: `${dir}\\codex-code-mode-host.exe`, manifest: `${dir}\\codex-package.json` };
   };
   const manifest = (layoutVersion: string, more = "") => `{"layoutVersion":${layoutVersion},"entrypoint":"codex.exe","version":"1.0.0"${more}}`;
 
-  test("a_layout_version_codex_compares_as_no_integer_is_no_flat_layout", () => {
-    // Codex's `metadata["layoutVersion"] == 1` is serde_json's `as_i64() == Some(1)`, and the
-    // codex binary's serde_json parses the token itself (`arbitrary_precision`): `1.0` is not 1.
-    const deep = (n: number) => `${"[".repeat(n)}${"]".repeat(n)}`;
+  const deep = (n: number) => `${"[".repeat(n)}${"]".repeat(n)}`;
+  /**
+   * Manifests where `JSON.parse` and the codex binary's serde_json (1.0.149, `arbitrary_precision`)
+   * may read apart: Finisher cannot tell which host Codex starts (Codex reviews of be8ea51ba and
+   * 88067b937).
+   */
+  const uncertain: Record<string, string> = {
+    // Review of 88067b937, 1: JSON.parse sees only a duplicate's last value; serde_json parses the
+    // first, rejects it, and starts the sibling host.
+    "a duplicate whose first value is a lone surrogate": manifest("1", ',"note":"\\ud800","note":"ok"'),
+    "a duplicate whose first value is 128 levels deep": manifest("1", `,"deep":${deep(127)},"deep":0`),
+    // Review of 88067b937, 2: serde_json's private number token.
+    "a serde_json number object as layoutVersion": manifest('{"$serde_json::private::Number":"1"}'),
+    "a serde_json number object in another field": manifest("1", ',"note":{"$serde_json::private::Number":false}'),
+    "an escaped serde_json key": manifest("1", ',"note":{"\\u0024serde_json::private::Number":"2"}'),
+    "a duplicate key spelled with an escape": manifest("1", ',"note":1,"\\u006eote":2'),
+    "a duplicate key in a nested object": manifest("1", ',"o":{"a":1,"a":2}'),
+    "a later 1.0 wins": `{"layoutVersion":1,"entrypoint":"codex.exe","version":"1.0.0","layoutVersion":1.0}`,
+    "a later 1 wins": `{"layoutVersion":1.0,"entrypoint":"codex.exe","version":"1.0.0","layoutVersion":1}`,
+    "1.0": manifest("1.0"),
+    "1e0": manifest("1e0"),
+    "1E0": manifest("1E0"),
+    "10e-1": manifest("10e-1"),
+    "1.00": manifest("1.00"),
+    "a lone surrogate in a value": manifest("1", ',"note":"\\ud800"'),
+    "a lone surrogate in a key": manifest("1", ',"\\udc00":0'),
+    "128 levels of nesting": manifest("1", `,"deep":${deep(127)}`),
+    "65 levels of nesting": manifest("1", `,"deep":${deep(64)}`),
+  };
+
+  test("a_manifest_codex_certainly_rejects_is_no_flat_layout", () => {
+    // Codex's `metadata["layoutVersion"] == 1` is serde_json's `as_i64() == Some(1)` on the token's
+    // own text, and its `entrypoint` must name the binary: Codex sees no package and starts the host
+    // beside the binary, as Finisher resolves it; the present manifest is still a mismatch.
     const rejected: Record<string, string> = {
-      "1.0": manifest("1.0"),
-      "1e0": manifest("1e0"),
-      "1E0": manifest("1E0"),
-      "10e-1": manifest("10e-1"),
-      "1.00": manifest("1.00"),
       '"1"': manifest('"1"'),
-      "a later 1.0 wins": `{"layoutVersion":1,"entrypoint":"codex.exe","version":"1.0.0","layoutVersion":1.0}`,
+      "2": manifest("2"),
+      "-1": manifest("-1"),
+      "an integer beyond i64": manifest("10000000000000000000"),
+      "no layoutVersion": `{"entrypoint":"codex.exe","version":"1.0.0"}`,
+      "another entrypoint": `{"layoutVersion":1,"entrypoint":"other.exe","version":"1.0.0"}`,
+      "not an object": "[1]",
+      "invalid JSON": `${manifest("1")},`,
       "a byte order mark": `\uFEFF${manifest("1")}`,
-      "a lone surrogate in a value": manifest("1", ',"note":"\\ud800"'),
-      "a lone surrogate in a key": manifest("1", ',"\\udc00":0'),
-      "128 levels of nesting": manifest("1", `,"deep":${deep(127)}`),
     };
     for (const [why, text] of Object.entries(rejected)) {
       const t = twoHosts(text);
-      // Codex sees no package: it starts the host beside the binary, not the resource one.
       const r = resolveCodeModeHost(t.codex, "win32", undefined, t.fs);
       expect(r, why).toMatchObject({ path: t.sibling, found: true });
       expect(r.layout, why).toBeUndefined();
+      expect(r.manifestUncertain, why).toBeUndefined();
       const host = checkCodeModeHost(t.codex, { platform: "win32", fs: t.fs, isFile: t.fs.isFile });
       expect(host, why).toMatchObject({ path: t.sibling, manifestRejected: t.manifest });
       const e = thrown(() => checkCodeModeHostVersion(host, "1.0.0", t.fs.read));
       expect(e, why).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "codeModeHostMismatch", at: t.sibling } });
     }
+  });
+
+  test("a_manifest_finisher_cannot_tell_codex_accepts_refuses_the_host_at_detection", () => {
+    for (const [why, text] of Object.entries(uncertain)) {
+      const t = twoHosts(text);
+      expect(resolveCodeModeHost(t.codex, "win32", undefined, t.fs).manifestUncertain, why).toBe(t.manifest);
+      // Neither the resource host nor the sibling: Codex may start either.
+      const e = thrown(() => checkCodeModeHost(t.codex, { platform: "win32", fs: t.fs, isFile: t.fs.isFile }));
+      expect(e, why).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "codeModeHostMismatch" } });
+      expect(e?.message, why).toContain(`cannot tell whether Codex accepts its package manifest ${t.manifest}`);
+    }
+  });
+
+  test("a_manifest_that_becomes_one_finisher_cannot_tell_codex_accepts_is_refused_at_launch", () => {
+    for (const [why, text] of Object.entries(uncertain)) {
+      const t = twoHosts(manifest("1"));
+      const host = checkCodeModeHost(t.codex, { platform: "win32", fs: t.fs, isFile: t.fs.isFile });
+      expect(host, why).toMatchObject({ path: t.resources, manifest: t.manifest });
+      // The fake paths have no identity to compare, so the recheck's later steps refuse them; what
+      // matters here is that the plain manifest is not refused as uncertain.
+      expect(thrown(() => recheckCodeModeHost(host, "win32", t.fs))?.message ?? "", why).not.toContain("cannot tell");
+      t.files.set(t.manifest, text);
+      const e = thrown(() => recheckCodeModeHost(host, "win32", t.fs));
+      expect(e, why).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "binaryChanged", at: t.resources } });
+      expect(e?.message, why).toContain(`its package manifest ${t.manifest} is now one Finisher cannot tell Codex accepts`);
+    }
+  });
+
+  test("a_plain_manifest_codex_accepts_is_the_flat_layout", () => {
     const accepted: Record<string, string> = {
       "1": manifest("1"),
-      "a later 1 wins": `{"layoutVersion":1.0,"entrypoint":"codex.exe","version":"1.0.0","layoutVersion":1}`,
       "a surrogate pair": manifest("1", ',"note":"\\ud83d\\ude00"'),
-      "127 levels of nesting": manifest("1", `,"deep":${deep(126)}`),
+      "64 levels of nesting": manifest("1", `,"deep":${deep(63)}`),
+      "the same key in two objects": manifest("1", ',"a":{"note":1},"b":{"note":2},"note":[{"note":3}]'),
+      "a dollar key of another name": manifest("1", ',"$schema":"x","serde_json":1'),
       // serde_json with `arbitrary_precision` keeps an out-of-range number as its text.
       "a number beyond f64": manifest("1", ',"big":1e400'),
+      "whitespace": ` {\n\t"layoutVersion" : 1 ,\r\n "entrypoint":"codex.exe", "version":"1.0.0" } `,
     };
     for (const [why, text] of Object.entries(accepted)) {
       const t = twoHosts(text);
