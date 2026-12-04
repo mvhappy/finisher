@@ -12,40 +12,38 @@
 //! The pipes are made as std's `Command` makes them ([`super::std_pipe`]): our ends asynchronous,
 //! as std's `ChildStdin`/`ChildStdout`/`ChildStderr` need, the child's synchronous.
 //!
-//! The child's pipe ends are inherited as inheritable duplicates named in
-//! `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, so the child inherits nothing else. They are made
-//! immediately before `CreateProcessW` and closed right after it, but std's spawn lock is not
-//! reachable: a `std::process::Command` spawned on another thread in that window inherits every
-//! inheritable handle, and may keep a copy of the child's stdout write end open after the child
-//! exits. Callers therefore watch the child's exit, not only EOF (`fin-plugin-test` does).
+//! The child gets its pipe ends through the spawn broker (Decision 10, [`super::broker`]): they
+//! are copied into a suspended, never-resumed broker process, inheritable only there and only
+//! for the `CreateProcessW` call, and the child is created with the broker as its parent and a
+//! handle list naming the three ([`super::spawn::create_in_broker`]). No handle of this process
+//! is ever inheritable, so a `std::process::Command` spawned on another thread meanwhile
+//! inherits none of them. Without a broker there is no spawn. The child is born in the broker's
+//! Job and nested into its own Job before it runs; the process and thread handles are the ones
+//! `CreateProcessW` returned here, whoever the parent is.
 
 use std::ffi::OsStr;
 use std::io;
-use std::mem::{size_of, zeroed};
 use std::os::windows::ffi::OsStrExt as _;
 use std::os::windows::io::OwnedHandle;
 use std::os::windows::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{ChildStderr, ChildStdin, ChildStdout, ExitStatus};
+use std::sync::{Arc, Mutex};
 
-use windows_sys::Win32::Foundation::{
-    DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
-};
+use windows_sys::Win32::Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows_sys::Win32::System::JobObjects::{
     JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
-    EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetExitCodeProcess, INFINITE,
-    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES,
-    STARTUPINFOEXW, TerminateProcess, WaitForSingleObject,
+    GetExitCodeProcess, INFINITE, ResumeThread, TerminateProcess, WaitForSingleObject,
 };
 
+use super::broker::{self, Broker};
 use super::env_block::{command_line, env_block, wide};
-use super::spawn::AttrList;
+use super::spawn::{Creation, create_in_broker};
 use super::std_pipe;
-use super::{KILLED_EXIT_CODE, check, jobapi, owned, raw};
+use super::{KILLED_EXIT_CODE, check, jobapi, raw};
 use crate::bat_line::bat_command_line;
 use crate::tree::TreeCommand;
 
@@ -180,24 +178,6 @@ fn spawn_with(
     Ok((child, OsTree { job }))
 }
 
-/// An inheritable duplicate of `h`, for the child to inherit through the handle list.
-fn inheritable(h: HANDLE) -> io::Result<OwnedHandle> {
-    let mut out: HANDLE = std::ptr::null_mut();
-    // SAFETY: duplicates a handle we own within our own process; `out` is a valid out-pointer.
-    check(unsafe {
-        DuplicateHandle(
-            GetCurrentProcess(),
-            h,
-            GetCurrentProcess(),
-            &mut out,
-            0,
-            1,
-            DUPLICATE_SAME_ACCESS,
-        )
-    })?;
-    owned(out)
-}
-
 fn is_batch(program: &Path) -> bool {
     program
         .extension()
@@ -238,64 +218,57 @@ fn program_line(cmd: &TreeCommand) -> io::Result<(Vec<u16>, Vec<u16>)> {
     Ok((wide(shell.as_os_str())?, line))
 }
 
-/// Creates `cmd` suspended, with `stdio` (stdin, stdout, stderr) as its only inherited handles.
+/// The broker every [`crate::ProcessTree`] spawn in this process goes through, in a
+/// kill-on-close Job of its own: made at the first spawn and kept for the life of the process
+/// (the Job's handle closes, and the broker dies, when the process ends).
+struct Shared {
+    job: OwnedHandle,
+    broker: Broker,
+}
+
+fn shared() -> io::Result<&'static Shared> {
+    static SLOT: Mutex<Option<&'static Shared>> = Mutex::new(None);
+    let mut slot = SLOT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(s) = *slot {
+        return Ok(s);
+    }
+    let job = jobapi::create()?;
+    jobapi::set_limits(&job, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, None, None)?;
+    let log: crate::LogFn = Arc::new(|_| {});
+    // A failure here is retried by the first spawn (`Broker::with`), which refuses without one.
+    let broker = Broker::new(broker::system_image().into_iter().collect(), &job, log);
+    let s: &'static Shared = Box::leak(Box::new(Shared { job, broker }));
+    *slot = Some(s);
+    Ok(s)
+}
+
+/// Creates `cmd` suspended, with `stdio` (stdin, stdout, stderr) as its only inherited handles,
+/// through the shared broker (refused with `noBroker` when none can be made).
 fn create_suspended(cmd: &TreeCommand, stdio: [HANDLE; 3]) -> io::Result<Suspended> {
     let (app, mut line) = program_line(cmd)?;
     let env = env_block(&cmd.env)?;
     let cwd = wide(cmd.cwd.as_os_str())?;
-    let flags = CREATE_SUSPENDED
-        | CREATE_NO_WINDOW
-        | CREATE_UNICODE_ENVIRONMENT
-        | EXTENDED_STARTUPINFO_PRESENT;
-    // SAFETY: a plain C struct, filled by the call.
-    let mut pi: PROCESS_INFORMATION = unsafe { zeroed() };
-    // The inheritable window: from the first duplicate to the drop right after the call.
-    let dups = [
-        inheritable(stdio[0])?,
-        inheritable(stdio[1])?,
-        inheritable(stdio[2])?,
-    ];
-    let handles: [HANDLE; 3] = [raw(&dups[0]), raw(&dups[1]), raw(&dups[2])];
-    let mut list = AttrList::new(1)?;
-    list.set(
-        PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
-        handles.as_ptr().cast(),
-        size_of::<[HANDLE; 3]>(),
-    )?;
-    // SAFETY: a plain C struct; zeros are its defaults.
-    let mut si: STARTUPINFOEXW = unsafe { zeroed() };
-    si.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
-    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    si.StartupInfo.hStdInput = handles[0];
-    si.StartupInfo.hStdOutput = handles[1];
-    si.StartupInfo.hStdError = handles[2];
-    si.lpAttributeList = list.ptr();
-    // SAFETY: every pointer is valid and NUL-terminated where it must be, `line` is writable,
-    // and the attribute list and the handles it names outlive the call.
-    let ok = unsafe {
-        CreateProcessW(
-            app.as_ptr(),
-            line.as_mut_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            1,
-            flags,
-            env.as_ptr().cast(),
-            cwd.as_ptr(),
-            &si.StartupInfo,
-            &mut pi,
+    let shared = shared()?;
+    let created = shared.broker.with(&shared.job, |broker| {
+        create_in_broker(
+            Creation {
+                app: &app,
+                line: &mut line,
+                env: &env,
+                cwd: &cwd,
+                flags: 0,
+                attributes: &[],
+                token: None,
+                sa: std::ptr::null(),
+                desktop: None,
+            },
+            stdio,
+            broker,
         )
-    };
-    // The call's own error, read before anything else can overwrite it.
-    let failed = (ok == 0).then(io::Error::last_os_error);
-    drop(dups);
-    drop(list);
-    if let Some(e) = failed {
-        return Err(e);
-    }
+    })?;
     Ok(Suspended {
-        process: Some(owned(pi.hProcess)?),
-        thread: owned(pi.hThread)?,
+        process: Some(created.process),
+        thread: created.thread,
     })
 }
 

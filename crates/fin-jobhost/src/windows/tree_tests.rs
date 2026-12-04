@@ -5,8 +5,10 @@ use std::ffi::OsString;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use windows_sys::Win32::System::Threading::SuspendThread;
+use windows_sys::Win32::Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle};
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, SuspendThread};
 
+use super::super::owned;
 use super::*;
 
 /// A fresh path in the temp dir, not created.
@@ -140,11 +142,12 @@ fn lines_of(r: impl std::io::Read + Send + 'static) -> std::sync::mpsc::Receiver
     rx
 }
 
-/// Reads lines until `want`, each within 10 s.
+/// Reads lines until `want`, each within 10 s. A line may carry a prefix: libtest's pretty
+/// output writes `test <name> ... ` with no newline before it runs a helper test.
 fn wait_for(rx: &std::sync::mpsc::Receiver<Option<String>>, want: &str) {
     loop {
         match rx.recv_timeout(Duration::from_secs(10)) {
-            Ok(Some(line)) if line == want => return,
+            Ok(Some(line)) if line.trim_end_matches('\r').ends_with(want) => return,
             Ok(Some(_)) => {}
             Ok(None) => panic!("EOF before {want:?}"),
             Err(e) => panic!("no {want:?} within 10 s: {e}"),
@@ -152,9 +155,22 @@ fn wait_for(rx: &std::sync::mpsc::Receiver<Option<String>>, want: &str) {
     }
 }
 
+/// The libtest arguments that run exactly `test` (a helper of this module) in a child.
+fn helper_args(test: &str) -> Vec<OsString> {
+    [
+        format!("windows::tree::tests::{test}").as_str(),
+        "--exact",
+        "--nocapture",
+        "--quiet",
+        "--test-threads=1",
+    ]
+    .map(OsString::from)
+    .into()
+}
+
 /// The echo helper [`stdio_round_trips_and_ends_in_eof`] runs (this test binary, filtered to
-/// this test): with `FIN_TREE_ECHO` set it answers each stdin line with `echo:<line>`, flushed,
-/// until stdin's EOF. Without it it does nothing.
+/// this test): with `FIN_TREE_ECHO` set it starts a fresh line, then answers each stdin line
+/// (CR LF or LF) with `echo:<line>`, flushed, until stdin's EOF. Without it it does nothing.
 #[test]
 fn echo_helper() {
     use std::io::{BufRead as _, Write as _};
@@ -162,8 +178,11 @@ fn echo_helper() {
         return;
     }
     let mut out = std::io::stdout().lock();
+    writeln!(out).unwrap();
+    out.flush().unwrap();
     for line in std::io::stdin().lock().lines() {
-        writeln!(out, "echo:{}", line.unwrap()).unwrap();
+        let line = line.unwrap();
+        writeln!(out, "echo:{}", line.trim_end_matches('\r')).unwrap();
         out.flush().unwrap();
     }
 }
@@ -177,14 +196,7 @@ fn stdio_round_trips_and_ends_in_eof() {
     env.push(("FIN_TREE_ECHO".into(), "1".into()));
     let cmd = TreeCommand {
         program: std::env::current_exe().unwrap(),
-        args: [
-            "windows::tree::tests::echo_helper",
-            "--exact",
-            "--nocapture",
-            "--test-threads=1",
-        ]
-        .map(OsString::from)
-        .into(),
+        args: helper_args("echo_helper"),
         env,
         cwd: std::env::temp_dir(),
     };
@@ -236,4 +248,119 @@ fn a_batch_script_in_a_spaced_folder_gets_its_arguments_whole() {
     wait_for(&out, r"[--allow-fs-read=C:\pkg] [a b]");
     drop(tree);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The helper [`a_live_child_closing_stdout_ends_it_in_eof`] runs: with
+/// `FIN_TREE_CLOSE_STDOUT` set it closes its stdout handle (`CloseHandle` on the standard
+/// output handle, not a C runtime descriptor) and sleeps. Without it it does nothing.
+#[test]
+fn close_stdout_helper() {
+    use std::io::Write as _;
+    use std::os::windows::io::AsRawHandle as _;
+    if std::env::var_os("FIN_TREE_CLOSE_STDOUT").is_none() {
+        return;
+    }
+    let out = std::io::stdout();
+    out.lock().flush().unwrap();
+    // SAFETY: the process's standard output handle, closed once; nothing writes to it after.
+    unsafe { windows_sys::Win32::Foundation::CloseHandle(out.as_raw_handle() as HANDLE) };
+    std::thread::sleep(Duration::from_secs(30));
+}
+
+/// A child that closes its only copy of the stdout write end ends our stdout in EOF while it
+/// still runs: no other copy exists (none in this process, none left in the broker).
+#[test]
+fn a_live_child_closing_stdout_ends_it_in_eof() {
+    let mut env = base_env();
+    env.push(("FIN_TREE_CLOSE_STDOUT".into(), "1".into()));
+    let cmd = TreeCommand {
+        program: std::env::current_exe().unwrap(),
+        args: helper_args("close_stdout_helper"),
+        env,
+        cwd: std::env::temp_dir(),
+    };
+    let mut tree = crate::ProcessTree::spawn(&cmd).unwrap();
+    drop(tree.take_stdin());
+    let out = lines_of(tree.take_stdout().unwrap());
+    let _err = lines_of(tree.take_stderr().unwrap());
+    loop {
+        match out.recv_timeout(Duration::from_secs(10)) {
+            Ok(None) => break,
+            Ok(Some(_)) => {}
+            Err(e) => panic!("stdout did not reach EOF within 10 s of its close: {e}"),
+        }
+    }
+    assert!(
+        tree.try_wait().unwrap().is_none(),
+        "EOF came only with the exit"
+    );
+    tree.kill().unwrap();
+}
+
+/// `cmd.exe /d /c <args>` with the base environment.
+fn cmd_exe(args: &[&str]) -> TreeCommand {
+    TreeCommand {
+        program: system_dir().unwrap().join("cmd.exe"),
+        args: args.iter().map(OsString::from).collect(),
+        env: base_env(),
+        cwd: std::env::temp_dir(),
+    }
+}
+
+/// Decision 10's rule for trees: while `std::process::Command`s are spawned on another thread
+/// (std creates every child with `bInheritHandles`, so each inherits whatever is inheritable in
+/// this process at that moment), a tree child that exits ends its stdout at once. A leaked copy
+/// of its write end would hold the pipe open for as long as the std child (5 s) lives.
+#[test]
+fn concurrent_std_spawns_inherit_no_tree_pipe() {
+    use std::process::{Command, Stdio};
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopping = Arc::clone(&stop);
+    let ping = system_dir().unwrap().join("ping.exe");
+    let spawner = std::thread::spawn(move || {
+        let mut kids = Vec::new();
+        while !stopping.load(Ordering::Relaxed) {
+            if let Ok(c) = Command::new(&ping)
+                .args(["-n", "6", "127.0.0.1"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                kids.push(c);
+            }
+            if kids.len() >= 32 {
+                for mut k in kids.drain(..) {
+                    let _ = k.kill();
+                    let _ = k.wait();
+                }
+            }
+        }
+        for mut k in kids {
+            let _ = k.kill();
+            let _ = k.wait();
+        }
+    });
+    let result = std::panic::catch_unwind(|| {
+        for i in 0..40 {
+            let mut tree = crate::ProcessTree::spawn(&cmd_exe(&["/d", "/c", "echo", "x"])).unwrap();
+            drop(tree.take_stdin());
+            let out = lines_of(tree.take_stdout().unwrap());
+            let _err = lines_of(tree.take_stderr().unwrap());
+            loop {
+                match out.recv_timeout(Duration::from_secs(3)) {
+                    Ok(None) => break,
+                    Ok(Some(_)) => {}
+                    Err(_) => panic!("spawn {i}: stdout held open past the child's exit"),
+                }
+            }
+        }
+    });
+    stop.store(true, Ordering::Relaxed);
+    spawner.join().unwrap();
+    if let Err(p) = result {
+        std::panic::resume_unwind(p);
+    }
 }

@@ -200,6 +200,8 @@ pub struct PluginProcess {
     writer_dead: Arc<AtomicBool>,
     seq: u64,
     rx: Receiver<Event>,
+    /// The stdout reader has finished: its last event is queued or on its way.
+    reader_done: Arc<AtomicBool>,
     stderr: Arc<Mutex<Vec<String>>>,
     pub warm: bool,
     /// The job kinds its `hello` named (set by [`crate::fake_host::FakeHost::hello`]).
@@ -251,7 +253,9 @@ impl PluginProcess {
         let dead_flag = Arc::clone(&writer_dead);
         std::thread::spawn(move || write_worker(stdin, writer_rx, &dead_flag));
         let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || read_worker(stdout, &tx));
+        let reader_done = Arc::new(AtomicBool::new(false));
+        let done_flag = Arc::clone(&reader_done);
+        std::thread::spawn(move || read_worker(stdout, &tx, &done_flag));
         let lines = Arc::new(Mutex::new(Vec::new()));
         let kept = Arc::clone(&lines);
         std::thread::spawn(move || read_stderr(stderr, &kept));
@@ -261,6 +265,7 @@ impl PluginProcess {
             writer_dead,
             seq: 0,
             rx,
+            reader_done,
             stderr: lines,
             warm,
             hello_kinds: Vec::new(),
@@ -317,19 +322,28 @@ impl PluginProcess {
     }
 
     /// The next event other than `alive` before `deadline`; `None` when none came while the
-    /// process ran. Its exit is watched too: a stdout another process still holds open never
-    /// reaches EOF, so once the exit is seen what is buffered is read for at most
-    /// [`drain::EXIT_GRACE`] and then [`Event::Eof`] is reported, never a timeout. After
-    /// [`Event::Eof`] or [`Event::Bad`] every call answers `Eof`.
+    /// process ran. The deadline is absolute: `alive` events, however many are queued, never
+    /// hold the call past it. Its exit is watched too: a stdout another process still holds
+    /// open never reaches EOF, so once the exit is seen the output is read until the reader's
+    /// EOF, for at most [`drain::EXIT_GRACE`] while the reader is blocked, and then
+    /// [`Event::Eof`] is reported, never a timeout. A deadline that comes after the exit, before
+    /// the reader finished, also answers `Eof`, but only for this call: a later one still reads
+    /// what the reader delivers. After any other `Eof`, or [`Event::Bad`], every call answers
+    /// `Eof`.
     pub fn recv(&mut self, deadline: Instant) -> Option<Event> {
         if self.ended {
             return Some(Event::Eof);
         }
         loop {
             let tree = &mut self.tree;
-            let next = drain::next(&self.rx, deadline, &mut self.exit_seen, || {
-                tree.try_wait().ok().flatten().is_some()
-            });
+            let done = &self.reader_done;
+            let next = drain::next(
+                &self.rx,
+                deadline,
+                &mut self.exit_seen,
+                || tree.try_wait().ok().flatten().is_some(),
+                || done.load(Ordering::Acquire),
+            );
             match next {
                 Next::Item(Event::Msg(WorkerMsg::Alive {})) => continue,
                 Next::Item(e) => {
@@ -342,6 +356,7 @@ impl PluginProcess {
                     self.ended = true;
                     return Some(Event::Eof);
                 }
+                Next::Exited => return Some(Event::Eof),
                 Next::TimedOut => return None,
             }
         }
@@ -436,7 +451,9 @@ fn write_worker(mut stdin: ChildStdin, rx: Receiver<Vec<u8>>, dead: &AtomicBool)
     }
 }
 
-fn read_worker(stdout: impl Read, tx: &mpsc::Sender<Event>) {
+/// Decodes stdout into events; `done` is set just before the last one (EOF or a bad line) is
+/// sent.
+fn read_worker(stdout: impl Read, tx: &mpsc::Sender<Event>, done: &AtomicBool) {
     let mut r = BufReader::new(stdout);
     let mut buf = Vec::new();
     let mut seq = 1;
@@ -464,6 +481,9 @@ fn read_worker(stdout: impl Read, tx: &mpsc::Sender<Event>) {
         };
         seq += 1;
         let last = matches!(event, Event::Eof | Event::Bad(_));
+        if last {
+            done.store(true, Ordering::Release);
+        }
         if tx.send(event).is_err() || last {
             return;
         }

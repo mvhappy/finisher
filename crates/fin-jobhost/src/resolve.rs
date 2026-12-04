@@ -2,8 +2,12 @@
 //! caller that validates a program (runs it for its version, say) and then spawns it runs the
 //! same file both times.
 //!
-//! A program with a path separator is made absolute against the current directory, as std does;
-//! on Windows a name without the `.exe` suffix gets it when that file exists (std's rule). A bare
+//! An absolute path is returned verbatim: no suffix is tried, so resolving a resolved path gives
+//! it back unchanged and [`crate::ProcessTree::spawn`] runs exactly the pathname a caller
+//! validated. What is promised is the pathname, not the file's identity: a file replaced at
+//! that path between the two is not detected. Any other path with a separator is made absolute
+//! against the current directory, as std does; on Windows a name without the `.exe` suffix gets
+//! it when that file exists (std's rule). A bare
 //! name is searched the way std's `Command` searches it, with this process's `PATH`, and never in
 //! the current directory: on Windows `CreateProcessW`'s own search (which looks in the current
 //! directory first) is never used. Empty and relative `PATH` entries, which would name the
@@ -17,8 +21,9 @@ use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// The absolute path `program` names (see the module docs); `NotFound` when a bare name is on no
-/// search directory, `InvalidInput` for an empty name or one ending in a separator.
+/// The absolute path `program` names (see the module docs): an absolute `program` itself,
+/// unchanged. `NotFound` when a bare name is on no search directory, `InvalidInput` for an empty
+/// name or one ending in a separator. The result names a pathname, not a file identity.
 pub fn resolve_program(program: &Path) -> io::Result<PathBuf> {
     resolve_with(program, std::env::var_os("PATH").as_deref(), &os_dirs())
 }
@@ -35,6 +40,9 @@ pub(crate) fn resolve_with(
             io::ErrorKind::InvalidInput,
             format!("program path {program:?} has no file name"),
         ));
+    }
+    if program.is_absolute() {
+        return Ok(program.to_path_buf());
     }
     if has_separator(s) {
         let abs = std::path::absolute(program)?;
@@ -226,6 +234,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// An absolute path is used verbatim, so resolving twice gives the same path: an absolute
+    /// `x.cmd` stays `x.cmd` though a sibling `x.cmd.exe` exists (it may have appeared after the
+    /// path was validated), and an absolute `fin-tool` does not become `fin-tool.exe`.
+    #[test]
+    fn an_absolute_path_is_used_verbatim() {
+        let root = scratch("verbatim");
+        let script = tool(&root, "x.cmd");
+        tool(&root, "x.cmd.exe");
+        let bare = root.join("fin-tool");
+        tool(&root, "fin-tool.exe");
+        for p in [&script, &bare] {
+            let once = resolve_with(p, None, &[]).unwrap();
+            assert_eq!(&once, p);
+            assert_eq!(resolve_with(&once, None, &[]).unwrap(), once);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// A file without an execute bit is not a program (Unix).
     #[cfg(unix)]
     #[test]
@@ -244,7 +270,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// Windows: a bare name without a `.` gets `.exe`; a path gets it only when that file exists.
+    /// `p` as a path relative to the current directory, when both are on the same volume.
+    #[cfg(windows)]
+    fn relative_to_cwd(p: &Path) -> Option<PathBuf> {
+        let cwd = std::env::current_dir().ok()?;
+        if cwd.components().next() != p.components().next() {
+            return None;
+        }
+        let mut rel = PathBuf::new();
+        // Past the prefix and the root.
+        for _ in cwd.components().skip(2) {
+            rel.push("..");
+        }
+        for c in p.components().skip(2) {
+            rel.push(c);
+        }
+        Some(rel)
+    }
+
+    /// Windows: a bare name without a `.` gets `.exe`; a relative path gets it only when that
+    /// file exists; an absolute one never does (it is used verbatim).
     #[cfg(windows)]
     #[test]
     fn exe_is_appended_as_std_does() {
@@ -255,12 +300,13 @@ mod tests {
             resolve_with(Path::new("fin-tool"), Some(&path), &[]).unwrap(),
             exe
         );
-        assert_eq!(
-            resolve_with(&root.join("fin-tool"), None, &[]).unwrap(),
-            exe
-        );
-        let other = root.join("other");
-        assert_eq!(resolve_with(&other, None, &[]).unwrap(), other);
+        if let Some(rel) = relative_to_cwd(&root.join("fin-tool")) {
+            assert_eq!(resolve_with(&rel, None, &[]).unwrap(), exe, "{rel:?}");
+            let other = relative_to_cwd(&root.join("other")).unwrap();
+            assert_eq!(resolve_with(&other, None, &[]).unwrap(), root.join("other"));
+        }
+        let absolute = root.join("fin-tool");
+        assert_eq!(resolve_with(&absolute, None, &[]).unwrap(), absolute);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

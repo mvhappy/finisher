@@ -3,7 +3,9 @@
 //!
 //! `cmd.exe /e:ON /v:OFF /d /c ""<script>" "<arg>" …"`
 //!
-//! - The script path is quoted; one holding `"` or ending in `\` is refused.
+//! - The script path is quoted; one holding `"`, `%` or `^`, or ending in `\`, is refused.
+//!   `cmd.exe` expands `%VAR%` even inside the quotes (later std refuses `%` and `^` there too),
+//!   so `%TEMP%\plugin.cmd` would name a different script in a process with another `TEMP`.
 //! - Every argument is quoted. Inside the quotes a `"` is doubled, backslashes are doubled only
 //!   before a `"` (the closing one included), and each `%` becomes `%%cd:~,%` so `cmd.exe` expands
 //!   no variable (`/e:ON` makes that no-op substring work; `/v:OFF` leaves `!` alone).
@@ -16,6 +18,7 @@ use std::io;
 const QUOTE: u16 = b'"' as u16;
 const BS: u16 = b'\\' as u16;
 const PERCENT: u16 = b'%' as u16;
+const CARET: u16 = b'^' as u16;
 const CR: u16 = b'\r' as u16;
 const LF: u16 = b'\n' as u16;
 
@@ -33,6 +36,11 @@ pub(crate) fn bat_command_line(script: &[u16], args: &[Vec<u16>]) -> io::Result<
     }
     if script.contains(&0) {
         return Err(invalid("the batch script path holds a NUL"));
+    }
+    if script.contains(&PERCENT) || script.contains(&CARET) {
+        return Err(invalid(
+            "a batch script path may not contain `%` or `^`: cmd.exe would expand it",
+        ));
     }
     cmd.push(QUOTE);
     cmd.extend_from_slice(script);
@@ -124,11 +132,17 @@ mod tests {
         }
     }
 
-    /// Exactly what std refuses: a script path holding `"` or ending in `\`, an argument holding
-    /// CR or LF, and NULs.
+    /// What std refuses: a script path holding `"`, `%` or `^` or ending in `\`, an argument
+    /// holding CR or LF, and NULs.
     #[test]
     fn std_refusals() {
-        for script in [r#"C:\a"b.cmd"#, r"C:\dir\"] {
+        for script in [
+            r#"C:\a"b.cmd"#,
+            r"C:\dir\",
+            r"%TEMP%\plugin.cmd",
+            r"C:\a%b.cmd",
+            r"C:\a^b.cmd",
+        ] {
             let e = line(script, &[]).unwrap_err();
             assert_eq!(e.kind(), io::ErrorKind::InvalidInput, "{script:?}");
         }
@@ -137,7 +151,8 @@ mod tests {
             assert_eq!(e.kind(), io::ErrorKind::InvalidInput, "{arg:?}");
         }
         assert!(line("C:\\s\0.cmd", &[]).is_err());
-        // What std accepts is accepted: specials, spaces and parentheses in the path.
-        assert!(line(r"C:\a&b (x)\%y%.cmd", &["^"]).is_ok());
+        // What std accepts is accepted: specials, spaces and parentheses in the path, and `%`
+        // or `^` in an argument (quoted and defused there).
+        assert!(line(r"C:\a&b (x)\y!.cmd", &["^", "%TEMP%"]).is_ok());
     }
 }

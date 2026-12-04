@@ -6,7 +6,16 @@
 //! `WriteFileEx` and an alertable wait, which needs an asynchronous handle (their
 //! `From<OwnedHandle>` requires one). The child's end is the client end, opened synchronously
 //! (most programs expect a synchronous stdio handle), with no sharing. Both buffers are 64 KiB.
-//! Neither end is inheritable: the child's end is duplicated inheritable only for its spawn.
+//! The child's write ends (its stdout and stderr) also get `FILE_READ_ATTRIBUTES`, as std gives
+//! them, so a native program can query them (`GetNamedPipeInfo`, `GetFileType` checks).
+//! Neither end is inheritable here: the child's end reaches it through the spawn broker.
+//!
+//! **Name squatting is not defended against, as std does not.** Another local process of the
+//! user could create a pipe of the next name first; `FILE_FLAG_FIRST_PIPE_INSTANCE` then fails
+//! the creation (we retry a fresh name, then give up) and the client end is opened on our own
+//! instance by name, so the worst outcome is a failed spawn. The names carry our pid, a counter
+//! and a random nonce; they are not a security boundary, and a process that can run as the user
+//! can already interfere with the user's processes.
 
 use std::io;
 use std::os::windows::io::OwnedHandle;
@@ -15,8 +24,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, GENERIC_READ, GENERIC_WRITE};
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED,
-    OPEN_EXISTING, PIPE_ACCESS_INBOUND, PIPE_ACCESS_OUTBOUND, SECURITY_ANONYMOUS,
-    SECURITY_SQOS_PRESENT,
+    FILE_READ_ATTRIBUTES, OPEN_EXISTING, PIPE_ACCESS_INBOUND, PIPE_ACCESS_OUTBOUND,
+    SECURITY_ANONYMOUS, SECURITY_SQOS_PRESENT,
 };
 use windows_sys::Win32::System::Pipes::{
     CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
@@ -70,7 +79,7 @@ pub(crate) fn pipe(ours_readable: bool) -> io::Result<(OwnedHandle, OwnedHandle)
         }
     };
     let access = if ours_readable {
-        GENERIC_WRITE
+        GENERIC_WRITE | FILE_READ_ATTRIBUTES
     } else {
         GENERIC_READ
     };
@@ -93,4 +102,24 @@ pub(crate) fn pipe(ours_readable: bool) -> io::Result<(OwnedHandle, OwnedHandle)
 fn nonce() -> u64 {
     use std::hash::{BuildHasher as _, RandomState};
     RandomState::new().hash_one(std::time::SystemTime::now())
+}
+
+#[cfg(test)]
+mod tests {
+    use windows_sys::Win32::System::Pipes::GetNamedPipeInfo;
+
+    use super::super::raw;
+    use super::*;
+
+    /// The child's write end answers `GetNamedPipeInfo` (it needs `FILE_READ_ATTRIBUTES`).
+    #[test]
+    fn the_childs_write_end_can_be_queried() {
+        let (_ours, theirs) = pipe(true).unwrap();
+        // Each `GetNamedPipeInfo` needs `GENERIC_READ` or `FILE_READ_ATTRIBUTES`; this end is write-only.
+        let (mut flags, mut out, mut inb, mut max) = (0u32, 0u32, 0u32, 0u32);
+        // SAFETY: a pipe handle we own; every out-pointer is valid.
+        let ok =
+            unsafe { GetNamedPipeInfo(raw(&theirs), &mut flags, &mut out, &mut inb, &mut max) };
+        assert_ne!(ok, 0, "{}", io::Error::last_os_error());
+    }
 }

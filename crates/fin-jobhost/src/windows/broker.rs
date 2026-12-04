@@ -28,6 +28,10 @@
 //!   active-process limit is taken first) and made again at a spawn that finds it dead.
 //! - **No broker, no spawn.** When neither image can be made, the spawn is refused
 //!   (`WORKER_UNAVAILABLE`, reason `noBroker`): there is no inheritable fallback.
+//! - **Outside a host.** A [`crate::ProcessTree`] has no host Job: its spawns share one
+//!   process-wide broker of the system image, made at the first spawn in a kill-on-close Job of
+//!   its own (whose handle lives as long as the process) and made again at a spawn that finds it
+//!   dead. The same rule holds there: no broker, no spawn.
 
 use std::ffi::OsString;
 use std::io;
@@ -77,13 +81,16 @@ pub(crate) fn default_images(binary_dir: &std::path::Path) -> Vec<Image> {
             args: vec!["--spawn-broker".into()],
         });
     }
-    if let Some(sys) = system_dir() {
-        v.push(Image {
-            program: sys.join("cmd.exe"),
-            args: ["/d", "/c", "exit", "0"].map(OsString::from).to_vec(),
-        });
-    }
+    v.extend(system_image());
     v
+}
+
+/// The system's `cmd.exe /d /c exit 0`, the image every Windows has.
+pub(crate) fn system_image() -> Option<Image> {
+    system_dir().map(|sys| Image {
+        program: sys.join("cmd.exe"),
+        args: ["/d", "/c", "exit", "0"].map(OsString::from).to_vec(),
+    })
 }
 
 fn system_dir() -> Option<PathBuf> {

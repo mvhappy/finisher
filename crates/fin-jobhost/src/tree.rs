@@ -9,8 +9,9 @@
 //!   runs immediately before every signal (the group's and the leader's), a cached exit
 //!   included. The leader is also signalled directly, since it may have left its group.
 //! - Windows: the child is created suspended (`CreateProcessW`, keeping its primary thread's
-//!   handle), placed in a new kill-on-close Job Object and only then resumed, so none of its code
-//!   (and none of its descendants) runs outside the Job. A failed placement, or a primary thread
+//!   handle) through the spawn broker (so this process never holds an inheritable handle),
+//!   placed in a new kill-on-close Job Object and only then resumed, so none of its code (and
+//!   none of its descendants) runs outside the Job. A failed placement, or a primary thread
 //!   whose suspend count was not 1, ends the child and fails the spawn.
 //!
 //! **Precondition (Unix):** a [`ProcessTree`] is the sole reaper of its child. The embedding
@@ -30,7 +31,9 @@ use crate::os::tree as os_tree;
 /// What [`ProcessTree::spawn`] starts: `program` with `args`, in `cwd`, with exactly `env`
 /// (nothing is inherited) and its stdin, stdout and stderr piped. `program` is run at the path
 /// [`crate::resolve_program`] gives for it (a bare name is searched in this process's `PATH`,
-/// never in the current directory); a caller that validated that path runs the same file.
+/// never in the current directory); an absolute `program`, such as one `resolve_program`
+/// returned, is run verbatim, with no suffix tried. A caller that validated that path runs the
+/// same pathname; whether it is still the same file is not checked.
 #[derive(Clone, Debug)]
 pub struct TreeCommand {
     pub program: PathBuf,

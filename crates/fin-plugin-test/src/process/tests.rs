@@ -138,3 +138,59 @@ fn an_exit_with_stdout_held_open_is_a_crash_not_a_timeout() {
     assert!(t.elapsed() < Duration::from_millis(50));
     p.kill();
 }
+
+/// A shell writing well-formed `alive` lines (increasing `seq`) as fast as it can; with
+/// `after_exit` the flood runs in a subshell the leader leaves behind as it exits 3.
+#[cfg(unix)]
+fn alive_flood(after_exit: bool) -> fin_jobhost::TreeCommand {
+    let flood =
+        r#"i=1; while :; do printf '{"v":1,"t":"alive","seq":%d}\n' "$i"; i=$((i+1)); done"#;
+    let script = if after_exit {
+        format!("( {flood} ) & exit 3")
+    } else {
+        flood.to_string()
+    };
+    fin_jobhost::TreeCommand {
+        program: PathBuf::from("/bin/sh"),
+        args: vec!["-c".into(), script.into()],
+        env: std::env::var_os("PATH")
+            .map(|v| (OsString::from("PATH"), v))
+            .into_iter()
+            .collect(),
+        cwd: std::env::temp_dir(),
+    }
+}
+
+/// A running plugin flooding `alive` (which `recv` skips) does not hold `hello` past its
+/// deadline: it times out there.
+#[cfg(unix)]
+#[test]
+fn an_alive_flood_does_not_extend_hellos_deadline() {
+    let tree = ProcessTree::spawn(&alive_flood(false)).unwrap();
+    let mut p = PluginProcess::from_tree(tree, false);
+    let t = Instant::now();
+    let deadline = t + Duration::from_millis(300);
+    let err =
+        crate::fake_host::FakeHost::hello_by(&mut p, deadline, Duration::from_secs(2)).unwrap_err();
+    let took = t.elapsed();
+    p.kill();
+    assert_eq!(err.0, "PLUGIN_TIMEOUT", "{err:?}");
+    assert!(took < Duration::from_secs(2), "hello took {took:?}");
+}
+
+/// A descendant flooding `alive` after the plugin exited does not hold `hello` past the exit
+/// grace: the crash is reported with its exit code, long before the deadline.
+#[cfg(unix)]
+#[test]
+fn an_alive_flood_after_the_exit_does_not_extend_the_grace() {
+    let tree = ProcessTree::spawn(&alive_flood(true)).unwrap();
+    let mut p = PluginProcess::from_tree(tree, false);
+    let t = Instant::now();
+    let err =
+        crate::fake_host::FakeHost::hello_by(&mut p, far(), Duration::from_secs(60)).unwrap_err();
+    let took = t.elapsed();
+    p.kill();
+    assert_eq!(err.0, "PLUGIN_CRASHED", "{err:?}");
+    assert!(err.1.contains("exit Some(3)"), "{err:?}");
+    assert!(took < Duration::from_secs(4), "the crash took {took:?}");
+}

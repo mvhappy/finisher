@@ -1,15 +1,21 @@
 //! Reading a process's output while watching its exit. EOF alone does not end a process's
-//! output: a descendant, or a process that inherited a copy of its stdout write end (on Windows
-//! any `std::process::Command` spawned while the end was inheritable), can hold the pipe open
-//! after the process exits. So once the exit is seen, what is already buffered is read for at
-//! most [`EXIT_GRACE`] and the output is then reported ended: an exit or a crash, never a
+//! output: a descendant can hold the pipe open after the process exits. So once the exit is
+//! seen, output is read until the reader reaches EOF, for at most [`EXIT_GRACE`] while the
+//! reader is still blocked, and the output is then reported ended: an exit or a crash, never a
 //! deadline timeout.
+//!
+//! Both limits are checked on every call and before every item, queued ones included: a
+//! process flooding its output cannot hold a caller past its deadline, nor a descendant hold it
+//! past the grace. A reader that has finished has a finite queue, so it is drained whatever the
+//! grace says (only the deadline stops it), and a deadline that comes after the exit reports
+//! the end provisionally ([`Next::Exited`]): what the reader still delivers stays readable.
 
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant};
 
-/// How long output is still read after the process's exit was seen.
-pub(crate) const EXIT_GRACE: Duration = Duration::from_millis(200);
+/// How long output is still read after the process's exit was seen while the reader has not
+/// finished: long enough for a descheduled reader thread to pass on a last line.
+pub(crate) const EXIT_GRACE: Duration = Duration::from_millis(500);
 /// How often the exit is checked while waiting.
 const POLL: Duration = Duration::from_millis(10);
 
@@ -18,40 +24,46 @@ const POLL: Duration = Duration::from_millis(10);
 pub(crate) enum Next<T> {
     /// An item the reader queued.
     Item(T),
-    /// The reader is gone, or the process exited and the grace has passed (or the deadline
-    /// came after the exit).
+    /// The output has ended for good: the reader is gone, or the process exited and the grace
+    /// passed with the reader still blocked (a descendant holds the pipe).
     Ended,
-    /// The deadline passed with the process running and nothing queued.
+    /// The deadline came after the process exited, before the reader finished and before the
+    /// grace ended: the output is reported ended now, but a later call can still read what the
+    /// reader delivers.
+    Exited,
+    /// The deadline passed with the process running.
     TimedOut,
 }
 
-/// The next item from `rx` by `deadline`. `exited` is asked while waiting; the first time it
-/// answers `true` its time is kept in `exit_seen`, which bounds every later call too.
+/// The next item from `rx` by `deadline`. `exited` is asked on every iteration until it first
+/// answers `true`; that time is kept in `exit_seen`, which bounds every later call too.
+/// `reader_done` tells whether the reader has finished (its last item is queued or on its way).
 pub(crate) fn next<T>(
     rx: &Receiver<T>,
     deadline: Instant,
     exit_seen: &mut Option<Instant>,
     mut exited: impl FnMut() -> bool,
+    reader_done: impl Fn() -> bool,
 ) -> Next<T> {
     loop {
-        match rx.try_recv() {
-            Ok(item) => return Next::Item(item),
-            Err(TryRecvError::Disconnected) => return Next::Ended,
-            Err(TryRecvError::Empty) => {}
-        }
         let now = Instant::now();
         if exit_seen.is_none() && exited() {
             *exit_seen = Some(now);
         }
-        let grace_end = exit_seen.map(|t| t + EXIT_GRACE);
+        let done = reader_done();
+        let grace_end = exit_seen.filter(|_| !done).map(|t| t + EXIT_GRACE);
         if grace_end.is_some_and(|g| now >= g) {
             return Next::Ended;
         }
         if now >= deadline {
-            return if exit_seen.is_some() {
-                Next::Ended
-            } else {
-                Next::TimedOut
+            if exit_seen.is_none() {
+                return Next::TimedOut;
+            }
+            // Exited: what is already queued is still delivered, without waiting for more.
+            return match rx.try_recv() {
+                Ok(item) => Next::Item(item),
+                Err(TryRecvError::Disconnected) => Next::Ended,
+                Err(TryRecvError::Empty) => Next::Exited,
             };
         }
         let mut until = deadline.min(now + POLL);
@@ -68,12 +80,49 @@ pub(crate) fn next<T>(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
 
     use super::*;
 
     fn far() -> Instant {
         Instant::now() + Duration::from_secs(30)
+    }
+
+    fn not_done() -> bool {
+        false
+    }
+
+    /// What `PluginProcess::recv` does with `next`: skips every item (as it skips `alive`)
+    /// until something else comes.
+    fn skip_items<T>(
+        rx: &Receiver<T>,
+        deadline: Instant,
+        seen: &mut Option<Instant>,
+        exited: impl Fn() -> bool,
+    ) -> Next<T> {
+        loop {
+            match next(rx, deadline, seen, &exited, not_done) {
+                Next::Item(_) => {}
+                other => return other,
+            }
+        }
+    }
+
+    /// A sender that queues items as fast as it can for up to 5 s (or until the receiver is
+    /// gone), as a flooding process does.
+    fn flood(stop: Arc<AtomicBool>) -> (Receiver<u32>, std::thread::JoinHandle<()>) {
+        let (tx, rx) = mpsc::channel();
+        let t = std::thread::spawn(move || {
+            let until = Instant::now() + Duration::from_secs(5);
+            while !stop.load(Ordering::Relaxed) && Instant::now() < until {
+                if tx.send(0).is_err() {
+                    return;
+                }
+            }
+        });
+        (rx, t)
     }
 
     /// The pipe stays open (the sender is held, as a descendant holds a write end) and the
@@ -85,12 +134,18 @@ mod tests {
         let exits_at = t + Duration::from_millis(50);
         let mut seen = None;
         assert_eq!(
-            next(&rx, far(), &mut seen, || Instant::now() >= exits_at),
+            next(
+                &rx,
+                far(),
+                &mut seen,
+                || Instant::now() >= exits_at,
+                not_done
+            ),
             Next::Ended
         );
         let took = t.elapsed();
         assert!(took >= Duration::from_millis(50) + EXIT_GRACE, "{took:?}");
-        assert!(took < Duration::from_secs(2), "{took:?}");
+        assert!(took < Duration::from_secs(3), "{took:?}");
         drop(tx);
     }
 
@@ -102,34 +157,99 @@ mod tests {
         tx.send(1).unwrap();
         tx.send(2).unwrap();
         let mut seen = None;
-        assert_eq!(next(&rx, far(), &mut seen, || true), Next::Item(1));
-        assert_eq!(next(&rx, far(), &mut seen, || true), Next::Item(2));
+        assert_eq!(
+            next(&rx, far(), &mut seen, || true, not_done),
+            Next::Item(1)
+        );
+        assert_eq!(
+            next(&rx, far(), &mut seen, || true, not_done),
+            Next::Item(2)
+        );
         let late = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(50));
             tx.send(3).unwrap();
             tx
         });
-        assert_eq!(next(&rx, far(), &mut seen, || true), Next::Item(3));
+        assert_eq!(
+            next(&rx, far(), &mut seen, || true, not_done),
+            Next::Item(3)
+        );
         let _tx = late.join().unwrap();
-        assert_eq!(next(&rx, far(), &mut seen, || true), Next::Ended);
+        assert_eq!(next(&rx, far(), &mut seen, || true, not_done), Next::Ended);
         let t = Instant::now();
-        assert_eq!(next(&rx, far(), &mut seen, || true), Next::Ended);
+        assert_eq!(next(&rx, far(), &mut seen, || true, not_done), Next::Ended);
         assert!(t.elapsed() < Duration::from_millis(50));
     }
 
+    /// A reader descheduled for longer than the old 200 ms grace still delivers the line the
+    /// process wrote before it exited.
+    #[test]
+    fn a_slow_readers_last_line_is_still_read() {
+        let (tx, rx) = mpsc::channel();
+        let slow = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            tx.send("result").unwrap();
+            tx
+        });
+        let mut seen = None;
+        assert_eq!(
+            next(&rx, far(), &mut seen, || true, not_done),
+            Next::Item("result")
+        );
+        drop(slow.join().unwrap());
+        assert_eq!(next(&rx, far(), &mut seen, || true, not_done), Next::Ended);
+    }
+
+    /// A finished reader is drained past the grace: only a reader still blocked is cut off.
+    #[test]
+    fn a_finished_reader_is_drained_past_the_grace() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(1).unwrap();
+        tx.send(2).unwrap();
+        let long_ago = Instant::now().checked_sub(EXIT_GRACE * 4);
+        let mut seen = long_ago;
+        assert!(seen.is_some(), "the clock starts too late for this test");
+        assert_eq!(next(&rx, far(), &mut seen, || true, || true), Next::Item(1));
+        assert_eq!(next(&rx, far(), &mut seen, || true, || true), Next::Item(2));
+        drop(tx);
+        assert_eq!(next(&rx, far(), &mut seen, || true, || true), Next::Ended);
+        // A reader still blocked is cut off at once once the grace has passed.
+        let (tx, rx) = mpsc::channel();
+        tx.send(1).unwrap();
+        let mut seen = long_ago;
+        assert_eq!(next(&rx, far(), &mut seen, || true, not_done), Next::Ended);
+    }
+
     /// A running process with nothing to say times out at the deadline; one that exited by
-    /// then has ended, even when the deadline comes before the grace does.
+    /// then is reported ended for now (`Exited`), and what its reader delivers later is still
+    /// read, past the deadline too.
     #[test]
     fn the_deadline_times_out_only_a_running_process() {
-        let (_tx, rx) = mpsc::channel::<u32>();
+        let (tx, rx) = mpsc::channel::<u32>();
         let mut seen = None;
         let t = Instant::now();
         let deadline = t + Duration::from_millis(40);
-        assert_eq!(next(&rx, deadline, &mut seen, || false), Next::TimedOut);
+        assert_eq!(
+            next(&rx, deadline, &mut seen, || false, not_done),
+            Next::TimedOut
+        );
         assert!(t.elapsed() >= Duration::from_millis(40));
         assert!(seen.is_none());
         let deadline = Instant::now() + Duration::from_millis(20);
-        assert_eq!(next(&rx, deadline, &mut seen, || true), Next::Ended);
+        assert_eq!(
+            next(&rx, deadline, &mut seen, || true, not_done),
+            Next::Exited
+        );
+        tx.send(7).unwrap();
+        assert_eq!(
+            next(&rx, far(), &mut seen, || true, not_done),
+            Next::Item(7)
+        );
+        tx.send(8).unwrap();
+        assert_eq!(
+            next(&rx, Instant::now(), &mut seen, || true, not_done),
+            Next::Item(8)
+        );
     }
 
     /// A reader that is gone (EOF) ends the output at once, exit or not.
@@ -138,6 +258,47 @@ mod tests {
         let (tx, rx) = mpsc::channel::<u32>();
         drop(tx);
         let mut seen = None;
-        assert_eq!(next(&rx, far(), &mut seen, || false), Next::Ended);
+        assert_eq!(next(&rx, far(), &mut seen, || false, not_done), Next::Ended);
+    }
+
+    /// A running process flooding its output (as with `alive`) times out at the deadline: the
+    /// queued items do not hold the caller past it.
+    #[test]
+    fn a_flood_does_not_extend_the_deadline() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (rx, sender) = flood(Arc::clone(&stop));
+        let mut seen = None;
+        let t = Instant::now();
+        let r = skip_items(&rx, t + Duration::from_millis(100), &mut seen, || false);
+        let took = t.elapsed();
+        stop.store(true, Ordering::Relaxed);
+        drop(rx);
+        sender.join().unwrap();
+        assert_eq!(r, Next::TimedOut);
+        assert!(
+            took < Duration::from_secs(1),
+            "the flood held the caller {took:?}"
+        );
+    }
+
+    /// A descendant flooding the output after the process exited does not hold the caller past
+    /// the grace (the deadline is far).
+    #[test]
+    fn a_flood_after_the_exit_does_not_extend_the_grace() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (rx, sender) = flood(Arc::clone(&stop));
+        let mut seen = None;
+        let t = Instant::now();
+        let r = skip_items(&rx, far(), &mut seen, || true);
+        let took = t.elapsed();
+        stop.store(true, Ordering::Relaxed);
+        drop(rx);
+        sender.join().unwrap();
+        assert_eq!(r, Next::Ended);
+        assert!(took >= EXIT_GRACE, "{took:?}");
+        assert!(
+            took < EXIT_GRACE + Duration::from_secs(1),
+            "the flood held the caller {took:?}"
+        );
     }
 }
