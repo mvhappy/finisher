@@ -96,7 +96,7 @@ pub(super) fn commit(
     to: &Path,
     cap: u64,
     plan: &super::Plan,
-) -> Result<(u64, u64), Fail> {
+) -> Result<super::Landed, Fail> {
     let (dir, name, os_name, made) = open_dest_dir(root, plan.confine_id, to)?;
     crate::hooks::run_after_confined_walk();
     super::commit_in(src, &dir, &name, os_name, cap, plan).map_err(|f| unmake(f, made))
@@ -470,7 +470,8 @@ pub(crate) fn remove(
 
 /// `fsync` of a walked folder. Its descriptor (`O_PATH`, `O_SEARCH`) cannot be synced (`EBADF`):
 /// the folder is reopened for reading through it. A file system that syncs no folder (`EINVAL`,
-/// `ENOTSUP`) has nothing to make durable that way; any other error is returned.
+/// `ENOTSUP`) has nothing to make durable that way, nor has a folder that cannot be opened for
+/// reading (`EACCES`); any other error is returned.
 fn sync_folder(dir: &OwnedFd) -> io::Result<()> {
     let sync = |fd: libc::c_int| {
         // SAFETY: a valid descriptor.
@@ -489,7 +490,14 @@ fn sync_folder(dir: &OwnedFd) -> io::Result<()> {
         Err(_) => {}
     }
     let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
-    let reopened = openat(dir.as_raw_fd(), c".", flags, 0)?;
+    let reopened = match openat(dir.as_raw_fd(), c".", flags, 0) {
+        Ok(fd) => fd,
+        // A folder this process may write and search but not list (`0300`, #942 review round 5)
+        // cannot be opened for reading, so not synced this way either: as on a file system that
+        // syncs no folder, its entries' durability is the file system's own.
+        Err(e) if e.raw_os_error() == Some(libc::EACCES) => return Ok(()),
+        Err(e) => return Err(e),
+    };
     match sync(reopened.as_raw_fd()) {
         Err(e) if unsupported(&e) => Ok(()),
         r => r,

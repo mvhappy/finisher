@@ -45,6 +45,22 @@ export interface PlacedEntry {
 
 export type PlacedRecord = Record<string, PlacedEntry>;
 
+/**
+ * The folder an export's moves are confined to and walked from (`Where`'s `walkRoot`, of identity
+ * `walkRootId`): recorded with the first entry, before any move (#942 review round 5), so an undo
+ * reaches every file of the record even when the destination cannot be resolved again.
+ */
+export interface PlacedAnchor {
+  readonly walkRoot: string;
+  readonly walkRootId: string;
+}
+
+/** `placed.json` read whole: its files and, once a move was recorded, their anchor. */
+export interface PlacedFile {
+  readonly files: PlacedRecord;
+  readonly anchor?: PlacedAnchor;
+}
+
 /** The record's version: a record of another is never read as one of this. */
 const VERSION = 4;
 
@@ -80,33 +96,36 @@ function entryOk(e: unknown): e is PlacedEntry {
 }
 
 /**
- * The record at `path`: none yet (`{}`), the record, or `undefined` when it cannot be read or is
- * not a whole record of this version (#942 review round 3): a corrupt record is never taken for
- * an empty one, which would forget what the export placed.
+ * The record at `path`: none yet (no files), the record, or `undefined` when it cannot be read or
+ * is not a whole record of this version (#942 review round 3): a corrupt record is never taken
+ * for an empty one, which would forget what the export placed.
  */
-export async function readPlaced(path: string): Promise<PlacedRecord | undefined> {
+export async function readPlaced(path: string): Promise<PlacedFile | undefined> {
   let text: string;
   try {
     text = await readFile(path, "utf8");
   } catch (e) {
-    return (e as { code?: unknown }).code === "ENOENT" ? {} : undefined;
+    return (e as { code?: unknown }).code === "ENOENT" ? { files: {} } : undefined;
   }
   try {
-    const raw = JSON.parse(text) as { version?: unknown; files?: unknown };
+    const raw = JSON.parse(text) as { version?: unknown; files?: unknown; root?: unknown; rootId?: unknown };
     if (raw.version !== VERSION || typeof raw.files !== "object" || raw.files === null || Array.isArray(raw.files)) return undefined;
     const files = raw.files as Record<string, unknown>;
-    return Object.values(files).every(entryOk) ? (files as PlacedRecord) : undefined;
+    if (!Object.values(files).every(entryOk)) return undefined;
+    if (raw.root === undefined && raw.rootId === undefined) return { files: files as PlacedRecord };
+    if (!absolute(raw.root) || typeof raw.rootId !== "string" || !ID.test(raw.rootId)) return undefined;
+    return { files: files as PlacedRecord, anchor: { walkRoot: raw.root as string, walkRootId: raw.rootId } };
   } catch {
     return undefined;
   }
 }
 
-/** Writes the record durably: a temporary written and synced, renamed over the record, the folder synced. */
-export async function writePlaced(path: string, files: PlacedRecord): Promise<void> {
+/** Writes the record durably, with its anchor: a temporary written and synced, renamed over the record, the folder synced. */
+export async function writePlaced(path: string, files: PlacedRecord, anchor?: PlacedAnchor): Promise<void> {
   const tmp = `${path}.${process.pid}.tmp`;
   const h = await open(tmp, "w", 0o600);
   try {
-    await h.writeFile(`${JSON.stringify({ version: VERSION, files })}\n`);
+    await h.writeFile(`${JSON.stringify({ version: VERSION, ...(anchor === undefined ? {} : { root: anchor.walkRoot, rootId: anchor.walkRootId }), files })}\n`);
     await h.sync();
   } finally {
     await h.close();

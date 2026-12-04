@@ -47,7 +47,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     MoveFileExW, OPEN_EXISTING,
 };
 
-use super::{Mode, Opened, Plan, copy_exact, record_temp, temp_name};
+use super::{Landed, Mode, Opened, Plan, copy_exact, record_temp, temp_name};
 
 pub(crate) mod anchor;
 mod confined;
@@ -471,8 +471,10 @@ fn move_fail(e: io::Error) -> Fail {
 
 pub(crate) use confined::{remove as remove_confined, remove_matching};
 
-/// The move (`commit::commit`): answers the identity of the file now at `to`, from its handle.
-pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(u64, u64), Fail> {
+/// The move (`commit::commit`): answers the identity of the file now at `to`, from its handle, and
+/// its birth from that handle after the move where one is held (an unconfined copy is renamed by
+/// its path: none).
+pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<Landed, Fail> {
     if let Some(root) = plan.confine {
         return confined::commit(src, root, to, cap, plan);
     }
@@ -485,7 +487,7 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(
                 if verdict.is_err() {
                     let _ = delete_on_close(&src.file);
                 }
-                return verdict.map(|()| src.facts.id);
+                return verdict.map(|()| Landed::of(src.facts.id, &src.file));
             }
             Err(e) if e.raw_os_error() == Some(ERROR_NOT_SAME_DEVICE as i32) => {}
             Err(e) => return Err(move_fail(e)),
@@ -527,7 +529,7 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(
     if !plan.keep_source {
         let _ = delete_on_close(&src.file);
     }
-    Ok(id)
+    Ok(Landed { id, birth: None })
 }
 
 pub(crate) fn open_confined_for_read(

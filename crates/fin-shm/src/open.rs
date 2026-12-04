@@ -25,10 +25,10 @@ use unix as os;
 use windows as os;
 
 pub use commit::{
-    CommitCancel, CommitOptions, Expect, Removal, TempName, birth_of, commit_output,
-    commit_output_copy, commit_output_identified, commit_output_no_replace, commit_output_nonced,
-    commit_output_with, confined_entry_exists, open_confined_for_read, remove_confined,
-    remove_confined_verified, remove_matching_confined, sweep_export_temporaries,
+    CommitCancel, CommitOptions, Expect, Landed, Removal, TempName, birth_of, commit_output,
+    commit_output_copy, commit_output_identified, commit_output_landed, commit_output_no_replace,
+    commit_output_nonced, commit_output_with, confined_entry_exists, open_confined_for_read,
+    remove_confined, remove_confined_verified, remove_matching_confined, sweep_export_temporaries,
 };
 pub(crate) use commit::{Plan, copy_exact, is_temp_name_for, record_temp, temp_name};
 pub use input::{read_checked, write_input_from};
@@ -78,6 +78,12 @@ pub(crate) struct Opened {
 /// Refusals are `SHM_REFUSED {file, reason}` ([`Reason`]).
 pub fn checked_open(path: &Path, cap: u64) -> Result<File, CoreError> {
     open_checked(path, cap, Mode::Read).map(|o| o.file)
+}
+
+/// `file`'s identity as every check here reads it (`(dev, ino)`; Windows: the volume serial and
+/// the file id), or `None` when it cannot be read.
+pub fn identity_of(file: &File) -> Option<(u64, u64)> {
+    os::facts(file).ok().map(|f| f.id)
 }
 
 pub(crate) fn open_checked(path: &Path, cap: u64, mode: Mode) -> Result<Opened, CoreError> {

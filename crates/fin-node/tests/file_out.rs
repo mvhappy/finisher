@@ -15,7 +15,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use fin_plugin_api::protocol::FileOutput;
-use out::{check_outputs, file_is, file_matches};
+use out::{Held, check_outputs, file_is, file_matches};
 
 const VTT: &str = "WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n";
 
@@ -184,15 +184,67 @@ fn staged_file_matches_only_its_checked_bytes() {
     let staged = f.out.parent().unwrap().join(".staged.vtt");
     fs::write(&staged, VTT).unwrap();
     let hash = blake3::hash(VTT.as_bytes()).to_hex().to_string();
-    assert!(file_matches(&staged, VTT.len() as u64, &hash).unwrap());
+    let none = Held::default();
+    assert!(file_matches(&staged, VTT.len() as u64, &hash, &none).unwrap());
     // Other bytes of the same size, another size, a missing file.
     let other = blake3::hash(b"x").to_hex().to_string();
-    assert!(!file_matches(&staged, VTT.len() as u64, &other).unwrap());
-    assert!(!file_matches(&staged, VTT.len() as u64 - 1, &hash).unwrap());
-    assert!(!file_matches(&f.out.join("gone.vtt"), 1, &hash).unwrap());
+    assert!(!file_matches(&staged, VTT.len() as u64, &other, &none).unwrap());
+    assert!(!file_matches(&staged, VTT.len() as u64 - 1, &hash, &none).unwrap());
+    assert!(!file_matches(&f.out.join("gone.vtt"), 1, &hash, &none).unwrap());
     // A second link to it is not the file that was checked.
     fs::hard_link(&staged, f.out.parent().unwrap().join("again.vtt")).unwrap();
-    assert!(!file_matches(&staged, VTT.len() as u64, &hash).unwrap());
+    assert!(!file_matches(&staged, VTT.len() as u64, &hash, &none).unwrap());
+}
+
+#[test]
+fn a_file_matches_only_with_the_identity_and_birth_it_is_held_to() {
+    // Its identity and birth read from the handle hashed (#942 review round 5).
+    let f = fx();
+    let staged = f.out.parent().unwrap().join(".staged.vtt");
+    fs::write(&staged, VTT).unwrap();
+    let hash = blake3::hash(VTT.as_bytes()).to_hex().to_string();
+    let file = fs::File::open(&staged).unwrap();
+    let id = fin_shm::identity_of(&file).unwrap();
+    let birth = fin_shm::birth_of(&file);
+    let n = VTT.len() as u64;
+    assert!(
+        file_matches(
+            &staged,
+            n,
+            &hash,
+            &Held {
+                id: Some(id),
+                birth
+            }
+        )
+        .unwrap()
+    );
+    assert!(
+        !file_matches(
+            &staged,
+            n,
+            &hash,
+            &Held {
+                id: Some((id.0, id.1 + 1)),
+                birth: None
+            }
+        )
+        .unwrap()
+    );
+    if let Some(b) = birth {
+        assert!(
+            !file_matches(
+                &staged,
+                n,
+                &hash,
+                &Held {
+                    id: Some(id),
+                    birth: Some(b + 1)
+                }
+            )
+            .unwrap()
+        );
+    }
 }
 
 #[test]

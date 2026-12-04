@@ -20,7 +20,7 @@ import type { KindSpec } from "../src/jobs/kinds.ts";
 import { FILE_KIND, type FileOutputCtx, fileKind } from "../src/jobs/kinds/plugin.file.ts";
 import { readExportRecord } from "../src/media/destination.ts";
 import { sweepExportTemporaries } from "../src/media/export-sweep.ts";
-import { ORIGINAL_FS } from "../src/media/original-fs.ts";
+import { ORIGINAL_FS, OriginalFs } from "../src/media/original-fs.ts";
 import { type ExportHooks, PLACED, type PlacedEntry } from "../src/plugins/files/export.ts";
 import { makeFileRun } from "../src/plugins/files/run.ts";
 import { LOCAL } from "../src/principal.ts";
@@ -64,7 +64,7 @@ interface Rig {
   jobDir(job: JobView): string;
   ls(rel: string): string[];
   /** The next server: the sweep, then an engine that recovers the job; answers the job's end. */
-  restart(job: JobView, opts?: { readonly manifest?: false }): Promise<{ end: JobView; swept: string[]; left: string[] }>;
+  restart(job: JobView, opts?: { readonly manifest?: false; readonly afterSweep?: () => Promise<void>; readonly ownLimiter?: true }): Promise<{ end: JobView; swept: string[]; left: string[] }>;
 }
 
 async function rig(): Promise<Rig> {
@@ -102,7 +102,11 @@ async function rig(): Promise<Rig> {
     async restart(job, opts = {}) {
       await crashColdRig(cold);
       const left: string[] = [];
-      const swept = await sweepExportTemporaries(cold.serverData, () => false, { left: (p) => left.push(p) });
+      // `ownLimiter`: the sweep's next server is a new process, with a limiter of its own, so a
+      // call the stopped one still runs in this process (a copy asleep in its throttle) holds no
+      // place of it.
+      const swept = await sweepExportTemporaries(cold.serverData, () => false, { left: (p) => left.push(p), ...(opts.ownLimiter === true ? { fs: new OriginalFs() } : {}) });
+      await opts.afterSweep?.();
       let again: ReturnType<typeof makeFileRun> | undefined;
       let ready!: (r: ReturnType<typeof makeFileRun>) => void;
       const made = new Promise<ReturnType<typeof makeFileRun>>((r) => (ready = r));
@@ -135,16 +139,26 @@ function holdAt(r: Rig, which: "moving" | "moved", at: (step: "stage" | "place",
 
 /** Whether this file system keeps birth times (where it does not, an identity, size and hash are the evidence). */
 const BIRTH = statSync(tmpdir(), { bigint: true }).birthtimeNs > 0n;
+// The birth-time test is skipped where the temp folder keeps none: said, never silent (#942 review round 5).
+if (!BIRTH) console.warn(`plugin-file-export-restart: ${tmpdir()} keeps no birth times; the birth-time rollback test is skipped`);
 
 /**
  * Makes the place of `path` stuck in the process's limiter (a call under it that does not return)
  * until the test ends: then the call returns and frees its place in the limiter's lane, which
  * every later test of this file shares.
  */
-const stick = (path: string) => {
+const stick = (path: string): (() => void) => {
   let release: (() => void) | undefined;
   void ORIGINAL_FS.call(path, () => new Promise<void>((r) => (release = r)), { deadlineMs: 50 }).catch(() => undefined);
   cleanups.push(() => release?.());
+  return () => release?.();
+};
+
+/** `stick(path)`, once the limiter took its place for stuck: the stuck call's release. */
+const stuckAt = async (path: string): Promise<() => void> => {
+  const release = stick(path);
+  await until(() => ORIGINAL_FS.stuck().some((x) => x.mount === ORIGINAL_FS.placeOf(path)), LONG / 4);
+  return release;
 };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -154,24 +168,25 @@ const COPY_MS = 2500;
 /**
  * Starts an export of `subs.vtt` whose stage copy is throttled, and stops it once the copy made
  * its temporary and recorded its identity (`tempRecordOf`): the job and the temporary's path.
+ * Every copy stays throttled until the caller's restart answered (`unthrottle`), or the test
+ * ends: the record is written before the copy reads the throttle, so lifting it at once could let
+ * this copy finish before the crash (#942 review round 5).
  */
 async function midCopy(r: Rig): Promise<{ job: JobView; temp: string }> {
   const temps = join(r.cold.serverData, "media", "export-temps");
   testHooks!.commitThrottle(Math.ceil((VTT.length * 1000) / COPY_MS));
-  let nonce: string;
-  try {
-    void r.start(files("subs.vtt"));
-    nonce = await until(() => (existsSync(temps) ? readdirSync(temps).find((n) => /^[0-9]+$/u.test(n)) : undefined), LONG / 4);
-  } finally {
-    // The copy asleep now keeps its pace; every later copy is unthrottled.
-    testHooks!.commitThrottle(0);
-  }
+  cleanups.push(unthrottle);
+  void r.start(files("subs.vtt"));
+  const nonce = await until(() => (existsSync(temps) ? readdirSync(temps).find((n) => /^[0-9]+$/u.test(n)) : undefined), LONG / 4);
   const job = r.job();
   const stage = placed(r, job)["subs.vtt"]!.stage;
   const temp = join(dirname(stage), `.${basename(stage)}.fin-shm-${process.pid}-${nonce}.tmp`);
   expect(existsSync(temp)).toBe(true);
   return { job, temp };
 }
+
+/** Every later copy unthrottled (`midCopy`). */
+const unthrottle = () => testHooks!.commitThrottle(0);
 
 const placed = (r: Rig, job: JobView): Record<string, PlacedEntry> => (JSON.parse(readFileSync(join(r.jobDir(job), PLACED), "utf8")) as { files: Record<string, PlacedEntry> }).files;
 
@@ -242,7 +257,8 @@ describe("a file export across a restart", () => {
       // A real copy, stopped while its temporary exists: the native move made it exclusively and
       // recorded its identity before writing (#942 review round 4).
       const { job, temp } = await midCopy(r);
-      const { end, swept } = await r.restart(job);
+      const { end, swept } = await r.restart(job, { ownLimiter: true });
+      unthrottle();
       expect(swept).toContain(temp);
       expect(end).toMatchObject({ state: "succeeded" });
       // The stopped copy wakes, fails (cancelled), and leaves nothing either.
@@ -262,7 +278,8 @@ describe("a file export across a restart", () => {
       writeFileSync(`${temp}.theirs`, "someone else's");
       renameSync(`${temp}.theirs`, temp);
       const theirs = idOf(temp);
-      const { end, swept, left } = await r.restart(job);
+      const { end, swept, left } = await r.restart(job, { ownLimiter: true });
+      unthrottle();
       expect(swept).not.toContain(temp);
       expect(left).toContain(temp);
       expect(end).toMatchObject({ state: "succeeded" });
@@ -351,6 +368,67 @@ describe("a file export across a restart", () => {
   );
 
   test(
+    "a_stuck_destination_after_a_clean_sweep_still_keeps_a_removal_record_for_each_file_of_the_earlier_run",
+    async () => {
+      for (const at of ["placed", "renamedUnrecorded"] as const) {
+        const r = await rig();
+        const held = at === "placed" ? holdAt(r, "moving", (step, to) => step === "place" && basename(to) === "b.vtt") : holdAt(r, "moved", (step, to) => step === "place" && basename(to) === "a.vtt");
+        void r.start(files("a.vtt", "b.vtt"));
+        await held;
+        const job = r.job();
+        const record = placed(r, job);
+        // The next start's sweep runs on a folder that answers, and settles the earlier run's
+        // stage entries (b.vtt's stage removed, a.vtt's gone by its rename); only then does the
+        // folder stop answering, so the re-run cannot resolve its destination (#942 review round
+        // 5). Its undo still knows the folder the earlier run walked (`placed.json`), and keeps a
+        // removal record of a.vtt for the start after.
+        const { end, swept } = await r.restart(job, { afterSweep: async () => void (await stuckAt(r.dir)) });
+        expect(swept, at).toContain(record["b.vtt"]!.stage);
+        expect(end, at).toMatchObject({ state: "failed", error: { code: "MEDIA_BUSY" } });
+        const pending = (await readExportRecord(r.cold.serverData)).filter((e) => e.job.startsWith(`${job.id}:remove:`));
+        const a = join(r.dir, EXPORTS, "a.vtt");
+        expect(
+          pending.filter((e) => e.path === a).map((e) => e.id),
+          at,
+        ).toEqual([record["a.vtt"]!.stagedId]);
+        await closeColdRigs();
+        for (const c of cleanups.splice(0).reverse()) await c();
+      }
+    },
+    LONG * 2,
+  );
+
+  test(
+    "a_failure_right_after_the_stage_move_leaves_the_stage_to_the_undo_and_the_sweep",
+    async () => {
+      const r = await rig();
+      // Right after the stage's move its folder stops answering (#942 review round 5): the move's
+      // identity and birth are recorded before any other call there, so the undo records the
+      // stage's removal and the next start's sweep, once the folder answers, removes it.
+      let stage = "";
+      let release: (() => void) | undefined;
+      r.hooks.moved = async (step, to) => {
+        if (step !== "stage") return;
+        stage = to;
+        release = await stuckAt(r.dir);
+      };
+      const exit = await r.start(files("subs.vtt"));
+      expect(Exit.isFailure(exit)).toBe(true);
+      const job = r.job();
+      await until(() => !existsSync(r.jobDir(job)), LONG / 4);
+      const mine = idOf(stage);
+      const pending = (await readExportRecord(r.cold.serverData)).filter((e) => e.job.startsWith(`${job.id}:remove:`));
+      expect(pending.filter((e) => e.path === stage).map((e) => e.id)).toEqual([mine]);
+      release!();
+      await until(() => !ORIGINAL_FS.stuck().some((x) => x.mount === ORIGINAL_FS.placeOf(r.dir)), LONG / 4);
+      const swept = await sweepExportTemporaries(r.cold.serverData, () => false);
+      expect(swept).toContain(stage);
+      expect(r.ls(EXPORTS)).toEqual([]);
+    },
+    LONG,
+  );
+
+  test(
     "a_re_run_whose_command_is_gone_still_undoes_the_earlier_run",
     async () => {
       const r = await rig();
@@ -393,6 +471,11 @@ describe("a file export across a restart", () => {
     },
     LONG,
   );
+
+  // CI's hosts (Linux ext4 and tmpfs, macOS APFS, Windows NTFS) keep birth times: the test below must run there.
+  test.runIf(process.env.CI !== undefined)("ci_hosts_keep_birth_times", () => {
+    expect(BIRTH).toBe(true);
+  });
 
   test.skipIf(!BIRTH)(
     "rollback_never_removes_an_identical_copy_that_reused_the_placed_identity",

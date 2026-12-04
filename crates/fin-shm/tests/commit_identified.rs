@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 
 use fin_core::CoreError;
 use fin_shm::{
-    CommitOptions, Expect, commit_output_identified, remove_confined, remove_matching_confined,
+    CommitOptions, Expect, birth_of, commit_output_identified, commit_output_landed,
+    remove_confined, remove_matching_confined,
 };
 
 const CAP: u64 = 1 << 20;
@@ -288,4 +289,38 @@ fn confined_walk_passes_search_only_folders() {
     std::fs::set_permissions(&x, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(swept.unwrap(), vec![std::ffi::OsString::from(".a.tmp")]);
     assert_eq!(moved.unwrap(), id(&y.join("a.vtt")));
+}
+
+#[test]
+fn a_landed_commit_answers_the_birth_of_the_file_now_at_the_destination() {
+    // Read from the handle moved or written once the move is made (#942 review round 5: a rename
+    // may change a creation time, NTFS tunnelling), for a rename and for a copy alike.
+    let t = tree();
+    for copy in [false, true] {
+        let from = output(&t, &format!("a-{copy}.vtt"), b"WEBVTT\n");
+        let to = t.root.join(format!("a-{copy}.vtt"));
+        let landed =
+            commit_output_landed(&from, &to, CAP, &opts(&t.root, copy), copy, None, None).unwrap();
+        assert_eq!(landed.id, id(&to), "copy: {copy}");
+        let now = birth_of(&std::fs::File::open(&to).unwrap());
+        assert_eq!(landed.birth, now, "copy: {copy}");
+    }
+}
+
+#[test]
+fn a_removal_in_a_folder_that_cannot_be_listed_is_made() {
+    use std::os::unix::fs::PermissionsExt;
+    // A folder this process may write and search but not list (0o300): its sync cannot reopen it
+    // for reading, which is no failure of the removal (#942 review round 5).
+    let t = tree();
+    let x = t.root.join("x");
+    std::fs::create_dir(&x).unwrap();
+    let file = x.join("a.vtt");
+    std::fs::write(&file, b"WEBVTT\n").unwrap();
+    let mine = id(&file);
+    std::fs::set_permissions(&x, std::fs::Permissions::from_mode(0o300)).unwrap();
+    let removed = remove_confined(&t.root, Some(id(&t.root)), &file, mine);
+    std::fs::set_permissions(&x, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(removed.unwrap());
+    assert!(!file.exists());
 }

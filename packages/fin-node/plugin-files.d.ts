@@ -31,10 +31,17 @@ export declare function pluginFileOutputs(outDir: string, files: ReadonlyArray<F
 /**
  * Whether `path` (absolute, canonical) is, by fin-shm's rule 1 (no link at any component, a
  * regular file with one link), a file of exactly `bytes` bytes with BLAKE3 `blake3`: an export's
- * staged copy held to the output that was checked (8L Task 6 review). Missing or breaking the rule:
- * `false`. Rejects `IO_ERROR`.
+ * staged copy held to the output that was checked (8L Task 6 review); with `held`, also of
+ * identity `held.id` and, with `held.birth`, of that birth time, all read from the one handle
+ * hashed (#942 review round 5). Missing or breaking the rule: `false`. Rejects `IO_ERROR`.
  */
-export declare function pluginFileMatches(path: string, bytes: number, blake3: string): Promise<boolean>;
+export declare function pluginFileMatches(path: string, bytes: number, blake3: string, held?: { readonly id: string; readonly birth?: string }): Promise<boolean>;
+
+/** What `pluginFileMove` placed: the identity (`"<dev>:<ino>"`) and birth time (nanoseconds since the epoch, decimal, where the file system keeps one) of the file now at its destination. */
+export interface FileLanded {
+  readonly id: string;
+  readonly birth?: string;
+}
 
 /** How `pluginFileMove` moves: confined to `root` (identity `rootId`, `"<dev>:<ino>"`), never over a file. */
 export interface PluginFileMoveOptions {
@@ -69,11 +76,13 @@ export interface PluginFileMoveOptions {
  * Moves `from` (absolute; no link at any component) to `to` (absolute, below `options.root`) by
  * fin-shm's confined, no-replace commit (8L Task 6 review): `to`'s folder reached from the root's
  * handle one component at a time without following a link (missing folders made there), the
- * move relative to the folder walked. Resolves the identity (`"<dev>:<ino>"`) of the file now at
- * `to`, from the handle moved or written, never from `to`'s path. Rejects `SHM_REFUSED {reason}`:
+ * move relative to the folder walked. Resolves what landed (`FileLanded`): the identity of the
+ * file now at `to` and its birth time, both from the handle moved or written, read after the move
+ * (a rename can change a creation time: NTFS tunnelling, #942 review round 5), never from `to`'s
+ * path. Rejects `SHM_REFUSED {reason}`:
  * `exists`, `escapes`, `changed`, `noSpace`, `cancelled`, …
  */
-export declare function pluginFileMove(from: string, to: string, cap: number, options: PluginFileMoveOptions, cancel?: CommitCancel | null): Promise<string>;
+export declare function pluginFileMove(from: string, to: string, cap: number, options: PluginFileMoveOptions, cancel?: CommitCancel | null): Promise<FileLanded>;
 
 /**
  * Removes `path` (absolute, below `root` of identity `rootId`) if it is still the file of

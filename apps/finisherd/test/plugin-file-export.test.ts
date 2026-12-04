@@ -20,7 +20,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import { authorOf } from "../src/chain/policy.ts";
 import type { KindSpec } from "../src/jobs/kinds.ts";
 import { FILE_KIND, type FileOutputCtx, fileKind } from "../src/jobs/kinds/plugin.file.ts";
-import { testHooks } from "@finisher/fin-node";
+import { pluginFileMove, testHooks } from "@finisher/fin-node";
 import { readExportRecord, recordExport } from "../src/media/destination.ts";
 import { sweepExportTemporaries } from "../src/media/export-sweep.ts";
 import { type ExportHooks, type ExportTarget, exportTarget, isShortName, PLACED, type PlacedEntry, shortNameIn } from "../src/plugins/files/export.ts";
@@ -471,11 +471,13 @@ describe("plugin.file export", () => {
       const copied = await direct(r, "01jobcopied000000000000000");
       expect(Exit.isFailure(await copied.call(false))).toBe(true);
       await restart(r);
-      // The copy is a new identity the crash left unrecorded: its bytes prove nothing (a file
-      // that was there first may share them, #942 review round 2), so it is left as a file of
-      // unknown owner, never answered or removed, and the re-run places the file anew.
-      expect(value(await copied.call(true)).files[0]?.placed).toEqual(placedAt(`${EXPORTS}/subs-3.vtt`));
-      expect(r.ls(EXPORTS)).toEqual(["subs-1.vtt", "subs-2.vtt", "subs-3.vtt", "subs.vtt"]);
+      // The copy is a new identity the crash left unrecorded in `placed.json`: its bytes alone
+      // prove nothing (a file that was there first may share them, #942 review round 2), but it is
+      // the copy's temporary renamed, whose identity the native move recorded before writing it,
+      // so the next start's sweep removes it by that identity and the checked bytes (round 5) and
+      // the re-run places the file anew at the freed name.
+      expect(value(await copied.call(true)).files[0]?.placed).toEqual(placedAt(`${EXPORTS}/subs-2.vtt`));
+      expect(r.ls(EXPORTS)).toEqual(["subs-1.vtt", "subs-2.vtt", "subs.vtt"]);
     },
     LONG,
   );
@@ -888,6 +890,29 @@ describe("plugin.file export", () => {
       symlinkSync("a\\b", join(r.dir, "deliver"));
       expect(value(await r.run(subs(), "deliver")).files[0]?.placed).toEqual(placedAt("a\\b/subs.vtt"));
       expect(readFileSync(join(r.dir, "a\\b", "subs.vtt"), "utf8")).toBe(VTT);
+    },
+    LONG,
+  );
+
+  test(
+    "the_native_move_answers_the_identity_and_birth_of_the_file_it_placed",
+    async () => {
+      // A rename can give a file another creation time (NTFS tunnelling: a name removed in the
+      // same folder within ~15 s hands its creation time on to the next file there), so the move
+      // answers the birth time read from the handle moved or written after the move, never the
+      // stage's (#942 review round 5).
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), "fin-file-move-")));
+      cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+      const facts = (path: string) => lstatSync(path, { bigint: true });
+      const rootId = `${facts(dir).dev}:${facts(dir).ino}`;
+      for (const copy of [false, true]) {
+        const from = join(dir, `from-${copy}`);
+        writeFileSync(from, VTT);
+        const to = join(dir, `to-${copy}.vtt`);
+        const landed = await pluginFileMove(from, to, VTT.length, { copy, keepSource: copy, publicMode: false, root: dir, rootId });
+        const st = facts(to);
+        expect(landed, String(copy)).toEqual({ id: `${st.dev}:${st.ino}`, ...(st.birthtimeNs > 0n ? { birth: String(st.birthtimeNs) } : {}) });
+      }
     },
     LONG,
   );

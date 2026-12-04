@@ -17,12 +17,12 @@ export async function pluginFileOutputs(outDir, files, produces, placed = []) {
   return JSON.parse(await call(native.pluginFileOutputs(outDir, JSON.stringify(files), [...produces], [...placed])));
 }
 
-/** Whether `path` is, by fin-shm's rule 1, exactly `bytes` with BLAKE3 `blake3`; see `plugin-files.d.ts`. */
-export async function pluginFileMatches(path, bytes, blake3) {
-  return JSON.parse(await call(native.pluginFileMatches(path, bytes, blake3)));
+/** Whether `path` is, by fin-shm's rule 1, exactly `bytes` with BLAKE3 `blake3` (and `held`'s identity and birth); see `plugin-files.d.ts`. */
+export async function pluginFileMatches(path, bytes, blake3, held) {
+  return JSON.parse(await call(sync(() => native.pluginFileMatches(path, bytes, blake3, held?.id ?? null, held?.birth ?? null))));
 }
 
-/** A confined, no-replace move answering the moved file's identity; see `plugin-files.d.ts`. */
+/** A confined, no-replace move answering the moved file's identity and birth; see `plugin-files.d.ts`. */
 export async function pluginFileMove(from, to, cap, options, cancel) {
   return JSON.parse(await call(sync(() => native.pluginFileMove(from, to, cap, options, cancel ?? null))));
 }

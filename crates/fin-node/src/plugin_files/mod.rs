@@ -49,6 +49,8 @@ pub enum PluginFileCall {
         path: PathBuf,
         bytes: u64,
         blake3: String,
+        /// The identity and birth time the file must have, read from the handle hashed.
+        expect: out::Held,
     },
     Move(Box<MoveCall>),
     Remove {
@@ -85,7 +87,7 @@ pub struct MoveCall {
 }
 
 impl MoveCall {
-    fn run(&self) -> std::result::Result<(u64, u64), CoreError> {
+    fn run(&self) -> std::result::Result<fin_shm::Landed, CoreError> {
         let opts = fin_shm::CommitOptions {
             copy: self.copy,
             replace: false,
@@ -96,7 +98,7 @@ impl MoveCall {
         };
         #[cfg(feature = "test-hooks")]
         fin_shm::hooks::force_link_fallback(self.link_fallback);
-        let moved = fin_shm::commit_output_nonced(
+        let moved = fin_shm::commit_output_landed(
             &self.from,
             &self.to,
             self.cap,
@@ -117,6 +119,24 @@ impl MoveCall {
 /// `"<dev>:<ino>"`.
 fn id_text(id: (u64, u64)) -> String {
     format!("{}:{}", id.0, id.1)
+}
+
+/// `pluginFileMove`'s answer: `{id: "<dev>:<ino>", birth?: "<ns>"}` (#942 review round 5).
+fn landed_json(l: fin_shm::Landed) -> Value {
+    let mut o = serde_json::Map::new();
+    o.insert("id".into(), Value::String(id_text(l.id)));
+    if let Some(b) = l.birth {
+        o.insert("birth".into(), Value::String(b.to_string()));
+    }
+    Value::Object(o)
+}
+
+/// A birth time (nanoseconds since the epoch, decimal digits).
+fn birth_of_text(b: &str) -> Result<u128> {
+    b.parse::<u128>()
+        .ok()
+        .filter(|_| b.bytes().all(|c| c.is_ascii_digit()))
+        .ok_or_else(|| reject(CoreError::new("INVALID_REQUEST", "birth is not a decimal")))
 }
 
 fn id_of(field: &str, s: &str) -> Result<(u64, u64)> {
@@ -172,8 +192,9 @@ impl Task for PluginFileTask {
                     path,
                     bytes,
                     blake3,
-                } => encode(&out::file_matches(path, *bytes, blake3).map_err(reject)?),
-                PluginFileCall::Move(m) => encode(&id_text(m.run().map_err(reject)?)),
+                    expect,
+                } => encode(&out::file_matches(path, *bytes, blake3, expect).map_err(reject)?),
+                PluginFileCall::Move(m) => encode(&landed_json(m.run().map_err(reject)?)),
                 PluginFileCall::Remove {
                     root,
                     root_id,
@@ -268,19 +289,32 @@ pub fn plugin_file_outputs(
 }
 
 /// Whether `path` is, by fin-shm's rule 1, a file of exactly `bytes` bytes with BLAKE3 `blake3`
-/// (`out::file_matches`): resolves `true` or `false`, or rejects `IO_ERROR`.
+/// and, with `id` (`"<dev>:<ino>"`) and `birth` (nanoseconds since the epoch, decimal), of that
+/// identity and birth time, all read from the one handle opened (`out::file_matches`, #942 review
+/// round 5): resolves `true` or `false`, or rejects `IO_ERROR`.
 #[napi(catch_unwind)]
-pub fn plugin_file_matches(path: String, bytes: f64, blake3: String) -> AsyncTask<PluginFileTask> {
+pub fn plugin_file_matches(
+    path: String,
+    bytes: f64,
+    blake3: String,
+    id: Option<String>,
+    birth: Option<String>,
+) -> Result<AsyncTask<PluginFileTask>> {
     let bytes = if bytes.is_finite() && bytes >= 0.0 {
         bytes as u64
     } else {
         u64::MAX
     };
-    AsyncTask::new(PluginFileTask(PluginFileCall::Matches {
+    let expect = out::Held {
+        id: id.as_deref().map(|s| id_of("id", s)).transpose()?,
+        birth: birth.as_deref().map(birth_of_text).transpose()?,
+    };
+    Ok(AsyncTask::new(PluginFileTask(PluginFileCall::Matches {
         path: path.into(),
         bytes,
         blake3,
-    }))
+        expect,
+    })))
 }
 
 /// How `pluginFileMove` moves (8L Task 6 review): always confined to `root` (its identity
@@ -305,9 +339,11 @@ pub struct PluginFileMoveOptions {
     pub temp_record: Option<String>,
 }
 
-/// Moves `from` to `to` by fin-shm's confined, no-replace commit (`commit_output_identified`):
-/// resolves the identity (`"<dev>:<ino>"`) of the file now at `to`, from the handle moved or
-/// written; rejects `SHM_REFUSED {reason}` (`exists`, `escapes`, `changed`, `noSpace`, …).
+/// Moves `from` to `to` by fin-shm's confined, no-replace commit (`commit_output_landed`):
+/// resolves `{id, birth?}`, the identity (`"<dev>:<ino>"`) and birth time (nanoseconds since the
+/// epoch, decimal, where the file system keeps one) of the file now at `to`, both from the handle
+/// moved or written, read after the move; rejects `SHM_REFUSED {reason}` (`exists`, `escapes`,
+/// `changed`, `noSpace`, …).
 #[napi(catch_unwind)]
 pub fn plugin_file_move(
     from: String,
@@ -384,15 +420,7 @@ pub fn plugin_file_remove(
     blake3: Option<String>,
     birth: Option<String>,
 ) -> Result<AsyncTask<PluginFileTask>> {
-    let birth = birth
-        .as_deref()
-        .map(|b| {
-            b.parse::<u128>()
-                .ok()
-                .filter(|_| b.bytes().all(|c| c.is_ascii_digit()))
-                .ok_or_else(|| reject(CoreError::new("INVALID_REQUEST", "birth is not a decimal")))
-        })
-        .transpose()?;
+    let birth = birth.as_deref().map(birth_of_text).transpose()?;
     let evidence = match (bytes, blake3) {
         (Some(b), Some(h)) if b.is_finite() && b >= 0.0 => Some((b as u64, h)),
         (None, None) => None,

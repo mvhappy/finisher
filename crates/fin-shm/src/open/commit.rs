@@ -164,6 +164,41 @@ pub fn commit_output_nonced(
     expect: Option<Expect>,
     temp: Option<TempName<'_>>,
 ) -> Result<(u64, u64), CoreError> {
+    commit_output_landed(from, to, cap, opts, keep_source, expect, temp).map(|l| l.id)
+}
+
+/// What a commit placed at its destination: the file's identity and its birth time ([`birth_of`]),
+/// both read from the handle moved or written once the move is made, never from the destination's
+/// path. A rename may change a file's creation time (NTFS and FAT tunnelling: a name removed from
+/// a folder within about 15 s hands its creation time on to the next file given that name there),
+/// so the birth is the moved file's own, read after the move (#942 review round 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Landed {
+    pub id: (u64, u64),
+    pub birth: Option<u128>,
+}
+
+impl Landed {
+    /// `id`'s, with the birth time `file` (its handle, after the move) has now.
+    pub(crate) fn of(id: (u64, u64), file: &File) -> Landed {
+        Landed {
+            id,
+            birth: birth_of(file),
+        }
+    }
+}
+
+/// [`commit_output_nonced`] answering what landed ([`Landed`]): the identity and the birth time of
+/// the file now at `to`, so a caller records both straight from the move (#942 review round 5).
+pub fn commit_output_landed(
+    from: &Path,
+    to: &Path,
+    cap: u64,
+    opts: &CommitOptions,
+    keep_source: bool,
+    expect: Option<Expect>,
+    temp: Option<TempName<'_>>,
+) -> Result<Landed, CoreError> {
     let plan = Plan {
         copy: opts.copy || (opts.public_mode && cfg!(windows)),
         replace: opts.replace,
@@ -311,7 +346,7 @@ fn commit(
     cap: u64,
     plan: &Plan,
     expect: Option<Expect>,
-) -> Result<(u64, u64), CoreError> {
+) -> Result<Landed, CoreError> {
     // A copy reads a file a writer may hold open (Windows: `Commit` refuses that as `busy`), and
     // on Windows needs `DELETE` to remove it once copied: a public-mode commit there always
     // copies, and without it the job's file stayed behind (#489).

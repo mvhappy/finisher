@@ -146,11 +146,12 @@ export function dropExports(serverData: string, gone: (e: ExportRecordEntry) => 
 }
 
 /**
- * A file export's pending removal (`<job>:remove:<i>`, #942 review rounds 3-4): never settled (so
- * never pruned), whatever its job's state; only dropped once the removal settles (removed, gone, or
+ * A file export's pending removal (`<job>:remove:<i>`, #942 review rounds 3-4; a move that landed
+ * after its call was refused, `<job>:late:<stage|place>:<i>`, round 5): never settled (so never
+ * pruned), whatever its job's state; only dropped once the removal settles (removed, gone, or
  * another file's), by the export's undo or the start-up sweep.
  */
-export const isPendingRemoval = (job: string): boolean => /:remove:[0-9]+$/u.test(job);
+export const isPendingRemoval = (job: string): boolean => /:(?:remove|late:(?:stage|place)):[0-9]+$/u.test(job);
 
 /** Marks the entries whose job `ended` says has ended (it can run no hook again): prunable from then on. A pending removal is never marked. */
 export function settleExports(serverData: string, ended: (job: string) => boolean): Promise<void> {

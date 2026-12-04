@@ -76,16 +76,27 @@
 //      know the name before then, the copy's own temporary is named with the same nonce
 //      (`.<stage>.fin-shm-<pid>-<nonce>.tmp`, made exclusively) and its identity recorded by the
 //      native move before anything is written to it (`tempRecordOf`), and the start-up sweep
-//      removes that temporary only while it is that file (round 4). After the move the entry names
-//      the stage by the identity of the handle written, its birth time and the checked size and
-//      hash: the sweep removes it only while it is that file with that content
-//      (`pluginFileRemove`), never by its name.
+//      removes that temporary only while it is that file (round 4), and, once it is gone (renamed
+//      to the stage), the stage only while it is that file with the checked size and hash (the
+//      registration carries them, round 5): a crash between the copy's rename and the stage's
+//      record leaves nothing unowned. The temporary's record goes only once the stage is
+//      registered, or once a failed move is known to have left no temporary. After the move the
+//      entry names the stage by the identity and birth time the move answered, read from the
+//      handle written after its rename (round 5), and the checked size and hash: the sweep removes
+//      it only while it is that file with that content (`pluginFileRemove`), never by its name.
 //    - `place`: the stage renamed, never over a file, to `<name>` (taken: `<stem>-<n>.<ext>`, n =
 //      1, 2, …; `exists` past 999); no name tried in the project's own folder is a state file's
 //      (`protected`). fin-shm opens the stage without following a link at any component and holds
 //      it to the recorded identity and size (`changed` otherwise); the placed identity is that
 //      handle's (a rename keeps it), or the copy's where the volume has no no-replace rename (its
 //      temporary named with a nonce recorded as `<job>:place:<i>`, dropped once the move is made).
+//      The placed birth time is the one the move answered, read from that handle after the move,
+//      never the stage's: a rename can change a creation time (NTFS and FAT tunnelling: a name
+//      removed from a folder within about 15 s hands its creation time on, round 5).
+//    Every move and every check of a file there runs under the originals' limiter with a read's
+//    deadline for its size (a dead mount never holds the hook); a move that answers after its call
+//    was refused records what landed for removal (`<job>:late:<step>:<i>`), which the next start's
+//    sweep removes under the same checks.
 //    Every file is staged before any is placed. An agent may edit the stage in its own folder
 //    between the moves: within the model (it could write any file there). The export is all or
 //    nothing (#942 review round 1): a terminal failure of any move, or any failure after one,
@@ -101,14 +112,17 @@
 // 5. The answer (`FileExported`) names each file as placed, relative to the project (a person's
 //    folder outside it: its file name only).
 // Replay (`FileOutputCtx.rerun`): the job directory's `placed.json` (the host's own, beside `out/`,
-// written synced, the folder too) records per file the stage name and nonce with the checked size
-// and hash before the first move, the stage's identity after it, the name tried and its copy's
+// written synced, the folder too) records the folder the moves are walked from (`root`, `rootId`:
+// an undo reaches every file even when the destination cannot be resolved again, round 5) and per
+// file the stage name and nonce with the checked size and hash before the first move, the stage's identity after it, the name tried and its copy's
 // nonce before each second move (`attempted`), and the placed identity after it. A record that
 // cannot be read whole is never taken for an empty one: the re-run places and removes nothing,
 // fails `EXPORT_DESTINATION {reason: record}` and keeps the record in the server's data
 // (`media/export-records/<job>.json`). Before anything may fail, a tried name holding its stage's
-// identity is reconciled as placed (a rename or a link keeps it), so every failure's undo reaches
-// it. A re-run answers a placed file still of its identity and checked bytes. Ownership is
+// identity, birth time and checked bytes is reconciled as placed (a rename keeps them), so every
+// failure's undo reaches it. A residual (round 5): on a file system that tunnels creation times,
+// a crash between a rename and its record can leave the placed file with another birth time than
+// the stage's; it is not provably the export's then, so it is left and told to `d.log`. A re-run answers a placed file still of its identity and checked bytes. Ownership is
 // identity, never bytes alone: a file at a tried name with the checked bytes but another identity
 // (one that was there first, or a copy the crash left unrecorded) is not the export's, and is
 // never answered nor removed. A stage is continued only while it holds its recorded identity and
@@ -117,18 +131,18 @@
 // placed.
 import { copyFile, mkdir, rm } from "node:fs/promises";
 import { hostname } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import type { ExportFile, FileExported, FileOutput, FilePlaced } from "@finisher/core-types";
-import { CommitCancel, pluginFileMatches, pluginFileMove, pluginFileOutputs, pluginFileRemove } from "@finisher/fin-node";
+import { CommitCancel, type FileLanded, pluginFileMatches, pluginFileMove, pluginFileOutputs, pluginFileRemove } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
 import type { FileOutputCtx } from "../../jobs/kinds/plugin.file.ts";
 import { isStateName, reportedFile } from "../../media/destination.ts";
 import { dropExports, readExportRecord, recordExport, settleExports, tempRecordOf } from "../../media/exports-record.ts";
-import { ORIGINAL_FS, readDeadlineFor } from "../../media/original-fs.ts";
-import { destinationRefused, MAX_SUFFIX, moveError, newNonce, PLACED, type PlacedEntry, type PlacedRecord, readPlaced, reasonOf, suffixed, writePlaced } from "./export-record.ts";
-import { type ExportTarget, factsOfE, targetOf, type Where, where } from "./export-where.ts";
+import { forClient, isBusy, ORIGINAL_FS, readDeadlineFor } from "../../media/original-fs.ts";
+import { destinationRefused, MAX_SUFFIX, moveError, newNonce, PLACED, type PlacedAnchor, type PlacedEntry, type PlacedRecord, readPlaced, reasonOf, suffixed, writePlaced } from "./export-record.ts";
+import { type ExportTarget, factsOf, targetOf, type Where, where } from "./export-where.ts";
 
 export { MAX_SUFFIX, PLACED, type PlacedEntry, suffixed } from "./export-record.ts";
 export { type ExportTarget, type ExportTargetRequest, exportTarget, isShortName, pluginLocal, shortNameIn, targetOf } from "./export-where.ts";
@@ -189,19 +203,29 @@ export function placeExport(d: PlaceDeps, ctx: FileOutputCtx): Effect.Effect<Fil
       d.log?.(`export ${job}: its placement record is unreadable; nothing was placed or removed, and the record is kept at ${kept}`);
       return yield* Effect.fail(destinationRefused("record", report(w.dir), { cause: "unreadable" }));
     }
-    const record: PlacedRecord = read;
-    const save = Effect.tryPromise({ try: () => writePlaced(recordPath, record), catch: toFinError });
+    const record: PlacedRecord = read.files;
+    // Saved with every entry, before any move (#942 review round 5): what an undo walks from when
+    // the destination cannot be resolved again.
+    const anchor: PlacedAnchor = { walkRoot: w.walkRoot, walkRootId: w.walkRootId };
+    const save = Effect.tryPromise({ try: () => writePlaced(recordPath, record, anchor), catch: toFinError });
     const cleanUp = undoAll(d, w, job, record, save);
     // Before anything else may fail (#942 review round 3): a tried name that holds its stage's
-    // identity is the export's (a rename or a link keeps it), so a clean-up removes it. Its own
-    // failure (a busy destination) is within the undo's reach too (round 4).
+    // identity, birth time and checked bytes is the export's (a rename keeps them), so a clean-up
+    // removes it. Its own failure (a busy destination) is within the undo's reach too (round 4).
     const reconcile = Effect.gen(function* () {
       let reconciled = false;
       for (const [name, e] of Object.entries(record)) {
         if (e.placed !== undefined || e.attempted !== true || e.candidate === undefined || e.stagedId === undefined) continue;
-        const at = yield* factsOfE(e.candidate);
-        if (at?.id !== e.stagedId || (e.stagedBirth !== undefined && at.birth !== e.stagedBirth)) continue;
-        record[name] = { ...e, placed: { path: e.candidate, id: e.stagedId, ...(e.stagedBirth === undefined ? {} : { birth: e.stagedBirth }) } };
+        const staged = { id: e.stagedId, ...(e.stagedBirth === undefined ? {} : { birth: e.stagedBirth }) };
+        if (!(yield* holds(e.candidate, e, staged))) {
+          // A rename can change a creation time (tunnelling): its identity and bytes alone never
+          // make it the export's, but it is told (module docs, Replay).
+          if (e.stagedBirth !== undefined && (yield* holds(e.candidate, e, { id: e.stagedId }))) {
+            d.log?.(`export ${job}: left ${e.candidate}: it has the identity and bytes of the file the export staged but another birth time, so it is not provably the export's`);
+          }
+          continue;
+        }
+        record[name] = { ...e, placed: { path: e.candidate, ...staged } };
         reconciled = true;
       }
       if (reconciled) yield* save;
@@ -215,23 +239,42 @@ export function placeExport(d: PlaceDeps, ctx: FileOutputCtx): Effect.Effect<Fil
   });
 }
 
-/** The folder an undo's removals are confined to (`Where`'s, or the one the moves were registered under). */
-type Anchor = Pick<Where, "walkRoot" | "walkRootId">;
+/** The folder an undo's removals are confined to (`Where`'s, or the one `placed.json` recorded). */
+type Anchor = PlacedAnchor;
 
 /**
- * The undo when the destination cannot be resolved now (#942 review round 4): from the folder the
- * earlier run's moves were registered under in the server's `exports.json` (`<job>:stage:<i>`),
- * under the same checks; nothing when no move was registered or the record cannot be read (the
- * corrupt record is reported by the re-run that can resolve its destination).
+ * Whether `path` is the regular file of `held`'s identity (and birth time, when given) with `e`'s
+ * checked size and hash, all read from one handle (`pluginFileMatches`, #942 review round 5),
+ * under the originals' limiter with a read's deadline: its refusal (a busy or stuck place) is a
+ * typed failure, so a caller's undo still runs; any other error is `false`.
+ */
+function holds(path: string, e: PlacedEntry, held: { readonly id: string; readonly birth?: string }): Effect.Effect<boolean, FinError> {
+  return Effect.tryPromise({
+    try: () => ORIGINAL_FS.call(dirname(path), () => pluginFileMatches(path, e.bytes, e.blake3, held).catch(() => false), { kind: "read", deadlineMs: readDeadlineFor(e.bytes) }),
+    catch: (x) => toFinError(forClient(x)),
+  });
+}
+
+/**
+ * The undo when the destination cannot be resolved now (#942 review rounds 4-5): from the folder
+ * `placed.json` recorded the moves under (a record of an earlier build without one: the folder its
+ * moves were registered under in the server's `exports.json`, while a `<job>:stage:<i>` entry is
+ * left), under the same checks; nothing when no move was recorded or the record cannot be read
+ * (the corrupt record is reported by the re-run that can resolve its destination).
  */
 function undoRecorded(d: PlaceDeps, job: string, recordPath: string): Effect.Effect<void> {
   return Effect.gen(function* () {
-    const record = yield* Effect.promise(() => readPlaced(recordPath));
-    if (record === undefined || Object.keys(record).length === 0) return;
-    const entries = yield* Effect.promise(() => readExportRecord(d.serverData).catch(() => []));
-    const at = entries.find((x) => x.job.startsWith(`${job}:stage:`) && x.root !== undefined && x.rootId !== undefined);
-    if (at === undefined) return;
-    yield* undoAll(d, { walkRoot: at.root!, walkRootId: at.rootId! }, job, record, Effect.tryPromise({ try: () => writePlaced(recordPath, record), catch: toFinError }));
+    const read = yield* Effect.promise(() => readPlaced(recordPath));
+    if (read === undefined || Object.keys(read.files).length === 0) return;
+    let anchor = read.anchor;
+    if (anchor === undefined) {
+      const entries = yield* Effect.promise(() => readExportRecord(d.serverData).catch(() => []));
+      const at = entries.find((x) => x.job.startsWith(`${job}:stage:`) && x.root !== undefined && x.rootId !== undefined);
+      if (at === undefined) return;
+      anchor = { walkRoot: at.root!, walkRootId: at.rootId! };
+    }
+    const at = anchor;
+    yield* undoAll(d, at, job, read.files, Effect.tryPromise({ try: () => writePlaced(recordPath, read.files, at), catch: toFinError }));
   });
 }
 
@@ -301,8 +344,21 @@ function placeAll(d: PlaceDeps, ctx: FileOutputCtx, w: Where, report: (path: str
     };
     const register = (role: string, entry: { readonly path: string; readonly nonce?: string; readonly id?: string; readonly bytes?: number; readonly blake3?: string; readonly birth?: string }) =>
       Effect.tryPromise({ try: () => recordExport(d.serverData, { job: `${job}:${role}`, host: hostname(), pid: process.pid, root: w.walkRoot, rootId: w.walkRootId, ...entry }), catch: toFinError });
-    /** One confined, no-replace move (module docs, steps 3-4): the identity now at `to`, or `undefined` when `to` exists. */
-    const move = (step: Step, from: string, to: string, f: FileOutput, nonce: string, expectId?: string): Effect.Effect<string | undefined, FinError> =>
+    /** A copy's temporary's record (`tempRecordOf`), dropped once the sweep needs it no more. */
+    const dropTemp = (nonce: string) => Effect.promise(() => rm(tempRecordOf(d.serverData, nonce), { force: true }).catch(() => undefined));
+    /**
+     * What a move landed after its call was refused (its deadline passed, #942 review round 5):
+     * recorded for removal by its identity, birth time and the entry's checked bytes, which the next
+     * start's sweep removes under the same checks; never left unrecorded.
+     */
+    const lateLanded = (step: Step, i: number, to: string, landed: FileLanded, e: PlacedEntry) =>
+      void recordExport(d.serverData, { job: `${job}:late:${step}:${i}`, path: to, host: hostname(), pid: process.pid, root: w.walkRoot, rootId: w.walkRootId, id: landed.id, bytes: e.bytes, blake3: e.blake3, ...(landed.birth === undefined ? {} : { birth: landed.birth }) }).catch(() => undefined);
+    /**
+     * One confined, no-replace move (module docs, steps 3-4), under the originals' limiter with a
+     * read's deadline for its size: what landed at `to` (its identity and birth time, from the
+     * handle after the move), or `undefined` when `to` exists.
+     */
+    const move = (step: Step, i: number, from: string, to: string, f: FileOutput, nonce: string, expectId?: string): Effect.Effect<FileLanded | undefined, FinError> =>
       Effect.gen(function* () {
         yield* hook("moving", step, to);
         const refused = d.hooks?.refuse?.(step, to);
@@ -320,15 +376,27 @@ function placeAll(d: PlaceDeps, ctx: FileOutputCtx, w: Where, report: (path: str
           ...(expectId === undefined ? {} : { expectId, expectSize: f.bytes }),
           ...(step === "place" && d.hooks?.linkFallback === true ? { linkFallback: true } : {}),
         };
-        // Once the native move has answered (its temporary moved or removed), its record goes; a
-        // stop before then keeps it for the sweep.
-        const moving = () => pluginFileMove(from, to, f.bytes, options, cancel).finally(() => rm(options.tempRecord, { force: true }).catch(() => undefined));
-        const id = yield* Effect.tryPromise({ try: moving, catch: (e) => e }).pipe(
+        const entry = record[f.name]!;
+        const moving = () =>
+          ORIGINAL_FS.call(dirname(to), () => pluginFileMove(from, to, f.bytes, options, cancel), { kind: "read", deadlineMs: readDeadlineFor(f.bytes), discard: (late) => lateLanded(step, i, to, late, entry) }).catch((e: unknown) => {
+            // Refused by the limiter: the copy stops at its next check (`discard` records it if it lands).
+            if (isBusy(e)) cancel.cancel();
+            throw forClient(e);
+          });
+        const landed = yield* Effect.tryPromise({ try: moving, catch: (e) => e }).pipe(
+          // Its temporary's record stays unless the move left none (#942 review round 5): the
+          // start-up sweep removes a temporary only by it.
+          Effect.tapError(() =>
+            Effect.promise(async () => {
+              const temp = join(dirname(to), `.${basename(to)}.fin-shm-${process.pid}-${nonce}.tmp`);
+              if ((await factsOf(temp).catch(() => null)) === undefined) await rm(options.tempRecord, { force: true }).catch(() => undefined);
+            }),
+          ),
           Effect.catch((e) => (reasonOf(e) === "exists" ? Effect.succeed(undefined) : Effect.fail(moveError(e, report(to), f.name)))),
           Effect.onInterrupt(() => Effect.sync(() => cancel.cancel())),
         );
-        if (id !== undefined) yield* hook("moved", step, to);
-        return id;
+        if (landed !== undefined) yield* hook("moved", step, to);
+        return landed;
       });
     // The outputs' check is inside the undo's reach: a re-run that finds `out/` changed after a
     // crash undoes what the earlier run placed (#942 review round 2).
@@ -339,12 +407,7 @@ function placeAll(d: PlaceDeps, ctx: FileOutputCtx, w: Where, report: (path: str
       answers[i] = { name: f.name, mediaType: f.mediaType, bytes: f.bytes, placed: report(path) };
     };
     /** Whether `path` is still the file of identity `id` (and `birth`, when recorded) with the entry's checked bytes (an identity can be reused). */
-    const still = (path: string, id: string, birth: string | undefined, e: PlacedEntry) =>
-      factsOfE(path).pipe(
-        Effect.flatMap((now) => (now?.id !== id || (birth !== undefined && now.birth !== birth) ? Effect.succeed(false) : Effect.promise(() => pluginFileMatches(path, e.bytes, e.blake3).catch(() => false)))),
-      );
-    /** The birth time at `path` while it holds `id` (the move's handle's; read by name, so held to that identity). */
-    const birthAt = (path: string, id: string) => factsOfE(path).pipe(Effect.map((at) => (at?.id === id ? at.birth : undefined)));
+    const still = (path: string, id: string, birth: string | undefined, e: PlacedEntry) => holds(path, e, { id, ...(birth === undefined ? {} : { birth }) });
     for (const [i, f] of checked.entries()) {
       const from = join(ctx.outDir, f.name);
       const old = record[f.name];
@@ -371,17 +434,20 @@ function placeAll(d: PlaceDeps, ctx: FileOutputCtx, w: Where, report: (path: str
           const stage = join(w.dir, `.${job}-${i}-${nonce}.fin-export.tmp`);
           record[f.name] = { stage, k, nonce, bytes: f.bytes, blake3: f.blake3 };
           yield* save;
-          // Its copy's temporary, by its nonce: what a crash mid-copy leaves for the start-up sweep.
-          yield* register(`stage:${i}`, { path: stage, nonce });
-          const id = yield* move("stage", from, stage, f, nonce);
-          if (id !== undefined) {
-            const birth = yield* birthAt(stage, id);
-            e = { ...record[f.name]!, stagedId: id, ...(birth === undefined ? {} : { stagedBirth: birth }) };
+          // Its copy's temporary, by its nonce, and the stage it becomes, by the temporary's
+          // recorded identity and this content: what a crash mid-move leaves for the start-up sweep.
+          yield* register(`stage:${i}`, { path: stage, nonce, bytes: f.bytes, blake3: f.blake3 });
+          const landed = yield* move("stage", i, from, stage, f, nonce);
+          if (landed !== undefined) {
+            // Its identity and birth straight from the move, before any other call (#942 review round 5).
+            const birth = landed.birth;
+            e = { ...record[f.name]!, stagedId: landed.id, ...(birth === undefined ? {} : { stagedBirth: birth }) };
             record[f.name] = e;
             yield* save;
             // Then the stage itself, by its identity, birth and content: removed by the next start's
-            // sweep if this job stops (a crash between the move and this record leaves it, of unknown owner).
-            yield* register(`stage:${i}`, { path: stage, id, bytes: f.bytes, blake3: f.blake3, ...(birth === undefined ? {} : { birth }) });
+            // sweep if this job stops; its temporary's record is needed no more.
+            yield* register(`stage:${i}`, { path: stage, id: landed.id, bytes: f.bytes, blake3: f.blake3, ...(birth === undefined ? {} : { birth }) });
+            yield* dropTemp(nonce);
           }
         }
       }
@@ -399,15 +465,15 @@ function placeAll(d: PlaceDeps, ctx: FileOutputCtx, w: Where, report: (path: str
         e = { ...e, candidate: to, attempted: true, placeNonce };
         record[f.name] = e;
         yield* save;
-        yield* register(`place:${i}`, { path: to, nonce: placeNonce });
-        const id = yield* move("place", e.stage, to, f, placeNonce, e.stagedId);
-        if (id === undefined) continue;
-        // A rename keeps the stage's birth; a copy's is its own.
-        const birth = id === e.stagedId ? e.stagedBirth : yield* birthAt(to, id);
-        record[f.name] = { ...e, placed: { path: to, id, ...(birth === undefined ? {} : { birth }) } };
+        yield* register(`place:${i}`, { path: to, nonce: placeNonce, bytes: e.bytes, blake3: e.blake3 });
+        const landed = yield* move("place", i, e.stage, to, f, placeNonce, e.stagedId);
+        if (landed === undefined) continue;
+        // The birth the move read after it, never the stage's: a rename can change it (tunnelling).
+        record[f.name] = { ...e, placed: { path: to, id: landed.id, ...(landed.birth === undefined ? {} : { birth: landed.birth }) } };
         yield* save;
         // Its copy's temporary is gone with the move: its name is no longer the export's.
         yield* Effect.promise(() => dropExports(d.serverData, (x) => x.job === `${job}:place:${i}`).catch(() => undefined));
+        yield* dropTemp(placeNonce);
         answer(i, f, to);
         break;
       }

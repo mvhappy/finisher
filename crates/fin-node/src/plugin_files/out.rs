@@ -107,11 +107,24 @@ fn exact_hash(file: std::fs::File, bytes: u64) -> io::Result<Option<String>> {
     Ok((read == bytes).then(|| hasher.finalize().to_hex().to_string()))
 }
 
+/// What [`file_matches`] holds a file to beyond its content: its identity (`(dev, ino)`) and its
+/// birth time ([`fin_shm::birth_of`]), each when given.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Held {
+    pub id: Option<(u64, u64)>,
+    pub birth: Option<u128>,
+}
+
 /// Whether `path` (absolute, canonical) is, by fin-shm's rule 1 (no link at any component, a
 /// regular file with one link), a file of exactly `bytes` bytes with BLAKE3 `blake3`: an export's
 /// staged copy held to the output that was checked before it is placed (8L Task 6 review). A file
 /// that is missing or breaks the rule is `false`; an I/O failure is `IO_ERROR`.
-pub fn file_matches(path: &Path, bytes: u64, blake3: &str) -> Result<bool, CoreError> {
+pub fn file_matches(
+    path: &Path,
+    bytes: u64,
+    blake3: &str,
+    expect: &Held,
+) -> Result<bool, CoreError> {
     let file = match fin_shm::checked_open(path, bytes) {
         Ok(file) => file,
         Err(e) if e.code == fin_shm::SHM_REFUSED && e.details["reason"] != "io" => {
@@ -119,6 +132,17 @@ pub fn file_matches(path: &Path, bytes: u64, blake3: &str) -> Result<bool, CoreE
         }
         Err(e) => return Err(e),
     };
+    // Its identity and birth from the handle hashed (#942 review round 5): one file, not a name
+    // read twice.
+    if expect
+        .id
+        .is_some_and(|id| fin_shm::identity_of(&file) != Some(id))
+        || expect
+            .birth
+            .is_some_and(|b| fin_shm::birth_of(&file) != Some(b))
+    {
+        return Ok(false);
+    }
     exact_hash(file, bytes)
         .map(|h| h.as_deref() == Some(blake3))
         .map_err(|e| {
