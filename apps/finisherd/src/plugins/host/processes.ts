@@ -35,7 +35,7 @@ import type { ControlStore } from "../../control/db.ts";
 import { finError } from "../../errors.ts";
 import type { JobEngine } from "../../jobs/api.ts";
 import type { KindRegistry } from "../../jobs/kinds.ts";
-import { pluginHookKind } from "../../jobs/kinds/plugin.hook.ts";
+import { HOOK_KIND, pluginHookKind } from "../../jobs/kinds/plugin.hook.ts";
 import { makePluginHooks } from "./hooks.ts";
 import { RETIRE_GRACE_MS } from "../../jobs/warm-worker.ts";
 import type { PluginTables } from "../tables.ts";
@@ -244,6 +244,7 @@ export function makePluginHost(d: PluginHostDeps) {
   };
   const looped = (id: string, scope: string): boolean => d.tables.crashLoops.looped(id, scope);
   const egressRecords = pluginRecordsOf(d.tables);
+  const advisories = advisoriesHold(d.tables);
   const pluginHooks = makePluginHooks({ serverData: d.serverData, tables: d.tables, rightsOf, rootsOf, looped });
 
   const matcher = (id: string, version?: string) => (plugin: string) => (version === undefined ? plugin.startsWith(`${id}@`) : plugin === `${id}@${version}`);
@@ -417,7 +418,8 @@ export function makePluginHost(d: PluginHostDeps) {
         records: (id) => egressRecords.of(id),
         stageReach: () => host.stageReach,
         // A trust root unread at start holds its plugins' jobs until a sweep reads it (review, codex).
-        held: advisoriesHold(d.tables),
+        // A hook job of a handler stopped now (or before the stops are installed) starts no process (8I review).
+        held: (row, job) => advisories(row) ?? (job.kind === HOOK_KIND ? pluginHooks.refusedNow(row.id, job.project) : undefined),
         onJobKey,
         rootSessionOf,
         generations,

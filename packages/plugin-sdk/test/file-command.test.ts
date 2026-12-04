@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { blake3Hex, MODEL_FLOOR, MODEL_SCHEMA, rootEnvName } from "../src/index.ts";
 import { bundle } from "../tools/bundle.mjs";
+import { receiptUrlOk } from "../src/file-command-io.ts";
 import { FakeHost } from "./fake-host.ts";
 
 const VTT = "WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n";
@@ -174,6 +175,25 @@ describe("a file command plugin", () => {
     expect([end.error?.code, end.error?.details]).toEqual(["FILE_OUTPUT_INVALID", { file: "a.edl", reason: "tooLarge" }]);
     end = await runOne(d, runOf("long-receipt", "publish"));
     expect([end.error?.code, end.error?.details]).toEqual(["PLUGIN_OUTPUT_INVALID", { reason: "schema", rule: "receipt" }]);
+  });
+
+  test("a receipt's url is an https:// link and the receipt an object: script, file and data urls and an array are refused", async () => {
+    const d = jobDirs();
+    let end = await runOne(d, runOf("script-receipt", "publish"));
+    expect([end.error?.code, end.error?.details]).toEqual(["PLUGIN_OUTPUT_INVALID", { reason: "schema", rule: "receiptUrl" }]);
+    expect(end.error?.message).not.toContain("javascript");
+    end = await runOne(d, runOf("array-receipt", "publish"));
+    expect([end.error?.code, end.error?.details?.reason]).toEqual(["PLUGIN_PROTOCOL", "badResult"]);
+    end = await runOne(d, runOf("date-receipt", "publish"));
+    expect([end.error?.code, end.error?.details]).toEqual(["PLUGIN_OUTPUT_INVALID", { reason: "schema", rule: "receipt" }]);
+    end = await runOne(d, runOf("extra-receipt", "publish"));
+    expect([end.error?.code, end.error?.details]).toEqual(["PLUGIN_OUTPUT_INVALID", { reason: "schema", rule: "receipt" }]);
+    end = await runOne(d, runOf("https-receipt", "publish"));
+    expect(end.value).toEqual({ direction: "publish", receipt: { url: "https://example.com/v/1", id: "1" } });
+    for (const url of ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,x", "http://example.com", "HTTPS://example.com", "https://", "https:///p", "https://a b", "https://a\\b", "https://a\n", "https://:", "https://:443/p", "https://a:x", "https://a:65536", "https://user@example.com", "https://example.com/\uFEFF", "https://example.com/\u202Egpj.exe", "https://[::1", "https://[::1]x", "https://a]b", "https://[not-ip]/", "https://%/", "https://[]/", "https://example.com/\u061Cx", "https://exam\u00ADple.com", "https://example.com/\u{E0041}", "https://a:1:2", ""]) {
+      expect(receiptUrlOk(url), url).toBe(false);
+    }
+    for (const url of ["https://example.com", "https://example.com/v/1?x=1#y", "https://例え.jp/動画", "https://example.com:8443/v", "https://[::1]:443/v"]) expect(receiptUrlOk(url), url).toBe(true);
   });
 
   test("an import's tx floor goes only to a host that reads it", async () => {

@@ -30,5 +30,6 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
     authorizedDir: (options, projectId) => chainOf(options)?.facts.projectDirs?.[projectId],
     audit: ctx.audit,
     log: (m) => void process.stderr.write(`${m}\n`),
+    ...(c.pluginHooks === undefined ? {} : { hooks: c.pluginHooks }),
   });
 };

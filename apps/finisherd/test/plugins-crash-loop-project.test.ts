@@ -34,6 +34,11 @@ import { crashLoopError, jobRow } from "../src/plugins/host/program.ts";
 import { libraryOnlyRights, rightsFor } from "../src/plugins/host/rights.ts";
 import { type InstalledFull, PluginTables } from "../src/plugins/tables.ts";
 import { CONSOLE as CONSOLE_P, LOCAL as LOCAL_P } from "../src/principal.ts";
+import { KERNEL_KEYS } from "@finisher/contracts/customise-keys";
+import { projectStop } from "../src/customise/hook-stops.ts";
+import { Enablement } from "../src/customise/offered.ts";
+import { projectHandlers } from "../src/plugins/project-handlers.ts";
+import { PluginProjects } from "../src/plugins/project-store.ts";
 import { processGone, until } from "./support/jobs.ts";
 import { as, CONSOLE, code, failure, plugins, run } from "./support/plugins-fixture.ts";
 
@@ -320,6 +325,35 @@ describe("runtime", () => {
     expect(r.s.tables.installedOne(ID)?.state).toBe("active");
     expect((await r.submit({ op: "pid" }, { libraryField: L1 })).error).toMatchObject({ code: "PLUGIN_CRASH_LOOP", details: { libraryId: L1 } });
     expect(await pidOf(r, {})).toBeGreaterThan(0);
+  });
+
+  test("warm_process_stopped_for_project (8I Task 11b): a person's off retires that project's worker, not another's", { timeout: 30_000 }, async () => {
+    const r = await rig();
+    const a = await pidOf(r, { project: PA });
+    const b = await pidOf(r, { project: PB });
+    expect(a).not.toBe(b);
+    // `plugin.project.set` off as the server wires it: the handler, the person's store and the host's stop.
+    const people = new PluginProjects(f.control);
+    const snapshot = { kernel: KERNEL_KEYS, packs: [], server: {}, user: {}, managed: {}, activeProfiles: [] };
+    const h = projectHandlers({
+      guard: (_t, self) => self,
+      enablement: new Enablement({ sources: { build: async () => ({ snapshot, problems: [] }) }, rows: () => [{ id: ID, enabled: true, state: "active" }], people }),
+      people,
+      installed: () => true,
+      principalOf: () => CONSOLE_P,
+      presentOf: () => true,
+      authorizedDir: () => undefined,
+      audit: { append: () => {} },
+      hooks: { guards: () => false, stop: projectStop(r.host.hooks) },
+    });
+    await run(h["plugin.project.set"]({ projectId: PA, id: ID, enabled: false }, {}));
+    expect(await gone(a)).toBe(true);
+    // Project B's worker serves on, the same process.
+    expect(processGone(b)).toBe(false);
+    expect(await pidOf(r, { project: PB })).toBe(b);
+    // The plugin stays active on the server: no crash loop, nothing switched off there.
+    expect(r.s.tables.installedOne(ID)).toMatchObject({ enabled: true, state: "active" });
+    expect(looped(r, PA)).toBe(false);
   });
 
   test("scope_records_go_with_their_keys: a stop leaves no key's scopes behind", { timeout: 30_000 }, async () => {

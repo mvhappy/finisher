@@ -348,7 +348,7 @@ describe("saved prompts", () => {
     expect(l.shadowed).toEqual([{ name: "outro", source: "project", by: "settings" }]);
   });
 
-  test("project trust shows each template line (multi-line, controls removed) before the confirmation", async () => {
+  test("project trust shows each template line (multi-line, controls shown escaped) before the confirmation", async () => {
     const { dir, projectId } = await setUp();
     mkdirSync(join(dir, "prompts"), { recursive: true });
     writeFileSync(join(dir, "prompts", "outro.json"), JSON.stringify(prompt("outro", { template: "line one {{scope}}\nline\u001b[2J two {{tone}}\r\nline three {{notes}}" })));
@@ -357,7 +357,7 @@ describe("saved prompts", () => {
     const exit = await runConsole(["project", "trust", dir, "--server-data", server.serverData], { prompt: p, output: { out: () => undefined, err: (t: string) => void (err += t) } } as never);
     expect([exit, err]).toEqual([0, ""]);
     const shown = p.shown.join("\n");
-    expect(shown).toContain("\n    line one {{scope}}\n    line[2J two {{tone}}\n    line three {{notes}}");
+    expect(shown).toContain("\n    line one {{scope}}\n    line\\u{1b}[2J two {{tone}}\\u{d}\n    line three {{notes}}");
     expect(shown).not.toContain("\u001b");
     expect(shown).not.toContain("\r");
   });

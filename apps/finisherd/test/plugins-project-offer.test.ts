@@ -28,8 +28,9 @@ const OWNER = { kind: "console", id: "owner", scopes: ["project.read", "plugin.r
 const row = (id: string) => ({ id, enabled: true, state: "active" });
 // `@c/filed` is in the trusted project file's `disable`; `@b/pack` a switched-on profile leaves out.
 const OFFER = enablementOf({ rows: [row("@a/tools"), row("@c/filed"), row("@b/pack")], profiles: [{ id: "@x/p:q", plugins: { except: ["@b/pack"] } }], projectFile: { disable: ["@c/filed"] }, person: [] });
-const check = (projectId: string, pluginId: string): Effect.Effect<void, FinError> => {
-  const o = OFFER.get(pluginId);
+const check = (projectId: string | undefined, pluginId: string): Effect.Effect<void, FinError> => {
+  // Without a project only `managed` narrows: it forbids nothing here.
+  const o = projectId === undefined ? undefined : OFFER.get(pluginId);
   return o === undefined || o.offered ? Effect.void : Effect.fail(notEnabled(projectId, o));
 };
 const failure = async (e: Effect.Effect<unknown, FinError>): Promise<FinError> => {
@@ -54,7 +55,7 @@ describe("commands", () => {
       projects: {} as never,
       chained: () => ({}),
       guard: (_t, self) => self,
-      offer: { offered: () => Effect.succeed((id: string) => OFFER.get(id)?.offered !== false), check },
+      offer: { offered: (projectId) => Effect.succeed((id: string) => projectId === undefined || OFFER.get(id)?.offered !== false), check },
     });
     // The chain's options as a call carries them (`chainOf`: a guard and the principal).
     const options = { guard: { denyBranches: [] }, principal: OWNER, facts: {} };
@@ -134,8 +135,9 @@ describe("analyzers", () => {
     ({ id: `${plugin}:${id}`, plugin: { id: plugin, version: "1.0.0", source: bundled ? "bundled" : "registry", bundled }, grants: [], contribution: { id, artifact: "transcript", appliesTo: {} }, models: [] }) as unknown as AnalyzerRow;
 
   test("analyzers_for_project_narrowed", async () => {
-    const refused = (projectId: string) => (id: string) => {
-      const o = OFFER.get(id);
+    const refused = (projectId: string | undefined) => (id: string) => {
+      // Without a project only `managed` narrows (Task 11b): it forbids nothing here.
+      const o = projectId === undefined ? undefined : OFFER.get(id);
       return o === undefined || o.offered ? undefined : notEnabled(projectId, o);
     };
     const restore = [setAnalyzerSource(() => [a("@a/tools", "words", false), a("@c/filed", "scenes", false)]), setAnalyzerOffer((projectId) => Effect.succeed(refused(projectId)))];
@@ -143,7 +145,7 @@ describe("analyzers", () => {
       const named = await failure(chooseAnalyzer("transcript", undefined, P, "@c/filed:scenes"));
       expect([named.code, named.details]).toEqual(["PLUGIN_NOT_ENABLED_FOR_PROJECT", { plugin: "@c/filed", projectId: P, by: "projectFile" }]);
       expect((await Effect.runPromise(chooseAnalyzer("transcript", undefined, P, "@a/tools:words"))).id).toBe("@a/tools:words");
-      // A library file's analysis names no project: nothing is narrowed.
+      // A library file's analysis names no project: only `managed` would narrow it.
       expect((await Effect.runPromise(chooseAnalyzer("transcript", undefined, undefined, "@c/filed:scenes"))).id).toBe("@c/filed:scenes");
     } finally {
       for (const r of restore.reverse()) r();

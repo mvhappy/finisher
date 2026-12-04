@@ -53,6 +53,7 @@ import { sessionPlanner } from "./planner.ts";
 import type { PackContent } from "./definitions/pack-content.ts";
 import type { RoleCatalogue } from "./definitions/roles.ts";
 import { type AgentContent, agentContent } from "./content-wiring.ts";
+import type { KindGated } from "./definitions/kind-gate.ts";
 import type { Role } from "./roles.ts";
 import { Runtime } from "./runtime.ts";
 import { cataloguePricing, type Pricing, type SessionEnvironment, type ToolExecutor } from "./runtime-deps.ts";
@@ -146,8 +147,8 @@ export interface AgentRuntimeParts {
   readonly hookWiring: HooksWiring;
   /** The roles, prompts and topics of the enabled packs (P0 Task 10, `content-wiring.ts`). */
   readonly content: AgentContent;
-  /** The enabled packs' content (8J Tasks 9 to 11). */
-  readonly packContent: PackContent;
+  /** The enabled packs' content (8J Tasks 9 to 11), gated by `managed` (8I Task 11c, `kind-gate.ts`). */
+  readonly packContent: KindGated;
   /** Every enabled pack's roles, by qualified id (8J Task 9). */
   readonly roleCatalogue: RoleCatalogue;
   /** Reads the enabled packs' content and checks it as a build would: `main.ts` calls it once the plugins are settled at start, and a throw stops the start. */

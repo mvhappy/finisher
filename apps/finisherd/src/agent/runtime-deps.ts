@@ -36,6 +36,8 @@ export interface SessionPlan {
   readonly tools?: readonly string[];
   /** The role's qualified id, content hash and `critic` flag (8J Task 5): the session records them. */
   readonly roleRecord?: RoleRecord;
+  /** The role's whole definition (8J Task 12): pinned at start so a changed role never swaps it. */
+  readonly roleSnapshot?: Role;
 }
 
 /** How a start is planned beyond its request and principal. */

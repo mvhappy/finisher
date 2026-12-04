@@ -221,6 +221,8 @@ registry! {
     // spelling a call used, plugins §3.8 item 6) joins it only when the kind next gets a schema
     // bump for another reason (owner ruling on #747): the approval records carry the spelling.
     PluginCommand(p::PluginCommand) = "plugin.command" v 1 [Finisherd];
+    // 8L Task 8, Decision 8: file command runs (direction, outcome, bundled-only plugin, log₂ sizes).
+    PluginFile(p::PluginFileEvent) = "plugin.file" v 1 [Finisherd];
     // 8C Decision 26. `analysis.run`'s provider is `cpu`: the host runs only ONNX Runtime's CPU
     // provider in 8C.
     AnalysisRun(p::AnalysisRun) = "analysis.run" v 1 [Finisherd];
@@ -273,6 +275,7 @@ impl Payload for p::PluginCommand {
         self.args = None;
     }
 }
+impl Payload for p::PluginFileEvent {}
 impl Payload for p::AnalysisRun {}
 impl Payload for p::ModelFetch {}
 impl Payload for p::ErrorInternal {}

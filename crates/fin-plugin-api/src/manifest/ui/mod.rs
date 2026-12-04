@@ -25,6 +25,7 @@ pub mod marks;
 pub mod overlays;
 pub mod panels;
 pub mod selection;
+pub mod served;
 pub mod spaces;
 pub mod state;
 pub mod surfaces;
@@ -205,7 +206,8 @@ pub struct UiContributions {
     pub editors: Option<Vec<Editor>>,
 }
 
-/// `contributes.ui.surfaces`.
+/// `contributes.ui.surfaces`: status items, badges, toasts and panes (kind `ui.surfaces`), and
+/// conversation cards (`cards`, kind `ui.surfaces.cards`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UiSurfaces {
@@ -247,7 +249,8 @@ pub struct UiSurfaces {
     pub cards: Option<Vec<Card>>,
 }
 
-/// `contributes.ui.overlays`.
+/// `contributes.ui.overlays`: timeline and preview overlays (kind `ui.overlays`), and clip
+/// overlays (`clip`, kind `ui.overlays.clip`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UiOverlays {
