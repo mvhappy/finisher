@@ -9,14 +9,14 @@
 //     the local socket (or pipe), asks for a confirmation code, answers the approval with it and
 //     asks for a WebSocket ticket; prints {pid, exits} as one JSON line;
 //   node agent-process-child.ts handoff <args JSON>  (`mode: "handoff"`, review B1; Unix only)
-//     the same calls on a socket its own child (`connector`) connected, handed over (IPC) and
-//     left by exiting: the socket's peer credentials name a process that is gone.
+//     the same calls on a socket its own child (`connector`) connected, said hello on (so the
+//     server pinned it), handed over (IPC) and left by exiting: the pinned peer is gone.
 import { fork, spawn } from "node:child_process";
 import { once } from "node:events";
 import { connect, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import { confirmedCalls, type ProcessArgs } from "./agent-process-calls.ts";
-import { NdjsonClient } from "./ndjson-client.ts";
+import { hello, NdjsonClient, ok } from "./ndjson-client.ts";
 
 const [role, json] = process.argv.slice(2);
 if (json === undefined) throw new Error("usage: agent-process-child.ts standin|shell|command <args JSON>");
@@ -48,7 +48,14 @@ if (role === "standin") {
   process.exit(0);
 } else if (role === "connector") {
   const socket = connect(args.info.socket);
-  socket.once("connect", () => process.send!("socket", socket, () => process.exit(0)));
+  await once(socket, "connect");
+  // One round trip before the handover: the server reads the peer pid at accept, before it
+  // answers anything, so a reply proves it pinned this process. Without it a late accept on a
+  // slow runner would read macOS's LOCAL_PEERPID after the parent had written, and LOCAL_PEERPID
+  // names the last process to use the socket, not the one that connected (Linux's SO_PEERCRED
+  // keeps the connector): the parent, alive, would be pinned and no `peerGone` follow.
+  ok((await hello(NdjsonClient.fromStream(socket))).exit);
+  process.send!("socket", socket, () => process.exit(0));
 } else {
   throw new Error(`unknown role ${role}`);
 }

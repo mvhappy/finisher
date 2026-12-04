@@ -96,8 +96,8 @@ function resolvedSocketPath(path: string): string {
 const NO_PEER_PROCESS = /no peer process/;
 
 /**
- * The pid of the process that connected `conn` (SO_PEERCRED, LOCAL_PEERPID); none when it cannot
- * be read. `"otherNamespace"`: the kernel reported pid 0, which SO_PEERCRED does for a Linux
+ * The pid of `conn`'s peer (SO_PEERCRED: the process that connected; LOCAL_PEERPID: the last
+ * process to use the peer's end, `withUnixPeer`); none when it cannot be read. `"otherNamespace"`: the kernel reported pid 0, which SO_PEERCRED does for a Linux
  * peer whose pid is invisible from `finisherd`'s PID namespace, #252.
  */
 function peerPidOf(conn: unknown, read: (fd: number) => number): number | "otherNamespace" | undefined {
@@ -114,8 +114,12 @@ function peerPidOf(conn: unknown, read: (fd: number) => number): number | "other
 /**
  * `server` whose connections carry their peer's pid and start as `ConnectionPeer`, as a pipe
  * connection does (`pipe.ts`): read from the accepted socket before anything else (plan 7D/7E auto modes,
- * Task AM-Q6; the agent-process check, `agent/cli-lineage.ts`). The kernel records the peer at
- * `connect`: a socket handed to another process keeps its identity.
+ * Task AM-Q6; the agent-process check, `agent/cli-lineage.ts`). Linux records the peer at
+ * `connect`: a socket handed to another process keeps its connector's identity. macOS reports
+ * the last process to send or receive on the peer's end: the connector, unless it handed the
+ * socket over before this read and the receiver has used it since, in which case the receiver is
+ * the one pinned and checked. Read once, so no later handover changes the pin, and before any
+ * request is answered, so a peer that got a reply was pinned itself.
  */
 export function withUnixPeer(server: SocketServer["Service"], read: (fd: number) => number = unixPeerPid): SocketServer["Service"] {
   return SocketServer.of({

@@ -1,9 +1,10 @@
 // Types of `peer.js` (re-exported by `sandbox.d.ts`, and so by `index.d.ts`).
 
 /**
- * The pid of the process that connected the accepted Unix socket `fd`, as the kernel recorded it
- * at `connect` (`SO_PEERCRED` on Linux, `LOCAL_PEERPID` on macOS). Throws elsewhere, and for an
- * fd that is not a connected socket.
+ * The pid of the peer of the accepted Unix socket `fd`. Linux (`SO_PEERCRED`): the process that
+ * connected, as recorded at `connect`. macOS (`LOCAL_PEERPID`): the last process to send or
+ * receive on the peer's end, which is the connector until it hands the socket to a process that
+ * uses it. Throws elsewhere, and for an fd that is not a connected socket.
  */
 export declare function unixPeerPid(fd: number): number;
 
