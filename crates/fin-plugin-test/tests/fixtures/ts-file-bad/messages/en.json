@@ -7,5 +7,6 @@
   "files.missingfile.title": "The missing-file test command",
   "files.badtx.title": "The bad-tx test command",
   "files.wrongdirection.title": "The wrong-direction test command",
-  "files.fetches.title": "The fetches test command"
+  "files.fetches.title": "The fetches test command",
+  "files.grantsseen.title": "The grants-seen test command"
 }

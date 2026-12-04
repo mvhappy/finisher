@@ -1613,6 +1613,7 @@ dependencies = [
  "fin-core",
  "fin-jobs",
  "fin-plugin-api",
+ "fin-shm",
  "rcgen",
  "rustls",
  "semver",

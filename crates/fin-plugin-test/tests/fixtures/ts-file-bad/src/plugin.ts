@@ -2,7 +2,7 @@
 // (plan 8L Task 9), beside `ok-export`, which breaks none. Every handler makes a host call first,
 // so a cancel run's cancel lands on it. The profile must fail each broken command with its own
 // finding and leave `ok-export` and `ok-import` clean.
-import { defineFileCommands } from "@finisher/plugin-sdk";
+import { defineFileCommands, PluginError } from "@finisher/plugin-sdk";
 
 const VTT = "WEBVTT\n";
 
@@ -51,6 +51,14 @@ defineFileCommands({
     await host.snapshot();
     call.readInput(host);
     return { direction: "export", files: [] };
+  },
+  // Clean when its context holds the grants the host gives an import or export: every origin
+  // and secret name stripped (`fileGrants`); fails when they reach it.
+  "grants-seen": async (call, host) => {
+    await host.snapshot();
+    const leaked = host.context.grants.some((g) => (g.perm === "net" && g.origins.length > 0) || (g.perm === "secrets" && g.names.length > 0));
+    if (leaked) throw new PluginError("GRANTS_SEEN", "the job's context holds an origin or a secret name");
+    return { direction: "export", files: [call.writeOutput(host, "grants.vtt", "text/vtt", VTT)] };
   },
   // An import that reaches for the network, which only a publish has.
   fetches: async (call, host) => {

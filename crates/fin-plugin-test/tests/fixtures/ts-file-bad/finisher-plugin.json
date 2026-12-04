@@ -158,6 +158,19 @@
         "accepts": [
           "application/x-subrip"
         ]
+      },
+      {
+        "name": "grants-seen",
+        "title": "files.grantsseen.title",
+        "direction": "export",
+        "args": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "produces": [
+          "text/vtt"
+        ]
       }
     ]
   }

@@ -15,6 +15,7 @@ use fin_jobs::{
     Dirs, FileMode, Hello, HostMsg, JobError, KindVersion, Limits, PluginFile, Progress, Role,
     Start, StartJob, WorkerMsg,
 };
+use fin_plugin_api::Permission;
 use fin_plugin_api::protocol::{
     ANALYZE_KIND, ANALYZE_KIND_VERSION, COMMAND_KIND, COMMAND_KIND_VERSION, CallLimits, CommandRun,
     FILE_KIND, FILE_KIND_VERSION, HOOK_KIND, HOOK_KIND_VERSION, HandleAccess, HandleInfo,
@@ -108,6 +109,20 @@ pub struct FakeHost<'a> {
     next_job: u64,
 }
 
+/// `g` without its egress: a `net` grant with no origin, a `secrets` grant with no name.
+fn without_egress(g: &Permission) -> Permission {
+    match g {
+        Permission::Net { .. } => Permission::Net {
+            origins: Vec::new(),
+        },
+        Permission::Secrets { mode, .. } => Permission::Secrets {
+            names: Vec::new(),
+            mode: *mode,
+        },
+        other => other.clone(),
+    }
+}
+
 fn ms(d: Duration) -> u64 {
     u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
 }
@@ -138,7 +153,13 @@ impl<'a> FakeHost<'a> {
                 id: m.id.clone(),
                 version: m.version.clone(),
             },
-            grants: m.permissions.clone(),
+            // A file command's import or export holds the grants the host gives it: every
+            // origin and secret name stripped (`fileGrants`, plan 8L Decision 3).
+            grants: if self.calls.no_egress {
+                m.permissions.iter().map(without_egress).collect()
+            } else {
+                m.permissions.clone()
+            },
             // Handles, not paths (arch D46); a cold job's `in`/`out` with [`RunDirs::job`]. The
             // roots reach the process in its environment (plan Task 7 part B).
             handles: self.handles(),
@@ -356,14 +377,18 @@ impl<'a> FakeHost<'a> {
         let answer = self.calls.answer(method, params);
         let code = answer.reply.as_ref().err().map(|e| e.code.clone());
         self.record(job, method, code, after_cancel);
-        if let (Some((check, message)), Err(e)) = (&answer.violation, &answer.reply) {
+        if let (Some(v), Err(e)) = (&answer.violation, &answer.reply) {
+            let (code, details) = v
+                .finding
+                .clone()
+                .unwrap_or_else(|| (e.code.clone(), e.details.clone()));
             self.violations.push(report::Finding {
-                check,
-                code: e.code.clone(),
+                check: v.check,
+                code,
                 command: Some(job.command.into()),
                 phase: Some(job.phase),
-                message: message.clone(),
-                details: e.details.clone(),
+                message: v.message.clone(),
+                details,
             });
         }
         let (value, error) = match answer.reply {

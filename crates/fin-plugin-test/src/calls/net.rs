@@ -5,7 +5,9 @@ use base64::engine::general_purpose::STANDARD as B64;
 use fin_plugin_api::protocol::calls::{HttpRequest, NetFetch, NetRead};
 use serde_json::{Value, json};
 
-use super::{Answer, Calls, PAGE_BYTES, clip, err, header_problem, parse_https};
+use fin_plugin_api::protocol::HostMethod;
+
+use super::{Answer, Calls, PAGE_BYTES, Violation, clip, err, header_problem, parse_https};
 
 impl Calls {
     pub(super) fn fetch(&mut self, p: NetFetch) -> Answer {
@@ -122,5 +124,47 @@ impl Calls {
         }
         let end = (offset + p.length as usize).min(body.len());
         Answer::ok(json!({ "bytesB64": B64.encode(&body[offset..end]), "eof": end == body.len() }))
+    }
+}
+
+/// A file command's `net.*` call (plan 8L Decision 3): answered as the real broker answers a job
+/// whose grants lost every origin (`fileGrants`): `net.fetch` is `EGRESS_DENIED {origin}`,
+/// `net.read` `INVALID_REQUEST {reason: unknownHandle}` (no body is ever held). Either is the
+/// profile's finding `EGRESS_DENIED {method, reason: fileCommand}` (with the origin, or the
+/// broker's code as `answered`), so it is never taken for a plugin's own bad handle.
+pub(super) fn no_egress(m: HostMethod, method: &str, params: &Value) -> Answer {
+    let message =
+        format!("called {method} in a file command that has no egress (only a publish has)");
+    let (reply, finding) = if matches!(m, HostMethod::NetFetch) {
+        let origin = params
+            .pointer("/request/url")
+            .and_then(Value::as_str)
+            .and_then(|u| parse_https(u).ok())
+            .map(|t| t.origin);
+        let shown = origin.clone().unwrap_or_default();
+        let reply = err(
+            "EGRESS_DENIED",
+            format!("{shown} is not an origin this plugin was approved to reach"),
+            json!({ "origin": origin }),
+        );
+        let finding = json!({ "method": method, "origin": origin, "reason": "fileCommand" });
+        (reply, finding)
+    } else {
+        let reply = err(
+            "INVALID_REQUEST",
+            "net.read names no body this job holds",
+            json!({ "reason": "unknownHandle" }),
+        );
+        let finding =
+            json!({ "method": method, "answered": "INVALID_REQUEST", "reason": "fileCommand" });
+        (reply, finding)
+    };
+    Answer {
+        reply: Err(reply),
+        violation: Some(Violation {
+            check: "permission",
+            message,
+            finding: Some(("EGRESS_DENIED".into(), finding)),
+        }),
     }
 }

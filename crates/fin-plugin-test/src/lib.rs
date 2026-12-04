@@ -165,10 +165,37 @@ pub fn run(opts: &Options) -> Result<Report, HarnessError> {
         Some(path) => fixtures::Snapshot::load(path)?,
         None => fixtures::Snapshot::builtin(),
     };
-    match opts.profile {
+    let mut report = match opts.profile {
         Profile::Command => profiles::command::run(&plugin, &snapshot),
         Profile::Hook => profiles::hook::run(&plugin, &snapshot),
         Profile::Analyzer => profiles::analyzer::run(&plugin, &snapshot),
         Profile::File => profiles::file::run(&plugin, &snapshot),
+    }?;
+    // No finding names a path (an error's text may carry one: a spawn error its program's).
+    let mut roots = vec![plugin.dir.display().to_string()];
+    match &plugin.program {
+        plugin::Program::Native { exe } => roots.push(exe.display().to_string()),
+        plugin::Program::Node { node, main } => {
+            roots.push(node.display().to_string());
+            roots.push(main.display().to_string());
+        }
+    }
+    roots.push(std::env::temp_dir().display().to_string());
+    // Longest first, so a root inside another is not left half replaced.
+    roots.sort_by_key(|r| std::cmp::Reverse(r.len()));
+    for f in &mut report.findings {
+        f.message = scan::scrub(&f.message, &roots);
+        scrub_value(&mut f.details, &roots);
+    }
+    Ok(report)
+}
+
+/// Every string in `v` scrubbed ([`scan::scrub`]).
+fn scrub_value(v: &mut serde_json::Value, roots: &[String]) {
+    match v {
+        serde_json::Value::String(s) => *s = scan::scrub(s, roots),
+        serde_json::Value::Array(a) => a.iter_mut().for_each(|v| scrub_value(v, roots)),
+        serde_json::Value::Object(m) => m.values_mut().for_each(|v| scrub_value(v, roots)),
+        _ => {}
     }
 }

@@ -25,8 +25,7 @@ use std::time::Instant;
 use fin_jobs::KindVersion;
 use fin_plugin_api::media_types;
 use fin_plugin_api::protocol::{
-    FILE_KIND, FILE_KIND_VERSION, FileInput, FileResult, FileRun, FileSnapshot, MAX_EXPORT_BYTES,
-    file_name_ok,
+    FILE_KIND, FILE_KIND_VERSION, FileInput, FileOutput, FileResult, FileRun, FileSnapshot,
 };
 use fin_plugin_api::schema_subset::CompiledArgs;
 use fin_plugin_api::{FileCommandContribution, FileDirection};
@@ -74,51 +73,30 @@ fn direction_name(d: FileDirection) -> &'static str {
     }
 }
 
-/// What `out/` holds beyond or short of the declared files (Decision 6, the host's
-/// `check_outputs`): `(file, reason)` of the first refusal.
-fn out_problem(out: &Path, files: &[(String, u64)]) -> Option<(String, &'static str)> {
-    for (name, bytes) in files {
-        let path = out.join(name);
-        let Ok(meta) = std::fs::symlink_metadata(&path) else {
-            return Some((name.clone(), "missing"));
-        };
-        if meta.file_type().is_symlink() {
-            return Some((name.clone(), "link"));
-        }
-        if !meta.is_file() {
-            return Some((name.clone(), "notRegular"));
-        }
-        #[cfg(unix)]
-        if std::os::unix::fs::MetadataExt::nlink(&meta) != 1 {
-            return Some((name.clone(), "linked"));
-        }
-        if meta.len() != *bytes || *bytes > MAX_EXPORT_BYTES {
-            return Some((name.clone(), "size"));
+/// The host's own check of an export's `out/` (`fin-node`'s `plugin_files/out.rs`, included
+/// as is): each declared file opened by fin-shm's rule 1 (no link at any component, a regular
+/// file with one link, read whole to its declared size), of a declared type's extension, and
+/// nothing else in `out/`.
+#[allow(dead_code)] // `file_matches` is the placement's, not the check's
+#[path = "../../../fin-node/src/plugin_files/out.rs"]
+mod host_out;
+
+/// Why the host would refuse `out/` for the declared `files`: `(code, details)`. A refusal is
+/// `FILE_OUTPUT_INVALID {file, reason}`; `out/` that cannot be listed or a file that cannot be
+/// read is the host's own error (`IO_ERROR`, `SHM_REFUSED`), its details kept to the reason
+/// and cause (never a path). The profile passes nothing it cannot verify.
+fn out_problem(out: &Path, files: &[FileOutput], produces: &[String]) -> Option<(String, Value)> {
+    let e = host_out::check_outputs(out, files, produces, &[]).err()?;
+    if e.code == "FILE_OUTPUT_INVALID" {
+        return Some((e.code, e.details));
+    }
+    let mut kept = serde_json::Map::new();
+    for key in ["reason", "cause"] {
+        if let Some(v) = e.details.get(key) {
+            kept.insert(key.into(), v.clone());
         }
     }
-    let mut extra: Vec<String> = std::fs::read_dir(out)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| {
-            e.file_name()
-                .into_string()
-                .unwrap_or_else(|_| "\u{0}".into())
-        })
-        .filter(|n| !files.iter().any(|(f, _)| f == n))
-        .collect();
-    extra.sort();
-    // A name the plugin chose is shown only when it is a plain one, as the host shows it.
-    extra.first().map(|n| {
-        (
-            if file_name_ok(n) {
-                n.clone()
-            } else {
-                "#out".into()
-            },
-            "undeclared",
-        )
-    })
+    Some((e.code, Value::Object(kept)))
 }
 
 /// One file command and what its runs need.
@@ -347,16 +325,14 @@ impl Runner<'_> {
                     .iter()
                     .map(|f| (f.name.clone(), f.media_type.clone(), f.bytes))
                     .collect();
-                let sizes: Vec<(String, u64)> =
-                    declared.iter().map(|f| (f.name.clone(), f.bytes)).collect();
-                if let Some((file, reason)) = out_problem(out, &sizes) {
+                if let Some((code, details)) = out_problem(out, &declared, &produces) {
                     summary.outcome = "invalid";
-                    summary.code = Some("FILE_OUTPUT_INVALID".into());
-                    let msg = format!("{name}'s out/ is not what its result declares ({reason})");
-                    let details = json!({ "file": file, "reason": reason });
+                    summary.code = Some(code.clone());
+                    let why = details["reason"].as_str().unwrap_or("io").to_owned();
+                    let msg = format!("{name}'s out/ is not what its result declares ({why})");
                     self.findings.push(finding(
                         "output",
-                        "FILE_OUTPUT_INVALID",
+                        &code,
                         Some(name),
                         Some(phase),
                         msg,
@@ -488,63 +464,107 @@ pub fn run(plugin: &Plugin, snapshot: &Snapshot) -> Result<Report, HarnessError>
 mod tests {
     use super::*;
 
-    fn out_with(files: &[(&str, &str)]) -> tempfile::TempDir {
+    /// A job's `out/` (`jobs/<id>/out`, as the runner lays it out) holding `files`.
+    fn out_with(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("jobs").join("01job").join("out");
+        std::fs::create_dir_all(&out).unwrap();
         for (name, text) in files {
-            std::fs::write(dir.path().join(name), text).unwrap();
+            std::fs::write(out.join(name), text).unwrap();
         }
-        dir
+        (dir, out)
+    }
+
+    /// The refusal of `out` for `files` (each `text/vtt`): `(code, file, reason)`.
+    fn problem(out: &Path, files: &[(&str, u64)]) -> Option<(String, Value, Value)> {
+        let files: Vec<FileOutput> = files
+            .iter()
+            .map(|(name, bytes)| FileOutput {
+                name: (*name).into(),
+                media_type: "text/vtt".into(),
+                bytes: *bytes,
+            })
+            .collect();
+        out_problem(out, &files, &["text/vtt".to_string()])
+            .map(|(code, d)| (code, d["file"].clone(), d["reason"].clone()))
+    }
+
+    fn invalid(file: &str, reason: &str) -> Option<(String, Value, Value)> {
+        Some(("FILE_OUTPUT_INVALID".into(), json!(file), json!(reason)))
     }
 
     #[test]
     fn out_holds_exactly_the_declared_files() {
-        let dir = out_with(&[("a.vtt", "12345")]);
-        let a = |bytes| vec![("a.vtt".to_string(), bytes)];
-        assert_eq!(out_problem(dir.path(), &a(5)), None);
+        let (_t, out) = out_with(&[("a.vtt", "12345")]);
+        assert_eq!(problem(&out, &[("a.vtt", 5)]), None);
         // Each rule, against a fixture that breaks exactly it.
+        assert_eq!(problem(&out, &[("a.vtt", 4)]), invalid("a.vtt", "size"));
         assert_eq!(
-            out_problem(dir.path(), &a(4)),
-            Some(("a.vtt".into(), "size"))
+            problem(&out, &[("ghost.vtt", 1)]),
+            invalid("ghost.vtt", "missing")
         );
-        let ghost = vec![("ghost.vtt".to_string(), 1)];
+        assert_eq!(problem(&out, &[]), invalid("a.vtt", "undeclared"));
+        std::fs::create_dir(out.join("dir.vtt")).unwrap();
         assert_eq!(
-            out_problem(dir.path(), &ghost),
-            Some(("ghost.vtt".into(), "missing"))
-        );
-        assert_eq!(
-            out_problem(dir.path(), &[]),
-            Some(("a.vtt".into(), "undeclared"))
-        );
-        std::fs::create_dir(dir.path().join("dir.vtt")).unwrap();
-        let d = vec![("dir.vtt".to_string(), 0)];
-        assert_eq!(
-            out_problem(dir.path(), &d),
-            Some(("dir.vtt".into(), "notRegular"))
+            problem(&out, &[("dir.vtt", 0)]),
+            invalid("dir.vtt", "notRegular")
         );
     }
 
     #[cfg(unix)]
     #[test]
     fn a_link_and_a_second_link_are_refused() {
-        let dir = out_with(&[("a.vtt", "12345")]);
-        std::os::unix::fs::symlink("a.vtt", dir.path().join("l.vtt")).unwrap();
-        let l = vec![("l.vtt".to_string(), 5)];
-        assert_eq!(out_problem(dir.path(), &l), Some(("l.vtt".into(), "link")));
-        std::fs::hard_link(dir.path().join("a.vtt"), dir.path().join("h.vtt")).unwrap();
-        let h = vec![("h.vtt".to_string(), 5)];
-        assert_eq!(
-            out_problem(dir.path(), &h),
-            Some(("h.vtt".into(), "linked"))
-        );
+        let (_t, out) = out_with(&[("a.vtt", "12345")]);
+        std::os::unix::fs::symlink("a.vtt", out.join("l.vtt")).unwrap();
+        assert_eq!(problem(&out, &[("l.vtt", 5)]), invalid("l.vtt", "link"));
+        std::fs::remove_file(out.join("l.vtt")).unwrap();
+        std::fs::hard_link(out.join("a.vtt"), out.join("h.vtt")).unwrap();
+        assert_eq!(problem(&out, &[("h.vtt", 5)]), invalid("h.vtt", "linked"));
+    }
+
+    /// `out/` itself a link to a folder holding the declared file: a link at a component of the
+    /// file's path, refused as the host refuses it (the file's own metadata would pass).
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_component_is_refused() {
+        let (_t, out) = out_with(&[]);
+        let real = out.with_file_name("elsewhere");
+        std::fs::create_dir(&real).unwrap();
+        std::fs::write(real.join("a.vtt"), "12345").unwrap();
+        std::fs::remove_dir(&out).unwrap();
+        std::os::unix::fs::symlink(&real, &out).unwrap();
+        assert_eq!(problem(&out, &[("a.vtt", 5)]), invalid("a.vtt", "link"));
+    }
+
+    /// `out/` that cannot be listed (or a file that cannot be read) is the host's error, never a
+    /// pass: nothing the profile cannot verify passes.
+    #[cfg(unix)]
+    #[test]
+    fn an_unlistable_or_unreadable_out_is_a_problem() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |p: &Path, m: u32| {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+        };
+        let (_t, out) = out_with(&[("a.vtt", "12345")]);
+        // Search but no read: each declared file opens, the listing fails.
+        mode(&out, 0o300);
+        let listed = problem(&out, &[("a.vtt", 5)]);
+        mode(&out, 0o700);
+        let (code, _, _) = listed.expect("an unlistable out/ is refused");
+        assert_eq!(code, "IO_ERROR");
+        // A declared file the host cannot read.
+        mode(&out.join("a.vtt"), 0o000);
+        let read = problem(&out, &[("a.vtt", 5)]);
+        mode(&out.join("a.vtt"), 0o600);
+        assert!(read.is_some(), "an unreadable output is refused");
     }
 
     #[test]
     fn a_name_that_is_not_plain_is_not_echoed() {
-        let dir = out_with(&[("ok.vtt", "x"), ("bad name.vtt", "y")]);
-        let ok = vec![("ok.vtt".to_string(), 1)];
+        let (_t, out) = out_with(&[("ok.vtt", "x"), ("bad name.vtt", "y")]);
         assert_eq!(
-            out_problem(dir.path(), &ok),
-            Some(("#out".into(), "undeclared"))
+            problem(&out, &[("ok.vtt", 1)]),
+            invalid("#out", "undeclared")
         );
     }
 

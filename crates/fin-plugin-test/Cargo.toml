@@ -16,6 +16,9 @@ base64 = "0.23"
 fin-core = { path = "../fin-core" }
 fin-jobs = { path = "../fin-jobs" }
 fin-plugin-api = { path = "../fin-plugin-api" }
+# The `file` profile checks an export's `out/` with the host's own code (`fin-node`'s
+# `plugin_files/out.rs`, included), which opens through fin-shm's rule 1.
+fin-shm = { path = "../fin-shm" }
 # The fake HTTPS API (spec §7.4): a loopback TLS server with a certificate made per run and a
 # client that trusts only it. Both are in the tree already (rcgen through fin-node, rustls
 # through fin-fonts and fin-registry; MIT OR Apache-2.0, rustls also ISC), on `ring` as

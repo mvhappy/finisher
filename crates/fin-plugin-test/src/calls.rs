@@ -70,8 +70,19 @@ pub struct LogLine {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Answer {
     pub reply: Result<Value, JobError>,
-    /// `(check, message)`: `permission` or `protocol`.
-    pub violation: Option<(&'static str, String)>,
+    pub violation: Option<Violation>,
+}
+
+/// A call that should not have been made, as the profile records it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Violation {
+    /// `permission` or `protocol`.
+    pub check: &'static str,
+    pub message: String,
+    /// The finding's code and details, when they are not the answer's: a refusal the real
+    /// broker answers by another rule (`net.read` in a file command: no body is held), which
+    /// the profile names by its own.
+    pub finding: Option<(String, Value)>,
 }
 
 impl Answer {
@@ -92,7 +103,11 @@ impl Answer {
     fn violation(e: JobError, check: &'static str, message: String) -> Answer {
         Answer {
             reply: Err(e),
-            violation: Some((check, message)),
+            violation: Some(Violation {
+                check,
+                message,
+                finding: None,
+            }),
         }
     }
 }
@@ -236,23 +251,7 @@ impl Calls {
             );
         }
         if self.no_egress && matches!(m, HostMethod::NetFetch | HostMethod::NetRead) {
-            let origin = params
-                .get("url")
-                .and_then(Value::as_str)
-                .and_then(|u| parse_https(u).ok())
-                .map(|t| t.origin);
-            let e = err(
-                "EGRESS_DENIED",
-                "this job has no network access",
-                json!({ "origin": origin, "reason": "fileCommand" }),
-            );
-            return Answer::violation(
-                e,
-                "permission",
-                format!(
-                    "called {method} in a file command that has no egress (only a publish has)"
-                ),
-            );
+            return net::no_egress(m, method, &params);
         }
         // The params decoded by their type above, so these conversions hold.
         match m {
@@ -517,5 +516,50 @@ mod tests {
             parse_https("https://u@h/").unwrap_err().code,
             "INVALID_REQUEST"
         );
+    }
+
+    #[test]
+    fn a_file_command_has_no_egress_as_the_broker_answers() {
+        let net = Permission::Net {
+            origins: vec![fin_plugin_api::Origin("https://api.example.org".into())],
+        };
+        let mut calls = Calls::new(vec![net], Snapshot::builtin(), None);
+        calls.no_egress = true;
+        // `net.fetch`: the broker's `EGRESS_DENIED {origin}` (the job's grants hold no origin),
+        // its origin read from `request.url`.
+        let fetch = json!({ "request": { "method": "GET", "url": "https://API.example.org/x", "headers": [] } });
+        let a = calls.answer("net.fetch", &fetch);
+        let e = a.reply.unwrap_err();
+        assert_eq!(e.code, "EGRESS_DENIED");
+        assert_eq!(e.details, json!({ "origin": "https://api.example.org" }));
+        let v = a.violation.unwrap();
+        assert_eq!(v.check, "permission");
+        assert_eq!(
+            v.finding,
+            Some((
+                "EGRESS_DENIED".into(),
+                json!({ "method": "net.fetch", "origin": "https://api.example.org", "reason": "fileCommand" })
+            ))
+        );
+        // `net.read`: the broker holds no body for such a job, `INVALID_REQUEST {reason:
+        // unknownHandle}`; the profile's finding names its own rule, not the broker's code.
+        let read = json!({ "handle": "b1", "offset": 0, "length": 16 });
+        let a = calls.answer("net.read", &read);
+        let e = a.reply.unwrap_err();
+        assert_eq!(e.code, "INVALID_REQUEST");
+        assert_eq!(e.details["reason"], "unknownHandle");
+        let v = a.violation.unwrap();
+        assert_eq!(
+            v.finding,
+            Some((
+                "EGRESS_DENIED".into(),
+                json!({ "method": "net.read", "answered": "INVALID_REQUEST", "reason": "fileCommand" })
+            ))
+        );
+        // Outside a file command a `net.read` of no body is the broker's answer and no finding.
+        calls.end_job();
+        let a = calls.answer("net.read", &read);
+        assert_eq!(a.reply.unwrap_err().details["reason"], "unknownHandle");
+        assert!(a.violation.is_none());
     }
 }

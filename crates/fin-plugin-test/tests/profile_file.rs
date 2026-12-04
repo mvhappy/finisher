@@ -142,24 +142,14 @@ fn file_profile_runs_import_on_fixture_snapshot() {
 
 #[test]
 fn file_profile_is_deterministic() {
-    // The same fixture gives the same report, bar the run's timings.
-    let strip = |mut v: serde_json::Value| {
-        fn walk(v: &mut serde_json::Value) {
-            match v {
-                serde_json::Value::Object(m) => {
-                    m.remove("ms");
-                    m.remove("afterCancelMs");
-                    m.values_mut().for_each(walk);
-                }
-                serde_json::Value::Array(a) => a.iter_mut().for_each(walk),
-                _ => {}
-            }
-        }
-        walk(&mut v);
-        v
-    };
-    let a = strip(serde_json::to_value(file_profile(ts_tools(), None)).unwrap());
-    let b = strip(serde_json::to_value(file_profile(ts_tools(), None)).unwrap());
+    // The same fixture gives the same report, whole: no timing, path or map order in it.
+    let a = serde_json::to_string(&file_profile(ts_tools(), None)).unwrap();
+    let b = serde_json::to_string(&file_profile(ts_tools(), None)).unwrap();
+    assert_eq!(a, b);
+    assert!(!a.contains("\"ms\"") && !a.contains("afterCancelMs"), "{a}");
+    // The bad fixture's findings too (their messages and details).
+    let a = serde_json::to_string(&file_profile(ts_file_bad(), None)).unwrap();
+    let b = serde_json::to_string(&file_profile(ts_file_bad(), None)).unwrap();
     assert_eq!(a, b);
 }
 
@@ -182,6 +172,8 @@ fn file_profile_flags_undeclared_output() {
         ),
         ("ok-export", vec![]),
         ("ok-import", vec![]),
+        // The job's grants are the host's for a file command: no origin, no secret name.
+        ("grants-seen", vec![]),
     ];
     for (command, want) in expect {
         assert_eq!(found(&r, command, "cold"), want, "{command}: {shown}");
@@ -217,21 +209,49 @@ fn file_profile_flags_undeclared_output() {
         !shown.contains("/tmp") && !shown.contains("fin-plugin-test-"),
         "{shown}"
     );
+    // The broker answered `EGRESS_DENIED {origin}`; the finding names the origin of `request.url`.
+    let egress = r
+        .findings
+        .iter()
+        .find(|f| f.command.as_deref() == Some("fetches") && f.check == "permission")
+        .unwrap();
+    assert_eq!(
+        egress.details,
+        json!({ "method": "net.fetch", "origin": "https://api.example.org", "reason": "fileCommand" })
+    );
 }
 
+/// A runtime that answers `node --version` and is gone by the time the job starts it: the spawn
+/// error names its path, which the report must not.
+#[cfg(unix)]
 #[test]
-fn file_profile_needs_file_commands_and_parses() {
-    assert_eq!(Profile::parse("file"), Ok(Profile::File));
-    assert_eq!(Profile::File.name(), "file");
-    let echo = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hooked");
+fn a_finding_names_no_path() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_path_buf();
+    let fake = dir.join("node");
+    std::fs::write(&fake, "#!/bin/sh\necho v24.22.0\nrm -f \"$0\"\n").unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
     let opts = Options {
         profile: Profile::File,
-        node: node(),
-        ..Options::new(echo)
+        node: Some(fake.clone()),
+        ..Options::new(ts_tools())
     };
-    let e = fin_plugin_test::run(&opts).unwrap_err();
-    assert_eq!(
-        (e.code.as_str(), &e.details["profile"]),
-        ("USAGE", &json!("file"))
+    let r = fin_plugin_test::run(&opts).unwrap_or_else(|e| panic!("{e}: {}", json!(e.details)));
+    let shown = serde_json::to_string(&r).unwrap();
+    assert!(!r.ok, "{shown}");
+    assert!(
+        r.findings
+            .iter()
+            .any(|f| f.code == "PLUGIN_RUNTIME_UNAVAILABLE"),
+        "{shown}"
+    );
+    assert!(!shown.contains(dir.to_str().unwrap()), "{shown}");
+    assert!(
+        r.findings
+            .iter()
+            .all(|f| !fin_plugin_test::scan::has_path(&f.message)
+                && !fin_plugin_test::scan::has_path(&f.details.to_string())),
+        "{shown}"
     );
 }

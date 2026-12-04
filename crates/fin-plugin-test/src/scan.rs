@@ -48,6 +48,35 @@ pub fn has_path(text: &str) -> bool {
     })
 }
 
+/// `text` with each of `roots` (the run's folders and programs), then every other path the
+/// host's scrubber sees, replaced by `<path>`: a finding's text names no path (a spawn error
+/// carries the program's; spec §11).
+pub fn scrub(text: &str, roots: &[String]) -> String {
+    let mut t = text.to_owned();
+    for r in roots.iter().filter(|r| r.len() > 1) {
+        t = t.replace(r.as_str(), "<path>");
+    }
+    let chars: Vec<char> = t.chars().collect();
+    let mut out = String::with_capacity(t.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let rest = &chars[i..];
+        if (i == 0 || lead(chars[i - 1])) && (posix_at(rest) || drive_at(rest) || unc_at(rest)) {
+            out.push_str("<path>");
+            while i < chars.len()
+                && !chars[i].is_whitespace()
+                && !matches!(chars[i], '"' | '\'' | ')' | ',')
+            {
+                i += 1;
+            }
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
 /// Why `text` must not be logged: `path` or `secret` (one of `secrets` appears in it).
 pub fn leak(text: &str, secrets: &[String], paths: &[String]) -> Option<&'static str> {
     if secrets
@@ -101,5 +130,24 @@ mod tests {
         assert_eq!(leak("cookie s3cr3t", &secrets, &paths), Some("secret"));
         assert_eq!(leak("in plugin-tmp-xyz", &secrets, &paths), Some("path"));
         assert_eq!(leak("all fine", &secrets, &paths), None);
+    }
+
+    #[test]
+    fn scrub_replaces_roots_then_any_path() {
+        let roots = ["/opt/My Plugins".to_owned()];
+        assert_eq!(
+            scrub("/opt/My Plugins/node does not start: gone", &roots),
+            "<path>/node does not start: gone"
+        );
+        assert_eq!(
+            scrub("spawn /tmp/x/node failed (os error 2)", &[]),
+            "spawn <path> failed (os error 2)"
+        );
+        assert_eq!(scrub(r"open C:\Users\a\b.txt", &[]), "open <path>");
+        assert_eq!(
+            scrub("see https://h/p and a/b", &[]),
+            "see https://h/p and a/b"
+        );
+        assert!(!has_path(&scrub("x=/a/b,y='/c/d'", &[])));
     }
 }
