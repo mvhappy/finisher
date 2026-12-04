@@ -25,6 +25,8 @@ pub enum DenyFinalPath {
     /// Every query that names the volume through the mount manager (the DOS and GUID volume
     /// names), normalised or as opened, as the runner's container showed next.
     DosVolume,
+    /// Every query but the NT volume name as opened, the fallback's last step.
+    AllButOpenedNt,
     /// Every query.
     All,
 }

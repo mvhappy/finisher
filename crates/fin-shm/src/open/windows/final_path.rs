@@ -12,9 +12,11 @@
 //! - the remainder after the volume is the same string in both forms, so the spelling and link
 //!   checks are unchanged; the opened name is the one after Windows followed any reparse point on
 //!   the way, spelled as on disk (measured on Windows 11), taken at the open;
-//! - exactly one drive letter must name the device, as a whole path component; a device with no
-//!   letter (a volume mounted in a folder) is `Link`: the open went off the walked volume; a
-//!   `subst` letter's target is a DOS path (`\??\…`), never a device, so it never matches;
+//! - exactly one drive letter must link to the device itself (`\Device\<name>`, nothing below
+//!   it: a raw target naming a folder inside a volume never counts); a device with no letter (a
+//!   volume mounted in a folder) is `Link`: the open went off the walked volume, unless a
+//!   letter's lookup failed, whose failure then stands; a `subst` letter's target is a DOS path
+//!   (`\??\…`), never a device, so it never matches;
 //! - when every query is refused, the error names each step and what it answered, with the
 //!   volume-relative name and the drive letters' lookup, so one run tells the mount manager, a
 //!   filter on the name query and a refused drive-letter lookup apart. The last refusal's cause
@@ -75,7 +77,8 @@ pub(super) fn final_path(h: &impl AsRawHandle) -> Result<Vec<u16>, Fail> {
         query(h, FILE_NAME_OPENED | VOLUME_NAME_NONE),
     ));
     said.push(match drive_devices() {
-        Ok(d) => format!("drives: {}", shown(&d)),
+        Ok((d, None)) => format!("drives: {}", shown(&d)),
+        Ok((d, Some(f))) => format!("drives: {}, one refused: {}", shown(&d), f.message),
         Err(f) => format!("drives: {}", f.message),
     });
     let last = refused.expect("every step was refused");
@@ -112,6 +115,7 @@ fn refused_by_test(flags: u32) -> bool {
         DenyFinalPath::Nothing => false,
         DenyFinalPath::Normalized => flags == FILE_NAME_NORMALIZED | VOLUME_NAME_DOS,
         DenyFinalPath::DosVolume => volume == VOLUME_NAME_DOS || volume == VOLUME_NAME_GUID,
+        DenyFinalPath::AllButOpenedNt => flags != FILE_NAME_OPENED | VOLUME_NAME_NT,
         DenyFinalPath::All => true,
     }
 }
@@ -144,19 +148,29 @@ fn query(h: &impl AsRawHandle, flags: u32) -> Result<Vec<u16>, Fail> {
     }
 }
 
-/// The NT path `nt` with its drive letter (`dos_from_nt`).
+/// The NT path `nt` with its drive letter (`dos_from_nt`). A letter whose lookup failed might
+/// have named the device: with no letter found, that failure stands (its cause too), not
+/// `Link`. A letter found is a true name of the device even if another one went unanswered; one
+/// unanswered could only name it too, which the walked path's own letter then fails to match.
 fn to_dos(nt: &[u16]) -> Result<Vec<u16>, Fail> {
-    let drives = drive_devices().map_err(|f| Fail {
+    let (drives, failed) = drive_devices().map_err(|f| Fail {
         message: format!("QueryDosDevice: {}", f.message),
         ..f
     })?;
-    dos_from_nt(nt, &drives).map_err(|(reason, m)| Fail::new(reason, m))
+    match (dos_from_nt(nt, &drives), failed) {
+        (Ok(p), _) => Ok(p),
+        (Err((Reason::Link, m)), Some(f)) => Err(Fail {
+            message: format!("{m}; QueryDosDevice: {}", f.message),
+            ..f
+        }),
+        (Err((reason, m)), _) => Err(Fail::new(reason, m)),
+    }
 }
 
-/// Every drive letter with the device it links to (the first target `QueryDosDeviceW` gives,
-/// the one in force), where that is a device (`\Device\…`). Refused when no letter answers
-/// and one was refused.
-fn drive_devices() -> Result<Vec<(u8, Vec<u16>)>, Fail> {
+/// Every drive letter with the volume device it links to (the first target `QueryDosDeviceW`
+/// gives, the one in force), where that is one (`\Device\<name>`, nothing below it), and the
+/// last lookup that failed. Refused when no letter answers and one was refused.
+fn drive_devices() -> Result<(Drives, Option<Fail>), Fail> {
     if crate::hooks::denies_dos_device_query() {
         return Err(Fail::io(io::Error::from_raw_os_error(
             ERROR_ACCESS_DENIED as i32,
@@ -182,7 +196,7 @@ fn drive_devices() -> Result<Vec<(u8, Vec<u16>)>, Fail> {
     }
     match failed {
         Some(f) if out.is_empty() => Err(f),
-        _ => Ok(out),
+        failed => Ok((out, failed)),
     }
 }
 
@@ -206,11 +220,30 @@ fn dos_device(letter: u8) -> Result<Option<Vec<u16>>, Fail> {
     }
 }
 
+/// Drive letters with their volume devices.
+type Drives = Vec<(u8, Vec<u16>)>;
+
 const DEVICE: &str = r"\Device\";
 
-fn is_device(p: &[u16]) -> bool {
+/// The length of `p`'s device part, `\Device\<name>`, if it starts with one.
+fn device_len(p: &[u16]) -> Option<usize> {
     let d: Vec<u16> = DEVICE.encode_utf16().collect();
-    p.len() > d.len() && eq_ascii_fold(&p[..d.len()], &d)
+    if p.len() <= d.len() || !eq_ascii_fold(&p[..d.len()], &d) {
+        return None;
+    }
+    let name = p[d.len()..].iter().position(|c| *c == u16::from(b'\\'));
+    match name {
+        Some(0) => None,
+        Some(n) => Some(d.len() + n),
+        None => Some(p.len()),
+    }
+}
+
+/// Whether `p` is a volume device, `\Device\<name>` and nothing below it: a raw target with a
+/// folder below the device (`DefineDosDeviceW(DDD_RAW_TARGET_PATH)`) is not one, so no letter
+/// stands for a folder inside a volume.
+fn is_device(p: &[u16]) -> bool {
+    device_len(p) == Some(p.len())
 }
 
 fn eq_ascii_fold(a: &[u16], b: &[u16]) -> bool {
@@ -238,19 +271,24 @@ fn shown(drives: &[(u8, Vec<u16>)]) -> String {
 }
 
 /// `nt` (`\Device\HarddiskVolume3\…`) as `\\?\C:\…`: the one drive letter in `drives` whose
-/// device is `nt`'s first components, compared without ASCII case, whole components only.
+/// device is exactly `nt`'s device part (`\Device\<name>`), compared without ASCII case.
 fn dos_from_nt(nt: &[u16], drives: &[(u8, Vec<u16>)]) -> Result<Vec<u16>, (Reason, String)> {
-    let on = |dev: &[u16]| {
-        nt.len() >= dev.len()
-            && eq_ascii_fold(&nt[..dev.len()], dev)
-            && nt.get(dev.len()).is_none_or(|c| *c == u16::from(b'\\'))
+    let Some(at) = device_len(nt) else {
+        return Err((
+            Reason::Io,
+            format!("the final path `{}` names no device", lossy(nt)),
+        ));
     };
-    let hits: Vec<&(u8, Vec<u16>)> = drives.iter().filter(|(_, dev)| on(dev)).collect();
+    let dev = &nt[..at];
+    let hits: Vec<&(u8, Vec<u16>)> = drives
+        .iter()
+        .filter(|(_, d)| eq_ascii_fold(d, dev))
+        .collect();
     match hits.as_slice() {
-        [(letter, dev)] => {
+        [(letter, _)] => {
             let mut out: Vec<u16> = r"\\?\".encode_utf16().collect();
             out.extend([u16::from(*letter), u16::from(b':')]);
-            out.extend_from_slice(&nt[dev.len()..]);
+            out.extend_from_slice(&nt[at..]);
             Ok(out)
         }
         [] => Err((
@@ -333,5 +371,18 @@ mod tests {
         assert!(is_device(&w(r"\DEVICE\Mup")));
         assert!(!is_device(&w(r"\??\C:\subst\target")));
         assert!(!is_device(&w(r"\Device\")));
+        assert!(!is_device(&w(r"\Device\\x")));
+        // A raw target with a folder below the device stands for no volume.
+        assert!(!is_device(&w(r"\Device\HarddiskVolume3\some\dir")));
+    }
+
+    #[test]
+    fn a_letter_for_a_folder_inside_a_volume_never_matches() {
+        let raw = [(b'X', r"\Device\HarddiskVolume3\some\dir")];
+        assert_eq!(
+            dos(r"\Device\HarddiskVolume3\some\dir\jobs\j", &raw),
+            Err(Reason::Link)
+        );
+        assert_eq!(dos(r"\Device", &raw), Err(Reason::Io));
     }
 }

@@ -108,27 +108,43 @@ fn a_refused_normalised_final_path_still_anchors_and_checks() {
 /// directory is, and every check below and above the anchor holds.
 #[test]
 fn a_refused_dos_volume_name_still_anchors_and_checks() {
+    for which in [DenyFinalPath::DosVolume, DenyFinalPath::AllButOpenedNt] {
+        refused_and_checked(which);
+    }
+}
+
+/// The anchor and the checks below and above it with the queries `which` refused.
+fn refused_and_checked(which: DenyFinalPath) {
     let (_t, root) = tmp();
     let j = job(&root);
     let elsewhere = root.join("elsewhere");
     std::fs::create_dir(&elsewhere).unwrap();
     write(&elsewhere.join("g"), b"x");
-    deny_final_path(DenyFinalPath::DosVolume);
+    deny_final_path(which);
     let dir = contained(&j).unwrap();
-    assert_eq!(lower(&dir.root), lower(&std::fs::canonicalize(&j).unwrap()));
+    assert_eq!(
+        lower(&dir.root),
+        lower(&std::fs::canonicalize(&j).unwrap()),
+        "{which:?}"
+    );
     let f = checked_open(&dir.input().join("f"), CAP).unwrap();
     assert_eq!(f.metadata().unwrap().len(), 3);
     drop(create_output(&dir.output().join("o")).unwrap());
     junction(&dir.root.join("link"), &elsewhere);
     let through = dir.root.join("link").join("g");
-    assert_eq!(reason(&checked_open(&through, CAP).unwrap_err()), "link");
+    assert_eq!(
+        reason(&checked_open(&through, CAP).unwrap_err()),
+        "link",
+        "{which:?}"
+    );
     // A link put above the anchor after it was recorded: the NT path shows it too.
     let moved = root.join("jobs-moved");
     std::fs::rename(root.join("jobs"), &moved).unwrap();
     junction(&root.join("jobs"), &moved);
     assert_eq!(
         reason(&checked_open(&dir.input().join("f"), CAP).unwrap_err()),
-        "link"
+        "link",
+        "{which:?}"
     );
     deny_final_path(DenyFinalPath::Nothing);
 }
