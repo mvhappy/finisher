@@ -2,7 +2,8 @@
 //! stores for it (plan 8H Decisions 1 and 2): `{name, type, min?, max?, values?, kinds?,
 //! default?, animatable?, unit?}`. The type is read as text so a type outside the pack subset is
 //! `paramType`, not a schema error. Each parameter is one `vec4f` slot of binding 0, in
-//! declaration order (stage ABI 1).
+//! declaration order (stage ABI 1). No `fin-core` type is public here (the SDK makes none
+//! reachable): a default is a [`PackParamValue`], and the spec is built inside the crate.
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -28,6 +29,43 @@ pub enum PackParamBound {
     Vec2([f64; 2]),
 }
 
+/// A parameter's default as a manifest writes it. A mirror of `fin-core`'s `ParamValue`: the
+/// same variants and wire form, kept equal by the exhaustive [`From`]s below (a new variant there
+/// does not compile here) and `pack_param_value_*`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum PackParamValue {
+    Bool(bool),
+    Number(f64),
+    Vec2([f64; 2]),
+    Text(String),
+    Asset { asset: String },
+}
+
+impl From<ParamValue> for PackParamValue {
+    fn from(v: ParamValue) -> Self {
+        match v {
+            ParamValue::Bool(b) => Self::Bool(b),
+            ParamValue::Number(x) => Self::Number(x),
+            ParamValue::Vec2(v) => Self::Vec2(v),
+            ParamValue::Text(s) => Self::Text(s),
+            ParamValue::Asset { asset } => Self::Asset { asset },
+        }
+    }
+}
+
+impl From<PackParamValue> for ParamValue {
+    fn from(v: PackParamValue) -> Self {
+        match v {
+            PackParamValue::Bool(b) => Self::Bool(b),
+            PackParamValue::Number(x) => Self::Number(x),
+            PackParamValue::Vec2(v) => Self::Vec2(v),
+            PackParamValue::Text(s) => Self::Text(s),
+            PackParamValue::Asset { asset } => Self::Asset { asset },
+        }
+    }
+}
+
 /// One parameter of a pack effect, transition or generator.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -50,7 +88,7 @@ pub struct PackParam {
     pub kinds: Option<Vec<String>>,
     /// Required for every type but `assetRef`, which has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default: Option<ParamValue>,
+    pub default: Option<PackParamValue>,
     /// Whether keyframes may animate it: `true` for `number`, `color` and `vec2` when absent,
     /// `false` otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -87,7 +125,12 @@ pub fn pack_param_name_ok(name: &str, role: PinnedRole) -> bool {
 impl PackParam {
     /// The spec a pin stores for qualified pack kind `kind` (`<kind>.<name>`, scoped to it),
     /// after the name, type, bounds and default checks; `fin-core`'s `check_pack_spec` last.
-    pub fn to_spec(&self, kind: &str, role: PinnedRole) -> Result<ParamSpec, PackParamError> {
+    /// Crate-private: a `fin-core` [`ParamSpec`] is not part of the plugin API.
+    pub(crate) fn to_spec(
+        &self,
+        kind: &str,
+        role: PinnedRole,
+    ) -> Result<ParamSpec, PackParamError> {
         if !pack_param_name_ok(&self.name, role) {
             return Err(err(
                 "paramName",
@@ -247,13 +290,70 @@ impl PackParam {
         if asset {
             return Err(bad("an assetRef has no default".into()));
         }
-        fin_core::params::validate(spec, value).map_err(|e| bad(e.message))?;
+        let value = ParamValue::from(value.clone());
+        fin_core::params::validate(spec, &value).map_err(|e| bad(e.message))?;
         Ok(match value {
-            ParamValue::Bool(b) => DefaultValue::Bool(*b),
-            ParamValue::Number(x) => DefaultValue::Number(*x),
-            ParamValue::Vec2(v) => DefaultValue::Vec2(*v),
-            ParamValue::Text(s) => DefaultValue::Text(Cow::Owned(s.clone())),
+            ParamValue::Bool(b) => DefaultValue::Bool(b),
+            ParamValue::Number(x) => DefaultValue::Number(x),
+            ParamValue::Vec2(v) => DefaultValue::Vec2(v),
+            ParamValue::Text(s) => DefaultValue::Text(Cow::Owned(s)),
             ParamValue::Asset { .. } => unreachable!("an asset default was refused"),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn pack_param_value_has_the_wire_form_of_fin_cores_param_value() {
+        for v in [
+            ParamValue::Bool(true),
+            ParamValue::Number(1.5),
+            ParamValue::Vec2([-1.0, 0.25]),
+            ParamValue::Text("#336699ff".into()),
+            ParamValue::Asset { asset: "a1".into() },
+        ] {
+            let wire = serde_json::to_value(&v).unwrap();
+            let mirror = PackParamValue::from(v.clone());
+            assert_eq!(serde_json::to_value(&mirror).unwrap(), wire);
+            let back: PackParamValue = serde_json::from_value(wire).unwrap();
+            assert_eq!(back, mirror);
+            assert_eq!(ParamValue::from(mirror), v);
+        }
+    }
+
+    #[test]
+    fn pack_params_become_owned_specs() {
+        let params: Vec<PackParam> = serde_json::from_value(json!([
+            { "name": "amount", "type": "number", "min": 0.0, "max": 2.0, "default": 1.0, "unit": "x" },
+            { "name": "tint", "type": "color", "default": "#ffffff" },
+            { "name": "mode", "type": "enum", "values": ["soft", "hard"], "default": "soft" },
+            { "name": "offset", "type": "vec2", "min": [-1.0, -1.0], "max": [1.0, 1.0], "default": [0.0, 0.0] },
+            { "name": "on", "type": "bool", "default": true },
+            { "name": "matte", "type": "assetRef", "kinds": ["matte"] }
+        ]))
+        .unwrap();
+        let specs: Vec<_> = params
+            .iter()
+            .map(|p| p.to_spec("@acme/looks:glow", PinnedRole::Effect).unwrap())
+            .collect();
+        assert_eq!(specs[0].path, "@acme/looks:glow.amount");
+        assert_eq!(
+            specs[0].scope,
+            Scope::Effect {
+                kind: "@acme/looks:glow".into()
+            }
+        );
+        assert_eq!(specs[0].ty, ParamType::Number { min: 0.0, max: 2.0 });
+        assert_eq!(specs[0].unit.as_deref(), Some("x"));
+        assert!(specs[0].animatable && specs[1].animatable && specs[3].animatable);
+        assert!(!specs[2].animatable && !specs[4].animatable && !specs[5].animatable);
+        assert_eq!(
+            serde_json::to_value(&specs[5]).unwrap()["default"],
+            Value::Null
+        );
     }
 }

@@ -24,7 +24,7 @@ use serde_json::Value;
 pub use effects::{EffectBounds, EffectContribution};
 pub use generators::GeneratorContribution;
 pub use luts::LutContribution;
-pub use params::{PackParam, PackParamBound, PackParamError};
+pub use params::{PackParam, PackParamBound, PackParamError, PackParamValue};
 pub use transitions::TransitionContribution;
 
 use crate::contribution::ContributionKind;

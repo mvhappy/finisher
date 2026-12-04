@@ -4,8 +4,6 @@
 
 use std::cell::RefCell;
 
-use fin_core::params::{ParamType, Scope};
-use fin_plugin_api::manifest::media::{PackParam, PinnedRole};
 use fin_plugin_api::{
     ContentChecks, ContributionKind, FeatureId, Invalid, Manifest, SourceClass, StructuralChecks,
     ValidateCtx,
@@ -478,31 +476,5 @@ fn shader_files_are_package_files() {
     assert_eq!(
         errors(run(&v)),
         [("/contributes/effects/0/stageAbi".into(), "stageAbi".into())]
-    );
-}
-
-#[test]
-fn pack_params_become_owned_specs() {
-    let m = run(&pack()).unwrap();
-    let effect = &m.contributes.media.effects.as_ref().unwrap()[0];
-    let specs: Vec<_> = effect
-        .params
-        .iter()
-        .map(|p: &PackParam| p.to_spec("@acme/looks:glow", PinnedRole::Effect).unwrap())
-        .collect();
-    assert_eq!(specs[0].path, "@acme/looks:glow.amount");
-    assert_eq!(
-        specs[0].scope,
-        Scope::Effect {
-            kind: "@acme/looks:glow".into()
-        }
-    );
-    assert_eq!(specs[0].ty, ParamType::Number { min: 0.0, max: 2.0 });
-    assert_eq!(specs[0].unit.as_deref(), Some("x"));
-    assert!(specs[0].animatable && specs[1].animatable && specs[3].animatable);
-    assert!(!specs[2].animatable && !specs[4].animatable && !specs[5].animatable);
-    assert_eq!(
-        serde_json::to_value(&specs[5]).unwrap()["default"],
-        Value::Null
     );
 }
