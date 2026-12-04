@@ -18,6 +18,17 @@ fin-core = { path = "../fin-core" }
 fin-schema-subset = { path = "../fin-schema-subset" }
 # Stage ABI 1's seed (arch D48, #315); the version fin-core and fin-compositor already lock.
 blake3 = "1"
+# Stage ABI 1's validation of pack shaders (pl §10.4, §20 "WGSL validation"; MIT OR Apache-2.0):
+# the version `wgpu` already locks, WGSL input only.
+naga = { version = "30.0.1", default-features = false, features = ["wgsl-in"] }
+# Stage ABI 1's static textures (pl §10.4): every chunk and CRC through IEND, decoded under the
+# entry's budget (MIT OR Apache-2.0); the version fin-compositor and fin-captions already lock.
+png = "0.18.1"
+# A PNG's every chunk CRC (png skips a bad ancillary one) and its zlib stream inflated whole with
+# its Adler-32 (png stops checking once it has the pixels); the versions png already locks
+# (MIT OR Apache-2.0; MIT OR Zlib OR Apache-2.0).
+crc32fast = "1.5.3"
+miniz_oxide = "0.8.9"
 schemars = { version = "1", features = ["semver1"] }
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }

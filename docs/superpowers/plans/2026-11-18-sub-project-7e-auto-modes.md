@@ -804,7 +804,7 @@ sign-in lines; the removed provider hygiene.
 | `FEATURE_POLICY`: `shell_tool`, `unified_exec`, `unified_exec_tty`, `write_stdin_approval` `off` | `role` (AM-9) |
 | `shell_snapshot` `off` | `role` (AM-9; Q5(b), owner, 2026-11-18): on for roles that run commands, as in the plain CLI |
 | `guardian_approval`, `guardian_reuse_parent_compaction` `off` | `reviewer` (AM-10) |
-| `code_mode_host`, `code_mode_interrupt` `off` ("code run outside Finisher's `shell`") | `off` kept; reason: the host binary is not shipped |
+| `code_mode_host`, `code_mode_interrupt` `off` ("code run outside Finisher's `shell`") | `off` kept; reason: the host binary is not shipped *(see spec 7 §4.6, Decided (owner, 2026-11-30, #831): still never shipped; the user's own host is used and the rows are forced on for command roles)* |
 | `SHELL_DYNAMIC_TOOL`, `thread/start.dynamicTools: [shell]`, `CodexTools.shell` declaring it | removed; `CodexTools.commands` (fin/Bash named) drives AM-9 |
 | `CodexPinFacts.resumeRestoresDynamicTools`, the `resumeDynamicTools` refusal in `threadResumeParams`, the `pin.json` key and its `TODO(7E Task 0 Step 3)` | removed (no dynamic tools) |
 | `threadStartRefused`'s `dynamicTools` branch, `PROVIDER_VERSION {missing: "dynamicTools"}` | removed |

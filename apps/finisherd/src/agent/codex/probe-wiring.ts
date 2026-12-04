@@ -8,6 +8,7 @@ import type { FinError } from "@finisher/contracts";
 import type { CliSearch } from "../cli/locate.ts";
 import type { SessionSandboxDeps } from "../sandbox.ts";
 import { detectCodex } from "./detect.ts";
+import { codexLaunchGuard } from "./host.ts";
 import type { CodexMode } from "./launch.ts";
 import { type CodexProbeRun, probeCodex, sharedCodexProbe } from "./probe.ts";
 
@@ -27,10 +28,10 @@ export function codexProbeWiring(d: CodexProbeWiringDeps): { probe: CodexProbeRu
   const run = d.run ?? probeCodex;
   const detect = d.detect ?? detectCodex;
   const os = d.sandbox.platform ?? process.platform;
-  const probe = sharedCodexProbe((binary, mode, version) => run({ sandbox: d.sandbox, binary, os, mode, ...(version === undefined ? {} : { version }) }));
+  const probe = sharedCodexProbe((binary, mode, version, guard) => run({ sandbox: d.sandbox, binary, os, mode, ...(version === undefined ? {} : { version }), ...(guard === undefined ? {} : { guard }) }));
   const seed = Effect.gen(function* () {
     const found = yield* detect({ sandbox: d.sandbox, search: d.search });
-    yield* probe(found.real ?? found.path, d.mode(), found.version);
+    yield* probe(found.real ?? found.path, d.mode(), found.version, codexLaunchGuard(found, os, { starts: false }));
   });
   return { probe, seed };
 }

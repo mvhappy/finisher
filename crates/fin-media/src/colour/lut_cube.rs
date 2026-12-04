@@ -1,5 +1,7 @@
-//! The `.cube` parser (6D Decision 7; spec §10.1): pure, no I/O, fuzzed (`fuzz/`, target
-//! `cube`). It reads Adobe's 3D `.cube` format:
+//! The `.cube` parser (6D Decision 7; spec §10.1): pure, no I/O, fuzzed (fin-compositor's
+//! `fuzz/`, target `cube`), here so a pack's LUT is validated with it wherever `fin-media` is
+//! linked (8H Task 2; `fin-compositor::lut_cube` re-exports it). It reads Adobe's 3D `.cube`
+//! format:
 //!
 //! - **Keywords**, each at most once and before the table: `TITLE "…"`, `LUT_3D_SIZE n` with
 //!   `n` 2…65, `DOMAIN_MIN r g b` and `DOMAIN_MAX r g b` (default `0 0 0` and `1 1 1`, finite
@@ -20,8 +22,17 @@
 use fin_core::CoreError;
 use serde_json::json;
 
-use crate::f16::f16_round;
-use crate::stages::Lut3d;
+use super::f16::f16_round;
+
+/// A parsed 3D LUT: `size`³ entries, red fastest (`.cube` order), the input domain
+/// `[min, max]`, each value rounded through `f16` (the GPU's `rgba16float` table reads the
+/// same values).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lut3d {
+    pub size: u32,
+    pub domain: [[f32; 3]; 2],
+    pub table: Vec<[f32; 3]>,
+}
 
 /// `LUT_3D_SIZE`'s bounds.
 pub const MIN_SIZE: u32 = 2;
@@ -62,6 +73,22 @@ fn lines(text: &str) -> impl Iterator<Item = &str> {
             .unwrap_or(tail);
         Some(line)
     })
+}
+
+/// A pack's `.cube` file as the host reads it (lossy UTF-8, as the LUT fetch does) through
+/// [`parse_cube`]: its refusal as `LUT_INVALID <reason>: <message>`, for
+/// `ContentChecks::lut_cube` (8H Task 2).
+pub fn check_cube_file(bytes: &[u8]) -> Result<(), String> {
+    parse_cube(&String::from_utf8_lossy(bytes))
+        .map(|_| ())
+        .map_err(|e| {
+            let reason = e
+                .details
+                .get("reason")
+                .and_then(|r| r.as_str())
+                .unwrap_or("invalid");
+            format!("{} {reason}: {}", e.code, e.message)
+        })
 }
 
 /// Parses a 3D `.cube` LUT, its table rounded through `f16` (else `LUT_INVALID {line,

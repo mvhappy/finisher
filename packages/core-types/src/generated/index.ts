@@ -1800,6 +1800,21 @@ export type ChromaSiting = "unknown" | "left" | "center" | "topLeft";
  */
 export type ClipAs = "strip" | "heat" | "ticks" | "keys" | "label";
 /**
+ * Chroma subsampling, as the capability report names it (`fin-media` `Chroma`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CodecChroma".
+ */
+export type CodecChroma = "mono" | "yuv420" | "yuv422" | "yuv444";
+/**
+ * How far a seek may have to decode, which the `codec` conformance profile holds the backend
+ * to (media §13.5).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SeekCost".
+ */
+export type SeekCost = "frame" | "keyframe" | "stream";
+/**
  * A codec profile a capability row is about (absent: the codec as a whole).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -2263,6 +2278,7 @@ export type ContributionKind =
       | "fileCommands"
       | "embedders"
     )
+  | "generators"
   | "settings"
   | "profiles"
   | "suggestions";
@@ -2364,6 +2380,43 @@ export type JournalState = "off" | "on" | "suspended";
  * via the `definition` "ExclusionReason".
  */
 export type ExclusionReason = "openFailed" | "failed" | "hung";
+/**
+ * A parameter's default as a manifest writes it. A mirror of `fin-core`'s `ParamValue`: the
+ * same variants and wire form, kept equal by the exhaustive crate-private conversions below (a
+ * new variant on either side does not compile) and `pack_param_value_*`. They are methods, not
+ * `From` impls: a trait impl is public and would name `fin_core` in the API.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PackParamValue".
+ */
+export type PackParamValue =
+  | boolean
+  | number
+  | [number, number]
+  | string
+  | {
+      asset: string;
+    };
+/**
+ * A bound: a number's, or a `vec2`'s per component.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PackParamBound".
+ */
+export type PackParamBound = number | [number, number];
+/**
+ * The size a pass writes, relative to the stage's input (an effect), the frame (a transition
+ * or generator): `same`, or `{"level": k}`, `k` box levels below it. A pass is never finer
+ * than any picture it reads (stage validation, `stagePasses`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PassSize".
+ */
+export type PassSize =
+  | "same"
+  | {
+      level: number;
+    };
 /**
  * What an effect kind processes: pictures (on items of video tracks) or sound (on clips of
  * audio tracks).
@@ -4172,6 +4225,20 @@ export type TokenKind = "color" | "fontFamily" | "dimension" | "ratio" | "durati
  */
 export type WordTiming = "aligned" | "interpolated" | "asr";
 /**
+ * Single-pass views one window draws per frame (fc §5.13, plan 8H ruling 14): a pass count, not a cost bound.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ViewPassesPerWindow".
+ */
+export type ViewPassesPerWindow = 8;
+/**
+ * What a view runs over.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ViewSource".
+ */
+export type ViewSource = "preview" | "item";
+/**
  * Where the peaks were made from.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -4568,6 +4635,14 @@ export interface AgentInput {
    * `claudeCode`, `codex` or `fake`; the built-in agent needs no sandbox (spec §8.9).
    */
   harness: Harness;
+  /**
+   * The one program `program` starts itself, resolved (Codex's code-mode host, #831): another
+   * file that may be granted inside the harness's own denied CLI home, on `program`'s terms (in
+   * `toolchains`, a regular file with one link), and only where `program`'s Codex looks for
+   * its host (`profile/codex_install.rs`); anywhere else it is an ordinary toolchain. The
+   * launcher never execs it; finisherd checked its trust and identity first (`codex/host.ts`).
+   */
+  helper?: string;
   home: string;
   /**
    * The roots of the libraries the project references (read-only).
@@ -4575,10 +4650,19 @@ export interface AgentInput {
   libraryRoots?: string[];
   mode: AgentMode;
   /**
+   * The launched program's package manifest at its own path, never resolved (Codex's
+   * `codex-package.json`, #831): Codex's resolver tests it to find its package, and so the
+   * `helper` it starts. Only where `program`'s Codex looks for it (`<package>/codex-package.json`,
+   * the package by the program's folder), never a toolchain, always granted as one regular
+   * file (a file root); inside the harness's own denied CLI home also with one link, like
+   * `helper`, and never in any other denied path.
+   */
+  packageManifest?: string;
+  /**
    * The program this launch starts, resolved (links followed; Linux and macOS): the launcher
-   * refuses an `argv[0]` that resolves to anything else, and execs this path. Only this file,
-   * a regular file with one link, may be granted inside its harness's own denied CLI home
-   * (`toolchains`; Codex's standalone install in `~/.codex`, #874).
+   * refuses an `argv[0]` that resolves to anything else, and execs this path. Only this file
+   * (and `helper`), a regular file with one link, may be granted inside its harness's own
+   * denied CLI home (`toolchains`; Codex's standalone install in `~/.codex`, #874).
    */
   program?: string;
   projectDir: string;
@@ -7608,6 +7692,19 @@ export interface ArgTarget {
   pointer: string;
 }
 /**
+ * An asset input (pl §10.4 point 3): names one of the entry's `assetRef` parameters, whose
+ * asset is bound as `texture_2d<f32>` after the static textures.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AssetInput".
+ */
+export interface AssetInput {
+  /**
+   * The `assetRef` parameter's name; the WGSL binding is `asset_<i>`, by declaration order.
+   */
+  name: string;
+}
+/**
  * `attach`: a helper's job, its files only, and its directories.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -8718,6 +8815,67 @@ export interface ClipOverlay {
   when?: UiExpr;
 }
 /**
+ * What one codec a backend decodes or encodes covers.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CodecBackendCaps".
+ */
+export interface CodecBackendCaps {
+  /**
+   * Bits per sample, 1 to 16, at least one.
+   */
+  bitDepths: number[];
+  /**
+   * At least one.
+   */
+  chroma: CodecChroma[];
+  /**
+   * The codec, `[a-z][A-Za-z0-9]{0,31}` (`h264`, `vp9`, `proRes`, `opus`).
+   */
+  codec: string;
+  /**
+   * The codec's profiles it covers, as the codec names them; empty: every profile.
+   */
+  profiles?: string[];
+}
+/**
+ * A codec backend: what it decodes, encodes and demuxes, how it ranks among backends that
+ * can do the same, and its own licence. Templates ask for capabilities, never backends
+ * (media §9.2).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CodecBackendContribution".
+ */
+export interface CodecBackendContribution {
+  /**
+   * Whether its decoded frames are bit-exact (the conformance profile checks it at T3).
+   */
+  bitExact?: boolean;
+  decode?: CodecBackendCaps[];
+  /**
+   * Containers it demuxes (`mp4`, `webm`), each `[a-z][a-z0-9]{0,15}`; needs `media:file`.
+   */
+  demux?: string[];
+  encode?: CodecBackendCaps[];
+  /**
+   * `[a-z][a-z0-9-]{0,31}`, unique in the plugin.
+   */
+  id: string;
+  /**
+   * The backend's own SPDX expression, classed by its worst term: a copyleft or unknown one
+   * needs the copyleft acknowledgement and a registry the owner added.
+   */
+  licence: string;
+  /**
+   * Higher first among backends with the same capability.
+   */
+  priority?: number;
+  /**
+   * Required when it decodes or demuxes.
+   */
+  seekCost?: SeekCost;
+}
+/**
  * One codec (and profile and bit depth, when the row is about one) on this machine.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -9080,6 +9238,10 @@ export interface ContrastIssue {
 export interface Contributes {
   analyzers?: AnalyzerContribution[];
   captionStyles?: CaptionStyleContribution[];
+  /**
+   * Codec backends, once the host announces `kind:codecBackends` (8H Task 31).
+   */
+  codecBackends?: CodecBackendContribution[];
   commands?: CommandContribution[];
   /**
    * File commands, once the host announces `kind:fileCommands`.
@@ -10196,6 +10358,133 @@ export interface DroppedDecoder {
    * `failed` or `hung` (a decoder that did not open is `failed`).
    */
   reason: ExclusionReason;
+}
+/**
+ * How far an effect draws past its layer, in timeline pixels per side (pl §10.4): `pad`, or
+ * `padParam`, a `number` parameter whose value is the pad. At most 512 either way.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "EffectBounds".
+ */
+export interface EffectBounds {
+  pad?: number;
+  padParam?: string;
+}
+/**
+ * An `effects` entry.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "EffectContribution".
+ */
+export interface EffectContribution {
+  /**
+   * Output larger than the layer: a fixed pad, or the `number` parameter that gives it.
+   */
+  bounds?: EffectBounds;
+  /**
+   * At most 4, each naming an `assetRef` parameter.
+   */
+  inputs?: AssetInput[];
+  /**
+   * The bare kind, `[a-z][A-Za-z0-9]{0,63}`, not a built-in reserved at the lowest host the pack admits; unique among the pack's shader kinds.
+   */
+  kind: string;
+  /**
+   * Its parameters, one `vec4f` slot each from byte 64 of binding 0, in this order.
+   */
+  params?: PackParam[];
+  /**
+   * At most 8, each `same` or `{"level": k}`; one `same` pass at `main` when absent.
+   */
+  passes?: StagePassContribution[];
+  /**
+   * `1`: stage ABI 1.
+   */
+  stageAbi: number;
+  /**
+   * At most 4 PNGs, 4,096² each and 64 MiB decoded in all.
+   */
+  textures?: StaticTexture[];
+  /**
+   * The package path of the WGSL module, written against `stage_abi_1.wgsl`.
+   */
+  wgsl: string;
+}
+/**
+ * One parameter of a pack effect, transition or generator.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PackParam".
+ */
+export interface PackParam {
+  /**
+   * Whether keyframes may animate it: `true` for `number`, `color` and `vec2` when absent,
+   * `false` otherwise.
+   */
+  animatable?: boolean;
+  /**
+   * Required for every type but `assetRef`, which has none.
+   */
+  default?: PackParamValue;
+  /**
+   * An `assetRef`'s asset kinds.
+   */
+  kinds?: string[];
+  max?: PackParamBound;
+  /**
+   * A `number`'s or `vec2`'s inclusive bounds.
+   */
+  min?: PackParamBound;
+  /**
+   * 1 to 64 bytes, no `.`, `#` or control character, not `enabled` in an effect; unique in the entry.
+   */
+  name: string;
+  /**
+   * `number`, `bool`, `enum`, `color`, `vec2` or `assetRef` (the pack subset).
+   */
+  type: string;
+  /**
+   * A unit shown beside the value.
+   */
+  unit?: string;
+  /**
+   * An `enum`'s values.
+   */
+  values?: string[];
+}
+/**
+ * One pass of a shader entry: a fragment entry point of its WGSL module and the size it
+ * writes. Passes run in declaration order; the last writes the stage's result.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "StagePassContribution".
+ */
+export interface StagePassContribution {
+  /**
+   * The `@fragment` function's name.
+   */
+  entry: string;
+  /**
+   * `same` when absent.
+   */
+  size?: PassSize;
+}
+/**
+ * A static texture in the package: a PNG (8 or 16 bit), read as raw values with no colour
+ * conversion (pl §10.4), bound after the host's inputs and the passes, in declaration order.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "StaticTexture".
+ */
+export interface StaticTexture {
+  /**
+   * The package path of the PNG.
+   */
+  file: string;
+  /**
+   * A label for diagnostics; the WGSL binding is `texture_<i>`, by declaration order.
+   */
+  name: string;
 }
 /**
  * One enabled effect with its parameters resolved at the plan's time. `params` holds the
@@ -12016,6 +12305,42 @@ export interface FramesResult {
   width: number;
 }
 /**
+ * A `generators` entry.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "GeneratorContribution".
+ */
+export interface GeneratorContribution {
+  /**
+   * At most 4, each naming an `assetRef` parameter.
+   */
+  inputs?: AssetInput[];
+  /**
+   * The bare kind, `[a-z][A-Za-z0-9]{0,63}`; unique among the pack's shader kinds.
+   */
+  kind: string;
+  /**
+   * Its parameters, one `vec4f` slot each from byte 64 of binding 0, in this order.
+   */
+  params?: PackParam[];
+  /**
+   * At most 8, each `same` or `{"level": k}`; one `same` pass at `main` when absent.
+   */
+  passes?: StagePassContribution[];
+  /**
+   * `1`: stage ABI 1.
+   */
+  stageAbi: number;
+  /**
+   * At most 4 PNGs, 4,096² each and 64 MiB decoded in all.
+   */
+  textures?: StaticTexture[];
+  /**
+   * The package path of the WGSL module, written against `stage_abi_1.wgsl`.
+   */
+  wgsl: string;
+}
+/**
  * The GPU adapter frames were composited on (numeric ids, spec §21 decision 7).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -12660,11 +12985,31 @@ export interface Widening {
   to: Permission;
 }
 /**
+ * The manifest's licence, and its codec backends' own (plan 8H Task 27). `class` is the
+ * manifest's, raised to `copyleft` when a backend's licence is held to the copyleft rules
+ * (`fin_plugin_api::licence::codec_needs_copyleft_rules`), so approving needs the copyleft
+ * acknowledgement.
+ *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "PlanLicence".
  */
 export interface PlanLicence {
+  /**
+   * Each codec backend's licence, in manifest order; absent when there is none.
+   */
+  backends?: PlanBackendLicence[];
   class: LicenceClass;
+  spdx: string;
+}
+/**
+ * A codec backend's licence, classed by its worst term (`classify_worst`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PlanBackendLicence".
+ */
+export interface PlanBackendLicence {
+  class: LicenceClass;
+  id: string;
   spdx: string;
 }
 /**
@@ -12712,10 +13057,17 @@ export interface PlanPlugin {
 export interface PlanSource {
   kind: SourceKind;
   registryId?: string;
+  /**
+   * The pinned root (SHA-256) of the registry a plan with a copyleft codec backend came
+   * from (plan 8H Task 27): the commit installs only while that same registry is added under
+   * `registryId`, not one removed since or another added under the id. Absent otherwise.
+   */
+  registryRootSha256?: string;
 }
 /**
  * A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the
- * registry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,
+ * registry), `lookalikeId {similar}`, `copyleft {spdx, class, backends?}` (`backends`: the codec
+ * backends held to the copyleft rules, each `{id, spdx, class}`, 8H Task 27), `licenceUnknown {spdx}`,
  * `modelLicence {model, license}` (a model off pl §18.2's list),
  * `registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version
  * runs that the planned one neither names nor lists as an alias, #550), `commandsRetired
@@ -12753,6 +13105,12 @@ export interface InstalledPlugin {
    * returns.
    */
   commands?: string[];
+  /**
+   * Whether the commit that returned it created its store directory: `false` when a
+   * verified copy of the same tree was already there (a reinstall, a refill, a tree kept
+   * for a pin), which a rollback of that commit must leave. `false` outside a commit.
+   */
+  created?: boolean;
   /**
    * The package directory, relative to `<server-data>/plugins` (`/`-separated).
    */
@@ -13966,6 +14324,22 @@ export interface LowContrastWarning {
    */
   roles: string[];
   theme: string;
+}
+/**
+ * A `luts` entry.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LutContribution".
+ */
+export interface LutContribution {
+  /**
+   * The package path of the `.cube` file.
+   */
+  file: string;
+  /**
+   * `[a-z0-9][a-z0-9-]{0,63}`, unique in the pack.
+   */
+  name: string;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -18504,6 +18878,42 @@ export interface TranscriptWord {
   timing: WordTiming;
 }
 /**
+ * A `transitions` entry.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TransitionContribution".
+ */
+export interface TransitionContribution {
+  /**
+   * At most 4, each naming an `assetRef` parameter.
+   */
+  inputs?: AssetInput[];
+  /**
+   * The bare kind, `[a-z][A-Za-z0-9]{0,63}`, not `crossfade` or `dissolve`; unique among the pack's shader kinds.
+   */
+  kind: string;
+  /**
+   * Its parameters, one `vec4f` slot each from byte 64 of binding 0, in this order.
+   */
+  params?: PackParam[];
+  /**
+   * At most 8, every one `same`; one `same` pass at `main` when absent.
+   */
+  passes?: StagePassContribution[];
+  /**
+   * `1`: stage ABI 1.
+   */
+  stageAbi: number;
+  /**
+   * At most 4 PNGs, 4,096² each and 64 MiB decoded in all.
+   */
+  textures?: StaticTexture[];
+  /**
+   * The package path of the WGSL module, written against `stage_abi_1.wgsl`.
+   */
+  wgsl: string;
+}
+/**
  * `tx.get` for a transaction that is not (or no longer) on its branch.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -18648,6 +19058,39 @@ export interface ValidationReport {
   errors?: Invalid[];
   manifest?: Manifest;
   ok: boolean;
+}
+/**
+ * What a window draws: the visible views within the budget, in pane order, and the rest.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ViewBudget".
+ */
+export interface ViewBudget {
+  drawn: string[];
+  skipped: ViewSkipped[];
+}
+/**
+ * A view the budget skipped this frame, with the notice its pane shows.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ViewSkipped".
+ */
+export interface ViewSkipped {
+  notice: string;
+  pane: string;
+}
+/**
+ * A view pane of one window, in pane order.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ViewPane".
+ */
+export interface ViewPane {
+  id: string;
+  /**
+   * A hidden pane draws nothing and does not count.
+   */
+  visible: boolean;
 }
 /**
  * `media.waveform` v1: the peaks of the asset whose content is `fingerprint`, which the cache

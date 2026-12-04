@@ -109,6 +109,8 @@ function installFake(root: string, script: unknown, o: { signedIn?: boolean; acc
   const bin = join(dir, process.platform === "win32" ? "codex.exe" : "codex");
   copyFileSync(FAKE_CODEX, bin);
   chmodSync(bin, 0o755);
+  // Codex's code-mode host stand-in, which detection requires beside it (#831; never run here).
+  writeFileSync(join(dir, process.platform === "win32" ? "codex-code-mode-host.exe" : "codex-code-mode-host"), "", { mode: 0o755 });
   const home = join(root, "codex-home");
   mkdirSync(home, { recursive: true, mode: 0o700 });
   // In the CLI's home: the one place a sandboxed Codex process may write that the test reads.

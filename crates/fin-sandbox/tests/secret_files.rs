@@ -30,6 +30,8 @@ fn input(harness: Harness) -> AgentInput {
         secret_files: vec![],
         cli_tmp: None,
         program: None,
+        helper: None,
+        package_manifest: None,
         toolchains: vec![p("/private/etc"), p("/h/.nvm")],
         server_data: p("/r/data"),
         home: p("/h"),
