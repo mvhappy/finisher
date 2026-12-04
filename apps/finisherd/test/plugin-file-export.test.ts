@@ -496,6 +496,64 @@ describe("plugin.file export", () => {
   );
 
   test(
+    "export_is_all_or_nothing_when_a_later_move_fails",
+    async () => {
+      const r = await rig();
+      const three = { "a.vtt": VTT, "b.vtt": VTT, "c.vtt": VTT };
+      // The 2nd of 3 final moves is refused (`changed`): nothing of the export stays, stages or
+      // files placed before it (review round 1 of #942).
+      const d = await direct(r, "01jobpartial00000000000000", three);
+      r.hooks.refuse = (step, to) => (step === "place" && basename(to) === "b.vtt" ? "changed" : undefined);
+      expect(errorOf(await d.call(false))).toMatchObject({ code: "FILE_OUTPUT_INVALID", details: { file: "b.vtt", reason: "changed" } });
+      expect(r.ls(EXPORTS)).toEqual([]);
+      // The 2nd of 3 first moves (the copies out of `out/`) refused alike: no stage stays.
+      r.hooks.refuse = (step, to) => (step === "stage" && to.includes("-1.fin-export") ? "noSpace" : undefined);
+      const staged = await direct(r, "01jobpartialstage000000000", three);
+      expect(errorOf(await staged.call(false))).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "space" } });
+      expect(r.ls(EXPORTS)).toEqual([]);
+      // Once nothing refuses, a re-run places all three.
+      delete r.hooks.refuse;
+      expect(value(await d.call(true)).files.map((f) => f.placed)).toEqual(["a.vtt", "b.vtt", "c.vtt"].map((n) => placedAt(`${EXPORTS}/${n}`)));
+    },
+    LONG,
+  );
+
+  test(
+    "export_rollback_keeps_a_destination_that_appeared",
+    async () => {
+      const r = await rig();
+      const d = await direct(r, "01jobappeared0000000000000", { "a.vtt": VTT, "b.vtt": VTT, "c.vtt": VTT });
+      // `b.vtt` appears between the check and its move: the export takes `b-1.vtt`. `c.vtt`'s
+      // move then fails: what the export placed goes, the file that appeared keeps its bytes.
+      let theirs = "";
+      r.hooks.moving = (step, to) => {
+        if (step !== "place" || basename(to) !== "b.vtt" || theirs !== "") return;
+        writeFileSync(to, "theirs");
+        theirs = idOf(to);
+      };
+      r.hooks.refuse = (step, to) => (step === "place" && basename(to) === "c.vtt" ? "noSpace" : undefined);
+      expect(errorOf(await d.call(false))).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "space" } });
+      expect(r.ls(EXPORTS)).toEqual(["b.vtt"]);
+      expect([idOf(join(r.dir, EXPORTS, "b.vtt")), readFileSync(join(r.dir, EXPORTS, "b.vtt"), "utf8")]).toEqual([theirs, "theirs"]);
+      // A crash after the first file was placed answers nothing: no file is claimed as a success,
+      // and the re-run answers each file once.
+      delete r.hooks.refuse;
+      delete r.hooks.moving;
+      let crash = true;
+      r.hooks.moved = (step) => {
+        if (step !== "place" || !crash) return;
+        crash = false;
+        throw new Error("the server stopped after the first final move");
+      };
+      const crashed = await direct(r, "01jobcrashed00000000000000", { "a.vtt": VTT, "c.vtt": VTT });
+      expect(Exit.isSuccess(await crashed.call(false))).toBe(false);
+      expect(value(await crashed.call(true)).files.map((f) => f.placed)).toEqual([placedAt(`${EXPORTS}/a.vtt`), placedAt(`${EXPORTS}/c.vtt`)]);
+      expect(r.ls(EXPORTS)).toEqual(["a.vtt", "b.vtt", "c.vtt"]);
+    },
+    LONG,
+  );
+
+  test(
     "every_move_registered_after_the_sweep",
     async () => {
       // The start-up sweep of commit temporaries, a thenable that notes it was awaited.
