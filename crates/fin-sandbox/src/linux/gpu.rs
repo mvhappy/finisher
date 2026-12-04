@@ -159,6 +159,39 @@ fn expand(pattern: &str) -> Vec<PathBuf> {
 mod tests {
     use super::*;
 
+    /// A real adapter's driver reads its PCI device's sysfs files (Mesa's ANV, 6E Task 22,
+    /// #823): the list names the PCI tree, and every render node's PCI device on this host is
+    /// under a row (a host without one checks the list only).
+    #[test]
+    fn a_render_nodes_pci_device_is_under_a_row() {
+        use std::os::unix::fs::MetadataExt;
+        assert!(GPU_LINUX.lines().any(|l| l.trim() == "r /sys/devices/pci*"));
+        let granted = rows(GPU_LINUX);
+        let Ok(rd) = std::fs::read_dir("/dev/dri") else {
+            return;
+        };
+        for e in rd.filter_map(Result::ok) {
+            if !e.file_name().to_string_lossy().starts_with("renderD") {
+                continue;
+            }
+            let rdev = e.metadata().unwrap().rdev();
+            let (major, minor) = (libc::major(rdev), libc::minor(rdev));
+            let sys = format!("/sys/dev/char/{major}:{minor}/device");
+            let Ok(dev) = std::fs::canonicalize(sys) else {
+                continue;
+            };
+            if !dev.starts_with("/sys/devices/pci") {
+                continue;
+            }
+            let file = dev.join("uevent");
+            assert!(
+                granted.iter().any(|r| file.starts_with(&r.path)),
+                "{} is under no row",
+                file.display()
+            );
+        }
+    }
+
     #[test]
     fn rows_are_canonical_and_deduplicated() {
         let d = tempfile::tempdir().unwrap();
