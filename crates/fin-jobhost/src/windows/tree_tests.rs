@@ -298,13 +298,30 @@ fn handle_name(h: HANDLE) -> String {
     String::from_utf16_lossy(name)
 }
 
+/// Every handle value from 4 to 0x2000 that is a pipe named `name` in this process, with
+/// whether it is `std` (the standard output handle): a second copy of the stdout write end shows
+/// up here. Only pipes are asked their name (a name query on other kinds can block).
+fn handles_naming(name: &str, std: HANDLE) -> Vec<String> {
+    use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType};
+    (4usize..=0x2000)
+        .step_by(4)
+        .filter_map(|v| {
+            let h = v as HANDLE;
+            // SAFETY: a type query of a handle value; an invalid one answers unknown.
+            let pipe = unsafe { GetFileType(h) } == FILE_TYPE_PIPE;
+            (pipe && handle_name(h) == name).then(|| format!("{h:?} (std: {})", h == std))
+        })
+        .collect()
+}
+
 /// The helper [`a_live_child_closing_stdout_ends_it_in_eof`] runs: with
 /// `FIN_TREE_CLOSE_STDOUT` set it leaves its console, closes its stdout handle (`CloseHandle` on
 /// the standard output handle, not a C runtime descriptor) and sleeps. Without it it does
 /// nothing. Leaving the console ends its hidden console's `conhost.exe` (it is the only client),
 /// which was started from it with its inheritable handles, the pipe ends included (see the
 /// module docs of [`super`]); its own handle is then the last copy. Every step is reported on
-/// its stderr (the handles, the pipes behind them, the console before and after), and a failed
+/// its stderr (the handles, the pipes behind them, every handle in this process naming the stdout
+/// pipe before and after the close, the console before and after), and a failed
 /// `FreeConsole` or `CloseHandle` exits [`FREE_CONSOLE_FAILED`] or [`CLOSE_HANDLE_FAILED`].
 #[test]
 fn close_stdout_helper() {
@@ -321,6 +338,11 @@ fn close_stdout_helper() {
         handle_name(err),
         out == err
     );
+    let pipe = handle_name(out);
+    eprintln!(
+        "diag: handles naming the stdout pipe: {:?}",
+        handles_naming(&pipe, out)
+    );
     eprintln!("diag: before FreeConsole: {}", console_report());
     // SAFETY: detaches this process from its console; nothing here uses the console after.
     if unsafe { FreeConsole() } == 0 {
@@ -336,7 +358,10 @@ fn close_stdout_helper() {
         );
         std::process::exit(CLOSE_HANDLE_FAILED);
     }
-    eprintln!("diag: stdout closed");
+    eprintln!(
+        "diag: stdout closed; handles still naming its pipe: {:?}",
+        handles_naming(&pipe, out)
+    );
     std::thread::sleep(Duration::from_secs(2));
     eprintln!("diag: 2 s after the close: {}", console_report());
     std::thread::sleep(Duration::from_secs(28));
