@@ -11,9 +11,10 @@
 - Row 6 harness for the Mac side is written (path in the relaunch message): clips-only 10 s 1920x1080 project, av1-web + master-16x9-1080p + social-9x16-1080p, each T5-checked with reference_render --export and kept with its aside-<name>/ and report.
 
 ## Next step
-1. Read row 1's logs; compare failures with lane A's macOS run (11371) and the triage table (11685); post on #823; check each failure against open issues (#798, #845, #846, #849, #850) before filing.
+0. Row 1 cargo (done 13:45): 9181 passed; 299 failed, all in `-p fin --test all`, a harness fault (cargo ran before fin-node was built: "no fin-node binary"). Rerun `-p fin --test all` with FIN_REQUIRE_SERVER=1 after `pnpm --filter @finisher/fin-node build`; vitest, gates, e2e logs follow.
+1. Read row 1's remaining logs; compare failures with lane A's macOS run (11371) and the triage table (11685); post on #823; check each failure against open issues (#798, #845, #846, #849, #850) before filing.
 2. Run the row 6 harness on the Mac under heavy (TMPDIR short, CARGO_TARGET_DIR of lane e); zip the out dir and post it on #823; tell p3b (Windows decodes the Mac H.264 + av1-web files).
-3. Decode p3b's Windows cross files (zip on #823, built at 0608dfe04 = d63d8ef60 + a Windows build fix) and l2's Linux av1-web (location in l2's lane-msg 22363 on #833) on the Mac with reference_render --export; post the table.
+3. Decode p3b's Windows cross files (#823 comment 22435, built at 0608dfe04 = d63d8ef60 + a Windows build fix; zip already downloaded, path in the relaunch message; its entries use backslash paths and carry no originals, so ask p3b for a.mp4/b.mp4/tone.wav or regenerate them, and rebind inputs.local.json) and l2's Linux av1-web (location in l2's lane-msg 22363 on #833) on the Mac with reference_render --export; post the table.
 
 ## Blockers/questions
 - Owed outside this Mac: Linux row 2 on a real-GPU host (Intel iGPU); row 0 on the slowest host; the D31-minimum row (no host); Windows row 2 (bench not idle); row 10 owner uploads and Safari playback; row 4 VFR/edit-listed owner fixtures and the per-frame distribution (oracle reads originals software-only); row 11 CI.
