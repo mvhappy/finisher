@@ -55,8 +55,9 @@ pub(crate) trait Link: Send {
     fn reader_idle(&self) -> bool;
     /// One sample of the leader's exit.
     fn poll_exit(&mut self) -> Option<Exit>;
-    /// Queues a line for stdin, giving up at `deadline` while the queue is full.
-    fn write(&mut self, line: Vec<u8>, deadline: Instant) -> Sent;
+    /// Queues a line for stdin, giving up at `deadline` while the queue is full; with the
+    /// host's clock when the line entered the queue (or, unsent, when the write gave up).
+    fn write(&mut self, line: Vec<u8>, deadline: Instant) -> (Sent, Instant);
     fn close_stdin(&mut self);
     fn kill(&mut self);
     fn stderr_lines(&self) -> Vec<String>;
@@ -140,9 +141,9 @@ impl Link for TreeLink {
         })
     }
 
-    fn write(&mut self, line: Vec<u8>, deadline: Instant) -> Sent {
+    fn write(&mut self, line: Vec<u8>, deadline: Instant) -> (Sent, Instant) {
         let Some(tx) = self.writer_tx.clone() else {
-            return Sent::Gone;
+            return (Sent::Gone, Instant::now());
         };
         let dead = &self.writer_dead;
         let tree = &mut self.tree;
@@ -167,24 +168,25 @@ impl Link for TreeLink {
 
 /// Queues `line` for the stdin writer, retrying while the bounded queue is full. The deadline
 /// and `gone` are checked before every attempt, the first included, so nothing is queued once
-/// the deadline has passed (however long the line took to encode).
+/// the deadline has passed (however long the line took to encode). With the outcome, the clock
+/// taken as `try_send` accepted the line (a cancel's C), or when the write gave up.
 pub(crate) fn enqueue(
     tx: &SyncSender<Vec<u8>>,
     mut line: Vec<u8>,
     deadline: Instant,
     mut gone: impl FnMut() -> bool,
-) -> Sent {
+) -> (Sent, Instant) {
     loop {
         if gone() {
-            return Sent::Gone;
+            return (Sent::Gone, Instant::now());
         }
         let now = Instant::now();
         if now >= deadline {
-            return Sent::TimedOut;
+            return (Sent::TimedOut, now);
         }
         match tx.try_send(line) {
-            Ok(()) => return Sent::Ok,
-            Err(TrySendError::Disconnected(_)) => return Sent::Gone,
+            Ok(()) => return (Sent::Ok, Instant::now()),
+            Err(TrySendError::Disconnected(_)) => return (Sent::Gone, Instant::now()),
             Err(TrySendError::Full(returned)) => {
                 line = returned;
                 let left = deadline.saturating_duration_since(now);

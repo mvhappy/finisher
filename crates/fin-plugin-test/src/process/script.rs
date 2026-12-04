@@ -43,11 +43,13 @@ impl Log {
     }
 }
 
-/// How a scripted write ends: the clock it returns at (`None`: its deadline) and its outcome.
+/// How a scripted write ends: the clock it returns at (`None`: its deadline), its outcome and,
+/// for one queued before it returns, when its line entered the writer queue.
 struct WriteRule {
     contains: String,
     at: Option<Instant>,
     sent: Sent,
+    queued: Option<Instant>,
 }
 
 pub(crate) struct Script {
@@ -116,6 +118,24 @@ impl Script {
             contains: contains.into(),
             at,
             sent,
+            queued: None,
+        });
+        self
+    }
+
+    /// The first write of a line containing `contains` queues it at `queued` (the writer
+    /// queue's `try_send` succeeding, logged then) and returns [`Sent::Ok`] with the clock at
+    /// `returns` (`>= queued`).
+    pub fn on_write_queued(mut self, contains: &str, queued: Instant, returns: Instant) -> Script {
+        assert!(
+            returns >= queued,
+            "a write returns after it queued its line"
+        );
+        self.writes.push(WriteRule {
+            contains: contains.into(),
+            at: Some(returns),
+            sent: Sent::Ok,
+            queued: Some(queued),
         });
         self
     }
@@ -181,18 +201,23 @@ impl Link for Script {
         self.exit.filter(|(at, _)| *at <= self.now).map(|(_, e)| e)
     }
 
-    fn write(&mut self, line: Vec<u8>, deadline: Instant) -> Sent {
+    fn write(&mut self, line: Vec<u8>, deadline: Instant) -> (Sent, Instant) {
         let line = String::from_utf8(line).expect("utf-8");
-        let mut sent = Sent::Ok;
-        if let Some(i) = self.writes.iter().position(|w| line.contains(&w.contains)) {
-            let rule = self.writes.remove(i);
-            self.advance(rule.at.unwrap_or(deadline));
-            sent = rule.sent;
-        }
-        if sent == Sent::Ok {
+        let Some(i) = self.writes.iter().position(|w| line.contains(&w.contains)) else {
             self.log.lock().unwrap().sent.push((self.now, line));
+            return (Sent::Ok, self.now);
+        };
+        let rule = self.writes.remove(i);
+        if let Some(q) = rule.queued {
+            self.advance(q);
         }
-        sent
+        let queued = self.now;
+        self.advance(rule.at.unwrap_or(deadline));
+        let at = rule.queued.map_or(self.now, |_| queued);
+        if rule.sent == Sent::Ok {
+            self.log.lock().unwrap().sent.push((at, line));
+        }
+        (rule.sent, at)
     }
 
     fn close_stdin(&mut self) {}

@@ -853,7 +853,8 @@ send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", pl
 /// timeout, and when the worker reported the `seq`s it received during the cleanup, no gap in
 /// them. A worker that saw `start`, or resumed stdin, too late for the cleanup reports nothing
 /// (the host rightly returns the sticky timeout without progress): that scenario did not happen,
-/// and only the timeout is checked.
+/// and only the timeout is checked. A gap-free list cannot show that a reply expired; that half
+/// is scripted (`a_reply_that_expires_leaves_no_gap_in_seq` in the crate's seam tests).
 fn check_cancel_grace(run: &JobRun) {
     assert_eq!(run.ended, Ended::Timeout, "expected timeout, got {run:?}");
     let Some(phase) = run
@@ -883,6 +884,7 @@ fn a_late_stdin_resume_is_a_timeout_without_progress() {
         after_cancel_ms: None,
         cancel_ignored: false,
         cancel_unsent: false,
+        cancel_tried: false,
         progress: Vec::new(),
     });
 }
@@ -923,6 +925,43 @@ fn a_write_that_expires_before_the_queue_is_no_saturation() {
     });
     assert!(!full, "{sent:?}");
     assert_eq!(sent, [true, false]);
+}
+
+/// The first run of [`full_writer_queue_times_out_start_cancel_and_shutdown`]: a timeout whose
+/// cleanup ends at the cancel's limit (or its write's, unqueued), `CANCEL_LIMIT` past D at the
+/// earliest. A run that tried no cancel (`start` never reached the writer queue by D, so the
+/// host rightly returned the timeout at D) had no cleanup: that scenario did not happen, and
+/// only the timeout is checked. `true` when the cleanup was checked.
+fn check_queue_cleanup(run: &JobRun, took: Duration, timeout: Duration) -> bool {
+    assert_eq!(run.ended, Ended::Timeout, "{run:?}");
+    if !run.cancel_tried {
+        eprintln!("start never reached the writer queue: the cleanup check did not happen");
+        return false;
+    }
+    let limit = timeout + CANCEL_LIMIT;
+    assert!(
+        took >= limit - Duration::from_millis(100) && took < limit + Duration::from_secs(5),
+        "the cancel did not end at its limit: {took:?}"
+    );
+    true
+}
+
+/// Seam: `start` given up at D (2 s) with an idle reader and a running leader, as
+/// `a_start_that_cannot_be_queued_tries_no_cancel` records it: no cancel was tried, so the
+/// cleanup check is skipped rather than failed on the 2 s the run took.
+#[test]
+fn a_start_that_never_reached_the_queue_skips_the_cleanup_check() {
+    let run = JobRun {
+        ended: Ended::Timeout,
+        ms: 2000,
+        after_cancel_ms: None,
+        cancel_ignored: false,
+        cancel_unsent: false,
+        cancel_tried: false,
+        progress: Vec::new(),
+    };
+    let t = Duration::from_secs(2);
+    assert!(!check_queue_cleanup(&run, Duration::from_millis(run.ms), t));
 }
 
 fn ui_job(timeout: Duration, project: &str) -> Job<'static> {
@@ -1013,19 +1052,15 @@ for (let id = 1; id <= 24; id++) send("call", { id, method: "project.snapshot", 
     let timeout = Duration::from_secs(2);
 
     // `start` is queued; the replies to the calls fill the queue and expire at the deadline,
-    // and the `cancel` that follows expires at its own limit: the job ends then, not later.
+    // and the `cancel` that follows expires at its own limit: the job ends then, not later
+    // (unless `start` itself never reached the queue: then there was no cleanup to time).
     let mut p = host.spawn(true).unwrap();
     FakeHost::hello(&mut p).unwrap();
     let t = Instant::now();
     let run = host.run(&mut p, &ui_job(timeout, &project));
     let took = t.elapsed();
     p.kill();
-    assert_eq!(run.ended, Ended::Timeout, "{run:?}");
-    let limit = timeout + CANCEL_LIMIT;
-    assert!(
-        took >= limit - Duration::from_millis(100) && took < limit + Duration::from_secs(5),
-        "the cancel did not end at its limit: {took:?}"
-    );
+    check_queue_cleanup(&run, took, timeout);
 
     // With the queue already full, `start` expires at the job's deadline and `shutdown` at
     // its own.

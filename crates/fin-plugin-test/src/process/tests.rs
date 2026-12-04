@@ -10,7 +10,7 @@ fn enqueue_checks_the_deadline_before_the_first_attempt() {
     let past = Instant::now();
     std::thread::sleep(Duration::from_millis(2));
     assert_eq!(
-        enqueue(&tx, b"x\n".to_vec(), past, || false),
+        enqueue(&tx, b"x\n".to_vec(), past, || false).0,
         Sent::TimedOut
     );
     assert!(
@@ -23,20 +23,24 @@ fn enqueue_checks_the_deadline_before_the_first_attempt() {
 #[test]
 fn enqueue_times_out_on_a_full_queue_and_reports_gone() {
     let (tx, rx) = mpsc::sync_channel(1);
-    assert_eq!(enqueue(&tx, b"a\n".to_vec(), far(), || false), Sent::Ok);
+    // C is taken as `try_send` accepts the line: within the call.
+    let before = Instant::now();
+    let (sent, c) = enqueue(&tx, b"a\n".to_vec(), far(), || false);
+    assert_eq!(sent, Sent::Ok);
+    assert!(before <= c && c <= Instant::now());
     let t = Instant::now();
     let deadline = t + Duration::from_millis(30);
     assert_eq!(
-        enqueue(&tx, b"b\n".to_vec(), deadline, || false),
+        enqueue(&tx, b"b\n".to_vec(), deadline, || false).0,
         Sent::TimedOut
     );
     assert!(t.elapsed() >= Duration::from_millis(30));
     assert!(t.elapsed() < Duration::from_secs(5));
     assert_eq!(rx.try_recv().unwrap(), b"a\n");
     assert!(rx.try_recv().is_err(), "the timed-out line was queued");
-    assert_eq!(enqueue(&tx, b"c\n".to_vec(), far(), || true), Sent::Gone);
+    assert_eq!(enqueue(&tx, b"c\n".to_vec(), far(), || true).0, Sent::Gone);
     drop(rx);
-    assert_eq!(enqueue(&tx, b"d\n".to_vec(), far(), || false), Sent::Gone);
+    assert_eq!(enqueue(&tx, b"d\n".to_vec(), far(), || false).0, Sent::Gone);
 }
 
 fn far() -> Instant {

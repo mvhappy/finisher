@@ -277,6 +277,12 @@ impl PluginProcess {
 
     /// [`PluginProcess::send`], bounded by `deadline` when the writer queue is full.
     pub fn send_by(&mut self, msg: &HostMsg, deadline: Instant) -> Sent {
+        self.send_queued_by(msg, deadline).0
+    }
+
+    /// [`PluginProcess::send_by`], with the host's clock taken as the line entered the writer
+    /// queue ([`Sent::Ok`]; a cancel's C), or when the write gave up.
+    pub fn send_queued_by(&mut self, msg: &HostMsg, deadline: Instant) -> (Sent, Instant) {
         let line = codec::encode(self.seq + 1, msg);
         self.write(line, deadline)
     }
@@ -290,18 +296,18 @@ impl PluginProcess {
     /// [`PluginProcess::send_start`], bounded by `deadline` when the writer queue is full.
     pub fn send_start_by(&mut self, start: &PluginStart, deadline: Instant) -> Sent {
         let line = plugin_wire::encode_start(self.seq + 1, start);
-        self.write(line, deadline)
+        self.write(line, deadline).0
     }
 
-    fn write<E>(&mut self, line: Result<Vec<u8>, E>, deadline: Instant) -> Sent {
+    fn write<E>(&mut self, line: Result<Vec<u8>, E>, deadline: Instant) -> (Sent, Instant) {
         let Ok(line) = line else {
-            return Sent::TooLarge;
+            return (Sent::TooLarge, self.now());
         };
-        let sent = self.link.write(line, deadline);
+        let (sent, at) = self.link.write(line, deadline);
         if sent == Sent::Ok {
             self.seq += 1;
         }
-        sent
+        (sent, at)
     }
 
     /// The next event stamped by `deadline` ([`PluginProcess::next_by`]); `None` at the cutoff.

@@ -1,13 +1,14 @@
 //! Seam tests of the verdict-timing rule (#922), continued: a cancel never removes the
-//! deadline, the reader's last stamps, deadlines that pass outside the job loop, and settles
-//! judged by exit status. Scripted links only: no sleeps, no elapsed time.
+//! deadline and runs from the enqueue, the reader's last stamps, deadlines that pass outside the
+//! job loop, and settles judged by `ready` or exit status. Scripted links only: no sleeps, no
+//! elapsed time.
 
 use std::sync::{Arc, Mutex};
 
 use super::seam_tests::{T, cancel_times, decode, progress, result, run_job, value};
 use super::*;
 use crate::process::past;
-use crate::process::script::{Script, ms as at};
+use crate::process::script::{Log, Script, ms as at};
 
 // -- A cancel never removes the deadline -----------------------------------------------------
 
@@ -50,6 +51,64 @@ fn the_cancel_limit_runs_from_when_the_cancel_was_queued() {
     assert_eq!(run.ended, Ended::Result(value()), "{run:?}");
     assert_eq!(run.after_cancel_ms, Some(1500));
     assert!(!run.cancel_ignored && !run.cancel_unsent, "{run:?}");
+}
+
+/// The cancel enters the writer queue at 300 ms, but the send path returns only at 350 ms: C is
+/// the enqueue, so L is 2.3 s and a result stamped 2325 ms, the leader running, is past it, an
+/// ignored cancel (C taken on return would put L at 2.35 s and accept the result).
+#[test]
+fn the_cancel_limit_runs_from_the_enqueue_not_from_the_send_returning() {
+    let t0 = Instant::now();
+    let script = Script::new(t0)
+        .on_write_queued(CANCEL, at(t0, 300), at(t0, 350))
+        .msg(at(t0, 2325), result());
+    let (run, log) = run_job(t0, script, Duration::from_secs(10), true);
+    assert_eq!(log.lock().unwrap().cancelled(), Some(at(t0, 300)));
+    assert_eq!(run.ended, Ended::Timeout, "{run:?}");
+    assert!(run.cancel_ignored && !run.cancel_unsent, "{run:?}");
+}
+
+/// The `seq` of every line the host queued.
+fn seqs(log: &Log) -> Vec<u64> {
+    log.sent
+        .iter()
+        .map(|(_, l)| {
+            serde_json::from_str::<Value>(l).unwrap()["seq"]
+                .as_u64()
+                .unwrap()
+        })
+        .collect()
+}
+
+/// The reply to a call at 50 ms cannot be queued by D (stdin blocked): it expires unsent with
+/// `seq` unchanged, so the cancel queued at D follows `start` with no gap (the scripted half of
+/// `profile_ui_runtime`'s full-writer-queue `seq` smoke check).
+#[test]
+fn a_reply_that_expires_leaves_no_gap_in_seq() {
+    let t0 = Instant::now();
+    let script =
+        Script::new(t0)
+            .msg(at(t0, 50), call())
+            .on_write(r#""t":"reply""#, None, Sent::TimedOut);
+    let (run, log) = run_job(t0, script, T, false);
+    assert_eq!(run.ended, Ended::Timeout, "{run:?}");
+    let log = log.lock().unwrap();
+    assert_eq!(log.cancelled(), Some(past(t0 + T)), "{:?}", log.sent);
+    assert_eq!(seqs(&log), [1, 2], "{:?}", log.sent);
+}
+
+/// `start` cannot be queued by D (stdin blocked), the reader idle and the leader running: the
+/// job is a timeout at D with no cancel tried, so there was no cleanup (`profile_ui_runtime`'s
+/// full-writer-queue smoke check skips its cleanup timing on this record).
+#[test]
+fn a_start_that_cannot_be_queued_tries_no_cancel() {
+    let t0 = Instant::now();
+    let script = Script::new(t0).on_write(r#""t":"start""#, None, Sent::TimedOut);
+    let (run, log) = run_job(t0, script, T, false);
+    assert_eq!(run.ended, Ended::Timeout, "{run:?}");
+    assert_eq!(run.ms, 2000);
+    assert!(!run.cancel_tried && !run.cancel_unsent, "{run:?}");
+    assert!(log.lock().unwrap().sent.is_empty());
 }
 
 /// A cancel that cannot be queued by its limit sets no L: the result at 2.5 s still counts
@@ -240,6 +299,35 @@ fn a_warm_settle_with_a_clean_exit_at_the_limit_passes() {
     let (mut p, _) = Script::new(t0).exit(past(limit), 3).process(true);
     let err = FakeHost::settle(&mut p).unwrap_err();
     assert!(err.contains("exited Some(3)"), "{err}");
+}
+
+/// A warm settle: a diagnostic stamped at 50 ms is not the settle's verdict; the `ready`
+/// stamped at 100 ms, within the limit, is.
+#[test]
+fn a_warm_settle_reads_past_a_diagnostic_to_its_ready() {
+    let t0 = Instant::now();
+    let (mut p, _) = Script::new(t0)
+        .msg(at(t0, 50), diag())
+        .msg(at(t0, 100), WorkerMsg::Ready {})
+        .process(true);
+    assert_eq!(FakeHost::settle(&mut p), Ok(()));
+}
+
+/// A warm settle: a diagnostic stamped at 50 ms, then no `ready`, and exit 0 first visible to
+/// the poll just after the limit: judged by that exit, it passes.
+#[test]
+fn a_warm_settle_reads_past_a_diagnostic_to_a_clean_exit() {
+    let t0 = Instant::now();
+    let limit = t0 + SETTLE_WAIT;
+    let (mut p, _) = Script::new(t0)
+        .msg(at(t0, 50), diag())
+        .exit(past(limit), 0)
+        .process(true);
+    assert_eq!(FakeHost::settle(&mut p), Ok(()));
+}
+
+fn diag() -> WorkerMsg {
+    decode(r#""t":"diag","kind":"note","payload":{}"#)
 }
 
 // -- Coverage --------------------------------------------------------------------------------

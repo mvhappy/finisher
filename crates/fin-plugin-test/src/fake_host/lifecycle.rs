@@ -98,20 +98,22 @@ impl FakeHost<'_> {
 
     /// After a job's end, judged at [`SETTLE_WAIT`] (R5): a warm process passes with a `ready`
     /// stamped by then; otherwise, warm or cold, by the leader's exit sampled at the limit (the
-    /// poll made after it included): exit 0 passes, another exit or a running leader fails.
+    /// poll made after it included): exit 0 passes, another exit or a running leader fails. A
+    /// `diag`, or a type from a newer minor, is valid between jobs and dropped (as the host
+    /// does): it decides nothing.
     pub fn settle(p: &mut PluginProcess) -> Result<(), String> {
         let limit = p.now() + SETTLE_WAIT;
         let s = SETTLE_WAIT.as_secs();
         if p.warm {
-            let exit = match p.next_by(limit) {
-                Step::Event(Event::Msg(WorkerMsg::Ready {}), _) => return Ok(()),
-                Step::Event(Event::Unknown(t), _) => {
-                    return Err(format!("a {t} message in place of ready"));
+            let exit = loop {
+                match p.next_by(limit) {
+                    Step::Event(Event::Msg(WorkerMsg::Ready {}), _) => return Ok(()),
+                    Step::Event(Event::Msg(WorkerMsg::Diag { .. }) | Event::Unknown(_), _) => {}
+                    // The output closed: its exit by the limit decides.
+                    Step::Event(Event::Eof, _) => break p.wait_exit_by(limit),
+                    Step::Event(e, _) => return Err(format!("{e:?} in place of ready")),
+                    Step::Cutoff { exit, .. } => break exit,
                 }
-                // The output closed: its exit by the limit decides.
-                Step::Event(Event::Eof, _) => p.wait_exit_by(limit),
-                Step::Event(e, _) => return Err(format!("{e:?} in place of ready")),
-                Step::Cutoff { exit, .. } => exit,
             };
             return match exit {
                 Some(e) if e.success() => Ok(()),

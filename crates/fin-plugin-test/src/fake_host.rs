@@ -62,6 +62,9 @@ pub struct JobRun {
     /// A cancel that could not be queued (stdin blocked to its limit, or the process gone): it
     /// set no limit, and the deadline governed.
     pub cancel_unsent: bool,
+    /// A cancel was tried, queued or not (`cancel_unsent`); none is when `start` was never
+    /// queued, or the job ended before its cancel checkpoint and deadline.
+    pub cancel_tried: bool,
     /// Every `progress` message, with the milliseconds from the start to its stamp.
     pub progress: Vec<(u64, Progress)>,
 }
@@ -269,8 +272,9 @@ impl<'a> FakeHost<'a> {
         msg
     }
 
-    fn cancel_by(p: &mut PluginProcess, id: &str, deadline: Instant) -> Sent {
-        p.send_by(
+    /// Sends the cancel, with the clock as it entered the writer queue (C) when it did.
+    fn cancel_by(p: &mut PluginProcess, id: &str, deadline: Instant) -> (Sent, Instant) {
+        p.send_queued_by(
             &HostMsg::Cancel {
                 job: id.into(),
                 reason: fin_jobs::CancelReason::Cancel,
@@ -377,6 +381,7 @@ impl<'a> FakeHost<'a> {
             after_cancel_ms: cancelled.map(|c| ms(at.saturating_duration_since(c))),
             cancel_ignored: false,
             cancel_unsent: false,
+            cancel_tried: false,
             progress: Vec::new(),
         };
         // Arguments outside the schema never reach the plugin.
@@ -496,6 +501,7 @@ impl<'a> FakeHost<'a> {
         };
         run.cancel_ignored = cancel_ignored;
         run.cancel_unsent = w.cancel_unsent;
+        run.cancel_tried = w.cancelled.is_some() || w.cancel_unsent;
         run.progress = progress;
         run
     }
@@ -507,7 +513,7 @@ struct Window {
     deadline: Instant,
     /// The cancel checkpoint of a cancel run, until the cancel is tried.
     checkpoint: Option<Instant>,
-    /// C: the host's clock once the cancel was queued; the cancel's limit L is C +
+    /// C: the host's clock as the cancel entered the writer queue; the cancel's limit L is C +
     /// [`CANCEL_LIMIT`]. `None` until a cancel is queued (one that could not be is no C).
     cancelled: Option<Instant>,
     /// The deadline passed with the leader running: the verdict is a timeout, whatever follows.
@@ -535,14 +541,15 @@ impl Window {
         self.limit().map_or(k, |l| l.min(k))
     }
 
-    /// Tries to queue the cancel (bounded by [`CANCEL_LIMIT`]); once queued, C is the host's
-    /// clock. One that cannot be queued sets no limit and is recorded: D still governs.
+    /// Tries to queue the cancel (bounded by [`CANCEL_LIMIT`]); once queued, C is the clock the
+    /// send path took as the writer queue accepted it, not on its return. One that cannot be
+    /// queued sets no limit and is recorded: D still governs.
     fn cancel(&mut self, p: &mut PluginProcess, id: &str) {
         self.checkpoint = None;
         let bound = p.now() + CANCEL_LIMIT;
         match FakeHost::cancel_by(p, id, bound) {
-            Sent::Ok => self.cancelled = Some(p.now()),
-            Sent::Gone | Sent::TimedOut | Sent::TooLarge => self.cancel_unsent = true,
+            (Sent::Ok, c) => self.cancelled = Some(c),
+            (Sent::Gone | Sent::TimedOut | Sent::TooLarge, _) => self.cancel_unsent = true,
         }
     }
 }
