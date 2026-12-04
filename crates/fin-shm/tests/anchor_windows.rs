@@ -109,18 +109,23 @@ fn a_refused_normalised_final_path_still_anchors_and_checks() {
 #[test]
 fn a_refused_dos_volume_name_still_anchors_and_checks() {
     for which in [DenyFinalPath::DosVolume, DenyFinalPath::AllButOpenedNt] {
-        refused_and_checked(which);
+        // The drive letters' lookup answered (a PC's desktop), or refused too (an AppContainer,
+        // measured on Windows 11): then the anchor teaches its letter's device.
+        for lookup_refused in [false, true] {
+            refused_and_checked(which, lookup_refused);
+        }
     }
 }
 
 /// The anchor and the checks below and above it with the queries `which` refused.
-fn refused_and_checked(which: DenyFinalPath) {
+fn refused_and_checked(which: DenyFinalPath, lookup_refused: bool) {
     let (_t, root) = tmp();
     let j = job(&root);
     let elsewhere = root.join("elsewhere");
     std::fs::create_dir(&elsewhere).unwrap();
     write(&elsewhere.join("g"), b"x");
     deny_final_path(which);
+    deny_dos_device_query(lookup_refused);
     let dir = contained(&j).unwrap();
     assert_eq!(
         lower(&dir.root),
@@ -129,6 +134,7 @@ fn refused_and_checked(which: DenyFinalPath) {
     );
     let f = checked_open(&dir.input().join("f"), CAP).unwrap();
     assert_eq!(f.metadata().unwrap().len(), 3);
+    drop(f);
     drop(create_output(&dir.output().join("o")).unwrap());
     junction(&dir.root.join("link"), &elsewhere);
     let through = dir.root.join("link").join("g");
@@ -144,8 +150,9 @@ fn refused_and_checked(which: DenyFinalPath) {
     assert_eq!(
         reason(&checked_open(&dir.input().join("f"), CAP).unwrap_err()),
         "link",
-        "{which:?}"
+        "{which:?} {lookup_refused}"
     );
+    deny_dos_device_query(false);
     deny_final_path(DenyFinalPath::Nothing);
 }
 
@@ -173,23 +180,79 @@ fn every_refused_final_path_query_is_named() {
     }
 }
 
-/// The NT path answered but the drive letters' devices were not: the report says which.
+/// A read by its full path outside any anchor (a cache entry), with the DOS volume name and the
+/// drive letters' lookup refused as in an AppContainer: `loose` is in a folder the anchor is
+/// not in.
+fn loose_read(root: &Path) -> Result<std::fs::File, CoreError> {
+    let loose = root.join("loose");
+    if !loose.exists() {
+        std::fs::create_dir(&loose).unwrap();
+        write(&loose.join("f"), b"abc");
+    }
+    pretend_contained(true);
+    let r = checked_open(&loose.join("f"), CAP);
+    pretend_contained(false);
+    r
+}
+
+/// Inside an AppContainer the drive letters' lookup is refused too: with no letter learned the
+/// NT path cannot be named, and the report says so; once the job directory taught it, the same
+/// read opens. What one thread learns (while a test refuses the lookup) no other sees.
 #[test]
-fn a_refused_drive_letter_lookup_is_named_with_the_nt_path() {
+fn the_job_directory_teaches_its_drive_letter_when_the_lookup_is_refused() {
     let (_t, root) = tmp();
     let j = job(&root);
     deny_final_path(DenyFinalPath::DosVolume);
     deny_dos_device_query(true);
-    let e = contained(&j).unwrap_err();
+    let e = loose_read(&root).unwrap_err();
+    assert_eq!(reason(&e), "io", "{e:?}");
+    assert_eq!(e.details["cause"], "5", "{e:?}");
+    for part in [
+        "normalised/NT: ok \\Device\\",
+        "QueryDosDevice: ",
+        "no drive letter was learned",
+    ] {
+        assert!(e.message.contains(part), "{part} in {}", e.message);
+    }
+    contained(&j).unwrap();
+    assert_eq!(loose_read(&root).unwrap().metadata().unwrap().len(), 3);
+    let other = root.clone();
+    let elsewhere = std::thread::spawn(move || {
+        deny_final_path(DenyFinalPath::DosVolume);
+        deny_dos_device_query(true);
+        loose_read(&other).map(drop)
+    });
+    assert!(elsewhere.join().unwrap().is_err(), "another thread saw it");
     deny_dos_device_query(false);
     deny_final_path(DenyFinalPath::Nothing);
-    assert_eq!(reason(&e), "io", "{e:?}");
+}
+
+/// The job directory reached through a link above it, with the drive letters' lookup refused:
+/// its NT path is not the path it was opened by, so it teaches nothing and is refused.
+#[test]
+fn a_link_above_the_job_directory_teaches_nothing() {
+    let (_t, root) = tmp();
+    let j = job(&root);
+    let moved = root.join("jobs-moved");
+    std::fs::rename(root.join("jobs"), &moved).unwrap();
+    junction(&root.join("jobs"), &moved);
+    deny_final_path(DenyFinalPath::DosVolume);
+    deny_dos_device_query(true);
+    let e = contained(&j).unwrap_err();
+    let after = loose_read(&root).unwrap_err();
+    deny_dos_device_query(false);
+    deny_final_path(DenyFinalPath::Nothing);
+    assert_eq!(reason(&e), "link", "{e:?}");
     assert!(
-        e.message.contains("normalised/NT: ok \\Device\\"),
+        e.message.contains("is not the path it was opened by"),
         "{}",
         e.message
     );
-    assert!(e.message.contains("QueryDosDevice: "), "{}", e.message);
+    assert!(
+        after.message.contains("no drive letter was learned"),
+        "{}",
+        after.message
+    );
 }
 
 #[test]

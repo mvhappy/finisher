@@ -31,6 +31,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
+use super::final_path::final_path_learning;
 use super::{create_file, final_path, info, join, split};
 use crate::checks::{Fail, Kind, Reason};
 
@@ -143,7 +144,7 @@ pub(crate) fn record(root: &Path) -> Result<PathBuf, Fail> {
     }
     let full = segments.iter().fold(volume, |acc, s| join(&acc, s));
     let (h, id) = open_dir(&full)?;
-    let canonical = final_path(&h).map_err(unresolved)?;
+    let canonical = final_path_learning(&h, &full).map_err(unresolved)?;
     let k = key(&canonical);
     let mut anchors = ANCHORS.lock().unwrap_or_else(|e| e.into_inner());
     anchors.retain(|a| a.key != k);

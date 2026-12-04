@@ -17,6 +17,9 @@
 //!   volume mounted in a folder) is `Link`: the open went off the walked volume, unless a
 //!   letter's lookup failed, whose failure then stands; a `subst` letter's target is a DOS path
 //!   (`\??\…`), never a device, so it never matches;
+//! - inside an AppContainer that lookup is refused too (Windows 11): then the letter learned
+//!   from the job directory stands (`learned.rs`), which `anchor::record` teaches from the path
+//!   the host handed it ([`final_path_learning`]);
 //! - when every query is refused, the error names each step and what it answered, with the
 //!   volume-relative name and the drive letters' lookup, so one run tells the mount manager, a
 //!   filter on the name query and a refused drive-letter lookup apart. The last refusal's cause
@@ -31,7 +34,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     QueryDosDeviceW, VOLUME_NAME_DOS, VOLUME_NAME_GUID, VOLUME_NAME_NONE, VOLUME_NAME_NT,
 };
 
-use super::last_error;
+use super::{last_error, learned};
 use crate::checks::{Fail, Reason};
 use crate::hooks::DenyFinalPath;
 
@@ -45,6 +48,17 @@ const STEPS: [(&str, u32); 4] = [
 
 /// The handle's final path, verbatim with its drive letter (see the module docs).
 pub(super) fn final_path(h: &impl AsRawHandle) -> Result<Vec<u16>, Fail> {
+    final_path_with(h, None)
+}
+
+/// [`final_path`] of the job directory `full` (`\\?\C:\…`, the path the host handed and the
+/// handle was opened by): where its drive letter's device can be learned only from it
+/// (`learned.rs`), it is, if the handle's NT path is `full` but for the volume part and case.
+pub(super) fn final_path_learning(h: &impl AsRawHandle, full: &[u16]) -> Result<Vec<u16>, Fail> {
+    final_path_with(h, Some(full))
+}
+
+fn final_path_with(h: &impl AsRawHandle, full: Option<&[u16]>) -> Result<Vec<u16>, Fail> {
     let mut said: Vec<String> = Vec::new();
     let mut refused = None;
     for (label, flags) in STEPS {
@@ -52,7 +66,7 @@ pub(super) fn final_path(h: &impl AsRawHandle) -> Result<Vec<u16>, Fail> {
             Ok(p) if flags & VOLUME_NAME_NT == 0 => return Ok(p),
             Ok(nt) => {
                 said.push(format!("{label}: ok {}", lossy(&nt)));
-                return to_dos(&nt).map_err(|f| with_steps(&said, f));
+                return to_dos(h, &nt, full).map_err(|f| with_steps(&said, f));
             }
             Err(f) if denied(&f) => {
                 said.push(format!("{label}: {}", f.message));
@@ -148,27 +162,84 @@ fn query(h: &impl AsRawHandle, flags: u32) -> Result<Vec<u16>, Fail> {
     }
 }
 
-/// The NT path `nt` with its drive letter (`dos_from_nt`). A letter whose lookup failed might
-/// have named the device: with no letter found, that failure stands (its cause too), not
-/// `Link`. A letter found is a true name of the device even if another one went unanswered; one
-/// unanswered could only name it too, which the walked path's own letter then fails to match.
-fn to_dos(nt: &[u16]) -> Result<Vec<u16>, Fail> {
-    let (drives, failed) = drive_devices().map_err(|f| Fail {
-        message: format!("QueryDosDevice: {}", f.message),
-        ..f
-    })?;
-    match (dos_from_nt(nt, &drives), failed) {
-        (Ok(p), _) => Ok(p),
-        (Err((Reason::Link, _)), Some(f)) => Err(Fail {
-            message: format!(
-                "no drive letter that answered names the device of `{}`; QueryDosDevice: {}",
-                lossy(nt),
-                f.message
-            ),
-            ..f
-        }),
-        (Err((reason, m)), _) => Err(Fail::new(reason, m)),
+/// The NT path `nt` of `h` with its drive letter: by the drive letters' own links
+/// (`dos_from_nt`); where that lookup is refused, by a letter learned (`learned.rs`), or one
+/// `full` teaches. A letter whose lookup failed might have named the device: with no letter
+/// found, that failure stands (its cause too), not `Link`. A letter found is a true name of the
+/// device even if another one went unanswered; one unanswered could only name it too, which the
+/// walked path's own letter then fails to match.
+fn to_dos(h: &impl AsRawHandle, nt: &[u16], full: Option<&[u16]>) -> Result<Vec<u16>, Fail> {
+    let asked = match drive_devices() {
+        Ok((drives, failed)) => match (dos_from_nt(nt, &drives), failed) {
+            (Ok(p), _) => return Ok(p),
+            (Err((Reason::Link, _)), Some(f)) => Fail {
+                message: format!("no drive letter that answered: {}", f.message),
+                ..f
+            },
+            (Err((reason, m)), _) => return Err(Fail::new(reason, m)),
+        },
+        Err(f) => f,
+    };
+    let asked = Fail {
+        message: format!("QueryDosDevice: {}", asked.message),
+        ..asked
+    };
+    let Some(at) = device_len(nt).filter(|_| denied(&asked)) else {
+        return Err(asked);
+    };
+    let (device, rest) = nt.split_at(at);
+    let serial = super::info(h)?.id.0;
+    let with_letter = |letter: u8| {
+        let mut out: Vec<u16> = r"\\?\".encode_utf16().collect();
+        out.extend([u16::from(letter), u16::from(b':')]);
+        out.extend_from_slice(rest);
+        out
+    };
+    match learned::letter_of(device, serial) {
+        Ok(Some(letter)) => return Ok(with_letter(letter)),
+        Ok(None) => {}
+        Err(m) => return Err(Fail::new(Reason::Changed, m)),
     }
+    let Some(full) = full else {
+        return Err(Fail {
+            message: format!(
+                "{}; no drive letter was learned for `{}`",
+                asked.message,
+                lossy(device)
+            ),
+            ..asked
+        });
+    };
+    match drive_and_rest(full) {
+        Some((letter, frest)) if fold(frest) == fold(rest) => {
+            learned::learn(letter, device, serial).map_err(|m| Fail::new(Reason::Io, m))?;
+            Ok(with_letter(letter.to_ascii_uppercase()))
+        }
+        _ => Err(Fail::new(
+            Reason::Link,
+            format!(
+                "the job directory's NT path `{}` is not the path it was opened by (a link above \
+                 it, or a short name), and its drive letter's device is not known otherwise ({})",
+                lossy(nt),
+                asked.message
+            ),
+        )),
+    }
+}
+
+/// `\\?\C:\<rest>` as `C` and `\<rest>`.
+fn drive_and_rest(full: &[u16]) -> Option<(u8, &[u16])> {
+    let head: Vec<u16> = r"\\?\".encode_utf16().collect();
+    let letter = u8::try_from(*full.get(4)?).ok()?;
+    let ok = full.starts_with(&head)
+        && letter.is_ascii_alphabetic()
+        && full.get(5) == Some(&u16::from(b':'))
+        && full.get(6).is_none_or(|c| *c == u16::from(b'\\'));
+    ok.then(|| (letter, &full[6..]))
+}
+
+fn fold(w: &[u16]) -> String {
+    String::from_utf16_lossy(w).to_lowercase()
 }
 
 /// Every drive letter with the volume device it links to (the first target `QueryDosDeviceW`
@@ -250,7 +321,7 @@ fn is_device(p: &[u16]) -> bool {
     device_len(p) == Some(p.len())
 }
 
-fn eq_ascii_fold(a: &[u16], b: &[u16]) -> bool {
+pub(super) fn eq_ascii_fold(a: &[u16], b: &[u16]) -> bool {
     let fold = |c: u16| match u8::try_from(c) {
         Ok(c) => u16::from(c.to_ascii_lowercase()),
         Err(_) => c,
@@ -378,6 +449,19 @@ mod tests {
         assert!(!is_device(&w(r"\Device\\x")));
         // A raw target with a folder below the device stands for no volume.
         assert!(!is_device(&w(r"\Device\HarddiskVolume3\some\dir")));
+    }
+
+    #[test]
+    fn a_verbatim_drive_path_splits_into_letter_and_rest() {
+        let full = w(r"\\?\c:\Users\a\jobs\j");
+        let (letter, rest) = drive_and_rest(&full).unwrap();
+        assert_eq!(
+            (letter, String::from_utf16_lossy(rest)),
+            (b'c', r"\Users\a\jobs\j".into())
+        );
+        assert!(drive_and_rest(&w(r"\\?\UNC\srv\share\x")).is_none());
+        assert!(drive_and_rest(&w(r"C:\x")).is_none());
+        assert!(drive_and_rest(&w(r"\\?\C:x")).is_none());
     }
 
     #[test]

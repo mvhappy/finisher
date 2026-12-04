@@ -52,6 +52,7 @@ pub(crate) mod anchor;
 mod confined;
 mod confined_nt;
 mod final_path;
+mod learned;
 mod rename;
 mod spelling;
 use crate::checks::{Facts, Fail, Kind, Reason, check_file};
