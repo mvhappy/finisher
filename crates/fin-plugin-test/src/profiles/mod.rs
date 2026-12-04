@@ -3,6 +3,7 @@
 
 pub mod analyzer;
 pub mod command;
+pub mod content;
 pub mod file;
 pub mod hook;
 mod judge;

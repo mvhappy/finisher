@@ -29,7 +29,7 @@ use std::path::PathBuf;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-pub use report::{Finding, HookReport, Report};
+pub use report::{ContentReport, Finding, HookReport, Report};
 
 /// A profile `fin-plugin test --profile` names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +47,10 @@ pub enum Profile {
     /// and the fixture snapshot, answers a result of its direction, and leaves in `out/` exactly
     /// the files it declares, of the types it declared; an import or export has no egress.
     File,
+    /// Content packs (8J Task 15, fc §7.3): every definition validates with its consumer's check,
+    /// names are qualified and collide with nothing reserved, message keys exist and agent-facing
+    /// text passes the scrubber.
+    Content,
 }
 
 impl Profile {
@@ -56,10 +60,11 @@ impl Profile {
             Profile::Hook => "hook",
             Profile::Analyzer => "analyzer",
             Profile::File => "file",
+            Profile::Content => "content",
         }
     }
 
-    /// `command`, `hook`, `analyzer` or `file`; a later batch's profile is refused with the batch it
+    /// `command`, `hook`, `analyzer`, `file` or `content`; a later batch's profile is refused with the batch it
     /// arrives in.
     pub fn parse(name: &str) -> Result<Profile, HarnessError> {
         let later = match name {
@@ -67,13 +72,14 @@ impl Profile {
             "hook" => return Ok(Profile::Hook),
             "analyzer" => return Ok(Profile::Analyzer),
             "file" => return Ok(Profile::File),
+            "content" => return Ok(Profile::Content),
             "provider" => "8G",
             "codec" | "matte" => "8H",
             _ => {
                 return Err(HarnessError::new(
                     "USAGE",
                     format!(
-                        "unknown profile {name:?}; the profiles are: command, hook, analyzer, file"
+                        "unknown profile {name:?}; the profiles are: command, hook, analyzer, file, content"
                     ),
                 ));
             }
@@ -81,7 +87,7 @@ impl Profile {
         Err(HarnessError::new(
             "USAGE",
             format!(
-                "the {name} profile arrives with sub-project {later}; this harness has: command, hook, analyzer, file"
+                "the {name} profile arrives with sub-project {later}; this harness has: command, hook, analyzer, file, content"
             ),
         )
         .with("profile", name)
@@ -160,6 +166,9 @@ impl std::error::Error for HarnessError {}
 /// tested (the manifest, the runtime, the fixture); a plugin that fails the profile is an
 /// `Ok` report with `ok: false` and its findings.
 pub fn run(opts: &Options) -> Result<Report, HarnessError> {
+    if opts.profile == Profile::Content {
+        return profiles::content::run(&opts.dir);
+    }
     let plugin = plugin::load(&opts.dir, opts.exec.as_deref(), opts.node.as_deref())?;
     let snapshot = match &opts.fixture {
         Some(path) => fixtures::Snapshot::load(path)?,
@@ -170,6 +179,7 @@ pub fn run(opts: &Options) -> Result<Report, HarnessError> {
         Profile::Hook => profiles::hook::run(&plugin, &snapshot),
         Profile::Analyzer => profiles::analyzer::run(&plugin, &snapshot),
         Profile::File => profiles::file::run(&plugin, &snapshot),
+        Profile::Content => unreachable!(),
     }?;
     // No finding names a path (an error's text may carry one: a spawn error its program's).
     let mut roots = vec![plugin.dir.display().to_string()];

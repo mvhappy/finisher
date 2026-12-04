@@ -4,6 +4,7 @@ import { type AgentProvider, type Approval, type ApprovalKind, EvalTag, type Fin
 import type { BudgetSpec, Harness, Mode, SessionStatus, Weights } from "@finisher/contracts";
 import { Schema } from "effect";
 import { finError } from "../errors.ts";
+import type { Role } from "./roles.ts";
 import type { Carve } from "./carve.ts";
 import { withScopes } from "./remember-scopes.ts";
 import type { SessionEffect, SessionState } from "./session.ts";
@@ -44,6 +45,10 @@ export interface NewSession {
   readonly tools?: readonly string[];
   /** The role's qualified id, content hash and critic flag as the session starts (agent 0022, 8J Task 5). */
   readonly roleRecord?: RoleRecord;
+  /** The saved prompt's id and content hash when started from one (agent 0025, 8J Task 12). */
+  readonly promptRecord?: PromptRecord;
+  /** The role's whole definition as the session starts, pinned for resume (agent 0025, 8J Task 12). */
+  readonly roleSnapshot?: Role;
 }
 
 /** What a session recorded of its role (agent 0022): never re-read from the role as loaded now. */
@@ -51,6 +56,12 @@ export interface RoleRecord {
   readonly id: string;
   readonly sha256: string;
   readonly critic: boolean;
+}
+
+/** What a session recorded of the saved prompt that started it (agent 0025, 8J Task 12). */
+export interface PromptRecord {
+  readonly id: string;
+  readonly sha256: string;
 }
 
 export interface NewNode {
@@ -135,11 +146,15 @@ export interface SessionRow {
   roleId: string | null;
   roleSha256: string | null;
   roleCritic: number | null;
+  /** Agent 0025: the saved prompt's id and content hash, and the role's definition at start; NULL on older rows. */
+  promptId: string | null;
+  promptSha256: string | null;
+  roleSnapshot: string | null;
 }
 
 export const SESSION_COLUMNS =
   "id, projectId, harness, provider, model, weights, role, mode, rootBranch, baseBranch, baseSeq, parent, status, " +
-  "statusReason, runId, approvals, credentialId, providerRef, budget, usage, createdBy, createdAt, endedAt, title, rootSession, depth, trigger, tools, baseHash, eval, roleId, roleSha256, roleCritic";
+  "statusReason, runId, approvals, credentialId, providerRef, budget, usage, createdBy, createdAt, endedAt, title, rootSession, depth, trigger, tools, baseHash, eval, roleId, roleSha256, roleCritic, promptId, promptSha256, roleSnapshot";
 
 export interface RunRow {
   id: string;
@@ -204,6 +219,10 @@ export function toSession(r: SessionRow): Session {
     model: r.model,
     weights: r.weights as Weights,
     role: r.role,
+    ...opt("roleId", r.roleId),
+    ...opt("roleSha256", r.roleSha256),
+    ...opt("promptId", r.promptId),
+    ...opt("promptSha256", r.promptSha256),
     mode: r.mode as Mode,
     ...opt("rootBranch", r.rootBranch),
     base: { branch: r.baseBranch, seq: r.baseSeq, ...opt("hash", r.baseHash) },
@@ -381,6 +400,7 @@ export function sessionInsertArgs(s: NewSession, status: string, now: number): A
     now, s.title ?? null, s.rootSession ?? null, s.depth ?? 0, s.trigger ?? null, s.tools === undefined ? null : JSON.stringify(s.tools),
     s.base.hash ?? null, s.eval === undefined ? null : JSON.stringify(s.eval),
     s.roleRecord?.id ?? null, s.roleRecord?.sha256 ?? null, s.roleRecord === undefined ? null : s.roleRecord.critic ? 1 : 0,
+    s.promptRecord?.id ?? null, s.promptRecord?.sha256 ?? null, s.roleSnapshot === undefined ? null : JSON.stringify(s.roleSnapshot),
   ];
 }
 
@@ -416,7 +436,7 @@ const HELD_BUDGET =
 
 /** Every statement `AgentStore` prepares, once, by name. */
 export const STORE_SQL: Readonly<Record<string, string>> = {
-  insertSession: `INSERT INTO sessions (${SESSION_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, '[]', ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  insertSession: `INSERT INTO sessions (${SESSION_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, '[]', ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   session: `SELECT ${SESSION_COLUMNS} FROM sessions WHERE id = ?`,
   setState: "UPDATE sessions SET status = ?, statusReason = ?, runId = ?, approvals = ?, endedAt = COALESCE(endedAt, ?) WHERE id = ?",
   live: "SELECT id FROM sessions WHERE status IN ('starting', 'running', 'waitingApproval') ORDER BY id",
