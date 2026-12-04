@@ -30,9 +30,10 @@ impl FakeHost<'_> {
         let h = match p.recv(deadline) {
             Some(Event::Msg(WorkerMsg::Hello(h))) => h,
             Some(Event::Eof) => {
+                // Its exit code if it comes by the deadline (at most 1 s): never past it.
                 let wait = deadline
                     .saturating_duration_since(Instant::now())
-                    .clamp(Duration::from_millis(100), Duration::from_secs(1));
+                    .min(Duration::from_secs(1));
                 let code = p.wait_exit(wait).and_then(|s| s.code());
                 return Err((
                     "PLUGIN_CRASHED",

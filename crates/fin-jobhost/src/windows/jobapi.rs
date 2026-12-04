@@ -7,8 +7,7 @@ use std::os::windows::io::OwnedHandle;
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT,
-    JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION,
-    JOB_OBJECT_LIMIT_JOB_MEMORY, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_JOB_MEMORY,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOBOBJECTINFOCLASS, JobObjectExtendedLimitInformation,
     QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
 };
@@ -102,43 +101,4 @@ pub(super) fn in_job(process: HANDLE, job: &OwnedHandle) -> bool {
     let mut r = 0;
     // SAFETY: both handles are valid; `r` is a valid out-pointer.
     unsafe { IsProcessInJob(process, raw(job), &mut r) != 0 && r != 0 }
-}
-
-/// A kill-on-close Windows Job Object owning one spawned process and all its descendants.
-///
-/// Reuses `fin-jobhost`'s Win32 Job Object helpers so callers (such as `fin-plugin-test`)
-/// do not duplicate unsafe FFI.
-pub struct KillJob {
-    job: OwnedHandle,
-}
-
-impl KillJob {
-    /// Creates a Job Object with `KILL_ON_JOB_CLOSE | DIE_ON_UNHANDLED_EXCEPTION`.
-    pub fn new() -> io::Result<KillJob> {
-        let job = create()?;
-        set_limits(
-            &job,
-            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION,
-            None,
-            None,
-        )?;
-        Ok(KillJob { job })
-    }
-
-    /// Assigns `child` to this Job Object so it and any descendants it spawns terminate together.
-    pub fn assign_child(&self, child: &std::process::Child) -> io::Result<()> {
-        use std::os::windows::io::AsRawHandle as _;
-        assign(&self.job, child.as_raw_handle() as HANDLE)
-    }
-
-    /// Terminates every process in the Job Object (the leader and all descendants).
-    pub fn terminate(&self) -> io::Result<()> {
-        terminate(&self.job)
-    }
-}
-
-impl Drop for KillJob {
-    fn drop(&mut self) {
-        let _ = self.terminate();
-    }
 }

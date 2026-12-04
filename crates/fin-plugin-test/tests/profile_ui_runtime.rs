@@ -1,22 +1,25 @@
 //! Runtime process-tree, deadline, and writer-queue tests for the `ui` conformance profile
 //! (plan 8K Task 13):
 //! - crash recovery across stateful surfaces;
-//! - hung and crashed native plugins with spawned descendants cleaned up without orphans
-//!   (cfg-portable across Unix and Windows; `/proc` liveness check on Linux);
+//! - hung and crashed native plugins with spawned descendants cleaned up without orphans (the
+//!   grandchild's pid and sentinel on every platform; `/proc` on Linux);
 //! - silent handshake bounded by the single 2 s render deadline;
 //! - continuous valid `progress` streaming bounded by the single wall-clock deadline;
-//! - blocked stdin and full writer queue failing cleanly without deadlocking or skipping `seq`.
+//! - blocked stdin and full writer queue failing cleanly without deadlocking or skipping `seq`,
+//!   with `start`, `cancel` and `shutdown` each expiring at their own deadline;
+//! - `hello` not waiting past its deadline when stdout closes just before it.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use fin_jobs::HostMsg;
 use fin_plugin_api::protocol::{UI_RENDER_TIMEOUT_S, UiRender};
 use fin_plugin_test::calls::Calls;
-use fin_plugin_test::fake_host::{Ended, FakeHost, Job, JobBody};
+use fin_plugin_test::fake_host::{CANCEL_LIMIT, Ended, FakeHost, Job, JobBody, SETTLE_WAIT};
 use fin_plugin_test::fixtures::Snapshot;
 use fin_plugin_test::plugin::load as load_plugin;
-use fin_plugin_test::process::RunDirs;
+use fin_plugin_test::process::{Event, RunDirs, Sent};
 use fin_plugin_test::{Options, Profile, Report};
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
@@ -86,7 +89,24 @@ fn write_runtime_plugin(panes: Value, script: &str, extra_perms: Value) -> TempD
     tmp
 }
 
-fn write_native_descendant_plugin(marker: &str, crash_immediately: bool) -> (TempDir, PathBuf) {
+/// Where the fixture's grandchild reports itself: its pid (Unix) and a sentinel it appends to
+/// every 0.2 s (Unix) or 1 s (Windows) for about 20 s.
+struct Descendant {
+    _dir: TempDir,
+    /// Read on Unix only (Windows checks the sentinel alone).
+    #[cfg_attr(windows, allow(dead_code))]
+    pid: PathBuf,
+    sentinel: PathBuf,
+}
+
+/// A native `ui` plugin whose process starts a grandchild after `start`, then hangs (`sleep`)
+/// or, once the grandchild has written its sentinel, exits 7 (`crash_immediately`). On the crash
+/// path the grandchild's stdout and stderr go to the null device, so the host sees EOF at once,
+/// and only the kill domain can end the grandchild.
+fn write_native_descendant_plugin(
+    marker: &str,
+    crash_immediately: bool,
+) -> (TempDir, PathBuf, Descendant) {
     let tmp = TempDir::new().unwrap();
     fs::create_dir_all(tmp.path().join("messages")).unwrap();
     fs::create_dir_all(tmp.path().join("bin")).unwrap();
@@ -99,19 +119,30 @@ fn write_native_descendant_plugin(marker: &str, crash_immediately: bool) -> (Tem
         .unwrap(),
     )
     .unwrap();
+    let out = TempDir::new().unwrap();
+    let desc = Descendant {
+        pid: out.path().join("grandchild.pid"),
+        sentinel: out.path().join("grandchild.alive"),
+        _dir: out,
+    };
 
     #[cfg(unix)]
     let exe_path = {
         use std::os::unix::fs::PermissionsExt as _;
 
         let path = tmp.path().join("bin/native-ui");
-        // Both paths include a 20 s self-exit bound so a cleanup regression fails the test
-        // instead of leaking forever. On the crash path, the grandchild redirects stdout/stderr
-        // (so the host sees EOF right away) while keeping stdin open.
+        let (pid, sentinel) = (desc.pid.display(), desc.sentinel.display());
+        // The grandchild bounds itself at 100 × 0.2 s, so a cleanup regression fails the test
+        // instead of leaking forever.
+        let grandchild = format!(
+            "sh -c 'echo $$ > \"$2\"; i=0; while [ $i -lt 100 ]; do echo x >> \"$3\"; sleep 0.2; i=$((i+1)); done' _ \"{marker}\" \"{pid}\" \"{sentinel}\""
+        );
         let body = if crash_immediately {
-            format!("sh -c 'sleep 20' _ \"{marker}\" >/dev/null 2>&1 &\nexit 7\n")
+            format!(
+                "{grandchild} >/dev/null 2>&1 &\nwhile [ ! -s \"{sentinel}\" ]; do sleep 0.05; done\nexit 7\n"
+            )
         } else {
-            format!("sh -c 'sleep 20' _ \"{marker}\" &\nsleep 20\n")
+            format!("{grandchild} &\nsleep 20\n")
         };
         let script = format!(
             "#!/bin/sh\n\
@@ -127,14 +158,18 @@ IFS= read -r _start\n\
     #[cfg(windows)]
     let exe_path = {
         let path = tmp.path().join("bin/native-ui.cmd");
+        let sentinel = desc.sentinel.display();
+        // `start /b … >nul 2>&1` gives the grandchild the null device for stdout and stderr;
+        // it appends to the sentinel about once a second, 20 times.
+        let grandchild = format!(
+            "start /b \"\" cmd /c \"for /l %%i in (1,1,20) do (echo x>>\"{sentinel}\" & ping -n 2 127.0.0.1 >nul) & rem {marker}\""
+        );
         let body = if crash_immediately {
             format!(
-                "start /b \"\" cmd /c \"ping -n 20 127.0.0.1 >nul 2>&1 & rem {marker}\"\r\nexit /b 7\r\n"
+                "{grandchild} >nul 2>&1\r\n:wait\r\nif exist \"{sentinel}\" goto done\r\nping -n 1 127.0.0.1 >nul\r\ngoto wait\r\n:done\r\nexit /b 7\r\n"
             )
         } else {
-            format!(
-                "start /b \"\" cmd /c \"ping -n 20 127.0.0.1 >nul & rem {marker}\"\r\nping -n 20 127.0.0.1 >nul\r\n"
-            )
+            format!("{grandchild}\r\nping -n 20 127.0.0.1 >nul\r\n")
         };
         let script = format!(
             "@echo off\r\n\
@@ -182,7 +217,54 @@ set /p _start=\r\n\
         serde_json::to_string_pretty(&manifest).unwrap(),
     )
     .unwrap();
-    (tmp, exe_path)
+    (tmp, exe_path, desc)
+}
+
+/// The fixture's grandchild started (its sentinel has content) and is gone: on Unix its pid no
+/// longer names a live process, and on every platform the sentinel stops growing.
+fn assert_descendant_ended(desc: &Descendant) {
+    let len = || fs::metadata(&desc.sentinel).map(|m| m.len()).unwrap_or(0);
+    assert!(len() > 0, "the grandchild never started");
+    #[cfg(unix)]
+    {
+        let pid = fs::read_to_string(&desc.pid).unwrap();
+        let pid = pid.trim();
+        // `ps` prints nothing for a reaped pid and `Z…` for one not reaped yet.
+        let alive = || {
+            let out = std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", pid])
+                .output()
+                .unwrap();
+            let stat = String::from_utf8_lossy(&out.stdout);
+            let stat = stat.trim();
+            !stat.is_empty() && !stat.starts_with('Z')
+        };
+        let until = Instant::now() + Duration::from_secs(3);
+        while alive() {
+            assert!(Instant::now() < until, "grandchild {pid} survived the run");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+    // Longer than the grandchild's write interval (0.2 s on Unix, about 1 s on Windows).
+    let quiet = if cfg!(windows) {
+        Duration::from_millis(2500)
+    } else {
+        Duration::from_millis(700)
+    };
+    let until = Instant::now() + Duration::from_secs(8);
+    let mut last = len();
+    loop {
+        std::thread::sleep(quiet);
+        let now = len();
+        if now == last {
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "the grandchild still writes its sentinel after the run"
+        );
+        last = now;
+    }
 }
 
 fn assert_no_orphans_on_linux(parent_needle: &str, grandchild_marker: &str) {
@@ -318,7 +400,7 @@ send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", pl
 #[test]
 fn ui_render_hung_native_kills_descendants() {
     let marker = unique_marker("fin-ui-hung-grandchild");
-    let (tmp, exe_path) = write_native_descendant_plugin(&marker, false);
+    let (tmp, exe_path, desc) = write_native_descendant_plugin(&marker, false);
     let opts = Options {
         profile: Profile::Ui,
         exec: Some(exe_path),
@@ -339,12 +421,13 @@ fn ui_render_hung_native_kills_descendants() {
         "hung native render took {elapsed:?}"
     );
     assert_no_orphans_on_linux(&tmp.path().to_string_lossy(), &marker);
+    assert_descendant_ended(&desc);
 }
 
 #[test]
 fn ui_render_crashed_native_kills_descendants() {
     let marker = unique_marker("fin-ui-crashed-grandchild");
-    let (tmp, exe_path) = write_native_descendant_plugin(&marker, true);
+    let (tmp, exe_path, desc) = write_native_descendant_plugin(&marker, true);
     let opts = Options {
         profile: Profile::Ui,
         exec: Some(exe_path),
@@ -365,6 +448,7 @@ fn ui_render_crashed_native_kills_descendants() {
         "crashed native render took {elapsed:?}"
     );
     assert_no_orphans_on_linux(&tmp.path().to_string_lossy(), &marker);
+    assert_descendant_ended(&desc);
 }
 
 #[test]
@@ -680,5 +764,132 @@ send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", pl
     assert!(
         elapsed < Duration::from_secs(10),
         "full-writer-queue ui profile took {elapsed:?}"
+    );
+}
+
+fn ui_job(timeout: Duration, project: &str) -> Job<'static> {
+    Job {
+        command: "hung",
+        body: JobBody::UiRender {
+            render: UiRender {
+                surface: "hung".into(),
+                context: Map::new(),
+                project: project.into(),
+                branch: "main".into(),
+            },
+        },
+        submitted: None,
+        timeout,
+        phase: "warm",
+        cancel: false,
+    }
+}
+
+fn run_dirs(work: &TempDir) -> RunDirs {
+    RunDirs {
+        tmp: work.path().to_path_buf(),
+        data: None,
+        job: None,
+    }
+}
+
+/// Stdout closing just before `hello`'s deadline does not stretch it: the exit is awaited only
+/// until the deadline (here already past), not for a fixed minimum.
+#[test]
+fn hello_eof_respects_the_deadline() {
+    let script = r#"
+import { closeSync } from "node:fs";
+closeSync(1);
+setTimeout(() => process.exit(3), 15_000);
+"#;
+    let tmp = write_runtime_plugin(one_pane(), script, json!([]));
+    let plugin = load_plugin(tmp.path(), None, node().as_deref()).unwrap();
+    let work = TempDir::new().unwrap();
+    let calls = Calls::new(
+        plugin.manifest.permissions.clone(),
+        Snapshot::builtin(),
+        None,
+    );
+    let host = FakeHost::new(&plugin, run_dirs(&work), calls);
+    let mut p = host.spawn(true).unwrap();
+    assert_eq!(
+        p.recv(Instant::now() + Duration::from_secs(10)),
+        Some(Event::Eof)
+    );
+    let t = Instant::now();
+    let err = FakeHost::hello_by(&mut p, t, Duration::from_secs(2)).unwrap_err();
+    let took = t.elapsed();
+    p.kill();
+    assert_eq!(err.0, "PLUGIN_CRASHED", "{err:?}");
+    assert!(
+        took < Duration::from_millis(50),
+        "hello waited {took:?} past its deadline"
+    );
+}
+
+/// A worker that never reads stdin: once the pipe and the writer queue are full, `start`,
+/// `cancel` and `shutdown` each give up at their own deadline instead of queueing late.
+#[test]
+fn full_writer_queue_times_out_start_cancel_and_shutdown() {
+    let (_fixture_dir, _fixture_path, snap) = big_snapshot_fixture();
+    // Sends 24 large `project.snapshot` calls right after `hello` and never reads stdin.
+    let script = r#"
+let seq = 0;
+const send = (t, f) => process.stdout.write(`${JSON.stringify({ v: 1, t, seq: ++seq, ...f })}\n`);
+setTimeout(() => process.exit(42), 15_000);
+send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", plugin: { protocol: "1.0" }, kinds: [{ kind: "plugin.command", version: 1 }, { kind: "plugin.ui", version: 1 }], warm: true });
+for (let id = 1; id <= 24; id++) send("call", { id, method: "project.snapshot", params: { page: 0 } });
+"#;
+    let tmp = write_runtime_plugin(one_pane(), script, json!([{ "perm": "project:read" }]));
+    let plugin = load_plugin(tmp.path(), None, node().as_deref()).unwrap();
+    let work = TempDir::new().unwrap();
+    let calls = Calls::new(plugin.manifest.permissions.clone(), snap.clone(), None);
+    let mut host = FakeHost::new(&plugin, run_dirs(&work), calls);
+    let project = snap.project.id.clone();
+    let timeout = Duration::from_millis(500);
+
+    // `start` is queued; the replies to the calls fill the queue and expire at the deadline,
+    // and the `cancel` that follows expires at its own limit: the job ends then, not later.
+    let mut p = host.spawn(true).unwrap();
+    FakeHost::hello(&mut p).unwrap();
+    let t = Instant::now();
+    let run = host.run(&mut p, &ui_job(timeout, &project));
+    let took = t.elapsed();
+    p.kill();
+    assert_eq!(run.ended, Ended::Timeout, "{run:?}");
+    let limit = timeout + CANCEL_LIMIT;
+    assert!(
+        took >= limit - Duration::from_millis(100) && took < limit + Duration::from_secs(2),
+        "the cancel did not end at its limit: {took:?}"
+    );
+
+    // With the queue already full, `start` expires at the job's deadline and `shutdown` at
+    // its own.
+    let mut p = host.spawn(true).unwrap();
+    FakeHost::hello(&mut p).unwrap();
+    let big = HostMsg::Reply {
+        id: 1,
+        value: Some(json!("x".repeat(512 * 1024))),
+        error: None,
+    };
+    let filled = (0..64)
+        .any(|_| p.send_by(&big, Instant::now() + Duration::from_millis(100)) == Sent::TimedOut);
+    assert!(filled, "the writer queue never filled");
+    let t = Instant::now();
+    let run = host.run(&mut p, &ui_job(timeout, &project));
+    let took = t.elapsed();
+    assert_eq!(run.ended, Ended::Timeout, "{run:?}");
+    assert!(
+        took >= timeout - Duration::from_millis(50) && took < timeout + Duration::from_secs(1),
+        "start did not expire at the deadline: {took:?}"
+    );
+    let t = Instant::now();
+    let err = FakeHost::shutdown(&mut p).unwrap_err();
+    let took = t.elapsed();
+    assert!(err.contains("stdin stayed blocked"), "{err}");
+    assert!(
+        took >= SETTLE_WAIT - Duration::from_millis(50)
+            && took < SETTLE_WAIT + Duration::from_secs(1),
+        "shutdown did not expire at its limit: {took:?}"
     );
 }

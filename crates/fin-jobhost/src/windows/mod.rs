@@ -28,9 +28,9 @@ mod env_block;
 mod iocp;
 pub(crate) mod job;
 mod jobapi;
-pub use jobapi::KillJob;
 pub mod process_dacl;
 mod spawn;
+pub(crate) mod tree;
 
 /// The exit code of a process the host killed (`TerminateJobObject`, `TerminateProcess`):
 /// 137, as a shell reports a `SIGKILL`ed process. Windows has no signals.

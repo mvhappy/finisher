@@ -35,6 +35,6 @@ tempfile = "3"
 # locked through fin-schema-subset, with the same features.
 regex-automata = { version = "0.4.18", default-features = false, features = ["std", "syntax", "unicode", "meta", "nfa-pikevm", "nfa-backtrack"] }
 
-# Process-group exit observation (`WNOWAIT`) and termination on Unix, and kill-on-close Job Objects
-# on Windows, so descendants of a hung or crashed plugin process are always cleaned up.
+# `ProcessTree`: a plugin process in its own process group (Unix) or kill-on-close Job Object
+# (Windows, assigned before it runs), so a hung or crashed plugin's descendants always end with it.
 fin-jobhost = { path = "../fin-jobhost" }

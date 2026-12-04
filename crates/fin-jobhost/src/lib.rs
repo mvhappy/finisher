@@ -39,6 +39,7 @@ mod test_hooks;
 #[cfg(test)]
 mod tests;
 mod timers;
+mod tree;
 pub mod wire;
 mod wire_caps;
 mod writer;
@@ -47,16 +48,12 @@ mod writer;
 mod unix;
 #[cfg(unix)]
 use unix as os;
-#[cfg(unix)]
-pub use unix::{kill_pgid, try_wait_nowait};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 use windows as os;
 #[cfg(windows)]
 pub use windows::KILLED_EXIT_CODE;
-#[cfg(windows)]
-pub use windows::KillJob;
 #[cfg(windows)]
 pub use windows::process_dacl;
 
@@ -68,6 +65,7 @@ pub use spawner::{
     JobLimits, PathGrant, PlatformCommand, ProcessLimits, Profile, ProfileCaps, ProfileState,
     Program, Qos, Role, SpawnError, SpawnRequest, Spawner, UiLimits, Unsandboxed,
 };
+pub use tree::ProcessTree;
 
 /// The host's timers, in milliseconds (Decisions 18, 19, 19a, 20). Tests shorten them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
