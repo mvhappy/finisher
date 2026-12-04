@@ -1,12 +1,1 @@
-[
-  {
-    "id": "apps/finisherd/test/analysis-stage.test.ts > the re-check's fixes a prioritized file whose feed was evicted keeps its priority (finding 5)",
-    "issue": 1028,
-    "added": "2026-12-01"
-  },
-  {
-    "id": "apps/finisherd/test/jobs/qos-promote.test.ts > promotion on join a_promoted_job_resumes_at_utility",
-    "issue": 1027,
-    "added": "2026-12-01"
-  }
-]
+[]
