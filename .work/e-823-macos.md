@@ -15,6 +15,8 @@
 - Running: Mac child "e child: #823 macOS rows 1 and 6" (env b05e88d6, worktree lane-e-823 on the Mac): row 1 finish, row 6 Mac exports + zip, Windows set decoded on the Mac, posts on #823.
 - Asked p3b (lane-msg 22528) for the Windows cross set's originals so Linux can decode its av1-web with reference_render.
 
+- orch 22555: row 0 RUN on worker1 OK (3 renders, one at a time, binaries built on t3code; no builds on worker1); asked l2 for the harness (22556). Linux row 2 GPU host: owed, orch asking owner.
+
 ## Next step
 0. Finish row 1 (heavy): `pnpm --filter @finisher/fin-node build`, then FIN_REQUIRE_SERVER=1 cargo test -p fin --test all; rerun analyzer.test.ts alone (flake? search issues, file only per the bar); `cargo install wasm-bindgen-cli --version =0.2.129 --locked --root <target>/tools/wasm-bindgen-0.2.129`, then pnpm e2e; post the result on #823.
 2. Run the row 6 harness on the Mac under heavy (TMPDIR short, CARGO_TARGET_DIR of lane e); zip the out dir and post it on #823; tell p3b (Windows decodes the Mac H.264 + av1-web files).
