@@ -13,14 +13,15 @@ Base: home/sp4c-edit-breadth (lane c's #874 landed there), last merged at 60e0fd
 - Codex review of 68bbd246b..05ec2424a (FIX): the blocker fixed: the recheck reads its evidence once per resolution (`launchEvidence`, the resolver reporting every manifest's verdict) and the child-home reading must equal the first, compared whole (another host path alone is codeModeHostHome, anything else binaryChanged).
 - Codex review of 05ec2424a..885798e61 (FIX): the blocker fixed: one reading opens each manifest once (`oneReading`, `HostFs.open`): verdict, kind, identity and release from one descriptor; a file whose identity moved by the reading's end is `binaryChanged`; detection's release check uses the bytes the resolver judged. Spec 7 §4.6 states the accepted limit (a rewrite after the reading's final reads). A root manifest beside no `bin` is `untested` (still refused).
 - Codex review of 885798e61..1ae037831 (FIX): only concurrent-writer races; owner 2026-12-04 chose stable-state parity (spec 7 §4.6: concurrent modification of the install is out of scope, race checks are defence in depth).
+- Codex review of d13a71c26 (FIX), three blockers: (1) the resolver canonicalises the binary with the OS realpath, so WinGet's entrypoint is compared with the on-disk name; (2) a host reached through a link is refused `codeModeHostLinked` at detection (namespace restore not taken, spec 7 §4.6); (3) a provisioned macOS package's `bin/codex` launcher maps to `CodexCLI.app/Contents/MacOS/codex`. WinGet installs get `winget upgrade OpenAI.Codex`.
 - Optional item not done: the simulated-Windows probe test still asserts `spawnEnv` alone.
 
 ## Next step
-- Final Codex review scoped to stable-state behaviour; then merge sp4c, land submit --task 831.
+- Codex re-review of the d13a71c26 fixes (stable-state scope); then merge sp4c, land submit --task 831.
 - Before O10 lifts: a one-file Windows ACL grant by handle (the manifest is refused under the launcher there until then).
 
 ## Blockers/questions
-- Not runnable on Linux: macOS Seatbelt and Windows ACL tests.
+- Not runnable on Linux: macOS Seatbelt and Windows ACL tests; the provisioned bundle's exec under Seatbelt (only the bundle binary is granted) is unverified.
 
 ## Last verification
 - 2026-12-04 (885798e61 review fix): vitest from the root (agent-codex-, agent-sandbox, agent-cli-trust, agent-trust): 30 files, 613 passed, 5 skipped; agent-codex-host-reading's 3 tests fail on 885798e61's host*.ts (the review's rewrite passes the guard there); check-typecheck, check-file-size, check-test-waits: pass.

@@ -455,7 +455,8 @@ describe("the release evidence at launch and in every layout (Codex review of 3b
     symlinkSync(join(other, "bin", HOST), join(bare, HOST));
     const checked = checkCodeModeHost(realpathSync(bin), { platform: process.platform });
     expect(checked.foreign).toBeUndefined();
-    expect(() => checkCodeModeHostVersion(checked, PIN)).not.toThrow();
+    // No release refuses it; the link does (a session's sandbox is granted the file alone).
+    expect(thrown(() => checkCodeModeHostVersion(checked, PIN))).toMatchObject({ details: { reason: "codeModeHostLinked", at: join(bare, HOST) } });
     expect(recheckCodeModeHost(checked, process.platform)).toBe(join(other, "bin", HOST));
     // `other` becomes a package: its host is another package's, at launch as at detection.
     writeFileSync(join(other, "codex-package.json"), JSON.stringify({ layoutVersion: 1, version: PIN }));
@@ -564,6 +565,38 @@ describe("Windows manifests as Codex's resolver reads them (Codex review of be8e
     "128 levels of nesting": manifest("1", `,"deep":${deep(127)}`),
     "65 levels of nesting": manifest("1", `,"deep":${deep(64)}`),
   };
+
+  test("a_winget_entrypoint_matches_the_on-disk_name_codex_sees_never_the_configured_spelling", () => {
+    // Codex review of d13a71c26: Codex compares the manifest's `entrypoint` with its canonical
+    // executable's file name (`std::fs::canonicalize`: `GetFinalPathNameByHandleW`, the on-disk
+    // spelling); a setting spelled in another case names the same file on Windows.
+    const disk = "C:\\w\\Codex-x86_64-pc-windows-msvc.exe";
+    const given = "C:\\w\\codex-x86_64-pc-windows-msvc.exe";
+    const winget = (entrypoint: string) => {
+      const files = new Map<string, string>([
+        [disk, ""],
+        ["C:\\w\\codex-resources\\codex-code-mode-host.exe", ""],
+        ["C:\\w\\codex-code-mode-host.exe", ""],
+        ["C:\\w\\codex-package.json", `{"layoutVersion":1,"entrypoint":"${entrypoint}","version":"1.0.0"}`],
+      ]);
+      const dirs = ["C:\\w", "C:\\w\\codex-resources"];
+      // A case-folding file system: any spelling finds the entry, `realpath` gives the disk's.
+      const onDisk = (p: string) => [...files.keys(), ...dirs].find((k) => k.toLowerCase() === p.toLowerCase());
+      const fs: HostFs = { isFile: (p) => files.has(onDisk(p) ?? ""), isDir: (p) => dirs.includes(onDisk(p) ?? ""), read: (p) => files.get(onDisk(p) ?? ""), realpath: onDisk, exists: (p) => onDisk(p) !== undefined };
+      return fs;
+    };
+    // The manifest spelled as configured, not as on disk: Codex rejects it and starts the sibling.
+    const lower = winget("codex-x86_64-pc-windows-msvc.exe");
+    const r = resolveCodeModeHost(given, "win32", undefined, lower);
+    expect(r).toMatchObject({ path: "C:\\w\\codex-code-mode-host.exe", found: true });
+    expect(r.layout).toBeUndefined();
+    const host = checkCodeModeHost(given, { platform: "win32", fs: lower, isFile: lower.isFile });
+    expect(host.manifestRejected).toBe("C:\\w\\codex-package.json");
+    expect(thrown(() => checkCodeModeHostVersion(host, "1.0.0"))).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "codeModeHostMismatch" } });
+    // Spelled as on disk: Codex accepts it whatever spelling launched it, and so does Finisher.
+    const exact = winget("Codex-x86_64-pc-windows-msvc.exe");
+    expect(resolveCodeModeHost(given, "win32", undefined, exact)).toMatchObject({ path: "C:\\w\\codex-resources\\codex-code-mode-host.exe", layout: { packageDir: "C:\\w" } });
+  });
 
   test("a_manifest_codex_certainly_rejects_is_no_flat_layout", () => {
     // Codex's `metadata["layoutVersion"] == 1` is serde_json's `as_i64() == Some(1)` on the token's

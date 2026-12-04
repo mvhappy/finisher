@@ -15,7 +15,8 @@ import { AUTH_TTL_MS, accountAnswer, CODEX_CAPABILITIES, codexDetectionKept, com
 import { providerLine } from "../src/agent/console.ts";
 import { DETECT_FEATURES, disabledFeatures, pinnedFeatures } from "../src/agent/codex/launch.ts";
 import { type PinDeps, pinnedCodexVersion } from "../src/agent/codex/pin.ts";
-import { codexFallbacks, codexPackageNative, codexSearch, codexSpec, locateCodex, shimPackage } from "../src/agent/codex/locate.ts";
+import { codexFallbacks, codexPackageNative, codexSearch, codexSpec, locateCodex, provisionedNative, shimPackage } from "../src/agent/codex/locate.ts";
+import { type HostFs, resolveCodeModeHost } from "../src/agent/codex/host-resolve.ts";
 import type { SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { readAgentSettings } from "../src/agent/settings.ts";
 import { runConsole } from "../src/console/main.ts";
@@ -731,6 +732,31 @@ describe("where the user's Codex is (#874)", () => {
     expect(shimPackage(shim, () => "#!/bin/sh\nexec /opt/codex \"$@\"\n")).toBeUndefined();
     expect(shimPackage(shim, () => "\u007fELF")).toBeUndefined();
     expect((await locateCodex({ ownPath: "/m/node_modules/.bin", platform: "linux", isFile: set(shim) }, spec)).path).toBe(shim);
+  });
+
+  test("a_provisioned_macOS_package's_launcher_maps_to_its_bundle's_binary", async () => {
+    // Upstream `provisioned_macos_cli_package.py` (rust-v0.167.0): `bin/codex` is a shell launcher
+    // exec'ing `../CodexCLI.app/Contents/MacOS/codex`; helpers (the host) sit in `bin`.
+    const launcher = "/p/bin/codex";
+    const native = "/p/CodexCLI.app/Contents/MacOS/codex";
+    const text = '#!/bin/sh\nset -eu\nexec "$bin_dir/../CodexCLI.app/Contents/MacOS/codex" "$@"\n';
+    const spec = codexSpec("arm64", (p) => (p === launcher ? text : ""), (p) => p === "/p/codex-package.json");
+    const found = await locateCodex({ ownPath: "/p/bin", platform: "darwin", isFile: set(launcher, native) }, spec);
+    expect(found.path).toBe(native);
+    expect(found.real).toBe(native);
+    // Recognised by layout alone: its manifest and the bundle's binary there, on macOS.
+    expect(provisionedNative(launcher, set(native), "darwin", () => false)).toBeUndefined();
+    expect(provisionedNative(launcher, set(), "darwin", () => true)).toBeUndefined();
+    expect(provisionedNative(launcher, set(native), "linux", () => true)).toBeUndefined();
+    expect(provisionedNative("/p/other/codex", set("/p/CodexCLI.app/Contents/MacOS/codex"), "darwin", () => true)).toBeUndefined();
+    // Not the launcher's package: an ordinary `bin/codex` stays itself.
+    expect((await locateCodex({ ownPath: "/p/bin", platform: "darwin", isFile: set(launcher) }, spec)).path).toBe(launcher);
+    // The host Codex started there resolves as its own `current_exe` would: the package's `bin`.
+    const H = "codex-code-mode-host";
+    const files = new Set([native, "/p/codex-package.json", `/p/bin/${H}`, launcher]);
+    const dirs = new Set(["/p", "/p/bin"]);
+    const fs: HostFs = { isFile: (p) => files.has(p), isDir: (p) => dirs.has(p), read: (p) => (p === "/p/codex-package.json" ? '{"version":"0.167.0"}' : undefined), realpath: (p) => p, exists: (p) => files.has(p) || dirs.has(p) };
+    expect(resolveCodeModeHost(found.real, "darwin", undefined, fs)).toMatchObject({ path: `/p/bin/${H}`, found: true, layout: { packageDir: "/p", binDir: "/p/bin" } });
   });
 
   test("windows_npm_shim_maps_to_codex.exe_and_.exe_comes_first", async () => {

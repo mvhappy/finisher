@@ -56,8 +56,13 @@
 //   package, not a host file copied in from another release; an install with no manifest entry
 //   where Codex looks (and a host in no package) is checked for presence only.
 //
+// - **Not through a link**: Codex's lookup path must be the host's own file (`real`): a session
+//   is granted that file, never a link to it, so a host Codex reaches through a link (at its
+//   name, or a `codex-resources` folder linked elsewhere) is `PROVIDER_UNAVAILABLE {reason:
+//   codeModeHostLinked, at}` at detection (`checkCodeModeHostVersion`), after the release checks.
+//
 // Each refusal's fix names the repair for the install kind the path shows (npm, pnpm, mise,
-// Homebrew, Codex's standalone installer).
+// Homebrew, Codex's standalone installer, WinGet).
 import { posix, win32 } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
@@ -98,6 +103,8 @@ export interface CodexHost {
   readonly manifestLinked?: true;
   /** A `codex-package.json` Codex's resolver tests, present (any entry) beside a `codex` it found no package for: one it did not accept (malformed, another entrypoint, a dangling link, a folder, unreadable). */
   readonly manifestRejected?: string;
+  /** Codex reaches the host through a link (`path` is not `real`): the sandbox grants the file, never the link (`codeModeHostLinked`). */
+  readonly linked?: true;
 }
 
 /**
@@ -116,6 +123,8 @@ export function codexRepair(real: string): string {
   if (r.includes("/.pnpm/") || r.includes("/pnpm/")) return "`pnpm add -g @openai/codex@latest`";
   if (r.includes("/Cellar/") || r.includes("/homebrew/") || r.includes("/linuxbrew/")) return "`brew upgrade codex` (or `brew reinstall codex`)";
   if (r.includes("/.codex/packages/")) return "Codex's own installer again, or `npm install -g @openai/codex@latest`";
+  // WinGet's portable packages (`%LOCALAPPDATA%\Microsoft\WinGet\Packages\OpenAI.Codex_…`; the id is winget-pkgs' `manifests/o/OpenAI/Codex`).
+  if (/\/winget\/packages\//i.test(r)) return "`winget upgrade OpenAI.Codex` (or `winget uninstall OpenAI.Codex`, then `winget install OpenAI.Codex`)";
   return "`npm install -g @openai/codex@latest`";
 }
 
@@ -194,7 +203,7 @@ export function checkCodeModeHost(real: string, deps: CodexHostDeps): CodexHost 
   const mVersion = versionOf(opened?.text);
   const evidence = { ...(mIdentity === undefined ? {} : { manifestIdentity: mIdentity }), ...(mVersion === undefined ? {} : { manifestVersion: mVersion }) };
   const base = { path: host, codex: real, ...(deps.codexHome === undefined ? {} : { codexHome: deps.codexHome }), ...(manifest === undefined ? {} : { manifest }), ...(linked ? { manifestLinked: true as const } : {}), ...(rejected === undefined ? {} : { manifestRejected: rejected }), ...evidence };
-  const placed = (checked: { real: string }) => ({ ...base, ...hostPlacement(checked.real, r.layout, deps.platform, fs), ...checked });
+  const placed = (checked: { real: string }) => ({ ...base, ...hostPlacement(checked.real, r.layout, deps.platform, fs), ...(checked.real === host ? {} : { linked: true as const }), ...checked });
   if (!r.found || !(deps.isFile ?? defaultIsFile(deps.platform))(host)) {
     throw unavailable(`Codex's code-mode host is missing from your Codex install (Codex would start ${host}); without it a Codex session has no tools`, "codeModeHostMissing", real, host);
   }
@@ -252,7 +261,29 @@ const core = (v: string) => (isCodexVersion(v) ? v.split(/[-+]/, 1)[0] : undefin
  * presence only. The release is `manifestVersion`, read from the bytes the resolver judged
  * (`checkCodeModeHost`), never the file read again.
  */
-export function checkCodeModeHostVersion(host: Pick<CodexHost, "path" | "codex" | "manifest"> & Partial<Pick<CodexHost, "real" | "unplaced" | "foreign" | "manifestLinked" | "manifestRejected" | "manifestVersion">>, version: string): void {
+export function checkCodeModeHostVersion(host: Pick<CodexHost, "path" | "codex" | "manifest"> & Partial<Pick<CodexHost, "real" | "unplaced" | "foreign" | "manifestLinked" | "manifestRejected" | "manifestVersion" | "linked">>, version: string): void {
+  checkRelease(host, version);
+  if (host.linked === true) throw linkedHost(host.path, host.real ?? host.path, host.codex);
+}
+
+/**
+ * `PROVIDER_UNAVAILABLE {reason: codeModeHostLinked}`: Codex looks for its host at `path`, a link
+ * (at that name or a folder on its way) to the file `real`. A session's sandbox is granted the
+ * file alone, never the link, and Linux's mount namespace hides the folder holding the link (the
+ * home, a temporary folder) but for the granted files, so a confined Codex finds no host at
+ * `path` and its first code-mode call fails (Codex review of d13a71c26). Refused on every OS:
+ * Seatbelt reads a link only where it is granted too, and no Windows grant names one either.
+ */
+const linkedHost = (path: string, real: string, codex: string): FinError =>
+  finError(
+    "PROVIDER_UNAVAILABLE",
+    `Codex looks for its code-mode host at ${path}, a link to ${real}; a Codex session's sandbox is granted the host's own file, never a link to it, so Codex there would find no host`,
+    { harness: HARNESS, reason: "codeModeHostLinked", at: path },
+    `put the host's file itself at ${path} (replace the link with a copy of ${real}), or reinstall Codex: ${codexRepair(codex)}; then try again`,
+  );
+
+/** The release checks of `checkCodeModeHostVersion`. */
+function checkRelease(host: Parameters<typeof checkCodeModeHostVersion>[0], version: string): void {
   const file = host.real !== undefined && host.real !== host.path ? ` (${host.real})` : "";
   if (host.manifestRejected !== undefined) {
     throw unavailable(`Codex's package manifest ${host.manifestRejected} beside codex ${version} is not one Codex accepts (malformed, naming another entrypoint, or not a readable regular file: a dangling link, a folder), so no release vouches for the code-mode host at ${host.path}${file}`, "codeModeHostMismatch", host.codex, host.path, { version });

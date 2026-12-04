@@ -24,6 +24,8 @@
 //    layout, the binary's folder) under `<CODEX_HOME>/packages/standalone/releases`, both
 //    canonical; its `codex-resources` counts when it is a folder. `CODEX_HOME` is the one the
 //    session runs Codex on (`cli-home-choice.ts`).
+//    Every name is the canonical binary's as the OS spells it on disk (`canonicalOf`), never the
+//    configured spelling: Windows and macOS file systems fold case, Codex's comparisons do not.
 // 3. **The host** (`code_mode_host_program`), the first regular file (links followed) of: the
 //    layout's `codex-resources/<host>`, the standalone's `codex-resources/<host>`, then
 //    `<folder>/<host>` where the folder is the layout's `bin`, else the standalone release folder,
@@ -410,8 +412,10 @@ export function wingetManifestVerdict(text: string | ReadUncertain | undefined, 
  * `CodexPackageLayout::from_exe` for the canonical binary `exe` (module docs, 1), with the WinGet
  * manifest Finisher cannot tell Codex accepts (`uncertain`, `wingetManifestVerdict`), if any.
  */
-export function codexLayoutVerdict(exe: string, platform: NodeJS.Platform, fs: HostFs = NODE_HOST_FS): { readonly layout?: CodexLayout; readonly uncertain?: string; readonly manifests: readonly ManifestSeen[] } {
+export function codexLayoutVerdict(given: string, platform: NodeJS.Platform, fs: HostFs = NODE_HOST_FS): { readonly layout?: CodexLayout; readonly uncertain?: string; readonly manifests: readonly ManifestSeen[] } {
   const p = pathOf(platform);
+  // Codex's `canonical_exe` (`canonicalOf`): the entrypoint is compared with the on-disk name.
+  const exe = canonicalOf(given, fs);
   const dir = p.dirname(exe);
   const name = p.basename(dir);
   const root = name === "bin" || name === RESOURCES ? p.dirname(dir) : bundleParent(dir, platform);
@@ -438,6 +442,15 @@ export function codexLayoutVerdict(exe: string, platform: NodeJS.Platform, fs: H
   return { ...(layout === undefined ? {} : { layout }), ...(uncertain === undefined ? {} : { uncertain }), manifests };
 }
 
+/**
+ * The binary `exe` as Codex's `canonical_absolute_path` (`std::fs::canonicalize`) names it: the
+ * OS's own realpath (`HostFs.realpath`, `realpathSync.native`), so every component is spelled as
+ * on disk, never as configured (Codex review of d13a71c26: Windows' `GetFinalPathNameByHandleW`,
+ * which both call, gives `Codex-….exe` for a setting spelled `codex-….exe`, and Codex compares
+ * the WinGet manifest's `entrypoint` with that name byte for byte). Unresolvable: `exe` as given.
+ */
+const canonicalOf = (exe: string, fs: HostFs): string => fs.realpath(exe) ?? exe;
+
 /** `CodexPackageLayout::from_exe` for the canonical binary `exe` (module docs, 1). */
 export const codexLayout = (exe: string, platform: NodeJS.Platform, fs: HostFs = NODE_HOST_FS): CodexLayout | undefined => codexLayoutVerdict(exe, platform, fs).layout;
 
@@ -458,7 +471,8 @@ export function resolveCodeModeHost(exe: string, platform: NodeJS.Platform, code
   const { layout, uncertain, manifests } = codexLayoutVerdict(exe, platform, fs);
   const more = { ...(uncertain === undefined ? {} : { manifestUncertain: uncertain }), manifests };
   const home = codexHome === undefined || codexHome === "" ? undefined : fs.realpath(codexHome);
-  const releaseDir = layout?.packageDir ?? p.dirname(exe);
+  // Both canonical, as Codex compares them (`standalone_install_method`), on-disk spelling included.
+  const releaseDir = layout?.packageDir ?? p.dirname(canonicalOf(exe, fs));
   const standalone = home !== undefined && under(releaseDir, p.join(home, "packages", "standalone", "releases"), platform);
   const standaloneRes = standalone && fs.isDir(p.join(releaseDir, RESOURCES)) ? p.join(releaseDir, RESOURCES) : undefined;
   const at = (path: string): ResolvedHost => ({ path, found: true, ...(layout === undefined ? {} : { layout }), ...more });

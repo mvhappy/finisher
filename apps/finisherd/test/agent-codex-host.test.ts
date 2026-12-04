@@ -10,7 +10,7 @@ import { sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { type CodexDetectDeps, codexProviderInfo, detectCodex, invalidateCodexDetection } from "../src/agent/codex/detect.ts";
-import { checkCodeModeHost, checkCodeModeHostVersion, childCodexHome, codeModeHostName, codexLaunchGuard, codexRepair, type HostFs, hostDeniedRefusal, recheckCodeModeHost, resolveCodeModeHost } from "../src/agent/codex/host.ts";
+import { checkCodeModeHost, checkCodeModeHostVersion, childCodexHome, codeModeHostName, codeModeHostRefusal, codexLaunchGuard, codexRepair, type HostFs, hostDeniedRefusal, recheckCodeModeHost, resolveCodeModeHost } from "../src/agent/codex/host.ts";
 import { under } from "../src/agent/codex/host-resolve.ts";
 import { codexInstallRead } from "../src/agent/codex/install.ts";
 import { chooseCliHome } from "../src/agent/cli-home-core.ts";
@@ -169,6 +169,42 @@ describe("the code-mode host beside the user's Codex (#831)", () => {
     expect(owned.message).toContain("owned by another user");
   });
 
+  test.skipIf(NO_FAKE || WIN)("a_host_codex_reaches_through_a_link_is_refused: the sandbox grants the file, never the link (Codex review of d13a71c26)", async () => {
+    // A source build: `~/codex-build/codex`, its sibling host a link to `helpers/`. Linux's mount
+    // namespace hides the home but for the granted files, so Codex's lookup path finds nothing.
+    const fake = installFake("codex-build");
+    const helpers = join(fake.dir, "helpers");
+    mkdirSync(helpers, { mode: 0o755 });
+    const target = join(helpers, HOST);
+    writeFileSync(target, "", { mode: 0o755 });
+    const host = join(fake.dir, HOST);
+    unlinkSync(host);
+    symlinkSync(target, host);
+    const e = await failure(detectCodex(searched(fake.bin)));
+    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "codex", reason: "codeModeHostLinked", at: host } });
+    expect(e.message).toContain(`a link to ${target}`);
+    expect(e.fix).toContain(`replace the link with a copy of ${target}`);
+    // The providers line still shows Codex found, as for every host refusal.
+    expect(codeModeHostRefusal(e)).toBe(true);
+    // A package whose `codex-resources` folder is a link: the lookup path passes through it.
+    const pkgDir = join(tmp, "pkg");
+    const fakePkg = installFake(join("pkg", "bin"));
+    writeFileSync(join(pkgDir, "codex-package.json"), JSON.stringify({ version: PIN }));
+    const store = join(tmp, "store");
+    mkdirSync(store, { mode: 0o755 });
+    writeFileSync(join(store, HOST), "", { mode: 0o755 });
+    symlinkSync(store, join(pkgDir, "codex-resources"));
+    const checked = checkCodeModeHost(realpathSync(fakePkg.bin), { platform: process.platform });
+    expect(checked).toMatchObject({ path: join(pkgDir, "codex-resources", HOST), real: join(store, HOST), linked: true });
+    // Its file itself there: no refusal.
+    unlinkSync(join(pkgDir, "codex-resources"));
+    mkdirSync(join(pkgDir, "codex-resources"), { mode: 0o755 });
+    writeFileSync(join(pkgDir, "codex-resources", HOST), "", { mode: 0o755 });
+    const own = checkCodeModeHost(realpathSync(fakePkg.bin), { platform: process.platform });
+    expect(own.linked).toBeUndefined();
+    expect(() => checkCodeModeHostVersion(own, PIN)).not.toThrow();
+  });
+
   test.skipIf(NO_FAKE || WIN)("a_host_from_another_release_is_a_mismatch (codex-package.json)", async () => {
     // npm's platform package layout: `<pkg>/codex-package.json` beside `bin/{codex,codex-code-mode-host}`.
     const pkg = join(tmp, "vendor", "x86_64-unknown-linux-musl");
@@ -312,6 +348,7 @@ test("the_repair_per_install_kind", () => {
   expect(codexRepair("/opt/homebrew/Cellar/codex/0.167.1/bin/codex")).toContain("brew upgrade codex");
   expect(codexRepair("/h/.codex/packages/standalone/releases/0.167.0-x/bin/codex")).toContain("Codex's own installer");
   expect(codexRepair("/usr/lib/node_modules/@openai/codex-linux-x64/vendor/x/bin/codex")).toBe("`npm install -g @openai/codex@latest`");
+  expect(codexRepair("C:\\Users\\u\\AppData\\Local\\Microsoft\\WinGet\\Packages\\OpenAI.Codex_Microsoft.Winget.Source_8wekyb3d8bbwe\\Codex-x86_64-pc-windows-msvc.exe")).toContain("winget upgrade OpenAI.Codex");
   expect(codexRepair("C:\\Users\\u\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex\\vendor\\x\\bin\\codex.exe")).toBe("`npm install -g @openai/codex@latest`");
   // A test's fake file system: present or not, and the trust seam's answer.
   const isFile = (p: string) => p === "/f/bin/codex-code-mode-host";
