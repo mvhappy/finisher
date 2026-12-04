@@ -480,7 +480,8 @@ fn sync_folder(dir: &OwnedFd) -> io::Result<()> {
             Err(io::Error::last_os_error())
         }
     };
-    let unsupported = |e: &io::Error| matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOTSUP));
+    let unsupported =
+        |e: &io::Error| matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOTSUP));
     match sync(dir.as_raw_fd()) {
         Ok(()) => return Ok(()),
         Err(e) if unsupported(&e) => return Ok(()),

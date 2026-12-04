@@ -136,8 +136,16 @@ function holdAt(r: Rig, which: "moving" | "moved", at: (step: "stage" | "place",
 /** Whether this file system keeps birth times (where it does not, an identity, size and hash are the evidence). */
 const BIRTH = statSync(tmpdir(), { bigint: true }).birthtimeNs > 0n;
 
-/** Makes the place of `path` stuck in the process's limiter (a call under it that never returns). */
-const stick = (path: string) => void ORIGINAL_FS.call(path, () => new Promise<never>(() => undefined), { deadlineMs: 50 }).catch(() => undefined);
+/**
+ * Makes the place of `path` stuck in the process's limiter (a call under it that does not return)
+ * until the test ends: then the call returns and frees its place in the limiter's lane, which
+ * every later test of this file shares.
+ */
+const stick = (path: string) => {
+  let release: (() => void) | undefined;
+  void ORIGINAL_FS.call(path, () => new Promise<void>((r) => (release = r)), { deadlineMs: 50 }).catch(() => undefined);
+  cleanups.push(() => release?.());
+};
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** How long the throttled copy of `VTT` sleeps (`commitThrottle`, bytes a second). */
@@ -364,15 +372,22 @@ describe("a file export across a restart", () => {
       const r = await rig();
       // `b.vtt`'s move is refused; the native removal of `a.vtt` never answers (a dead mount).
       r.hooks.refuse = (step, to) => (step === "place" && basename(to) === "b.vtt" ? "noSpace" : undefined);
-      r.hooks.removing = (path) => (basename(path) === "a.vtt" ? new Promise<void>(() => undefined) : undefined);
+      // It answers once the test ends (a lane's place held for good would starve every later test).
+      let unblock!: () => void;
+      const blocked = new Promise<void>((r) => (unblock = r));
+      cleanups.push(() => unblock());
+      r.hooks.removing = (path) => (basename(path) === "a.vtt" ? blocked : undefined);
       r.hooks.removeDeadlineMs = 300;
       const exit = await r.start(files("a.vtt", "b.vtt"));
       expect(Exit.isFailure(exit)).toBe(true);
       const job = r.job();
       await until(() => !existsSync(r.jobDir(job)), LONG / 4);
-      expect(r.ls(EXPORTS)).toEqual(["a.vtt"]);
+      // The timed-out call marks its folder stuck: `b.vtt`'s stage there is not tried either.
+      // Each keeps its removal record (the job's folder is gone) for the next start's sweep.
+      const left = r.ls(EXPORTS);
+      expect(left).toEqual([expect.stringMatching(/-1-[0-9]+\.fin-export\.tmp$/u), "a.vtt"]);
       const pending = (await readExportRecord(r.cold.serverData)).filter((e) => e.job.startsWith(`${job.id}:remove:`));
-      expect(pending.map((e) => basename(e.path))).toEqual(["a.vtt"]);
+      expect(pending.map((e) => basename(e.path))).toEqual(expect.arrayContaining(left));
     },
     LONG,
   );
@@ -409,14 +424,11 @@ describe("a file export across a restart", () => {
     "a_failed_removal_outlives_the_job_and_the_next_start_retries_it",
     async () => {
       const r = await rig();
-      // `b.vtt`'s move is refused; removing `a.vtt` fails (an I/O error), once.
+      // `b.vtt`'s move is refused; removing `a.vtt` fails (an I/O error) in this server, the
+      // export's undo and the kind's rollback after it both.
       r.hooks.refuse = (step, to) => (step === "place" && basename(to) === "b.vtt" ? "noSpace" : undefined);
-      let fail = true;
       r.hooks.removing = (path) => {
-        if (basename(path) === "a.vtt" && fail) {
-          fail = false;
-          throw new Error("EIO");
-        }
+        if (basename(path) === "a.vtt") throw new Error("EIO");
       };
       const exit = await r.start(files("a.vtt", "b.vtt"));
       expect(Exit.isFailure(exit)).toBe(true);
