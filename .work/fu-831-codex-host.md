@@ -17,7 +17,7 @@ Base: home/sp4c-edit-breadth (lane c's #874 landed there), last merged at 60e0fd
 - Optional item not done: the simulated-Windows probe test still asserts `spawnEnv` alone.
 
 ## Next step
-- land submit --task 831 (Opus re-check of e51cff141: its one blocker, an uncanonicalizable binary, fixed; the macOS case-spelling note dropped: fails closed, documented in §4.6).
+- Presubmit of b7e5ecb4f FAILED (log ~/.local/state/land/presubmit-fu-831-codex-host.log): (1) fin-errors raised: CODEX_HOME and CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED in sandbox-env.ts read as codes: fixed (not_codes.txt), `cargo test -p fin-errors --test raised` passes; (2) agent-codex-probe real_binary_under_the_launcher: lane F's guard, fixed by the sp4c merge aa6f7f83e; (3) OPEN: acl-broker.test.ts "no_cli_home_grant_reaches_the_broker_on_windows": simulates win32 with a POSIX tmp FIN_FAKE_HOME, which this branch's `fullyQualified` check in `resolveCliHome` (cli-home-core.ts:157) now refuses as relativeHome. Fix the test (a fully qualified Windows home the fake fs/realpath copes with), run it from the repo root with CARGO_TARGET_DIR=~/.cache/fin-targets/lane-b-831r2, then resubmit `land submit --lane b --task 831`.
 - Before O10 lifts: a one-file Windows ACL grant by handle (the manifest is refused under the launcher there until then).
 
 ## Blockers/questions
