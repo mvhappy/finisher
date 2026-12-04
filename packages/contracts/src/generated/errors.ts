@@ -121,6 +121,13 @@ export type PluginNotEnabledBy = "server" | "managed" | "profile" | "projectFile
  */
 export type NetworkUnfilteredReason = "filterMissing" | "statusUnreadable";
 /**
+ * Why a surface that exists is refused (`UI_SURFACE_UNKNOWN`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UiSurfaceReason".
+ */
+export type UiSurfaceReason = "notRevealable";
+/**
  * What [`PendingFull`] counts.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -761,6 +768,7 @@ export interface ErrorDetails {
   TX_TOO_LARGE: TxTooLarge;
   UI_AGENT_PARITY: UiAgentParity;
   UI_LABEL_MISSING: UiLabelMissing;
+  UI_RATE_LIMITED: UiRateLimited;
   UI_SPACE_UNKNOWN: UiSpaceUnknown;
   UI_STATE_INVALID: UiStateInvalid;
   UI_SURFACE_UNKNOWN: UiSurfaceUnknown;
@@ -8744,6 +8752,25 @@ export interface UiLabelMissing {
   surface: string;
 }
 /**
+ * `UI_RATE_LIMITED` (fc §6.4, §9; 8K Task 9): a plugin's `ui.state.set` passed 4 a second for one
+ * surface, or its `ui.notify` and `ui.reveal` passed their shared budget (1 per 10 s, 6 a minute).
+ * The call is dropped and counted; `retryAfterMs` says when one would be taken.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UiRateLimited".
+ */
+export interface UiRateLimited {
+  /**
+   * The host call (`ui.state.set`, `ui.notify`, `ui.reveal`) or RPC (`plugin.ui.reveal`).
+   */
+  method: string;
+  /**
+   * The plugin's id.
+   */
+  plugin: string;
+  retryAfterMs: number;
+}
+/**
  * `UI_SPACE_UNKNOWN` (fc §5.12; 8K Task 3): a handle, tool or overlay names a coordinate space
  * outside the closed table (`canvas item source time itemTime track`), at JSON pointer `path`.
  *
@@ -8793,7 +8820,9 @@ export interface UiStateProblem {
 }
 /**
  * `UI_SURFACE_UNKNOWN` (fc §5.4; 8K Task 8, the first to raise it): a request names a surface
- * the plugin's installed version does not declare (a status item or pane, by `id`).
+ * the plugin's installed version does not declare (a status item or pane, by `id`; for
+ * `ui.notify` a toast). `reason: notRevealable` (8K Task 9, fc §5.15): a reveal, or the open of
+ * one, names a surface that does not declare `revealable: true` (any more).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "UiSurfaceUnknown".
@@ -8803,6 +8832,7 @@ export interface UiSurfaceUnknown {
    * The plugin's id.
    */
   plugin: string;
+  reason?: UiSurfaceReason | null;
   surface: string;
 }
 /**
@@ -13554,6 +13584,12 @@ export const UiLabelMissingSchema = Schema.Struct({
   surface: Schema.String,
 });
 export const uiLabelMissingMatches: Same<typeof UiLabelMissingSchema.Type, UiLabelMissing> = true;
+export const UiRateLimitedSchema = Schema.Struct({
+  method: Schema.String,
+  plugin: Schema.String,
+  retryAfterMs: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const uiRateLimitedMatches: Same<typeof UiRateLimitedSchema.Type, UiRateLimited> = true;
 export const UiSpaceUnknownSchema = Schema.Struct({
   dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
   errors: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
@@ -13575,8 +13611,11 @@ export const UiStateInvalidSchema = Schema.Struct({
   surface: Schema.String,
 });
 export const uiStateInvalidMatches: Same<typeof UiStateInvalidSchema.Type, UiStateInvalid> = true;
+export const UiSurfaceReasonSchema = Schema.Literal("notRevealable");
+export const uiSurfaceReasonMatches: Same<typeof UiSurfaceReasonSchema.Type, UiSurfaceReason> = true;
 export const UiSurfaceUnknownSchema = Schema.Struct({
   plugin: Schema.String,
+  reason: Schema.optionalKey(Schema.NullOr(UiSurfaceReasonSchema)),
   surface: Schema.String,
 });
 export const uiSurfaceUnknownMatches: Same<typeof UiSurfaceUnknownSchema.Type, UiSurfaceUnknown> = true;
@@ -14201,6 +14240,7 @@ export const ERROR_DETAILS_SCHEMA = {
   TX_TOO_LARGE: TxTooLargeSchema,
   UI_AGENT_PARITY: UiAgentParitySchema,
   UI_LABEL_MISSING: UiLabelMissingSchema,
+  UI_RATE_LIMITED: UiRateLimitedSchema,
   UI_SPACE_UNKNOWN: UiSpaceUnknownSchema,
   UI_STATE_INVALID: UiStateInvalidSchema,
   UI_SURFACE_UNKNOWN: UiSurfaceUnknownSchema,

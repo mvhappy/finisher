@@ -9,6 +9,7 @@
 //! - [`render_context`]: the `context` a render gets, from the surface's `dependsOn` and the
 //!   client's host context (`fin_plugin_api::protocol::render_context`): no live source, no
 //!   undeclared path, `project.id` and `branch.id` the host's.
+//! - [`missing_ids`]: a reveal's ids its branch does not hold (8K Task 9; `pluginUiMissingIds`).
 
 use fin_plugin_api::manifest::ui::state::check_state;
 use fin_plugin_api::protocol::render_context as context_of;
@@ -44,4 +45,16 @@ pub fn render_context(
         .map_err(|e| format!("the client's context is no object: {e}"))?;
     serde_json::to_string(&context_of(&depends, &client, project, branch))
         .map_err(|e| e.to_string())
+}
+
+/// The ids of `ids_json` (an array of strings) that `project_json` (a branch's project) does not
+/// hold (`Project::entity_ids`), in order: a reveal's arguments resolve on its branch or the
+/// reveal is refused (plan 8K Task 9, fc §5.15). `Err` when either does not decode.
+pub fn missing_ids(project_json: &str, ids_json: &str) -> Result<Vec<String>, String> {
+    let project: fin_core::Project = serde_json::from_str(project_json)
+        .map_err(|e| format!("the project does not decode: {e}"))?;
+    let ids: Vec<String> =
+        serde_json::from_str(ids_json).map_err(|e| format!("the ids are no list: {e}"))?;
+    let held: std::collections::HashSet<&str> = project.entity_ids().into_iter().collect();
+    Ok(ids.into_iter().filter(|id| !held.contains(id.as_str())).collect())
 }

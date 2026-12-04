@@ -44,6 +44,7 @@ pub mod hook;
 pub mod rights;
 pub mod rpc;
 pub mod ui;
+pub mod ui_calls;
 
 pub use analyze::{
     ANALYZE_KIND, ANALYZE_KIND_VERSION, AnalyzeInput, AnalyzeResult, AnalyzeRun, ArtifactOut,
@@ -77,6 +78,10 @@ pub use rpc::{
 pub use ui::{
     PluginUiRenderRequest, PluginUiRenderResult, UI_KIND, UI_KIND_VERSION, UI_RENDER_GAP_MS,
     UI_RENDER_TIMEOUT_S, UiRender, UiRenderOut, render_context,
+};
+pub use ui_calls::{
+    PluginUiStreamItem, PluginUiRevealRequest, PluginUiSubscribeRequest, RevealArg, RevealArgs,
+    RevealMode, UiNotify, UiOrigin, UiReveal, UiStateSet,
 };
 
 /// The job kind of a command run (Decision 7).

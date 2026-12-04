@@ -76,3 +76,26 @@ fn ui_manifest_refusals_are_declared() {
         ok("PLUGIN_MANIFEST_INVALID", details);
     }
 }
+
+#[test]
+fn ui_rate_limited_registered_and_typed() {
+    // 8K Task 9 (fc §6.4, §9): the host calls' budgets; a call may succeed later.
+    let e = find("UI_RATE_LIMITED").expect("UI_RATE_LIMITED has no row");
+    assert_eq!(e.feature, "plugins");
+    assert_eq!(e.class, Class::Unavailable);
+    assert!(!e.retired && !e.open);
+    ok(
+        "UI_RATE_LIMITED",
+        json!({"plugin": "@acme/glue", "method": "ui.notify", "retryAfterMs": 9000}),
+    );
+    bad("UI_RATE_LIMITED", json!({"plugin": "@acme/glue", "method": "ui.notify"}));
+    bad(
+        "UI_RATE_LIMITED",
+        json!({"plugin": "@acme/glue", "method": "ui.notify", "retryAfterMs": -1}),
+    );
+    // The surface a refusal names, when it names one.
+    ok(
+        "UI_SURFACE_UNKNOWN",
+        json!({"plugin": "@acme/glue", "surface": "takes", "reason": "notRevealable"}),
+    );
+}

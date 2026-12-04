@@ -56,6 +56,16 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<protocol::UiRenderOut>();
     g.subschema_for::<protocol::PluginUiRenderRequest>();
     g.subschema_for::<protocol::PluginUiRenderResult>();
+    // 8K Task 9: the UI host calls, `plugin.ui.reveal` and `plugin.ui.subscribe`'s items.
+    g.subschema_for::<protocol::UiStateSet>();
+    g.subschema_for::<protocol::UiNotify>();
+    g.subschema_for::<protocol::UiReveal>();
+    g.subschema_for::<protocol::RevealArg>();
+    g.subschema_for::<protocol::PluginUiRevealRequest>();
+    g.subschema_for::<protocol::PluginUiSubscribeRequest>();
+    g.subschema_for::<protocol::RevealMode>();
+    g.subschema_for::<protocol::UiOrigin>();
+    g.subschema_for::<protocol::PluginUiStreamItem>();
     // 8L Task 7: the file commands' client RPCs.
     g.subschema_for::<protocol::PluginFileInfo>();
     g.subschema_for::<protocol::PluginFileList>();

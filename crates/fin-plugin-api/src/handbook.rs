@@ -101,6 +101,9 @@ fn params_schema(m: HostMethod) -> Value {
         HostMethod::AnalysisGet => schema_of::<AnalysisGet>(),
         HostMethod::AnalysisFind => schema_of::<AnalysisFind>(),
         HostMethod::JobSubmit => schema_of::<JobSubmit>(),
+        HostMethod::UiStateSet => schema_of::<crate::protocol::UiStateSet>(),
+        HostMethod::UiNotify => schema_of::<crate::protocol::UiNotify>(),
+        HostMethod::UiReveal => schema_of::<crate::protocol::UiReveal>(),
     }
 }
 

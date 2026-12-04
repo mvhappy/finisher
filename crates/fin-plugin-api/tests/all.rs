@@ -65,6 +65,8 @@ mod slots_manifest;
 #[path = "stage_abi.rs"]
 mod stage_abi;
 mod support;
+#[path = "ui_calls.rs"]
+mod ui_calls;
 #[path = "ui_editors_cards.rs"]
 mod ui_editors_cards;
 #[path = "ui_expr.rs"]

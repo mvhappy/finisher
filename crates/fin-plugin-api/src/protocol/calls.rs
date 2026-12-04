@@ -1,7 +1,8 @@
 //! Plugin → host calls of host API 1.1 (`call {id, method, params}` → `reply`, Decision 2;
 //! spec §3.6). Each call's params decode with these types before the host checks rights and
 //! reach; a malformed call is `PLUGIN_PROTOCOL`. 8C's methods (`media.pcm`, `analysis.get`,
-//! `analysis.find`, `job.submit`) take their types from [`super::calls_analysis`]. Methods of
+//! `analysis.find`, `job.submit`) take their types from [`super::calls_analysis`], 8K's
+//! (`ui.state.set`, `ui.notify`, `ui.reveal`) from [`super::ui_calls`]. Methods of
 //! later steps ([`RESERVED_METHODS`]) are not here: the host answers them
 //! `INVALID_REQUEST {method, feature, reason: featureMissing}` (arch D39).
 
@@ -11,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::calls_analysis::{AnalysisFind, AnalysisGet, JobSubmit, MediaPcm};
+use super::ui_calls::{UiNotify, UiReveal, UiStateSet};
 use crate::features::FeatureId;
 
 /// The host methods: host API 1.1's and 8C's.
@@ -43,10 +45,19 @@ pub enum HostMethod {
     /// [`JobSubmit`] → [`super::calls_analysis::JobSubmitReply`] (`jobs:submit`; 8C).
     #[serde(rename = "job.submit")]
     JobSubmit,
+    /// [`UiStateSet`] → `{}`: a surface's state document (8K Task 9).
+    #[serde(rename = "ui.state.set")]
+    UiStateSet,
+    /// [`UiNotify`] → `{}`: a toast for the people watching (8K Task 9).
+    #[serde(rename = "ui.notify")]
+    UiNotify,
+    /// [`UiReveal`] → `{}`: a revealable surface shown to the people viewing the branch (8K Task 9).
+    #[serde(rename = "ui.reveal")]
+    UiReveal,
 }
 
 impl HostMethod {
-    pub const ALL: [HostMethod; 9] = [
+    pub const ALL: [HostMethod; 12] = [
         HostMethod::ProjectSnapshot,
         HostMethod::ProjectView,
         HostMethod::NetFetch,
@@ -56,6 +67,9 @@ impl HostMethod {
         HostMethod::AnalysisGet,
         HostMethod::AnalysisFind,
         HostMethod::JobSubmit,
+        HostMethod::UiStateSet,
+        HostMethod::UiNotify,
+        HostMethod::UiReveal,
     ];
 
     pub fn name(self) -> &'static str {
@@ -69,6 +83,9 @@ impl HostMethod {
             HostMethod::AnalysisGet => "analysis.get",
             HostMethod::AnalysisFind => "analysis.find",
             HostMethod::JobSubmit => "job.submit",
+            HostMethod::UiStateSet => "ui.state.set",
+            HostMethod::UiNotify => "ui.notify",
+            HostMethod::UiReveal => "ui.reveal",
         }
     }
 
@@ -251,6 +268,13 @@ pub fn decode_params(method: HostMethod, params: &Value) -> Result<Value, String
         HostMethod::AnalysisGet => roundtrip::<AnalysisGet>(params),
         HostMethod::AnalysisFind => roundtrip::<AnalysisFind>(params),
         HostMethod::JobSubmit => roundtrip::<JobSubmit>(params),
+        HostMethod::UiStateSet => roundtrip::<UiStateSet>(params),
+        HostMethod::UiNotify => roundtrip::<UiNotify>(params),
+        HostMethod::UiReveal => {
+            let p: UiReveal = serde_json::from_value(params.clone()).map_err(|e| e.to_string())?;
+            p.check()?;
+            serde_json::to_value(p).map_err(|e| e.to_string())
+        }
     }
 }
 

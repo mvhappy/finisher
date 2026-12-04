@@ -3038,7 +3038,10 @@ export type HostMethod =
   | "media.pcm"
   | "analysis.get"
   | "analysis.find"
-  | "job.submit";
+  | "job.submit"
+  | "ui.state.set"
+  | "ui.notify"
+  | "ui.reveal";
 /**
  * A message from the host to a worker or a helper.
  *
@@ -3875,6 +3878,63 @@ export type Severity = "low" | "medium" | "high" | "critical";
  * via the `definition` "UiSkipReason".
  */
 export type UiSkipReason = "kindUnsupported" | "UI_TOOL_GESTURE_UNSUPPORTED" | "surfaceAbsent";
+/**
+ * One reveal argument: an id, or a list of ids.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RevealArg".
+ */
+export type RevealArg = string | string[];
+/**
+ * One item of `plugin.ui.subscribe`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginUiStreamItem".
+ */
+export type PluginUiStreamItem =
+  | {
+      kind: "toast";
+      origin: UiOrigin;
+      plugin: string;
+      projectId: string;
+      toast: string;
+    }
+  | {
+      args?: {
+        [k: string]: RevealArg;
+      };
+      branch: string;
+      kind: "reveal";
+      mode: RevealMode;
+      origin: UiOrigin;
+      plugin: string;
+      projectId: string;
+      reveal: string;
+      surface: string;
+    }
+  | {
+      branch: string;
+      documentJson: string;
+      kind: "stateChanged";
+      plugin: string;
+      projectId: string;
+      surface: string;
+    };
+/**
+ * Whose call raised a toast or reveal: a person's, or anyone else's (an agent's, a credential's).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiOrigin".
+ */
+export type UiOrigin = "person" | "agent";
+/**
+ * How a client shows a reveal: a person's opens the surface; anyone else's is a host-drawn
+ * suggestion naming the plugin, which never takes focus (fc §5.15).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RevealMode".
+ */
+export type RevealMode = "open" | "suggest";
 /**
  * A parameter's default: an integer, or text (an `int`'s digits, an enum's value).
  *
@@ -15638,6 +15698,37 @@ export interface PluginUiRenderResult {
   documentJson?: string;
 }
 /**
+ * `plugin.ui.reveal` (fc §5.15): `plugin`'s `surface` revealed to the people viewing
+ * `projectId`'s `branch`, bound to the caller's reach there. An agent's call meets the command
+ * rules (`plugin:<id>/reveal:<surface>`, M5, M6) and is only ever a suggestion.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginUiRevealRequest".
+ */
+export interface PluginUiRevealRequest {
+  args?: {
+    [k: string]: RevealArg;
+  };
+  branch: string;
+  /**
+   * The plugin's id (`@publisher/name`).
+   */
+  plugin: string;
+  projectId: string;
+  surface: string;
+}
+/**
+ * `plugin.ui.subscribe` (a person's client, `project.read`): the plugin UI events of `projectId`
+ * while the client views `branch`; `plugin.ui.subscribe.update` moves it to another branch.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginUiSubscribeRequest".
+ */
+export interface PluginUiSubscribeRequest {
+  branch: string;
+  projectId: string;
+}
+/**
  * What the preflight decides from (Decision 9).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -18524,6 +18615,17 @@ export interface UiExprTable {
   ops: ExprOp[];
 }
 /**
+ * `ui.notify` → `{}`: one of the calling plugin's toasts (`ui.surfaces.toasts`, by `id`), shown
+ * to the people watching the job's project, labelled with the plugin; never into an agent's
+ * session (fc §5.9).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiNotify".
+ */
+export interface UiNotify {
+  toast: string;
+}
+/**
  * `ui.render`: the surface (its `id` in `contributes.ui`) and the host context its declared
  * dependencies read, path → value, on `project`'s `branch` (a branch id; the host calls of the
  * render read that branch at its head). Decoded leniently (a field from a newer host is ignored).
@@ -18547,6 +18649,20 @@ export interface UiRender {
  */
 export interface UiRenderOut {
   state: unknown;
+}
+/**
+ * `ui.reveal` → `{}`: asks the clients of the people viewing the job's project and branch to show
+ * one of the calling plugin's revealable surfaces (fc §5.15). Nothing about the surface comes
+ * back.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiReveal".
+ */
+export interface UiReveal {
+  args?: {
+    [k: string]: RevealArg;
+  };
+  surface: string;
 }
 /**
  * fin-node's answer: each half names the contribution it selected, or why it fell back.
@@ -18598,6 +18714,22 @@ export interface UiSpaceRow {
    * `preview` or `timeline`.
    */
   on: string;
+}
+/**
+ * `ui.state.set` → `{}`: the state document of one of the calling plugin's surfaces (a status
+ * item or pane that declares `state`), as JSON text, checked against the surface's schema and
+ * 64 KiB (`UI_STATE_INVALID`). It is kept under the calling job's authority: what a command an
+ * agent ran sets is never a person's (fc §5.4).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiStateSet".
+ */
+export interface UiStateSet {
+  /**
+   * The state document, as JSON text.
+   */
+  documentJson: string;
+  surface: string;
 }
 /**
  * The closed tables of declarative surfaces, themes, dock zones, gestures, overlays, menus,
