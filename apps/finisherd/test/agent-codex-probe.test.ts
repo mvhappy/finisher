@@ -1277,9 +1277,13 @@ describe("the pinned binary", () => {
   // (bubblewrap's user namespace): Codex's own sandbox cannot start there, the proof records it,
   // and the session takes AM-8's fallback, its commands confined by Finisher's sandbox and every
   // one asked of the guardian or a person. No filter variant is built (decided in Task 9S).
-  test.skipIf(!existsSync(REAL) && !REQUIRE_FAKE)(
+  // Skipped without the cached binary, as real_binary_passes_predicate is: FIN_REQUIRE_SERVER
+  // (the fake's switch) said nothing about the pin, so a check without it ran this test on a
+  // missing binary, which "exited before initialize" once the launcher could start here.
+  test.skipIf(!existsSync(REAL) && process.env.FIN_REQUIRE_CODEX_PIN !== "1")(
     "real_binary_under_the_launcher_takes_the_fallback",
     async () => {
+      expect(existsSync(REAL), `the pinned binary at ${REAL} (pnpm codex:pin)`).toBe(true);
       const m = sandboxStatus().agent;
       if (OS !== "linux" || m.kind !== "enforced" || !existsSync(resolveSandboxExecPath())) {
         expect(process.env.FIN_REQUIRE_LANDLOCK === "1" && OS === "linux", `FIN_REQUIRE_LANDLOCK=1 but the agent profile is ${JSON.stringify(m)}`).toBe(false);
