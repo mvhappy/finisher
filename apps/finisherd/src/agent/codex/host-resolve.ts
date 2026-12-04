@@ -15,6 +15,7 @@
 //    The package's `codex-resources` (and `codex-path`) count when they are folders.
 //    `manifestCandidates` names the manifests this step tests: one there (any entry) that gave no
 //    layout is one Codex rejected, which `host.ts` refuses rather than taking the package-less path.
+//    The answer reports each with its verdict (`ResolvedHost.manifests`), so two readings compare whole.
 // 2. **The standalone install** (`standalone_install_method`): the package folder (without a
 //    layout, the binary's folder) under `<CODEX_HOME>/packages/standalone/releases`, both
 //    canonical; its `codex-resources` counts when it is a folder. `CODEX_HOME` is the one the
@@ -158,6 +159,19 @@ export interface ResolvedHost {
   readonly layout?: CodexLayout;
   /** A WinGet manifest Finisher cannot tell Codex accepts (`wingetManifestVerdict`): which host Codex starts is not known. */
   readonly manifestUncertain?: string;
+  /** Every manifest the resolver tests (`manifestCandidates`), in order, with what it made of it (`ManifestSeen`). */
+  readonly manifests: readonly ManifestSeen[];
+}
+
+/**
+ * A `codex-package.json` the resolver tests and its verdict: `absent` (no entry, `HostFs.exists`),
+ * `accepted` (it gave the layout), `rejected` (an entry that gave none), `uncertain` (a WinGet
+ * manifest Finisher cannot tell Codex accepts) or `untested` (an entry Codex never reaches: a
+ * package root's, past an accepted WinGet manifest).
+ */
+export interface ManifestSeen {
+  readonly at: string;
+  readonly verdict: "absent" | "accepted" | "rejected" | "uncertain" | "untested";
 }
 
 const pathOf = (platform: NodeJS.Platform) => (platform === "win32" ? win32 : posix);
@@ -285,23 +299,30 @@ export function wingetManifestVerdict(text: string | ReadUncertain | undefined, 
  * `CodexPackageLayout::from_exe` for the canonical binary `exe` (module docs, 1), with the WinGet
  * manifest Finisher cannot tell Codex accepts (`uncertain`, `wingetManifestVerdict`), if any.
  */
-export function codexLayoutVerdict(exe: string, platform: NodeJS.Platform, fs: HostFs = NODE_HOST_FS): { readonly layout?: CodexLayout; readonly uncertain?: string } {
+export function codexLayoutVerdict(exe: string, platform: NodeJS.Platform, fs: HostFs = NODE_HOST_FS): { readonly layout?: CodexLayout; readonly uncertain?: string; readonly manifests: readonly ManifestSeen[] } {
   const p = pathOf(platform);
   const dir = p.dirname(exe);
+  const name = p.basename(dir);
+  const root = name === "bin" || name === RESOURCES ? p.dirname(dir) : bundleParent(dir, platform);
+  const rootManifest = root === undefined ? undefined : p.join(root, MANIFEST);
+  // Each manifest's entry, read once: the verdicts below are judged on the same reading.
+  const seen = (at: string, verdict: Exclude<ManifestSeen["verdict"], "absent">): ManifestSeen => ({ at, verdict: (verdict === "rejected" || verdict === "untested") && !fs.exists(at) ? "absent" : verdict });
   let uncertain: string | undefined;
+  const manifests: ManifestSeen[] = [];
   if (platform === "win32") {
     const manifest = p.join(dir, MANIFEST);
     const verdict = wingetManifestVerdict(fs.read(manifest), p.basename(exe));
+    manifests.push(seen(manifest, verdict));
     if (verdict === "accepted") {
       const res = p.join(dir, RESOURCES);
-      return { layout: { packageDir: dir, binDir: dir, ...(fs.isDir(res) ? { resourcesDir: res } : {}) } };
+      if (rootManifest !== undefined) manifests.push(seen(rootManifest, "untested"));
+      return { layout: { packageDir: dir, binDir: dir, ...(fs.isDir(res) ? { resourcesDir: res } : {}) }, manifests };
     }
     if (verdict === "uncertain") uncertain = manifest;
   }
-  const name = p.basename(dir);
-  const root = name === "bin" || name === RESOURCES ? p.dirname(dir) : bundleParent(dir, platform);
   const layout = root === undefined ? undefined : fromBin(name === "bin" ? dir : p.join(root, "bin"), platform, fs);
-  return { ...(layout === undefined ? {} : { layout }), ...(uncertain === undefined ? {} : { uncertain }) };
+  if (rootManifest !== undefined) manifests.push(seen(rootManifest, layout === undefined ? "rejected" : "accepted"));
+  return { ...(layout === undefined ? {} : { layout }), ...(uncertain === undefined ? {} : { uncertain }), manifests };
 }
 
 /** `CodexPackageLayout::from_exe` for the canonical binary `exe` (module docs, 1). */
@@ -321,8 +342,8 @@ export function under(child: string, parent: string, platform: NodeJS.Platform):
 export function resolveCodeModeHost(exe: string, platform: NodeJS.Platform, codexHome: string | undefined, fs: HostFs = NODE_HOST_FS): ResolvedHost {
   const p = pathOf(platform);
   const name = codeModeHostName(platform);
-  const { layout, uncertain } = codexLayoutVerdict(exe, platform, fs);
-  const more = uncertain === undefined ? {} : { manifestUncertain: uncertain };
+  const { layout, uncertain, manifests } = codexLayoutVerdict(exe, platform, fs);
+  const more = { ...(uncertain === undefined ? {} : { manifestUncertain: uncertain }), manifests };
   const home = codexHome === undefined || codexHome === "" ? undefined : fs.realpath(codexHome);
   const releaseDir = layout?.packageDir ?? p.dirname(exe);
   const standalone = home !== undefined && under(releaseDir, p.join(home, "packages", "standalone", "releases"), platform);

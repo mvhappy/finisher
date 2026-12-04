@@ -211,6 +211,32 @@ describe("the release evidence fails closed (blocker 3)", () => {
     unlinkSync(p.manifest);
     changed("its codex's package is now none");
   });
+
+  test.skipIf(NO_FAKE || WIN)("a_manifest_rewritten_after_the_evidence_checks_is_refused_at_the_exec", () => {
+    // Codex review of 05ec2424a, the same class at the other stage: the manifest's identity and
+    // release are checked before the child home's resolution; one rewritten in between (here when
+    // the guard resolves the child's home) must not pass on the earlier reading.
+    const p = pkg("rewritten");
+    const real = realpathSync(p.bin);
+    const home = join(tmp, "child-home");
+    mkdirSync(home, { recursive: true });
+    const checked = checkCodeModeHost(real, { platform: process.platform });
+    let inject: string | undefined;
+    const fs: HostFs = {
+      ...NODE_HOST_FS,
+      realpath: (q) => {
+        if (q === home && inject !== undefined) writeFileSync(p.manifest, inject);
+        return NODE_HOST_FS.realpath(q);
+      },
+    };
+    const child = { CODEX_HOME: home };
+    // Nothing changes: the launch goes ahead.
+    expect(recheckCodeModeHost(checked, process.platform, fs, child)).toBe(p.host);
+    inject = JSON.stringify({ layoutVersion: 1, version: "0.1.0" });
+    const e = thrown(() => recheckCodeModeHost(checked, process.platform, fs, child));
+    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "binaryChanged", at: p.host } });
+    expect(e?.message).toContain(`what Codex's resolver sees changed while Finisher checked it`);
+  });
 });
 
 describe("concurrent detection returns the evidence its verdict checked (Codex review of 3bd3cfb15)", () => {
@@ -672,6 +698,46 @@ describe("Windows manifests as Codex's resolver reads them (Codex review of be8e
     };
     refused(manifest("1", ',"note":"\\ud800","note":"ok"'), `its package manifest ${t.manifest} is now one Finisher cannot tell Codex accepts`);
     refused(manifest("1"), "its codex's package is now C:\\w");
+    inject = undefined;
+    t.files.delete(t.manifest);
+    expect(recheckCodeModeHost(checked, "win32", fs, child)).toBe(real);
+  });
+
+  test("a_rejected_manifest_that_appears_before_the_child_homes_resolution_is_refused_at_the_exec", () => {
+    // Codex review of 05ec2424a: `{}` put at `C:\w\codex-package.json` between the resolutions is a
+    // manifest Codex rejects, so both name the same package-less host, and the placement check looks
+    // beside the host's target elsewhere; the evidence of the two resolutions differs all the same.
+    const real = join(tmp, "elsewhere", "codex-code-mode-host.exe");
+    mkdirSync(join(tmp, "elsewhere"), { recursive: true });
+    writeFileSync(real, "");
+    const t = twoHosts("");
+    t.files.delete(t.manifest);
+    const home = "C:\\home";
+    let inject: string | undefined;
+    const fs: HostFs = {
+      ...t.fs,
+      isDir: (p) => p === home || t.fs.isDir(p),
+      realpath: (p) => {
+        if (p === home) {
+          if (inject !== undefined) t.files.set(t.manifest, inject);
+          return p;
+        }
+        return p === t.sibling ? real : t.fs.realpath(p);
+      },
+    };
+    const checked = checkCodeModeHost(t.codex, { platform: "win32", fs, isFile: fs.isFile });
+    expect(checked).toMatchObject({ path: t.sibling, real });
+    expect(checked.manifest).toBeUndefined();
+    const child = { CODEX_HOME: home };
+    // Nothing changes: the launch goes ahead.
+    expect(recheckCodeModeHost(checked, "win32", fs, child)).toBe(real);
+    for (const text of ["{}", manifest("2"), manifest("1").replace("codex.exe", "other.exe")]) {
+      t.files.delete(t.manifest);
+      inject = text;
+      const e = thrown(() => recheckCodeModeHost(checked, "win32", fs, child));
+      expect(e, text).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "binaryChanged", at: t.sibling } });
+      expect(e?.message, text).toContain(`what Codex's resolver sees changed while Finisher checked it`);
+    }
     inject = undefined;
     t.files.delete(t.manifest);
     expect(recheckCodeModeHost(checked, "win32", fs, child)).toBe(real);

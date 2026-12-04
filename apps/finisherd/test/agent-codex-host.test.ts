@@ -334,7 +334,7 @@ describe("which host Codex 0.167 starts (its install-context resolver, every lay
     expect(resolveCodeModeHost("/p/bin/codex", "linux", undefined, bin)).toMatchObject({ path: `/p/bin/${H}`, found: true });
     // No manifest: no layout, so `codex-resources` is not looked at; the binary's folder is.
     const bare = fakeFs({ "/p/bin/codex": "", [`/p/codex-resources/${H}`]: "" }, ["/p/bin", "/p/codex-resources", "/p"]);
-    expect(resolveCodeModeHost("/p/bin/codex", "linux", undefined, bare)).toEqual({ path: `/p/bin/${H}`, found: false });
+    expect(resolveCodeModeHost("/p/bin/codex", "linux", undefined, bare)).toEqual({ path: `/p/bin/${H}`, found: false, manifests: [{ at: "/p/codex-package.json", verdict: "absent" }] });
   });
 
   test("a binary in codex-resources: the package's bin beside it", () => {
@@ -348,11 +348,11 @@ describe("which host Codex 0.167 starts (its install-context resolver, every lay
     expect(resolveCodeModeHost(exe, "darwin", undefined, fs)).toMatchObject({ path: `/o/bin/${H}`, found: true });
     // The package's bin holds none: Codex's last answer is the binary's sibling, which it starts when it is there.
     const inBundle = fakeFs({ [exe]: "", "/o/codex-package.json": M, [`/o/CodexCLI.app/Contents/MacOS/${H}`]: "" }, ["/o/bin", "/o"]);
-    expect(resolveCodeModeHost(exe, "darwin", undefined, inBundle)).toEqual({ path: `/o/CodexCLI.app/Contents/MacOS/${H}`, found: true, layout: { packageDir: "/o", binDir: "/o/bin" } });
+    expect(resolveCodeModeHost(exe, "darwin", undefined, inBundle)).toEqual({ path: `/o/CodexCLI.app/Contents/MacOS/${H}`, found: true, layout: { packageDir: "/o", binDir: "/o/bin" }, manifests: [{ at: "/o/codex-package.json", verdict: "accepted" }] });
     expect(resolveCodeModeHost(exe, "darwin", undefined, fakeFs({ [exe]: "", "/o/codex-package.json": M }, ["/o/bin", "/o"]))).toMatchObject({ path: `/o/CodexCLI.app/Contents/MacOS/${H}`, found: false });
     // Another bundle name is no layout: beside the binary.
     const other = "/o/Other.app/Contents/MacOS/codex";
-    expect(resolveCodeModeHost(other, "darwin", undefined, fakeFs({ [other]: "", "/o/codex-package.json": M, [`/o/bin/${H}`]: "" }, ["/o/bin", "/o", "/o/Other.app/Contents/MacOS"]))).toEqual({ path: `/o/Other.app/Contents/MacOS/${H}`, found: false });
+    expect(resolveCodeModeHost(other, "darwin", undefined, fakeFs({ [other]: "", "/o/codex-package.json": M, [`/o/bin/${H}`]: "" }, ["/o/bin", "/o", "/o/Other.app/Contents/MacOS"]))).toEqual({ path: `/o/Other.app/Contents/MacOS/${H}`, found: false, manifests: [] });
   });
 
   test("WinGet: the package root names this executable as its entrypoint (Windows only)", () => {
@@ -361,19 +361,19 @@ describe("which host Codex 0.167 starts (its install-context resolver, every lay
     expect(resolveCodeModeHost(exe, "win32", undefined, win("codex-x86_64-pc-windows-msvc.exe"))).toMatchObject({ path: `C:\\w\\codex-resources\\${H}.exe`, layout: { packageDir: "C:\\w" } });
     // Another entrypoint: not this package; the binary's folder.
     const r = resolveCodeModeHost(exe, "win32", undefined, win("codex.exe"));
-    expect(r).toEqual({ path: `C:\\w\\${H}.exe`, found: true });
+    expect(r).toEqual({ path: `C:\\w\\${H}.exe`, found: true, manifests: [{ at: "C:\\w\\codex-package.json", verdict: "rejected" }] });
     // Elsewhere the root manifest is not read.
     const posixExe = "/w/codex";
-    expect(resolveCodeModeHost(posixExe, "linux", undefined, fakeFs({ [posixExe]: "", "/w/codex-package.json": JSON.stringify({ layoutVersion: 1, entrypoint: "codex" }), [`/w/codex-resources/${H}`]: "" }, ["/w", "/w/codex-resources"]))).toEqual({ path: `/w/${H}`, found: false });
+    expect(resolveCodeModeHost(posixExe, "linux", undefined, fakeFs({ [posixExe]: "", "/w/codex-package.json": JSON.stringify({ layoutVersion: 1, entrypoint: "codex" }), [`/w/codex-resources/${H}`]: "" }, ["/w", "/w/codex-resources"]))).toEqual({ path: `/w/${H}`, found: false, manifests: [] });
   });
 
   test("a legacy standalone release under CODEX_HOME: its codex-resources first, only for that home", () => {
     const rel = "/h/.codex/packages/standalone/releases/0.167.0-x86_64-unknown-linux-musl";
     const fs = fakeFs({ [`${rel}/codex`]: "", [`${rel}/codex-resources/${H}`]: "", [`${rel}/${H}`]: "" }, ["/h/.codex", rel, `${rel}/codex-resources`]);
-    expect(resolveCodeModeHost(`${rel}/codex`, "linux", "/h/.codex", fs)).toEqual({ path: `${rel}/codex-resources/${H}`, found: true });
+    expect(resolveCodeModeHost(`${rel}/codex`, "linux", "/h/.codex", fs)).toEqual({ path: `${rel}/codex-resources/${H}`, found: true, manifests: [] });
     // Another home (or none): not a standalone install, so beside the binary.
-    expect(resolveCodeModeHost(`${rel}/codex`, "linux", "/other", fakeFs({ [`${rel}/codex`]: "", [`${rel}/codex-resources/${H}`]: "", [`${rel}/${H}`]: "" }, ["/other", rel, `${rel}/codex-resources`]))).toEqual({ path: `${rel}/${H}`, found: true });
-    expect(resolveCodeModeHost(`${rel}/codex`, "linux", undefined, fs)).toEqual({ path: `${rel}/${H}`, found: true });
+    expect(resolveCodeModeHost(`${rel}/codex`, "linux", "/other", fakeFs({ [`${rel}/codex`]: "", [`${rel}/codex-resources/${H}`]: "", [`${rel}/${H}`]: "" }, ["/other", rel, `${rel}/codex-resources`]))).toEqual({ path: `${rel}/${H}`, found: true, manifests: [] });
+    expect(resolveCodeModeHost(`${rel}/codex`, "linux", undefined, fs)).toEqual({ path: `${rel}/${H}`, found: true, manifests: [] });
   });
 
   test.skipIf(NO_FAKE || WIN)("detection checks the host Codex picks: a package's codex-resources over bin, end to end", async () => {
