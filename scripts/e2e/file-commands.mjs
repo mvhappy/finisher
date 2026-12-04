@@ -21,7 +21,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, truncateSync, writeFileSync, cpSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { getSession } from "./agent-lib.mjs";
+import { getSession, waitSession } from "./agent-lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
 import { TEST_NATIVE_DIR, testHooksFinNode } from "./fixture.mjs";
 import { FIN, ROOT, assertEqual, consoleCall, consoleRpc, fin, finRaw, live, log, removeTmp, scenarioTmp, socketCall, startServer, stopServer } from "./lib.mjs";
@@ -124,8 +124,8 @@ export async function run() {
     assertEqual(
       listed.map((c) => [c.name, c.direction, c.accepts ?? [], c.produces ?? []]),
       [
-        [name(ts, "import-srt"), "import", ["application/x-subrip"], []],
         [name(ts, "export-vtt"), "export", [], ["text/vtt"]],
+        [name(ts, "import-srt"), "import", ["application/x-subrip"], []],
       ],
       "the example's file commands",
     );
@@ -161,7 +161,7 @@ export async function run() {
     assertEqual(wrongType.json.error.details.accepts, ["application/x-subrip"], "the refusal names the accepted types");
     if (process.platform !== "win32") {
       // A sparse file one byte over the limit: no disk is used and nothing is read.
-      truncateSync(join(film, "huge.srt"), 0);
+      writeFileSync(join(film, "huge.srt"), "");
       truncateSync(join(film, "huge.srt"), 2 ** 31 + 1);
       assertEqual(failed(raw(["plugin", "file", name(ts, "import-srt"), "--from", "huge.srt"]), "a 2 GiB + 1 import"), "FILE_INPUT_TOO_LARGE", "an import over the limit");
     }
@@ -184,11 +184,25 @@ export async function run() {
     const draft = (await session("draft")).sessionInfo.id;
     await runner.finish(draft);
     mkdirSync(join(film, "workspace", draft), { recursive: true });
-    const [wrote, agentImport, outside] = await runner.run(draft, [
+    // The example declares an origin, so an agent's run of it asks first (`default.plugin-egress`):
+    // the turn repeats the import once a person has answered the card.
+    const importAgain = { argv: ["plugin", "file", name(ts, "import-srt"), "--from", `workspace/${draft}/agent.srt`] };
+    const gateFile = join(e2eDir, "gate-import");
+    await runner.begin(draft, [
       { write: { path: "agent.srt", text: AGENT_SRT } },
-      { argv: ["plugin", "file", name(ts, "import-srt"), "--from", "agent.srt"] },
-      { argv: ["plugin", "file", name(ts, "import-srt"), "--from", join("..", "..", "subs.srt")] },
+      importAgain,
+      { wait: gateFile },
+      importAgain,
+      { argv: ["plugin", "file", name(ts, "import-srt"), "--from", "subs.srt"] },
     ]);
+    await waitSession(server, draft, ["waitingApproval"], 60_000);
+    const cards = (await consoleRpc(server, "agent.approval.list", {}, { confirm: false })).approvals.filter((c) => c.session === draft && c.status === "open");
+    assertEqual(cards.length, 1, "one open card for the agent's import");
+    assertEqual(cards[0].subject?.command, name(ts, "import-srt"), "the card names the command");
+    await consoleRpc(server, "agent.approval.answer", { id: cards[0].id, decision: "allow", remember: "session" });
+    writeFileSync(gateFile, "go");
+    const [wrote, asked, , agentImport, outside] = await runner.finish(draft);
+    assertEqual([asked.code, asked.json?.error?.code], [8, "APPROVAL_PENDING"], "the agent's first import asks");
     need(wrote.code === 0, "the workspace write");
     need(agentImport.code === 0 && agentImport.json?.result?.outcome !== undefined, `the agent's import: exit ${agentImport.code}: ${agentImport.stdout}${agentImport.stderr}`);
     const branch = (await getSession(server, draft)).rootBranch;
@@ -205,7 +219,7 @@ export async function run() {
     mkdirSync(join(film, "workspace", plan), { recursive: true });
     const [wrotePlan, refused] = await runner.run(plan, [
       { write: { path: "plan.srt", text: AGENT_SRT } },
-      { argv: ["plugin", "file", name(ts, "import-srt"), "--from", "plan.srt"] },
+      { argv: ["plugin", "file", name(ts, "import-srt"), "--from", `workspace/${plan}/plan.srt`] },
     ]);
     need(wrotePlan.code === 0, "the plan session's workspace write");
     assertEqual(refused.json?.error?.code, "MODE_FORBIDS", `a plan session's import: ${refused.stdout}${refused.stderr}`);
