@@ -528,8 +528,7 @@ pub(crate) fn hardware_decode(codec: u32) -> bool {
 }
 
 /// Whether this process runs in a VM (`sysctl kern.hv_vmm_present`), `None` when the sysctl
-/// cannot be read (tests: the AV1 gate's true path is pinned only off a VM).
-#[cfg(feature = "testing")]
+/// cannot be read: the VideoToolbox gate's (`videotoolbox_available`, #228), and the tests'.
 pub(crate) fn vmm_present() -> Option<bool> {
     use std::ffi::{c_char, c_int, c_void};
     unsafe extern "C" {

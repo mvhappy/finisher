@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, renameSync, truncateSync, symlinkSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, hostname, tmpdir, userInfo } from "node:os";
 import { delimiter, join, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 import { AgentProvidersSuccess, type FinError, type ProviderInfo } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit, Schema } from "effect";
@@ -706,7 +707,8 @@ describe("where the CLI is looked for (#874)", () => {
   // The login-PATH reader unrefs its handles; `provider signin` has nothing else alive, so in a
   // process of its own (no vitest handles) it must still print and then exit by itself (#831).
   test("signin_lines_keep_the_console_alive_for_the_login_read (#831)", () => {
-    const detect = join(import.meta.dirname, "../src/agent/claude/detect.ts");
+    // A file URL: a bare Windows path (`D:\…`) is not an import specifier.
+    const detect = pathToFileURL(join(import.meta.dirname, "../src/agent/claude/detect.ts")).href;
     const code = [
       `const { signinLines } = await import(${JSON.stringify(detect)});`,
       `const loginPath = () => new Promise((r) => { const t = setTimeout(() => r("/login/bin"), 300); t.unref(); });`,
@@ -765,8 +767,8 @@ describe("the sign-in commands", () => {
       expect(lines.join("\n")).toContain(`${q(path)} auth logout`);
       expect(existsSync(marker)).toBe(false);
     }
-    // No host or user name beyond the CLI's own path.
-    const rest = text.replaceAll(path, "").replaceAll(tmp, "");
+    // No host or user name beyond the CLI's own path and the home the test run itself names.
+    const rest = text.replaceAll(path, "").replaceAll(tmp, "").replaceAll(process.env.CLAUDE_CONFIG_DIR || path, "");
     for (const name of [hostname(), userInfo().username]) if (name.length > 2) expect(rest, name).not.toContain(name);
     // Windows: the PowerShell form, quoted for it.
     const ps = signinCommands("login", { path: "C:\\Users\\O'Neil\\.local\\bin\\claude.exe", platform: "win32" });

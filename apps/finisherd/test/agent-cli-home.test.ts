@@ -462,7 +462,13 @@ describe("the cliHome rule (spec §7.4)", () => {
     expect(cliResolve("//a/./b/", "/w", "/home/u", "linux")).toBe("/a/b/");
     expect(cliResolve("a\0b", "/w", "/home/u", "linux")).toBeNull();
     expect(cliResolve("/c/Users/u/.claude", "C:\\w", "C:\\Users\\u", "win32")).toBe("C:\\Users\\u\\.claude");
-    expect(cliResolve("/c", "C:\\w", "C:\\Users\\u", "win32")).toBe("\\c");
+    // A rooted path with no drive is on the CLI's cwd's drive (or share), not finisherd's: a
+    // workspace on `C:` searching `/` searches `C:\` (the GitHub runner: finisherd on `D:`).
+    expect(cliResolve("/c", "C:\\w", "C:\\Users\\u", "win32")).toBe("C:\\c");
+    expect(cliResolve("/", "C:\\w", "C:\\Users\\u", "win32")).toBe("C:\\");
+    expect(cliResolve("\\Users\\u\\.claude", "e:\\w", "C:\\Users\\u", "win32")).toBe("e:\\Users\\u\\.claude");
+    expect(cliResolve("/x", "\\\\srv\\share\\w", "C:\\Users\\u", "win32")).toBe("\\\\srv\\share\\x");
+    expect(cliResolve("D:\\x\\", "C:\\w", "C:\\Users\\u", "win32")).toBe("D:\\x\\");
     // `~\` is not expanded by the CLI (a name in the cwd), nor `$HOME`: both read as the home here.
     expect(cliResolve("~\\x", "C:\\w", "C:\\Users\\u", "win32")).toBe("C:\\w\\~\\x");
     expect(cliResolve("$HOME/x", "/w", "/home/u", "linux")).toBe("/w/$HOME/x");

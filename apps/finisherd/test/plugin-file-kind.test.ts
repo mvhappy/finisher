@@ -25,7 +25,9 @@ import { PAGE_BYTES, pinOf } from "../src/plugins/host/calls.ts";
 import { coldPluginKind } from "../src/plugins/host/cold.ts";
 import { registerPluginFamily } from "../src/plugins/host/family.ts";
 import { LOCAL } from "../src/principal.ts";
-import { until } from "./support/jobs.ts";
+import { checkedOnly } from "../src/jobs/rpc.ts";
+import { type TestEngine, until } from "./support/jobs.ts";
+import { rpc } from "./support/jobs-rpc.ts";
 import { type ColdRig, closeColdRigs, coldRig, GRANTS, ID, PERSON, probeDir, SYSTEM, VERSION } from "./support/plugin-cold-rig.ts";
 
 const scratch: string[] = [];
@@ -239,6 +241,16 @@ describe("plugin.file v1", () => {
     expect(errorOf(garbled)).toMatchObject({ code: "PLUGIN_OUTPUT_INVALID", details: { reason: "schema", rule: "decode" } });
     expect(JSON.stringify(garbled.error)).not.toContain("PLUGIN-TEXT");
     expect(got).toHaveLength(1);
+    // The refused answer stays on the row (a restart replays the hook), but no client is shown it.
+    expect(wrong.result).toBeDefined();
+    const client = rpc({ engine: f.rig.engine } as TestEngine).as({ ...PERSON, kind: "local", scopes: [...SCOPES], projects: "*", branches: "*", human: true } as Principal);
+    for (const j of [wrong, garbled]) expect((await client.ok("jobs.get", { job: j.id })).result).toBeUndefined();
+    expect((await client.ok("jobs.get", { job: ok.id })).result).toEqual({ committed: true });
+    const raw = { ...wrong, state: "running" as const, result: { direction: "publish", receipt: { url: "javascript:x" } } };
+    expect(checkedOnly(raw).result).toBeUndefined();
+    expect(checkedOnly({ ...raw, state: "succeeded" }).result).toBeDefined();
+    const { via: _via, ...notPlugin } = raw;
+    expect(checkedOnly({ ...notPlugin, family: "media" }).result).toBeDefined();
   });
 
   test("link_or_non_regular_source_refused", async () => {
