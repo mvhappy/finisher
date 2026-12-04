@@ -5,7 +5,7 @@
 - Lane-wide: finish #942 through its child, and deliver #823 row 6's Windows exports to lane e.
 
 ## Status
-- This branch: fix committed and pushed, not yet in the land queue.
+- This branch: the real Windows `cargo build --release -p fin` at 0608dfe04 passed (cw2 log). `land submit` runs from t3code's worktree `p3b-8j-t14-plan-content-…` (switched to this branch; out: `~/.local/state/land/p3b-submit-sandbox.out` there); its check waits on t3code's heavy lock.
 - Windows run `cw2` (scheduled task `p3-fin-suites` on the Windows bench) is running from 0608dfe04:
   - `pnpm e2e render`;
   - the cross set: `av1-web`, `master-16x9-1080p` and `social-9x16-1080p` of a clips-only 10 s 1080p30 project, each checked at T5 with `reference_render`;
@@ -17,13 +17,13 @@
 - #823 belongs to lane e. e is regenerating the Mac cross set at d63d8ef60 and will post a zip on #823 and ping p3b.
 
 ## Next step
-1. Once the Windows log shows the release build past fin-sandbox: `land submit --lane p3b` here (no task), then `land wait`.
+1. Submit running (see Status): then `land wait --remote home`; afterwards `wt-done` that t3code worktree and this one.
 2. Once `cw2` ends (log line P3B-END): fetch the zip, post it on #823 with the summary.json rows, and tell e.
 3. When e's Mac zip arrives, on Windows run `reference_render <aside-name> --export <file>` for each Mac file (Media Foundation decodes the H.264 ones). Post T5 min/p5/median and the count below T5 on #823.
 4. #942, once the child reports:
    - Review the R1–R6 diff: read it yourself, or send a fresh Codex high review with the round-4b findings.
    - Then full gates, `land submit --lane p3b --task 942`, `land wait`.
-   - Then remove the child's worktree and its target dir `~/.cache/fin-targets/p3b-profiles`.
+   - Then remove the child's worktree and its target dir `~/.cache/fin-targets/p3b-profiles` on pc-worker (15 GB; orch 22412: pc-worker disk).
 5. Next tasks, from `tasks next --lane p3b`:
    - #942 (held).
    - #189: a stale claim by lane a; ask orch before using `--steal`.
