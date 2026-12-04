@@ -14,14 +14,15 @@ Windows CI `media_sandbox_windows` green (#870): `SHM_REFUSED … jobs\job-…: 
   one drive letter whose QueryDosDeviceW device prefixes it (whole components); no letter = Link;
   total failure reports every step + opened/GUID, opened/NONE, drives.
 - Codex review (3): a letter counts only for a whole device (no raw folder target); no letter
-  with a failed lookup keeps that failure; test also with only opened/NT answered. Fixed.
+  with a failed lookup keeps that failure; test also with only opened/NT answered. Fixed;
+  re-check: all resolved, nit (partial-scan wording) fixed in 012d940ab.
 
 ## Next step
 - p3b on Windows 11: fin-shm anchor_windows at 64ca98752 (expect 3 FAIL) and at the head
   (green, + `final_path` unit tests); fin-workers media_sandbox_windows 3/3 (the new
   `..._dos_volume_name_is_refused` proves QueryDosDeviceW works inside a real container);
   fin-workers clippy windows.
-- Codex re-check of the review fixes; orch re-pushes the head to PR #2; read ci (windows-2025).
+- orch re-pushes the head to PR #2; read ci (windows-2025).
 - Gates at the final head; then remove ~/.cache/fin-targets/l3-870.
 
 ## Blockers/questions
