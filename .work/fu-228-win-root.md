@@ -20,4 +20,6 @@ home on `C:`), every tool, every mode; the oracles model Windows (and each CLI's
 - none
 
 ## Last verification
-- See the latest commit message (red-with-revert evidence and test counts).
+- 68266342a (Linux): agent-cli-paths-win-root/-platforms red with B1, B2, 8.3 each reverted alone.
+- vitest agent-cli-home, agent-cli-paths*, agent-path-rules*, agent-trust: 26 files, 1517 passed, 4 skipped.
+- check-typecheck, check-file-size, check-commit-messages, gates --fast (36 passed): pass.
