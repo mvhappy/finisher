@@ -279,9 +279,9 @@
 
 **Depends on:** Tasks 8–11. **Branch:** `p0-t12-docs`.
 **Files:** fc §2.5 (rows for roles, saved prompt, skills and templates: done, with the packs' paths; `BUNDLED_PLUGINS`' contents), §2.4's as-built line, §8.1 row P0 done and §8.2's 6E row (the bundled-name step for templates built by P0 Task 8), this plan's as-built notes; `docs/plugins/README.md` (the bundled packs as reference implementations, fc §7.4).
-- [ ] `rtk pnpm gates`, `rtk pnpm e2e -- fork deletion render agent` green on the merged integration; recorded. **Commit** `docs(spec): P0b as built`.
+- [x] `rtk pnpm gates`, `rtk pnpm e2e -- fork deletion render agent` green on the merged integration; recorded. **Commit** `docs(spec): P0b as built`.
 
-*As built (docs on `p0-t12-docs`, 2026-12-03; pending post-merge verification):* fc §2.4, §2.5, §8.1, §8.2, this plan's notes for Tasks 8–12 and `docs/plugins/README.md` are updated from the branch as built. Full `pnpm gates` and `pnpm e2e -- fork deletion render agent` runs on merged integration stay open until #977 (`p0-t11-agents-debt`) lands; record them here, tick Task 12 and flip fc §8.1 row P0's P0b status to **done** once they pass.
+*As built (2026-12-04):* fc §2.4, §2.5, §8.1, §8.2, this plan's notes for Tasks 8–12 and `docs/plugins/README.md` record P0b from the code as built. Task 11 (#977) and this task land as one entry; both runs were taken on `p0-t12-docs` merged with integration (`2604f8472`), the tree that lands, release build on Linux x64 without a warmed font cache: `pnpm gates` all 66 passed; `pnpm e2e -- fork deletion render agent` passed every scenario (fork 18.6 s, deletion 18.4 s, render 23.0 s, agent with 13 model requests). Skipped there, as the scenarios allow: the `fin look` fork frames, the `@finisher/formats` fork's `av1-web` render and the agent reel export (no `FIN_FONT_CACHE`), and `@finisher/speech`'s deletion leg (a dev build holds no `fin-analyze`; its return leg is `speech.mjs` step 8). The Windows CI leg of the fork scenario (Task 11) runs after landing.
 
 ## Decided here (2026-11-28)
 
