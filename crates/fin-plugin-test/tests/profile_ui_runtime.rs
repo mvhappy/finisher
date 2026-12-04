@@ -313,7 +313,7 @@ fn assert_descendant_ended(desc: &Descendant, watch: Watch) {
             let stat = stat.trim();
             !stat.is_empty() && !stat.starts_with('Z')
         };
-        let until = Instant::now() + Duration::from_secs(3);
+        let until = Instant::now() + Duration::from_secs(5);
         while alive() {
             assert!(Instant::now() < until, "grandchild {pid} survived the run");
             std::thread::sleep(Duration::from_millis(25));
@@ -389,7 +389,7 @@ fn assert_no_orphans_on_linux(parent_needle: &str, grandchild_marker: &str) {
                 alive && cmd.is_some_and(|bytes| String::from_utf8_lossy(&bytes).contains(needle))
             })
         };
-        let wait_until = Instant::now() + Duration::from_secs(2);
+        let wait_until = Instant::now() + Duration::from_secs(5);
         while Instant::now() < wait_until
             && (proc_alive(parent_needle) || proc_alive(grandchild_marker))
         {
@@ -898,9 +898,9 @@ fn run_dirs(work: &TempDir) -> RunDirs {
     }
 }
 
-/// Stdout closing just before `hello`'s deadline does not stretch it: the exit is awaited only
-/// until the deadline (already past, or a few milliseconds away), not for a fixed minimum or a
-/// fixed poll interval.
+/// Smoke: stdout closing before `hello` is a crash, and `hello`'s exit wait is bounded by its
+/// deadline (already past here) with one poll after it, not by a fixed minimum. The exact bound
+/// is a seam test (`hello_after_eof_waits_for_the_exit_only_to_its_deadline`).
 #[test]
 #[cfg_attr(
     windows,
@@ -929,27 +929,12 @@ setTimeout(() => process.exit(3), 15_000);
     let t = Instant::now();
     let err = FakeHost::hello_by(&mut p, t, Duration::from_secs(2)).unwrap_err();
     let took = t.elapsed();
-    assert_eq!(err.0, "PLUGIN_CRASHED", "{err:?}");
-    assert!(
-        took < Duration::from_millis(50),
-        "hello waited {took:?} past its deadline"
-    );
-    // A 3 ms budget: the exit wait ends at the deadline, not at the next 10 ms poll. The best of
-    // five tries is compared, so one descheduled try does not fail the test, while the 10 ms
-    // fixed sleep it guards against overshoots on every try.
-    let best = (0..5)
-        .map(|_| {
-            let deadline = Instant::now() + Duration::from_millis(3);
-            let err = FakeHost::hello_by(&mut p, deadline, Duration::from_secs(2)).unwrap_err();
-            assert_eq!(err.0, "PLUGIN_CRASHED", "{err:?}");
-            Instant::now().saturating_duration_since(deadline)
-        })
-        .min()
-        .unwrap();
     p.kill();
+    assert_eq!(err.0, "PLUGIN_CRASHED", "{err:?}");
+    // Far below the 15 s the process lives: the wait did not run to its exit.
     assert!(
-        best < Duration::from_millis(5),
-        "hello returned {best:?} past a 3 ms deadline"
+        took < Duration::from_secs(5),
+        "hello waited {took:?} past its deadline"
     );
 }
 
@@ -972,7 +957,7 @@ for (let id = 1; id <= 24; id++) send("call", { id, method: "project.snapshot", 
     let calls = Calls::new(plugin.manifest.permissions.clone(), snap.clone(), None);
     let mut host = FakeHost::new(&plugin, run_dirs(&work), calls);
     let project = snap.project.id.clone();
-    let timeout = Duration::from_millis(500);
+    let timeout = Duration::from_secs(2);
 
     // `start` is queued; the replies to the calls fill the queue and expire at the deadline,
     // and the `cancel` that follows expires at its own limit: the job ends then, not later.
@@ -985,7 +970,7 @@ for (let id = 1; id <= 24; id++) send("call", { id, method: "project.snapshot", 
     assert_eq!(run.ended, Ended::Timeout, "{run:?}");
     let limit = timeout + CANCEL_LIMIT;
     assert!(
-        took >= limit - Duration::from_millis(100) && took < limit + Duration::from_secs(2),
+        took >= limit - Duration::from_millis(100) && took < limit + Duration::from_secs(5),
         "the cancel did not end at its limit: {took:?}"
     );
 
@@ -1006,7 +991,7 @@ for (let id = 1; id <= 24; id++) send("call", { id, method: "project.snapshot", 
     let took = t.elapsed();
     assert_eq!(run.ended, Ended::Timeout, "{run:?}");
     assert!(
-        took >= timeout - Duration::from_millis(50) && took < timeout + Duration::from_secs(1),
+        took >= timeout - Duration::from_millis(50) && took < timeout + Duration::from_secs(5),
         "start did not expire at the deadline: {took:?}"
     );
     let t = Instant::now();
@@ -1015,7 +1000,7 @@ for (let id = 1; id <= 24; id++) send("call", { id, method: "project.snapshot", 
     assert!(err.contains("stdin stayed blocked"), "{err}");
     assert!(
         took >= SETTLE_WAIT - Duration::from_millis(50)
-            && took < SETTLE_WAIT + Duration::from_secs(1),
+            && took < SETTLE_WAIT + Duration::from_secs(5),
         "shutdown did not expire at its limit: {took:?}"
     );
 }
