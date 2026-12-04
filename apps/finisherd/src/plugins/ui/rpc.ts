@@ -113,6 +113,7 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
       grants: (id) => tables.grants(id).map((g) => JSON.parse(g) as Permission),
       readUi: storedUi(serverData),
       documents: commands.host.uiDocuments,
+      log: (m) => void process.stderr.write(`finisherd: warning: ${m}\n`),
       onRender: (ev) => journalUiRender(journal, ev),
       // The open project's offer (its rule opened it), as a command run asks it.
       ...(e === undefined ? {} : { offer: (projectId: string, pluginId: string) => e.check(projectId, pluginId, "open") }),

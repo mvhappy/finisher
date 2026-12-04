@@ -59,40 +59,47 @@ export const stateKey = (p: UiStateKeyParts, context: Readonly<Record<string, un
 /** The viewer part of a state key (`stateKey`'s, before the context's digest). */
 const viewerOf = (key: string): string => key.slice(0, Math.max(0, key.lastIndexOf("#")));
 
-/** The kept state documents: one per viewer, its latest context's. */
+/** The kept state documents: one per viewer, for the context it asked last. */
 export interface UiStates {
   /** The state kept under `key` (`undefined`: none, or its viewer's latest context is another), now the most recently used. */
   get(key: string): unknown;
   has(key: string): boolean;
-  /** Keeps `state` as `key`'s viewer's one state. */
+  /** Keeps `state` as `key`'s viewer's one state, unless its viewer asked another context since (a stale render's). */
   set(key: string, state: unknown): void;
-  /** Forgets `key`'s viewer's state unless it is `key`'s (a render of another context is asked). */
+  /** `key` is its viewer's latest ask: another context's state goes, and a render of another context ending later is not kept. */
   supersede(key: string): void;
   readonly size: () => number;
 }
 
 export function makeUiStates(keep = UI_STATES_KEPT): UiStates {
-  const kept = new Map<string, { readonly key: string; readonly state: unknown }>();
+  /** Per viewer: the key it asked last, and its kept state (only ever that key's). */
+  const kept = new Map<string, { want: string; doc?: { readonly key: string; readonly state: unknown } }>();
+  const touch = (viewer: string, e: { want: string; doc?: { readonly key: string; readonly state: unknown } }): void => {
+    kept.delete(viewer);
+    kept.set(viewer, e);
+    while (kept.size > keep) kept.delete(kept.keys().next().value as string);
+  };
   return {
     get(key) {
       const viewer = viewerOf(key);
       const e = kept.get(viewer);
-      if (e === undefined || e.key !== key) return undefined;
-      kept.delete(viewer);
-      kept.set(viewer, e);
-      return e.state;
+      if (e?.doc?.key !== key) return undefined;
+      touch(viewer, e);
+      return e.doc.state;
     },
-    has: (key) => kept.get(viewerOf(key))?.key === key,
+    has: (key) => kept.get(viewerOf(key))?.doc?.key === key,
     set(key, state) {
       const viewer = viewerOf(key);
-      kept.delete(viewer);
-      kept.set(viewer, { key, state });
-      while (kept.size > keep) kept.delete(kept.keys().next().value as string);
+      const e = kept.get(viewer);
+      if (e !== undefined && e.want !== key) return;
+      touch(viewer, { want: key, doc: { key, state } });
     },
     supersede(key) {
       const viewer = viewerOf(key);
-      if (kept.get(viewer)?.key !== key) kept.delete(viewer);
+      const e = kept.get(viewer);
+      if (e?.want === key) return;
+      touch(viewer, { want: key });
     },
-    size: () => kept.size,
+    size: () => [...kept.values()].filter((e) => e.doc !== undefined).length,
   };
 }

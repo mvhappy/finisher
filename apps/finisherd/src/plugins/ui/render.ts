@@ -12,25 +12,28 @@
 // 3. the job runs under the viewer's own authority (invoker ∩ grants, `rightsOf`), and its state
 //    is kept under that authority's key and the surface declaration's digest (`state.ts`): a
 //    state made for one authority (an agent's) is never another's (a person's), nor another
-//    schema's. The viewer's state for its latest context answers at once, with no job; another
-//    context's is forgotten when this one is asked;
+//    schema's. The viewer's state for the context it asked last answers at once, with no job;
+//    asking another context forgets it, and a render that ends after another context was asked
+//    is answered but not kept;
 // 4. renders of one surface for one viewer (plugin version, surface, authority, project, branch)
-//    run one at a time and start at least `UI_RENDER_GAP_MS` apart, counted from the job's start
-//    in the process: an ask while one runs, or within the gap, waits for the next render, whose
+//    run one at a time and are dispatched at least `UI_RENDER_GAP_MS` apart (the engine's
+//    `startedAt`, when the job enters `running`: a wait in the queue is not counted, the process's
+//    spawn is): an ask while one runs, or within the gap, waits for the next render, whose
 //    context is the latest asked; every ask it replaced gets its answer (Decision 6). Another
 //    surface or viewer is not held. An idle viewer is forgotten once its gap has passed;
 // 5. the caller is answered `PLUGIN_TIMEOUT {name, surface, timeoutS}` at `UI_RENDER_TIMEOUT_S`
 //    from the submit and the job is cancelled, but the viewer's next render waits until the
-//    engine says the job ended (at most `UI_RENDER_SETTLE_MS`): never two of its processes'
-//    renders at once. The state is checked by the `plugin` family before the engine records the
-//    job (`documents.ts`: `UI_STATE_INVALID {plugin, surface, problems}` fails the job, a valid
+//    engine says the job ended, however long (each `UI_RENDER_SETTLE_MS` without its end is
+//    logged and the cancel asked again): never two of its renders at once. The state is checked by
+//    the `plugin` family before the engine records the job (`documents.ts`: an invalid one fails
+//    the job with each problem's reason only, the person's answer carries every problem; a valid
 //    one is handed here and never enters a job view); the answer is the document as JSON text
 //    (`{documentJson}`: the plugin's own shape, which the output conventions cannot type);
 // 6. each render job's outcome reaches `onRender` (the journal's `plugin.ui` row: the surface,
 //    hashed by the journal, never the context or the state).
 // The kind never reaches the network: no `net.fetch` (`EGRESS_DENIED {reason: surfaceJob}`,
 // `host/egress.ts`), no `job.submit` (`host/job-submit.ts`), and its end fires no `JobDone`.
-import type { FinError, JobView, Principal } from "@finisher/contracts";
+import { type FinError, type JobView, type Principal, TERMINAL_JOB_STATES } from "@finisher/contracts";
 import type { JobRights, Pane, Permission, PluginUiRenderRequest, PluginUiRenderResult, StatusItem, UiContributions, UiRender } from "@finisher/core-types";
 import { pluginUiRenderContext } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -49,7 +52,7 @@ import { makeUiStates, stateKey, surfaceDigest, type UiStateKeyParts, type UiSta
 
 /** The least time between the starts of two renders of one surface for one viewer (Decision 6). */
 export const UI_RENDER_GAP_MS = 250;
-/** How long a viewer's next render waits for a timed-out render's job to end. */
+/** How long a timed-out render's job may take to end before it is logged and its cancel asked again. */
 export const UI_RENDER_SETTLE_MS = 30_000;
 
 /** One render job's outcome, for the journal (never its context or state). */
@@ -86,8 +89,10 @@ export interface UiRenderDeps {
   /** The plugin's granted permissions. */
   readonly grants: (id: string) => ReadonlyArray<Permission>;
   readonly readUi: ReadUi;
-  /** The checked documents the `plugin` family took from the jobs (`PluginHost.uiDocuments`). */
-  readonly documents: Pick<UiDocuments, "take">;
+  /** The checked outcomes the `plugin` family took from the jobs (`PluginHost.uiDocuments`). */
+  readonly documents: Pick<UiDocuments, "expect" | "take" | "release">;
+  /** The server log: a timed-out render's job that has not ended. */
+  readonly log?: (message: string) => void;
   /** Whether the project offers the plugin (8I Task 11a); absent, every plugin is offered. */
   readonly offer?: (projectId: string, pluginId: string) => Effect.Effect<void, FinError>;
   readonly onRender?: (e: UiRenderEvent) => void;
@@ -202,37 +207,62 @@ export function makeUiRender(d: UiRenderDeps) {
     }
   };
 
-  /** Waits until the engine says `job` ended (at most `UI_RENDER_SETTLE_MS`); its last view. */
-  const settled = async (job: JobView): Promise<JobView> => {
-    const got = await run(d.engine.wait([job.id], { timeoutMs: UI_RENDER_SETTLE_MS }));
-    return got._tag === "Success" ? (got.success[0] ?? job) : job;
+  const ended = (v: JobView | undefined): v is JobView => v !== undefined && TERMINAL_JOB_STATES.includes(v.state);
+  const sleep = (ms: number): Promise<void> => new Promise((r) => void timers.set(r, ms));
+
+  /**
+   * Cancels `job` and waits until the engine says it ended, however long: its viewer's next
+   * render waits for it (never two at once). Each `UI_RENDER_SETTLE_MS` without its end is logged
+   * and the cancel asked again; a job the engine no longer knows has ended.
+   */
+  const settled = async (a: Ask, job: JobView): Promise<JobView> => {
+    for (let round = 1; ; round++) {
+      const c = await run(d.engine.cancel(job.id));
+      if (c._tag === "Success" && ended(c.success)) return c.success;
+      if (c._tag === "Failure" && c.failure.code === "JOB_NOT_FOUND") return job;
+      const w = await run(d.engine.wait([job.id], { timeoutMs: UI_RENDER_SETTLE_MS }));
+      if (w._tag === "Success" && ended(w.success[0])) return w.success[0];
+      if (w._tag === "Failure" && w.failure.code === "JOB_NOT_FOUND") return job;
+      try {
+        d.log?.(`ui.render: ${a.row.id}'s surface ${a.parts.surface}: job ${job.id} has not ended ${Math.round((round * UI_RENDER_SETTLE_MS) / 1000)} s after its cancel${c._tag === "Failure" ? ` (the cancel failed: ${c.failure.code})` : ""}; its viewer's renders wait for it`);
+      } catch {
+        // The log never ends the wait.
+      }
+      // A wait that failed at once is not asked again at once.
+      if (w._tag === "Failure" && w.failure.code !== "WAIT_TIMEOUT") await sleep(UI_RENDER_SETTLE_MS);
+    }
   };
 
   /** The answer of a job that ended. */
   const outcome = (a: Ask, done: JobView, started: number): Result => {
+    const doc = d.documents.take(done.id);
     if (done.state === "succeeded") {
-      const state = d.documents.take(done.id);
-      if (state === undefined) {
+      if (doc === undefined || !doc.ok) {
         report(a, "failed", started, "INTERNAL");
         return { ok: false, error: finError("INTERNAL", "the render's document is gone", { job: done.id }) };
       }
-      states.set(a.key, state);
+      // Kept only while its context is still the one its viewer asked last.
+      states.set(a.key, doc.state);
       report(a, "ok", started);
-      return { ok: true, state };
+      return { ok: true, state: doc.state };
     }
     const error =
-      done.error?.code === "PLUGIN_TIMEOUT"
-        ? timedOut(a.row.id, a.parts.surface)
-        : done.error !== undefined
-          ? asError(done.error, principalClass(a.principal) === "person")
-          : finError("JOB_CANCELLED", `the render of ${a.parts.surface} was cancelled`, { job: done.id });
+      done.error?.code === "UI_STATE_INVALID" && doc !== undefined && !doc.ok
+        ? // The person's answer: every problem (the job's error keeps their reasons only).
+          finError("UI_STATE_INVALID", done.error.message, { plugin: a.row.id, surface: a.parts.surface, problems: [...doc.problems] })
+        : done.error?.code === "PLUGIN_TIMEOUT"
+          ? timedOut(a.row.id, a.parts.surface)
+          : done.error !== undefined
+            ? asError(done.error, principalClass(a.principal) === "person")
+            : finError("JOB_CANCELLED", `the render of ${a.parts.surface} was cancelled`, { job: done.id });
     report(a, error.code === "UI_STATE_INVALID" ? "invalid" : error.code === "PLUGIN_TIMEOUT" ? "timeout" : "failed", started, error.code);
     return { ok: false, error };
   };
 
   /**
    * Runs `a`'s job and gives `answer` its result (at `UI_RENDER_TIMEOUT_S` at the latest); ends
-   * once the job ended, with when it started in the process (the pace's start).
+   * once the job ended, with its dispatch time (the pace's start). Its outcome is awaited from
+   * the submit and released at the end, whichever way it ends.
    */
   const runJob = async (a: Ask, answer: (r: Result) => void): Promise<number> => {
     const started = clock();
@@ -250,21 +280,24 @@ export function makeUiRender(d: UiRenderDeps) {
       return started;
     }
     const job = submitted.success;
-    const waited = await run(d.engine.wait([job.id], { timeoutMs: UI_RENDER_TIMEOUT_S * 1000 }));
-    const done = waited._tag === "Success" ? waited.success[0] : undefined;
-    if (done !== undefined) {
-      answer(outcome(a, done, started));
-      return done.startedAt ?? started;
+    d.documents.expect(job.id);
+    try {
+      const waited = await run(d.engine.wait([job.id], { timeoutMs: UI_RENDER_TIMEOUT_S * 1000 }));
+      const done = waited._tag === "Success" ? waited.success[0] : undefined;
+      if (ended(done)) {
+        answer(outcome(a, done, started));
+        return done.startedAt ?? started;
+      }
+      // Timed out (or the wait failed): answered now; the slot is held until the job ended.
+      const error = waited._tag === "Failure" && waited.failure.code !== "WAIT_TIMEOUT" ? waited.failure : timedOut(a.row.id, a.parts.surface);
+      report(a, error.code === "PLUGIN_TIMEOUT" ? "timeout" : "failed", started, error.code);
+      answer({ ok: false, error });
+      const last = await settled(a, job);
+      return last.startedAt ?? job.startedAt ?? started;
+    } finally {
+      // An outcome put meanwhile (a document answered while cancelled) is no one's.
+      d.documents.release(job.id);
     }
-    // Timed out (or the wait failed): answered now, the job cancelled; the slot is held until it ended.
-    const error = waited._tag === "Failure" && waited.failure.code !== "WAIT_TIMEOUT" ? waited.failure : timedOut(a.row.id, a.parts.surface);
-    report(a, error.code === "PLUGIN_TIMEOUT" ? "timeout" : "failed", started, error.code);
-    answer({ ok: false, error });
-    await run(d.engine.cancel(job.id));
-    const ended = await settled(job);
-    // A document it answered meanwhile is no one's.
-    if (ended.state === "succeeded") d.documents.take(ended.id);
-    return ended.startedAt ?? started;
   };
 
   /** Forgets an idle slot once its gap has passed (the map holds only viewers rendering now). */

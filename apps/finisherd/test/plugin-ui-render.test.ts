@@ -107,6 +107,7 @@ const SURFACES = () => ({
   slow: { sleepMs: 5000, state: { rows: [] } },
   paced: { echo: true, sleepMs: 100 },
   net: { calls: fetches(`${origin()}/surface`) },
+  secret: { state: { mode: "private-enum-value", privateKeyName: 1 } },
   submits: { calls: [{ method: "job.submit", params: { kind: "plugin.analyze", params: { url: `${origin()}/child` } } }] },
 });
 
@@ -122,6 +123,7 @@ const UI = {
       pane("paced", TEXT, ["selection.count"]),
       pane("net", TEXT),
       pane("submits", TEXT),
+      pane("secret", { type: "object", properties: { mode: { type: "string", enum: ["a", "b"] } }, additionalProperties: false }),
       pane("plain"),
     ],
   },
@@ -336,6 +338,23 @@ describe("ui.render", () => {
     const bad = r.uiJobs()[1]!;
     expect(bad).toMatchObject({ state: "failed", error: { code: "UI_STATE_INVALID" } });
     expect(bad.result ?? null).toBeNull();
+  });
+
+  test("invalid_state_never_in_job_error: a refused document's values and names reach the person's answer only, never its job's view", async () => {
+    const r = await rig();
+    const e = errorOf(await r.render("secret"));
+    // The person's answer: every problem, where and why.
+    expect(e).toMatchObject({ code: "UI_STATE_INVALID", details: { plugin: ID, surface: "secret" } });
+    expect(JSON.stringify(e)).toContain("privateKeyName");
+    const [job] = r.uiJobs();
+    // The job's (any jobs.read caller's): the code and each problem's reason, no name or value.
+    expect(job).toMatchObject({ state: "failed", error: { code: "UI_STATE_INVALID", details: { plugin: ID, surface: "secret" } } });
+    const view = JSON.stringify(job);
+    expect(view).not.toContain("private-enum-value");
+    expect(view).not.toContain("privateKeyName");
+    const problems = (job!.error!.details as { problems: Array<{ path: string; reason: string; message: string }> }).problems;
+    expect(problems.length).toBe((e!.details as { problems: unknown[] }).problems.length);
+    for (const p of problems) expect(p).toEqual({ path: "", reason: expect.any(String), message: "" });
   });
 
   test("pane_network_through_command: the pane's writes: false search command reaches the approved origin, its result returned, unconfirmed", async () => {

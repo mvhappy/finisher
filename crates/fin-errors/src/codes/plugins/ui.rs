@@ -99,7 +99,9 @@ impl Details for UiLabelMissing {
 
 /// `UI_STATE_INVALID` (fc §5.4; 8K Task 8): the state document a `plugin.ui` render answered is
 /// outside its surface's declared `state` schema, or over 64 KiB serialised (one problem, `path`
-/// empty, `reason: size`). Nothing is cached or shown.
+/// empty, `reason: size`). Nothing is cached or shown. The render's answer (people only) carries
+/// every problem; the failed job's error, which any `jobs.read` caller sees, keeps each problem's
+/// `reason` alone, its `path` and `message` empty (they name the document's keys and values).
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct UiStateInvalid {

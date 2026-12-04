@@ -1,13 +1,17 @@
-// `ui.render`'s pace and state cache (plan 8K Task 8, Decision 6; first-class spec §5.4) on a
-// test clock: a fake job engine whose jobs the test starts and ends, and timers the test runs, so
-// each window is exact. One render at a time per surface and viewer, starts ≥ 250 ms apart from
-// the job's actual start; a slot is never forgotten before its window ends; a render that timed
-// out holds its slot until the engine says the job ended; a kept state is served only for the
-// latest context of its viewer and the surface's current schema.
+// `ui.render`'s pace, state cache and documents (plan 8K Task 8, Decision 6; first-class spec
+// §5.4) on a test clock: a fake job engine whose jobs the test dispatches and ends (a job's
+// `startedAt` is its dispatch, as the real engine's), the `plugin` family's real `workerResult`
+// and `UiDocuments`, and timers the test runs, so each window is exact. One render at a time per
+// surface and viewer, dispatched ≥ 250 ms apart; a slot is never forgotten before its window
+// ends; a render that timed out holds its slot until the engine says the job ended, however long
+// and whether or not the cancel was taken; a kept state is served only for the latest context
+// asked of its viewer and the surface's current schema; a checked document waits for its render
+// and goes on every end.
 import type { FinError, JobView } from "@finisher/contracts";
 import type { JobRights, UiContributions } from "@finisher/core-types";
 import { Effect, Exit } from "effect";
 import { describe, expect, test } from "vitest";
+import { makeUiDocuments, uiWorkerResult } from "../src/plugins/ui/documents.ts";
 import { makeUiRender, type UiRenderDeps } from "../src/plugins/ui/render.ts";
 import type { InstalledFull } from "../src/plugins/tables.ts";
 import { LOCAL } from "../src/principal.ts";
@@ -58,6 +62,7 @@ interface FakeJob {
   readonly id: string;
   readonly submittedAt: number;
   readonly context: Record<string, unknown>;
+  readonly host: unknown;
   startedAt?: number;
   state: "running" | "succeeded" | "failed" | "cancelled";
   cancelAsked: boolean;
@@ -65,8 +70,13 @@ interface FakeJob {
   error?: { code: string; message: string };
 }
 
-/** A job engine whose jobs end when the test says; `wait` times out on the test clock. */
-function fakeEngine(clock: Clock, documents: Map<string, unknown>) {
+/**
+ * A job engine whose jobs end when the test says; `wait` times out on the test clock. A job is
+ * dispatched (`startedAt`, the row entering `running`) at its submit unless the test says it
+ * waited in the queue (`start`); its result goes through the family's `workerResult`.
+ */
+function fakeEngine(clock: Clock, docs: ReturnType<typeof makeUiDocuments>, opts: { cancelFails?: boolean } = {}) {
+  const workerResult = uiWorkerResult(docs);
   const jobs: FakeJob[] = [];
   const waiters: Array<() => void> = [];
   const view = (j: FakeJob): JobView =>
@@ -77,7 +87,7 @@ function fakeEngine(clock: Clock, documents: Map<string, unknown>) {
   const engine: UiRenderDeps["engine"] = {
     submit: (_owner, spec) =>
       Effect.sync(() => {
-        const j: FakeJob = { id: `j${jobs.length + 1}`, submittedAt: clock.now(), context: (spec.params as { context: Record<string, unknown> }).context, state: "running", cancelAsked: false };
+        const j: FakeJob = { id: `j${jobs.length + 1}`, submittedAt: clock.now(), startedAt: clock.now(), context: (spec.params as { context: Record<string, unknown> }).context, host: spec.host, state: "running", cancelAsked: false };
         jobs.push(j);
         return view(j);
       }),
@@ -103,28 +113,42 @@ function fakeEngine(clock: Clock, documents: Map<string, unknown>) {
         };
         waiters.push(poll);
       }),
-    // The engine takes the request; the job ends when its process does (the test's `end`).
+    // The engine takes the request; the job ends when its process does (the test's `cancelled`).
     cancel: (id) =>
-      Effect.sync(() => {
-        const j = jobs.find((x) => x.id === id)!;
-        j.cancelAsked = true;
-        return view(j);
-      }),
+      opts.cancelFails === true
+        ? Effect.fail({ code: "INTERNAL", message: "the cancel failed", details: {} } as unknown as FinError)
+        : Effect.sync(() => {
+            const j = jobs.find((x) => x.id === id)!;
+            j.cancelAsked = true;
+            return view(j);
+          }),
   };
   return {
     engine,
     jobs,
+    /** Dispatched at `at` after a wait in the queue. */
     start(id: string, at = clock.now()) {
       jobs.find((x) => x.id === id)!.startedAt = at;
     },
-    succeed(id: string, state: unknown) {
+    /** The worker answers `{state}`: the family takes it; the job ends as it says. */
+    answer(id: string, state: unknown, then?: { code: string }) {
       const j = jobs.find((x) => x.id === id)!;
-      j.startedAt ??= j.submittedAt;
-      // The family checked the document and handed it over; the job keeps its size only.
-      documents.set(id, state);
-      j.result = { bytes: JSON.stringify(state).length };
-      j.state = "succeeded";
+      const taken = workerResult({ state }, { ...view(j), host: j.host });
+      if ("error" in taken) {
+        j.state = "failed";
+        j.error = taken.error as { code: string; message: string };
+      } else if (then !== undefined) {
+        // The worker failed after its answer (a warm run's held-files check): the job fails.
+        j.state = "failed";
+        j.error = { code: then.code, message: "after the answer" };
+      } else {
+        j.state = "succeeded";
+        j.result = taken.value;
+      }
       settled();
+    },
+    succeed(id: string, state: unknown) {
+      this.answer(id, state);
     },
     cancelled(id: string) {
       const j = jobs.find((x) => x.id === id)!;
@@ -140,10 +164,11 @@ const row = (source: "registry" | "dev" = "registry"): InstalledFull =>
 
 const RIGHTS = { principal: { kind: "local", id: "local" }, class: "person", scopes: ["project.read"], projects: "all", libraries: [], grants: [], rightsHash: "a".repeat(32), generation: 0 } as unknown as JobRights;
 
-function rig(opts: { source?: "registry" | "dev"; schema?: () => object } = {}) {
+function rig(opts: { source?: "registry" | "dev"; schema?: () => object; cancelFails?: boolean } = {}) {
   const clock = testClock();
-  const documents = new Map<string, unknown>();
-  const fake = fakeEngine(clock, documents);
+  const docs = makeUiDocuments();
+  const fake = fakeEngine(clock, docs, { cancelFails: opts.cancelFails ?? false });
+  const logged: string[] = [];
   const schema = opts.schema ?? (() => ROWS);
   const ui = makeUiRender({
     host: { rightsOf: () => RIGHTS },
@@ -152,7 +177,8 @@ function rig(opts: { source?: "registry" | "dev"; schema?: () => object } = {}) 
     installed: () => row(opts.source),
     grants: () => [],
     readUi: async () => ({ surfaces: { panes: [{ id: "s", title: "t", tree: [], state: schema(), dependsOn: ["selection.count"] }] } }) as unknown as UiContributions,
-    documents: { take: (job) => (documents.has(job) ? documents.get(job) : undefined) },
+    documents: docs,
+    log: (m) => void logged.push(m),
     clock: clock.now,
     timers: clock.timers,
   });
@@ -164,7 +190,7 @@ function rig(opts: { source?: "registry" | "dev"; schema?: () => object } = {}) 
     });
     return out;
   };
-  return { clock, fake, ui, ask };
+  return { clock, fake, ui, ask, docs, logged };
 }
 
 const doc = (e: Exit.Exit<unknown, FinError> | undefined) => (e !== undefined && Exit.isSuccess(e) ? JSON.parse((e.value as { documentJson: string }).documentJson) : e);
@@ -208,7 +234,7 @@ describe("ui.render pace", () => {
     const r = rig();
     const a = r.ask(1);
     await r.clock.to(0);
-    // A cold start: the process takes the job at 100.
+    // Queued first: dispatched at 100.
     r.fake.start("j1", 100);
     // B is asked while A runs.
     await r.clock.to(50);
@@ -230,7 +256,7 @@ describe("ui.render pace", () => {
     expect(doc(b.exit)).toEqual({ n: 2 });
   });
 
-  test("failed_render_paces_from_the_job_start: a quick failure after a slow start still waits 250 ms from the start", async () => {
+  test("failed_render_paces_from_the_job_start: a quick failure after a late dispatch still waits 250 ms from the dispatch", async () => {
     const r = rig();
     const a = r.ask(1);
     await r.clock.to(0);
@@ -247,7 +273,131 @@ describe("ui.render pace", () => {
   });
 });
 
+describe("ui.render cancellation", () => {
+  test("cancel_failure_keeps_the_slot_closed: a timed-out render whose cancel fails holds its viewer until the job ends, however long; said in the log", async () => {
+    const r = rig({ cancelFails: true });
+    const a = r.ask(1);
+    await r.clock.to(50);
+    const b = r.ask(2);
+    await r.clock.to(2000);
+    expect(JSON.stringify(a.exit)).toContain("PLUGIN_TIMEOUT");
+    // Long past any fixed wait: the job may still run, so no second render.
+    await r.clock.to(120_000);
+    expect(r.fake.jobs).toHaveLength(1);
+    expect(b.exit).toBeUndefined();
+    expect(r.logged.length).toBeGreaterThan(0);
+    expect(r.logged[0]).toContain("j1");
+    r.fake.cancelled("j1");
+    await r.clock.to(120_000);
+    expect(r.fake.jobs).toHaveLength(2);
+    r.fake.succeed("j2", { n: 2 });
+    await r.clock.to(120_000);
+    expect(doc(b.exit)).toEqual({ n: 2 });
+  });
+});
+
+describe("ui.render documents", () => {
+  test("awaited_document_never_evicted: a render's document outlives any number of others put meanwhile", async () => {
+    const r = rig();
+    const a = r.ask(1);
+    await r.clock.to(0);
+    r.fake.succeed("j1", { n: 1 });
+    // Before the render takes it: other jobs' documents, far past the store's bound.
+    for (let i = 0; i < 200; i++) r.docs.put(`other${i}`, { ok: true, state: { n: i } });
+    await r.clock.to(0);
+    expect(doc(a.exit)).toEqual({ n: 1 });
+  });
+
+  test("document_released_on_every_end: a worker failing after its answer, a timeout, and an invalid answer leave no document held", async () => {
+    const r = rig();
+    // Answered, then the warm run failed: the render fails, its document goes.
+    const a = r.ask(1);
+    await r.clock.to(0);
+    r.fake.answer("j1", { n: 1 }, { code: "PLUGIN_CRASHED" });
+    await r.clock.to(0);
+    expect(JSON.stringify(a.exit)).toContain("PLUGIN_CRASHED");
+    expect(r.docs.size()).toBe(0);
+    // Timed out, then answered while being cancelled: no one's.
+    await r.clock.to(300);
+    const b = r.ask(2);
+    await r.clock.to(2300);
+    expect(JSON.stringify(b.exit)).toContain("PLUGIN_TIMEOUT");
+    r.fake.succeed("j2", { n: 2 });
+    await r.clock.to(2300);
+    expect(r.docs.size()).toBe(0);
+    // Invalid: the problems were the render's to tell.
+    await r.clock.to(2600);
+    const c = r.ask(3);
+    await r.clock.to(2600);
+    r.fake.succeed("j3", { n: "three" });
+    await r.clock.to(2600);
+    expect(JSON.stringify(c.exit)).toContain("UI_STATE_INVALID");
+    expect(r.docs.size()).toBe(0);
+  });
+
+  test("unawaited_document_dropped_at_job_end: a document no render waits for goes when its job ends", () => {
+    const docs = makeUiDocuments(4);
+    docs.put("x", { ok: true, state: 1 });
+    docs.ended("x");
+    expect(docs.size()).toBe(0);
+    // An awaited one stays past the bound and past its job's end, until taken or released.
+    docs.expect("y");
+    docs.put("y", { ok: true, state: 2 });
+    for (let i = 0; i < 10; i++) docs.put(`z${i}`, { ok: true, state: i });
+    docs.ended("y");
+    expect(docs.take("y")).toEqual({ ok: true, state: 2 });
+    expect(docs.size()).toBeLessThanOrEqual(4);
+    docs.expect("w");
+    docs.release("w");
+    docs.put("w", { ok: true, state: 3 });
+    docs.ended("w");
+    expect(docs.size()).toBeLessThanOrEqual(4);
+    expect(docs.take("w")).toBeUndefined();
+  });
+});
+
 describe("ui.render state cache", () => {
+  test("older_render_never_repopulates: A runs, B is asked, A ends; asking A again renders it, and a failed B leaves no A", async () => {
+    const r = rig();
+    const a = r.ask(1);
+    await r.clock.to(50);
+    const b = r.ask(2);
+    await r.clock.to(100);
+    r.fake.succeed("j1", { n: 1 });
+    await r.clock.to(100);
+    expect(doc(a.exit)).toEqual({ n: 1 });
+    // B is the latest asked: A's document is not kept for it.
+    await r.clock.to(120);
+    const again = r.ask(1);
+    await r.clock.to(120);
+    expect(again.exit).toBeUndefined();
+    // The next render takes the latest context (A again) and answers both.
+    await r.clock.to(250);
+    expect(r.fake.jobs).toHaveLength(2);
+    expect(r.fake.jobs[1]!.context["selection.count"]).toBe(1);
+    r.fake.succeed("j2", { n: 11 });
+    await r.clock.to(250);
+    expect(doc(again.exit)).toEqual({ n: 11 });
+    expect(doc(b.exit)).toEqual({ n: 11 });
+
+    // The same order with B failing: C runs, D is asked, C ends, D fails; C is not kept.
+    await r.clock.to(600);
+    r.ask(5);
+    await r.clock.to(650);
+    const d = r.ask(6);
+    await r.clock.to(700);
+    r.fake.succeed("j3", { n: 5 });
+    await r.clock.to(850);
+    expect(r.fake.jobs).toHaveLength(4);
+    r.fake.cancelled("j4");
+    await r.clock.to(860);
+    expect(d.exit !== undefined && Exit.isFailure(d.exit)).toBe(true);
+    await r.clock.to(1200);
+    r.ask(5);
+    await r.clock.to(1200);
+    expect(r.fake.jobs).toHaveLength(5);
+  });
+
   test("only_the_latest_context_is_served: A, B, then A again renders A again (fc §5.4: a changed dependency renders)", async () => {
     const r = rig();
     for (const [i, n, at] of [[1, 1, 0], [2, 2, 300], [3, 1, 600]] as const) {

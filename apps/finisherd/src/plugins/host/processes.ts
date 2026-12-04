@@ -555,6 +555,7 @@ export function makePluginHost(d: PluginHostDeps) {
       pluginHooks.bind(e);
       e.onDone((job) => {
         calls.release(job.id);
+        uiDocuments.ended(job.id);
         cold.delete(job.id);
         forgetColdJob(job.id);
         crashLoop.onDone(job);

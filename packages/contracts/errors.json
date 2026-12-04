@@ -22514,7 +22514,7 @@
     },
     "UiStateInvalid": {
       "additionalProperties": false,
-      "description": "`UI_STATE_INVALID` (fc §5.4; 8K Task 8): the state document a `plugin.ui` render answered is\noutside its surface's declared `state` schema, or over 64 KiB serialised (one problem, `path`\nempty, `reason: size`). Nothing is cached or shown.",
+      "description": "`UI_STATE_INVALID` (fc §5.4; 8K Task 8): the state document a `plugin.ui` render answered is\noutside its surface's declared `state` schema, or over 64 KiB serialised (one problem, `path`\nempty, `reason: size`). Nothing is cached or shown. The render's answer (people only) carries\nevery problem; the failed job's error, which any `jobs.read` caller sees, keeps each problem's\n`reason` alone, its `path` and `message` empty (they name the document's keys and values).",
       "properties": {
         "plugin": {
           "description": "The plugin's id.",
