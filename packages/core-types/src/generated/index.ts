@@ -2374,8 +2374,9 @@ export type JournalState = "off" | "on" | "suspended";
 export type ExclusionReason = "openFailed" | "failed" | "hung";
 /**
  * A parameter's default as a manifest writes it. A mirror of `fin-core`'s `ParamValue`: the
- * same variants and wire form, kept equal by the exhaustive [`From`]s below (a new variant there
- * does not compile here) and `pack_param_value_*`.
+ * same variants and wire form, kept equal by the exhaustive crate-private conversions below (a
+ * new variant on either side does not compile) and `pack_param_value_*`. They are methods, not
+ * `From` impls: a trait impl is public and would name `fin_core` in the API.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "PackParamValue".

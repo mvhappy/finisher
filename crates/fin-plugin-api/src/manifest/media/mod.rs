@@ -41,8 +41,9 @@ use crate::manifest::PluginId;
 
 /// What a pinned pack kind is used as (a pin's `kinds[].role`); only an effect has the kernel's
 /// `enabled` switch. A mirror of `fin-core`'s `PinnedRole` (the SDK makes no `fin_core` type
-/// reachable): the same variants and wire form, kept equal by the exhaustive [`From`]s below (a
-/// new variant there does not compile here) and `pinned_role_*`.
+/// reachable): the same variants and wire form, kept equal by the exhaustive crate-private
+/// conversions below (a new variant on either side does not compile) and `pinned_role_*`. They
+/// are methods, not `From` impls: a trait impl is public and would name `fin_core` in the API.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum PinnedRole {
@@ -51,22 +52,24 @@ pub enum PinnedRole {
     Generator,
 }
 
-impl From<CorePinnedRole> for PinnedRole {
-    fn from(r: CorePinnedRole) -> Self {
-        match r {
-            CorePinnedRole::Effect => Self::Effect,
-            CorePinnedRole::Transition => Self::Transition,
-            CorePinnedRole::Generator => Self::Generator,
+impl PinnedRole {
+    /// `fin-core`'s role.
+    pub(crate) fn to_core(self) -> CorePinnedRole {
+        match self {
+            PinnedRole::Effect => CorePinnedRole::Effect,
+            PinnedRole::Transition => CorePinnedRole::Transition,
+            PinnedRole::Generator => CorePinnedRole::Generator,
         }
     }
-}
 
-impl From<PinnedRole> for CorePinnedRole {
-    fn from(r: PinnedRole) -> Self {
+    /// The mirror of `fin-core`'s role; only the tests call it, but it is compiled everywhere so a
+    /// new `fin-core` variant fails the build.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn from_core(r: CorePinnedRole) -> Self {
         match r {
-            PinnedRole::Effect => Self::Effect,
-            PinnedRole::Transition => Self::Transition,
-            PinnedRole::Generator => Self::Generator,
+            CorePinnedRole::Effect => PinnedRole::Effect,
+            CorePinnedRole::Transition => PinnedRole::Transition,
+            CorePinnedRole::Generator => PinnedRole::Generator,
         }
     }
 }
@@ -255,7 +258,7 @@ mod tests {
             CorePinnedRole::Transition,
             CorePinnedRole::Generator,
         ] {
-            let mirror = PinnedRole::from(r);
+            let mirror = PinnedRole::from_core(r);
             assert_eq!(
                 serde_json::to_value(mirror).unwrap(),
                 serde_json::to_value(r).unwrap()
@@ -263,7 +266,7 @@ mod tests {
             let back: PinnedRole =
                 serde_json::from_value(serde_json::to_value(r).unwrap()).unwrap();
             assert_eq!(back, mirror);
-            assert_eq!(CorePinnedRole::from(mirror), r);
+            assert_eq!(mirror.to_core(), r);
         }
     }
 }

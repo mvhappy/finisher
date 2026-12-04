@@ -30,8 +30,9 @@ pub enum PackParamBound {
 }
 
 /// A parameter's default as a manifest writes it. A mirror of `fin-core`'s `ParamValue`: the
-/// same variants and wire form, kept equal by the exhaustive [`From`]s below (a new variant there
-/// does not compile here) and `pack_param_value_*`.
+/// same variants and wire form, kept equal by the exhaustive crate-private conversions below (a
+/// new variant on either side does not compile) and `pack_param_value_*`. They are methods, not
+/// `From` impls: a trait impl is public and would name `fin_core` in the API.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum PackParamValue {
@@ -42,26 +43,30 @@ pub enum PackParamValue {
     Asset { asset: String },
 }
 
-impl From<ParamValue> for PackParamValue {
-    fn from(v: ParamValue) -> Self {
-        match v {
-            ParamValue::Bool(b) => Self::Bool(b),
-            ParamValue::Number(x) => Self::Number(x),
-            ParamValue::Vec2(v) => Self::Vec2(v),
-            ParamValue::Text(s) => Self::Text(s),
-            ParamValue::Asset { asset } => Self::Asset { asset },
+impl PackParamValue {
+    /// `fin-core`'s value.
+    pub(crate) fn to_core(&self) -> ParamValue {
+        match self {
+            PackParamValue::Bool(b) => ParamValue::Bool(*b),
+            PackParamValue::Number(x) => ParamValue::Number(*x),
+            PackParamValue::Vec2(v) => ParamValue::Vec2(*v),
+            PackParamValue::Text(s) => ParamValue::Text(s.clone()),
+            PackParamValue::Asset { asset } => ParamValue::Asset {
+                asset: asset.clone(),
+            },
         }
     }
-}
 
-impl From<PackParamValue> for ParamValue {
-    fn from(v: PackParamValue) -> Self {
+    /// The mirror of `fin-core`'s value; only the tests call it, but it is compiled everywhere so
+    /// a new `fin-core` variant fails the build.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn from_core(v: ParamValue) -> Self {
         match v {
-            PackParamValue::Bool(b) => Self::Bool(b),
-            PackParamValue::Number(x) => Self::Number(x),
-            PackParamValue::Vec2(v) => Self::Vec2(v),
-            PackParamValue::Text(s) => Self::Text(s),
-            PackParamValue::Asset { asset } => Self::Asset { asset },
+            ParamValue::Bool(b) => PackParamValue::Bool(b),
+            ParamValue::Number(x) => PackParamValue::Number(x),
+            ParamValue::Vec2(v) => PackParamValue::Vec2(v),
+            ParamValue::Text(s) => PackParamValue::Text(s),
+            ParamValue::Asset { asset } => PackParamValue::Asset { asset },
         }
     }
 }
@@ -161,7 +166,7 @@ impl PackParam {
             default: self.default_value(&spec)?,
             ..spec
         };
-        fin_core::params::lookup::check_pack_spec(kind, role.into(), &spec).map_err(|e| {
+        fin_core::params::lookup::check_pack_spec(kind, role.to_core(), &spec).map_err(|e| {
             let reason = match e.details.get("reason").and_then(|r| r.as_str()) {
                 Some("paramScope") => "paramScope",
                 Some("paramName" | "paramReserved") => "paramName",
@@ -290,7 +295,7 @@ impl PackParam {
         if asset {
             return Err(bad("an assetRef has no default".into()));
         }
-        let value = ParamValue::from(value.clone());
+        let value = value.to_core();
         fin_core::params::validate(spec, &value).map_err(|e| bad(e.message))?;
         Ok(match value {
             ParamValue::Bool(b) => DefaultValue::Bool(b),
@@ -317,11 +322,11 @@ mod tests {
             ParamValue::Asset { asset: "a1".into() },
         ] {
             let wire = serde_json::to_value(&v).unwrap();
-            let mirror = PackParamValue::from(v.clone());
+            let mirror = PackParamValue::from_core(v.clone());
             assert_eq!(serde_json::to_value(&mirror).unwrap(), wire);
             let back: PackParamValue = serde_json::from_value(wire).unwrap();
             assert_eq!(back, mirror);
-            assert_eq!(ParamValue::from(mirror), v);
+            assert_eq!(mirror.to_core(), v);
         }
     }
 

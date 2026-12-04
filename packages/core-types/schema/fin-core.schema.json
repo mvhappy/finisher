@@ -21124,7 +21124,7 @@
           "type": "object"
         }
       ],
-      "description": "A parameter's default as a manifest writes it. A mirror of `fin-core`'s `ParamValue`: the\nsame variants and wire form, kept equal by the exhaustive [`From`]s below (a new variant there\ndoes not compile here) and `pack_param_value_*`."
+      "description": "A parameter's default as a manifest writes it. A mirror of `fin-core`'s `ParamValue`: the\nsame variants and wire form, kept equal by the exhaustive crate-private conversions below (a\nnew variant on either side does not compile) and `pack_param_value_*`. They are methods, not\n`From` impls: a trait impl is public and would name `fin_core` in the API."
     },
     "PaintBox": {
       "description": "The box behind each line: its colour, its padding around the line's ink box and its corner\nradius, in px.",
