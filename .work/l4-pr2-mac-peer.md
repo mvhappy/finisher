@@ -6,14 +6,14 @@ socket its exited child connected` (no `cause: peerGone`, :114).
 
 ## Status
 - Cause confirmed on macOS: `LOCAL_PEERPID` (and `LOCAL_PEERTOKEN`) report the last process to
-  send or receive on the client's end, not the connector. When the server's accept-time read ran
+  use the client's end (send, receive, poll), not the connector. When the server's accept-time read ran
   after the handoff parent wrote, it pinned the live parent: no `peerGone`.
 - Fix: the connector has one `server.hello` reply before the handover (the server pins the peer
   before answering anything). Docs corrected in `peer.rs`, `lib.rs`, `peer.d.ts`, `transport.ts`
-  and the 7 spec's AM-Q6 walk. No product check changed.
+  and the 7 spec's AM-Q6 walk and residuals (review nits applied). No product check changed.
 
 ## Next step
-- Run the test file on Linux (L4 elsewhere), then land with the lane's batch.
+- Linux run of the agent-process test files (pc-worker), then land submit.
 
 ## Blockers/questions
 - None.

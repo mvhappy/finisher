@@ -51,9 +51,10 @@ if (role === "standin") {
   await once(socket, "connect");
   // One round trip before the handover: the server reads the peer pid at accept, before it
   // answers anything, so a reply proves it pinned this process. Without it a late accept on a
-  // slow runner would read macOS's LOCAL_PEERPID after the parent had written, and LOCAL_PEERPID
-  // names the last process to use the socket, not the one that connected (Linux's SO_PEERCRED
-  // keeps the connector): the parent, alive, would be pinned and no `peerGone` follow.
+  // slow runner would read macOS's LOCAL_PEERPID after the parent had used the socket (a write,
+  // or just registering it for polling), and LOCAL_PEERPID names the last process to use the
+  // socket, not the one that connected (Linux's SO_PEERCRED keeps the connector): the parent,
+  // alive, would be pinned and no `peerGone` follow.
   ok((await hello(NdjsonClient.fromStream(socket))).exit);
   process.send!("socket", socket, () => process.exit(0));
 } else {

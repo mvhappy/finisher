@@ -2,8 +2,8 @@
 
 /**
  * The pid of the peer of the accepted Unix socket `fd`. Linux (`SO_PEERCRED`): the process that
- * connected, as recorded at `connect`. macOS (`LOCAL_PEERPID`): the last process to send or
- * receive on the peer's end, which is the connector until it hands the socket to a process that
+ * connected, as recorded at `connect`. macOS (`LOCAL_PEERPID`): the last process to use (send,
+ * receive, poll) the peer's end, which is the connector until it hands the socket to a process that
  * uses it. Throws elsewhere, and for an fd that is not a connected socket.
  */
 export declare function unixPeerPid(fd: number): number;
