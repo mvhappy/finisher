@@ -5,6 +5,7 @@
 
 ## Status
 - Fixed in 5e7b41f91: AudioToolbox's AAC decode depended on the caller's stack phase; each decoder now runs on its own thread. Regression test tests/audio_toolbox_stack.rs.
+- 8017845d6 (the 'use-after-free' fix) reverted here: its evidence was this stack-phase effect.
 - Verified on the M4: iPhone fixture with audio (all four row 4 templates), afconvert .m4a and .caf (av1-web, master-16x9-1080p) through finisherd; fin-codecs tests and clippy; fin-workers audio/render tests.
 
 ## Next step
