@@ -358,6 +358,36 @@ reading what it opens, which is where a wrong declaration would hide a failure. 
 other than the install record are not keyed, and a file edited and put back during a run is not
 seen.
 
+### 2026-12-04: the client gates' skew cache, per build (d9c006286)
+
+**Problem.** The client gates' skew cache (#317) hit once in 19 runner checks (1-2 Dec): it held
+one entry per key, which every check overwrote with its own build whether or not the batch landed,
+so a red batch or a check killed in its build left the next one nothing to use. A miss costs the
+client gates step 25-30 min, the land check's long pole. **Change.** Each build is its own entry
+(key and the commit it was built from); a hit is the most recent landed one with the same exports,
+and the pinned client is an entry of its own, keyed by the pin and its recipe. **Numbers** (7
+runner checks after it landed): 2 hits, client gates 6m14s and 6m54s; 5 misses, 24-28 min, each of
+which still hit the pinned client. The misses: 1 cold cache, 1 after a red batch, 3 where the
+export surface changed, which changes the key by design (#317).
+
+### 2026-12-04: what a vitest test pays in its fixtures (f-fixture-stalls, f-console-inproc)
+
+**Problem.** Per-test cost in the slowest finisherd files came from three fixture causes, not the
+code under test: (A) the probe plugin fixture ignored shutdown, so every test that started it paid
+the host's 2 s grace before the kill; (B) the fake Claude's `mcp_wait` slept 1 s instead of waking
+on the handshake's answer; (C) each test that started a server spawned `node src/main.ts`, whose
+cold load of the server graph costs about 1.1 CPU-s. **Change.** (A) the fixture exits on
+shutdown; (B) `mcp_wait` wakes only on a handshake answer; (C), first file: `console.test.ts` runs
+its server in-process (`AgentServer`, its own server data and socket), and the two tests that prove
+the process itself (`serve` from the command line, the graceful stop's exit) still spawn it.
+**Numbers** (pc-worker, land runner beside it): A+B, one sample each: `agent-claude-session`
+103.5 -> 75.2 s, `plugins-hooks` 68.2 -> 52.4 s. C, `console.test.ts`, 26 tests, three runs
+interleaved before/after: 59.0, 46.5, 56.9 s -> 37.1, 25.3, 29.2 s (median 56.9 -> 29.2 s).
+**Trade-off.** An in-process server shares the test worker's process: its environment switches
+are stubbed per test, and anything about the process (exit codes, signals, what it reads at
+start) stays in the spawned tests. The other 27 files that spawn a server per test are next, one
+per file.
+
 ## Dead ends
 
 - **sccache across target dirs (Rust).** A crate with a build script gets
