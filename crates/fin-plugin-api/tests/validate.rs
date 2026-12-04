@@ -618,14 +618,22 @@ fn format_template_files_are_package_paths_unique_and_small() {
 #[test]
 fn ui_contributions_are_keyed_by_surface() {
     // Audit PLUG-6: `contributes.ui` is an object of surfaces (first-class spec §3.13, §5.3),
-    // each its own kind named `ui.<surface>`; none is consumed yet. An unknown surface is a
-    // schema error (plan 8K Decision 1, `tests/ui_manifest.rs`).
+    // each its own kind named `ui.<surface>`, refused by its own kind on a host that does not
+    // consume it (as before 8K Task 7). An unknown surface is a schema error (plan 8K Decision
+    // 1, `tests/ui_manifest.rs`).
     let v = set(
         fixture("content-pack"),
         "/contributes/ui",
         json!({ "panels": [], "themes": [] }),
     );
-    let errs = check(&v).unwrap_err();
+    let errs = support::past_declarations(
+        check_with(
+            &v,
+            &MemFiles::full(),
+            &support::ctx_without_ui(SourceClass::Registry),
+        )
+        .unwrap_err(),
+    );
     assert!(
         errs.iter()
             .all(|e| e.code == "PLUGIN_CONTRIBUTION_UNSUPPORTED"),

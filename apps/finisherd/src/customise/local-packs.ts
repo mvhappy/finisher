@@ -38,6 +38,7 @@ import type { LocalContent } from "../plugins/content.ts";
 import type { InstalledFull } from "../plugins/tables.ts";
 import { publisherScopes } from "../plugins/provenance.ts";
 import { chainOf, stagingDir } from "./confined.ts";
+import { readPackageFile } from "./package-files.ts";
 import { jsonOf, localContent, messagesPath } from "./local-content.ts";
 import { PACK_DIR, SERVER_LAYER_DIR, USER_LAYER_DIR } from "./paths.ts";
 import type { CustomiseLayer, DefinitionsByKind } from "./types.ts";
@@ -65,6 +66,8 @@ export interface PackFacts {
   readonly profiles: ReadonlyArray<ProfileContribution>;
   readonly definitions: DefinitionsByKind;
   readonly titles: Readonly<Partial<Record<AliasKind, Readonly<Record<string, string>>>>>;
+  /** The contribution kinds its manifest contributes (ContributionKind keys; Task 11c). */
+  readonly kinds?: ReadonlyArray<string>;
 }
 
 /** Why a layer, or a person's pack, applies nothing (listed in `problems`). */
@@ -119,7 +122,12 @@ export function factsOf(m: Manifest, templateNames: ReadonlyArray<string>): Pack
   for (const s of c?.captionStyles ?? []) add("captionStyle", s.name, s.title);
   for (const t of templateNames) add("formatTemplate", t);
   for (const p of own.profiles ?? []) add("profile", p.name, p.title);
-  return { settings: own.settings ?? [], profiles: own.profiles ?? [], definitions, titles };
+  // The contribution kinds it contributes (a forbidden one's entry names it, `enablement.ts`).
+  const kinds = Object.entries(c ?? {})
+    .filter(([, v]) => Array.isArray(v) && v.length > 0)
+    .map(([k]) => k)
+    .sort();
+  return { settings: own.settings ?? [], profiles: own.profiles ?? [], definitions, titles, kinds };
 }
 
 
@@ -202,13 +210,13 @@ function digestOf(files: ReadonlyMap<string, Buffer>): string {
   return `sha256:${h.digest("hex")}`;
 }
 
-/** The names of `m`'s format templates (each file's own `name`), from the package in `dir` (an installed pack's store folder). */
+/**
+ * The names of `m`'s format templates (each file's own `name`), from the package in `dir` (an
+ * installed pack's store folder): each listed file a package path read through no link
+ * (`readPackageFile`); anything else throws, and the pack's facts are not read.
+ */
 export function templateNames(dir: string, m: Manifest): string[] {
-  return (m.contributes?.formatTemplates ?? []).map((file) => {
-    const got = readBytesOnce(join(dir, file));
-    if (!("bytes" in got)) throw new Error(`${file}: ${"absent" in got ? "missing" : got.error}`);
-    return String((JSON.parse(got.bytes.toString("utf8")) as { name?: unknown }).name);
-  });
+  return (m.contributes?.formatTemplates ?? []).map((file) => String((JSON.parse(readPackageFile(dir, file).toString("utf8")) as { name?: unknown }).name));
 }
 
 /** The native decoders installed packs are served through (fin-node `Registry.canonicalStyle`, `canonicalTemplate`): each throws on bytes that do not parse. */

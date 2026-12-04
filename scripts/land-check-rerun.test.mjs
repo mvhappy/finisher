@@ -5,7 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
-import { failedFiles, rerunVerdict, unpinned } from "./land-vitest.mjs";
+import { diedLine, failedFiles, rerunVerdict, unpinned } from "./land-vitest.mjs";
 import { fileURLToPath } from "node:url";
 
 // The runner exports its LAND_* settings (land.env) into the check, and so into these tests: drop them, so a
@@ -145,7 +145,7 @@ test("a vitest file that fails beside the group and passes alone: the check pass
   const [step, env] = fakeVitest(s, [failedA, { report: [[A, [[BIND, "passed"], ["other", "passed"]]]], exit: 0 }]);
   const r = check(s, [step], env);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(calls(s)[1], new RegExp(`^vitest run --reporter=default --reporter=json --outputFile\\.json=\\S+ --passWithNoTests ${A}$`), "only the failed file ran again");
+  assert.match(calls(s)[1], new RegExp(`^vitest run --reporter=default --reporter=\\S+land-vitest-progress\\.mjs --reporter=json --outputFile\\.json=\\S+ --passWithNoTests ${A}$`), "only the failed file ran again");
   assert.match(summary(r), new RegExp(`vitest +ok \\(1 failed then passed on rerun: ${A} > ${BIND}\\)`));
   assert.match(r.stdout, new RegExp(`\\nFLAKY: ${A}\\n.*\\n {2}- ${BIND}`));
   assert.match(r.stdout, new RegExp(`FLAKY: ${A} > ${BIND}\\n$`));
@@ -197,6 +197,25 @@ test("no vitest report means no rerun", { skip: SKIP }, () => {
   assert.match(n.stdout, /no report at .*: nothing to rerun/);
 });
 
+test("a vitest killed by a signal exits 128+n and names the signal and the files running (#1107)", { skip: SKIP }, () => {
+  const s = setup();
+  const dir = fixtureRoot({});
+  const fake = join(dir, "vitest");
+  // As pnpm passes on its child's death: two files started, one ended, then SIGKILL.
+  writeFileSync(fake, `#!/bin/sh
+printf 'pid %s\\nstart ${A}\\nstart ${B}\\nend ${A}\\n' $$ >> "$LAND_VITEST_PROGRESS"
+echo " ✓ ${A} (1 test)"
+kill -KILL $$
+`);
+  chmodSync(fake, 0o755);
+  const step = ["vitest", "tests", 'node scripts/land-vitest.mjs run "$LAND_VITEST_JSON" --passWithNoTests', 'node scripts/land-vitest.mjs rerun "$LAND_VITEST_JSON"'];
+  const r = check(s, [step], { LAND_VITEST_CMD: fake });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, new RegExp(`land-vitest: vitest was killed by SIGKILL after \\d+s \\(test files running at the last progress report: ${B}; vitest's main process \\d+ is gone\\)`));
+  assert.match(r.stdout, new RegExp(`no report at .* \\(vitest ended before writing it; vitest was killed by SIGKILL after \\d+s \\(test files running at the last progress report: ${B}; vitest's main process \\d+ is gone\\)\\): nothing to rerun`));
+  assert.match(summary(r), /vitest +FAILED \(exit 137\), and again on its rerun/);
+});
+
 test("an earlier landing's list of failed binaries is never rerun (a run that dies early writes none)", { skip: SKIP }, () => {
   const s = setup();
   const exe = binary(s.target, "old", 0, s.log);
@@ -223,6 +242,11 @@ test("land-vitest's pure parts: failed files, unpinned-error markers, the rerun'
   assert.deepEqual(failedFiles(r, "/r"), [{ file: "a.test.ts", tests: ["x"] }]);
   assert.equal(unpinned("\u001b[31m⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯\u001b[39m\n"), "⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯");
   assert.equal(unpinned(" Test Files  1 failed | 3 passed\n      Tests  1 failed\n"), null);
+  // Whether vitest outlived the command that was killed (pnpm passes its child's death on).
+  assert.match(diedLine("SIGKILL", 2000, "pid 7\nstart a\n", () => true), /^vitest was killed by SIGKILL after 2s \(test files running at the last progress report: a; vitest's main process 7 is still running: the signal hit the command above it\)$/);
+  assert.match(diedLine("SIGHUP", 0, null), /\(no progress file\)$/);
+  // A killed run (a rerun's included) blames no file: land-blame falls back to every entry (#1107).
+  assert.equal(unpinned("land-vitest: vitest was killed by SIGKILL after 3s (no test file running at the last progress report)\n"), "land-vitest: vitest was killed by SIGKILL");
   const first = [{ file: "a.test.ts", tests: ["x"] }];
   const cwd = process.cwd();
   const passed = { testResults: [{ name: join(cwd, "a.test.ts"), status: "passed" }] };

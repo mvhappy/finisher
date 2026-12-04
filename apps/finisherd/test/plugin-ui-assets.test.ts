@@ -80,7 +80,7 @@ test("finisherd_headers_match_golden_table", async () => {
   expect(Object.keys(PANEL_HEADERS)).toEqual(PANEL_TABLES.panelHeaders.map((r) => r.name));
   // The frame document's headers name the instance's package origin in `frame-src`, nothing else.
   const origin = panelOrigin({ id: "@acme/storyboard", treeHash: HASH_A })!;
-  const frame = frameDocumentHeaders(origin)["Content-Security-Policy"]!;
+  const frame = frameDocumentHeaders({ id: "@acme/storyboard", treeHash: HASH_A })["Content-Security-Policy"]!;
   expect(frame).toContain(`frame-src ${origin};`);
   expect(frame).not.toContain(PANEL_TABLES.framePanelOriginToken);
   // A refusal carries the panel headers too.

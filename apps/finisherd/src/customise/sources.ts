@@ -22,6 +22,9 @@
 //   the profile it names, so it is decided over the packs built here); without the input a
 //   project's layer is `null`, so nothing of a project file applies. A project's own prompts follow
 //   their own trust (`promptsHash`), listed only when trusted.
+// - **A kind `managed` forbids** (`forbid.kinds`, Task 11c) is served from no pack: a pack's
+//   definitions of it reach no name (`servedFacts`), and a forbidden `profiles` kind applies no
+//   pack's profile.
 // - **Cached** per project by everything it was built from: the files' content hashes, the plugin
 //   rows, the `local` row, the person's packs' identities, the prompts and the project input. An
 //   unchanged input answers the same snapshot object; an installed pack's facts are kept by its
@@ -38,7 +41,8 @@ import { type LayerProblem, type LocalPacks, type PackFacts, type PackRead, type
 import type { LayerFiles } from "./paths.ts";
 import { kernelValueProblem, valueTooLarge } from "./values.ts";
 import type { CustomiseStore } from "./store.ts";
-import type { ActiveProfile, CustomiseLayer, ManagedDoc, Snapshot, SnapshotPack } from "./types.ts";
+import type { ActiveProfile, CustomiseLayer, DefinitionsByKind, ManagedDoc, Snapshot, SnapshotPack } from "./types.ts";
+import type { AliasKind } from "@finisher/core-types";
 
 /** Saved prompt names by where they come from (`SavedPrompts.list`): the person's, a trusted project's, the bundle's. */
 export interface PromptNames {
@@ -146,6 +150,43 @@ function activeListOk(v: unknown): boolean {
 
 const PROFILES_ACTIVE = "profiles.active";
 
+/** The contribution kind (`forbid.kinds`) an alias kind's definitions come from. */
+const KIND_OF_ALIAS: Readonly<Record<AliasKind, string>> = {
+  captionStyle: "captionStyles",
+  formatTemplate: "formatTemplates",
+  exportPreset: "exportPresets",
+  editPreset: "editPresets",
+  theme: "ui.themes",
+  layout: "ui.layouts",
+  role: "roles",
+  prompt: "prompts",
+  skill: "skills",
+  rubric: "rubrics",
+  qaProfile: "qaProfiles",
+  keymap: "ui.keymaps",
+  provider: "providers",
+  profile: "profiles",
+};
+
+/**
+ * A pack's facts as served under `managed`'s `forbid.kinds` (Task 11c): no definition or title of
+ * a forbidden kind, and no profile when `profiles` is; the same object when nothing is forbidden.
+ */
+export function servedFacts<T extends Pick<SnapshotPack, "definitions" | "titles" | "profiles">>(facts: T, managed: ManagedDoc): T {
+  const kinds = managed.unreadable === true ? undefined : managed.forbid?.kinds;
+  if (kinds === undefined || kinds.length === 0) return facts;
+  const keep = <V>(by: Readonly<Partial<Record<AliasKind, V>>> | undefined) =>
+    by === undefined ? undefined : (Object.fromEntries(Object.entries(by).filter(([k]) => !kinds.includes(KIND_OF_ALIAS[k as AliasKind]))) as Partial<Record<AliasKind, V>>);
+  const definitions = keep(facts.definitions) as DefinitionsByKind | undefined;
+  const titles = keep(facts.titles);
+  return {
+    ...facts,
+    ...(definitions === undefined ? {} : { definitions }),
+    ...(titles === undefined ? {} : { titles }),
+    ...(kinds.includes("profiles") ? { profiles: [] } : {}),
+  };
+}
+
 export class LayerSources {
   readonly #d: SourcesDeps;
   readonly #kernel: ReadonlyArray<KernelKey>;
@@ -157,10 +198,10 @@ export class LayerSources {
     this.#kernel = d.kernel ?? KERNEL_KEYS;
   }
 
-  /** The snapshot for `projectId` (server-wide without one), and what did not apply. */
-  async build(projectId?: string, at: BuildAt = {}): Promise<Built> {
+  /** `managed-settings.json`'s `customise` key as it reads now (cached by file identity). */
+  #managed(): LayerRead<ManagedDoc> {
     const { files } = this.#d;
-    const managed = managedOf(
+    return managedOf(
       layerOf(
         readCached(files.managed, "customise.managed", (j) => {
           const c = customiseKey(j, "managed-settings.json");
@@ -171,6 +212,21 @@ export class LayerSources {
       ),
       files.managed,
     );
+  }
+
+  /**
+   * `managed` alone, synchronously (the hook stops read it at every handler's run, Task 11b): the
+   * file as it reads, or `{unreadable: true}` (no plugin list: the stops never act on one).
+   */
+  managedNow(): ManagedDoc {
+    const managed = this.#managed();
+    return managed.problem !== undefined ? { unreadable: true } : (managed.value ?? {});
+  }
+
+  /** The snapshot for `projectId` (server-wide without one), and what did not apply. */
+  async build(projectId?: string, at: BuildAt = {}): Promise<Built> {
+    const { files } = this.#d;
+    const managed = this.#managed();
     const server = layerOf(readCached(files.server, "customise.server", (j) => parseDoc(j, "server")), "server", files.server);
     const user = layerOf(
       readCached(files.settings, "customise.user", (j) => {
@@ -210,6 +266,8 @@ export class LayerSources {
 
     const problems: LayerProblem[] = [];
     let failed = false;
+    // What the packs are served under (`servedFacts`): the file as read, nothing from an unreadable one.
+    const managedNow: ManagedDoc = managed.problem !== undefined ? { unreadable: true } : (managed.value ?? {});
     for (const l of [managed, server, user, local]) if (l.problem !== undefined) problems.push(l.problem);
     const packs: SnapshotPack[] = [];
     for (const r of rows.filter((x) => x.enabled && x.state !== "revoked")) {
@@ -217,11 +275,21 @@ export class LayerSources {
       const facts = await this.#factsOf(r, home, problems);
       // A pack that did not read now may read at the next build, with its row unchanged.
       if (facts === undefined) failed = true;
-      if (facts !== undefined) packs.push({ id: r.id, home, ...(shortName.flag(r) ? { shortName: true as const } : {}), ...facts });
+      if (facts !== undefined) packs.push(servedFacts({ id: r.id, home, ...(shortName.flag(r) ? { shortName: true as const } : {}), ...facts }, managedNow));
+    }
+    // The kinds of a plugin switched off or revoked, while `managed` forbids a kind: its terms list them.
+    const offKinds: Record<string, ReadonlyArray<string>> = {};
+    if ((managedNow.forbid?.kinds?.length ?? 0) > 0 && managedNow.unreadable !== true) {
+      for (const r of rows.filter((x) => !x.enabled || x.state === "revoked")) {
+        const facts = await this.#factsOf(r, installedBy.byApp(r) ? "bundled" : "plugin", []);
+        // Not read now: this snapshot is not kept, so the next build reads it again (as a pack above).
+        if (facts === undefined) failed = true;
+        if (facts?.kinds !== undefined) offKinds[r.id] = facts.kinds;
+      }
     }
     personal.forEach((read, i) => {
       if ("problem" in read) problems.push(read.problem);
-      else if ("pack" in read) packs.push({ id: read.pack.id, home: PERSON_LAYERS[i]!, person: true, ...read.pack.facts });
+      else if ("pack" in read) packs.push(servedFacts({ id: read.pack.id, home: PERSON_LAYERS[i]!, person: true, ...read.pack.facts }, managedNow));
     });
 
     const managedDoc: ManagedDoc = managed.problem !== undefined ? { forbid: { plugins: rows.filter((r) => !installedBy.byApp(r)).map((r) => r.id) }, unreadable: true } : (managed.value ?? {});
@@ -237,6 +305,7 @@ export class LayerSources {
       ...(prompts === undefined ? {} : { savedPrompts: [...prompts.settings] }),
       kernelNames: { captionStyle: KERNEL_CAPTION_PRESETS, ...(prompts === undefined || prompts.bundle.length === 0 ? {} : { prompt: [...prompts.bundle] }) },
       activeProfiles: activeProfiles(docs, managedDoc),
+      ...(Object.keys(offKinds).length === 0 ? {} : { offKinds }),
     };
     const built: Built = { snapshot, problems };
     if (this.#built.size >= SNAPSHOTS_MAX) this.#built.clear();

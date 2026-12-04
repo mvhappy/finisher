@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { FinIndex, pathValues, runFinTool, type SessionEnv, STDOUT_MAX } from "../src/agent/builtin/fin-tool.ts";
 import { builtinEnvironment } from "../src/agent/builtin/environment.ts";
 import { builtinTools, isWrite, systemHash } from "../src/agent/builtin/tools.ts";
@@ -69,7 +69,7 @@ else if (cmd === "echo") { process.stdout.write(JSON.stringify({ argv: process.a
 else if (cmd === "json") { process.stdout.write('{"ok":1}\\n'); }
 else if (cmd === "text") { process.stdout.write("plain words\\n"); }
 else if (cmd === "fail") { process.stderr.write("e".repeat(5000) + "THE-END"); process.stdout.write('{"error":{"code":"USAGE"}}'); process.exit(3); }
-else if (cmd === "spawn") { spawn("/bin/sh", ["-c", 'echo $$ > "$1.part" && mv "$1.part" "$1" && exec sleep 30', "sh", rest[0]], { stdio: "ignore" }); setInterval(() => {}, 1000); }
+else if (cmd === "spawn") { const c = spawn("sleep", ["30"], { stdio: "ignore" }); fs.writeFileSync(rest[0], String(c.pid)); setInterval(() => {}, 1000); }
 `,
   );
   chmodSync(path, 0o755);
@@ -135,26 +135,26 @@ describe.skipIf(!posix)("fin tool", () => {
 
   test("timeout_kills_tree", async () => {
     const fin = fakeFin();
-    // `spawn`'s child records its own pid, whole (by rename), so a child the call left alive
-    // records itself even when the timeout came first. Under load the timeout can come before
-    // `fin` has started the child at all (#1108): that run kills no tree and tests nothing, so
-    // the call runs again with twice the time.
-    for (let timeoutMs = 400; ; timeoutMs *= 2) {
-      const pidFile = join(tmp, `child-${timeoutMs}.pid`);
-      const r = await runFinTool({ callId: CALL, argv: ["spawn", pidFile] }, env(fin, { timeoutMs }));
-      expect(r).toMatchObject({ ok: false, output: { error: { code: "TOOL_TIMEOUT" } } });
-      const t0 = Date.now();
-      // wall-clock: a child the call left alive gets this long to record itself.
-      while (!existsSync(pidFile) && Date.now() - t0 < 500) await new Promise((res) => setTimeout(res, 20));
-      if (!existsSync(pidFile)) {
-        expect(timeoutMs, "fin never started its child before the timeout").toBeLessThan(3_200);
-        continue;
-      }
-      const child = Number(readFileSync(pidFile, "utf8"));
-      await expect.poll(() => alive(child), { timeout: 3_000 }).toBe(false);
-      return;
+    const pidFile = join(tmp, "child.pid");
+    // The timeout fires only once `fin` has started its child (#1108): on a loaded host a real
+    // 400 ms timer could kill `fin` before it wrote `child.pid`, leaving no tree to check.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let child: number;
+    let r: Awaited<ReturnType<typeof runFinTool>>;
+    try {
+      const running = runFinTool({ callId: CALL, argv: ["spawn", pidFile] }, env(fin, { timeoutMs: 400 }));
+      while (!existsSync(pidFile) || readFileSync(pidFile, "utf8") === "") await new Promise((res) => setImmediate(res));
+      child = Number(readFileSync(pidFile, "utf8"));
+      vi.advanceTimersByTime(400);
+      r = await running;
+    } finally {
+      vi.useRealTimers();
     }
-  }, 20_000);
+    expect(r).toMatchObject({ ok: false, output: { error: { code: "TOOL_TIMEOUT" } } });
+    const t0 = Date.now();
+    while (alive(child) && Date.now() - t0 < 3000) await new Promise((res) => setTimeout(res, 20));
+    expect(alive(child)).toBe(false);
+  });
 
   test("an_abort_stops_the_call_and_its_tree", async () => {
     // A budget stop past its grace aborts the running calls (6b review): the executor answers at
