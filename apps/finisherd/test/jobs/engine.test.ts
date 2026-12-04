@@ -151,6 +151,7 @@ describe("runs", () => {
     const cancelled = cancelJob(eng, v.id);
     let closed = false;
     const closing = t.close().then(() => (closed = true));
+    // wall-clock: the point is that the close does not finish while the end is held.
     await new Promise((r) => setTimeout(r, 100));
     expect(closed).toBe(false);
     release();
