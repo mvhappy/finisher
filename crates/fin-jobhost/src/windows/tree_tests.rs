@@ -264,6 +264,9 @@ const STD_ERROR: u32 = -12i32 as u32;
 /// [`close_stdout_helper`]'s exit codes when a step fails: never confused with a hang.
 const FREE_CONSOLE_FAILED: i32 = 71;
 const CLOSE_HANDLE_FAILED: i32 = 72;
+/// More than one handle in the helper names one of its standard pipes.
+const EXTRA_COPIES: i32 = 73;
+const STD_INPUT: u32 = -10i32 as u32;
 
 /// The helper's console: its window and the processes attached to it.
 fn console_report() -> String {
@@ -318,11 +321,13 @@ fn handles_naming(name: &str, std: HANDLE) -> Vec<String> {
 /// `FIN_TREE_CLOSE_STDOUT` set it leaves its console, closes its stdout handle (`CloseHandle` on
 /// the standard output handle, not a C runtime descriptor) and sleeps. Without it it does
 /// nothing. Leaving the console ends its hidden console's `conhost.exe` (it is the only client),
-/// which was started from it with its inheritable handles, the pipe ends included (see the
-/// module docs of [`super`]); its own handle is then the last copy. Every step is reported on
-/// its stderr (the handles, the pipes behind them, every handle in this process naming the stdout
-/// pipe before and after the close, the console before and after), and a failed
-/// `FreeConsole` or `CloseHandle` exits [`FREE_CONSOLE_FAILED`] or [`CLOSE_HANDLE_FAILED`].
+/// which may hold copies of its standard handles (see the module docs of [`super`]); its own
+/// handle is then the last copy. Every step is reported on its stderr (the handles, the pipes
+/// behind them, every handle in this process naming the stdout pipe before and after the close,
+/// the console before and after), and a failed `FreeConsole` or `CloseHandle` exits
+/// [`FREE_CONSOLE_FAILED`] or [`CLOSE_HANDLE_FAILED`]. Before the close it checks that each
+/// standard pipe has exactly one handle naming it here (an inherited second copy would hold the
+/// pipe open), and exits [`EXTRA_COPIES`] if not.
 #[test]
 fn close_stdout_helper() {
     use std::io::Write as _;
@@ -343,6 +348,20 @@ fn close_stdout_helper() {
         "diag: handles naming the stdout pipe: {:?}",
         handles_naming(&pipe, out)
     );
+    // Exactly one copy of each standard pipe's end: the standard handle Windows duplicated in.
+    // SAFETY: a plain query of this process's standard input handle.
+    let input = unsafe { GetStdHandle(STD_INPUT) };
+    for (which, h) in [("stdin", input), ("stdout", out), ("stderr", err)] {
+        let name = handle_name(h);
+        if name.starts_with('?') {
+            continue; // stdin's pipe may already be broken (the test drops its end)
+        }
+        let copies = handles_naming(&name, h);
+        if copies.len() != 1 {
+            eprintln!("diag: {which} has {} copies: {copies:?}", copies.len());
+            std::process::exit(EXTRA_COPIES);
+        }
+    }
     eprintln!("diag: before FreeConsole: {}", console_report());
     // SAFETY: detaches this process from its console; nothing here uses the console after.
     if unsafe { FreeConsole() } == 0 {
@@ -377,6 +396,7 @@ fn helper_report(
         Ok(Some(s)) => match s.code() {
             Some(FREE_CONSOLE_FAILED) => "exited: FreeConsole failed".to_owned(),
             Some(CLOSE_HANDLE_FAILED) => "exited: CloseHandle failed".to_owned(),
+            Some(EXTRA_COPIES) => "exited: a standard pipe has more than one copy".to_owned(),
             code => format!("exited {code:?}"),
         },
         Ok(None) => "running".to_owned(),
@@ -495,7 +515,7 @@ fn concurrent_std_spawns_inherit_no_tree_pipe() {
 }
 
 /// The broker keeps none of the ends it passes on: its handle count is the same after many
-/// spawns (each puts three inheritable copies in it and closes them after `CreateProcessW`).
+/// spawns (each puts three copies in it and closes them after `CreateProcessW`).
 #[test]
 fn the_broker_keeps_no_copy_of_a_spawns_ends() {
     let run = || {

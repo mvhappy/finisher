@@ -6,10 +6,13 @@
 //! `std`'s), and the process tests show it does under load. So each host keeps one
 //! **broker**: a process created suspended and never resumed (no code of it runs), in the host
 //! Job so it dies with the host. For each spawn the three ends are duplicated *into the
-//! broker* as inheritable handles, the child is created with
-//! `PROC_THREAD_ATTRIBUTE_PARENT_PROCESS` = the broker (so it inherits from the broker's handle
-//! table, restricted further by `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`), and the broker's copies
-//! are closed right after. The host's own handles are never inheritable.
+//! broker* (not inheritable), the child is created with `PROC_THREAD_ATTRIBUTE_PARENT_PROCESS` =
+//! the broker and those copies as its `STARTUPINFO` standard handles, which Windows duplicates
+//! from the broker's table into the child's, and the broker's copies are closed right after.
+//! Nothing is inherited (`bInheritHandles` false): inheriting the copies as well left the child a
+//! second, unused copy of each end, which held its pipe open until the child exited (seen on
+//! Windows 11 with a handle scan). No handle, in the host or in the broker, is ever
+//! inheritable.
 //!
 //! - **Image.** Any image serves, since none of it runs. The first is the bundled
 //!   `fin-workers.exe --spawn-broker` (0.4 MB of commit, where a copy of an Electron app's own
@@ -282,7 +285,7 @@ impl Broker {
     }
 }
 
-/// Copies of the child's ends in the broker, inheritable there; closed there when dropped.
+/// Copies of the child's ends in the broker (not inheritable); closed there when dropped.
 pub(crate) struct InBroker {
     broker: HANDLE,
     pub handles: Vec<HANDLE>,
@@ -304,7 +307,7 @@ impl InBroker {
                     broker,
                     &mut theirs,
                     0,
-                    1,
+                    0,
                     DUPLICATE_SAME_ACCESS,
                 )
             })?;

@@ -96,25 +96,30 @@ impl FakeHost<'_> {
         }
     }
 
-    /// After a job's end: a warm process sends `ready` (stamped within [`SETTLE_WAIT`]), a cold
-    /// one exits 0 (seen by a poll by then, the one made after the limit included).
+    /// After a job's end, judged at [`SETTLE_WAIT`] (R5): a warm process passes with a `ready`
+    /// stamped by then; otherwise, warm or cold, by the leader's exit sampled at the limit (the
+    /// poll made after it included): exit 0 passes, another exit or a running leader fails.
     pub fn settle(p: &mut PluginProcess) -> Result<(), String> {
         let limit = p.now() + SETTLE_WAIT;
         let s = SETTLE_WAIT.as_secs();
         if p.warm {
-            return match p.next_by(limit) {
-                Step::Event(Event::Msg(WorkerMsg::Ready {}), _) => Ok(()),
+            let exit = match p.next_by(limit) {
+                Step::Event(Event::Msg(WorkerMsg::Ready {}), _) => return Ok(()),
                 Step::Event(Event::Unknown(t), _) => {
-                    Err(format!("a {t} message in place of ready"))
+                    return Err(format!("a {t} message in place of ready"));
                 }
-                Step::Event(e, _) => Err(format!("{e:?} in place of ready")),
-                Step::Cutoff { exit: Some(e), .. } => Err(format!(
+                // The output closed: its exit by the limit decides.
+                Step::Event(Event::Eof, _) => p.wait_exit_by(limit),
+                Step::Event(e, _) => return Err(format!("{e:?} in place of ready")),
+                Step::Cutoff { exit, .. } => exit,
+            };
+            return match exit {
+                Some(e) if e.success() => Ok(()),
+                Some(e) => Err(format!(
                     "the process exited {:?} with no ready within {s} s of the job's end",
                     e.code
                 )),
-                Step::Cutoff { exit: None, .. } => {
-                    Err(format!("no ready within {s} s of the job's end"))
-                }
+                None => Err(format!("no ready within {s} s of the job's end")),
             };
         }
         match p.wait_exit_by(limit) {
@@ -127,25 +132,23 @@ impl FakeHost<'_> {
         }
     }
 
-    /// Ends a warm process as the host does (`shutdown`); whether it exited 0 in time.
+    /// Ends a warm process as the host does (`shutdown`): judged by its exit sampled at
+    /// [`SETTLE_WAIT`] (the poll made after it included), also when the `shutdown` itself could
+    /// not be queued by then; a process still running is killed.
     pub fn shutdown(p: &mut PluginProcess) -> Result<(), String> {
         let until = p.now() + SETTLE_WAIT;
-        if p.send_by(&HostMsg::Shutdown {}, until) == Sent::TimedOut {
-            p.kill();
-            return Err(format!(
-                "stdin stayed blocked for {} s on shutdown",
-                SETTLE_WAIT.as_secs()
-            ));
-        }
+        let sent = p.send_by(&HostMsg::Shutdown {}, until);
         match p.wait_exit_by(until) {
             Some(e) if e.success() => Ok(()),
             Some(e) => Err(format!("the process exited {:?} on shutdown", e.code)),
             None => {
                 p.kill();
-                Err(format!(
-                    "the process still ran {} s after shutdown",
-                    SETTLE_WAIT.as_secs()
-                ))
+                let s = SETTLE_WAIT.as_secs();
+                Err(if sent == Sent::TimedOut {
+                    format!("stdin stayed blocked for {s} s on shutdown")
+                } else {
+                    format!("the process still ran {s} s after shutdown")
+                })
             }
         }
     }

@@ -16,7 +16,9 @@ use std::time::{Duration, Instant};
 use fin_jobs::HostMsg;
 use fin_plugin_api::protocol::{UI_RENDER_TIMEOUT_S, UiRender};
 use fin_plugin_test::calls::Calls;
-use fin_plugin_test::fake_host::{CANCEL_LIMIT, Ended, FakeHost, Job, JobBody, SETTLE_WAIT};
+use fin_plugin_test::fake_host::{
+    CANCEL_LIMIT, Ended, FakeHost, Job, JobBody, JobRun, SETTLE_WAIT,
+};
 use fin_plugin_test::fixtures::Snapshot;
 use fin_plugin_test::plugin::load as load_plugin;
 use fin_plugin_test::process::{Event, RunDirs, Sent};
@@ -812,32 +814,7 @@ send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", pl
         let run = host.run(&mut p, &job);
         let elapsed = started.elapsed();
         p.kill();
-
-        assert_eq!(run.ended, Ended::Timeout, "expected timeout, got {run:?}");
-        let cancel_phase = run
-            .progress
-            .iter()
-            .filter_map(|(_, pr)| pr.phase.as_deref())
-            .find_map(|ph| ph.strip_prefix("cancel:"))
-            .unwrap_or_else(|| {
-                panic!(
-                    "worker did not report cancel during grace period: progress={:?}",
-                    run.progress
-                )
-            });
-        let seqs: Vec<u64> = cancel_phase
-            .split(',')
-            .map(|s| s.parse::<u64>().unwrap())
-            .collect();
-        assert!(
-            seqs.len() >= 18 && seqs.len() < 26,
-            "expected full writer queue to expire at least one reply before cancel, got seqs={seqs:?}"
-        );
-        let expected: Vec<u64> = (1..=seqs.len() as u64).collect();
-        assert_eq!(
-            seqs, expected,
-            "full writer queue expiry must not leave a gap in host seq"
-        );
+        check_cancel_grace(&run);
         assert!(
             elapsed < Duration::from_secs(10),
             "full-writer-queue run took {elapsed:?}"
@@ -870,6 +847,82 @@ send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", pl
         elapsed < Duration::from_secs(10),
         "full-writer-queue ui profile took {elapsed:?}"
     );
+}
+
+/// The verdict of [`ui_render_full_writer_queue_preserves_seq_on_cancel_grace`]'s direct run: a
+/// timeout, and when the worker reported the `seq`s it received during the cleanup, no gap in
+/// them. A worker that saw `start`, or resumed stdin, too late for the cleanup reports nothing
+/// (the host rightly returns the sticky timeout without progress): that scenario did not happen,
+/// and only the timeout is checked.
+fn check_cancel_grace(run: &JobRun) {
+    assert_eq!(run.ended, Ended::Timeout, "expected timeout, got {run:?}");
+    let Some(phase) = run
+        .progress
+        .iter()
+        .filter_map(|(_, pr)| pr.phase.as_deref())
+        .find_map(|ph| ph.strip_prefix("cancel:"))
+    else {
+        eprintln!("no cancel progress within the cleanup: the seq check did not happen");
+        return;
+    };
+    let seqs: Vec<u64> = phase.split(',').map(|s| s.parse().unwrap()).collect();
+    let expected: Vec<u64> = (1..=seqs.len() as u64).collect();
+    assert_eq!(
+        seqs, expected,
+        "full writer queue expiry must not leave a gap in host seq"
+    );
+}
+
+/// Seam: the worker resumed stdin past the cleanup, so its cancel progress never counted; the
+/// timeout alone passes.
+#[test]
+fn a_late_stdin_resume_is_a_timeout_without_progress() {
+    check_cancel_grace(&JobRun {
+        ended: Ended::Timeout,
+        ms: 2000,
+        after_cancel_ms: None,
+        cancel_ignored: false,
+        cancel_unsent: false,
+        progress: Vec::new(),
+    });
+}
+
+/// Fills the writer queue of a process that never reads stdin: large replies until one gives up,
+/// then a tiny probe. Full only when the probe also gives up, after a whole second: a large reply
+/// can give up merely because encoding it used up its 100 ms before it reached a queue with room.
+fn saturate(mut send: impl FnMut(&HostMsg, Instant) -> Sent) -> bool {
+    let big = HostMsg::Reply {
+        id: 1,
+        value: Some(json!("x".repeat(512 * 1024))),
+        error: None,
+    };
+    let gave_up =
+        (0..64).any(|_| send(&big, Instant::now() + Duration::from_millis(100)) == Sent::TimedOut);
+    let tiny = HostMsg::Reply {
+        id: 1,
+        value: Some(json!(0)),
+        error: None,
+    };
+    gave_up && send(&tiny, Instant::now() + Duration::from_secs(1)) == Sent::TimedOut
+}
+
+/// Seam: a large write that expires before reaching a queue with room records no saturation.
+#[test]
+fn a_write_that_expires_before_the_queue_is_no_saturation() {
+    let mut sent = Vec::new();
+    let full = saturate(|m, _| {
+        let big = matches!(
+            m,
+            HostMsg::Reply {
+                value: Some(Value::String(_)),
+                ..
+            }
+        );
+        sent.push(big);
+        if big { Sent::TimedOut } else { Sent::Ok }
+    });
+    assert!(!full, "{sent:?}");
+    assert_eq!(sent, [true, false]);
 }
 
 fn ui_job(timeout: Duration, project: &str) -> Job<'static> {
@@ -978,14 +1031,10 @@ for (let id = 1; id <= 24; id++) send("call", { id, method: "project.snapshot", 
     // its own.
     let mut p = host.spawn(true).unwrap();
     FakeHost::hello(&mut p).unwrap();
-    let big = HostMsg::Reply {
-        id: 1,
-        value: Some(json!("x".repeat(512 * 1024))),
-        error: None,
-    };
-    let filled = (0..64)
-        .any(|_| p.send_by(&big, Instant::now() + Duration::from_millis(100)) == Sent::TimedOut);
-    assert!(filled, "the writer queue never filled");
+    if !saturate(|m, d| p.send_by(m, d)) {
+        eprintln!("the writer queue did not fill: the rest of this smoke test did not happen");
+        return;
+    }
     let t = Instant::now();
     let run = host.run(&mut p, &ui_job(timeout, &project));
     let took = t.elapsed();

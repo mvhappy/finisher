@@ -1,6 +1,7 @@
 //! A scripted [`Link`] for seam tests: stamped events that reach the queue at scripted host
 //! times, a reader busy from each event's read to its queueing (and in scripted spans), an exit
-//! visible to polls from a scripted time, and a clock that moves only when the host waits. No
+//! visible to polls from a scripted time, writes that can take scripted time or fail, and a
+//! clock that moves only when the host waits (or a scripted write takes time). No
 //! test using it sleeps; a host that would wait past the script's horizon panics instead of
 //! hanging.
 
@@ -28,6 +29,8 @@ pub(crate) struct Log {
     pub polls: Vec<Instant>,
     /// The host's clock when the script was last asked anything.
     pub now: Option<Instant>,
+    /// Every kill, by the host's clock.
+    pub kills: Vec<Instant>,
 }
 
 impl Log {
@@ -40,12 +43,20 @@ impl Log {
     }
 }
 
+/// How a scripted write ends: the clock it returns at (`None`: its deadline) and its outcome.
+struct WriteRule {
+    contains: String,
+    at: Option<Instant>,
+    sent: Sent,
+}
+
 pub(crate) struct Script {
     now: Instant,
     horizon: Instant,
     events: VecDeque<Arrival>,
     busy: Vec<(Instant, Instant)>,
     exit: Option<(Instant, Exit)>,
+    writes: Vec<WriteRule>,
     log: Arc<Mutex<Log>>,
 }
 
@@ -58,6 +69,7 @@ impl Script {
             events: VecDeque::new(),
             busy: Vec::new(),
             exit: None,
+            writes: Vec::new(),
             log: Arc::default(),
         }
     }
@@ -93,6 +105,18 @@ impl Script {
     /// The leader's exit, visible to polls from `at`.
     pub fn exit(mut self, at: Instant, code: i32) -> Script {
         self.exit = Some((at, Exit { code: Some(code) }));
+        self
+    }
+
+    /// The first write of a line containing `contains` returns `sent` with the clock at `at`
+    /// (`None`: the write's deadline); only a line sent [`Sent::Ok`] is logged. Other writes are
+    /// queued at once.
+    pub fn on_write(mut self, contains: &str, at: Option<Instant>, sent: Sent) -> Script {
+        self.writes.push(WriteRule {
+            contains: contains.into(),
+            at,
+            sent,
+        });
         self
     }
 
@@ -157,15 +181,26 @@ impl Link for Script {
         self.exit.filter(|(at, _)| *at <= self.now).map(|(_, e)| e)
     }
 
-    fn write(&mut self, line: Vec<u8>, _deadline: Instant) -> Sent {
+    fn write(&mut self, line: Vec<u8>, deadline: Instant) -> Sent {
         let line = String::from_utf8(line).expect("utf-8");
-        self.log.lock().unwrap().sent.push((self.now, line));
-        Sent::Ok
+        let mut sent = Sent::Ok;
+        if let Some(i) = self.writes.iter().position(|w| line.contains(&w.contains)) {
+            let rule = self.writes.remove(i);
+            self.advance(rule.at.unwrap_or(deadline));
+            sent = rule.sent;
+        }
+        if sent == Sent::Ok {
+            self.log.lock().unwrap().sent.push((self.now, line));
+        }
+        sent
     }
 
     fn close_stdin(&mut self) {}
 
-    fn kill(&mut self) {}
+    fn kill(&mut self) {
+        let now = self.now;
+        self.log.lock().unwrap().kills.push(now);
+    }
 
     fn stderr_lines(&self) -> Vec<String> {
         Vec::new()

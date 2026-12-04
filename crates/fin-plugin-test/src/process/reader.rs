@@ -1,11 +1,16 @@
 //! The stdout reader: decodes the envelope's worker side into events, each stamped when the
 //! `read` that returned the bytes completing it returned (the newline, the EOF or error, or the
-//! bytes that settled an over-long line). Lines completed by one read share its stamp; nothing
+//! bytes that took a line over [`MAX_LINE`]). Lines completed by one read share its stamp; nothing
 //! (decoding, sending) happens between a read returning and its stamp. Its busy flag is cleared
 //! on entry to each `read` and set when the read returns, before the stamp: once it is seen
 //! clear, everything from earlier reads is queued.
+//!
+//! A final line without its newline is completed by the read that ended the stream: it and the
+//! EOF share that read's stamp, and nothing is read after it. A line over [`MAX_LINE`] is a bad
+//! line stamped by the read that took it over, and the reader stops there: an endless line
+//! cannot keep it busy.
 
-use std::io::{BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,15 +34,55 @@ struct Stamping<R, C> {
     clock: C,
     /// When the last read returned.
     stamp: Option<Instant>,
+    /// A read returned the end of the stream (0 bytes, or an error other than `Interrupted`).
+    ended: bool,
 }
 
 impl<R: Read, C: FnMut() -> Instant> Read for Stamping<R, C> {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.busy.store(false, Ordering::SeqCst);
         let n = self.inner.read(buf);
         self.busy.store(true, Ordering::SeqCst);
         self.stamp = Some((self.clock)());
+        self.ended |= match &n {
+            Ok(k) => *k == 0,
+            Err(e) => e.kind() != io::ErrorKind::Interrupted,
+        };
         n
+    }
+}
+
+/// One line into `buf` (cleared first), as [`codec::read_line`] reads it, except that a line
+/// over `max` bytes is reported at the read that took it over (`len`: its bytes so far), with
+/// nothing more read.
+fn read_line_capped(r: &mut impl BufRead, buf: &mut Vec<u8>, max: usize) -> io::Result<Line> {
+    buf.clear();
+    loop {
+        let chunk = match r.fill_buf() {
+            Ok(c) => c,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        if chunk.is_empty() {
+            return Ok(if buf.is_empty() {
+                Line::Eof
+            } else {
+                Line::Line
+            });
+        }
+        let (take, done) = match chunk.iter().position(|&b| b == b'\n') {
+            Some(i) => (i, true),
+            None => (chunk.len(), false),
+        };
+        let len = buf.len() + take;
+        if len > max {
+            return Ok(Line::TooLong { len });
+        }
+        buf.extend_from_slice(&chunk[..take]);
+        r.consume(if done { take + 1 } else { take });
+        if done {
+            return Ok(Line::Line);
+        }
     }
 }
 
@@ -53,6 +98,7 @@ pub(crate) fn read_worker(
         busy,
         clock,
         stamp: None,
+        ended: false,
     });
     let mut buf = Vec::new();
     let mut seq = 1;
@@ -60,8 +106,8 @@ pub(crate) fn read_worker(
     // host's rule for the `plugin` family).
     let mut lenient = false;
     loop {
-        let line = codec::read_line(&mut r, &mut buf, MAX_LINE);
-        // Every line ends in a read (read_line reads until a newline or the end).
+        let line = read_line_capped(&mut r, &mut buf, MAX_LINE);
+        // Every line ends in a read (it reads until a newline, the cap or the end).
         let at = r.get_ref().stamp.expect("a line ends in a read");
         let event = match line {
             Ok(Line::Line) => match codec::decode_worker(&buf, seq, lenient) {
@@ -78,12 +124,19 @@ pub(crate) fn read_worker(
                 Ok(Decoded::Unknown { t, .. }) => Event::Unknown(t),
                 Err(e) => Event::Bad(e.to_string()),
             },
-            Ok(Line::TooLong { len }) => Event::Bad(format!("a line of {len} bytes, over 1 MiB")),
+            Ok(Line::TooLong { len }) => {
+                Event::Bad(format!("a line over 1 MiB ({len} bytes with no newline)"))
+            }
             Ok(Line::Eof) | Err(_) => Event::Eof,
         };
         seq += 1;
         let last = matches!(event, Event::Eof | Event::Bad(_));
         if tx.send((event, at)).is_err() || last {
+            return;
+        }
+        if r.get_ref().ended {
+            // The read that completed this line ended the stream: the EOF shares its stamp.
+            let _ = tx.send((Event::Eof, at));
             return;
         }
     }

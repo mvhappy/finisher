@@ -2,9 +2,9 @@
 //! `CreateProcessAsUserW` with a spawner's token) and
 //! `CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT |
 //! EXTENDED_STARTUPINFO_PRESENT` plus its QoS priority class, an explicit environment block,
-//! the host's broker as its parent (`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`, `broker.rs`) and
-//! `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` naming its three pipe ends, copied into the broker for
-//! the call only. Without a broker there is no spawn (`noBroker`); an outer Job's
+//! the host's broker as its parent (`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`, `broker.rs`) and its
+//! three pipe ends, copied into the broker for the call only and named as its standard handles;
+//! no handle is inherited. Without a broker there is no spawn (`noBroker`); an outer Job's
 //! active-process limit refuses it as `processLimit`. The suspended process is then placed in
 //! its Jobs (host → group →
 //! leaf) and only then resumed: none of its code runs outside them. A failure at any step
@@ -165,10 +165,13 @@ pub(crate) struct Created {
     pub pid: u32,
 }
 
-/// Creates a process suspended with `stdio` (stdin, stdout, stderr) as its only inherited
-/// handles: they are copied into `broker`, inheritable there for the call only, and `broker` is
-/// its parent (`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`) restricted by
-/// `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`. No handle of the calling process is ever inheritable.
+/// Creates a process suspended with `stdio` (stdin, stdout, stderr) as its standard handles:
+/// they are copied into `broker` (not inheritable) for the call only, `broker` is its parent
+/// (`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`), and the copies are named in `STARTUPINFO`, from
+/// which Windows duplicates them out of the parent's table into the child's. Nothing is
+/// inherited (`bInheritHandles` is false, no handle list): an inherited copy would be a second
+/// one the child never uses, holding each pipe open until it exits. No handle anywhere is ever
+/// inheritable.
 pub(crate) fn create_in_broker(
     c: Creation<'_>,
     stdio: [HANDLE; 3],
@@ -192,13 +195,8 @@ pub(crate) fn create_in_broker(
         in_broker.handles[1],
         in_broker.handles[2],
     ];
-    let mut list = AttrList::new(2 + c.attributes.len() as u32)?;
+    let mut list = AttrList::new(1 + c.attributes.len() as u32)?;
     list.set(parent_attr, (&raw const broker).cast(), size_of::<HANDLE>())?;
-    list.set(
-        handle_list,
-        handles.as_ptr().cast(),
-        size_of::<[HANDLE; 3]>(),
-    )?;
     for a in c.attributes {
         if a.size > a.value.len() {
             return Err(io::Error::new(
@@ -228,7 +226,8 @@ pub(crate) fn create_in_broker(
     let mut pi: PROCESS_INFORMATION = unsafe { zeroed() };
     let ok = {
         // SAFETY: every pointer is valid and NUL-terminated where it must be, `line` is
-        // writable, the attribute list and the handles it names outlive the call.
+        // writable, the attribute list and the broker's copies outlive the call. Nothing is
+        // inherited: the standard handles are duplicated from the broker.
         unsafe {
             match c.token {
                 Some(token) => CreateProcessAsUserW(
@@ -237,7 +236,7 @@ pub(crate) fn create_in_broker(
                     c.line.as_mut_ptr(),
                     c.sa,
                     c.sa,
-                    1,
+                    0,
                     flags,
                     c.env.as_ptr().cast(),
                     c.cwd.as_ptr(),
@@ -249,7 +248,7 @@ pub(crate) fn create_in_broker(
                     c.line.as_mut_ptr(),
                     c.sa,
                     c.sa,
-                    1,
+                    0,
                     flags,
                     c.env.as_ptr().cast(),
                     c.cwd.as_ptr(),
@@ -276,7 +275,7 @@ pub(crate) fn create_in_broker(
     })
 }
 
-/// Creates `cmd` suspended with `stdio` as its only inherited handles, through `broker`
+/// Creates `cmd` suspended with `stdio` as its standard handles, through `broker`
 /// ([`create_in_broker`]).
 pub(crate) fn spawn_suspended(
     cmd: &PlatformCommand,

@@ -29,6 +29,8 @@ pub(crate) mod script;
 mod window;
 pub use link::Exit;
 use link::{Link, Stamped, TreeLink};
+#[cfg(test)]
+pub(crate) use reader::read_worker;
 pub use window::Step;
 #[cfg(test)]
 pub(crate) use window::{EXIT_GRACE, past};

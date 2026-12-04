@@ -15,14 +15,14 @@ use crate::process::script::{Log, Script, ms as at};
 use crate::process::{EXIT_GRACE, past};
 
 /// The job's timeout: D = t0 + 2 s.
-const T: Duration = Duration::from_secs(2);
+pub(super) const T: Duration = Duration::from_secs(2);
 
-fn value() -> Value {
+pub(super) fn value() -> Value {
     json!({ "state": { "ok": true } })
 }
 
 /// The first job's `result`.
-fn result() -> WorkerMsg {
+pub(super) fn result() -> WorkerMsg {
     WorkerMsg::Result {
         job: "j1".into(),
         value: value(),
@@ -34,7 +34,7 @@ fn alive() -> Event {
 }
 
 /// A worker message decoded from its JSON fields (`seq` 1).
-fn decode(fields: &str) -> WorkerMsg {
+pub(super) fn decode(fields: &str) -> WorkerMsg {
     let line = format!(r#"{{"v":1,"seq":1,{fields}}}"#);
     match fin_jobs::codec::decode_worker(line.as_bytes(), 1, false).unwrap() {
         fin_jobs::codec::Decoded::Msg(m) => m,
@@ -48,12 +48,12 @@ fn hello_msg() -> WorkerMsg {
     )
 }
 
-fn progress() -> WorkerMsg {
+pub(super) fn progress() -> WorkerMsg {
     decode(r#""t":"progress","job":"j1","done":1,"total":2,"unit":"items""#)
 }
 
 /// Runs one warm `ui` job submitted at `t0` on the scripted process.
-fn run_job(
+pub(super) fn run_job(
     t0: Instant,
     script: Script,
     timeout: Duration,
@@ -77,7 +77,7 @@ fn run_job(
 
 /// A cancel run's cutoffs from `t0`: C (the host acts on the checkpoint, and queues the
 /// cancel, as its clock first reads past it) and L.
-fn cancel_times(t0: Instant) -> (Instant, Instant) {
+pub(super) fn cancel_times(t0: Instant) -> (Instant, Instant) {
     let c = past(t0 + CANCEL_AFTER);
     (c, c + CANCEL_LIMIT)
 }
