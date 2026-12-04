@@ -32,8 +32,14 @@ impl Plugin for Surfaces {
         self.renders += 1;
         match call.surface.as_str() {
             "takes" => {
-                let n = call.context.get("selection.count").and_then(Value::as_u64).unwrap_or(0);
-                Ok(json!({ "rows": [{ "title": format!("{n} selected") }], "renders": self.renders }))
+                let n = call
+                    .context
+                    .get("selection.count")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                Ok(
+                    json!({ "rows": [{ "title": format!("{n} selected") }], "renders": self.renders }),
+                )
             }
             "fails" => Err(PluginError::new("MY_CODE", "the surface broke")),
             _ => Err(call.unknown()),
@@ -78,7 +84,8 @@ fn error(m: WorkerMsg) -> JobError {
 fn render(id: &str, surface: &str, context: Value) -> HostMsg {
     command_with(id, "", json!({}), 0, |s| {
         s.job.kind = "plugin.ui".into();
-        s.job.params = json!({ "surface": surface, "context": context, "project": "p1", "branch": "main" });
+        s.job.params =
+            json!({ "surface": surface, "context": context, "project": "p1", "branch": "main" });
     })
 }
 
@@ -89,15 +96,24 @@ fn sdk_dispatches_surface_handler() {
     let hello = host.hello();
     assert_eq!(
         hello.kinds,
-        vec![KindVersion::new("plugin.command", 1), KindVersion::new("plugin.ui", 1)]
+        vec![
+            KindVersion::new("plugin.command", 1),
+            KindVersion::new("plugin.ui", 1)
+        ]
     );
 
     // The handler is chosen by the surface's id; its value is the job's `{state}`.
     host.send(&render("j1", "takes", c["render"]["context"].clone()));
-    assert_eq!(result(host.recv()), json!({ "state": c["render"]["state"].clone() }));
+    assert_eq!(
+        result(host.recv()),
+        json!({ "state": c["render"]["state"].clone() })
+    );
     assert_eq!(host.recv(), WorkerMsg::Ready {});
     host.send(&render("j2", "takes", json!({})));
-    assert_eq!(result(host.recv()), json!({ "state": { "rows": [{ "title": "0 selected" }], "renders": 2 } }));
+    assert_eq!(
+        result(host.recv()),
+        json!({ "state": { "rows": [{ "title": "0 selected" }], "renders": 2 } })
+    );
     assert_eq!(host.recv(), WorkerMsg::Ready {});
 
     // An unknown surface, and the handler's own error, are the job's error.
@@ -115,7 +131,10 @@ fn sdk_dispatches_surface_handler() {
 
     // A plugin without surfaces neither announces the kind nor serves it.
     let (mut host, run) = start::<NoSurfaces>(false);
-    assert_eq!(host.hello().kinds, vec![KindVersion::new("plugin.command", 1)]);
+    assert_eq!(
+        host.hello().kinds,
+        vec![KindVersion::new("plugin.command", 1)]
+    );
     host.send(&render("j1", "takes", json!({})));
     let e = error(host.recv());
     assert_eq!(e.code, "PLUGIN_PROTOCOL");

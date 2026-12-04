@@ -24275,13 +24275,12 @@
     },
     "PluginUiRenderResult": {
       "additionalProperties": false,
-      "description": "The answer: the state document, `null` for a surface that declares no `state` (its content is\nhost context alone, and no plugin process runs for it).",
+      "description": "The answer: the state document as its JSON text (`documentJson`), absent for a surface that\ndeclares no `state` (its content is host context alone, and no plugin process runs for it).\nThe document is the plugin's own shape (its surface's `state` schema, an object, at most\n64 KiB), which the output conventions cannot type as a value, so it travels as text the\nclient parses.",
       "properties": {
-        "state": true
+        "documentJson": {
+          "type": "string"
+        }
       },
-      "required": [
-        "state"
-      ],
       "type": "object"
     },
     "PreRoll": {

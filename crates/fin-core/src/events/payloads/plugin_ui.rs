@@ -59,8 +59,10 @@ pub(crate) fn ui_fields(
     keys: &PluginKeys,
 ) -> Result<bool, CoreError> {
     let Some(Value::String(surface)) = obj.remove("surface") else {
-        return Err(CoreError::new("EVENT_INVALID", "surface is the surface's id")
-            .with_details(json!({ "kind": "plugin.ui" })));
+        return Err(
+            CoreError::new("EVENT_INVALID", "surface is the surface's id")
+                .with_details(json!({ "kind": "plugin.ui" })),
+        );
     };
     let Some(h) = (keys.hash)(&format!("{plugin_id}/{surface}")) else {
         return Ok(false);

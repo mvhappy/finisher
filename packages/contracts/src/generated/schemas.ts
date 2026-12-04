@@ -1270,7 +1270,7 @@ export const PluginUiContributionsSchema = Schema.Struct({
 });
 export const pluginUiContributionsMatches: Same<typeof PluginUiContributionsSchema.Type, T.PluginUiContributions> = true;
 export const PluginUiRenderResultSchema = Schema.Struct({
-  state: Schema.Unknown,
+  documentJson: Schema.optionalKey(Schema.String),
 });
 export const pluginUiRenderResultMatches: Same<typeof PluginUiRenderResultSchema.Type, T.PluginUiRenderResult> = true;
 export const PreflightReportSchema = Schema.Struct({

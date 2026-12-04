@@ -21,8 +21,9 @@ export const PluginUiContributionsSuccess = kept(G.PluginUiContributionsSchema);
  * `plugin.ui.render` (`project.read`, 8K Task 8): `plugin`'s surface (a status item's or pane's
  * `id`) on `projectId`'s `branch` (`main` when absent), with the host context the client holds
  * (`context`, path → value). The server keeps only the paths the surface declares in `dependsOn`
- * (never a live source, fc §5.13) and answers its state document: `null` for a surface with no
- * `state`, whose content is host context alone (no plugin process runs).
+ * (never a live source, fc §5.13) and answers its state document as JSON text (`documentJson`:
+ * the plugin's own shape, which no output schema types): none for a surface with no `state`,
+ * whose content is host context alone (no plugin process runs).
  */
 export const PluginUiRenderPayload = Schema.Struct({
   projectId: Schema.String,

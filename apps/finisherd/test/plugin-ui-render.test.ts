@@ -169,7 +169,11 @@ async function rig(): Promise<Rig> {
   });
 }
 
-const stateOf = (e: Exit.Exit<PluginUiRenderResult, FinError>) => value(e).state;
+/** The answer's document (its JSON text parsed); `undefined` when it carries none. */
+const stateOf = (e: Exit.Exit<PluginUiRenderResult, FinError>): unknown => {
+  const json = value(e).documentJson;
+  return json == null ? undefined : JSON.parse(json);
+};
 const echoed = (e: Exit.Exit<PluginUiRenderResult, FinError>) => JSON.parse((stateOf(e) as { text: string }).text) as { surface: string; context: Record<string, unknown>; project: string; branch: string };
 
 describe("ui.render", () => {
@@ -215,6 +219,7 @@ describe("ui.render", () => {
     const r = await rig();
     const t0 = Date.now();
     const e = errorOf(await r.render("slow"));
+    // wall-clock: the 2 s timeout is the test's point (the render sleeps 5 s).
     const took = Date.now() - t0;
     expect(e).toMatchObject({ code: "PLUGIN_TIMEOUT", details: { surface: "slow", timeoutS: 2 } });
     expect(took).toBeGreaterThanOrEqual(1900);
@@ -240,6 +245,7 @@ describe("ui.render", () => {
     const t0 = Date.now();
     await r.render("takes");
     await r.render("takes", { "selection.count": 9 });
+    // wall-clock: the 250 ms pace between two renders is the test's point.
     expect(Date.now() - t0).toBeGreaterThanOrEqual(250);
   }, 15_000);
 
@@ -274,9 +280,9 @@ describe("ui.render", () => {
     expect(contextDigest({ a: 1, b: 2 })).toBe(contextDigest({ b: 2, a: 1 }));
   });
 
-  test("content_surface_needs_no_process: a surface without state answers null and starts no job", async () => {
+  test("content_surface_needs_no_process: a surface without state answers no document and starts no job", async () => {
     const r = await rig();
-    expect(stateOf(await r.render("plain", { "selection.count": 1 }))).toBeNull();
+    expect(value(await r.render("plain", { "selection.count": 1 }))).toEqual({});
     expect(r.uiJobs()).toEqual([]);
     expect(r.events).toEqual([]);
     // An unknown surface is refused before any job.
@@ -341,8 +347,8 @@ describe("plugin.ui through the server", () => {
   test("render_on_visible_returns_state through plugin.ui.render; ui_kind_refused_by_rpc_submit", async () => {
     const { local, person, projectId } = await boot();
     const got = ok<PluginUiRenderResult>(await person.call("plugin.ui.render", { projectId, plugin: ID, surface: "takes", context: { "selection.count": 1 } }));
-    expect(got).toEqual({ state: { rows: [{ title: "Take 1" }] } });
-    expect(ok<PluginUiRenderResult>(await person.call("plugin.ui.render", { projectId, plugin: ID, surface: "plain" }))).toEqual({ state: null });
+    expect(JSON.parse(got.documentJson!)).toEqual({ rows: [{ title: "Take 1" }] });
+    expect(ok<PluginUiRenderResult>(await person.call("plugin.ui.render", { projectId, plugin: ID, surface: "plain" }))).toEqual({});
     // No surface for anyone but a person (fc §5.10 U5): `local` (fin) is refused by the chain.
     expect(code(await local.call("plugin.ui.render", { projectId, plugin: ID, surface: "takes" }))).toBe("SCOPE_DENIED");
     // Never submittable by RPC (pl §3.4): the kind is unknown to `jobs.submit`.

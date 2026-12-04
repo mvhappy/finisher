@@ -32,7 +32,10 @@ fn check(state: Value) -> Value {
 
 #[test]
 fn state_within_schema_accepted() {
-    assert_eq!(check(json!({ "rows": [{ "title": "Take 1" }] })), json!({ "ok": true }));
+    assert_eq!(
+        check(json!({ "rows": [{ "title": "Take 1" }] })),
+        json!({ "ok": true })
+    );
 }
 
 #[test]
@@ -43,9 +46,17 @@ fn state_over_schema_refused() {
     assert!(!problems.is_empty(), "{got}");
     // Every problem names where it is and why, never the value itself.
     for p in problems {
-        assert!(p["path"].is_string() && p["reason"].is_string() && p["message"].is_string(), "{p}");
+        assert!(
+            p["path"].is_string() && p["reason"].is_string() && p["message"].is_string(),
+            "{p}"
+        );
     }
-    assert!(problems.iter().any(|p| p["path"].as_str().unwrap().starts_with("/rows/0")), "{got}");
+    assert!(
+        problems
+            .iter()
+            .any(|p| p["path"].as_str().unwrap().starts_with("/rows/0")),
+        "{got}"
+    );
     // A state that is no JSON value at all is refused the same way, not a crash.
     assert!(state_check(&schema(), "{").is_err());
 }
@@ -55,7 +66,10 @@ fn state_over_64k_refused() {
     // Within the schema item by item, but 64 KiB + 1 serialised: one `size` problem, checked first.
     let open = json!({ "type": "object", "properties": { "blob": { "type": "string" } }, "additionalProperties": false }).to_string();
     let fits = "x".repeat(64 * 1024 - r#"{"blob":""}"#.len());
-    assert_eq!(state_check(&open, &json!({ "blob": fits }).to_string()).unwrap(), json!({ "ok": true }));
+    assert_eq!(
+        state_check(&open, &json!({ "blob": fits }).to_string()).unwrap(),
+        json!({ "ok": true })
+    );
     let over = format!("{fits}x");
     let got = state_check(&open, &json!({ "blob": over }).to_string()).unwrap();
     assert_eq!(got["ok"], json!(false));
@@ -69,7 +83,15 @@ fn render_context_has_no_live_sources() {
     // A surface declares host-context paths; the client's context holds live sources and
     // undeclared paths too. Only the declared host-context paths reach the render, the project
     // and branch are the host's, and a missing one reads null.
-    let depends = json!(["selection.count", "playhead", "project.id", "branch.id", "settings.mode", "transport.time"]).to_string();
+    let depends = json!([
+        "selection.count",
+        "playhead",
+        "project.id",
+        "branch.id",
+        "settings.mode",
+        "transport.time"
+    ])
+    .to_string();
     let client = json!({
         "selection.count": 2,
         "selection.ids": ["c1"],
@@ -82,14 +104,18 @@ fn render_context_has_no_live_sources() {
         "render.progress": 0.9
     })
     .to_string();
-    let got: Value = serde_json::from_str(&render_context(&depends, &client, "01P", "01B").unwrap()).unwrap();
+    let got: Value =
+        serde_json::from_str(&render_context(&depends, &client, "01P", "01B").unwrap()).unwrap();
     assert_eq!(
         got,
         json!({ "selection.count": 2, "playhead": "3/2", "project.id": "01P", "branch.id": "01B", "settings.mode": null })
     );
     // A level change gives the same context: nothing reruns.
     let louder = client.replace("0.7", "0.1").replace("1.5", "9.5");
-    assert_eq!(render_context(&depends, &louder, "01P", "01B").unwrap(), got.to_string());
+    assert_eq!(
+        render_context(&depends, &louder, "01P", "01B").unwrap(),
+        got.to_string()
+    );
     // A client context that is no object is refused.
     assert!(render_context(&depends, "[1]", "01P", "01B").is_err());
 }

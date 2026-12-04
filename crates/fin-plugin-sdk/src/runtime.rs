@@ -52,7 +52,12 @@ pub fn kinds_for(hooks: bool, analyzers: bool, files: bool) -> &'static [KindVer
 }
 
 /// [`kinds_for`], then `plugin.ui` v1 with [`Plugin::SURFACES`] (8K Task 8).
-pub fn kinds_with(hooks: bool, analyzers: bool, files: bool, surfaces: bool) -> &'static [KindVersion] {
+pub fn kinds_with(
+    hooks: bool,
+    analyzers: bool,
+    files: bool,
+    surfaces: bool,
+) -> &'static [KindVersion] {
     static TABLE: OnceLock<Vec<Vec<KindVersion>>> = OnceLock::new();
     let table = TABLE.get_or_init(|| {
         (0..16u8)
@@ -67,7 +72,8 @@ pub fn kinds_with(hooks: bool, analyzers: bool, files: bool, surfaces: bool) -> 
             })
             .collect()
     });
-    let bits = u8::from(hooks) | u8::from(analyzers) << 1 | u8::from(files) << 2 | u8::from(surfaces) << 3;
+    let bits =
+        u8::from(hooks) | u8::from(analyzers) << 1 | u8::from(files) << 2 | u8::from(surfaces) << 3;
     &table[usize::from(bits)]
 }
 
@@ -168,7 +174,11 @@ impl<P: Plugin> PluginFamily<P> {
                 encode(self.plugin.command(&host, c).map(|o| stamp(o, floor)))
             }
             Call::Hook(h) => encode(self.plugin.hook(&host, h)),
-            Call::Surface(c) => encode(self.plugin.surface(&host, c).map(|state| UiRenderOut { state })),
+            Call::Surface(c) => encode(
+                self.plugin
+                    .surface(&host, c)
+                    .map(|state| UiRenderOut { state }),
+            ),
             Call::Analyze(a) => encode(self.plugin.analyzer(&host, *a)),
             Call::File(f) => {
                 let floor = host.has_feature(TX_FLOOR.id().as_str());

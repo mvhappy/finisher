@@ -4,7 +4,7 @@
 //    (8I Task 11a: `PLUGIN_NOT_ENABLED_FOR_PROJECT {by}`, fc §4.6), and the surface is one of
 //    its status items or panes (`UI_SURFACE_UNKNOWN`), read from its stored manifest (kept per
 //    version and tree hash; a `--plugin-dir` row is read live). A surface without `state` (its
-//    content is host context alone), or a plugin with no code, answers `{state: null}`: no
+//    content is host context alone), or a plugin with no code, answers `{}` (no document): no
 //    process starts and nothing is journaled;
 // 2. the branch resolves to its id; the render's `context` is the surface's declared `dependsOn`
 //    host-context paths only, `project.id` and `branch.id` the host's (`pluginUiRenderContext`):
@@ -19,7 +19,9 @@
 //    replaced gets its answer (Decision 6). Another surface or viewer is not held;
 // 5. the job is cancelled at `UI_RENDER_TIMEOUT_S` from its submit (`PLUGIN_TIMEOUT {name,
 //    surface, timeoutS}`); its state is checked against the surface's `state` schema and 64 KiB
-//    (`UI_STATE_INVALID {plugin, surface, problems}`), never kept when it fails;
+//    (`UI_STATE_INVALID {plugin, surface, problems}`), never kept when it fails; the answer is
+//    the document as JSON text (`{documentJson}`: the plugin's own shape, which the output
+//    conventions cannot type as a value);
 // 6. each render job's outcome reaches `onRender` (the journal's `plugin.ui` row: the surface,
 //    hashed by the journal, never the context or the state).
 // The kind never reaches the network (`EGRESS_DENIED {reason: surfaceJob}`, `host/egress.ts`).
@@ -34,6 +36,7 @@ import { authorityKey } from "../host/authority.ts";
 import { asError } from "../host/command-run.ts";
 import { principalClass } from "../host/keys.ts";
 import type { Invoker } from "../host/rights.ts";
+import { whatItIs } from "../provenance.ts";
 import type { InstalledFull } from "../tables.ts";
 import type { ReadUi } from "./contributions.ts";
 import { makeUiStates, stateKey, type UiStateKeyParts, type UiStates, viewerKey } from "./state.ts";
@@ -116,7 +119,8 @@ export function makeUiRender(d: UiRenderDeps) {
   const uiOf = (row: InstalledFull): Effect.Effect<UiContributions | undefined, FinError> =>
     Effect.tryPromise({
       try: () => {
-        if (row.source === "dev") return d.readUi(row);
+        // A developer plugin's files are edited in place under one version: read live.
+        if (!whatItIs.hasStoreFolder(row)) return d.readUi(row);
         const k = `${row.id}@${row.version}#${row.treeHash}`;
         let p = uis.get(k);
         if (p === undefined) {
@@ -263,15 +267,15 @@ export function makeUiRender(d: UiRenderDeps) {
       const surface = surfaceOf(yield* uiOf(row), req.surface);
       if (surface === undefined) return yield* Effect.fail(finError("UI_SURFACE_UNKNOWN", `${req.plugin} has no surface ${req.surface}`, { plugin: req.plugin, surface: req.surface }));
       // Host context alone: nothing to render.
-      if (surface.state == null || row.kind !== "code") return { state: null };
+      if (surface.state == null || row.kind !== "code") return {};
       const branch = yield* d.projects.resolveBranch(req.projectId, req.branch ?? "main");
       const context = yield* Effect.try({ try: () => pluginUiRenderContext(surface.dependsOn, req.context ?? {}, req.projectId, branch), catch: toFinError });
       const rights = d.host.rightsOf(invokerOf(principal), d.grants(row.id));
       const parts: UiStateKeyParts = { plugin: row.id, version: row.version, surface: req.surface, authority: authorityOf(rights), project: req.projectId, branch };
       const key = stateKey(parts, context);
-      if (states.has(key)) return { state: states.get(key) };
+      if (states.has(key)) return { documentJson: JSON.stringify(states.get(key)) };
       const r = yield* Effect.promise(() => schedule({ principal, row, surface, rights, parts, context, key }));
-      return r.ok ? { state: r.state } : yield* Effect.fail(r.error);
+      return r.ok ? { documentJson: JSON.stringify(r.state) } : yield* Effect.fail(r.error);
     });
 
   return { render, keyOf, states };

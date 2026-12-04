@@ -32,8 +32,8 @@ pub mod log;
 pub mod media;
 pub mod plugin;
 pub mod plugin_file;
-pub mod plugin_ui;
 pub mod plugin_runtime;
+pub mod plugin_ui;
 pub mod reserved;
 pub mod review;
 pub mod sandbox;
@@ -73,11 +73,11 @@ pub use plugin::{
     RiskName, log2_bucket,
 };
 pub use plugin_file::{PluginFileDirection, PluginFileEvent, PluginFileOutcome};
-pub use plugin_ui::{PluginUiEvent, PluginUiOutcome};
 pub use plugin_runtime::{
     ArgsOmitted, MAX_COMMAND_ARGS_BYTES, PluginCommand, PluginCommandOutcome, PluginEgressStats,
     PluginExit, PluginExitReason, PluginKeys, PluginMethodStats, PluginStats, plugin_payloads,
 };
+pub use plugin_ui::{PluginUiEvent, PluginUiOutcome};
 pub use reserved::{PreviewStats, RenderSample, UiAction};
 pub use review::{
     MAX_VERDICT_TX_IDS, ReviewItemKind, ReviewVerdict, ReviewVerdictIn, Verdict, VerdictBy,

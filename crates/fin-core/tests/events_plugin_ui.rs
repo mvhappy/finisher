@@ -35,7 +35,11 @@ fn plugin_ui_registered_v1() {
     assert!(!spec.reserved && !spec.training_only);
     assert_eq!(spec.sources, &[Source::Finisherd]);
     let schema = (spec.schema)();
-    assert_eq!(schema["properties"]["surface"]["$ref"], json!("#/$defs/Hashed"), "{schema}");
+    assert_eq!(
+        schema["properties"]["surface"]["$ref"],
+        json!("#/$defs/Hashed"),
+        "{schema}"
+    );
     assert_eq!(
         schema["$defs"]["PluginUiOutcome"]["enum"],
         json!(["ok", "invalid", "timeout", "failed"])
@@ -49,7 +53,10 @@ fn plugin_ui_registered_v1() {
     });
     let v = serde_json::to_value(&sample).unwrap();
     assert_eq!(decode_payload(spec, &v).unwrap(), sample);
-    assert_eq!(validate_payload(spec, &v, &key, &ScrubCtx::default()).unwrap(), sample);
+    assert_eq!(
+        validate_payload(spec, &v, &key, &ScrubCtx::default()).unwrap(),
+        sample
+    );
 }
 
 #[test]
@@ -71,7 +78,13 @@ fn plugin_ui_row_hashes_surface_and_keeps_no_state() {
     assert_eq!(e.surface, hash("@acme/looks/takes").unwrap());
     assert_eq!(e.outcome, PluginUiOutcome::Ok);
     let text = serde_json::to_string(&ps[0]).unwrap();
-    for leaked in ["takes", "client-secret", "selection", "rows", "finisher/looks"] {
+    for leaked in [
+        "takes",
+        "client-secret",
+        "selection",
+        "rows",
+        "finisher/looks",
+    ] {
         assert!(!text.contains(leaked), "{leaked} in {text}");
     }
     // A bundled plugin is named in the clear; its surface is still hashed.
@@ -79,11 +92,31 @@ fn plugin_ui_row_hashes_surface_and_keeps_no_state() {
     let AnyPayload::PluginUi(b) = &b[0] else {
         panic!("expected PluginUi");
     };
-    assert_eq!(serde_json::to_value(&b.plugin).unwrap(), json!({ "bundled": "finisher/formats" }));
+    assert_eq!(
+        serde_json::to_value(&b.plugin).unwrap(),
+        json!({ "bundled": "finisher/formats" })
+    );
     assert_eq!(b.surface, hash("@finisher/formats/takes").unwrap());
     // The journal off: nothing.
-    let off = PluginKeys { hash: &none, id_ref: &|_| None, training: false };
-    assert!(plugin_payloads("plugin.ui", 1, "@acme/looks", raw, &off).unwrap().is_empty());
+    let off = PluginKeys {
+        hash: &none,
+        id_ref: &|_| None,
+        training: false,
+    };
+    assert!(
+        plugin_payloads("plugin.ui", 1, "@acme/looks", raw, &off)
+            .unwrap()
+            .is_empty()
+    );
     // A surface that is not a string is refused.
-    assert!(plugin_payloads("plugin.ui", 1, "@acme/looks", json!({ "surface": 3, "outcome": "ok", "micros": 1 }), &ON).is_err());
+    assert!(
+        plugin_payloads(
+            "plugin.ui",
+            1,
+            "@acme/looks",
+            json!({ "surface": 3, "outcome": "ok", "micros": 1 }),
+            &ON
+        )
+        .is_err()
+    );
 }

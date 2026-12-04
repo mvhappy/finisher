@@ -18,8 +18,8 @@ use serde_json::{Map, Value, json};
 /// `{ok: true}` or `{ok: false, problems}` for `state_json` against `schema_json`; `Err` when
 /// either is no JSON or the schema does not compile (the manifest validated it, so a host bug).
 pub fn state_check(schema_json: &str, state_json: &str) -> Result<Value, String> {
-    let schema: Value =
-        serde_json::from_str(schema_json).map_err(|e| format!("the state schema is no JSON: {e}"))?;
+    let schema: Value = serde_json::from_str(schema_json)
+        .map_err(|e| format!("the state schema is no JSON: {e}"))?;
     let state: Value =
         serde_json::from_str(state_json).map_err(|e| format!("the state is no JSON: {e}"))?;
     let compiled = CompiledArgs::new(&SchemaSubset::new(schema))
@@ -38,9 +38,10 @@ pub fn render_context(
     project: &str,
     branch: &str,
 ) -> Result<String, String> {
-    let depends: Vec<String> =
-        serde_json::from_str(depends_json).map_err(|e| format!("dependsOn is no list of paths: {e}"))?;
+    let depends: Vec<String> = serde_json::from_str(depends_json)
+        .map_err(|e| format!("dependsOn is no list of paths: {e}"))?;
     let client: Map<String, Value> = serde_json::from_str(client_json)
         .map_err(|e| format!("the client's context is no object: {e}"))?;
-    serde_json::to_string(&context_of(&depends, &client, project, branch)).map_err(|e| e.to_string())
+    serde_json::to_string(&context_of(&depends, &client, project, branch))
+        .map_err(|e| e.to_string())
 }

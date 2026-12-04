@@ -70,13 +70,13 @@ pub use hook::{
     PluginHookRequest, ReplyTooLarge,
 };
 pub use rights::{JobRights, PluginScope, Reach, ReachAll, RightsBranch, RightsPrincipal};
-pub use ui::{
-    PluginUiRenderRequest, PluginUiRenderResult, UI_KIND, UI_KIND_VERSION, UI_RENDER_GAP_MS,
-    UI_RENDER_TIMEOUT_S, UiRender, UiRenderOut, render_context,
-};
 pub use rpc::{
     CommandDeprecated, CommandOutcome, PluginCommandInfo, PluginCommandList,
     PluginCommandRunRequest, PluginCommandRunResult, SeenGeneration, SpilledData,
+};
+pub use ui::{
+    PluginUiRenderRequest, PluginUiRenderResult, UI_KIND, UI_KIND_VERSION, UI_RENDER_GAP_MS,
+    UI_RENDER_TIMEOUT_S, UiRender, UiRenderOut, render_context,
 };
 
 /// The job kind of a command run (Decision 7).

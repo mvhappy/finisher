@@ -42,7 +42,10 @@ impl SurfaceCall {
     pub fn unknown(&self) -> PluginError {
         protocol(
             "unknownSurface",
-            format!("the plugin does not implement the surface {:?}", self.surface),
+            format!(
+                "the plugin does not implement the surface {:?}",
+                self.surface
+            ),
         )
         .with("surface", self.surface.clone())
     }

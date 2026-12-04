@@ -64,12 +64,16 @@ pub struct PluginUiRenderRequest {
     pub context: Option<Map<String, Value>>,
 }
 
-/// The answer: the state document, `null` for a surface that declares no `state` (its content is
-/// host context alone, and no plugin process runs for it).
+/// The answer: the state document as its JSON text (`documentJson`), absent for a surface that
+/// declares no `state` (its content is host context alone, and no plugin process runs for it).
+/// The document is the plugin's own shape (its surface's `state` schema, an object, at most
+/// 64 KiB), which the output conventions cannot type as a value, so it travels as text the
+/// client parses.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PluginUiRenderResult {
-    pub state: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document_json: Option<String>,
 }
 
 /// The `context` of a render of a surface that declares `depends_on`: each declared path that is

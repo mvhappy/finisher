@@ -15625,14 +15625,17 @@ export interface PluginUiRenderRequest {
   surface: string;
 }
 /**
- * The answer: the state document, `null` for a surface that declares no `state` (its content is
- * host context alone, and no plugin process runs for it).
+ * The answer: the state document as its JSON text (`documentJson`), absent for a surface that
+ * declares no `state` (its content is host context alone, and no plugin process runs for it).
+ * The document is the plugin's own shape (its surface's `state` schema, an object, at most
+ * 64 KiB), which the output conventions cannot type as a value, so it travels as text the
+ * client parses.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "PluginUiRenderResult".
  */
 export interface PluginUiRenderResult {
-  state: unknown;
+  documentJson?: string;
 }
 /**
  * What the preflight decides from (Decision 9).
