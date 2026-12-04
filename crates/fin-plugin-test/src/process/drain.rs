@@ -11,8 +11,10 @@
 //! deadline has passed nothing more is delivered by that call. An item received across it is
 //! kept ([`Drain`]'s one pending slot) and delivered first by the next call; whatever is queued
 //! stays queued, in order, behind it. A deadline that comes after the exit reports the end
-//! provisionally ([`Next::Exited`]). A reader that has finished has a finite queue, so the grace
-//! does not cut it off: a later call drains it.
+//! provisionally ([`Next::Exited`]). The grace is a cutoff in the same way: an item received
+//! after it (the clock read after the receive) is not delivered while the reader is still
+//! blocked; it is kept and the output reported ended. A reader that has finished has a finite
+//! queue, so the grace does not cut it off: a later call drains it, a kept item first.
 
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
@@ -45,9 +47,10 @@ pub(crate) struct Drain<T> {
     /// When the process's exit was first seen (the clock read right after the poll that saw
     /// it); it bounds every later call by [`EXIT_GRACE`].
     pub exit_seen: Option<Instant>,
-    /// An item received after its call's deadline: never delivered by that call, delivered
-    /// first by the next.
-    pending: Option<T>,
+    /// An item received after its call's deadline or after the grace, and whether it came after
+    /// the grace: never delivered by that call, delivered first by the next (one received after
+    /// the grace only once the reader has finished).
+    pending: Option<(T, bool)>,
 }
 
 impl<T> Drain<T> {
@@ -89,8 +92,10 @@ impl<T> Drain<T> {
             let now = clock();
             let done = reader_done();
             let grace_end = self.exit_seen.filter(|_| !done).map(|t| t + EXIT_GRACE);
-            // A pending item is delivered before the end, so it is never lost to it.
-            if self.pending.is_none() && grace_end.is_some_and(|g| now >= g) {
+            // A pending item received within the grace is delivered before the end, so it is
+            // never lost to it; one received after the grace is past the end.
+            let pending_in_grace = self.pending.as_ref().is_some_and(|(_, late)| !late);
+            if !pending_in_grace && grace_end.is_some_and(|g| now >= g) {
                 return Next::Ended;
             }
             if now >= deadline {
@@ -101,7 +106,7 @@ impl<T> Drain<T> {
                     Next::TimedOut
                 };
             }
-            if let Some(item) = self.pending.take() {
+            if let Some((item, _)) = self.pending.take() {
                 return Next::Item(item);
             }
             let mut until = deadline.min(now + POLL);
@@ -110,10 +115,12 @@ impl<T> Drain<T> {
             }
             match rx.recv_timeout(until.saturating_duration_since(now)) {
                 Ok(item) => {
-                    if clock() >= deadline {
-                        // Received across the cutoff: kept for the next call, ahead of the
-                        // queue; the loop's top then answers the deadline.
-                        self.pending = Some(item);
+                    let at = clock();
+                    let late = grace_end.is_some_and(|g| at >= g);
+                    if late || at >= deadline {
+                        // Received across a cutoff: kept for the next call, ahead of the queue;
+                        // the loop's top then answers the grace or the deadline.
+                        self.pending = Some((item, late));
                         continue;
                     }
                     return Next::Item(item);
@@ -381,19 +388,20 @@ mod tests {
         assert_eq!(d.next(&rx, far(), || true, not_done), Next::Item(1));
     }
 
-    /// A clock that reads `base` until the receive, then past `deadline`: the receive
-    /// returns an item after the deadline, deterministically.
-    fn crossing_clock(base: Instant, deadline: Instant) -> impl FnMut() -> Instant {
+    /// A clock that reads `base` until the receive, then `later`: the receive returns an item
+    /// at `later`, deterministically.
+    fn stepped_clock(base: Instant, later: Instant) -> impl FnMut() -> Instant {
         let mut calls = 0;
         move || {
             calls += 1;
             // Call 1: the loop's top; call 2: right after the receive.
-            if calls == 1 {
-                base
-            } else {
-                deadline + Duration::from_millis(1)
-            }
+            if calls == 1 { base } else { later }
         }
+    }
+
+    /// A clock that reads `base` until the receive, then just past `deadline`.
+    fn crossing_clock(base: Instant, deadline: Instant) -> impl FnMut() -> Instant {
+        stepped_clock(base, deadline + Duration::from_millis(1))
     }
 
     /// An item received across the deadline is not delivered by that call: it is kept and
@@ -425,8 +433,9 @@ mod tests {
         assert_eq!(d.next(&rx, far(), || false, not_done), Next::Ended);
     }
 
-    /// After the exit, an item received across the deadline answers `Exited`; once the grace
-    /// has passed the pending item is still delivered (in order) before the end.
+    /// After the exit, an item received across the deadline (within the grace) answers
+    /// `Exited`; once the grace has passed the pending item is still delivered (in order)
+    /// before the end.
     #[test]
     fn a_pending_item_comes_before_the_end() {
         let (tx, rx) = mpsc::channel();
@@ -434,7 +443,7 @@ mod tests {
         tx.send(2u32).unwrap();
         let mut d = Drain::new();
         let base = Instant::now();
-        let deadline = base + Duration::from_secs(30);
+        let deadline = base + Duration::from_millis(100);
         d.exit_seen = Some(base);
         let clock = crossing_clock(base, deadline);
         assert_eq!(
@@ -451,5 +460,36 @@ mod tests {
         // The reader is blocked and the grace has passed: queued items are cut off.
         assert_eq!(d.next(&rx, far(), || true, not_done), Next::Ended);
         drop(tx);
+    }
+
+    /// Codex's repro: the exit was seen at `base`, the reader is still blocked, one item is
+    /// queued, the deadline is 2 s away and the receive returns at `base` + 501 ms, past the
+    /// 500 ms grace. The item is not delivered: the call answers the end and keeps it, and it
+    /// comes first only once the reader has finished.
+    #[test]
+    fn an_item_received_after_the_grace_is_not_delivered() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(1u32).unwrap();
+        let mut d = Drain::new();
+        let base = Instant::now();
+        d.exit_seen = Some(base);
+        let deadline = base + Duration::from_secs(2);
+        let clock = stepped_clock(base, base + EXIT_GRACE + Duration::from_millis(1));
+        assert_eq!(
+            d.next_at(clock, &rx, deadline, || true, not_done),
+            Next::Ended
+        );
+        assert!(d.pending.is_some(), "the late item was not kept");
+        // Still past the grace (on the real clock too) with the reader blocked: still the end.
+        d.exit_seen = base.checked_sub(EXIT_GRACE * 4);
+        assert!(
+            d.exit_seen.is_some(),
+            "the clock starts too late for this test"
+        );
+        assert_eq!(d.next(&rx, far(), || true, not_done), Next::Ended);
+        // The reader has finished: its queue, the kept item first, is drained.
+        drop(tx);
+        assert_eq!(d.next(&rx, far(), || true, || true), Next::Item(1));
+        assert_eq!(d.next(&rx, far(), || true, || true), Next::Ended);
     }
 }

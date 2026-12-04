@@ -209,7 +209,8 @@ pub struct PluginProcess {
     writer_tx: Option<SyncSender<Vec<u8>>>,
     writer_dead: Arc<AtomicBool>,
     seq: u64,
-    rx: Receiver<Event>,
+    /// Each event with when the reader read it from stdout.
+    rx: Receiver<(Event, Instant)>,
     /// The stdout reader has finished: its last event is queued or on its way.
     reader_done: Arc<AtomicBool>,
     stderr: Arc<Mutex<Vec<String>>>,
@@ -219,7 +220,7 @@ pub struct PluginProcess {
     ended: bool,
     /// Its reading between calls: when its exit was first seen, and an event received past a
     /// call's deadline ([`Drain`]).
-    drain: Drain<Event>,
+    drain: Drain<(Event, Instant)>,
 }
 
 impl PluginProcess {
@@ -352,8 +353,16 @@ impl PluginProcess {
     /// the next call), and a process that has exited by then answers [`Event::Exited`], which
     /// is provisional: a later call still reads what is queued or still to come. After `Eof` or [`Event::Bad`], every call answers `Eof`.
     pub fn recv(&mut self, deadline: Instant) -> Option<Event> {
+        self.recv_stamped(deadline).map(|(e, _)| e)
+    }
+
+    /// [`PluginProcess::recv`] with when the event was received: when the reader read it from
+    /// stdout (however long it then waited in the queue), or when the end was reported for
+    /// [`Event::Eof`] after the grace and [`Event::Exited`]. A job's verdict counts only what
+    /// was received by its cutoff.
+    pub fn recv_stamped(&mut self, deadline: Instant) -> Option<(Event, Instant)> {
         if self.ended {
-            return Some(Event::Eof);
+            return Some((Event::Eof, Instant::now()));
         }
         loop {
             let tree = &mut self.tree;
@@ -365,18 +374,18 @@ impl PluginProcess {
                 || done.load(Ordering::Acquire),
             );
             match next {
-                Next::Item(Event::Msg(WorkerMsg::Alive {})) => continue,
-                Next::Item(e) => {
+                Next::Item((Event::Msg(WorkerMsg::Alive {}), _)) => continue,
+                Next::Item((e, at)) => {
                     if matches!(e, Event::Eof | Event::Bad(_)) {
                         self.ended = true;
                     }
-                    return Some(e);
+                    return Some((e, at));
                 }
                 Next::Ended => {
                     self.ended = true;
-                    return Some(Event::Eof);
+                    return Some((Event::Eof, Instant::now()));
                 }
-                Next::Exited => return Some(Event::Exited),
+                Next::Exited => return Some((Event::Exited, Instant::now())),
                 Next::TimedOut => return None,
             }
         }
@@ -480,7 +489,12 @@ fn write_worker(mut stdin: ChildStdin, rx: Receiver<Vec<u8>>, dead: &AtomicBool)
 
 /// Decodes stdout into events; `done` is set just before the last one (EOF or a bad line) is
 /// sent.
-fn read_worker(stdout: impl Read, tx: &mpsc::Sender<Event>, done: &AtomicBool, delay: Duration) {
+fn read_worker(
+    stdout: impl Read,
+    tx: &mpsc::Sender<(Event, Instant)>,
+    done: &AtomicBool,
+    delay: Duration,
+) {
     let mut r = BufReader::new(stdout);
     let mut buf = Vec::new();
     let mut seq = 1;
@@ -506,6 +520,8 @@ fn read_worker(stdout: impl Read, tx: &mpsc::Sender<Event>, done: &AtomicBool, d
             Ok(Line::TooLong { len }) => Event::Bad(format!("a line of {len} bytes, over 1 MiB")),
             Ok(Line::Eof) | Err(_) => Event::Eof,
         };
+        // Received when read: a delay before it is passed on (a descheduled reader) is not.
+        let at = Instant::now();
         seq += 1;
         if !delay.is_zero() {
             std::thread::sleep(delay);
@@ -514,7 +530,7 @@ fn read_worker(stdout: impl Read, tx: &mpsc::Sender<Event>, done: &AtomicBool, d
         if last {
             done.store(true, Ordering::Release);
         }
-        if tx.send(event).is_err() || last {
+        if tx.send((event, at)).is_err() || last {
             return;
         }
     }

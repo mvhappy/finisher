@@ -87,17 +87,9 @@ fn native_ui_plugin(dir: &Path, sh: &str, cmd: &str) -> PathBuf {
 #[test]
 fn a_result_queued_across_the_cancel_checkpoint_is_recorded() {
     let value = json!({ "state": { "ok": true } });
-    let line = fin_jobs::codec::encode(
-        1,
-        &WorkerMsg::Result {
-            job: "j1".into(),
-            value: value.clone(),
-        },
-    )
-    .unwrap();
-    let line = String::from_utf8(line).unwrap();
+    let line = result_line(&value);
     let pkg = tempfile::TempDir::new().unwrap();
-    let exe = result_then_exit(pkg.path(), line.trim_end());
+    let exe = result_then_exit(pkg.path(), &line);
     let run = run_ui_job(
         pkg.path(),
         &exe,
@@ -110,6 +102,19 @@ fn a_result_queued_across_the_cancel_checkpoint_is_recorded() {
     // The checkpoint came first: the cancel was sent before the result was read.
     assert!(run.after_cancel_ms.is_some(), "{run:?}");
     assert!(!run.cancel_ignored, "{run:?}");
+}
+
+/// The first job's (`j1`) `result` carrying `value`, as one envelope line without its newline.
+fn result_line(value: &Value) -> String {
+    let line = fin_jobs::codec::encode(
+        1,
+        &WorkerMsg::Result {
+            job: "j1".into(),
+            value: value.clone(),
+        },
+    )
+    .unwrap();
+    String::from_utf8(line).unwrap().trim_end().to_owned()
 }
 
 /// Loads the plugin in `pkg`, starts `exe` through a [`ProcessTree`] (its reader holding each
@@ -232,4 +237,87 @@ fn a_crash_before_the_cancel_limit_is_not_an_ignored_cancel() {
     assert_eq!(run.ended, Ended::Crashed(Some(7)), "{run:?}");
     assert!(!run.cancel_ignored, "{run:?}");
     assert!(run.after_cancel_ms.is_some(), "{run:?}");
+}
+
+/// Codex's repro: the worker exits 7 well before the 300 ms deadline while a descendant holds
+/// its stdout, and the descendant writes the first valid `result` at about 450 ms, after the
+/// deadline but inside the exit grace. The drain reads it, but it came after the cutoff: the
+/// verdict is the crash.
+#[cfg(unix)]
+#[test]
+fn a_result_after_the_deadline_does_not_turn_a_crash_into_a_result() {
+    let pkg = tempfile::TempDir::new().unwrap();
+    let ready = pkg.path().join("ready");
+    let line = result_line(&json!({ "state": { "ok": true } }));
+    let script = format!(
+        "touch '{}'\nread start\n(sleep 0.45; echo '{line}') &\nsleep 0.1\nexit 7\n",
+        ready.display()
+    );
+    let exe = native_ui_plugin(pkg.path(), &script, "");
+    let run = run_ui_job(
+        pkg.path(),
+        &exe,
+        Duration::ZERO,
+        Duration::from_millis(300),
+        false,
+        Some(&ready),
+    );
+    assert_eq!(run.ended, Ended::Crashed(Some(7)), "{run:?}");
+    assert!(!run.cancel_ignored, "{run:?}");
+}
+
+/// The same past a cancel's limit: the worker ignores the cancel and exits 7 at about 2 s,
+/// inside the limit ([`CANCEL_LIMIT`] after the cancel at [`CANCEL_AFTER`]), and a descendant
+/// writes a `result` at about 2.35 s, after the limit but inside the exit grace. The expired
+/// cancel window is not reopened: the verdict is the crash.
+#[cfg(unix)]
+#[test]
+fn a_result_after_the_cancel_limit_does_not_turn_a_crash_into_a_result() {
+    let pkg = tempfile::TempDir::new().unwrap();
+    let ready = pkg.path().join("ready");
+    let line = result_line(&json!({ "state": { "ok": true } }));
+    let script = format!(
+        "touch '{}'\nread start\n(sleep 2.35; echo '{line}') &\nsleep 2\nexit 7\n",
+        ready.display()
+    );
+    let exe = native_ui_plugin(pkg.path(), &script, "");
+    let run = run_ui_job(
+        pkg.path(),
+        &exe,
+        Duration::ZERO,
+        Duration::from_secs(10),
+        true,
+        Some(&ready),
+    );
+    assert_eq!(run.ended, Ended::Crashed(Some(7)), "{run:?}");
+    assert!(!run.cancel_ignored, "{run:?}");
+    assert!(run.after_cancel_ms.is_some(), "{run:?}");
+}
+
+/// A `result` the worker wrote right before it exited, read from stdout before the 200 ms
+/// deadline, but passed on by the reader only after it (held [`READER_DELAY`], 350 ms) during
+/// the post-exit drain: it was received by the cutoff, so it is the verdict.
+#[cfg(unix)]
+#[test]
+fn a_result_received_before_the_deadline_counts_when_drained_after_it() {
+    let pkg = tempfile::TempDir::new().unwrap();
+    let ready = pkg.path().join("ready");
+    let value = json!({ "state": { "ok": true } });
+    let line = result_line(&value);
+    let script = format!(
+        "touch '{}'\nread start\necho '{line}'\nexit 0\n",
+        ready.display()
+    );
+    let exe = native_ui_plugin(pkg.path(), &script, "");
+    let run = run_ui_job(
+        pkg.path(),
+        &exe,
+        READER_DELAY,
+        Duration::from_millis(200),
+        false,
+        Some(&ready),
+    );
+    assert_eq!(run.ended, Ended::Result(value), "{run:?}");
+    // Recorded past the deadline: the result came through the drain.
+    assert!(run.ms >= 200, "{run:?}");
 }

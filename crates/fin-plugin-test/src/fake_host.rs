@@ -414,8 +414,9 @@ impl<'a> FakeHost<'a> {
         };
         // Set when a hard limit (the deadline, or the cancel's) passes after the process's exit
         // was already seen: the process did not outlast the limit, so the verdict is its exit's
-        // (`PLUGIN_CRASHED`, or what its output still delivers), never a timeout. Its output is
-        // read on to its end, for at most [`CANCEL_LIMIT`] more.
+        // (`PLUGIN_CRASHED`, or what its output had delivered by the limit), never a timeout. Its
+        // output is read on to its end, for at most [`CANCEL_LIMIT`] more, but what is received
+        // after the limit never changes the verdict.
         let mut exit_drain: Option<Instant> = None;
         let result = loop {
             let now = Instant::now();
@@ -452,8 +453,17 @@ impl<'a> FakeHost<'a> {
                 (None, None, Some(c)) => c.min(deadline),
                 (None, None, None) => deadline,
             };
-            let event = p.recv(until);
+            let event = p.recv_stamped(until);
             let now = Instant::now();
+            // The verdict's cutoff: the job's deadline, or the cancel's limit once one is sent.
+            // A message received after it (a descendant writing on the inherited stdout during
+            // the drain) is read and dropped; only the output's end still counts, as the crash.
+            // One received by it counts however late the drain passes it on.
+            let cutoff = cancelled.map_or(deadline, |c| c + CANCEL_LIMIT);
+            let event = match event {
+                Some((e, at)) if at > cutoff && e != Event::Eof => None,
+                other => other.map(|(e, _)| e),
+            };
             match event {
                 // Nothing by `until`, or a provisional end (the process exited, its output not
                 // yet): a checkpoint, never the job's end. The loop checks the cancel and the
