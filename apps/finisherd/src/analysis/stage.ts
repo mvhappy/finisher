@@ -32,6 +32,9 @@
 //   choice, and on the periodic sync (so `autoFetch` switched on is seen).
 // - **The model set**: every enabled plugin's models are registered as all its analyzers name
 //   them, staged or not (registering replaces the plugin's set), so the picker lists them.
+// - **The offer** (8I Task 11c review): a plugin the server-wide offer refuses (`managed`'s
+//   `forbid.plugins`, or `forbid.kinds` naming `analyzers`) has no stage, and a stage registered
+//   before the refusal submits no job (`params` asks again); the periodic sync unregisters it.
 // - **A stage refused** by `registerStage` (a cycle, too many dependencies) is logged once per
 //   version and left out; the others register.
 // - **The `transcripts` catalog extension** (`catalog-ext.ts`), registered here: a transcript
@@ -55,7 +58,7 @@ import { installedBy } from "../plugins/provenance.ts";
 import type { AnalysesService } from "./api.ts";
 import { TRANSCRIPTS_EXTENSION, TRANSCRIPTS_MODULE, transcriptSpans } from "./catalog-ext.ts";
 import { dropTranscripts, recoverTranscripts, writeTranscript } from "./catalog-write.ts";
-import { type AnalyzerRow, analyzersFor } from "./choose.ts";
+import { type AnalyzerRow, analyzerRefusal, analyzersFor } from "./choose.ts";
 import type { OrtRuntime } from "./ort.ts";
 import { stageSelection } from "./model-choice.ts";
 import { resolveAnalyzerParams } from "./params.ts";
@@ -100,6 +103,8 @@ export interface AnalysisStageDeps {
   readonly plugins: { readonly onChange: (f: () => void) => () => void };
   /** The analyzers (default: `analyzersFor(undefined)`, a library file's). */
   readonly analyzers?: () => ReadonlyArray<AnalyzerRow>;
+  /** Why a plugin's analyzer may not run without a project now (default: `analyzerRefusal(undefined)`). */
+  readonly refused?: () => Effect.Effect<(pluginId: string) => FinError | undefined, FinError>;
   /** The periodic sync, ms (0: none; default `STAGE_SYNC_MS`). */
   readonly syncEveryMs?: number;
   readonly log?: (message: string) => void;
@@ -156,6 +161,7 @@ interface Live {
 export function makeAnalysisStages(d: AnalysisStageDeps): AnalysisStages {
   const log = d.log ?? (() => {});
   const analyzers = d.analyzers ?? (() => analyzersFor(undefined));
+  const refusedNow = d.refused ?? (() => analyzerRefusal(undefined));
   const live = new Map<string, Live>();
   /** Stages whose models were asked for since their last trigger. */
   const asked = new Set<string>();
@@ -209,6 +215,9 @@ export function makeAnalysisStages(d: AnalysisStageDeps): AnalysisStages {
       maxInFlight: 1,
       priority: "background",
       params: async (files) => {
+        // Forbidden since it was registered (`managed`): no job, until the next sync unregisters it.
+        const why = (await Effect.runPromise(refusedNow()))(row.plugin.id);
+        if (why !== undefined) throw why;
         const made = await runOf(files[0]!.fp);
         if (made === undefined) throw finError("ANALYSIS_FAILED", "the file has no current pcm16m feed", { stage: "feed", reason: "feedMissing" });
         return made.params;
@@ -248,7 +257,14 @@ export function makeAnalysisStages(d: AnalysisStageDeps): AnalysisStages {
 
   const once = async (): Promise<void> => {
     const all = analyzers();
-    const rows = all.filter((r) => r.contribution.stage?.library === true);
+    // The server-wide offer (`managed`'s `forbid.plugins` and `forbid.kinds: analyzers`): a refused
+    // plugin's analyzer has no stage. An offer that cannot be read changes nothing this sync.
+    const offer = await Effect.runPromise(Effect.result(refusedNow()));
+    if (offer._tag === "Failure") {
+      log(`finisherd: analysis: stages not synced: the offer is unreadable: ${offer.failure.code}`);
+      return;
+    }
+    const rows = all.filter((r) => r.contribution.stage?.library === true && offer.success(r.plugin.id) === undefined);
     const wanted = new Map(rows.map((r) => [stageNameOf(r.plugin.id, r.contribution.id), r] as const));
     // A library attached since the last sync is a fetch trigger.
     const now = new Set(d.libraries.list().map((l) => l.id));

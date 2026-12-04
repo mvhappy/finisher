@@ -2,6 +2,7 @@
 // answers, as a handler module over the server's one context (#230). `preview-rpc.ts` and
 // `asset-file-rpc.ts` beside it answer the rest of that contract's tags.
 import { testHooks } from "@finisher/fin-node";
+import type { FinError } from "@finisher/contracts";
 import { Effect } from "effect";
 import { mediaUrl } from "./cap-tokens.ts";
 import { listen as mediaListen } from "./listen.ts";
@@ -40,6 +41,10 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
   const serverData = admin.control.serverData;
   // #365: an agent's look answer names no file in the held folder.
   const heldRoots = serverData === undefined ? [] : heldFramesRoots(serverData);
+  // 8I Task 11c review: the plugin packs' font catalogs are synced before a fonts read, so a
+  // `fontCatalogs` kind (or plugin) `managed` forbade since the last sync is gone from it (a no-op
+  // otherwise); a replacement the font manager refuses fails the read, never serves the old set.
+  const freshFonts = <A, E>(read: Effect.Effect<A, E>): Effect.Effect<A, E | FinError> => Effect.andThen(plugins.content.syncFonts(), read);
   return handlersOf({
     // Protocol 2, beneath the project's folder for a principal with roots, `as: "matte"`, an
     // SVG checked in `media.svgCheck`'s throwaway worker and its unpinned fonts refused (`handlers-asset.ts`).
@@ -78,7 +83,7 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
       guard("media.render", admin.control.serverData === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "exports need the server's data folder", { feature: "mediaRender" })) : mediaRender({ serverData: admin.control.serverData, registry, engine, caps: () => mediaProxy?.capabilities.current(), checking: (codec) => mediaProxy?.capabilities.checking(codec) ?? [], packs: (ref) => plugins.content.templateByRef(ref, req.projectId), bare: templateNames.resolve, proxyOf: cacheProxyOf(() => mediaCache.cache), graphics: { ...(templateChecks === undefined ? {} : { templateChecks }), ...(svgChecks === undefined ? {} : { svgChecks }) }, ...refreshOf(mediaProxy), hooks: { engine: agentRuntime.hookWiring.engine, notices: agentRuntime.hookWiring.notices, sessions: agents.store } }, { owner: ownerOf(options), principal: principalOf(options) }, req, chainOf(options)?.read)),
     // 6E Task 15: `fin render --list-templates`.
     "media.templates": (req, options) => {
-      const offered = customise === undefined ? {} : { offered: (projectId: string) => Effect.map(customise.enablement.offer(projectId, { captured: chainOf(options)?.facts.projectDirs?.[projectId] }), (o) => o.offered) };
+      const offered = customise === undefined ? {} : { offered: (projectId: string | undefined) => Effect.map(customise.enablement.offer(projectId, { captured: projectId === undefined ? undefined : chainOf(options)?.facts.projectDirs?.[projectId] }), (o) => (id: string) => o.offeredKind(id, "formatTemplates")) };
       return guard("media.templates", mediaTemplates({ caps: () => mediaProxy?.capabilities.current(), packs: plugins.content.templates, names: templateNames, ...offered }, req));
     },
     // 6D Task 17: a matte asset for a video asset (a producer, then `media.matteEncode`).
@@ -100,12 +105,12 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
         "asset.reprobe",
         withMeta(options, (m) => reprobe({ ...mediaDeps, registry, capabilities: capabilitiesOf, projects, mediaProbes }, chainOf(options)?.principal, ownerOf(options), m, req)),
       ),
-    "fonts.catalog": () => guard("fonts.catalog", fonts.catalog()),
-    "fonts.status": () => guard("fonts.status", fonts.status()),
+    "fonts.catalog": () => guard("fonts.catalog", freshFonts(fonts.catalog())),
+    "fonts.status": () => guard("fonts.status", freshFonts(fonts.status())),
     // `pinned` needs the project open (its pins are the engine's): opened on demand.
     "fonts.fetch": (req) =>
-      guard("fonts.fetch", Effect.andThen(req.pinned === undefined ? Effect.void : registry.ensure(req.pinned), fonts.fetch(req))),
+      guard("fonts.fetch", freshFonts(Effect.andThen(req.pinned === undefined ? Effect.void : registry.ensure(req.pinned), fonts.fetch(req)))),
     "fonts.plan": ({ projectId, branch, ops, schemaVersion, minSchemaVersion }) =>
-      guard("fonts.plan", registry.fontsPlan(projectId, branch, ops, { schemaVersion, minSchemaVersion })),
+      guard("fonts.plan", freshFonts(registry.fontsPlan(projectId, branch, ops, { schemaVersion, minSchemaVersion }))),
   });
 };
