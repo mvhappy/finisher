@@ -366,7 +366,8 @@ disk() {
     floor=${floor:-0}
     [[ $floor =~ ^[0-9]{1,6}$ && $growth =~ ^[0-9]{1,6}$ ]] || machine "FIN_SKEW_MIN_FREE_GB ($floor) and LAND_BUILD_GROWTH_GB ($growth) must be whole GB (at most 6 digits): fix the host's settings"
     floor=$((10#$floor)) growth=$((10#$growth))
-    cg=$(( floor + growth )) gb=$(free_gb "$dir")
+    cg=$(( floor + growth ))
+    gb=$(free_gb "$dir") && [[ $gb =~ ^[0-9]+$ ]] || machine "df could not measure the free space where $dir is: the machine needs a look; the landing itself is not at fault"
     [ "$gb" -ge "$cg" ] || machine "the machine has only ${gb} GB free at the target dir, needed ${cg} for a check with client gates (the skew builds' ${floor} after the check's builds grow it by about ${growth}, LAND_BUILD_GROWTH_GB): free space on it (old target dirs, archive/ scratch); the landing itself is not at fault"
     [ "$cg" -le "$need" ] || need=$cg
   fi
