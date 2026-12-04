@@ -13,7 +13,7 @@
 - Relaunched 2026-12-04 14:35 on worker2 (no heavy builds here; no SSH key to t3code/pc-worker: use T3 children). Mac back 17:2x CET, linked full-access.
 - Running: child thread on olhapi-t3code "e child: #823 row 1 Linux" (row 1 at a3fe80231, CARGO_TARGET_DIR ~/.cache/fin-targets/lane-e there, logs ~/archive-e/823-row1/; scratch branch e-823-row1-linux, delete after). Post its table on #823.
 - Done (macOS, comment 22586, at c3eb665f5): row 1 green (fin --test all 563/563, e2e 28/28, analyzer fix c4a472812 5/5 alone, mixDigest pin passes); row 6 Mac set (zip on 22586) + Windows and Linux sets decoded on the Mac, all within T5. Mac target dir /Volumes/Storage/Projects/finisher-targets/lane-e (67 GB) kept.
-- Running: Mac child 'e child: #823 macOS row 2 + #189 recheck' (row 2 VT/SVT timing at head, #189 macOS READY recheck; posts on #823 and #189).
+- Done (macOS, 22661 + #189 22662, at f2010f5bf): row 2 VT 1080p 3.94x MISS (>= 4x; same at ca7a9f8e1, composite-bound) -> owner asked (22684, options a GPU NV12 / b overlap audio / c restate + a); VT 2160p 1.58x, SVT-AV1 3.38x pass; #189 macOS recheck all green (fin-sandbox 193/193, sandbox:suite 0 uncontrolled, e2e hooks PASS, self_sandbox_macos 11/11 + VM).
 - Row 6 owed: Linux decodes the Mac zip (t3code child after row 1); Windows decoded it: all within T5 (p3b, 22594 on #833). AV1 decodes ran dav1d everywhere (reference_render's software-first): platform AV1 decoders (VT M3+, MF AV1) unexercised; note it in the summary.
 - Asked p3b (lane-msg 22528) for the Windows cross set's originals so Linux can decode its av1-web with reference_render.
 
@@ -26,7 +26,6 @@
 
 ## Blockers/questions
 - Owed outside this Mac: Linux row 2 on a real-GPU host (Intel iGPU); row 0 on the slowest host; the D31-minimum row (no host); Windows row 2 (bench not idle); row 10 owner uploads and Safari playback; row 4 VFR/edit-listed owner fixtures and the per-frame distribution (oracle reads originals software-only); row 11 CI.
-- Recheck stale macOS rows: row 2 was measured at ca7a9f8e1 (VT 1080p 4.23× vs ≥ 4×, 6 % margin); remeasure at head if the pipeline changed.
 
 ## Last verification
 - 2026-12-04 14:21 CET: row 1 first pass (see Status). 13:10 CET: cargo test -p fin-workers --test all self_sandbox_macos:: 11/11, and 11/11 with FIN_TEST_MAC_VM=1, at d63d8ef60.
