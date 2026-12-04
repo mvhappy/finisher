@@ -1,7 +1,7 @@
 // The subtitle formats of `@example/ts-tools`' file commands (plan 8L Task 9): an SRT reader
 // and a WebVTT writer, plus the two conversions between cues and the project's caption items.
-// Pure functions with no SDK import (no host calls; `plugin.ts` answers a `SubtitleError` as the
-// plugin's error), so the SDK's unit tests run them as they are.
+// Pure functions that use no SDK code and make no host calls (`plugin.ts` answers a
+// `SubtitleError` as the plugin's error), so the SDK's unit tests run them as they are.
 import type { Op, Project } from "@finisher/core-types";
 
 /** A file or project these formats cannot take: `code` and `details` as the plugin's error. */

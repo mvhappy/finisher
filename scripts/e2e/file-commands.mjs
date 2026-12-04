@@ -34,9 +34,9 @@ const need = (cond, what) => {
   if (!cond) throw new Error(what);
 };
 
-const SRT = "1\n00:00:01,000 --> 00:00:02,000\nhello <i>world</i>\n\n2\n00:00:02,000 --> 00:00:03,000\nsecond cue\n";
-/** What `export-vtt` writes for `SRT`'s two cues (the line breaks and tags of the source are gone). */
-const VTT = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nhello world\n\n00:00:02.000 --> 00:00:03.000\nsecond cue\n";
+const SRT = "1\n00:00:01,000 --> 00:00:02,000\nhello <i>world</i>\n\n2\n00:00:02,000 --> 00:00:03,000\nsecond & 1 < 2\n";
+/** What `export-vtt` writes for `SRT`'s two cues (the source's formatting tags are gone; `&` and `<` are escaped). */
+const VTT = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nhello world\n\n00:00:02.000 --> 00:00:03.000\nsecond &amp; 1 &lt; 2\n";
 const AGENT_SRT = "1\n00:00:04,000 --> 00:00:05,000\nfrom the agent\n";
 
 /** Builds a plugin's `dist/` with its `build.mjs` and copies the package files under `work`. */
