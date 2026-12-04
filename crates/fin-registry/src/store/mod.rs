@@ -1,7 +1,7 @@
 //! The plugin store under `<server-data>/plugins/` (spec §5.1):
 //!
 //! ```text
-//! store/@<publisher>/<name>/<version>-<treeHash12>/   read-only after install
+//! store/@<publisher>/<name>/<version>-<treeHash>/     read-only after install
 //! staging/<planId>/{plan.json, pkg/}                  verified, unpacked, not yet approved
 //! data/@<publisher>/<name>/<projectId|_>/              the plugin's writable data
 //! ```
@@ -13,26 +13,36 @@
 //!
 //! Every change is renames inside `store/@<publisher>/<name>/`, so an installed directory is
 //! always whole: a commit moves its tree in as `.tmp-<planId>` and renames it into place (a
-//! directory already there is re-hashed and, if it differs, moved aside as
-//! `.tmp-old-<rand>`); a removal renames the directory to `.tmp-rm-<rand>` before deleting it.
+//! verified copy of the same tree is kept instead; a damaged one at the tree's own name is
+//! moved aside as `.tmp-old-<rand>`, see `place.rs`); a removal renames the directory to
+//! `.tmp-rm-<rand>` before deleting it. A tree is named and removed by its exact identity,
+//! `(version, full tree hash)` (`tree.rs`): two trees of one version never touch each other.
 //! `.tmp-*` directories are never installed ([`Store::installed_manifests`]) and
 //! [`Store::sweep_store`] deletes those a crash or a failed deletion left behind. Commit,
-//! remove and the sweeps of one `Store` (and its clones) run one at a time; one server owns
-//! its store (the server lock).
+//! remove and the sweeps of every `Store` on one folder in a process run one at a time; one
+//! server owns its store (the server lock).
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, SystemTime};
 
-use fin_plugin_api::{LicenceClass, MANIFEST_FILE, Manifest, PluginId, PluginKind, classify};
+use fin_plugin_api::{LicenceClass, PluginId, PluginKind, classify};
 use serde_json::json;
 
 use crate::error::RegistryError;
 use crate::package::tree_hash;
 use crate::plan::checks;
 use crate::plan::{Accept, InstallPlan, InstalledPlugin, PLAN_TTL_MS, is_plan_id, plan_digest};
+
+mod place;
+mod tree;
+
+pub use tree::{FoundTree, StoreTree, TreeHashKind};
+
+use tree::{remove_tree, set_read_only, subdirs};
 
 /// A server's plugin directories.
 #[derive(Debug, Clone)]
@@ -55,6 +65,26 @@ fn rand_suffix() -> String {
     h.finalize().to_hex()[..16].to_string()
 }
 
+/// The one lock of the store at `base` in this process: every handle [`Store::open`] makes on
+/// it shares it, so two handles never place, remove or sweep at once (one server owns its
+/// store across processes: the server lock). Keyed by the canonical path; a lock no handle
+/// holds any more is dropped.
+fn shared_lock(base: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
+    let key = fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
+    let mut locks = LOCKS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    locks.retain(|_, w| w.strong_count() > 0);
+    if let Some(lock) = locks.get(&key).and_then(Weak::upgrade) {
+        return lock;
+    }
+    let lock = Arc::new(Mutex::new(()));
+    locks.insert(key, Arc::downgrade(&lock));
+    lock
+}
+
 fn mkdirs(p: &Path) -> Result<(), RegistryError> {
     fs::create_dir_all(p).map_err(|e| RegistryError::io("mkdir", p, e))
 }
@@ -71,13 +101,14 @@ fn plan_missing(plan_id: &str) -> RegistryError {
 impl Store {
     /// The store at `base` (`<server-data>/plugins`), creating its directories.
     pub fn open(base: &Path) -> Result<Store, RegistryError> {
-        let store = Store {
+        let mut store = Store {
             base: base.to_path_buf(),
             busy: Arc::new(Mutex::new(())),
         };
         for d in [store.store_dir(), store.staging_dir(), store.data_root()] {
             mkdirs(&d)?;
         }
+        store.busy = shared_lock(base);
         Ok(store)
     }
 
@@ -189,8 +220,6 @@ impl Store {
         };
         let root = self.plugin_root(&id);
         mkdirs(&root)?;
-        let name = format!("{version}-{}", &plan.tree_hash[..12]);
-        let dest = root.join(&name);
         let moving = root.join(format!(".tmp-{plan_id}"));
         let pkg = staged.join("pkg");
         fs::rename(&pkg, &moving).map_err(|e| RegistryError::io("rename", &pkg, e))?;
@@ -204,7 +233,8 @@ impl Store {
                 "the staged files changed after the plan was made",
             ));
         }
-        self.place(&moving, &dest, &plan.tree_hash)?;
+        let placed = self.place(&root, &version, &moving, &plan.tree_hash)?;
+        let name = placed.name;
         Ok(InstalledPlugin {
             id: plan.plugin.id.clone(),
             version: plan.plugin.version.clone(),
@@ -220,61 +250,8 @@ impl Store {
             target_sha256: plan.target_sha256.clone(),
             dir: format!("store/@{}/{}/{name}", id.publisher(), id.name()),
             commands: Vec::new(),
+            created: placed.created,
         })
-    }
-
-    /// Deletes every installed copy of `id` `version`; its data too with `purge_data`.
-    /// `PLUGIN_NOT_INSTALLED` when the store has none.
-    pub fn remove(
-        &self,
-        id: &PluginId,
-        version: &semver::Version,
-        purge_data: bool,
-    ) -> Result<(), RegistryError> {
-        let _busy = self.lock();
-        let root = self.plugin_root(id);
-        let prefix = format!("{version}-");
-        let found: Vec<PathBuf> = fs::read_dir(&root)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| {
-                e.file_name()
-                    .to_str()
-                    .is_some_and(|n| n.starts_with(&prefix) && n.len() == prefix.len() + 12)
-            })
-            .map(|e| e.path())
-            .collect();
-        // A store folder that is already gone (an interrupted removal) still lets the data go
-        // when asked: a person who wants a plugin's data deleted gets it deleted.
-        if found.is_empty() && !purge_data {
-            return Err(RegistryError::new(
-                "PLUGIN_NOT_INSTALLED",
-                format!("{id} {version} is not in the store"),
-                json!({}),
-            ));
-        }
-        for dir in &found {
-            // Hidden first, so a deletion that fails half way leaves nothing that looks
-            // installed; the sweep finishes it.
-            let hidden = root.join(format!(".tmp-rm-{}", rand_suffix()));
-            fs::rename(dir, &hidden).map_err(|e| RegistryError::io("rename", dir, e))?;
-            remove_tree(&hidden);
-        }
-        if purge_data {
-            for data in [self.data_dir(id), self.legacy_data_dir(id)] {
-                if data.exists() {
-                    fs::remove_dir_all(&data).map_err(|e| RegistryError::io("remove", &data, e))?;
-                }
-            }
-        }
-        // Drop the now-empty name and publisher directories.
-        if fs::remove_dir(&root).is_ok()
-            && let Some(publisher) = root.parent()
-        {
-            let _ = fs::remove_dir(publisher);
-        }
-        Ok(())
     }
 
     /// Deletes the plan `plan_id` and its staged files (a plan nobody will approve); `false`
@@ -351,107 +328,6 @@ impl Store {
     fn lock(&self) -> MutexGuard<'_, ()> {
         self.busy.lock().unwrap_or_else(|p| p.into_inner())
     }
-
-    /// Puts the verified tree `moving` at `dest`. A directory already at `dest` stays when its
-    /// tree hash is `tree_hash`; otherwise (a file deleted or changed after install) it is
-    /// moved aside and replaced.
-    fn place(&self, moving: &Path, dest: &Path, tree_hash: &str) -> Result<(), RegistryError> {
-        if dest.exists() {
-            if tree_hash_of(dest).as_deref() == Some(tree_hash) {
-                remove_tree(moving);
-                return Ok(());
-            }
-            let root = dest.parent().unwrap_or(dest);
-            let aside = root.join(format!(".tmp-old-{}", rand_suffix()));
-            fs::rename(dest, &aside).map_err(|e| RegistryError::io("rename", dest, e))?;
-            if let Err(e) = fs::rename(moving, dest) {
-                let _ = fs::rename(&aside, dest);
-                return Err(RegistryError::io("rename", moving, e));
-            }
-            remove_tree(&aside);
-            return Ok(());
-        }
-        fs::rename(moving, dest).map_err(|e| RegistryError::io("rename", moving, e))
-    }
-
-    /// Every `store/@<publisher>/<name>/<version>-<hash12>` directory, readable manifest or
-    /// not: `(id, version, dir relative to the plugins folder)`. `finisherd` compares it with
-    /// its rows at start (orphans are removed, rows without a folder are flagged).
-    pub fn installed_dirs(&self) -> Vec<(String, String, String)> {
-        let mut out = Vec::new();
-        let name_of = |p: &Path| p.file_name().map(|f| f.to_string_lossy().into_owned());
-        for publisher in subdirs(&self.store_dir()) {
-            let Some(pubn) = name_of(&publisher).filter(|n| n.starts_with('@')) else {
-                continue;
-            };
-            for name in subdirs(&publisher) {
-                let Some(namen) = name_of(&name).filter(|n| !n.starts_with(".tmp-")) else {
-                    continue;
-                };
-                for dir in subdirs(&name) {
-                    let Some(dn) = name_of(&dir).filter(|n| !n.starts_with(".tmp-")) else {
-                        continue;
-                    };
-                    let Some((version, hash)) = dn.rsplit_once('-') else {
-                        continue;
-                    };
-                    if hash.len() != 12 {
-                        continue;
-                    }
-                    out.push((
-                        format!("{pubn}/{namen}"),
-                        version.to_string(),
-                        format!("store/{pubn}/{namen}/{dn}"),
-                    ));
-                }
-            }
-        }
-        out
-    }
-
-    /// Every installed package directory with its manifest (for the catalog-id check).
-    pub fn installed_manifests(&self) -> Vec<(PathBuf, Manifest)> {
-        Self::installed_manifests_in(&self.base)
-    }
-
-    /// Read-only scan of `<base>/store` for installed package directories and their manifests,
-    /// without creating any directories; a manifest that is a link or no file is skipped.
-    pub fn installed_manifests_in(base: &Path) -> Vec<(PathBuf, Manifest)> {
-        let mut out = Vec::new();
-        let level = |p: &Path| -> Vec<PathBuf> {
-            subdirs(p)
-                .into_iter()
-                .filter(|d| {
-                    d.file_name()
-                        .is_some_and(|f| !f.to_string_lossy().starts_with(".tmp-"))
-                })
-                .collect()
-        };
-        for publisher in level(&base.join("store")) {
-            for name in level(&publisher) {
-                for dir in level(&name) {
-                    // A manifest that is a link, or anything but a file (a FIFO would block the
-                    // scan), is never read: a store package holds no link (8K Task 7); nor one
-                    // spelt otherwise (a case alias on APFS or NTFS), as validation reads it.
-                    let path = dir.join(MANIFEST_FILE);
-                    if !fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file())
-                        || !fs::read_dir(&dir).is_ok_and(|mut entries| {
-                            entries.any(|e| e.is_ok_and(|e| e.file_name() == MANIFEST_FILE))
-                        })
-                    {
-                        continue;
-                    }
-                    let m = fs::read(&path)
-                        .ok()
-                        .and_then(|b| serde_json::from_slice::<Manifest>(&b).ok());
-                    if let Some(m) = m {
-                        out.push((dir, m));
-                    }
-                }
-            }
-        }
-        out
-    }
 }
 
 /// The plan's codec backends as `(id, licence)`, in manifest order.
@@ -516,70 +392,4 @@ fn check_accept(plan: &InstallPlan, accept: &Accept) -> Result<(), RegistryError
         .with_fix("accept third-party code after reading the warning"));
     }
     Ok(())
-}
-
-/// Files read-only (or writable again) under `root`; directories keep their modes so the tree
-/// can be renamed and removed.
-fn set_read_only(root: &Path, on: bool) -> Result<(), RegistryError> {
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let entries = fs::read_dir(&dir).map_err(|e| RegistryError::io("read", &dir, e))?;
-        for e in entries {
-            let e = e.map_err(|e| RegistryError::io("read", &dir, e))?;
-            let path = e.path();
-            let ft = e
-                .file_type()
-                .map_err(|err| RegistryError::io("stat", &path, err))?;
-            if ft.is_dir() {
-                stack.push(path);
-            } else if ft.is_file() {
-                read_only_file(&path, on)?;
-            }
-        }
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-fn read_only_file(path: &Path, on: bool) -> Result<(), RegistryError> {
-    use std::os::unix::fs::PermissionsExt;
-    let meta = fs::metadata(path).map_err(|e| RegistryError::io("stat", path, e))?;
-    let exec = meta.permissions().mode() & 0o100 != 0;
-    let mode = match (on, exec) {
-        (true, true) => 0o555,
-        (true, false) => 0o444,
-        (false, true) => 0o755,
-        (false, false) => 0o644,
-    };
-    fs::set_permissions(path, fs::Permissions::from_mode(mode))
-        .map_err(|e| RegistryError::io("chmod", path, e))
-}
-
-#[cfg(not(unix))]
-fn read_only_file(path: &Path, on: bool) -> Result<(), RegistryError> {
-    let mut perms = fs::metadata(path)
-        .map_err(|e| RegistryError::io("stat", path, e))?
-        .permissions();
-    perms.set_readonly(on);
-    fs::set_permissions(path, perms).map_err(|e| RegistryError::io("chmod", path, e))
-}
-
-/// The directories directly under `p`.
-fn subdirs(p: &Path) -> Vec<PathBuf> {
-    fs::read_dir(p)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .map(|e| e.path())
-        .collect()
-}
-
-fn tree_hash_of(p: &Path) -> Option<String> {
-    tree_hash(p).ok()
-}
-
-fn remove_tree(p: &Path) {
-    let _ = set_read_only(p, false);
-    let _ = fs::remove_dir_all(p);
 }

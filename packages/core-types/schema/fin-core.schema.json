@@ -12797,6 +12797,11 @@
           },
           "type": "array"
         },
+        "created": {
+          "default": false,
+          "description": "Whether the commit that returned it created its store directory: `false` when a\nverified copy of the same tree was already there (a reinstall, a refill, a tree kept\nfor a pin), which a rollback of that commit must leave. `false` outside a commit.",
+          "type": "boolean"
+        },
         "dir": {
           "description": "The package directory, relative to `<server-data>/plugins` (`/`-separated).",
           "type": "string"
@@ -21019,7 +21024,7 @@
         "default": {
           "allOf": [
             {
-              "$ref": "#/$defs/ParamValue"
+              "$ref": "#/$defs/PackParamValue"
             }
           ],
           "description": "Required for every type but `assetRef`, which has none."
@@ -21085,6 +21090,41 @@
         }
       ],
       "description": "A bound: a number's, or a `vec2`'s per component."
+    },
+    "PackParamValue": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "format": "double",
+          "type": "number"
+        },
+        {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "properties": {
+            "asset": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "asset"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "A parameter's default as a manifest writes it. A mirror of `fin-core`'s `ParamValue`: the\nsame variants and wire form, kept equal by the exhaustive [`From`]s below (a new variant there\ndoes not compile here) and `pack_param_value_*`."
     },
     "PaintBox": {
       "description": "The box behind each line: its colour, its padding around the line's ink box and its corner\nradius, in px.",

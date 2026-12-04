@@ -2373,6 +2373,22 @@ export type JournalState = "off" | "on" | "suspended";
  */
 export type ExclusionReason = "openFailed" | "failed" | "hung";
 /**
+ * A parameter's default as a manifest writes it. A mirror of `fin-core`'s `ParamValue`: the
+ * same variants and wire form, kept equal by the exhaustive [`From`]s below (a new variant there
+ * does not compile here) and `pack_param_value_*`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PackParamValue".
+ */
+export type PackParamValue =
+  | boolean
+  | number
+  | [number, number]
+  | string
+  | {
+      asset: string;
+    };
+/**
  * A bound: a number's, or a `vec2`'s per component.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -10365,7 +10381,7 @@ export interface PackParam {
   /**
    * Required for every type but `assetRef`, which has none.
    */
-  default?: ParamValue;
+  default?: PackParamValue;
   /**
    * An `assetRef`'s asset kinds.
    */
@@ -13045,6 +13061,12 @@ export interface InstalledPlugin {
    * returns.
    */
   commands?: string[];
+  /**
+   * Whether the commit that returned it created its store directory: `false` when a
+   * verified copy of the same tree was already there (a reinstall, a refill, a tree kept
+   * for a pin), which a rollback of that commit must leave. `false` outside a commit.
+   */
+  created?: boolean;
   /**
    * The package directory, relative to `<server-data>/plugins` (`/`-separated).
    */
