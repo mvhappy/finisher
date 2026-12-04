@@ -4,11 +4,9 @@
 # Each path is canonicalised where it is used (on a merged-/usr system `/lib` is a link to
 # `usr/lib`) and skipped when it does not exist.
 # Source: the files the Vulkan loader, Mesa and lavapipe open for `media.look`, measured with
-# strace on the Linux VM (plan 7C Task 2). A real adapter's driver also reads its PCI device's
-# sysfs files (`uevent`, `vendor`, `device`, `revision`, `subsystem_*`, `boot_vga`, reached through
-# `/sys/dev/char/<major:minor>/device` and `/sys/bus/pci/devices`): Mesa's ANV on an Intel
-# UHD 630, measured with strace in 6E Task 22 (#823), lists no device without them and the worker
-# renders on lavapipe. `/dev/nvidia*` is 6G's.
+# strace on the Linux VM (plan 7C Task 2). Sub-project 6 (6B-1) proves the hardware drivers'
+# rows on its GPUs and extends the list (`/sys/devices/pci*` for a real adapter, `/dev/nvidia*`
+# in 6G).
 rw /dev/dri/renderD*
 r /dev/dri
 r /usr/share/vulkan
@@ -22,5 +20,4 @@ r /usr/lib64
 r /usr/local/lib
 r /sys/class/drm
 r /sys/dev/char
-r /sys/devices/pci*
 r /sys/devices/system/cpu
