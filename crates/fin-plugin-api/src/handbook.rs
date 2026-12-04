@@ -18,9 +18,9 @@ use crate::manifest::ui::{
     MenuEntry, Panel, RailItem, ThemeContribution, Tool,
 };
 use crate::manifest::{
-    AnalyzerContribution, CaptionStyleContribution, CommandContribution, FileCommandContribution,
-    FontCatalogContribution, FormatTemplateContribution, HookContribution, SlotContribution,
-    UiOverlays, UiSurfaces,
+    AnalyzerContribution, CaptionStyleContribution, CodecBackendContribution, CommandContribution,
+    FileCommandContribution, FontCatalogContribution, FormatTemplateContribution, HookContribution,
+    SlotContribution, UiOverlays, UiSurfaces,
 };
 use crate::protocol::HostMethod;
 use crate::protocol::calls::{Log, NetFetch, NetRead, ProjectSnapshot, ProjectView};
@@ -86,6 +86,8 @@ fn kind_schema(k: ContributionKind) -> Option<Value> {
         ContributionKind::UiPanels => schema_of::<Panel>(),
         // Typed, not served yet (`PENDING_FEATURES`, 8H Task 13).
         ContributionKind::Slots => schema_of::<SlotContribution>(),
+        // Typed, not served yet (`PENDING_FEATURES`, 8H Task 31).
+        ContributionKind::CodecBackends => schema_of::<CodecBackendContribution>(),
         _ => return None,
     })
 }

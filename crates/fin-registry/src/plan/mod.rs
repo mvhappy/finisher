@@ -8,7 +8,7 @@
 
 mod agent_content;
 mod agents;
-mod checks;
+pub(crate) mod checks;
 mod hooks;
 mod names;
 mod stage;
@@ -37,8 +37,8 @@ pub use agents::{AgentAccess, AgentsBase, holds_egress, widens};
 pub use checks::lookalike;
 pub use fin_plugin_api::command_history::NameSet;
 pub use types::{
-    Accept, InstallPlan, InstalledPlugin, PlanAction, PlanLicence, PlanModel, PlanPlugin,
-    PlanSource, PlanWarning, PlannedPermission, SourceKind, ValidationReport,
+    Accept, InstallPlan, InstalledPlugin, PlanAction, PlanBackendLicence, PlanLicence, PlanModel,
+    PlanPlugin, PlanSource, PlanWarning, PlannedPermission, SourceKind, ValidationReport,
 };
 
 /// How long a plan can be approved.
@@ -199,12 +199,13 @@ fn build(
         ));
     }
     let bytes: u64 = unpacked.files.values().map(|f| f.size).sum();
-    let (source, stale, mut registry_warnings, target_sha256) = match src {
+    let (mut source, stale, mut registry_warnings, target_sha256) = match src {
         PlanInput::Registry(t) => {
             checks::custom_matches(&t.custom, &manifest, &unpacked.manifest, bytes)?;
             let source = PlanSource {
                 kind: SourceKind::Registry,
                 registry_id: Some(t.registry_id.clone()),
+                registry_root_sha256: None,
             };
             let mut w = t.warnings.clone();
             if t.custom.yanked {
@@ -216,11 +217,16 @@ fn build(
             let source = PlanSource {
                 kind: SourceKind::Bundled,
                 registry_id: None,
+                registry_root_sha256: None,
             };
             (source, None, Vec::new(), None)
         }
     };
     checks::catalog_merge(&manifest, &files, id, host)?;
+    if let PlanInput::Registry(t) = src {
+        source.registry_root_sha256 =
+            checks::codec_registry(&manifest, &t.registry_id, &t.root_sha256, base)?;
+    }
     let (action, from, old_perms) = checks::action(&manifest, req)?;
     names::check(&manifest, req, (action, source.kind), base)?;
 
@@ -230,10 +236,7 @@ fn build(
     if third_party_code {
         risk = Risk::High;
     }
-    let licence = PlanLicence {
-        spdx: manifest.license.clone(),
-        class: classify(&manifest.license),
-    };
+    let licence = checks::plan_licence(&manifest, classify(&manifest.license));
     let mut warnings = Vec::new();
     if third_party_code {
         // Whether the `plugin` profile confines it on this host (plan 7C Task 7; spec §3.1).

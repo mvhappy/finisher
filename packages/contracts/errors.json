@@ -3972,8 +3972,14 @@
     },
     "CopyleftNotAccepted": {
       "additionalProperties": false,
-      "description": "`COPYLEFT_NOT_ACCEPTED` (8A Task 9b): a plan approved without accepting its copyleft\nlicence (`spdx`).",
+      "description": "`COPYLEFT_NOT_ACCEPTED` (8A Task 9b): a plan approved without accepting its copyleft\nlicence (`spdx`): the manifest's own, or (plan 8H Task 27) the codec `backend` whose licence\nmade the plan copyleft.",
       "properties": {
+        "backend": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "spdx": {
           "type": "string"
         }
@@ -15463,7 +15469,7 @@
     },
     "PluginManifestInvalid": {
       "additionalProperties": false,
-      "description": "`PLUGIN_MANIFEST_INVALID` (8A Tasks 2–3): a manifest or package that breaks a rule, at JSON\npointer `path` for `reason`; the rest name what the rule is about. Every key is optional: the\nhost's own refusals (a command's args schema that does not compile, a store folder's manifest\ngone) carry only some, `fin-node`'s args compile carries none when the schema is not JSON.",
+      "description": "`PLUGIN_MANIFEST_INVALID` (8A Tasks 2–3): a manifest or package that breaks a rule, at JSON\npointer `path` for `reason` (8H's pack shaders add `stageAbi`, `stageSource`,\n`stageBinding`, `stagePasses`, `stageTextures`, `stageUniform` and `stageBounds`, and its\nmedia files `fileUnreadable`); the rest name what the rule is about. Every key is optional: the\nhost's own refusals (a command's args schema that does not compile, a store folder's manifest\ngone) carry only some, `fin-node`'s args compile carries none when the schema is not JSON.",
       "properties": {
         "admits": {
           "type": [
@@ -15490,6 +15496,14 @@
           "description": "The licence's class (`fin-plugin-api::LicenceClass`).",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "column": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -15610,6 +15624,15 @@
         "license": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "line": {
+          "description": "A pack shader's problem (8H Task 3: `stageSource`, `stageBinding`) at a 1-based `line`\nand `column` of its WGSL `file`, as `naga` reports it; a stage pass's `entry`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },

@@ -147,6 +147,7 @@ impl Fx {
         let mbytes = std::fs::read(dir.join(MANIFEST_FILE)).unwrap();
         VerifiedTarget {
             registry_id: "team".into(),
+            root_sha256: String::new(),
             archive,
             length: info.bytes,
             sha256: info.sha256,

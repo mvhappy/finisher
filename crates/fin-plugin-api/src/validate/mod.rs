@@ -17,8 +17,12 @@
 //!   licence gate's list;
 //! - `analyzers`: the analyzer contributions, whenever listed (8C Task 4);
 //! - `slots`: the slot contributions, whenever listed (8H Task 11): names, unique, byte cap, schema;
+//! - `codecs`: the codec backends, whenever listed (8H Task 27): ids, capabilities, `mux`
+//!   refused, `media:file` for demuxing, the seek cost and each backend's licence;
 //! - [`customise`]: `settings`, `profiles` and `suggestions` once consumed (8I Task 2): the
 //!   settings' types, bounds, scopes and worst-case size, the fragments' kernel keys and aliases;
+//! - [`media`]: `effects`, `transitions`, `generators` and `luts` once consumed (plan 8H Task 2):
+//!   kinds, reservations, duplicates, parameters against the pack subset, asset inputs, LUT files;
 //! - `ui`: the UI contributions and the `preview` key (plan 8K);
 //! - licences (here): `nonCommercial` refused; `unknown`, `copyleft` and `weakCopyleft`
 //!   refused for bundled plugins (installed with no one to accept them); a model off the
@@ -32,14 +36,17 @@
 
 mod agent_content;
 mod analyzers;
+mod codecs;
 mod command_text;
 pub mod compat;
 mod content;
 mod customise;
+pub mod duplicates;
 mod file_commands;
 mod files;
 pub(crate) mod host_api;
 mod kind;
+mod media;
 mod messages;
 pub mod models;
 mod permissions;
@@ -89,6 +96,12 @@ pub trait ContentChecks {
     fn format_template(&self, bytes: &[u8]) -> Result<(), String> {
         json_object(bytes)
     }
+    /// A pack LUT's `.cube` file (plan 8H Task 2): `fin-node` and `fin-plugin` run `fin-media`'s
+    /// `parse_cube` (`colour::lut_cube::check_cube_file`); this default, for a caller that links
+    /// neither, is structural only: UTF-8 text with a `LUT_3D_SIZE` line.
+    fn lut_cube(&self, bytes: &[u8]) -> Result<(), String> {
+        cube_structural(bytes)
+    }
     /// Font family names available in the host's installed font catalogs (built-in plus
     /// installed packs), for checking theme font tokens (fc §5.6; plan 8K Task 4).
     fn font_families(&self) -> Vec<String> {
@@ -96,6 +109,19 @@ pub trait ContentChecks {
             .iter()
             .map(|s| (*s).to_string())
             .collect()
+    }
+}
+
+/// A `.cube` file's structural check: UTF-8 with a `LUT_3D_SIZE` line.
+pub fn cube_structural(bytes: &[u8]) -> Result<(), String> {
+    let text = std::str::from_utf8(bytes).map_err(|e| format!("not UTF-8: {e}"))?;
+    if text
+        .lines()
+        .any(|l| l.trim_start().starts_with("LUT_3D_SIZE"))
+    {
+        Ok(())
+    } else {
+        Err("no LUT_3D_SIZE line: not a 3D .cube LUT".into())
     }
 }
 
@@ -223,6 +249,13 @@ pub fn validate(
             "the manifest starts with a byte-order mark",
         )]);
     }
+    if let Some(path) = duplicates::first_duplicate(text) {
+        return Err(vec![Invalid::manifest(
+            &path,
+            "duplicateKey",
+            format!("the manifest has the key at {path} twice"),
+        )]);
+    }
     // A missing feature beats a schema error (#742): what an older host cannot parse may be a
     // field it lacks, so the manifest's own `hostApi` and `requires` answer first. A manifest
     // that parses is checked as before (`kind`'s `PLUGIN_HOST_API` among the others).
@@ -248,15 +281,17 @@ pub fn validate(
     }
     let mut out = Vec::new();
     kind::check(&manifest, ctx, &mut out);
-    host_api::check(&manifest, files, &mut out);
+    host_api::check(&manifest, files, &ctx.features, &mut out);
     permissions::check(&manifest, &mut out);
     licence(&manifest, ctx, &mut out);
     files::check(&manifest, files, &mut out);
     messages::check(&manifest, files, &mut out);
     content::check(&manifest, files, ctx, &mut out);
+    media::check(&manifest, files, ctx, &mut out);
     customise::check(&manifest, ctx, &mut out);
     analyzers::check(&manifest, &mut out);
     slots::check(&manifest, &mut out);
+    codecs::check(&manifest, ctx, &mut out);
     ui::check(&manifest, files, ctx, &mut out);
     if out.is_empty() {
         Ok(manifest)

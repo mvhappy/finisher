@@ -2333,12 +2333,14 @@ export interface ControlDbTooNew {
 }
 /**
  * `COPYLEFT_NOT_ACCEPTED` (8A Task 9b): a plan approved without accepting its copyleft
- * licence (`spdx`).
+ * licence (`spdx`): the manifest's own, or (plan 8H Task 27) the codec `backend` whose licence
+ * made the plan copyleft.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "CopyleftNotAccepted".
  */
 export interface CopyleftNotAccepted {
+  backend?: string | null;
   spdx: string;
 }
 /**
@@ -6202,7 +6204,9 @@ export interface PluginHostTooOld {
 }
 /**
  * `PLUGIN_MANIFEST_INVALID` (8A Tasks 2–3): a manifest or package that breaks a rule, at JSON
- * pointer `path` for `reason`; the rest name what the rule is about. Every key is optional: the
+ * pointer `path` for `reason` (8H's pack shaders add `stageAbi`, `stageSource`,
+ * `stageBinding`, `stagePasses`, `stageTextures`, `stageUniform` and `stageBounds`, and its
+ * media files `fileUnreadable`); the rest name what the rule is about. Every key is optional: the
  * host's own refusals (a command's args schema that does not compile, a store folder's manifest
  * gone) carry only some, `fin-node`'s args compile carries none when the schema is not JSON.
  *
@@ -6220,6 +6224,7 @@ export interface PluginManifestInvalid {
    * The licence's class (`fin-plugin-api::LicenceClass`).
    */
   class?: string | null;
+  column?: number | null;
   /**
    * The UI contributions' keys (plan 8K Tasks 2–3): the command a binding or tool names
    * (`commandUnknown`, `argUnknown`, `argPointer`, `fieldKind`, `fieldRange`, `toolGeometry`)
@@ -6264,6 +6269,11 @@ export interface PluginManifestInvalid {
    */
   kinds?: string[] | null;
   license?: string | null;
+  /**
+   * A pack shader's problem (8H Task 3: `stageSource`, `stageBinding`) at a 1-based `line`
+   * and `column` of its WGSL `file`, as `naga` reports it; a stage pass's `entry`.
+   */
+  line?: number | null;
   max?: number | null;
   /**
    * A file command's media type that is not in the host's table (`mediaType`) or is listed
@@ -10039,6 +10049,7 @@ export const ControlDbTooNewSchema = Schema.Struct({
 });
 export const controlDbTooNewMatches: Same<typeof ControlDbTooNewSchema.Type, ControlDbTooNew> = true;
 export const CopyleftNotAcceptedSchema = Schema.Struct({
+  backend: Schema.optionalKey(Schema.NullOr(Schema.String)),
   spdx: Schema.String,
 });
 export const copyleftNotAcceptedMatches: Same<typeof CopyleftNotAcceptedSchema.Type, CopyleftNotAccepted> = true;
@@ -12187,6 +12198,7 @@ export const PluginManifestInvalidSchema = Schema.Struct({
   at: Schema.optionalKey(Schema.NullOr(Schema.String)),
   bytes: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   class: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  column: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   command: Schema.optionalKey(Schema.NullOr(Schema.String)),
   count: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -12204,6 +12216,7 @@ export const PluginManifestInvalidSchema = Schema.Struct({
   kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
   kinds: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
   license: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   max: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   mediaType: Schema.optionalKey(Schema.NullOr(Schema.String)),
   method: Schema.optionalKey(Schema.NullOr(Schema.String)),

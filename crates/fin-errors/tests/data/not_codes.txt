@@ -107,6 +107,7 @@ JOURNAL_PANIC	crates/fin-journal/src/disk.rs	a journal suspension reason (`repor
 JOURNAL_UNWRITABLE	crates/fin-journal/src/disk.rs	a journal suspension reason (`report.code`); the error sent is JOURNAL_UNAVAILABLE
 KIND_FILTER	crates/fin-library/src/params.rs	a library walk's exclusion reason, not an error code
 LEASE_HELD	crates/fin-store/src/import/report.rs	a `details.reason` of PROJECT_READ_ONLY, not a code
+LUT_3D_SIZE	crates/fin-plugin-api/src/validate/mod.rs	a .cube file's size keyword the structural LUT check looks for, not a code
 MEDIA_AUDIO_CODECS	crates/fin-core/src/events/names_media.rs	a name table's own name (journal event names), not a code
 MEDIA_BACKENDS	crates/fin-core/src/events/names_media.rs	a name table's own name (journal event names), not a code
 MEDIA_CODECS	crates/fin-core/src/events/names_media.rs	a name table's own name (journal event names), not a code
