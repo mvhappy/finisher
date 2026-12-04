@@ -12,8 +12,8 @@
 
 - Relaunched 2026-12-04 14:35 on worker2 (no heavy builds here; no SSH key to t3code/pc-worker: use T3 children). Mac back 17:2x CET, linked full-access.
 - Running: child thread on olhapi-t3code "e child: #823 row 1 Linux" (row 1 at a3fe80231, CARGO_TARGET_DIR ~/.cache/fin-targets/lane-e there, logs ~/archive-e/823-row1/; scratch branch e-823-row1-linux, delete after). Post its table on #823.
-- Running: Mac child "e child: #823 macOS rows 1 and 6" (env b05e88d6, worktree lane-e-823 on the Mac): row 1 finish, row 6 Mac exports + zip, Windows set decoded on the Mac, posts on #823.
-- Mac child so far: fin --test all 563/563, mixDigest pin passes on macOS arm64; analyzer.test.ts failed alone 3/3 (count-bounded loop): fixed in c4a472812, Mac child reruns it 5x.
+- Done (macOS, comment 22586, at c3eb665f5): row 1 green (fin --test all 563/563, e2e 28/28, analyzer fix c4a472812 5/5 alone, mixDigest pin passes); row 6 Mac set (zip on 22586) + Windows and Linux sets decoded on the Mac, all within T5. Mac target dir /Volumes/Storage/Projects/finisher-targets/lane-e (67 GB) kept.
+- Row 6 owed: Linux decodes the Mac zip (t3code child after row 1); Windows decodes it (p3b, asked 22587). AV1 decodes ran dav1d everywhere (reference_render's software-first): platform AV1 decoders (VT M3+, MF AV1) unexercised; note it in the summary.
 - Asked p3b (lane-msg 22528) for the Windows cross set's originals so Linux can decode its av1-web with reference_render.
 
 - orch 22555: row 0 RUN on worker1 OK (3 renders, one at a time, binaries built on t3code; no builds on worker1); asked l2 for the harness (22556). Linux row 2 GPU host: owed, orch asking owner.
