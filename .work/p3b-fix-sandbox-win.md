@@ -5,9 +5,9 @@
 - Lane-wide: finish #942 through its child, and deliver #823 row 6's Windows exports to lane e.
 
 ## Status
-- This branch: the real Windows `cargo build --release -p fin` at 0608dfe04 passed (cw2 log). `land submit` runs from t3code's worktree `p3b-8j-t14-plan-content-…` (switched to this branch; out: `~/.local/state/land/p3b-submit-sandbox.out` there); its check waits on t3code's heavy lock.
-- cw2 done: cross set on #823 (comment 22435, zip attached), e pinged. Its e2e render failed step 8 on Windows (`--overwrite` refused since #1057); fix on branch `p3b-e2e-render-win` (56acba722, worktree `../p3b-e2e-render-win`, not pushed).
-- Windows run `cw3` (log `p3-scripts/cw3.log`, ends P3B-END): e2e render with that fix + `mix_digest_equal_for_pcm_sources` (`--test all`).
+- This branch: the sandbox build fix plus the e2e render fix, both verified on the Windows bench (cw2, cw3). `land submit` runs from t3code's worktree `p3b-8j-t14-plan-content-…` (switched to this branch; out: `~/.local/state/land/p3b-submit-sandbox.out` there); its check waits on t3code's heavy lock.
+- cw2 done: cross set on #823 (comment 22435, zip attached), e pinged. Its e2e render failed step 8 on Windows (`--overwrite` refused since #1057): fixed in this branch (260675dc8, cherry-picked from `p3b-e2e-render-win`, which goes away after the land).
+- cw3 at 0608dfe04 + the e2e fix: `pnpm e2e render` PASS on Windows; PCM/FLAC mixDigest on Windows = Linux's pinned f4636d18… (to post on #823).
 - #942 (branch `p3b-plugin-profiles`, home head d0c0547d8): an Opus child is writing review round 4b's R1–R6.
   - Child thread `mcp:launch:0a2896c868b59a3f421ed73efa10036433871f80bf74235008f4d4deb1ad17a1`, env `287b8a1e-5675-47d5-8ba6-05773f797ce6`.
   - Its check job r5 is running: fmt, host and Windows clippy, red/green vitest. It then commits, pushes and reports the head SHA with the red/green results.
@@ -15,7 +15,7 @@
 
 ## Next step
 1. Submit running (see Status): then `land wait --remote home`; afterwards `wt-done` that t3code worktree and this one.
-2. When cw3 ends: post the PCM/FLAC mixDigest on #823; if e2e render passed, push `p3b-e2e-render-win`, gates, `land submit --lane p3b`.
+2. After the land: `wt-done` ../p3b-e2e-render-win and delete its remote branch.
 3. When e's Mac zip arrives, on Windows run `reference_render <aside-name> --export <file>` for each Mac file (Media Foundation decodes the H.264 ones). Post T5 min/p5/median and the count below T5 on #823.
 4. #942, once the child reports:
    - Review the R1–R6 diff: read it yourself, or send a fresh Codex high review with the round-4b findings.
