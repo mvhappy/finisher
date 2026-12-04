@@ -1,0 +1,26 @@
+[package]
+name = "fin-codec-echo"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "A test codec backend (`@example/codec-echo`, plan 8H Task 28): echoes packets as frames and frames as packets through the process codec protocol's rings."
+
+# The backend is a library so `fin-workers --helper codec-echo:ok` (test-hooks builds) runs it
+# beside the media worker; the binary is the plugin's own executable. Its behaviour is tested
+# through the worker's client (`crates/fin-workers/tests/codec_plugin.rs`), so neither target has
+# tests of its own.
+[lib]
+name = "fin_codec_echo"
+path = "src/lib.rs"
+test = false
+doctest = false
+
+[[bin]]
+name = "codec-echo"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+fin-plugin-sdk = { path = "../../../fin-plugin-sdk", features = ["files"] }
