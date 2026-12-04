@@ -246,6 +246,7 @@ describe("a file export across a restart", () => {
       expect(swept).toContain(temp);
       expect(end).toMatchObject({ state: "succeeded" });
       // The stopped copy wakes, fails (cancelled), and leaves nothing either.
+      // wall-clock: the stopped copy sleeps out its throttle (COPY_MS) before it fails; nothing to wait on.
       await sleep(COPY_MS + 500);
       expect(r.ls(EXPORTS)).toEqual(["subs.vtt"]);
     },
@@ -265,6 +266,7 @@ describe("a file export across a restart", () => {
       expect(swept).not.toContain(temp);
       expect(left).toContain(temp);
       expect(end).toMatchObject({ state: "succeeded" });
+      // wall-clock: the stopped copy sleeps out its throttle (COPY_MS) before it fails; nothing to wait on.
       await sleep(COPY_MS + 500);
       expect([idOf(temp), readFileSync(temp, "utf8")]).toEqual([theirs, "someone else's"]);
       expect(r.ls(EXPORTS)).toEqual([basename(temp), "subs.vtt"].sort());

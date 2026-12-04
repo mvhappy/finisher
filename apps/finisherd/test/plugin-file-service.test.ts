@@ -29,8 +29,8 @@ describe("plugin.file directions before the engine is bound", () => {
   test("a recovered export waits for the bind and reaches its handler", async () => {
     const files = serverPluginFiles(deps());
     const pending = Effect.runPromiseExit(files.directions.export(ctx));
-    // Bound only after the handler was called, as a recovered hook runs before `plugins.bind`.
-    await new Promise((r) => setTimeout(r, 20));
+    // Bound only once the handler waits, as a recovered hook runs before `plugins.bind`.
+    await expect.poll(() => files.waiting()).toBe(1);
     files.bind({} as JobEngine);
     const e = errorOf(await pending);
     expect([e?.code, e?.details]).toEqual(["JOB_PARAMS_INVALID", { field: "out" }]);
@@ -42,8 +42,7 @@ describe("plugin.file directions before the engine is bound", () => {
     expect(files.waiting()).toBe(0);
     const long = serverPluginFiles(deps(60_000));
     const fiber = Effect.runFork(long.directions.export(ctx));
-    await new Promise((r) => setTimeout(r, 20));
-    expect(long.waiting()).toBe(1);
+    await expect.poll(() => long.waiting()).toBe(1);
     await Effect.runPromise(Fiber.interrupt(fiber));
     expect(long.waiting()).toBe(0);
   });
