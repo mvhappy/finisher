@@ -159,8 +159,12 @@ fn to_dos(nt: &[u16]) -> Result<Vec<u16>, Fail> {
     })?;
     match (dos_from_nt(nt, &drives), failed) {
         (Ok(p), _) => Ok(p),
-        (Err((Reason::Link, m)), Some(f)) => Err(Fail {
-            message: format!("{m}; QueryDosDevice: {}", f.message),
+        (Err((Reason::Link, _)), Some(f)) => Err(Fail {
+            message: format!(
+                "no drive letter that answered names the device of `{}`; QueryDosDevice: {}",
+                lossy(nt),
+                f.message
+            ),
             ..f
         }),
         (Err((reason, m)), _) => Err(Fail::new(reason, m)),
