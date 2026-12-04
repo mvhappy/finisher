@@ -5,9 +5,11 @@ import type { StatementSync } from "node:sqlite";
 import type { Attribution } from "@finisher/core-types";
 import type { ControlStore } from "../control/db.ts";
 import { finError } from "../errors.ts";
-import type { FinError } from "@finisher/contracts";
+import { type FinError, Rule } from "@finisher/contracts";
+import { Schema } from "effect";
 import { type Carve, type CarvedKind, carveIn, type CarveRecords, type CarveRow, type Raise, raiseIn, raiseRefused, settleIn } from "./carve.ts";
 import type { BudgetKind, Daily, Ledger, LedgerStore } from "./ledger.ts";
+import type { Role } from "./roles.ts";
 
 /** What became of an agent's transaction (spec §12.5; `outcomes.ts`, Task 11, sets it). */
 export type TxOutcome = "merged" | "undone" | "reverted" | "abandoned";
@@ -440,9 +442,11 @@ export class SessionTree {
  */
 export class SessionRoleRecords {
   readonly #of: StatementSync;
+  readonly #snapshot: StatementSync;
 
   constructor(store: ControlStore) {
     this.#of = store.db.prepare("SELECT roleId, roleSha256, roleCritic FROM sessions WHERE id = ?");
+    this.#snapshot = store.db.prepare("SELECT roleSnapshot FROM sessions WHERE id = ?");
   }
 
   of(sessionId: string): { readonly id: string; readonly sha256: string; readonly critic: boolean } | undefined {
@@ -450,4 +454,40 @@ export class SessionRoleRecords {
     if (r === undefined || r.roleId === null || r.roleSha256 === null) return undefined;
     return { id: r.roleId, sha256: r.roleSha256, critic: r.roleCritic === 1 };
   }
+
+  /**
+   * The role's definition pinned at the session's start (agent 0025): undefined for a row from
+   * before it, `"corrupt"` when it does not read back as a role (its session then fails closed).
+   */
+  snapshotOf(sessionId: string): Role | "corrupt" | undefined {
+    const r = this.#snapshot.get(sessionId) as { roleSnapshot: string | null } | undefined;
+    if (r === undefined || r.roleSnapshot === null) return undefined;
+    try {
+      const parsed: unknown = JSON.parse(r.roleSnapshot);
+      return isRole(parsed) ? parsed : "corrupt";
+    } catch {
+      return "corrupt";
+    }
+  }
+}
+
+/** A stored rule as the evaluator takes it (the contracts' `Rule`): one that is not leaves the pin unreadable. */
+const isRule = Schema.is(Rule);
+
+const strings = (x: unknown): boolean => Array.isArray(x) && x.every((e) => typeof e === "string");
+
+/** Whether `x` has the shape of a stored `Role` in every field a session reads from it, its rules valid `role` rules. */
+function isRole(x: unknown): x is Role {
+  if (typeof x !== "object" || x === null) return false;
+  const r = x as Record<string, unknown>;
+  const prompt = r.prompt as Record<string, unknown> | undefined;
+  const tools = r.tools as Record<string, unknown> | undefined;
+  const spawn = r.spawn as Record<string, unknown> | undefined;
+  return (
+    typeof r.id === "string" && typeof r.sha256 === "string" && typeof r.name === "string" &&
+    typeof prompt === "object" && prompt !== null && typeof prompt.text === "string" && strings(prompt.skills) &&
+    Array.isArray(r.rules) && r.rules.every((e) => isRule(e) && e.layer === "role") &&
+    typeof tools === "object" && tools !== null && strings(tools.allow) &&
+    (spawn === undefined || (typeof spawn === "object" && spawn !== null && strings(spawn.roles)))
+  );
 }

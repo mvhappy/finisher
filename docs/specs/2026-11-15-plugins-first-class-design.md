@@ -441,6 +441,8 @@ So two machines with different plugins, layers and profiles agree on every commi
 
 **Decided (owner, 2026-11-19; arch D48):** the rule covers caption presets and safe zones: applying a built-in preset (`preset:<name>`) or a safe zone copies it into the record, and the name is kept as provenance only. *As built (2026-11-24, #316; model schema 10):* no exception remains: builders copy built-ins (the table's caption-style row), and a name stored before copying, or sent directly, means the frozen v1 tables (`fin-core::captions::frozen_v1`), never the running release's catalogue; animation presets are kinds, frozen as code.
 
+*As built (8J Task 12, agent 0025):* a session's row records the saved prompt's id and RFC 8785 hash when one started it, and pins its role's whole definition (`roleSnapshot`: rules, prompt, spawn roles), which its rule layer, system prompt and children use for its life; a changed role never swaps them, and resume reports `roleChanged {pinned: true}`. The pin holds only while the role's id is loadable: a pack removed, disabled or revoked leaves the session no role, so every call is denied (`role.unreadable`), as is a pin that does not read back. Agent 0025 sets `minReaderVersion` 25, since an older server would enforce the role loaded now over the pin (dropping a deny the session started under). A session from agent formats 22 to 24 has a recorded hash but no pin: it runs the definition loaded now and resume says so (`roleChanged {pinned: false}`), chosen over denying it because no re-confirm flow exists and those servers enforced the loaded definition already, so nothing is lost that was held before.
+
 ### 4.2 Layers
 
 From weakest to strongest:
