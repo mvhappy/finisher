@@ -1277,7 +1277,10 @@ describe("the pinned binary", () => {
   // (bubblewrap's user namespace): Codex's own sandbox cannot start there, the proof records it,
   // and the session takes AM-8's fallback, its commands confined by Finisher's sandbox and every
   // one asked of the guardian or a person. No filter variant is built (decided in Task 9S).
-  test.skipIf(!existsSync(REAL) && !REQUIRE_FAKE)(
+  // Like the test above: the pinned binary is a dev/CI download no landing fetches (#874), so only
+  // FIN_REQUIRE_CODEX_PIN=1 makes its absence a failure, not FIN_REQUIRE_SERVER (a land check's
+  // fresh tree has no `.cache/codex`, and the probe then saw an empty launch: PROVIDER_EXITED).
+  test.skipIf(!existsSync(REAL) && process.env.FIN_REQUIRE_CODEX_PIN !== "1")(
     "real_binary_under_the_launcher_takes_the_fallback",
     async () => {
       const m = sandboxStatus().agent;
