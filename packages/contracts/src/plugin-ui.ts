@@ -6,6 +6,7 @@
 import { Schema } from "effect";
 import * as G from "./generated/schemas.ts";
 import { kept } from "./kept.ts";
+import { EmptySuccess } from "./rpc-results.ts";
 
 export type { PluginUi, PluginUiContributions, PluginUiRenderRequest, PluginUiRenderResult, PluginUiRevealRequest, PluginUiStreamItem, PluginUiSubscribeRequest, UiSkipped, UiSkipReason } from "@finisher/core-types";
 
@@ -51,7 +52,7 @@ export const PluginUiRevealPayload = Schema.Struct({
   surface: Schema.String,
   args: Schema.optional(RevealArgs),
 });
-export const PluginUiRevealSuccess = Schema.Struct({});
+export const PluginUiRevealSuccess = EmptySuccess;
 
 /**
  * `plugin.ui.subscribe` (a person's client, `project.read`): the plugin UI events of `projectId`
@@ -61,4 +62,4 @@ export const PluginUiRevealSuccess = Schema.Struct({});
  */
 export const PluginUiSubscribePayload = Schema.Struct({ projectId: Schema.String, branch: Schema.String });
 export const PluginUiStreamItemSuccess = kept(G.PluginUiStreamItemSchema);
-export const PluginUiSubscribeUpdateSuccess = Schema.Struct({});
+export const PluginUiSubscribeUpdateSuccess = EmptySuccess;
