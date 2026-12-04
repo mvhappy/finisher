@@ -10,9 +10,12 @@ use fin_core::eval::FramePlan;
 use fin_media::Size;
 
 /// A compositor on the software adapter: the oracle's renderer.
+///
+/// Field order is drop order: the compositor (the device's resources) drops before the `Gpu`, so
+/// the backend destroys the device last, under the `GPUS` lock (#287, `device.rs`).
 pub struct Software {
-    pub gpu: Gpu,
     pub compositor: Compositor,
+    pub gpu: Gpu,
 }
 
 /// Opens the software adapter, or says what is missing.
@@ -23,7 +26,7 @@ pub fn open() -> Result<Software, String> {
         )
     })?;
     let compositor = Compositor::new(&gpu);
-    Ok(Software { gpu, compositor })
+    Ok(Software { compositor, gpu })
 }
 
 impl Software {
