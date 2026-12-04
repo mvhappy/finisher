@@ -36,29 +36,34 @@ fn blur_fixture(radius: Option<f64>) -> (FramePlan, Rasters) {
     (plan(192, 108, vec![layer]), Rasters(pictures))
 }
 
-/// A scratch folder for one test's diff images.
-fn scratch(test: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("fin-oracle-{test}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    dir
+/// A scratch folder for one test's diff images, removed when it drops, a failed assertion included.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(test: &str) -> Scratch {
+        let dir = std::env::temp_dir().join(format!("fin-oracle-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        Scratch(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 #[test]
 fn oracle_opens_software_adapter() {
     let oracle = adapter::open().unwrap_or_else(|e| panic!("no software adapter: {e}"));
     // The fallback request's adapter is a CPU adapter, and the compositor renders on that one.
-    assert_eq!(oracle.info.device_type, wgpu::DeviceType::Cpu);
-    assert!(oracle.gpu.is_software(), "{:?}", oracle.gpu.info());
-    assert_eq!(oracle.gpu.info().name, oracle.info.name);
-    let expected = if cfg!(windows) {
-        wgpu::Backend::Dx12
-    } else {
-        wgpu::Backend::Vulkan
-    };
+    let info = oracle.gpu.info();
+    assert!(info.software && info.device_type == "Cpu", "{info:?}");
+    let expected = if cfg!(windows) { "dx12" } else { "vulkan" };
     assert_eq!(
-        oracle.info.backend, expected,
+        info.backend, expected,
         "lavapipe is Vulkan, WARP is D3D12 ({})",
-        oracle.info.name
+        info.name
     );
 }
 
@@ -74,7 +79,7 @@ fn oracle_matches_builtin_blur_at_t1() {
     assert_eq!(got.skipped, twin.skipped);
     let t1 = compare::check_t1(&dir, "blur", out, &twin.rgba8, &got.rgba8)
         .unwrap_or_else(|e| panic!("{e}"));
-    eprintln!("blur on {}: {t1:?}", oracle.info.name);
+    eprintln!("blur on {}: {t1:?}", oracle.gpu.info().name);
     // T5 is looser than T1, so a render within T1 is within it.
     compare::check_t5(&dir, "blur", out, &twin.rgba8, &got.rgba8).unwrap_or_else(|e| panic!("{e}"));
     // The harness can fail: the blur changed the picture, so the plain render is not within T1 of
@@ -82,19 +87,19 @@ fn oracle_matches_builtin_blur_at_t1() {
     let (plain, pictures) = blur_fixture(None);
     let unblurred = oracle.render(&plain, &mut pictures.clone(), out);
     // The deliberate failure writes into a scratch folder of its own.
-    let scratch = scratch("blur-t1");
-    let err = compare::check_t1(&scratch, "unblurred", out, &twin.rgba8, &unblurred.rgba8)
+    let scratch = Scratch::new("blur-t1");
+    let err = compare::check_t1(&scratch.0, "unblurred", out, &twin.rgba8, &unblurred.rgba8)
         .expect_err("a render without the blur is outside T1 of the blur's twin");
     assert!(err.contains("outside T1"), "{err}");
-    assert!(scratch.join("unblurred-diff.png").is_file(), "{err}");
-    let _ = std::fs::remove_dir_all(&scratch);
+    assert!(scratch.0.join("unblurred-diff.png").is_file(), "{err}");
 }
 
 #[test]
 fn oracle_reports_t5_failure_with_diff_image() {
     let size = Size::new(64, 64);
     let want = gradient(64, 64, 2).data;
-    let dir = scratch("t5-failure");
+    let scratch = Scratch::new("t5-failure");
+    let dir = scratch.0.clone();
     // The same image passes, and writes no diff.
     compare::check_t5(&dir, "same", size, &want, &want).unwrap_or_else(|e| panic!("{e}"));
     assert!(!dir.exists(), "a pass writes nothing");
@@ -140,5 +145,4 @@ fn oracle_reports_t5_failure_with_diff_image() {
     let err = compare::check_t5(&dir, "sizes", size, &want, &want[..64 * 63 * 4])
         .expect_err("different sizes are outside T5");
     assert!(err.contains("no diff image"), "{err}");
-    let _ = std::fs::remove_dir_all(&dir);
 }

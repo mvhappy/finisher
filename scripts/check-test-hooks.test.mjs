@@ -63,6 +63,21 @@ test("fin-compositor's reference feature fails in a normal dependency, passes as
   assert.match(r.out, /TEST_HOOKS_IN_BUILD.*fin-compositor feature "reference"/);
 });
 
+test("fin-compositor's oracle feature fails in a normal dependency, passes as a dev-dependency", () => {
+  const compositor = (features, dev) =>
+    fixtureRoot({
+      "Cargo.toml": '[workspace]\nresolver = "3"\nmembers = ["fin-compositor", "user"]\n',
+      "fin-compositor/Cargo.toml": '[package]\nname = "fin-compositor"\nversion = "0.0.0"\nedition = "2024"\n\n[features]\noracle = []\n',
+      "fin-compositor/src/lib.rs": "",
+      "user/Cargo.toml": `[package]\nname = "user"\nversion = "0.0.0"\nedition = "2024"\n\n[${dev ? "dev-dependencies" : "dependencies"}]\nfin-compositor = { path = "../fin-compositor"${features} }\n`,
+      "user/src/lib.rs": "",
+    });
+  assert.equal(gate(compositor(', features = ["oracle"]', true)).code, 0);
+  const r = gate(compositor(', features = ["oracle"]', false));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /TEST_HOOKS_IN_BUILD.*fin-compositor feature "oracle"/);
+});
+
 const finCrate = (main, features = "") =>
   fixtureRoot({
     "Cargo.toml": '[workspace]\nresolver = "3"\nmembers = ["crates/fin"]\n',

@@ -309,6 +309,9 @@ jobs:
     env:
       FIN_GPU: software
       FIN_REQUIRE_GPU: "1"
+      CARGO_TARGET_DIR: ${{ runner.temp }}/target
+      # Diff images of a failed comparison, uploaded below.
+      FIN_ORACLE_DIFF_DIR: ${{ runner.temp }}/oracle-diffs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust toolchain from rust-toolchain.toml
@@ -317,6 +320,13 @@ jobs:
         run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
       - name: Oracle tests on lavapipe
         run: cargo test --release -p fin-compositor --features oracle
+      - name: Diff images of failed comparisons
+        if: failure()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: oracle-diffs
+          path: ${{ runner.temp }}/oracle-diffs
+          if-no-files-found: ignore
 
   # The escape suites as one runner (plan 7C Task 13): every profile's cases on each OS, as
   # the runner's own non-root user. Linux runs with FIN_REQUIRE_LANDLOCK=1 (set by the script),

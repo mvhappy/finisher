@@ -23,33 +23,36 @@ pub const T5_MIN_SSIM: f64 = 0.97;
 pub struct T5 {
     /// Over the R, G and B channels; infinite when they are equal.
     pub psnr: f64,
-    /// Mean SSIM over the luma.
-    pub ssim: f64,
+    /// Mean SSIM over the luma; `None` for a frame under 8 pixels either way, which has no SSIM
+    /// window and is held to PSNR alone.
+    pub ssim: Option<f64>,
+}
+
+/// The bytes of an RGBA8 frame of `size`; `None` for an empty or overflowing one.
+fn frame_len(size: Size) -> Option<usize> {
+    (size.width as usize)
+        .checked_mul(size.height as usize)
+        .and_then(|n| n.checked_mul(4))
+        .filter(|n| *n > 0)
 }
 
 /// Compares two RGBA8 images of `size`. Buffers that are not `size` (or not both the same
-/// length) are as far apart as images can be: PSNR 0, SSIM 0. An image under 8 pixels either way
-/// has no SSIM window and is held to PSNR alone (SSIM 1 when the PSNR is infinite, else 0).
+/// length) are as far apart as images can be: PSNR 0, SSIM 0.
 pub fn t5(a: &[u8], b: &[u8], size: Size) -> T5 {
-    let len = size.width as usize * size.height as usize * 4;
-    if a.len() != len || b.len() != len {
+    if frame_len(size).is_none_or(|n| a.len() != n || b.len() != n) {
         return T5 {
             psnr: 0.0,
-            ssim: 0.0,
+            ssim: Some(0.0),
         };
     }
     let psnr = psnr_rgb(a, b);
-    let ssim = if size.width < 8 || size.height < 8 {
-        if psnr.is_infinite() { 1.0 } else { 0.0 }
-    } else {
-        ssim_luma(a, b, size.width)
-    };
+    let ssim = (size.width >= 8 && size.height >= 8).then(|| ssim_luma(a, b, size.width));
     T5 { psnr, ssim }
 }
 
 /// Whether `m` is within T5.
 pub fn passes_t5(m: &T5) -> bool {
-    m.psnr >= T5_MIN_PSNR && m.ssim >= T5_MIN_SSIM
+    m.psnr >= T5_MIN_PSNR && m.ssim.is_none_or(|s| s >= T5_MIN_SSIM)
 }
 
 /// Where failing comparisons write their diff images: `FIN_ORACLE_DIFF_DIR`, else a folder of the
@@ -92,8 +95,25 @@ pub fn write_diff(dir: &Path, name: &str, size: Size, want: &[u8], got: &[u8]) -
     Some(dir.join(format!("{stem}.png")))
 }
 
+/// `Err` unless both buffers are exactly an RGBA8 frame of `size`: two buffers truncated alike
+/// would otherwise be equal, and pass.
+fn check_len(name: &str, size: Size, want: &[u8], got: &[u8]) -> Result<(), String> {
+    match frame_len(size) {
+        Some(n) if want.len() == n && got.len() == n => Ok(()),
+        expected => Err(format!(
+            "{name}: buffers of {} and {} bytes are not a {}×{} RGBA8 frame ({}); no diff image",
+            want.len(),
+            got.len(),
+            size.width,
+            size.height,
+            expected.map_or("empty".to_string(), |n| format!("{n} bytes"))
+        )),
+    }
+}
+
 /// `want` (the oracle's render) against `got` at T1. `Err` names the measures and the diff image.
 pub fn check_t1(dir: &Path, name: &str, size: Size, want: &[u8], got: &[u8]) -> Result<T1, String> {
+    check_len(name, size, want, got)?;
     let m = t1(want, got);
     if passes(&m) {
         return Ok(m);
@@ -109,14 +129,16 @@ pub fn check_t1(dir: &Path, name: &str, size: Size, want: &[u8], got: &[u8]) -> 
 
 /// `want` (the oracle's render) against `got` at T5. `Err` names the measures and the diff image.
 pub fn check_t5(dir: &Path, name: &str, size: Size, want: &[u8], got: &[u8]) -> Result<T5, String> {
+    check_len(name, size, want, got)?;
     let m = t5(want, got, size);
     if passes_t5(&m) {
         return Ok(m);
     }
     Err(format!(
-        "{name}: outside T5 (PSNR {:.2} dB under {T5_MIN_PSNR}, or SSIM {:.4} under {T5_MIN_SSIM}); {}",
+        "{name}: outside T5 (PSNR {:.2} dB, floor {T5_MIN_PSNR}; SSIM {}, floor {T5_MIN_SSIM}); {}",
         m.psnr,
-        m.ssim,
+        m.ssim
+            .map_or("not measured".to_string(), |s| format!("{s:.4}")),
         diff_note(write_diff(dir, name, size, want, got))
     ))
 }
@@ -125,5 +147,69 @@ fn diff_note(path: Option<PathBuf>) -> String {
     match path {
         Some(p) => format!("diff image {}", p.display()),
         None => "no diff image (the sizes differ)".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flat(size: Size, rgb: u8) -> Vec<u8> {
+        [rgb, rgb, rgb, 255].repeat(size.width as usize * size.height as usize)
+    }
+
+    #[test]
+    fn truncated_buffers_fail_both_tiers_even_when_equal() {
+        let dir = std::env::temp_dir().join(format!("fin-oracle-len-{}", std::process::id()));
+        let size = Size::new(64, 64);
+        for buf in [&[][..], &[7u8; 4][..]] {
+            let e = check_t1(&dir, "short", size, buf, buf).expect_err("not a 64×64 frame");
+            assert!(e.contains("not a 64×64 RGBA8 frame"), "{e}");
+            let e = check_t5(&dir, "short", size, buf, buf).expect_err("not a 64×64 frame");
+            assert!(e.contains("not a 64×64 RGBA8 frame"), "{e}");
+        }
+        // An empty frame size has no frame to score either.
+        let zero = Size::new(0, 8);
+        assert!(check_t1(&dir, "zero", zero, &[], &[]).is_err());
+        assert!(check_t5(&dir, "zero", zero, &[], &[]).is_err());
+        assert!(!dir.exists(), "no diff image for a wrong length");
+    }
+
+    #[test]
+    fn small_frames_are_held_to_psnr_alone() {
+        struct Guard(PathBuf);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let guard =
+            Guard(std::env::temp_dir().join(format!("fin-oracle-small-{}", std::process::id())));
+        let size = Size::new(4, 4);
+        // RGB 100 against 101: 48.13 dB, over T5's 38 dB; there is no SSIM window to fail.
+        let m = check_t5(
+            &guard.0,
+            "off-by-one",
+            size,
+            &flat(size, 100),
+            &flat(size, 101),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(m.ssim, None);
+        assert!((m.psnr - 48.13).abs() < 0.01, "{m:?}");
+        // Black against white fails, and says where the diff is.
+        let e = check_t5(
+            &guard.0,
+            "black-white",
+            size,
+            &flat(size, 0),
+            &flat(size, 255),
+        )
+        .expect_err("black against white is outside T5");
+        assert!(
+            e.contains("outside T5") && e.contains("black-white-diff.png"),
+            "{e}"
+        );
+        assert!(guard.0.join("black-white-diff.png").is_file(), "{e}");
     }
 }
