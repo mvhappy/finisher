@@ -36,8 +36,6 @@ export declare function checkExportOutput(path: string, report: ExportReport, ma
 export interface ExportConfineOptions {
   readonly confineRoot?: string | undefined;
   readonly confineRootId?: string | undefined;
-  /** `sweepExportTemps` only: exactly the temporary a `pluginFileMove` with this `tempNonce` names, nothing else. */
-  readonly nonce?: string | undefined;
 }
 
 /** Whether `path` is a regular file (not a link) of `bytes` bytes with BLAKE3 `blake3`: the commit's idempotence check. With `options.confineRoot`, walks without following links and verifies `confineRootId`. */

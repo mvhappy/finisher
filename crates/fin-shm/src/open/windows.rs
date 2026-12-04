@@ -47,7 +47,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     MoveFileExW, OPEN_EXISTING,
 };
 
-use super::{Mode, Opened, Plan, copy_exact, temp_name};
+use super::{Mode, Opened, Plan, copy_exact, record_temp, temp_name};
 
 pub(crate) mod anchor;
 mod confined;
@@ -504,6 +504,12 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(
         .create_new(true)
         .open(&tmp)
         .map_err(Fail::io)?;
+    // Its identity recorded before anything is written (`TempName::record`).
+    if let Err(f) = info(&out).and_then(|f| record_temp(plan, f.id, &out).map_err(Fail::io)) {
+        drop(out);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(f);
+    }
     let mut id = (0, 0);
     let done = copy_exact(&src.file, src.facts.size, &mut out, plan).and_then(|()| {
         id = info(&out)?.id;
@@ -543,9 +549,8 @@ pub(crate) fn confined_entry_exists(
 pub(crate) fn sweep_export_temporaries(
     target: &Path,
     pid: u32,
-    nonce: Option<u64>,
     root: Option<&Path>,
     root_id: Option<(u64, u64)>,
 ) -> Result<Vec<std::path::PathBuf>, Fail> {
-    confined_nt::sweep_temps(target, pid, nonce, root, root_id)
+    confined_nt::sweep_temps(target, pid, root, root_id)
 }

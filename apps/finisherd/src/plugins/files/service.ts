@@ -76,16 +76,23 @@ export function serverPluginFiles(d: ServerFilesDeps) {
   let runner: FileRunner | undefined;
   let caller: FileCaller = {};
   let engine: JobEngine | undefined;
-  let bound!: () => void;
-  const binding = new Promise<void>((r) => (bound = r));
-  /** `bind`, or the wait's end, whichever comes first. */
-  const bindOrGiveUp = () =>
-    new Promise<void>((r) => {
-      const t = setTimeout(r, d.bindWaitMs ?? BIND_WAIT_MS);
-      // Never what keeps the process alive (#942 review round 4).
-      t.unref?.();
-      void binding.then(() => (clearTimeout(t), r()));
+  /** The waits for `bind` (#942 review round 4): each leaves the set when it ends, bound, timed out or interrupted. */
+  const waiters = new Set<() => void>();
+  /** `bind`, or the wait's end, whichever comes first; never what keeps the process alive. */
+  const bindOrGiveUp = Effect.callback<void>((resume) => {
+    const done = () => {
+      clearTimeout(t);
+      waiters.delete(done);
+      resume(Effect.void);
+    };
+    const t = setTimeout(done, d.bindWaitMs ?? BIND_WAIT_MS);
+    t.unref?.();
+    waiters.add(done);
+    return Effect.sync(() => {
+      clearTimeout(t);
+      waiters.delete(done);
     });
+  });
   /** The runner, made with the engine (`bind`): its direction handlers run in the kind's hooks, which only an engine runs. */
   const made = (): FileRunner | undefined => {
     if (runner === undefined && engine !== undefined) {
@@ -109,7 +116,7 @@ export function serverPluginFiles(d: ServerFilesDeps) {
     (direction: "import" | "export"): FileDirectionHandler =>
     (ctx) =>
       Effect.gen(function* () {
-        if (made() === undefined) yield* Effect.promise(bindOrGiveUp);
+        if (made() === undefined) yield* bindOrGiveUp;
         const r = made();
         return r === undefined ? yield* Effect.fail(unbound()) : yield* r.directions[direction](ctx);
       });
@@ -118,13 +125,15 @@ export function serverPluginFiles(d: ServerFilesDeps) {
     registry,
     /** The kind's direction handlers (what a restart's recovered hook calls). */
     directions,
+    /** How many handlers wait for the bind now (tests: an ended wait leaves none behind). */
+    waiting: (): number => waiters.size,
     /** The `plugin.file` kind, its import and export directions served by the runner. */
     kind: fileKind({ serverData: d.serverData, host: d.host, tables: d.tables, directions }) as unknown as KindSpec,
     /** The started engine (`PluginWiring.bind`). */
     bind(e: JobEngine): void {
       engine = e;
       made();
-      bound();
+      for (const w of [...waiters]) w();
     },
     /** The service for the handlers' layer, once the engine runs. */
     service(): PluginFilesService {

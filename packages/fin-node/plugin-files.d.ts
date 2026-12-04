@@ -53,10 +53,16 @@ export interface PluginFileMoveOptions {
   linkFallback?: boolean | null;
   /**
    * A copy's temporary beside `to` is named with this nonce (decimal digits, a `u64`), made
-   * exclusively: `.<name>.fin-shm-<pid>-<tempNonce>.tmp`, what `sweepExportTemps` with `nonce`
-   * removes and nothing else.
+   * exclusively: `.<name>.fin-shm-<pid>-<tempNonce>.tmp`.
    */
   tempNonce?: string | null;
+  /**
+   * With `tempNonce`: right after the temporary is made, before anything is written to it, its
+   * identity is written to this file (synced): `<dev>:<ino>`, then `:<birth>` (nanoseconds since
+   * the epoch) where the file system keeps one. A start-up sweep removes the temporary only while
+   * it is that file (`pluginFileRemove`).
+   */
+  tempRecord?: string | null;
 }
 
 /**
@@ -77,7 +83,14 @@ export declare function pluginFileMove(from: string, to: string, cap: number, op
  * there, then unlinked relative to it. Resolves `removed`, `gone` (nothing there) or `other`
  * (another file, left as it is); rejects on an I/O error, nothing removed.
  */
-export declare function pluginFileRemove(root: string, rootId: string, path: string, id: string, evidence?: { readonly bytes: number; readonly blake3: string }): Promise<"removed" | "gone" | "other">;
+export declare function pluginFileRemove(root: string, rootId: string, path: string, id: string, evidence?: RemovalEvidence): Promise<"removed" | "gone" | "other">;
+
+/** What `pluginFileRemove` holds a file to beyond its identity: its size and BLAKE3 (together), its birth time (nanoseconds since the epoch, decimal). */
+export interface RemovalEvidence {
+  readonly bytes?: number;
+  readonly blake3?: string;
+  readonly birth?: string;
+}
 
 /**
  * A `plugin.file` job's answer as fin-plugin-api's `FileResult::decode_checked` reads it against

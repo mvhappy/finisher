@@ -638,7 +638,7 @@ describe("plugin.file export", () => {
       };
       expect(errorOf(await d.call(false))).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "space" } });
       expect(r.ls(EXPORTS)).toEqual(["a.vtt"]);
-      expect(placedRecord(d)["a.vtt"]?.placed).toEqual({ path: join(r.dir, EXPORTS, "a.vtt"), id: idOf(join(r.dir, EXPORTS, "a.vtt")) });
+      expect(placedRecord(d)["a.vtt"]?.placed).toMatchObject({ path: join(r.dir, EXPORTS, "a.vtt"), id: idOf(join(r.dir, EXPORTS, "a.vtt")) });
       const mine = (await readExportRecord(r.cold.serverData)).filter((x) => x.job.startsWith(`${d.id}:`));
       expect(mine.some((x) => x.settled !== true)).toBe(true);
       // A later attempt that fails the same way finishes the clean-up from the record.

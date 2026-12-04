@@ -7,11 +7,12 @@
 // its folder (`jobs/engine.ts`). Invariants: nothing the export did not provably create is removed
 // or replaced; after a failure no file of it stays, unless its removal failed, whose record then
 // outlives the job and is tried again at the next start.
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { FinError, JobView, Principal } from "@finisher/contracts";
 import type { CommittedTx, FileExported, Permission } from "@finisher/core-types";
+import { testHooks } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { authorOf } from "../src/chain/policy.ts";
@@ -63,7 +64,7 @@ interface Rig {
   jobDir(job: JobView): string;
   ls(rel: string): string[];
   /** The next server: the sweep, then an engine that recovers the job; answers the job's end. */
-  restart(job: JobView): Promise<{ end: JobView; swept: string[]; left: string[] }>;
+  restart(job: JobView, opts?: { readonly manifest?: false }): Promise<{ end: JobView; swept: string[]; left: string[] }>;
 }
 
 async function rig(): Promise<Rig> {
@@ -98,7 +99,7 @@ async function rig(): Promise<Rig> {
     job: () => jobs()[0]!,
     jobDir: (job) => join(cold.serverData, "jobs", job.id),
     ls: (rel) => (existsSync(join(dir, rel)) ? readdirSync(join(dir, rel)).sort() : []),
-    async restart(job) {
+    async restart(job, opts = {}) {
       await crashColdRig(cold);
       const left: string[] = [];
       const swept = await sweepExportTemporaries(cold.serverData, () => false, { left: (p) => left.push(p) });
@@ -106,7 +107,7 @@ async function rig(): Promise<Rig> {
       let ready!: (r: ReturnType<typeof makeFileRun>) => void;
       const made = new Promise<ReturnType<typeof makeFileRun>>((r) => (ready = r));
       const next = await restartColdRig(cold, (reg, host, serverData) => {
-        reg.registerKind(fileKind({ serverData, host, tables: { installedFull: (id) => cold.tables.installedFull(id) }, directions: { export: (ctx: FileOutputCtx) => Effect.promise(() => made).pipe(Effect.flatMap((r) => r.directions.export(ctx))) } }) as unknown as KindSpec);
+        reg.registerKind(fileKind({ serverData, host, tables: { installedFull: (id) => (opts.manifest === false ? undefined : cold.tables.installedFull(id)) }, directions: { export: (ctx: FileOutputCtx) => Effect.promise(() => made).pipe(Effect.flatMap((r) => r.directions.export(ctx))) } }) as unknown as KindSpec);
       });
       again = makeFileRun({ host: next.host, engine: next.engine, projects, authorOf, serverData: cold.serverData });
       ready(again);
@@ -130,6 +131,38 @@ function holdAt(r: Rig, which: "moving" | "moved", at: (step: "stage" | "place",
       return new Promise<void>(() => undefined);
     };
   });
+}
+
+/** Whether this file system keeps birth times (where it does not, an identity, size and hash are the evidence). */
+const BIRTH = statSync(tmpdir(), { bigint: true }).birthtimeNs > 0n;
+
+/** Makes the place of `path` stuck in the process's limiter (a call under it that never returns). */
+const stick = (path: string) => void ORIGINAL_FS.call(path, () => new Promise<never>(() => undefined), { deadlineMs: 50 }).catch(() => undefined);
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** How long the throttled copy of `VTT` sleeps (`commitThrottle`, bytes a second). */
+const COPY_MS = 2500;
+
+/**
+ * Starts an export of `subs.vtt` whose stage copy is throttled, and stops it once the copy made
+ * its temporary and recorded its identity (`tempRecordOf`): the job and the temporary's path.
+ */
+async function midCopy(r: Rig): Promise<{ job: JobView; temp: string }> {
+  const temps = join(r.cold.serverData, "media", "export-temps");
+  testHooks!.commitThrottle(Math.ceil((VTT.length * 1000) / COPY_MS));
+  let nonce: string;
+  try {
+    void r.start(files("subs.vtt"));
+    nonce = await until(() => (existsSync(temps) ? readdirSync(temps).find((n) => /^[0-9]+$/u.test(n)) : undefined), LONG / 4);
+  } finally {
+    // The copy asleep now keeps its pace; every later copy is unthrottled.
+    testHooks!.commitThrottle(0);
+  }
+  const job = r.job();
+  const stage = placed(r, job)["subs.vtt"]!.stage;
+  const temp = join(dirname(stage), `.${basename(stage)}.fin-shm-${process.pid}-${nonce}.tmp`);
+  expect(existsSync(temp)).toBe(true);
+  return { job, temp };
 }
 
 const placed = (r: Rig, job: JobView): Record<string, PlacedEntry> => (JSON.parse(readFileSync(join(r.jobDir(job), PLACED), "utf8")) as { files: Record<string, PlacedEntry> }).files;
@@ -195,30 +228,38 @@ describe("a file export across a restart", () => {
   );
 
   test(
-    "a_crash_mid_copy_leaves_only_its_temporary_which_the_next_start_removes",
+    "a_crash_mid_copy_leaves_only_its_temporary_which_the_next_start_removes_by_its_identity",
     async () => {
       const r = await rig();
-      // A crash while the stage is copied: its temporary (by the nonce recorded before it) is
-      // what is left; the next start removes exactly that name.
-      let temp = "";
-      const held = holdAt(
-        r,
-        "moving",
-        (step) => step === "stage",
-        (to) => {
-          const nonce = /-([0-9]+)\.fin-export\.tmp$/u.exec(basename(to))![1];
-          temp = join(dirname(to), `.${basename(to)}.fin-shm-${process.pid}-${nonce}.tmp`);
-          mkdirSync(dirname(to), { recursive: true });
-          writeFileSync(temp, "half a copy");
-        },
-      );
-      void r.start(files("subs.vtt"));
-      await held;
-      const job = r.job();
+      // A real copy, stopped while its temporary exists: the native move made it exclusively and
+      // recorded its identity before writing (#942 review round 4).
+      const { job, temp } = await midCopy(r);
       const { end, swept } = await r.restart(job);
       expect(swept).toContain(temp);
       expect(end).toMatchObject({ state: "succeeded" });
+      // The stopped copy wakes, fails (cancelled), and leaves nothing either.
+      await sleep(COPY_MS + 500);
       expect(r.ls(EXPORTS)).toEqual(["subs.vtt"]);
+    },
+    LONG,
+  );
+
+  test(
+    "a_temporary_replaced_after_the_crash_is_left_by_the_sweep_and_the_stopped_copy",
+    async () => {
+      const r = await rig();
+      const { job, temp } = await midCopy(r);
+      // Someone puts another file at the temporary's name (a new file, renamed over it).
+      writeFileSync(`${temp}.theirs`, "someone else's");
+      renameSync(`${temp}.theirs`, temp);
+      const theirs = idOf(temp);
+      const { end, swept, left } = await r.restart(job);
+      expect(swept).not.toContain(temp);
+      expect(left).toContain(temp);
+      expect(end).toMatchObject({ state: "succeeded" });
+      await sleep(COPY_MS + 500);
+      expect([idOf(temp), readFileSync(temp, "utf8")]).toEqual([theirs, "someone else's"]);
+      expect(r.ls(EXPORTS)).toEqual([basename(temp), "subs.vtt"].sort());
     },
     LONG,
   );
@@ -263,22 +304,103 @@ describe("a file export across a restart", () => {
   );
 
   test(
-    "a_stuck_destination_on_the_re_run_still_undoes_the_earlier_placement",
+    "a_stuck_destination_on_the_re_run_keeps_a_removal_record_for_each_file_of_the_earlier_run",
+    async () => {
+      for (const at of ["placed", "renamedUnrecorded"] as const) {
+        const r = await rig();
+        // Stopped with `a.vtt` placed and recorded (before `b.vtt`'s move), or right after
+        // `a.vtt`'s rename, before it was recorded placed (#942 review round 4).
+        const held = at === "placed" ? holdAt(r, "moving", (step, to) => step === "place" && basename(to) === "b.vtt") : holdAt(r, "moved", (step, to) => step === "place" && basename(to) === "a.vtt");
+        void r.start(files("a.vtt", "b.vtt"));
+        await held;
+        const job = r.job();
+        const record = placed(r, job);
+        // The project's folder stops answering (a stuck share): every call on an original under
+        // its place is refused `MEDIA_BUSY`, so the re-run cannot resolve its destination, nor
+        // remove anything there now. Each file of the earlier run keeps a removal record (in the
+        // server's data, outliving the job) of its identity: the next start's sweep tries again.
+        stick(r.dir);
+        await until(() => ORIGINAL_FS.stuck().some((x) => x.mount === ORIGINAL_FS.placeOf(r.dir)), LONG / 4);
+        const { end } = await r.restart(job);
+        expect(end, at).toMatchObject({ state: "failed", error: { code: "MEDIA_BUSY" } });
+        const pending = (await readExportRecord(r.cold.serverData)).filter((e) => e.job.startsWith(`${job.id}:remove:`));
+        const a = join(r.dir, EXPORTS, "a.vtt");
+        expect(
+          pending.filter((e) => e.path === a).map((e) => e.id),
+          at,
+        ).toEqual([record["a.vtt"]!.stagedId]);
+        expect(
+          pending.filter((e) => e.path === record["b.vtt"]!.stage).map((e) => e.id),
+          at,
+        ).toEqual([record["b.vtt"]!.stagedId]);
+        await closeColdRigs();
+        for (const c of cleanups.splice(0).reverse()) await c();
+      }
+    },
+    LONG * 2,
+  );
+
+  test(
+    "a_re_run_whose_command_is_gone_still_undoes_the_earlier_run",
+    async () => {
+      const r = await rig();
+      // Stopped right after `a.vtt`'s rename, before it was recorded placed; the plugin's manifest
+      // no longer declares the command at the next start: the job fails before its handler, and
+      // still undoes what the earlier run did (#942 review round 4).
+      const held = holdAt(r, "moved", (step, to) => step === "place" && basename(to) === "a.vtt");
+      void r.start(files("a.vtt", "b.vtt"));
+      await held;
+      const job = r.job();
+      const { end } = await r.restart(job, { manifest: false });
+      expect(end).toMatchObject({ state: "failed", error: { code: "PLUGIN_NOT_FOUND" } });
+      expect(r.ls(EXPORTS)).toEqual([]);
+    },
+    LONG,
+  );
+
+  test(
+    "a_removal_that_blocks_times_out_keeps_its_record_and_never_holds_the_job",
+    async () => {
+      const r = await rig();
+      // `b.vtt`'s move is refused; the native removal of `a.vtt` never answers (a dead mount).
+      r.hooks.refuse = (step, to) => (step === "place" && basename(to) === "b.vtt" ? "noSpace" : undefined);
+      r.hooks.removing = (path) => (basename(path) === "a.vtt" ? new Promise<void>(() => undefined) : undefined);
+      r.hooks.removeDeadlineMs = 300;
+      const exit = await r.start(files("a.vtt", "b.vtt"));
+      expect(Exit.isFailure(exit)).toBe(true);
+      const job = r.job();
+      await until(() => !existsSync(r.jobDir(job)), LONG / 4);
+      expect(r.ls(EXPORTS)).toEqual(["a.vtt"]);
+      const pending = (await readExportRecord(r.cold.serverData)).filter((e) => e.job.startsWith(`${job.id}:remove:`));
+      expect(pending.map((e) => basename(e.path))).toEqual(["a.vtt"]);
+    },
+    LONG,
+  );
+
+  test.skipIf(!BIRTH)(
+    "rollback_never_removes_an_identical_copy_that_reused_the_placed_identity",
     async () => {
       const r = await rig();
       const held = holdAt(r, "moving", (step, to) => step === "place" && basename(to) === "b.vtt");
       void r.start(files("a.vtt", "b.vtt"));
       await held;
       const job = r.job();
-      // The project's folder stops answering (a stuck share, #942 review round 4): every call on
-      // an original under its place is refused `MEDIA_BUSY`, so the re-run cannot resolve its
-      // destination; it still undoes what the earlier run placed, from the folder it recorded.
-      void ORIGINAL_FS.call(r.dir, () => new Promise<never>(() => undefined), { deadlineMs: 50 }).catch(() => undefined);
-      await until(() => ORIGINAL_FS.stuck().some((x) => x.mount === ORIGINAL_FS.placeOf(r.dir)), LONG / 4);
+      // The user replaces `a.vtt` with a byte-identical file; its identity is taken for the placed
+      // one's (as an inode reused): only the birth time recorded tells them apart (#942 review round 4).
+      const a = join(r.dir, EXPORTS, "a.vtt");
+      unlinkSync(a);
+      writeFileSync(a, VTT);
+      const theirs = idOf(a);
+      const record = JSON.parse(readFileSync(join(r.jobDir(job), PLACED), "utf8")) as { version: number; files: Record<string, PlacedEntry> };
+      const was = record.files["a.vtt"]!.placed!;
+      expect(was.birth).toMatch(/^[1-9][0-9]*$/u);
+      record.files["a.vtt"] = { ...record.files["a.vtt"]!, placed: { ...was, id: theirs } };
+      writeFileSync(join(r.jobDir(job), PLACED), JSON.stringify(record));
+      truncateSync(join(r.jobDir(job), "out", "b.vtt"), 3);
       const { end } = await r.restart(job);
-      expect(end).toMatchObject({ state: "failed", error: { code: "MEDIA_BUSY" } });
-      expect(r.ls(EXPORTS)).toEqual([]);
-      expect((await readExportRecord(r.cold.serverData)).filter((e) => e.job.startsWith(`${job.id}:remove:`))).toEqual([]);
+      expect(end).toMatchObject({ state: "failed", error: { code: "FILE_OUTPUT_INVALID", details: { file: "b.vtt", reason: "size" } } });
+      expect([idOf(a), readFileSync(a, "utf8")]).toEqual([theirs, VTT]);
+      expect(r.ls(EXPORTS)).toEqual(["a.vtt"]);
     },
     LONG,
   );

@@ -4,7 +4,7 @@
 // the bind (bounded) instead of failing the job `PLUGIN_RUNTIME_UNAVAILABLE {reason:
 // engineNotBound}` with its files already placed.
 import type { FinError } from "@finisher/contracts";
-import { Effect, Exit } from "effect";
+import { Effect, Exit, Fiber } from "effect";
 import { describe, expect, test } from "vitest";
 import type { JobEngine } from "../src/jobs/api.ts";
 import type { FileOutputCtx } from "../src/jobs/kinds/plugin.file.ts";
@@ -34,6 +34,18 @@ describe("plugin.file directions before the engine is bound", () => {
     files.bind({} as JobEngine);
     const e = errorOf(await pending);
     expect([e?.code, e?.details]).toEqual(["JOB_PARAMS_INVALID", { field: "out" }]);
+  });
+
+  test("a wait that ends, by its deadline or an interrupt, leaves nothing waiting (#942 review round 4)", async () => {
+    const files = serverPluginFiles(deps(30));
+    await Promise.all([1, 2, 3].map(() => Effect.runPromiseExit(files.directions.export(ctx))));
+    expect(files.waiting()).toBe(0);
+    const long = serverPluginFiles(deps(60_000));
+    const fiber = Effect.runFork(long.directions.export(ctx));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(long.waiting()).toBe(1);
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    expect(long.waiting()).toBe(0);
   });
 
   test("an engine never bound is refused after the wait", async () => {

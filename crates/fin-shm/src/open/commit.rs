@@ -108,6 +108,7 @@ pub fn commit_output_with(
         confine_id: opts.confine_id,
         keep_source: false,
         temp_nonce: None,
+        temp_record: None,
     };
     commit(from, to, cap, &plan, None).map(|_| ())
 }
@@ -136,6 +137,19 @@ pub fn commit_output_identified(
     commit_output_nonced(from, to, cap, opts, keep_source, expect, None)
 }
 
+/// How [`commit_output_nonced`] names its copy's temporary, and where it records it.
+#[derive(Debug, Clone, Copy)]
+pub struct TempName<'a> {
+    /// The temporary is `.<name>.fin-shm-<pid>-<nonce>.tmp`.
+    pub nonce: u64,
+    /// Right after the temporary is made (exclusively) and before anything is written to it, its
+    /// identity is written here, synced: `<dev>:<ino>`, then `:<birth>` (nanoseconds since the
+    /// epoch) where the file system keeps a birth time ([`birth_of`]). A sweep removes the
+    /// temporary only while it is that file (#942 review round 4): its exclusive making proves
+    /// only that the name was free then, not what is there after a crash.
+    pub record: Option<&'a Path>,
+}
+
 /// [`commit_output_identified`] whose copy's temporary beside `to` is named with the caller's
 /// `temp_nonce` (`.<name>.fin-shm-<pid>-<temp_nonce>.tmp`, made exclusively: one already there
 /// refuses the move) instead of this process's counter, so a caller that recorded the nonce
@@ -148,7 +162,7 @@ pub fn commit_output_nonced(
     opts: &CommitOptions,
     keep_source: bool,
     expect: Option<Expect>,
-    temp_nonce: Option<u64>,
+    temp: Option<TempName<'_>>,
 ) -> Result<(u64, u64), CoreError> {
     let plan = Plan {
         copy: opts.copy || (opts.public_mode && cfg!(windows)),
@@ -162,7 +176,8 @@ pub fn commit_output_nonced(
         confine: opts.confine,
         confine_id: opts.confine_id,
         keep_source,
-        temp_nonce,
+        temp_nonce: temp.map(|t| t.nonce),
+        temp_record: temp.and_then(|t| t.record),
     };
     commit(from, to, cap, &plan, expect)
 }
@@ -259,6 +274,8 @@ pub(crate) struct Plan<'a> {
     pub keep_source: bool,
     /// [`commit_output_nonced`]'s: the copy's temporary is named with it.
     pub temp_nonce: Option<u64>,
+    /// [`TempName::record`].
+    pub temp_record: Option<&'a Path>,
 }
 
 impl Plan<'_> {
@@ -272,6 +289,7 @@ impl Plan<'_> {
             confine_id: None,
             keep_source: false,
             temp_nonce: None,
+            temp_record: None,
         }
     }
 
@@ -401,19 +419,43 @@ pub(crate) fn temp_name(name: &std::ffi::OsStr, nonce: Option<u64>) -> std::ffi:
     s
 }
 
-/// [`is_temp_name_for`], or with `nonce` exactly `.<file_name>.fin-shm-<pid>-<nonce>.tmp`.
-pub(crate) fn is_swept_temp(
-    entry: &std::ffi::OsStr,
-    file_name: &std::ffi::OsStr,
-    pid: u32,
-    nonce: Option<u64>,
-) -> bool {
-    match nonce {
-        None => is_temp_name_for(entry, file_name, pid),
-        Some(n) => file_name.to_str().is_some_and(|f| {
-            entry.to_str() == Some(format!(".{f}.fin-shm-{pid}-{n}.tmp").as_str())
-        }),
+/// `file`'s birth (creation) time in nanoseconds since the epoch, where its file system keeps one
+/// (Linux `statx`'s `btime`, Apple's `st_birthtime`, Windows' creation time): evidence beyond an
+/// identity, which a file system reuses once its file is gone (#942 review round 4).
+pub fn birth_of(file: &File) -> Option<u128> {
+    let created = file.metadata().ok()?.created().ok()?;
+    created
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_nanos())
+        .filter(|&n| n > 0)
+}
+
+/// Writes the copy temporary `file`'s identity `id` to the plan's record ([`TempName::record`]),
+/// synced (its folder too, where a folder can be opened): nothing without a record.
+pub(crate) fn record_temp(plan: &Plan, id: (u64, u64), file: &File) -> std::io::Result<()> {
+    let Some(path) = plan.temp_record else {
+        return Ok(());
+    };
+    let birth = birth_of(file).map(|b| format!(":{b}")).unwrap_or_default();
+    let text = format!("{}:{}{birth}\n", id.0, id.1);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
     }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = std::path::PathBuf::from(tmp);
+    {
+        let mut f = File::create(&tmp)?;
+        std::io::Write::write_all(&mut f, text.as_bytes())?;
+        crate::sync::sync_file(&f)?;
+    }
+    std::fs::rename(&tmp, path)?;
+    #[cfg(unix)]
+    if let Some(dir) = path.parent() {
+        File::open(dir)?.sync_all()?;
+    }
+    Ok(())
 }
 
 /// Whether `entry` has [`temp_name`]'s form for `file_name` and `pid`:
@@ -480,28 +522,6 @@ pub fn sweep_export_temporaries(
     root: Option<&Path>,
     root_id: Option<(u64, u64)>,
 ) -> Result<Vec<std::path::PathBuf>, CoreError> {
-    sweep_temporaries(target, pid, None, root, root_id)
-}
-
-/// [`sweep_export_temporaries`] of the one temporary a [`commit_output_nonced`] with `nonce`
-/// names: `.<file>.fin-shm-<pid>-<nonce>.tmp`, nothing else.
-pub fn sweep_export_temporary(
-    target: &Path,
-    pid: u32,
-    nonce: u64,
-    root: Option<&Path>,
-    root_id: Option<(u64, u64)>,
-) -> Result<Vec<std::path::PathBuf>, CoreError> {
-    sweep_temporaries(target, pid, Some(nonce), root, root_id)
-}
-
-fn sweep_temporaries(
-    target: &Path,
-    pid: u32,
-    nonce: Option<u64>,
-    root: Option<&Path>,
-    root_id: Option<(u64, u64)>,
-) -> Result<Vec<std::path::PathBuf>, CoreError> {
     if !target.is_absolute() || root.is_some_and(|r| !r.is_absolute()) {
         return Err(refusal(
             target,
@@ -509,5 +529,5 @@ fn sweep_temporaries(
             "the destination (and confining folder) must be absolute paths",
         ));
     }
-    os::sweep_export_temporaries(target, pid, nonce, root, root_id).map_err(|f| to_error(target, f))
+    os::sweep_export_temporaries(target, pid, root, root_id).map_err(|f| to_error(target, f))
 }

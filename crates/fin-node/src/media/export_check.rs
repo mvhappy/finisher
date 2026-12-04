@@ -162,9 +162,6 @@ pub fn check_export_output(
 pub struct ExportConfineOptions {
     pub confine_root: Option<String>,
     pub confine_root_id: Option<String>,
-    /// `sweepExportTemps` only: the one temporary named with this nonce (decimal, a `u64`; a
-    /// `pluginFileMove` `tempNonce`), nothing else.
-    pub nonce: Option<String>,
 }
 
 struct ParsedConfine {
@@ -309,7 +306,6 @@ pub fn export_entry_exists(
 pub struct ExportSweepTask {
     path: PathBuf,
     pid: u32,
-    nonce: Option<u64>,
     confine_root: Option<PathBuf>,
     confine_root_id: Option<(u64, u64)>,
 }
@@ -321,21 +317,12 @@ impl Task for ExportSweepTask {
     fn compute(&mut self) -> Result<Vec<String>> {
         guarded(
             || {
-                match self.nonce {
-                    Some(n) => fin_shm::sweep_export_temporary(
-                        &self.path,
-                        self.pid,
-                        n,
-                        self.confine_root.as_deref(),
-                        self.confine_root_id,
-                    ),
-                    None => fin_shm::sweep_export_temporaries(
-                        &self.path,
-                        self.pid,
-                        self.confine_root.as_deref(),
-                        self.confine_root_id,
-                    ),
-                }
+                fin_shm::sweep_export_temporaries(
+                    &self.path,
+                    self.pid,
+                    self.confine_root.as_deref(),
+                    self.confine_root_id,
+                )
                 .map(|v| {
                     v.into_iter()
                         .map(|p| p.to_string_lossy().into_owned())
@@ -362,16 +349,10 @@ pub fn sweep_export_temps(
     pid: u32,
     options: Option<ExportConfineOptions>,
 ) -> Result<AsyncTask<ExportSweepTask>> {
-    let nonce = options
-        .as_ref()
-        .and_then(|o| o.nonce.as_deref())
-        .map(|n| crate::plugin_files::nonce_of("nonce", n))
-        .transpose()?;
     let ParsedConfine { root, root_id } = parse_confine(options)?;
     Ok(AsyncTask::new(ExportSweepTask {
         path: path.into(),
         pid,
-        nonce,
         confine_root: root,
         confine_root_id: root_id,
     }))

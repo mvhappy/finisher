@@ -32,14 +32,15 @@ export interface PlacedEntry {
   readonly nonce: string;
   readonly bytes: number;
   readonly blake3: string;
-  /** The stage's identity, from the handle written: after the first move. */
+  /** The stage's identity, from the handle written: after the first move; with its birth time where the file system keeps one (#942 review round 4). */
   readonly stagedId?: string;
+  readonly stagedBirth?: string;
   /** The name the last second move tried (`attempted`: recorded before it), and the nonce of its copy's temporary. */
   readonly candidate?: string;
   readonly attempted?: boolean;
   readonly placeNonce?: string;
   /** The placed file and its identity, from the handle moved: after the second move. */
-  readonly placed?: { readonly path: string; readonly id: string };
+  readonly placed?: { readonly path: string; readonly id: string; readonly birth?: string };
 }
 
 export type PlacedRecord = Record<string, PlacedEntry>;
@@ -49,6 +50,8 @@ const VERSION = 4;
 
 const ID = /^[0-9]+:[0-9]+$/u;
 const NONCE = /^[0-9]{1,20}$/u;
+/** A birth time: nanoseconds since the epoch, decimal. */
+export const BIRTH = /^[1-9][0-9]{0,38}$/u;
 const HASH = /^[0-9a-f]{64}$/u;
 const count = (v: unknown): boolean => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 const absolute = (v: unknown): boolean => typeof v === "string" && isAbsolute(v) && !v.includes("\0");
@@ -68,10 +71,11 @@ function entryOk(e: unknown): e is PlacedEntry {
     typeof r.blake3 === "string" &&
     HASH.test(r.blake3) &&
     optional(r.stagedId, (v) => typeof v === "string" && ID.test(v)) &&
+    optional(r.stagedBirth, (v) => typeof v === "string" && BIRTH.test(v)) &&
     optional(r.candidate, absolute) &&
     optional(r.attempted, (v) => typeof v === "boolean") &&
     optional(r.placeNonce, (v) => typeof v === "string" && NONCE.test(v)) &&
-    optional(placed, (v) => typeof v === "object" && v !== null && absolute(placed!.path) && typeof placed!.id === "string" && ID.test(placed!.id))
+    optional(placed, (v) => typeof v === "object" && v !== null && absolute(placed!.path) && typeof placed!.id === "string" && ID.test(placed!.id) && optional(placed!.birth, (b) => typeof b === "string" && BIRTH.test(b)))
   );
 }
 
@@ -129,4 +133,3 @@ export const reasonOf = (e: unknown): unknown => {
   const f = toFinError(e);
   return f.code === "SHM_REFUSED" ? (f.details as { reason?: unknown } | undefined)?.reason : undefined;
 };
-

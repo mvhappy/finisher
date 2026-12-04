@@ -44,7 +44,7 @@ use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
 use super::{create_file, final_path, info, spelling, split};
 use crate::checks::{Facts, Fail, Kind, Reason};
-use crate::open::is_swept_temp;
+use crate::open::is_temp_name_for;
 
 pub(super) const SEP: u16 = b'\\' as u16;
 pub(super) const DIR_TRAVERSE: u32 = FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
@@ -471,7 +471,6 @@ pub(super) fn entry_exists(
 pub(super) fn sweep_temps(
     target: &Path,
     pid: u32,
-    nonce: Option<u64>,
     root: Option<&Path>,
     root_id: Option<(u64, u64)>,
 ) -> Result<Vec<PathBuf>, Fail> {
@@ -491,6 +490,6 @@ pub(super) fn sweep_temps(
         },
     };
     let removed =
-        super::confined::delete_matching(&dir_h, &|n| is_swept_temp(n, file_name, pid, nonce))?;
+        super::confined::delete_matching(&dir_h, &|n| is_temp_name_for(n, file_name, pid))?;
     Ok(removed.into_iter().map(|n| dir.join(n)).collect())
 }

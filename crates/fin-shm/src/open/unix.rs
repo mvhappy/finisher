@@ -14,7 +14,7 @@ use std::path::{Component, Path};
 
 use libc::c_int;
 
-use super::{Mode, Opened, Plan, copy_exact, temp_name};
+use super::{Mode, Opened, Plan, copy_exact, record_temp, temp_name};
 
 mod confined;
 mod umask;
@@ -531,6 +531,18 @@ fn arrived(src: &Opened, dir: &OwnedFd, name: &CStr, cap: u64) -> Result<(), Fai
 /// and renamed into place (over the destination, or never over one); then the source is removed
 /// if it is still the checked file (unless `keep_source`). A cancel, a full disk or a refused
 /// rename removes the copy. Answers the copy's identity, from its own descriptor.
+/// Unlinks the temporary `name` only while it is still the regular file of identity `id` (#942
+/// review round 4): another file there (a start-up sweep removed ours, and someone made one at the
+/// name) is left.
+fn unlink_own(dfd: libc::c_int, name: &CStr, id: (u64, u64)) {
+    if stat_nofollow(dfd, name).is_ok_and(|st| {
+        let f = facts_of(&st);
+        f.kind == Kind::File && f.id == id
+    }) {
+        unlinkat(dfd, name);
+    }
+}
+
 fn copy_across(
     src: &Opened,
     dir: &OwnedFd,
@@ -544,6 +556,13 @@ fn copy_across(
     let fd = openat(dir.as_raw_fd(), &tmp, flags, 0o600).map_err(Fail::io)?;
     let mut out = File::from(fd);
     let dfd = dir.as_raw_fd();
+    // Its identity recorded before anything is written (`TempName::record`); a temporary whose
+    // identity cannot be read is left, never removed by its name alone.
+    let temp_id = facts(&out)?.id;
+    if let Err(e) = record_temp(plan, temp_id, &out) {
+        unlink_own(dfd, &tmp, temp_id);
+        return Err(Fail::io(e));
+    }
     let mut id = (0, 0);
     let done = copy_exact(&src.file, src.facts.size, &mut out, plan)
         .and_then(|()| plan.mode.map_or(Ok(()), |m| fchmod(&out, m)))
@@ -556,7 +575,7 @@ fn copy_across(
             }
         });
     if let Err(f) = done {
-        unlinkat(dfd, &tmp);
+        unlink_own(dfd, &tmp, temp_id);
         return Err(f);
     }
     sync_dir(dir);

@@ -118,6 +118,8 @@ pub(crate) fn delete_matching(
 /// (verifying `root_id`, nothing made; a missing folder holds nothing), the name opened relative
 /// to it without following a reparse point, and deleted by its handle if it is a file of
 /// identity `id` that `verify` accepts (it reads the same handle, opened for synchronous reads).
+/// No folder sync follows (#942 review round 4): Windows has no `fsync` of a folder; NTFS logs the
+/// deletion's metadata change itself, and an SMB share's is the server's.
 pub(crate) fn remove(
     root: &Path,
     root_id: Option<(u64, u64)>,

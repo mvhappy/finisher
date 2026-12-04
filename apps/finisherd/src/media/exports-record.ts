@@ -34,7 +34,16 @@ export interface ExportRecordEntry {
   readonly id?: string;
   readonly bytes?: number;
   readonly blake3?: string;
+  /** With `id`: its birth time (nanoseconds since the epoch, decimal) where the file system keeps one (#942 review round 4). */
+  readonly birth?: string;
 }
+
+/**
+ * Where a file export's copy temporary of `nonce` has its identity recorded (`pluginFileMove`'s
+ * `tempRecord`, #942 review round 4): written by the native move right after it makes the
+ * temporary, removed once the move answered; what the start-up sweep removes the temporary by.
+ */
+export const tempRecordOf = (serverData: string, nonce: string): string => join(serverData, "media", "export-temps", nonce);
 
 /** The recorded entries, in the order recorded; none when the record is missing or unusable (an entry without its host and pid is left out). */
 export async function readExportRecord(serverData: string): Promise<ExportRecordEntry[]> {
@@ -47,7 +56,7 @@ export async function readExportRecord(serverData: string): Promise<ExportRecord
   const list = typeof raw === "object" && raw !== null ? (raw as { exports?: unknown }).exports : undefined;
   if (!Array.isArray(list)) return [];
   return list.flatMap((e: unknown) => {
-    const { job, path, host, pid, root, rootId, postRender, settled, nonce, id, bytes, blake3 } = (typeof e === "object" && e !== null ? e : {}) as Record<string, unknown>;
+    const { job, path, host, pid, root, rootId, postRender, settled, nonce, id, bytes, blake3, birth } = (typeof e === "object" && e !== null ? e : {}) as Record<string, unknown>;
     if (typeof job !== "string" || typeof path !== "string" || !isAbsolute(path)) return [];
     if (typeof host !== "string" || typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) return [];
     return [
@@ -63,6 +72,7 @@ export async function readExportRecord(serverData: string): Promise<ExportRecord
         ...(typeof nonce === "string" && /^[0-9]{1,20}$/u.test(nonce) ? { nonce } : {}),
         ...(typeof id === "string" && /^[0-9]+:[0-9]+$/u.test(id) ? { id } : {}),
         ...(typeof bytes === "number" && Number.isSafeInteger(bytes) && bytes >= 0 && typeof blake3 === "string" && /^[0-9a-f]{64}$/u.test(blake3) ? { bytes, blake3 } : {}),
+        ...(typeof birth === "string" && /^[1-9][0-9]{0,38}$/u.test(birth) ? { birth } : {}),
       },
     ];
   });

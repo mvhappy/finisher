@@ -69,16 +69,30 @@ const pathRefused = (path: string, reason: string): FinError =>
 /** A `.finisher` folder's name, case-folded on every OS (no destination is below one, `exportDestination`'s rule). */
 const isFinisherName = (p: string): boolean => p.toLowerCase() === ".finisher";
 
-/** `"<dev>:<ino>"` of `path` itself (a link's own), or `undefined` when nothing is there. */
-export async function idOf(path: string): Promise<string | undefined> {
+/** What a name holds: its identity (`"<dev>:<ino>"`), and its birth time (nanoseconds since the epoch, decimal) where the file system keeps one. */
+export interface NameFacts {
+  readonly id: string;
+  readonly birth?: string;
+}
+
+/** `path` itself (a link's own), or `undefined` when nothing is there. */
+export async function factsOf(path: string): Promise<NameFacts | undefined> {
   try {
     const st = await ORIGINAL_FS.call(path, () => lstat(path, { bigint: true }));
-    return `${st.dev}:${st.ino}`;
+    return { id: `${st.dev}:${st.ino}`, ...(st.birthtimeNs > 0n ? { birth: String(st.birthtimeNs) } : {}) };
   } catch (e) {
     if (isBusy(e)) throw forClient(e);
     return undefined;
   }
 }
+
+/** `"<dev>:<ino>"` of `path` itself (a link's own), or `undefined` when nothing is there. */
+export async function idOf(path: string): Promise<string | undefined> {
+  return (await factsOf(path))?.id;
+}
+
+/** `factsOf` as a typed failure (`idOfE`'s reason). */
+export const factsOfE = (path: string): Effect.Effect<NameFacts | undefined, FinError> => Effect.tryPromise({ try: () => factsOf(path), catch: toFinError });
 
 /** `idOf` as a typed failure (#942 review round 4): a busy or stuck place (`MEDIA_BUSY`) fails the effect, never a defect, so a caller's undo still runs. */
 export const idOfE = (path: string): Effect.Effect<string | undefined, FinError> => Effect.tryPromise({ try: () => idOf(path), catch: toFinError });
@@ -290,4 +304,3 @@ export function targetOf(host: unknown): ExportTarget | undefined {
     ...(t.abs === undefined ? {} : { abs: t.abs }),
   };
 }
-

@@ -58,6 +58,8 @@ pub enum PluginFileCall {
         id: (u64, u64),
         /// The size and BLAKE3 the file must still have (`pluginFileRemove`'s evidence).
         evidence: Option<(u64, String)>,
+        /// Its birth time (`fin_shm::birth_of`), where one was recorded.
+        birth: Option<u128>,
     },
 }
 
@@ -75,6 +77,8 @@ pub struct MoveCall {
     cancel: Option<fin_shm::CommitCancel>,
     /// The copy's temporary is named with it (`fin_shm::commit_output_nonced`).
     temp_nonce: Option<u64>,
+    /// Where the copy's temporary's identity is recorded (`fin_shm::TempName::record`).
+    temp_record: Option<PathBuf>,
     /// Test hooks only: the move's no-replace rename takes the link fallback (on this pool thread).
     #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
     link_fallback: bool,
@@ -99,7 +103,10 @@ impl MoveCall {
             &opts,
             self.keep_source,
             self.expect,
-            self.temp_nonce,
+            self.temp_nonce.map(|nonce| fin_shm::TempName {
+                nonce,
+                record: self.temp_record.as_deref(),
+            }),
         );
         #[cfg(feature = "test-hooks")]
         fin_shm::hooks::force_link_fallback(false);
@@ -173,10 +180,18 @@ impl Task for PluginFileTask {
                     path,
                     id,
                     evidence,
+                    birth,
                 } => {
-                    let verify = |f: &std::fs::File| match evidence {
-                        Some((bytes, blake3)) => out::file_is(f, *bytes, blake3),
-                        None => Ok(true),
+                    // A recorded birth must be the file's, read from the same handle (a file
+                    // system that keeps none now cannot prove it: not removed).
+                    let verify = |f: &std::fs::File| {
+                        if birth.is_some_and(|b| fin_shm::birth_of(f) != Some(b)) {
+                            return Ok(false);
+                        }
+                        match evidence {
+                            Some((bytes, blake3)) => out::file_is(f, *bytes, blake3),
+                            None => Ok(true),
+                        }
                     };
                     let r =
                         fin_shm::remove_confined_verified(root, Some(*root_id), path, *id, &verify)
@@ -283,8 +298,11 @@ pub struct PluginFileMoveOptions {
     /// Test hooks only: the no-replace rename takes the link fallback (a final move that copies).
     pub link_fallback: Option<bool>,
     /// A copy's temporary beside `to` is named with this nonce (decimal, a `u64`), made
-    /// exclusively: `.<name>.fin-shm-<pid>-<tempNonce>.tmp` (`sweepExportTemps`' `nonce`).
+    /// exclusively: `.<name>.fin-shm-<pid>-<tempNonce>.tmp`.
     pub temp_nonce: Option<String>,
+    /// With `tempNonce`: the temporary's identity is written here (synced) right after it is made,
+    /// before anything is written to it (`fin_shm::TempName::record`): `<dev>:<ino>[:<birth>]`.
+    pub temp_record: Option<String>,
 }
 
 /// Moves `from` to `to` by fin-shm's confined, no-replace commit (`commit_output_identified`):
@@ -332,6 +350,7 @@ pub fn plugin_file_move(
                 .as_deref()
                 .map(|n| nonce_of("tempNonce", n))
                 .transpose()?,
+            temp_record: options.temp_record.map(PathBuf::from),
             link_fallback: cfg!(feature = "test-hooks") && options.link_fallback == Some(true),
         }),
     ))))
@@ -351,8 +370,9 @@ pub(crate) fn nonce_of(field: &str, s: &str) -> Result<u64> {
 }
 
 /// Removes `path` (below `root`, of identity `rootId`) if it is still the file of identity `id`
-/// and, with `bytes` and `blake3`, still exactly that content (`fin_shm::remove_confined_verified`,
-/// #942 review round 3): resolves `"removed"`, `"gone"` (nothing there) or `"other"` (another
+/// and, with `bytes` and `blake3`, still exactly that content, and with `birth` (nanoseconds since
+/// the epoch, decimal) still of that birth time (`fin_shm::remove_confined_verified`, #942 review
+/// rounds 3-4): resolves `"removed"`, `"gone"` (nothing there) or `"other"` (another
 /// file, left as it is).
 #[napi(catch_unwind)]
 pub fn plugin_file_remove(
@@ -362,7 +382,17 @@ pub fn plugin_file_remove(
     id: String,
     bytes: Option<f64>,
     blake3: Option<String>,
+    birth: Option<String>,
 ) -> Result<AsyncTask<PluginFileTask>> {
+    let birth = birth
+        .as_deref()
+        .map(|b| {
+            b.parse::<u128>()
+                .ok()
+                .filter(|_| b.bytes().all(|c| c.is_ascii_digit()))
+                .ok_or_else(|| reject(CoreError::new("INVALID_REQUEST", "birth is not a decimal")))
+        })
+        .transpose()?;
     let evidence = match (bytes, blake3) {
         (Some(b), Some(h)) if b.is_finite() && b >= 0.0 => Some((b as u64, h)),
         (None, None) => None,
@@ -379,6 +409,7 @@ pub fn plugin_file_remove(
         root: root.into(),
         path: path.into(),
         evidence,
+        birth,
     })))
 }
 

@@ -19,7 +19,7 @@ use std::path::{Component, Path, PathBuf};
 
 use super::{DIR_FLAGS, cname, facts_of, openat, stat_fd, stat_nofollow};
 use crate::checks::{Fail, Kind, Reason};
-use crate::open::{Removal, is_swept_temp};
+use crate::open::{Removal, is_temp_name_for};
 
 fn escapes(message: impl Into<String>) -> Fail {
     Fail::new(Reason::Escapes, message)
@@ -329,7 +329,6 @@ impl Drop for DirStream {
 pub(crate) fn sweep_temps(
     target: &Path,
     pid: u32,
-    nonce: Option<u64>,
     root: Option<&Path>,
     root_id: Option<(u64, u64)>,
 ) -> Result<Vec<PathBuf>, Fail> {
@@ -347,7 +346,7 @@ pub(crate) fn sweep_temps(
             Err(f) => return Err(f),
         },
     };
-    let removed = unlink_matching(&dir_fd, &|n| is_swept_temp(n, file_name, pid, nonce))?;
+    let removed = unlink_matching(&dir_fd, &|n| is_temp_name_for(n, file_name, pid))?;
     Ok(removed.into_iter().map(|n| dir.join(n)).collect())
 }
 
@@ -463,5 +462,35 @@ pub(crate) fn remove(
             Err(Fail::io(e))
         };
     }
+    // The removal durable before its caller drops the record of it (#942 review round 4): a
+    // failed sync is the removal's error, so the record is kept and the retry finds it gone.
+    sync_folder(&dfd).map_err(Fail::io)?;
     Ok(Removal::Removed)
+}
+
+/// `fsync` of a walked folder. Its descriptor (`O_PATH`, `O_SEARCH`) cannot be synced (`EBADF`):
+/// the folder is reopened for reading through it. A file system that syncs no folder (`EINVAL`,
+/// `ENOTSUP`) has nothing to make durable that way; any other error is returned.
+fn sync_folder(dir: &OwnedFd) -> io::Result<()> {
+    let sync = |fd: libc::c_int| {
+        // SAFETY: a valid descriptor.
+        if unsafe { libc::fsync(fd) } == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    };
+    let unsupported = |e: &io::Error| matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOTSUP));
+    match sync(dir.as_raw_fd()) {
+        Ok(()) => return Ok(()),
+        Err(e) if unsupported(&e) => return Ok(()),
+        Err(e) if e.raw_os_error() != Some(libc::EBADF) => return Err(e),
+        Err(_) => {}
+    }
+    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
+    let reopened = openat(dir.as_raw_fd(), c".", flags, 0)?;
+    match sync(reopened.as_raw_fd()) {
+        Err(e) if unsupported(&e) => Ok(()),
+        r => r,
+    }
 }

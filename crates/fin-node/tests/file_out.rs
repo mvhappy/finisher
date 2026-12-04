@@ -15,7 +15,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use fin_plugin_api::protocol::FileOutput;
-use out::{check_outputs, file_matches};
+use out::{check_outputs, file_is, file_matches};
 
 const VTT: &str = "WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n";
 
@@ -193,4 +193,19 @@ fn staged_file_matches_only_its_checked_bytes() {
     // A second link to it is not the file that was checked.
     fs::hard_link(&staged, f.out.parent().unwrap().join("again.vtt")).unwrap();
     assert!(!file_matches(&staged, VTT.len() as u64, &hash).unwrap());
+}
+
+#[test]
+fn an_open_file_is_its_evidence_only_with_its_exact_size_and_hash() {
+    // What a removal holds an opened file to beyond its identity (#942 review round 3).
+    let f = fx();
+    let path = f.out.join("subs.vtt");
+    fs::write(&path, VTT).unwrap();
+    let hash = blake3::hash(VTT.as_bytes()).to_hex().to_string();
+    let other = blake3::hash(b"x").to_hex().to_string();
+    let open = || fs::File::open(&path).unwrap();
+    assert!(file_is(&open(), VTT.len() as u64, &hash).unwrap());
+    assert!(!file_is(&open(), VTT.len() as u64, &other).unwrap());
+    assert!(!file_is(&open(), VTT.len() as u64 - 1, &hash).unwrap());
+    assert!(!file_is(&open(), VTT.len() as u64 + 1, &hash).unwrap());
 }

@@ -41,7 +41,7 @@ use super::confined_nt::{
     DIR_ALL_SHARE, DIR_HOLD_SHARE, DIR_OPTS, DIR_TRAVERSE, below, child_of, delete_now, escapes,
     is_missing, nt_create_rel, same_path, shown, walk_facts, walk_root,
 };
-use super::{Opened, Plan, copy_exact, final_path, info, temp_name};
+use super::{Opened, Plan, copy_exact, final_path, info, record_temp, temp_name};
 use crate::checks::{Fail, Kind, Reason, check_file};
 
 mod sweep;
@@ -413,6 +413,15 @@ fn commit_held(
                 &shown(&expected_tmp),
             ));
         }
+    }
+    // Its identity recorded before anything is written (`TempName::record`).
+    if let Err(f) = info(&out).and_then(|f| record_temp(plan, f.id, &out).map_err(Fail::io)) {
+        return Err(with_removal(
+            step("recording the temporary", f),
+            &out,
+            "the copy's temporary",
+            &shown(&expected_tmp),
+        ));
     }
     let mut id = (0, 0);
     let done = copy_exact(&src.file, src.facts.size, &mut out, plan)
