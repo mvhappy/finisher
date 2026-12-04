@@ -253,6 +253,11 @@ mod tests {
         // A directory of plain files is not a render node: nothing.
         std::fs::write(root.join("renderD128"), b"").unwrap();
         assert!(render_node_devices(&root, &chars, &devs).is_empty());
+        // A link to a character device is not one either (not followed); the device itself is.
+        std::os::unix::fs::symlink("/dev/null", root.join("renderD129")).unwrap();
+        assert_eq!(char_id(&root.join("renderD129")), None);
+        assert_eq!(char_id(Path::new("/dev/null")).as_deref(), Some("1:3"));
+        assert!(render_node_devices(&root, &chars, &devs).is_empty());
     }
 
     /// On this host, every render node on a PCI bus has its device directory among the rows,
