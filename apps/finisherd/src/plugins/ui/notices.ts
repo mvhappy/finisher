@@ -34,7 +34,7 @@
 // otherwise), spends the same budget, and goes to every person watching the job's project,
 // labelled with its plugin and origin; never into an agent's session.
 import { randomBytes } from "node:crypto";
-import { type FinError, type Principal, RULE_WHO, type Session } from "@finisher/contracts";
+import { type FinError, isAgentSession, type Principal, RULE_WHO, samePrincipal, type Session } from "@finisher/contracts";
 import type { JobRights, Pane, Permission, PluginUiStreamItem, RevealArg, UiContributions, UiOrigin, UiPanel } from "@finisher/core-types";
 import { pluginUiMissingIds } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -127,7 +127,7 @@ export const rateLimited = (plugin: string, method: string, retryAfterMs: number
 const usable = (row: InstalledFull | undefined): row is InstalledFull => row !== undefined && row.enabled && row.state === "active";
 
 /** The server's record of a caller: a person (the console, a paired device), an agent session, or anyone else. */
-export const originOf = (who: Who): UiOrigin => (RULE_WHO.people.test(who as Principal) ? "person" : who.kind === "agent" ? "agent" : "other");
+export const originOf = (who: Who): UiOrigin => (RULE_WHO.people.test(who as Principal) ? "person" : isAgentSession(who) ? "agent" : "other");
 
 export function makeUiNotices(d: NoticeDeps) {
   const sent = new Map<string, Sent>();
@@ -220,7 +220,7 @@ export function makeUiNotices(d: NoticeDeps) {
       const id = randomBytes(16).toString("hex");
       const base = { kind: "reveal" as const, reveal: id, plugin: a.plugin, surface: a.surface, projectId: a.projectId, branch, ...(Object.keys(args).length === 0 ? {} : { args }), origin };
       // A person's own connections open it; every other viewer is only told (§5.7).
-      const to = d.hub.reveal(a.projectId, branch, (viewer): PluginUiStreamItem => ({ ...base, mode: origin === "person" && viewer.kind === by.kind && viewer.id === by.id ? "open" : "suggest" }));
+      const to = d.hub.reveal(a.projectId, branch, (viewer): PluginUiStreamItem => ({ ...base, mode: origin === "person" && samePrincipal(viewer, by) ? "open" : "suggest" }));
       keep(id, { plugin: a.plugin, surface: a.surface, projectId: a.projectId, branch, args, origin, by, to, at: d.clock() });
       recent.set(same, d.clock());
       return {};
