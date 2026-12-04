@@ -11,7 +11,7 @@ import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { type CodexDetectDeps, detectCodex, invalidateCodexDetection } from "../src/agent/codex/detect.ts";
 import { checkCodeModeHost, checkCodeModeHostVersion, codeModeHostName, codexLaunchGuard, type HostFs, recheckCodeModeHost, resolveCodeModeHost } from "../src/agent/codex/host.ts";
-import { MANIFEST_READ_CAP, NODE_HOST_FS, wingetManifestVerdict } from "../src/agent/codex/host-resolve.ts";
+import { codexLayoutVerdict, MANIFEST_READ_CAP, NODE_HOST_FS, wingetManifestVerdict } from "../src/agent/codex/host-resolve.ts";
 import { referenceSchema } from "../src/agent/codex/drift.ts";
 import { type PinDeps, pinnedCodexVersion } from "../src/agent/codex/pin.ts";
 import { openSessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
@@ -596,6 +596,27 @@ describe("Windows manifests as Codex's resolver reads them (Codex review of be8e
     // Spelled as on disk: Codex accepts it whatever spelling launched it, and so does Finisher.
     const exact = winget("Codex-x86_64-pc-windows-msvc.exe");
     expect(resolveCodeModeHost(given, "win32", undefined, exact)).toMatchObject({ path: "C:\\w\\codex-resources\\codex-code-mode-host.exe", layout: { packageDir: "C:\\w" } });
+  });
+
+  test("a_binary_the_os_cannot_canonicalize_has_no_package_as_in_codex", () => {
+    // Opus re-check of e51cff141: where `GetFinalPathNameByHandleW` fails (some RAM-disk drivers),
+    // Codex's `canonical_absolute_path` is `None`: no package, no manifest tested, the host beside
+    // the binary as given. Never the given spelling's layout, whose resources host Codex never starts.
+    const exe = "R:\\w\\codex.exe";
+    const files = new Map<string, string>([
+      [exe, ""],
+      ["R:\\w\\codex-resources\\codex-code-mode-host.exe", ""],
+      ["R:\\w\\codex-package.json", `{"layoutVersion":1,"entrypoint":"codex.exe","version":"1.0.0"}`],
+    ]);
+    const dirs = ["R:\\w", "R:\\w\\codex-resources"];
+    const fs: HostFs = { isFile: (q) => files.has(q), isDir: (q) => dirs.includes(q), read: (q) => files.get(q), realpath: () => undefined, exists: (q) => files.has(q) || dirs.includes(q) };
+    const r = resolveCodeModeHost(exe, "win32", undefined, fs);
+    expect(r).toMatchObject({ path: "R:\\w\\codex-code-mode-host.exe", found: false, manifests: [] });
+    expect(r.layout).toBeUndefined();
+    expect(codexLayoutVerdict(exe, "win32", fs)).toEqual({ manifests: [] });
+    // With the sibling there, it is what Codex starts.
+    files.set("R:\\w\\codex-code-mode-host.exe", "");
+    expect(resolveCodeModeHost(exe, "win32", undefined, fs)).toMatchObject({ path: "R:\\w\\codex-code-mode-host.exe", found: true });
   });
 
   test("a_manifest_codex_certainly_rejects_is_no_flat_layout", () => {

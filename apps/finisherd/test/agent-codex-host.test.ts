@@ -751,6 +751,7 @@ describe("the same canonical CODEX_HOME on both sides (#831, fifth review)", () 
     const rel = join(tmp, "other", "packages", "standalone", "releases", "r");
     mkdirSync(join(rel, "codex-resources"), { recursive: true });
     writeFileSync(join(rel, "codex-resources", HOST), "");
+    writeFileSync(join(rel, "codex"), ""); // canonicalized as Codex does: it must exist
     expect(resolveCodeModeHost(join(rel, "codex"), "linux", viaLink)).toMatchObject({ path: join(rel, "codex-resources", HOST), found: true });
     expect(resolveCodeModeHost(join(rel, "codex"), "linux", viaMissing)).toMatchObject({ path: join(rel, HOST), found: false });
   });

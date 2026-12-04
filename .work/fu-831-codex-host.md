@@ -17,7 +17,7 @@ Base: home/sp4c-edit-breadth (lane c's #874 landed there), last merged at 60e0fd
 - Optional item not done: the simulated-Windows probe test still asserts `spawnEnv` alone.
 
 ## Next step
-- Codex re-review of the d13a71c26 fixes (stable-state scope); then merge sp4c, land submit --task 831.
+- land submit --task 831 (Opus re-check of e51cff141: its one blocker, an uncanonicalizable binary, fixed; the macOS case-spelling note dropped: fails closed, documented in §4.6).
 - Before O10 lifts: a one-file Windows ACL grant by handle (the manifest is refused under the launcher there until then).
 
 ## Blockers/questions

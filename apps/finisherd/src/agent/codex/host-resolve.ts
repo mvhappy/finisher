@@ -416,6 +416,7 @@ export function codexLayoutVerdict(given: string, platform: NodeJS.Platform, fs:
   const p = pathOf(platform);
   // Codex's `canonical_exe` (`canonicalOf`): the entrypoint is compared with the on-disk name.
   const exe = canonicalOf(given, fs);
+  if (exe === undefined) return { manifests: [] };
   const dir = p.dirname(exe);
   const name = p.basename(dir);
   const root = name === "bin" || name === RESOURCES ? p.dirname(dir) : bundleParent(dir, platform);
@@ -447,9 +448,12 @@ export function codexLayoutVerdict(given: string, platform: NodeJS.Platform, fs:
  * OS's own realpath (`HostFs.realpath`, `realpathSync.native`), so every component is spelled as
  * on disk, never as configured (Codex review of d13a71c26: Windows' `GetFinalPathNameByHandleW`,
  * which both call, gives `Codex-….exe` for a setting spelled `codex-….exe`, and Codex compares
- * the WinGet manifest's `entrypoint` with that name byte for byte). Unresolvable: `exe` as given.
+ * the WinGet manifest's `entrypoint` with that name byte for byte). Unresolvable: `undefined`, as
+ * Codex's `canonical_absolute_path` gives `None`: no package, no manifest tested, no standalone
+ * install, only the host beside the binary as given (Opus re-check of e51cff141: never the given
+ * spelling, which could accept a layout Codex never sees).
  */
-const canonicalOf = (exe: string, fs: HostFs): string => fs.realpath(exe) ?? exe;
+const canonicalOf = (exe: string, fs: HostFs): string | undefined => fs.realpath(exe);
 
 /** `CodexPackageLayout::from_exe` for the canonical binary `exe` (module docs, 1). */
 export const codexLayout = (exe: string, platform: NodeJS.Platform, fs: HostFs = NODE_HOST_FS): CodexLayout | undefined => codexLayoutVerdict(exe, platform, fs).layout;
@@ -468,11 +472,16 @@ export function under(child: string, parent: string, platform: NodeJS.Platform):
 export function resolveCodeModeHost(exe: string, platform: NodeJS.Platform, codexHome: string | undefined, fs: HostFs = NODE_HOST_FS): ResolvedHost {
   const p = pathOf(platform);
   const name = codeModeHostName(platform);
+  // Codex's last answer, used whatever it is: beside the binary.
+  const last = p.join(p.dirname(exe), name);
+  const canonical = canonicalOf(exe, fs);
+  // Not canonical: Codex sees no package and no standalone install and goes straight to `last`.
+  if (canonical === undefined) return { path: last, found: fs.isFile(last), manifests: [] };
   const { layout, uncertain, manifests } = codexLayoutVerdict(exe, platform, fs);
   const more = { ...(uncertain === undefined ? {} : { manifestUncertain: uncertain }), manifests };
   const home = codexHome === undefined || codexHome === "" ? undefined : fs.realpath(codexHome);
   // Both canonical, as Codex compares them (`standalone_install_method`), on-disk spelling included.
-  const releaseDir = layout?.packageDir ?? p.dirname(canonicalOf(exe, fs));
+  const releaseDir = layout?.packageDir ?? p.dirname(canonical);
   const standalone = home !== undefined && under(releaseDir, p.join(home, "packages", "standalone", "releases"), platform);
   const standaloneRes = standalone && fs.isDir(p.join(releaseDir, RESOURCES)) ? p.join(releaseDir, RESOURCES) : undefined;
   const at = (path: string): ResolvedHost => ({ path, found: true, ...(layout === undefined ? {} : { layout }), ...more });
@@ -481,7 +490,5 @@ export function resolveCodeModeHost(exe: string, platform: NodeJS.Platform, code
   }
   const dir = layout?.binDir ?? (standalone ? releaseDir : (fs.realpath(p.dirname(exe)) ?? undefined));
   if (dir !== undefined && fs.isFile(p.join(dir, name))) return at(p.join(dir, name));
-  // Codex's last answer, used whatever it is: beside the binary.
-  const last = p.join(p.dirname(exe), name);
   return { path: last, found: fs.isFile(last), ...(layout === undefined ? {} : { layout }), ...more };
 }
