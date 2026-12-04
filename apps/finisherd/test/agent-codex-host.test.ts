@@ -183,7 +183,7 @@ describe("the code-mode host beside the user's Codex (#831)", () => {
     const e = await failure(detectCodex(searched(fake.bin)));
     expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "codex", reason: "codeModeHostLinked", at: host } });
     expect(e.message).toContain(`a link to ${target}`);
-    expect(e.fix).toContain(`replace the link with a copy of ${target}`);
+    expect(e.fix).toContain(`no link at that name or in a folder on its way (copy ${target} there`);
     // The providers line still shows Codex found, as for every host refusal.
     expect(codeModeHostRefusal(e)).toBe(true);
     // A package whose `codex-resources` folder is a link: the lookup path passes through it.

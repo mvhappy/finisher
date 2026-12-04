@@ -279,7 +279,7 @@ const linkedHost = (path: string, real: string, codex: string): FinError =>
     "PROVIDER_UNAVAILABLE",
     `Codex looks for its code-mode host at ${path}, a link to ${real}; a Codex session's sandbox is granted the host's own file, never a link to it, so Codex there would find no host`,
     { harness: HARNESS, reason: "codeModeHostLinked", at: path },
-    `put the host's file itself at ${path} (replace the link with a copy of ${real}), or reinstall Codex: ${codexRepair(codex)}; then try again`,
+    `put the host's own file at ${path}, with no link at that name or in a folder on its way (copy ${real} there in place of the link), or reinstall Codex: ${codexRepair(codex)}; then try again`,
   );
 
 /** The release checks of `checkCodeModeHostVersion`. */
