@@ -144,17 +144,25 @@ function thrown(f: () => unknown): FinError | undefined {
   return undefined;
 }
 
+/** The host detection checks in the package `/a` whose manifest reads `text` (a fake file system). */
+function withManifest(text: string | undefined) {
+  const files = new Set(["/a/bin/codex", "/a/bin/codex-code-mode-host", "/a/codex-package.json"]);
+  const dirs = ["/a", "/a/bin"];
+  const fs: HostFs = { isFile: (p) => files.has(p), isDir: (p) => dirs.includes(p), read: (p) => (p === "/a/codex-package.json" ? text : undefined), realpath: (p) => (files.has(p) || dirs.includes(p) ? p : undefined), exists: (p) => files.has(p) || dirs.includes(p) };
+  return checkCodeModeHost("/a/bin/codex", { platform: "linux", fs, isFile: fs.isFile });
+}
+
 describe("the release evidence fails closed (blocker 3)", () => {
   test("an_empty_malformed_or_versionless_manifest_is_a_mismatch", () => {
-    const h = { path: "/a/bin/codex-code-mode-host", codex: "/a/bin/codex", manifest: "/a/codex-package.json" };
     for (const text of [undefined, "", "{", "null", "[]", "{}", '{"version":""}', '{"version":7}', '{"version":"latest"}']) {
-      const e = thrown(() => checkCodeModeHostVersion(h, "1.0.0", () => text));
+      const h = withManifest(text);
+      const e = thrown(() => checkCodeModeHostVersion(h, "1.0.0"));
       expect(e, String(text)).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "codeModeHostMismatch", at: h.path, version: "1.0.0" } });
       expect(e?.message, String(text)).toContain("names no release");
     }
-    expect(() => checkCodeModeHostVersion(h, "1.0.0", () => '{"version":"1.0.0"}')).not.toThrow();
+    expect(() => checkCodeModeHostVersion(withManifest('{"version":"1.0.0"}'), "1.0.0")).not.toThrow();
     // No package at all: presence only.
-    expect(() => checkCodeModeHostVersion({ path: "/a/codex-code-mode-host", codex: "/a/codex" }, "1.0.0", () => undefined)).not.toThrow();
+    expect(() => checkCodeModeHostVersion({ path: "/a/codex-code-mode-host", codex: "/a/codex" }, "1.0.0")).not.toThrow();
   });
 
   test.skipIf(NO_FAKE || WIN)("an_empty_manifest_refuses_detection", async () => {
@@ -225,7 +233,11 @@ describe("the release evidence fails closed (blocker 3)", () => {
     const fs: HostFs = {
       ...NODE_HOST_FS,
       realpath: (q) => {
-        if (q === home && inject !== undefined) writeFileSync(p.manifest, inject);
+        // Once, before the child home's reading (a rewrite during it is `agent-codex-host-reading`'s).
+        if (q === home && inject !== undefined) {
+          writeFileSync(p.manifest, inject);
+          inject = undefined;
+        }
         return NODE_HOST_FS.realpath(q);
       },
     };
@@ -290,10 +302,10 @@ describe("the release evidence at launch and in every layout (Codex review of 3b
   test("a_manifest_version_is_a_whole_semver_version", () => {
     const h = { path: "/a/bin/codex-code-mode-host", codex: "/a/bin/codex", manifest: "/a/codex-package.json" };
     for (const v of ["1.0.0garbage", "1.0.0.1", " 1.0.0", "1.0.0 ", "v1.0.0", "01.0.0", "1.0.0-", "1.0.0+"]) {
-      const e = thrown(() => checkCodeModeHostVersion(h, "1.0.0", () => JSON.stringify({ version: v })));
+      const e = thrown(() => checkCodeModeHostVersion({ ...h, manifestVersion: v }, "1.0.0"));
       expect(e?.message, v).toContain("names no release");
     }
-    for (const v of ["1.0.0", "1.0.0-alpha.1", "1.0.0+build.7"]) expect(() => checkCodeModeHostVersion(h, "1.0.0", () => JSON.stringify({ version: v })), v).not.toThrow();
+    for (const v of ["1.0.0", "1.0.0-alpha.1", "1.0.0+build.7"]) expect(() => checkCodeModeHostVersion({ ...h, manifestVersion: v }, "1.0.0"), v).not.toThrow();
   });
 
   test("a_flat_windows_layout_in_a_bin_folder_with_a_manifest_codex_rejects_is_a_mismatch", () => {
@@ -320,7 +332,7 @@ describe("the release evidence at launch and in every layout (Codex review of 3b
       const host = check();
       expect(host, why).toMatchObject({ path: `${dir}\\codex-code-mode-host.exe`, manifestRejected: manifest });
       expect(host.manifest, why).toBeUndefined();
-      const e = thrown(() => checkCodeModeHostVersion(host, "1.0.0", fs.read));
+      const e = thrown(() => checkCodeModeHostVersion(host, "1.0.0"));
       expect(e, why).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "codeModeHostMismatch", at: host.path, version: "1.0.0" } });
       expect(e?.message, why).toContain("not one Codex accepts");
     }
@@ -329,7 +341,7 @@ describe("the release evidence at launch and in every layout (Codex review of 3b
     const ok = check();
     expect(ok).toMatchObject({ manifest });
     expect(ok.manifestRejected).toBeUndefined();
-    expect(() => checkCodeModeHostVersion(ok, "1.0.0", fs.read)).not.toThrow();
+    expect(() => checkCodeModeHostVersion(ok, "1.0.0")).not.toThrow();
   });
 
   /** A fake file system of `files` and `dirs`, plus `manifest` as a dangling link or a folder (`isFile`/`isDir`, which follow links, miss the link). */
@@ -355,7 +367,7 @@ describe("the release evidence at launch and in every layout (Codex review of 3b
         const host = checkCodeModeHost(l.codex, { platform: l.platform, fs, isFile: fs.isFile });
         expect(host, why).toMatchObject({ path: l.host, manifestRejected: l.manifest });
         expect(host.manifest, why).toBeUndefined();
-        const e = thrown(() => checkCodeModeHostVersion(host, "1.0.0", fs.read));
+        const e = thrown(() => checkCodeModeHostVersion(host, "1.0.0"));
         expect(e, why).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "codeModeHostMismatch", at: l.host, version: "1.0.0" } });
         expect(e?.message, why).toContain("not one Codex accepts");
       }
@@ -363,7 +375,7 @@ describe("the release evidence at launch and in every layout (Codex review of 3b
       const none: HostFs = { ...withEntry([l.codex, l.host], l.dirs, l.manifest, "link"), exists: (p) => p === l.codex || p === l.host || l.dirs.includes(p) };
       const bare = checkCodeModeHost(l.codex, { platform: l.platform, fs: none, isFile: none.isFile });
       expect(bare.manifestRejected, l.name).toBeUndefined();
-      expect(() => checkCodeModeHostVersion(bare, "1.0.0", none.read), l.name).not.toThrow();
+      expect(() => checkCodeModeHostVersion(bare, "1.0.0"), l.name).not.toThrow();
     }
   });
 
@@ -457,7 +469,8 @@ describe("the release evidence at launch and in every layout (Codex review of 3b
     // The same file (identity unchanged) read as naming another release: refused on the release alone.
     const p = pkg("release");
     const checked = checkCodeModeHost(realpathSync(p.bin), { platform: process.platform });
-    const reads = (v: string): HostFs => ({ ...NODE_HOST_FS, read: (f) => (f === p.manifest ? JSON.stringify({ layoutVersion: 1, version: v }) : NODE_HOST_FS.read(f)) });
+    // The same descriptor's identity, its bytes read as `v` (the reading takes both from one opening).
+    const reads = (v: string): HostFs => ({ ...NODE_HOST_FS, open: (f) => ({ ...NODE_HOST_FS.open!(f), ...(f === p.manifest ? { text: JSON.stringify({ layoutVersion: 1, version: v }) } : {}) }) });
     expect(recheckCodeModeHost(checked, process.platform, reads(`${PIN}+other.build`))).toBe(p.host);
     for (const v of ["0.1.0", `${PIN}garbage`]) {
       const e = thrown(() => recheckCodeModeHost(checked, process.platform, reads(v)));
@@ -501,7 +514,7 @@ describe("Windows manifests as Codex's resolver reads them (Codex review of be8e
     // At detection.
     const foreign = checkCodeModeHost(codex, { platform: "win32", fs, isFile: fs.isFile });
     expect(foreign.foreign).toBe(win32.dirname(flat));
-    const m = thrown(() => checkCodeModeHostVersion(foreign, "1.0.0", fs.read));
+    const m = thrown(() => checkCodeModeHostVersion(foreign, "1.0.0"));
     expect(m).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "codeModeHostMismatch", at: host, version: "1.0.0" } });
   });
 
@@ -575,7 +588,7 @@ describe("Windows manifests as Codex's resolver reads them (Codex review of be8e
       expect(r.manifestUncertain, why).toBeUndefined();
       const host = checkCodeModeHost(t.codex, { platform: "win32", fs: t.fs, isFile: t.fs.isFile });
       expect(host, why).toMatchObject({ path: t.sibling, manifestRejected: t.manifest });
-      const e = thrown(() => checkCodeModeHostVersion(host, "1.0.0", t.fs.read));
+      const e = thrown(() => checkCodeModeHostVersion(host, "1.0.0"));
       expect(e, why).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "codeModeHostMismatch", at: t.sibling } });
     }
   });
@@ -625,7 +638,7 @@ describe("Windows manifests as Codex's resolver reads them (Codex review of be8e
       const host = checkCodeModeHost(t.codex, { platform: "win32", fs: t.fs, isFile: t.fs.isFile });
       expect(host, why).toMatchObject({ path: t.resources, manifest: t.manifest });
       expect(host.manifestRejected, why).toBeUndefined();
-      expect(() => checkCodeModeHostVersion(host, "1.0.0", t.fs.read), why).not.toThrow();
+      expect(() => checkCodeModeHostVersion(host, "1.0.0"), why).not.toThrow();
     }
   });
 

@@ -11,6 +11,7 @@ Base: home/sp4c-edit-breadth (lane c's #874 landed there), last merged at 60e0fd
 - Codex review of be8ea51ba..88067b937 (FIX): both blockers fixed by a three-valued WinGet manifest verdict (accepted / rejected / uncertain; uncertain refuses: codeModeHostMismatch at detection, binaryChanged at launch).
 - Codex review of 88067b937..68bbd246b (FIX): both blockers fixed (the manifest reader caps at 1 MiB and is uncertain on every read failure Codex need not share, EACCES/EPERM included; the exec's child-home resolution is judged whole: uncertain or another package is binaryChanged).
 - Codex review of 68bbd246b..05ec2424a (FIX): the blocker fixed: the recheck reads its evidence once per resolution (`launchEvidence`, the resolver reporting every manifest's verdict) and the child-home reading must equal the first, compared whole (another host path alone is codeModeHostHome, anything else binaryChanged).
+- Codex review of 05ec2424a..885798e61 (FIX): the blocker fixed: one reading opens each manifest once (`oneReading`, `HostFs.open`): verdict, kind, identity and release from one descriptor; a file whose identity moved by the reading's end is `binaryChanged`; detection's release check uses the bytes the resolver judged. Spec 7 §4.6 states the accepted limit (a rewrite after the reading's final reads). A root manifest beside no `bin` is `untested` (still refused).
 - Optional item not done: the simulated-Windows probe test still asserts `spawnEnv` alone.
 
 ## Next step
@@ -21,6 +22,6 @@ Base: home/sp4c-edit-breadth (lane c's #874 landed there), last merged at 60e0fd
 - Not runnable on Linux: macOS Seatbelt and Windows ACL tests.
 
 ## Last verification
-- 2026-12-04 (05ec2424a review fix): vitest from the root (agent-codex-, agent-sandbox, agent-cli-trust, agent-trust): 29 files, 610 passed, 5 skipped; the 2 new tests fail on 05ec2424a's host*.ts; check-typecheck, check-file-size, check-test-waits: pass.
+- 2026-12-04 (885798e61 review fix): vitest from the root (agent-codex-, agent-sandbox, agent-cli-trust, agent-trust): 30 files, 613 passed, 5 skipped; agent-codex-host-reading's 3 tests fail on 885798e61's host*.ts (the review's rewrite passes the guard there); check-typecheck, check-file-size, check-test-waits: pass.
 - pc-worker, 2026-12-03: cargo fmt --check; clippy -D warnings Linux and x86_64-pc-windows-gnu; cargo test -p fin-sandbox (all suites incl. linux_landlock 14/14); vitest (agent-codex-, agent-sandbox, agent-claude-detect, agent-cli-trust, agent-trust, agent-cli-home): 32 files, 665 passed, 5 skipped.
 - Run vitest from the repo root: from apps/finisherd the root vitest.config.ts is not loaded (no test-hooks addon, so the fake harness is HARNESS_UNKNOWN; 5 s default timeout fails the execpolicy differential).

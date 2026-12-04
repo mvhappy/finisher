@@ -18,14 +18,19 @@
 //   path checked again hop by hop (`checkedTarget`: a repointed link is seen), to the same file
 //   with the same identity, and the release evidence (the same package, its manifest the same
 //   regular file, by identity, naming the same release), all judged on one reading
-//   (`launchEvidence`); else `{reason: binaryChanged}`. At the exec it is resolved with the
+//   (`launchEvidence`, `host-resolve.ts` `oneReading`: each path asked about once, each manifest
+//   opened once, its verdict, kind, identity and release all from that descriptor and its bytes;
+//   a manifest or the host's file whose identity moved by the reading's end is a change); else
+//   `{reason: binaryChanged}`. At the exec it is resolved with the
 //   child's own `CODEX_HOME` too, which Finisher always sets (`childCodexHome`: none is
 //   `codeModeHostHome`), and that whole reading (the host, the package, every manifest the
 //   resolver tests with its verdict, the manifest's file and release, the host's file and the
 //   manifests around it) must equal the first: only another host path is `codeModeHostHome`,
 //   any other difference (an uncertain manifest included) `binaryChanged`. Codex starts the host
 //   lazily, at the first code-mode call, after Finisher's last check: a file swapped in between
-//   is a residual.
+//   is a residual, as is the install rewritten after the reading's last read (whoever can write
+//   there controls the `codex` itself); Finisher never vouches for a host Codex would not run on
+//   the bytes Finisher read.
 // - **Granted** to the session's sandbox (`codexLaunchGuard`), never the probe's (it starts none),
 //   only from the resolver's answer for the detected, trusted `codex` (the trust binding the agent
 //   profile relies on, `profile/codex_install.rs`): as the spawn's `helper`, so a standalone
@@ -58,7 +63,7 @@ import type { FinError } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
 import { fullyQualified } from "../platform-path.ts";
 import { checkProbed, type CliIdentity, cliIdentity, defaultCheck, defaultIsFile, sameIdentity } from "../cli/locate.ts";
-import { type CodexLayout, type HostFs, manifestCandidates, NODE_HOST_FS, type ResolvedHost, resolveCodeModeHost, textOf, under } from "./host-resolve.ts";
+import { type CodexLayout, type HostFs, manifestCandidates, NODE_HOST_FS, oneReading, plainText, type ResolvedHost, resolveCodeModeHost, under } from "./host-resolve.ts";
 import { deniedGrantHolding } from "./install.ts";
 import { CODEX_SPEC } from "./locate.ts";
 import { isCodexVersion } from "./version.ts";
@@ -164,7 +169,7 @@ export interface CodexHostDeps {
 /** `path` resolved and its identity taken, no trust check. */
 function resolvedOnly(path: string, fs: HostFs): { real: string; identity?: CliIdentity } {
   const real = fs.realpath(path) ?? path;
-  const identity = cliIdentity(real);
+  const identity = (fs.identity ?? cliIdentity)(real);
   return { real, ...(identity === undefined ? {} : { identity }) };
 }
 
@@ -174,17 +179,19 @@ function resolvedOnly(path: string, fs: HostFs): { real: string; identity?: CliI
  */
 export function checkCodeModeHost(real: string, deps: CodexHostDeps): CodexHost {
   const fake = deps.isFile !== undefined;
-  const fs = deps.fs ?? (fake ? { isFile: deps.isFile!, isDir: () => false, read: () => undefined, realpath: (p: string) => p, exists: deps.isFile! } : NODE_HOST_FS);
+  // One reading (`oneReading`): the manifest's verdict, identity and release from one opening.
+  const fs = oneReading(deps.fs ?? (fake ? { isFile: deps.isFile!, isDir: () => false, read: () => undefined, realpath: (p: string) => p, exists: deps.isFile! } : NODE_HOST_FS));
   const r = resolveCodeModeHost(real, deps.platform, deps.codexHome, fs);
   const host = r.path;
   if (r.manifestUncertain !== undefined) throw uncertainManifest(r.manifestUncertain, real, host);
   const manifest = r.layout === undefined ? undefined : (deps.platform === "win32" ? win32 : posix).join(r.layout.packageDir, MANIFEST);
   // The manifest is read and granted at its own path: a link there (to any file) is a broken install.
-  const linked = manifest !== undefined && fs.realpath(manifest) !== manifest;
+  const opened = manifest === undefined ? undefined : fs.open(manifest);
+  const linked = opened !== undefined && !opened.own;
   const rejected = rejectedManifest(r);
-  // Its identity and release as read now: the launch's recheck wants both unchanged.
-  const mIdentity = manifest === undefined ? undefined : cliIdentity(manifest);
-  const mVersion = versionIn(manifest, fs.read);
+  // Its identity and release as the resolver's opening read them: the launch's recheck wants both unchanged.
+  const mIdentity = opened?.identity;
+  const mVersion = versionOf(opened?.text);
   const evidence = { ...(mIdentity === undefined ? {} : { manifestIdentity: mIdentity }), ...(mVersion === undefined ? {} : { manifestVersion: mVersion }) };
   const base = { path: host, codex: real, ...(deps.codexHome === undefined ? {} : { codexHome: deps.codexHome }), ...(manifest === undefined ? {} : { manifest }), ...(linked ? { manifestLinked: true as const } : {}), ...(rejected === undefined ? {} : { manifestRejected: rejected }), ...evidence };
   const placed = (checked: { real: string }) => ({ ...base, ...hostPlacement(checked.real, r.layout, deps.platform, fs), ...checked });
@@ -216,9 +223,9 @@ const uncertainManifest = (manifest: string, real: string, host: string): FinErr
     host,
   );
 
-/** `codex-package.json`'s version, else `undefined`. */
-function versionIn(path: string | undefined, read: HostFs["read"]): string | undefined {
-  const text = path === undefined ? undefined : textOf(read(path));
+/** The version a `codex-package.json`'s text (`HostFs.read`'s) names, else `undefined`. */
+function versionOf(read: ReturnType<HostFs["read"]>): string | undefined {
+  const text = plainText(read);
   if (text === undefined) return undefined;
   try {
     const v = (JSON.parse(text) as { version?: unknown }).version;
@@ -242,9 +249,10 @@ const core = (v: string) => (isCodexVersion(v) ? v.split(/[-+]/, 1)[0] : undefin
  * (`manifest`) is a link, names no release (empty, malformed, no semver `version`) or another
  * release (semver core) than `codex --version` printed (`version`), or when the host's file lies
  * outside that package (`unplaced`) or in another package (`foreign`; module docs). No package:
- * presence only.
+ * presence only. The release is `manifestVersion`, read from the bytes the resolver judged
+ * (`checkCodeModeHost`), never the file read again.
  */
-export function checkCodeModeHostVersion(host: Pick<CodexHost, "path" | "codex" | "manifest"> & Partial<Pick<CodexHost, "real" | "unplaced" | "foreign" | "manifestLinked" | "manifestRejected">>, version: string, read: HostFs["read"] = NODE_HOST_FS.read): void {
+export function checkCodeModeHostVersion(host: Pick<CodexHost, "path" | "codex" | "manifest"> & Partial<Pick<CodexHost, "real" | "unplaced" | "foreign" | "manifestLinked" | "manifestRejected" | "manifestVersion">>, version: string): void {
   const file = host.real !== undefined && host.real !== host.path ? ` (${host.real})` : "";
   if (host.manifestRejected !== undefined) {
     throw unavailable(`Codex's package manifest ${host.manifestRejected} beside codex ${version} is not one Codex accepts (malformed, naming another entrypoint, or not a readable regular file: a dangling link, a folder), so no release vouches for the code-mode host at ${host.path}${file}`, "codeModeHostMismatch", host.codex, host.path, { version });
@@ -260,7 +268,7 @@ export function checkCodeModeHostVersion(host: Pick<CodexHost, "path" | "codex" 
     throw unavailable(`Codex's code-mode host at ${host.path}${file} lies in another Codex package (${host.foreign}) than ${own}, so its release is not the codex's ${version}`, "codeModeHostMismatch", host.codex, host.path, { version });
   }
   if (host.manifest === undefined) return;
-  const reported = versionIn(host.manifest, read);
+  const reported = host.manifestVersion;
   if (reported === undefined || core(reported) === undefined) {
     throw unavailable(`Codex's package manifest ${host.manifest} names no release (no semver version in it), so nothing vouches for the code-mode host at ${host.path}${file} beside codex ${version}`, "codeModeHostMismatch", host.codex, host.path, { version });
   }
@@ -300,22 +308,34 @@ export function childCodexHome(env: Readonly<Record<string, string | undefined>>
  */
 interface LaunchEvidence {
   readonly resolved: ResolvedHost;
-  readonly manifest?: { readonly at: string; readonly real?: string; readonly file: boolean; readonly identity?: CliIdentity; readonly version?: string };
+  /** The package manifest as the resolver's one opening of it showed it (`ManifestFile`). */
+  readonly manifest?: { readonly at: string; readonly own: boolean; readonly file: boolean; readonly identity?: CliIdentity; readonly version?: string };
   readonly file: { readonly real: string; readonly identity?: CliIdentity } | { readonly problem: string };
   /** The manifests present around the host's file (`hostPlacement`'s reading). */
   readonly around: readonly string[];
+  /** A manifest opened, or the host's file, whose identity moved before the reading ended (`HostReading.moved`). */
+  readonly moved?: string;
 }
 
-function launchEvidence(host: CodexHost, platform: NodeJS.Platform, fs: HostFs, home: string | undefined): LaunchEvidence {
+/**
+ * One reading (`oneReading`, Codex review of 885798e61): the resolver opens each manifest once,
+ * and its verdict, the package manifest's kind, identity and release all come from that opening;
+ * the host's identity is its check's (`checkedTarget`'s last `lstat`, or `stat` unchecked). Last,
+ * every file the reading took an identity of is looked at again: one rewritten, replaced, made or
+ * removed meanwhile is `moved`, so no reading mixes two states of a file.
+ */
+function launchEvidence(host: CodexHost, platform: NodeJS.Platform, base: HostFs, home: string | undefined): LaunchEvidence {
+  const fs = oneReading(base);
   const resolved = resolveCodeModeHost(host.codex, platform, home, fs);
   const at = resolved.layout === undefined ? undefined : (platform === "win32" ? win32 : posix).join(resolved.layout.packageDir, MANIFEST);
-  const identity = at === undefined ? undefined : cliIdentity(at);
-  const real = at === undefined ? undefined : fs.realpath(at);
-  const version = versionIn(at, fs.read);
-  const manifest = at === undefined ? undefined : { at, ...(real === undefined ? {} : { real }), file: fs.isFile(at), ...(identity === undefined ? {} : { identity }), ...(version === undefined ? {} : { version }) };
+  const opened = at === undefined ? undefined : fs.open(at);
+  const version = versionOf(opened?.text);
+  const manifest = at === undefined || opened === undefined ? undefined : { at, own: opened.own, file: opened.file, ...(opened.identity === undefined ? {} : { identity: opened.identity }), ...(version === undefined ? {} : { version }) };
   const checked = host.trusted ? defaultCheck(platform)(resolved.path) : resolvedOnly(resolved.path, fs);
   const file = "problem" in checked ? { problem: checked.problem } : { real: checked.real, ...(checked.identity === undefined ? {} : { identity: checked.identity }) };
-  return { resolved, ...(manifest === undefined ? {} : { manifest }), file, around: "real" in file ? presentAround(file.real, platform, fs) : [] };
+  const around = "real" in file ? presentAround(file.real, platform, fs) : [];
+  const moved = fs.moved("real" in file ? { path: file.real, ...(file.identity === undefined ? {} : { identity: file.identity }) } : undefined);
+  return { resolved, ...(manifest === undefined ? {} : { manifest }), file, around, ...(moved === undefined ? {} : { moved }) };
 }
 
 /** The evidence as one canonical text: keys sorted at every level, so two readings compare whole. */
@@ -342,8 +362,11 @@ export function recheckCodeModeHost(host: CodexHost | undefined, platform: NodeJ
     finError("PROVIDER_UNAVAILABLE", `Codex's code-mode host changed since Finisher checked it (${host.path}: ${why})`, { harness: HARNESS, reason: "binaryChanged", at: host.path }, repair(host.codex, host.path));
   const uncertainNow = (m: string) => changed(`its package manifest ${m} is now one Finisher cannot tell Codex accepts`);
   const packageNow = (e: LaunchEvidence) => changed(`its codex's package is now ${e.resolved.layout?.packageDir ?? "none"}`);
+  const movedNow = (e: LaunchEvidence) => (e.moved === undefined ? undefined : changed(`${e.moved} changed while Finisher read it`));
   const first = launchEvidence(host, platform, fs, host.codexHome);
   const again = first.resolved;
+  const torn = movedNow(first);
+  if (torn !== undefined) throw torn;
   if (again.manifestUncertain !== undefined) throw uncertainNow(again.manifestUncertain);
   if (again.path !== host.path) throw changed("Codex would now start another file");
   // The release evidence too: the same package, its manifest the same regular file naming the same release.
@@ -352,7 +375,7 @@ export function recheckCodeModeHost(host: CodexHost | undefined, platform: NodeJ
   const m = first.manifest;
   if (m?.at !== host.manifest) throw packageNow(first);
   if (m !== undefined) {
-    if (m.real !== m.at || !m.file) throw changed(`its package manifest ${m.at} is no longer a regular file there`);
+    if (!m.own || !m.file) throw changed(`its package manifest ${m.at} is no longer a regular file there`);
     if (host.manifestIdentity === undefined || !sameIdentity(host.manifestIdentity, m.identity)) throw changed(`its package manifest ${m.at} is another file now`);
     if (m.version === undefined || host.manifestVersion === undefined || core(m.version) === undefined || core(m.version) !== core(host.manifestVersion)) throw changed(`its package manifest ${m.at} names another release now`);
   }
@@ -366,6 +389,8 @@ export function recheckCodeModeHost(host: CodexHost | undefined, platform: NodeJ
     // difference since the checks above is a host Finisher never vouched for, even when this
     // resolution still names the same path.
     const second = launchEvidence(host, platform, fs, home);
+    const tornToo = movedNow(second);
+    if (tornToo !== undefined) throw tornToo;
     if (second.resolved.manifestUncertain !== undefined) throw uncertainNow(second.resolved.manifestUncertain);
     if (canonical(second) !== canonical(first)) {
       if (canonical(packagePart(second)) !== canonical(packagePart(first))) {

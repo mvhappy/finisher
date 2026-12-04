@@ -190,12 +190,12 @@ describe("the code-mode host beside the user's Codex (#831)", () => {
     invalidateCodexDetection();
     expect(await failure(detectCodex(searched(fake.bin)))).toMatchObject({ details: { reason: "codeModeHostMismatch", version: PIN } });
     const h = { path: "/a/bin/codex-code-mode-host", codex: "/a/bin/codex", manifest: "/a/codex-package.json" };
-    expect(() => checkCodeModeHostVersion(h, "1.0.0", () => '{"version":"1.0.0"}')).not.toThrow();
+    expect(() => checkCodeModeHostVersion({ ...h, manifestVersion: "1.0.0" }, "1.0.0")).not.toThrow();
     // Not in a package: no manifest, presence only.
-    expect(() => checkCodeModeHostVersion({ path: "/a/codex-code-mode-host", codex: "/a/codex" }, "1.0.0", () => '{"version":"0.1.0"}')).not.toThrow();
+    expect(() => checkCodeModeHostVersion({ path: "/a/codex-code-mode-host", codex: "/a/codex", manifestVersion: "0.1.0" }, "1.0.0")).not.toThrow();
     // The semver core decides: build metadata and a prerelease tag are not another release.
-    for (const v of ["1.0.0+vendor", "1.0.0", "1.0.0-rc.1"]) expect(() => checkCodeModeHostVersion(h, "1.0.0", () => JSON.stringify({ version: v })), v).not.toThrow();
-    expect(() => checkCodeModeHostVersion(h, "1.0.0+build.7", () => '{"version":"1.0.1"}')).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "codeModeHostMismatch" }) }));
+    for (const v of ["1.0.0+vendor", "1.0.0", "1.0.0-rc.1"]) expect(() => checkCodeModeHostVersion({ ...h, manifestVersion: v }, "1.0.0"), v).not.toThrow();
+    expect(() => checkCodeModeHostVersion({ ...h, manifestVersion: "1.0.1" }, "1.0.0+build.7")).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "codeModeHostMismatch" }) }));
   });
 
   test.skipIf(NO_FAKE || WIN)("a_host_linked_into_another_install_is_a_mismatch_whatever_its_release (Codex reviews of 2e9457965, fb9170507)", async () => {

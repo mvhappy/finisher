@@ -16,6 +16,10 @@
 //    `manifestCandidates` names the manifests this step tests: one there (any entry) that gave no
 //    layout is one Codex rejected, which `host.ts` refuses rather than taking the package-less path.
 //    The answer reports each with its verdict (`ResolvedHost.manifests`), so two readings compare whole.
+//    Each manifest is opened once (`HostFs.open`, a `ManifestFile`): its verdict, whether it is a
+//    regular file, its identity and the release it names all come from that one descriptor and its
+//    bytes, never from a second look at the path (Codex review of 885798e61); a launch's reading
+//    (`oneReading`) keeps that record for every later question about the path.
 // 2. **The standalone install** (`standalone_install_method`): the package folder (without a
 //    layout, the binary's folder) under `<CODEX_HOME>/packages/standalone/releases`, both
 //    canonical; its `codex-resources` counts when it is a folder. `CODEX_HOME` is the one the
@@ -26,8 +30,9 @@
 //    else the binary's folder (canonical); else `<binary's folder>/<host>` as Codex names it last
 //    (a bundle's `Contents/MacOS` when its package's `bin` holds none). Not a regular file there:
 //    starting it fails, so Finisher refuses it (`found: false`).
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, type Stats, statSync } from "node:fs";
 import { posix, win32 } from "node:path";
+import { type CliIdentity, cliIdentity, sameIdentity } from "../cli/locate.ts";
 
 /** The host's name on `platform`. */
 export const codeModeHostName = (platform: NodeJS.Platform) => (platform === "win32" ? "codex-code-mode-host.exe" : "codex-code-mode-host");
@@ -41,7 +46,7 @@ export interface ReadUncertain {
 }
 
 /** A file's text from `HostFs.read`, else `undefined`, whatever the reason. */
-export const textOf = (r: string | ReadUncertain | undefined): string | undefined => (typeof r === "string" ? r : undefined);
+export const plainText = (r: string | ReadUncertain | undefined): string | undefined => (typeof r === "string" ? r : undefined);
 
 /** What the resolver reads (tests: a fake file system). */
 export interface HostFs {
@@ -62,6 +67,81 @@ export interface HostFs {
    * unreadable file count. What cannot be told (an error other than "not there") counts too.
    */
   readonly exists: (p: string) => boolean;
+  /** The manifest at `p` read through one descriptor (`ManifestFile`); without it, pieced from the members above (a test's fake). */
+  readonly open?: (p: string) => ManifestFile;
+  /** `p`'s identity now (links followed), `undefined` when it has none; without it `cliIdentity`. */
+  readonly identity?: (p: string) => CliIdentity | undefined;
+}
+
+/**
+ * A `codex-package.json` as one open descriptor shows it: every answer about the file comes from
+ * that descriptor and its bytes (module docs, 1).
+ */
+export interface ManifestFile {
+  /** Its text, as `HostFs.read` gives it. */
+  readonly text: string | ReadUncertain | undefined;
+  /** A regular file (links followed): the descriptor's `fstat`; when it cannot be opened, the path's `stat` (no bytes then, so it names no release). */
+  readonly file: boolean;
+  /** The descriptor's identity (`fstat`); when it could not be opened, the path's `stat`'s (none when nothing is there). */
+  readonly identity?: CliIdentity;
+  /** At its own path: no link at or above it (`realpath`), the entry there (`lstat`, after the read) the descriptor's file. */
+  readonly own: boolean;
+}
+
+/** `fs.open`, else the record pieced together from `fs`'s members (a fake's: no descriptor to share). */
+export const openOf = (fs: HostFs): ((p: string) => ManifestFile) =>
+  fs.open ??
+  ((p) => {
+    const identity = (fs.identity ?? cliIdentity)(p);
+    return { text: fs.read(p), file: fs.isFile(p), own: fs.realpath(p) === p, ...(identity === undefined ? {} : { identity }) };
+  });
+
+/** One reading of the install (`oneReading`): each path asked about once, the manifests through one descriptor each. */
+export interface HostReading extends HostFs {
+  readonly open: (p: string) => ManifestFile;
+  /**
+   * A path this reading opened (a manifest) or `alsoAt` whose identity now is not what the reading
+   * took (`HostFs.identity`): rewritten, replaced, made or removed while Finisher read; else
+   * `undefined`. Called as the reading's last step.
+   */
+  readonly moved: (alsoAt?: { readonly path: string; readonly identity?: CliIdentity }) => string | undefined;
+}
+
+/**
+ * `fs` as one reading: every answer kept per path, so no question about a path is asked twice and
+ * every manifest is opened once; `read` is the opened record's text. A launch's recheck takes one
+ * per resolution (`host.ts` `launchEvidence`).
+ */
+export function oneReading(fs: HostFs): HostReading {
+  const once = <T>(f: (p: string) => T) => {
+    const seen = new Map<string, T>();
+    return (p: string): T => {
+      if (!seen.has(p)) seen.set(p, f(p));
+      return seen.get(p) as T;
+    };
+  };
+  const opened = new Map<string, ManifestFile>();
+  const raw = openOf(fs);
+  const open = (p: string): ManifestFile => {
+    let m = opened.get(p);
+    if (m === undefined) opened.set(p, (m = raw(p)));
+    return m;
+  };
+  const now = fs.identity ?? cliIdentity;
+  const same = (a: CliIdentity | undefined, b: CliIdentity | undefined) => (a === undefined ? b === undefined : sameIdentity(a, b));
+  return {
+    isFile: once(fs.isFile),
+    isDir: once(fs.isDir),
+    read: (p) => open(p).text,
+    realpath: once(fs.realpath),
+    exists: once(fs.exists),
+    open,
+    identity: now,
+    moved: (alsoAt) => {
+      for (const [p, m] of opened) if (!same(m.identity, now(p))) return p;
+      return alsoAt !== undefined && !same(alsoAt.identity, now(alsoAt.path)) ? alsoAt.path : undefined;
+    },
+  };
 }
 
 const stat = (p: string) => {
@@ -88,42 +168,67 @@ export const MANIFEST_READ_CAP = 1 << 20;
  */
 const CODEX_FAILS_TOO = new Set(["ENOENT", "ENOTDIR", "EISDIR"]);
 
+const identityOf = (st: Stats): CliIdentity => ({ dev: st.dev, ino: st.ino, size: st.size, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs });
+
+/** The text of the open regular file `fd` (`st` its `fstat`), capped at `MANIFEST_READ_CAP`: a larger one `{ uncertain }`, invalid UTF-8 `undefined`. */
+function readText(fd: number, st: Stats): string | ReadUncertain | undefined {
+  const tooLarge = { uncertain: `larger than ${MANIFEST_READ_CAP} bytes` };
+  if (st.size > MANIFEST_READ_CAP) return tooLarge;
+  // One byte over the cap: a file grown since `fstat` is seen, never read whole.
+  const buf = Buffer.alloc(MANIFEST_READ_CAP + 1);
+  let n = 0;
+  for (let k = -1; n < buf.length && k !== 0; n += k) k = readSync(fd, buf, n, buf.length - n, null);
+  if (n > MANIFEST_READ_CAP) return tooLarge;
+  try {
+    return UTF8.decode(buf.subarray(0, n));
+  } catch (e) {
+    return e instanceof TypeError ? undefined : { uncertain: String(e) };
+  }
+}
+
+/** Whether `p` names, with no link at or above it, the file `identity` (taken from a descriptor). */
+function ownPath(p: string, identity: CliIdentity): boolean {
+  try {
+    return realpathSync.native(p) === p && sameIdentity(identity, identityOf(lstatSync(p)));
+  } catch {
+    return false;
+  }
+}
+
 /**
- * The file at `p` as Codex reads it (`HostFs.read`), capped at `MANIFEST_READ_CAP`: opened
- * non-blocking (a FIFO never hangs `finisherd`), a folder `undefined`, any other non-regular file,
- * a larger one, an unknown error `{ uncertain }`, invalid UTF-8 `undefined`.
+ * The file at `p` as Codex reads it (`HostFs.open`), through one descriptor: opened non-blocking
+ * (a FIFO never hangs `finisherd`), its kind and identity that descriptor's `fstat`, its text read
+ * from it, capped at `MANIFEST_READ_CAP`. A folder's text is `undefined`, any other non-regular
+ * file's, a larger one's or an unknown error's `{ uncertain }`, invalid UTF-8's `undefined`.
  */
-function readManifest(p: string): string | ReadUncertain | undefined {
-  let fd: number | undefined;
+function openManifest(p: string): ManifestFile {
+  let fd: number;
   try {
     fd = openSync(p, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
-    const st = fstatSync(fd);
-    if (st.isDirectory()) return undefined;
-    if (!st.isFile()) return { uncertain: "not a regular file" };
-    const tooLarge = { uncertain: `larger than ${MANIFEST_READ_CAP} bytes` };
-    if (st.size > MANIFEST_READ_CAP) return tooLarge;
-    // One byte over the cap: a file grown since `fstat` is seen, never read whole.
-    const buf = Buffer.alloc(MANIFEST_READ_CAP + 1);
-    let n = 0;
-    for (let k = -1; n < buf.length && k !== 0; n += k) k = readSync(fd, buf, n, buf.length - n, null);
-    if (n > MANIFEST_READ_CAP) return tooLarge;
-    try {
-      return UTF8.decode(buf.subarray(0, n));
-    } catch (e) {
-      return e instanceof TypeError ? undefined : { uncertain: String(e) };
-    }
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
-    return code !== undefined && CODEX_FAILS_TOO.has(code) ? undefined : { uncertain: code ?? String(e) };
+    // No descriptor, so no bytes and no release: the path's `stat` answers the kind and identity.
+    const st = stat(p);
+    return { text: code !== undefined && CODEX_FAILS_TOO.has(code) ? undefined : { uncertain: code ?? String(e) }, file: st?.isFile() === true, own: false, ...(st === undefined ? {} : { identity: identityOf(st) }) };
+  }
+  try {
+    const st = fstatSync(fd);
+    const identity = identityOf(st);
+    const text = st.isDirectory() ? undefined : st.isFile() ? readText(fd, st) : { uncertain: "not a regular file" };
+    return { text, file: st.isFile(), identity, own: ownPath(p, identity) };
+  } catch (e) {
+    return { text: { uncertain: (e as NodeJS.ErrnoException).code ?? String(e) }, file: false, own: false };
   } finally {
-    if (fd !== undefined) closeSync(fd);
+    closeSync(fd);
   }
 }
 
 export const NODE_HOST_FS: HostFs = {
   isFile: (p) => stat(p)?.isFile() === true,
   isDir: (p) => stat(p)?.isDirectory() === true,
-  read: readManifest,
+  read: (p) => openManifest(p).text,
+  open: openManifest,
+  identity: (p) => cliIdentity(p),
   realpath: (p) => {
     try {
       // The OS's realpath, as Rust's `canonicalize` (Node's JS one folds `..` lexically: `link/..`).
@@ -167,7 +272,8 @@ export interface ResolvedHost {
  * A `codex-package.json` the resolver tests and its verdict: `absent` (no entry, `HostFs.exists`),
  * `accepted` (it gave the layout), `rejected` (an entry that gave none), `uncertain` (a WinGet
  * manifest Finisher cannot tell Codex accepts) or `untested` (an entry Codex never reaches: a
- * package root's, past an accepted WinGet manifest).
+ * package root's, past an accepted WinGet manifest or beside no `bin` folder; still no package,
+ * so `host.ts` refuses it beside a `codex` of none).
  */
 export interface ManifestSeen {
   readonly at: string;
@@ -176,13 +282,18 @@ export interface ManifestSeen {
 
 const pathOf = (platform: NodeJS.Platform) => (platform === "win32" ? win32 : posix);
 
-function fromBin(bin: string, platform: NodeJS.Platform, fs: HostFs): CodexLayout | undefined {
+/**
+ * The package of `bin` (`CodexPackageLayout::from_bin_dir`): `bin` a folder and its parent's
+ * manifest a regular file, judged on that manifest's one opening (`HostFs.open`). `binMissing`:
+ * Codex never tested the manifest (`bin` no folder).
+ */
+function fromBin(bin: string, platform: NodeJS.Platform, fs: HostFs): { readonly layout?: CodexLayout; readonly binMissing?: true } {
   const p = pathOf(platform);
-  if (!fs.isDir(bin)) return undefined;
+  if (!fs.isDir(bin)) return { binMissing: true };
   const pkg = p.dirname(bin);
-  if (!fs.isFile(p.join(pkg, MANIFEST))) return undefined;
+  if (!openOf(fs)(p.join(pkg, MANIFEST)).file) return {};
   const res = p.join(pkg, RESOURCES);
-  return { packageDir: pkg, binDir: bin, ...(fs.isDir(res) ? { resourcesDir: res } : {}) };
+  return { layout: { packageDir: pkg, binDir: bin, ...(fs.isDir(res) ? { resourcesDir: res } : {}) } };
 }
 
 /** A macOS bundle's `CodexCLI.app/Contents/MacOS` folder `dir`: the folder holding the bundle, else `undefined`. */
@@ -305,13 +416,13 @@ export function codexLayoutVerdict(exe: string, platform: NodeJS.Platform, fs: H
   const name = p.basename(dir);
   const root = name === "bin" || name === RESOURCES ? p.dirname(dir) : bundleParent(dir, platform);
   const rootManifest = root === undefined ? undefined : p.join(root, MANIFEST);
-  // Each manifest's entry, read once: the verdicts below are judged on the same reading.
+  // Each manifest opened once (`HostFs.open`): its verdict is judged on that descriptor's bytes.
   const seen = (at: string, verdict: Exclude<ManifestSeen["verdict"], "absent">): ManifestSeen => ({ at, verdict: (verdict === "rejected" || verdict === "untested") && !fs.exists(at) ? "absent" : verdict });
   let uncertain: string | undefined;
   const manifests: ManifestSeen[] = [];
   if (platform === "win32") {
     const manifest = p.join(dir, MANIFEST);
-    const verdict = wingetManifestVerdict(fs.read(manifest), p.basename(exe));
+    const verdict = wingetManifestVerdict(openOf(fs)(manifest).text, p.basename(exe));
     manifests.push(seen(manifest, verdict));
     if (verdict === "accepted") {
       const res = p.join(dir, RESOURCES);
@@ -320,8 +431,10 @@ export function codexLayoutVerdict(exe: string, platform: NodeJS.Platform, fs: H
     }
     if (verdict === "uncertain") uncertain = manifest;
   }
-  const layout = root === undefined ? undefined : fromBin(name === "bin" ? dir : p.join(root, "bin"), platform, fs);
-  if (rootManifest !== undefined) manifests.push(seen(rootManifest, layout === undefined ? "rejected" : "accepted"));
+  const found = root === undefined ? {} : fromBin(name === "bin" ? dir : p.join(root, "bin"), platform, fs);
+  const layout = found.layout;
+  // No `bin` folder: Codex never tests the root manifest; one there is untested (still no package).
+  if (rootManifest !== undefined) manifests.push(seen(rootManifest, found.binMissing === true ? "untested" : layout === undefined ? "rejected" : "accepted"));
   return { ...(layout === undefined ? {} : { layout }), ...(uncertain === undefined ? {} : { uncertain }), manifests };
 }
 
