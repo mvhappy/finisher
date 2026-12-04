@@ -227,19 +227,18 @@ describe("an analyzer plugin", () => {
     const end = await h.outcome("j1");
     expect(end).toMatchObject({ t: "result" });
     await h.next((m) => m.t === "ready");
-    // The timer (every 5 ms) runs on after the result: asked (`late`, a command job each time,
-    // 10 ms apart) until it has ticked three times, bounded at 5 s rather than a job count (a
-    // fast host answers 200 jobs before the timer ticks three times); none of its reports was sent.
+    // The timer (every 5 ms) runs on after the result: asked (`late`, a command job each poll)
+    // until it has ticked three times, with expect.poll's bound (the test's timeout) rather than
+    // a job count (a fast host answers 200 jobs before the timer ticks three times); none of its
+    // reports was sent.
     const extra = { hostApi: "1.6.0", plugin: { id: "@test/analyzers", version: "0.1.0" }, grants: [], handles: {}, locale: "en", limits: { timeoutS: 10, messageBytes: 1 << 20, pageBytes: 768_000 } };
-    let ticks = 0;
-    const deadline = Date.now() + 5_000;
-    for (let i = 2; ticks < 3 && Date.now() < deadline; i++) {
-      await new Promise((r) => setTimeout(r, 10));
-      const id = `j${i}`;
+    let i = 1;
+    const ticks = async () => {
+      const id = `j${++i}`;
       h.start({ id, kind: "plugin.command", kindVersion: 1, attempt: 1, params: { command: "late", args: {}, project: "p1", branch: "main", rev: 1 }, extra } as never);
-      ticks = ((await h.outcome(id)) as unknown as { value: { value: number } }).value.value;
-    }
-    expect(ticks).toBeGreaterThanOrEqual(3);
+      return ((await h.outcome(id)) as unknown as { value: { value: number } }).value.value;
+    };
+    await expect.poll(ticks, { interval: 10 }).toBeGreaterThanOrEqual(3);
     expect(h.got.filter((m) => m.t === "progress").length).toBe(1);
   });
 
