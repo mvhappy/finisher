@@ -5,10 +5,14 @@
 
 ## Status
 - Done (macOS): 7d70e2e12 verified on a real M4 Mac (#823 comment 22358): self_sandbox_macos 11/11 on hardware and with FIN_TEST_MAC_VM=1.
-- Done (all OSes): row 6 mixDigest equal on Windows, macOS and Linux (f4636d18…, comments 11371, 11430, 22443). To do in this branch: media_render_a1.rs `mix_digest_equal_for_pcm_sources` pins only LINUX_X86_64 and its doc says "Task 22 records it on the other OSes"; record that macOS arm64 and Windows x64 give the same value (one pin for all three).
+- Done (all OSes): row 6 mixDigest equal on Windows, macOS and Linux (f4636d18…); pinned for all three in be5be01e9 (verify on Linux in the row 1 child; land with the row results).
 - Earlier results, don't redo: macOS rows 0, 2, 3, 5, 6 (Mac side), 8, 9 (11371, row 8 fixed by ca5c31f5c); Windows rows (11430); Linux rows 0, 2 (21715), 1, 3, 5, 6, 7, 8 (11899, 11920).
 - Row 1 at d63d8ef60 on the Mac, first pass posted (#823 comment 22463): gates 66/66; cargo all green but `fin --test all` (harness: run before fin-node build); vitest 1 failure (plugin-sdk analyzer.test.ts "no progress after the job has ended", ticks 2 < 3); e2e green through workspace, preview setup failed (wasm-bindgen 0.2.129 missing in the target dir), later scenarios unrun. Logs: path in the relaunch message.
 - Row 6 harness for the Mac side is written (path in the relaunch message): clips-only 10 s 1920x1080 project, av1-web + master-16x9-1080p + social-9x16-1080p, each T5-checked with reference_render --export and kept with its aside-<name>/ and report.
+
+- Relaunched 2026-12-04 14:35 on worker2 (no heavy builds here; no SSH key to t3code/pc-worker: use T3 children). Mac down: macOS rows 0/2/3 of Next step wait for it.
+- Running: child thread on olhapi-t3code "e child: #823 row 1 Linux" (row 1 at a3fe80231, CARGO_TARGET_DIR ~/.cache/fin-targets/lane-e there, logs ~/archive-e/823-row1/; scratch branch e-823-row1-linux, delete after). Post its table on #823.
+- Asked p3b (lane-msg 22528) for the Windows cross set's originals so Linux can decode its av1-web with reference_render.
 
 ## Next step
 0. Finish row 1 (heavy): `pnpm --filter @finisher/fin-node build`, then FIN_REQUIRE_SERVER=1 cargo test -p fin --test all; rerun analyzer.test.ts alone (flake? search issues, file only per the bar); `cargo install wasm-bindgen-cli --version =0.2.129 --locked --root <target>/tools/wasm-bindgen-0.2.129`, then pnpm e2e; post the result on #823.
