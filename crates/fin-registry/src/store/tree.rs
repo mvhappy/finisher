@@ -13,12 +13,12 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use fin_plugin_api::{MANIFEST_FILE, Manifest, PluginId, PluginKind, Runtime};
+use fin_plugin_api::{MANIFEST_FILE, Manifest, PackageFiles, PluginId, PluginKind, Runtime};
 use serde_json::json;
 
 use super::{Store, rand_suffix};
 use crate::error::RegistryError;
-use crate::package::{rest_hash, tree_hash};
+use crate::package::{LinkFreeDirFiles, rest_hash, tree_hash};
 
 /// Which hash a lookup names (ruling 2): the raw full tree hash, or a native code package's
 /// platform-free `rest_hash`.
@@ -165,9 +165,13 @@ fn version_of(prefix: &str, dir: &Path) -> Option<String> {
     (version_tag(&v) == prefix).then_some(v)
 }
 
+/// The manifest of the store tree in `dir`, read as validation reads it ([`LinkFreeDirFiles`]):
+/// a manifest that is a link, or anything but a file (a FIFO would block the read), is never
+/// opened, since a store package holds no link (8K Task 7); nor one spelt otherwise (a case
+/// alias on APFS or NTFS). Every store scan reads manifests through it.
 fn read_manifest(dir: &Path) -> Option<Manifest> {
-    fs::read(dir.join(MANIFEST_FILE))
-        .ok()
+    LinkFreeDirFiles(dir)
+        .read(MANIFEST_FILE)
         .and_then(|b| serde_json::from_slice::<Manifest>(&b).ok())
 }
 
@@ -455,21 +459,7 @@ impl Store {
         for publisher in level(&base.join("store")) {
             for name in level(&publisher) {
                 for dir in level(&name) {
-                    // A manifest that is a link, or anything but a file (a FIFO would block the
-                    // scan), is never read: a store package holds no link (8K Task 7); nor one
-                    // spelt otherwise (a case alias on APFS or NTFS), as validation reads it.
-                    let path = dir.join(MANIFEST_FILE);
-                    if !fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file())
-                        || !fs::read_dir(&dir).is_ok_and(|mut entries| {
-                            entries.any(|e| e.is_ok_and(|e| e.file_name() == MANIFEST_FILE))
-                        })
-                    {
-                        continue;
-                    }
-                    let m = fs::read(&path)
-                        .ok()
-                        .and_then(|b| serde_json::from_slice::<Manifest>(&b).ok());
-                    if let Some(m) = m {
+                    if let Some(m) = read_manifest(&dir) {
                         out.push((dir, m));
                     }
                 }

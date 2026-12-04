@@ -566,6 +566,58 @@ fn orphan_long_version_folder_removed_by_name() {
     assert!(old.exists());
 }
 
+/// Bundle review blocker 1: start-up reconciliation reads a tagged folder's manifest as
+/// validation does. A manifest that is a link is never followed (the folder lists with no
+/// version), and one that is a FIFO is never opened, so the scan cannot hang on it.
+#[cfg(unix)]
+#[test]
+fn installed_dirs_reads_no_linked_or_fifo_manifest() {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::sync::mpsc;
+    use std::time::Duration;
+    let fx = Fx::new();
+    let version = format!("1.0.0-{}", "a".repeat(240));
+    let got = install(&fx, &content("@acme/pack", &version), &default_files());
+    let dir = abs(&fx, &got);
+    let manifest = dir.join("finisher-plugin.json");
+    let scan = |what: &str| {
+        let (store, base) = (fx.store.clone(), fx.plugins().to_path_buf());
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let dirs = store.installed_dirs();
+            let manifests = fin_registry::store::Store::installed_manifests_in(&base);
+            let _ = tx.send((dirs, manifests));
+        });
+        rx.recv_timeout(Duration::from_secs(20))
+            .unwrap_or_else(|_| panic!("the store scan hung on a {what} manifest"))
+    };
+    let (dirs, manifests) = scan("regular");
+    assert_eq!(dirs[0].version, version);
+    assert_eq!(manifests.len(), 1);
+
+    // A link to the same, valid manifest outside the tree: never followed.
+    let outside = fx.plugins().join("manifest-outside.json");
+    fs::copy(&manifest, &outside).unwrap();
+    fs::remove_file(&manifest).unwrap();
+    std::os::unix::fs::symlink(&outside, &manifest).unwrap();
+    let (dirs, manifests) = scan("linked");
+    assert_eq!(dirs.len(), 1);
+    assert_eq!(dirs[0].version, "", "a linked manifest is not read");
+    assert_eq!(dirs[0].dir, got.dir);
+    assert!(manifests.is_empty());
+
+    // A FIFO in its place: never opened (opening one for reading blocks until a writer comes).
+    fs::remove_file(&manifest).unwrap();
+    let c = CString::new(manifest.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `c` is a NUL-terminated path that outlives the call.
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0);
+    let (dirs, manifests) = scan("FIFO");
+    assert_eq!(dirs.len(), 1);
+    assert_eq!(dirs[0].version, "", "a FIFO manifest is not read");
+    assert!(manifests.is_empty());
+}
+
 /// Re-review 2, blocker 1: a purge that cannot see the data (its publisher folder unsearchable)
 /// fails with `IO_ERROR` and leaves the data for a retry, never reports it gone.
 #[cfg(unix)]
