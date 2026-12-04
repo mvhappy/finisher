@@ -222,7 +222,11 @@ export function makeUiRender(d: UiRenderDeps) {
     for (let round = 1; ; round++) {
       if (asking === undefined) {
         c = undefined;
-        asking = run(d.engine.cancel(job.id)).then((r) => void (c = r));
+        // A defect is a failed cancel; anything else that rejects (an interruption) is asked again.
+        asking = run(d.engine.cancel(job.id).pipe(Effect.catchDefect((x) => Effect.fail(toFinError(x))))).then(
+          (r) => void (c = r),
+          () => void (asking = undefined),
+        );
       }
       const w = await run(d.engine.wait([job.id], { timeoutMs: UI_RENDER_SETTLE_MS }));
       if (w._tag === "Success" && ended(w.success[0])) return w.success[0];

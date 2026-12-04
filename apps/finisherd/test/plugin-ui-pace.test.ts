@@ -76,7 +76,7 @@ interface FakeJob {
  * dispatched (`startedAt`, the row entering `running`) at its submit unless the test says it
  * waited in the queue (`start`); its result goes through the family's `workerResult`.
  */
-function fakeEngine(clock: Clock, docs: ReturnType<typeof makeUiDocuments>, opts: { cancelFails?: boolean; cancelHangs?: boolean } = {}) {
+function fakeEngine(clock: Clock, docs: ReturnType<typeof makeUiDocuments>, opts: { cancelFails?: boolean; cancelHangs?: boolean; cancelDies?: boolean } = {}) {
   const workerResult = uiWorkerResult(docs);
   const jobs: FakeJob[] = [];
   const waiters: Array<() => void> = [];
@@ -116,7 +116,9 @@ function fakeEngine(clock: Clock, docs: ReturnType<typeof makeUiDocuments>, opts
       }),
     // The engine takes the request; the job ends when its process does (the test's `cancelled`).
     cancel: (id) =>
-      opts.cancelHangs === true
+      opts.cancelDies === true
+        ? Effect.die(new Error("the cancel broke"))
+        : opts.cancelHangs === true
         ? Effect.never
         : opts.cancelFails === true
         ? Effect.fail({ code: "INTERNAL", message: "the cancel failed", details: {} } as unknown as FinError)
@@ -167,10 +169,10 @@ const row = (source: "registry" | "dev" = "registry"): InstalledFull =>
 
 const RIGHTS = { principal: { kind: "local", id: "local" }, class: "person", scopes: ["project.read"], projects: "all", libraries: [], grants: [], rightsHash: "a".repeat(32), generation: 0 } as unknown as JobRights;
 
-function rig(opts: { source?: "registry" | "dev"; schema?: () => object; cancelFails?: boolean; cancelHangs?: boolean } = {}) {
+function rig(opts: { source?: "registry" | "dev"; schema?: () => object; cancelFails?: boolean; cancelHangs?: boolean; cancelDies?: boolean } = {}) {
   const clock = testClock();
   const docs = makeUiDocuments();
-  const fake = fakeEngine(clock, docs, { cancelFails: opts.cancelFails ?? false, cancelHangs: opts.cancelHangs ?? false });
+  const fake = fakeEngine(clock, docs, { cancelFails: opts.cancelFails ?? false, cancelHangs: opts.cancelHangs ?? false, cancelDies: opts.cancelDies ?? false });
   const logged: string[] = [];
   const schema = opts.schema ?? (() => ROWS);
   const ui = makeUiRender({
@@ -318,6 +320,25 @@ describe("ui.render cancel that never answers", () => {
     expect(r.fake.jobs).toHaveLength(2);
     r.fake.succeed("j2", { n: 2 });
     await r.clock.to(120_000);
+    expect(doc(b.exit)).toEqual({ n: 2 });
+  });
+});
+
+describe("ui.render cancel that dies", () => {
+  test("cancel_defect_is_a_failed_cancel: a cancel that dies is logged as failed, never an unhandled rejection, and the slot waits for the job", async () => {
+    const r = rig({ cancelDies: true });
+    const a = r.ask(1);
+    await r.clock.to(50);
+    const b = r.ask(2);
+    await r.clock.to(2000);
+    expect(JSON.stringify(a.exit)).toContain("PLUGIN_TIMEOUT");
+    await r.clock.to(40_000);
+    expect(r.fake.jobs).toHaveLength(1);
+    expect(r.logged[0]).toContain("the cancel failed");
+    r.fake.cancelled("j1");
+    await r.clock.to(40_000);
+    r.fake.succeed("j2", { n: 2 });
+    await r.clock.to(40_000);
     expect(doc(b.exit)).toEqual({ n: 2 });
   });
 });
