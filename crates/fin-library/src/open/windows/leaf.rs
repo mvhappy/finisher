@@ -25,6 +25,20 @@
 //!    walk compares, cannot be opened here), so a folder mounted on the way that keeps the
 //!    requested final path is crossed as the walk crosses a nested mount.
 //!
+//!    Where the final path with the DOS volume name is refused (`ERROR_ACCESS_DENIED`: GitHub's
+//!    Windows runner refused a container the mount manager's step, #870), the NT one stands in:
+//!    its device (`\Device\…`) cannot be named by a drive letter here (the container is
+//!    refused that lookup too), so the requested path's own volume part is put in its place and
+//!    only the remainder (`\Users\…`; for a share `\server\share\…`) is compared, with the
+//!    same rules. This gives up one thing: the proof that the handle is on the volume the
+//!    requested letter names, so a link above the leaf to **another volume** at an identical
+//!    remainder (junction `C:\Lib` → `D:\Lib`) is no longer `NameSurrogate` by itself; a
+//!    catalogued device or a file id still tells (a serial or an id that differs), and for a
+//!    binding with neither, size and mtime do. Only the owner of the folders above can make such
+//!    a link, and the broker granted the file by this very path. Any link on the same volume,
+//!    and a short name, still changes the remainder. Stricter in one way: a folder mounted on
+//!    the way changes the remainder, so it is `NameSurrogate` here.
+//!
 //! Stricter than the walk in one way: the walk resolves links in the root's own path (the
 //! owner's canonical root); here none may be on the way. The host spells every binding
 //! canonically (fin-node `locate.rs` resolves an absolute original; library roots are
@@ -59,6 +73,8 @@ const LEAF_OPTIONS: u32 =
 
 #[cfg(feature = "test-hooks")]
 thread_local! {
+    static DENY_DOS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static NT_PLACED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static PRETEND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static BETWEEN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
 }
@@ -82,6 +98,40 @@ fn between() {
 #[cfg(feature = "test-hooks")]
 pub fn pretend_contained(on: bool) {
     PRETEND.with(|p| p.set(on));
+}
+
+/// From now on, on this thread, the handle's final path with the DOS volume name is refused
+/// (`ERROR_ACCESS_DENIED`), as GitHub's Windows runner refused a container (test hook, #870);
+/// in a whole process when `FIN_LIBRARY_TEST_DENY_DOS_FINAL_PATH=1` (a worker in a real
+/// container).
+#[cfg(feature = "test-hooks")]
+pub fn deny_dos_final_path(on: bool) {
+    DENY_DOS.with(|d| d.set(on));
+}
+
+/// How many contained opens on this thread were placed by their NT final path (test hook).
+#[cfg(feature = "test-hooks")]
+pub fn nt_placed() -> u64 {
+    NT_PLACED.with(std::cell::Cell::get)
+}
+
+fn denies_dos() -> bool {
+    #[cfg(feature = "test-hooks")]
+    {
+        static ENV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let env = *ENV.get_or_init(|| {
+            std::env::var("FIN_LIBRARY_TEST_DENY_DOS_FINAL_PATH").as_deref() == Ok("1")
+        });
+        if env || DENY_DOS.with(std::cell::Cell::get) {
+            return true;
+        }
+    }
+    false
+}
+
+fn count_nt_placed() {
+    #[cfg(feature = "test-hooks")]
+    NT_PLACED.with(|n| n.set(n.get() + 1));
 }
 
 fn pretends() -> bool {
@@ -231,8 +281,52 @@ fn same_place(full: &[u16], at: &[u16]) -> Result<bool, OpenError> {
 
 /// The handle's final path in the DOS form (normalised where the file system can).
 fn dos_path(h: &OwnedHandle) -> io::Result<Vec<u16>> {
+    if denies_dos() {
+        return Err(io::Error::from_raw_os_error(ERROR_ACCESS_DENIED as i32));
+    }
     win::final_path(h, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS)
         .or_else(|_| win::final_path(h, FILE_NAME_OPENED | VOLUME_NAME_DOS))
+}
+
+/// [`same_place`] of the handle `h`: by its DOS final path, or where that is refused by its NT
+/// one under `full`'s own volume part (module docs, step 3).
+fn same_place_of(full: &[u16], h: &OwnedHandle) -> Result<bool, OpenError> {
+    match dos_path(h) {
+        Ok(at) => same_place(full, &at),
+        Err(e) if e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => {
+            let at = under_volume(full, &super::nt_path(h)?).ok_or_else(|| {
+                invalid("the handle's NT final path names no device (`\\Device\\…`)")
+            })?;
+            count_nt_placed();
+            same_place(full, &at)
+        }
+        Err(e) => Err(map_error(e)),
+    }
+}
+
+/// The NT final path `nt` (`\Device\<name>\<rest>`) with `full`'s volume part in place of its
+/// device: `\\?\C:` + `\<rest>`, or `\\?\UNC` + `\<rest>` (the redirector's rest is
+/// `\server\share\…`). `None` when `nt` names no device.
+fn under_volume(full: &[u16], nt: &[u16]) -> Option<Vec<u16>> {
+    let device: Vec<u16> = r"\Device\".encode_utf16().collect();
+    let head = nt.get(..device.len())?;
+    if fold(head) != fold(&device) {
+        return None;
+    }
+    let name = nt[device.len()..]
+        .iter()
+        .position(|c| *c == u16::from(b'\\'))
+        .unwrap_or(nt.len() - device.len());
+    if name == 0 {
+        return None;
+    }
+    let rest = &nt[device.len() + name..];
+    let unc = full
+        .get(4..8)
+        .is_some_and(|s| String::from_utf16_lossy(s).eq_ignore_ascii_case("UNC\\"));
+    let mut at = full[..if unc { 7 } else { 6 }.min(full.len())].to_vec();
+    at.extend_from_slice(rest);
+    Some(at)
 }
 
 /// Opens `root\dir…\name` by its full path (module docs).
@@ -276,7 +370,7 @@ pub(super) fn open(
     }
 
     // 3. Where it is, and which file.
-    if !same_place(&full, &dos_path(&h)?)? && expect.file_id.is_none() {
+    if !same_place_of(&full, &h)? && expect.file_id.is_none() {
         return Err(OpenError::NameSurrogate);
     }
     let (serial, id) = win::file_id(&h)?;
@@ -313,6 +407,40 @@ mod tests {
         assert!(full_path(Path::new(r"C:\x\..\y"), &[], b"f").is_err());
         assert!(full_path(Path::new(r"x"), &[], b"f").is_err());
         assert!(full_path(Path::new(r"C:\x"), &[], b"a\\b").is_err());
+    }
+
+    #[test]
+    fn an_nt_final_path_takes_the_requested_volume_part() {
+        let s = |p: Option<Vec<u16>>| p.map(|p| String::from_utf16_lossy(&p));
+        let full = w(r"\\?\C:\Lib\a\b.mov");
+        assert_eq!(
+            s(under_volume(
+                &full,
+                &w(r"\Device\HarddiskVolume2\Lib\a\b.mov")
+            )),
+            Some(r"\\?\C:\Lib\a\b.mov".into())
+        );
+        assert_eq!(
+            s(under_volume(
+                &full,
+                &w(r"\device\HarddiskVolume2\Other\b.mov")
+            )),
+            Some(r"\\?\C:\Other\b.mov".into())
+        );
+        let unc = w(r"\\?\UNC\Srv\Share\a");
+        assert_eq!(
+            s(under_volume(&unc, &w(r"\Device\Mup\srv\share\a"))),
+            Some(r"\\?\UNC\srv\share\a".into())
+        );
+        assert!(
+            same_place(
+                &unc,
+                &under_volume(&unc, &w(r"\Device\Mup\srv\share\a")).unwrap()
+            )
+            .unwrap()
+        );
+        assert_eq!(s(under_volume(&full, &w(r"\??\C:\Lib"))), None);
+        assert_eq!(s(under_volume(&full, &w(r"\Device\\x"))), None);
     }
 
     #[test]

@@ -435,9 +435,10 @@ fn look_runs_in_the_media_container_when_temp_is_an_8dot3_alias() {
 
 /// The runner's container was refused every final-path query that names the volume by its
 /// drive letter (#870, run 47194406821). With those refused in the worker itself
-/// (`fin_shm::hooks::DENY_FINAL_PATH_ENV`), it anchors its job directory through the NT path
-/// and the drive letters' devices, inside the real container, and its bytes are an unconfined
-/// run's.
+/// (`fin_shm::hooks::DENY_FINAL_PATH_ENV`, `FIN_LIBRARY_TEST_DENY_DOS_FINAL_PATH`), inside the
+/// real container (which is refused the drive letters' lookup too), it anchors its job
+/// directory through the NT path and the letter the job directory teaches, opens its sources
+/// by their NT final paths, and its bytes are an unconfined run's.
 #[test]
 fn look_runs_in_the_media_container_when_the_dos_volume_name_is_refused() {
     let test = "look_runs_in_the_media_container_when_the_dos_volume_name_is_refused";
@@ -448,7 +449,10 @@ fn look_runs_in_the_media_container_when_the_dos_volume_name_is_refused() {
     let _temp = long_temp();
     let fx = Fixture::new();
     let look = serde_json::to_value(fx.params(&[r("0"), r("1")])).unwrap();
-    let _env = WorkerEnv::set(fin_shm::hooks::DENY_FINAL_PATH_ENV, "dos");
+    let _env = WorkerEnv::set(&[
+        (fin_shm::hooks::DENY_FINAL_PATH_ENV, "dos"),
+        ("FIN_LIBRARY_TEST_DENY_DOS_FINAL_PATH", "1"),
+    ]);
     same_bytes(&fx, None, "media.look", look);
 }
 
@@ -456,8 +460,11 @@ fn look_runs_in_the_media_container_when_the_dos_volume_name_is_refused() {
 struct WorkerEnv;
 
 impl WorkerEnv {
-    fn set(key: &str, value: &str) -> WorkerEnv {
-        *WORKER_ENV.lock().unwrap_or_else(|e| e.into_inner()) = vec![(key.into(), value.into())];
+    fn set(pairs: &[(&str, &str)]) -> WorkerEnv {
+        *WORKER_ENV.lock().unwrap_or_else(|e| e.into_inner()) = pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
         WorkerEnv
     }
 }

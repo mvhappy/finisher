@@ -17,11 +17,16 @@ Windows CI `media_sandbox_windows` green (#870): `SHM_REFUSED … jobs\job-…: 
   with a failed lookup keeps that failure; test also with only opened/NT answered. Fixed;
   re-check: all resolved, nit (partial-scan wording) fixed in 012d940ab.
 
+- 6b8de04d0: QueryDosDevice refused in AppContainer (p3b 21869) -> anchor::record learns
+  letter->device (+serial), one-to-one, only on lookup refusal (Fable).
+- fin-library leaf (contained source open): DOS refused -> NT path under the requested volume
+  part, remainder compared (Fable option C; gives up the cross-volume identical-remainder case,
+  documented in leaf.rs step 3).
+
 ## Next step
-- p3b on Windows 11: fin-shm anchor_windows at 64ca98752 (expect 3 FAIL) and at the head
-  (green, + `final_path` unit tests); fin-workers media_sandbox_windows 3/3 (the new
-  `..._dos_volume_name_is_refused` proves QueryDosDeviceW works inside a real container);
-  fin-workers clippy windows.
+- p3b on Windows 11 at the head: fin-shm anchor_windows + lib final_path/learned; fin-library
+  open_contained_windows + leaf unit tests; fin-workers media_sandbox_windows 3/3; clippy.
+- Codex review of 6b8de04d0..head.
 - orch re-pushes the head to PR #2; read ci (windows-2025).
 - Gates at the final head; then remove ~/.cache/fin-targets/l3-870.
 
