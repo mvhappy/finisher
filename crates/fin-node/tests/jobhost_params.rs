@@ -64,7 +64,7 @@ fn analyze_params_registered_natively() {
     let schema = serde_json::to_value((k.schema)()).unwrap();
     assert_eq!(schema["additionalProperties"], json!(false));
     // Every 8B row is still there.
-    for kind in ["plugin.command", "plugin.hook"] {
+    for kind in ["plugin.command", "plugin.hook", "plugin.ui"] {
         assert!(find(&[plugin_params::PLUGIN], kind, 1).is_some(), "{kind}");
     }
 }

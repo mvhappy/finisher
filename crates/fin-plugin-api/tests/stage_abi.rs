@@ -1,6 +1,6 @@
 //! Stage ABI 1's fixed part (arch D48, #315; plugins spec §10.4): the effect header's bytes, the
-//! seed function and the reserved bare transition kinds. The WGSL prelude and its `naga`
-//! layout test are 8H's; this pins the Rust side they will be checked against.
+//! seed function and the reserved bare transition kinds. The prelude's `naga` layout test is
+//! `stage_abi_validate.rs`.
 
 use fin_core::{
     AssetAdd, Effect, EffectAdd, InsertMode, ItemBody, ItemInsert, ItemSplit, MemIds, Op, Project,
@@ -37,10 +37,12 @@ fn header_bytes() {
         item_time: 1.5,
         frame: 45,
         seed: 0xdead_beef,
+        ..Header::default()
     };
     let bytes = stage_abi::encode_header(&h);
     assert_eq!(bytes.len(), 64);
-    // Little-endian `f32` pairs at 0, 8, 16; `f32` at 24; `u32` at 28 and 32; 36…63 zero.
+    // Little-endian `f32` pairs at 0, 8, 16; `f32` at 24; `u32` at 28 and 32; 36…63 zero when
+    // `progress`, `duration` and `sourceTime` are.
     assert_eq!(
         hex(&bytes),
         concat!(

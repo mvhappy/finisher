@@ -71,7 +71,7 @@
 // project, no credential; the CLI's home for detection only (its spawn is the CLI's), never for
 // the probe. Non-spawning parts live in `sandbox-input.ts`.
 import { randomBytes } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { PassThrough, type Readable } from "node:stream";
@@ -88,16 +88,19 @@ import { forgetMarker, MAX_MARKERS, recordMarker, sweepDone } from "./scope-mark
 import { currentSandboxStatus, profileWarning, type SandboxWarning } from "../sandbox/status.ts";
 import { type CliHome, cliEnv, cliHomeRule, ownHome, resolveCliHome, type Unconfinable } from "./cli-home.ts";
 import { cliHomeParent } from "./cli-home-choice.ts";
+import { fullyQualified } from "./platform-path.ts";
 import { denyRootsOf, unconfinedGuard } from "./cli-unconfined.ts";
 import { acquireCliTmp, removeCliTmp } from "./cli-tmp.ts";
 import { overlapRefusal, serverWideGiven, serverWideRoots } from "./cli-overlap.ts";
 import { pathWorker } from "./path-worker.ts";
 import { hostEnv as guardFs } from "./cli-paths.ts";
-import { assertSessionEnv, assertSpawnEnv, harnessExtra, hostEnv, sessionEnv } from "./sandbox-env.ts";
+import { assertSessionEnv, assertSpawnEnv, hostEnv, sessionEnv } from "./sandbox-env.ts";
+import { spawnEnv } from "./spawn-env.ts";
 import { withUserToolchains } from "./sandbox-toolchain.ts";
 import {
   canonical,
   checkInput,
+  ownFile,
   directServer,
   grantsOf,
   LAUNCHER_UNAVAILABLE,
@@ -447,14 +450,33 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
               }
               // The process's own names, over the sandbox's and held to its contract, before anything starts.
               const s = { id: b.id, harness: b.harness };
-              if (opts.env !== undefined) assertSpawnEnv(opts.env, s, platform, b.host);
+              if (opts.env !== undefined) assertSpawnEnv(opts.env, s, platform);
               // The CLI process: `finisherd`'s own home names over the session's (`cliEnv`).
-              const cli = opts.cliHome === true ? cliEnv(b.harness, platform, homeEnv) : undefined;
-              let childEnv = env;
-              if (opts.env !== undefined || cli !== undefined) {
-                childEnv = { ...env, ...opts.env, ...cli };
-                assertSessionEnv(childEnv, s, { expect: env, extra: harnessExtra(b.harness), host: b.host, platform, ...(cli === undefined ? {} : { cli }) });
+              const cliOwn = opts.cliHome === true ? cliEnv(b.harness, platform, homeEnv) : undefined;
+              // #831: a Codex process that can run a turn gets its `CODEX_HOME` from Finisher, never
+              // Codex's own fallback (the account database, Windows' Profile folder): the session's
+              // CLI process the chosen home, the default one included, once it is a fully qualified
+              // folder that resolves (Codex refuses a missing one; the guard refuses it unset).
+              if (opts.codexHome === "chosen" && (b.harness !== "codex" || cliOwn === undefined)) throw finError("USAGE", "only a Codex CLI process runs on its chosen Codex home", { sessionId: b.id, reason: "codexHome" });
+              // Any Codex CLI process's home (the session's, detection's account read) is passed
+              // canonical (the OS realpath): the string Codex and the guard resolve it to, and the
+              // folder the grant names, so Codex never walks a link the sandbox did not grant
+              // (macOS Seatbelt checks the link itself). An explicit one that does not resolve is
+              // refused, naming it; the default only when it is a folder.
+              const explicit = cliOwn !== undefined && b.harness === "codex" ? cliOwn.CODEX_HOME : undefined;
+              const chosen = explicit ?? (opts.codexHome === "chosen" && cliOwn !== undefined && home !== undefined ? home.dir : undefined);
+              const chosenReal = chosen === undefined || !fullyQualified(chosen, platform) ? undefined : await realpath(chosen).then((r) => stat(r).then((st) => (st.isDirectory() ? r : undefined)), () => undefined);
+              if (explicit !== undefined && chosenReal === undefined) {
+                throw finError(
+                  "PROVIDER_UNAVAILABLE",
+                  `the Codex home ${explicit} (agents.codex.home, or CODEX_HOME) is not a fully qualified path to a folder Finisher can resolve, so Codex cannot be started on it`,
+                  { harness: "codex", reason: "codeModeHostHome" },
+                  "set agents.codex.home (or CODEX_HOME) to the full path of an existing folder, then try again",
+                );
               }
+              const cli = cliOwn === undefined || chosenReal === undefined ? cliOwn : { ...cliOwn, CODEX_HOME: chosenReal };
+              // A host sandbox's Codex (the probe): its throwaway home's `.codex` (`spawn-env.ts`).
+              const childEnv = await spawnEnv(env, b, { platform, ...(opts.env === undefined ? {} : { add: opts.env }), ...(cli === undefined ? {} : { cli }), throwaway: opts.codexHome === "throwaway" });
               let input = base;
               // The CLI process without a grant it can have (O5) starts `direct`, it alone.
               const launched = mode === "launcher" && !(cli !== undefined && cliDirect);
@@ -463,9 +485,19 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
                 input = { ...input, cliHome: [...home.grant] };
                 checkInput(input, status.os);
               }
-              // The program, resolved: the launcher starts it, and only it may be granted inside
-              // its harness's own denied home (Codex's standalone install, #874).
+              // The program, resolved: the launcher starts it, and only it (and the `helper` it starts,
+              // #831) may be granted inside its harness's own denied home (Codex's standalone install, #874).
               if (launched && platform !== "win32" && isAbsolute(argv[0]!)) input = { ...input, program: await canonical(argv[0]!) };
+              if (input.program !== undefined && opts.helper !== undefined) input = { ...input, helper: await canonical(opts.helper) };
+              // Windows has no `packageManifest` (O10): its ACL broker grants by name, inherited by a folder's
+              // subtree, so a confined Windows process is never granted one (Codex review of 3bd3cfb15);
+              // Codex sessions run `direct` there until O10, so none is refused today.
+              if (opts.packageManifest !== undefined && launched && platform === "win32") {
+                throw finError("SANDBOX_UNAVAILABLE", "the agent sandbox cannot grant Codex's package manifest on Windows as one file", { profile: "agent", os: "windows", need: "a one-file grant of the package manifest (owner question O10)" });
+              }
+              // The manifest at its own path, a regular file there: a link is never followed to grant its target (#831).
+              const manifest = opts.packageManifest === undefined ? undefined : await ownFile(opts.packageManifest);
+              if (input.program !== undefined && manifest !== undefined) input = { ...input, packageManifest: manifest };
               if (opts.extraRead !== undefined && opts.extraRead.length > 0) {
                 const extra = await Promise.all(opts.extraRead.map(canonical));
                 input = { ...input, toolchains: [...input.toolchains!, ...extra] };
@@ -479,7 +511,7 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
               // Any process of the session not in the container (per spawn, #189 review).
               const run = !launched && restricted ? [launcher, "--restricted", "--", ...argv] : argv;
               // Nothing is awaited from here to the exec.
-              opts.beforeExec?.();
+              opts.beforeExec?.(childEnv);
               const child = await startProcess(launched ? { launcher, request: { profile: "agent", input } } : undefined, run, cwd, childEnv, platform, (exit, launcherFailed) => {
                 if (launcherFailed && exit.code === LAUNCHER_UNAVAILABLE) deps.onViolation?.({ sessionId: b.id, op: "apply", profile: "agent", rootKind: "none" });
               });

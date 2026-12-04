@@ -11,7 +11,7 @@ use fin_core::events::{AnyPayload, Code, Content, Hashed, IdRef};
 use serde_json::json;
 
 /// `plugin.lifecycle`, `registry.refresh`, `plugin.stats`, `plugin.exit` and
-/// `plugin.command`, `analysis.run` and `model.fetch`, in registry order.
+/// `plugin.command`, `plugin.file`, `plugin.ui`, `analysis.run` and `model.fetch`, in registry order.
 pub fn samples(hashed: Hashed, code: Code) -> Vec<AnyPayload> {
     vec![
         PluginLifecycle {
@@ -110,6 +110,14 @@ pub fn samples(hashed: Hashed, code: Code) -> Vec<AnyPayload> {
             tx_id: IdRef::classify("01JC0000000000000000000002").ok(),
             dry_run: false,
             micros: 12_500,
+        }
+        .into(),
+        PluginUiEvent {
+            plugin: PluginRef::Hashed(hashed.clone()),
+            surface: hashed.clone(),
+            outcome: PluginUiOutcome::Invalid,
+            code: Some(code.clone()),
+            micros: 1_800,
         }
         .into(),
         AnalysisRun {

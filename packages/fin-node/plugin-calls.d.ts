@@ -74,3 +74,27 @@ export declare function pluginCommandOutcome(
   | { ok: true; kind: "tx"; tx: import("@finisher/core-types").Tx; bindings: Record<string, string>; diff: unknown }
   | { ok: false; protocol: string }
   | { ok: false; invalid: { code: string; message: string; details?: Record<string, unknown>; fix?: string } };
+
+/**
+ * A surface's render state (8K Task 8, `crates/fin-node/src/plugin_ui.rs`) checked against the
+ * surface's `state` schema (a schema subset) and `MAX_STATE_BYTES` (64 KiB, serialised; a
+ * `size` problem at path `""`, checked first). Problems name where and why, never the value.
+ * Throws `INVALID_REQUEST` for a schema outside the subset.
+ */
+export declare function pluginUiState(
+  schema: unknown,
+  state: unknown,
+): { ok: true } | { ok: false; problems: Array<{ path: string; reason: string; message: string }> };
+
+/**
+ * A render's `context` (8K Task 8, fc §5.13; `fin_plugin_api::protocol::render_context`): each
+ * of the surface's `dependsOn` paths that is a host-context path, its value from `context`
+ * (`null` when absent), `project.id` and `branch.id` the host's `project` and `branch`. A live
+ * source or an undeclared path never enters it. Throws `INVALID_REQUEST` when `context` is no object.
+ */
+export declare function pluginUiRenderContext(
+  dependsOn: readonly string[] | undefined,
+  context: Readonly<Record<string, unknown>> | undefined,
+  project: string,
+  branch: string,
+): Record<string, unknown>;

@@ -87,6 +87,7 @@ mod pipe_win;
 mod plugin_calls;
 mod plugin_files;
 mod plugin_outcome;
+mod plugin_ui;
 mod private_dir;
 mod private_file;
 mod proc_env;
@@ -336,8 +337,9 @@ pub struct ProcessFacts {
     pub start: String,
 }
 
-/// The pid of the process that connected the accepted Unix socket `fd` (`SO_PEERCRED` on Linux,
-/// `LOCAL_PEERPID` on macOS); an error elsewhere and for an fd that is not a connected socket.
+/// The pid of the peer of the accepted Unix socket `fd`: the process that connected (`SO_PEERCRED`
+/// on Linux), the last process to use the peer's end (`LOCAL_PEERPID` on macOS; `peer.rs`); an
+/// error elsewhere and for an fd that is not a connected socket.
 #[napi]
 pub fn unix_peer_pid(fd: i32) -> Result<u32> {
     peer::unix_peer_pid(fd).map_err(|e| {

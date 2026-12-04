@@ -38,3 +38,66 @@ code outside the provenance modules and `scripts/private-door-allow.json` (first
 - **Counts.** An entry's `sites` bounds the matching lines of its rule in its file: a site may
   move within an allowed file, but a new one never fits, so adding a site means a new reviewed
   entry. An entry that matches nothing is stale and fails.
+
+## Reference implementations
+
+Finisher's bundled plugins are the reference implementations of the public contract (first-class
+design §7.4). Each lives unpacked under `resources/plugins/bundled/` and has a fork leg in the e2e
+suite (`pnpm e2e -- fork`, and `pnpm e2e -- speech` step 9 for `@finisher/speech`), so every
+bundled feature has a copyable example in the repository:
+
+- **`@finisher/captions-basic`** (`resources/plugins/bundled/captions-basic/`): content pack
+  contributing `captionStyles` (`bold`, `clean`, `punch`); requires `kind:captionStyles`. Fork leg:
+  `fin-plugin validate`, `--profile content`, style records and eval plans (`fin look` frames skip
+  without a GPU adapter or `FIN_FONT_CACHE`).
+- **`@finisher/formats`** (`resources/plugins/bundled/formats/`): content pack contributing
+  `formatTemplates` (`social-9x16-1080p`, `master-16x9-1080p`, `master-16x9-2160p`, `av1-web`);
+  requires `kind:formatTemplates` and `field:formatTemplates[].video.encoder`. Fork leg: install,
+  `fin render --check`, `--list-templates` short-name aliases, and an `av1-web` render when a GPU
+  adapter and `FIN_FONT_CACHE` are present (the leg does not run `fin-plugin test --profile`).
+- **`@finisher/agents`** (`resources/plugins/bundled/agents/`): content pack contributing seven
+  `roles`, the saved prompt `make-shorts` (`prompts`) and twenty `fin guide` `skills`; requires
+  `kind:roles`, `kind:prompts` and `kind:skills`. Fork leg: `--profile content`, all 20 `fin guide`
+  topics, `make-shorts`, and `fake-claude` editor sessions (editor sessions skip on Windows).
+- **`@finisher/speech`** (`resources/plugins/bundled/speech/`): native code plugin over
+  `fin-analyze` contributing `analyzers` (`speech`) with declared ONNX `models` and `media:read`;
+  requires `kind:analyzers`, `call:media.pcm` and `field:models[].languages`. Fork leg: `speech.mjs`
+  step 9 (skipped without `FIN_MODELS_DIR` and an assembled `fin-analyze` binary; `--profile
+  analyzer` reports `ANALYZER_NOT_RUN` because the harness has no model store, so the scenario
+  itself compares transcripts).
+
+To adapt a bundled content pack (`captions-basic`, `formats`, `agents`) into a third-party plugin,
+copy its folder, rewrite its `@finisher/` id (and any intra-pack qualified references such as
+`@finisher/agents:<slug>` in role files) to your own publisher scope, then run:
+
+- `fin-plugin validate <dir>`
+- `fin-plugin test <dir> --profile content`
+- `fin-plugin pack <dir> -o <file.finpkg>`
+
+`@finisher/speech` needs one extra step because the tracked folder holds no `fin-analyze`
+executable and its manifest lists all four platforms. Assemble a single-platform copy for the host
+platform first:
+
+- `node scripts/bundle-native-plugins.mjs --out <dir>` (builds `fin-analyze` in release mode for
+  the host platform and narrows `speech/finisher-plugin.json` to that platform; if you override
+  `--platform <platform>`, also pass a matching prebuilt binary with `--exec <fin-analyze>`, because
+  without `--exec` the script builds the host binary and copies it into the overridden platform
+  path).
+
+Then copy `<dir>/speech`, rewrite its `@finisher/` id to your own publisher scope, and validate and
+pack it:
+
+- `fin-plugin validate <copy>`
+- `fin-plugin pack <copy> -o <file.finpkg>`
+
+Running `fin-plugin test <copy> --profile analyzer` exits `3` with `PLUGIN_TEST_FAILED`
+(`ANALYZER_NOT_RUN`): expected for `@finisher/speech` forks because the plugin declares models and
+the test harness has no model store. For a reference model-backed run of the stock bundled pack and
+its own `@e2e/speech` fork (not `<copy>`), see `pnpm e2e -- speech` (`scripts/e2e/speech.mjs`,
+requires an absolute `FIN_MODELS_DIR`; it skips without one, without ONNX Runtime or without a
+plugin sandbox profile on the host).
+
+Running `fin-plugin` directly on any bundled folder is refused because `@finisher` is a reserved
+publisher scope (first-class design §2.3). Runnable third-party examples that already use a
+non-reserved scope (`@example/`) live under `examples/plugins/` (`ts-tools`, `rust-tools` and
+`agent-content`).

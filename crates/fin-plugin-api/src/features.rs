@@ -457,9 +457,23 @@ pub const HOST_FEATURES: &[Feature] = &[
 pub const PENDING_FEATURES: &[(Feature, &str)] = &[
     // Slots (8H Task 11 types them; Task 13 serves `slot.set` and `slot.remove` and consumes them).
     (Feature::Kind(ContributionKind::Slots), "8H Task 13"),
+    // Codec backends (8H Task 27 types and checks them; Task 31 lists them in the capability
+    // report and consumes them).
+    (Feature::Kind(ContributionKind::CodecBackends), "8H Task 31"),
     // Panels (8K Task 6 types them; Task 17 serves panel instances and consumes them).
     (Feature::Kind(ContributionKind::UiPanels), "8K Task 17"),
 ];
+
+/// A codec backend's `mux` (judge ruling 15): reserved, with no consumer. Muxing is in Rust
+/// (arch §12), media §6.5 defines no `mux.*` protocol and the built-in muxers cover every v1
+/// template, so validation refuses the field as `muxUnsupported` and the id is in neither
+/// [`HOST_FEATURES`] nor [`PENDING_FEATURES`]: a manifest requiring it is `PLUGIN_HOST_API
+/// {missing}` on every host until a batch gives it a consumer.
+pub const CODEC_MUX: Feature = Feature::Field("codecBackends[].mux");
+
+/// `(feature, why)`: ids held back from every table so no one takes them for something else,
+/// and never advertised while they have no consumer.
+pub const RESERVED_FEATURES: &[(Feature, &str)] = &[(CODEC_MUX, "judge ruling 15: no consumer")];
 
 /// Whether `m` is a typed method the host does not serve yet ([`PENDING_FEATURES`]).
 pub fn pending_method(m: HostMethod) -> bool {

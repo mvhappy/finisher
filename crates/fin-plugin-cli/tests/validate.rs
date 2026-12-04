@@ -526,6 +526,118 @@ fn fin_plugin_validate_prints_lint_warnings() {
     assert!(doc.get("warnings").is_none(), "{doc}");
 }
 
+/// 8H Task 3: a pack shader's `naga` error is printed at its file, line and column, with the
+/// shader kinds announced by `--features` (no host draws them yet).
+#[test]
+fn validate_prints_naga_span() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("glow");
+    std::fs::create_dir_all(dir.join("shaders")).unwrap();
+    write_json(
+        &dir,
+        "finisher-plugin.json",
+        &json!({
+            "manifestVersion": 1,
+            "id": "@acme/glow",
+            "version": "1.0.0",
+            "kind": "content",
+            "hostApi": "^1.0",
+            "requires": ["kind:effects"],
+            "license": "MIT",
+            "publisher": { "name": "Acme" },
+            "contributes": {
+                "effects": [{ "kind": "glow", "wgsl": "shaders/glow.wgsl", "stageAbi": 1 }]
+            }
+        }),
+    );
+    std::fs::write(
+        dir.join("shaders/glow.wgsl"),
+        "@fragment\nfn main(@builtin(position) p: vec4f) -> @location(0) vec4f {\n    return nope;\n}\n",
+    )
+    .unwrap();
+    let run = |extra: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_fin-plugin"))
+            .arg("validate")
+            .arg(&dir)
+            .args(extra)
+            .env("FIN_SERVER_DATA", dir.join("no-server"))
+            .output()
+            .unwrap();
+        let text = if o.status.success() {
+            o.stdout
+        } else {
+            o.stderr
+        };
+        (
+            o.status.code().unwrap(),
+            serde_json::from_slice::<Value>(&text).unwrap(),
+        )
+    };
+    // Without the kind announced, the host refuses the pack, naming the kind.
+    let (code, doc) = run(&[]);
+    assert_ne!(code, 0);
+    assert!(doc.to_string().contains("kind:effects"), "{doc}");
+    let (code, doc) = run(&["--features", "kind:effects"]);
+    assert_ne!(code, 0);
+    let d = problem(&doc);
+    assert_eq!(d["reason"], "stageSource", "{doc}");
+    assert_eq!(
+        (d["file"].as_str(), d["line"].as_u64(), d["column"].as_u64()),
+        (Some("shaders/glow.wgsl"), Some(3), Some(12))
+    );
+    let message = doc["message"].as_str().unwrap();
+    assert!(message.contains("shaders/glow.wgsl:3:12: "), "{message}");
+}
+
+#[test]
+fn luts_get_the_hosts_parser() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pack = |name: &str, cube: &str| {
+        let dir = tmp.path().join(name);
+        write_json(
+            &dir,
+            "finisher-plugin.json",
+            &json!({
+                "manifestVersion": 1,
+                "id": "@acme/looks",
+                "version": "1.0.0",
+                "kind": "content",
+                "hostApi": "^1.0",
+                "requires": ["kind:luts"],
+                "license": "MIT",
+                "publisher": { "name": "Acme" },
+                "contributes": { "luts": [{ "name": "warm", "file": "luts/warm.cube" }] }
+            }),
+        );
+        std::fs::create_dir_all(dir.join("luts")).unwrap();
+        std::fs::write(dir.join("luts/warm.cube"), cube).unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_fin-plugin"))
+            .arg("validate")
+            .arg(&dir)
+            .args(["--features", "kind:luts"])
+            .env("HTTPS_PROXY", "http://127.0.0.1:9")
+            .env("FIN_SERVER_DATA", dir.join("no-server"))
+            .output()
+            .unwrap();
+        let code = o.status.code().unwrap();
+        let text = if code == 0 { o.stdout } else { o.stderr };
+        (code, serde_json::from_slice::<Value>(&text).unwrap())
+    };
+    let (code, doc) = pack(
+        "fine",
+        "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n",
+    );
+    assert_eq!(code, 0, "{doc}");
+    // A size and no table: the real `.cube` parser's `rowCount`, not a keyword match.
+    let (code, doc) = pack("short", "LUT_3D_SIZE 2\n");
+    assert_eq!(code, 3, "{doc}");
+    let d = problem(&doc);
+    assert_eq!(d["reason"], "lut", "{doc}");
+    assert_eq!(d["path"], "/contributes/luts/0/file", "{doc}");
+    let message = doc["details"]["problems"][0]["message"].as_str().unwrap();
+    assert!(message.contains("LUT_INVALID rowCount"), "{message}");
+}
+
 /// `fin-plugin validate` reads the folder as the server does (`--plugin-dir`, an installed
 /// package): through no link below it (8K Task 7). A named file that is a link is `fileMissing`
 /// naming the link and saying to build or copy it into the package; a linked manifest is refused.

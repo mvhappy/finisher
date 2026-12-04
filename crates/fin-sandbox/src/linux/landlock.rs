@@ -24,7 +24,8 @@
 //! a link anywhere on its path is refused (the caller resolved links, and a parent swapped for
 //! a link after that must not redirect the grant), a read-write device must be a character
 //! device, a root in [`SandboxPolicy::files`] must be a regular file that exists (checked on
-//! the descriptor the rule is built from: a directory would be a subtree grant), and any other
+//! the descriptor the rule is built from: a directory would be a subtree grant; one inside a
+//! folder root is read through that folder's rule, unless it is a `one_link` root), and any other
 //! root that does not exist is skipped: Landlock cannot grant a path that is not there, and
 //! nothing can create it later, because its parent is not granted.
 
@@ -32,7 +33,7 @@ use std::ffi::CString;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ::landlock::{
     ABI, Access, AccessFs, AccessNet, BitFlags, CompatLevel, Compatible, NetPort, PathBeneath,
@@ -174,12 +175,21 @@ pub fn ruleset_from(
     let mut rs = rs.create().map_err(os("landlock_create_ruleset"))?;
     let read = read_access(policy.profile) & handled;
     let write = write_access(policy.profile) & handled;
-    // A file root the enumeration dropped would be a file left out of the grant set.
-    if let Some(f) = policy
-        .files
-        .iter()
-        .find(|f| !roots.read.contains(f) && !roots.write.contains(f))
-    {
+    // A file root the enumeration dropped would be a file left out of the grant set, unless an
+    // emitted folder holds it (`minimal`: Codex's package manifest inside the npm package's
+    // `vendor/<triple>` toolchain, re-check of ba7e5b1c6): that folder's rule already reads it, so
+    // nothing swapped in at its name gains more. A `oneLink` root (inside a denied path) is
+    // always granted as itself.
+    let emitted = |f: &PathBuf| roots.read.contains(f) || roots.write.contains(f);
+    let held = |f: &PathBuf| {
+        !policy.one_link.contains(f)
+            && roots
+                .read
+                .iter()
+                .chain(&roots.write)
+                .any(|r| f.starts_with(r))
+    };
+    if let Some(f) = policy.files.iter().find(|f| !emitted(f) && !held(f)) {
         return Err(ApplyError::Rule {
             path: f.clone(),
             error: "a file root that is not granted as itself".into(),

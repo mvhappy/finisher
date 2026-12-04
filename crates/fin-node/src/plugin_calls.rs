@@ -220,3 +220,36 @@ pub fn plugin_command_outcome(
         || {},
     )
 }
+
+/// `pluginUiState` (8K Task 8, `plugin_ui.rs`): `{ok: true}` or `{ok: false, problems}` for a
+/// render's state (`stateJson`) against its surface's `state` schema (`schemaJson`) and 64 KiB.
+#[napi(catch_unwind)]
+pub fn plugin_ui_state(schema_json: String, state_json: String) -> Result<String> {
+    guarded(
+        || {
+            crate::plugin_ui::state_check(&schema_json, &state_json)
+                .map(|v| v.to_string())
+                .map_err(|m| reject(CoreError::new("INVALID_REQUEST", m)))
+        },
+        || {},
+    )
+}
+
+/// `pluginUiRenderContext` (8K Task 8, `plugin_ui.rs`): a render's `context`, as JSON, from the
+/// surface's `dependsOn` (`dependsJson`) and the client's host context (`contextJson`), on
+/// `project`'s `branch`: no live source, no undeclared path, the project and branch the host's.
+#[napi(catch_unwind)]
+pub fn plugin_ui_render_context(
+    depends_json: String,
+    context_json: String,
+    project: String,
+    branch: String,
+) -> Result<String> {
+    guarded(
+        || {
+            crate::plugin_ui::render_context(&depends_json, &context_json, &project, &branch)
+                .map_err(|m| reject(CoreError::new("INVALID_REQUEST", m)))
+        },
+        || {},
+    )
+}

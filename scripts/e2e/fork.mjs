@@ -5,9 +5,10 @@
 // expected differences (a bundled tree is refused by `fin-plugin` as a reserved publisher's; the
 // fork's install warns `thirdPartyCode` for code, and its journal entries are keyed hashes where the
 // bundled plugin's carry its name). `speech.mjs` step 9 is the fork leg of `@finisher/speech`.
-//   1. `@finisher/captions-basic` forked to `@e2e/captions-basic`: `fin-plugin validate` passes
-//      the fork and names the reserved publisher for the bundled tree; the fork is published to a
-//      throwaway registry and installed (content: no `thirdPartyCode`);
+//   1. `@finisher/captions-basic` forked to `@e2e/captions-basic`: `fin-plugin validate` and
+//      `fin-plugin test --profile content` pass on the fork (and refuse the bundled tree's
+//      reserved publisher); the fork is published to a throwaway registry and installed (content:
+//      no `thirdPartyCode`);
 //   2. for each of `bold`, `clean`, `punch`: `fin style add --from` the bundled pack and the fork,
 //      in two copies of one project, give style records equal but for `origin`'s plugin id; the
 //      caption each style draws gives the same plan (`fin eval frame`) and, where a GPU and the
@@ -18,21 +19,26 @@
 //   4. `@finisher/formats` forked to `@e2e/formats` (`fork-formats.mjs`): `fin render --check` of each
 //      template, and where a GPU and the font cache are there a render of `av1-web`, answer the same from
 //      either pack, and a bare name still reaches the bundled pack's;
-//   5. the journal names the bundled plugin and keys the fork, and holds no free text.
+//   5. `@finisher/agents` forked to `@e2e/agents` (`fork-agents.mjs`): `--profile content` passes,
+//      all `fin guide` topics and saved prompts match by content, and `fake-claude` sessions for
+//      `--role @finisher/agents:editor` and `--role @e2e/agents:editor` get the same system prompt
+//      hash and tool list (those sessions are skipped on Windows, `editorSessionsSkip`);
+//   6. the journal names the bundled plugin and keys the fork, and holds no free text.
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FIN, FIN_PLUGIN, ROOT, assertEqual, fin, live, log, removeTmp, scenarioTmp, socketCall, startServer, stopServer, storedEntries, waitFor } from "./lib.mjs";
+import { FAKE_CLAUDE, installFake, signIn } from "./claude-lib.mjs";
 import { filesUnder, leaks } from "./diagnostics-lib.mjs";
+import { EDITOR_PROMPT, FAKE_ACCOUNT, FAKE_CLAUDE_SCRIPT, FORK as AGENTS_FORK, agentsLeg, editorSessionsSkip } from "./fork-agents.mjs";
 import { styleRecordsDiff } from "./fork-cases.mjs";
 import { examplesLeg } from "./fork-examples.mjs";
 import { FORK as FORMATS_FORK, formatsLeg } from "./fork-formats.mjs";
-import { installFork } from "./fork-lib.mjs";
+import { installFork, runProfile } from "./fork-lib.mjs";
 import { TEST_NATIVE_DIR, testHooksFinNode } from "./fixture.mjs";
 import { API, PLATFORM, examplesRunHere, startOrigin } from "./plugin-code-lib.mjs";
 import { realCache, seedFonts } from "./reel-real.mjs";
-import { withAgentsOff } from "./cli-guard.mjs";
 import { untag } from "./ids.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
@@ -48,8 +54,15 @@ const SIZE = "1080x1920";
 /** The words each style's caption speaks, one block per style, two seconds apart. */
 const WORDS = ["Forks", "behave", "alike"];
 
-// The Rust example is built for the examples' leg (as "plugin-code" builds it).
-export const SCENARIO = { order: 70, builds: [["cargo", ["build", "--release", "-p", "example-rust-tools", "--bin", "rust-tools"]]], deadlineFactor: 4 };
+// Builds the Rust example (for the examples' leg) and `fake-claude` (for the agents' leg).
+export const SCENARIO = {
+  order: 70,
+  builds: [
+    ["cargo", ["build", "--release", "-p", "example-rust-tools", "--bin", "rust-tools"]],
+    ["cargo", ["build", "--release", "-p", "fin-agent-fakes", "--bin", "fake-claude"]],
+  ],
+  deadlineFactor: 4,
+};
 
 /** `fin-plugin validate <dir>`: exit status and JSON (the error's, on failure). */
 function validate(dir) {
@@ -93,27 +106,36 @@ const sha256 = (path) => createHash("sha256").update(readFileSync(path)).digest(
 export async function run() {
   const started = Date.now();
   const saved = Object.fromEntries(SWITCHES.map((k) => [k, process.env[k]]));
-  for (const k of SWITCHES) delete process.env[k];
-  const runExamples = examplesRunHere();
-  let examplesNote = runExamples ? undefined : `SKIP fork: examples need a platform the example plugins list (not ${PLATFORM})`;
-  if (runExamples && (await testHooksFinNode()).sandboxStatus().plugin.kind === "unavailable") examplesNote = "SKIP fork: the examples need the plugin profile, unavailable on this host";
-  const tmp = scenarioTmp("finisher-e2e-fork-");
-  live.tmp = tmp;
-  const sd = join(tmp, "s");
-  const work = join(tmp, "w");
-  mkdirSync(work, { recursive: true });
-  mkdirSync(sd, { recursive: true, mode: 0o700 });
-  // The warmed font cache (the captions' frames), seeded into the server's own store, offline
-  // (`FIN_FONTS_OFFLINE`); without it nothing is fetched.
-  const cache = realCache();
-  writeFileSync(join(sd, "settings.json"), `${JSON.stringify(withAgentsOff({ agents: { finPath: FIN }, fonts: { autoFetch: cache !== undefined } }))}\n`);
-  if (cache) log(`seeded ${seedFonts(cache, join(sd, "fonts"))} font cache files from ${cache}`);
-  const resolveFile = join(tmp, "resolve.json");
-  writeFileSync(resolveFile, JSON.stringify(["127.0.0.1"]));
+  let tmp;
   let server;
   let origin;
   try {
-    const env = cache ? { FIN_FONTS_OFFLINE: "1" } : {};
+    for (const k of SWITCHES) delete process.env[k];
+    const runExamples = examplesRunHere();
+    let examplesNote = runExamples ? undefined : `SKIP fork: examples need a platform the example plugins list (not ${PLATFORM})`;
+    if (runExamples && (await testHooksFinNode()).sandboxStatus().plugin.kind === "unavailable") examplesNote = "SKIP fork: the examples need the plugin profile, unavailable on this host";
+    // `fake-claude` (`fin-agent-fakes`) for the agents' leg, on its own temporary `CLAUDE_CONFIG_DIR`
+    // (not on Windows, where the leg skips its sessions).
+    const withSessions = editorSessionsSkip() === undefined;
+    if (withSessions && !existsSync(FAKE_CLAUDE)) throw new Error(`fake-claude is not built (${FAKE_CLAUDE}): cargo build --release -p fin-agent-fakes --bin fake-claude`);
+    tmp = scenarioTmp("finisher-e2e-fork-");
+    live.tmp = tmp;
+    const sd = join(tmp, "s");
+    const work = join(tmp, "w");
+    mkdirSync(work, { recursive: true });
+    mkdirSync(sd, { recursive: true, mode: 0o700 });
+    // The warmed font cache (the captions' frames), seeded into the server's own store, offline
+    // (`FIN_FONTS_OFFLINE`); without it nothing is fetched.
+    const cache = realCache();
+    const claudeHome = join(tmp, "claude-home");
+    const fakeClaude = withSessions ? installFake(join(tmp, "cli"), { script: FAKE_CLAUDE_SCRIPT, home: claudeHome }) : undefined;
+    if (withSessions) signIn(claudeHome, FAKE_ACCOUNT);
+    const claudeCode = withSessions ? { enabled: true, path: fakeClaude.binary, autoMode: false } : { enabled: false };
+    writeFileSync(join(sd, "settings.json"), `${JSON.stringify({ agents: { finPath: FIN, claudeCode, codex: { enabled: false } }, fonts: { autoFetch: cache !== undefined } })}\n`);
+    if (cache) log(`seeded ${seedFonts(cache, join(sd, "fonts"))} font cache files from ${cache}`);
+    const resolveFile = join(tmp, "resolve.json");
+    writeFileSync(resolveFile, JSON.stringify(["127.0.0.1"]));
+    const env = { ...(cache ? { FIN_FONTS_OFFLINE: "1" } : {}), ...(withSessions ? { CLAUDE_CONFIG_DIR: claudeHome } : {}) };
     if (examplesNote === undefined) {
       origin = await startOrigin();
       server = await startServer(sd, { ...env, FIN_TEST_HOOKS: "1", FIN_NODE_BINARY_DIR: TEST_NATIVE_DIR, FIN_E2E_EGRESS: JSON.stringify({ host: API, port: origin.port, ca: origin.ca, resolveFile }) }, { entry: join(ROOT, "scripts", "e2e", "plugin-code-server.mjs") });
@@ -122,7 +144,7 @@ export async function run() {
       server = await startServer(sd, env);
     }
 
-    step(1, `the fork ${FORK}: validated, published to a throwaway registry, installed (content: no thirdPartyCode)`);
+    step(1, `the fork ${FORK}: validated, content profile checked, published to a throwaway registry, installed (content: no thirdPartyCode)`);
     const made = await installFork({ server, work, src: PACK_DIR, from: BUNDLED, to: FORK });
     log(`fork rewrote ${made.changed.join(", ")}`);
     assertEqual((made.plan.warnings ?? []).map((w) => w.code), [], "the content fork's plan warns of nothing");
@@ -131,6 +153,10 @@ export async function run() {
     assertEqual(validate(made.fork).status, 0, "fin-plugin validate passes the fork");
     const refused = validate(PACK_DIR);
     assertEqual(refused.json?.details?.problems?.map((p) => p.details?.reason), ["reservedPublisher"], "fin-plugin refuses the bundled tree's reserved publisher");
+    const contentProfile = runProfile(made.fork, "content");
+    need(contentProfile.report !== undefined, `${FORK}: content profile gave no report`);
+    assertEqual([contentProfile.status, contentProfile.report.ok, contentProfile.report.profile, contentProfile.report.findings], [0, true, "content", []], `${FORK} passes the content profile`);
+    assertEqual(contentProfile.report.content.length, STYLES.length, `${FORK} content profile checked every caption style`);
     const rows = (await socketCall(server, "plugin.list", {}, "console")).plugins;
     assertEqual([rows.find((p) => p.id === BUNDLED)?.source, rows.find((p) => p.id === FORK)?.source], ["bundled", "registry"], "the two rows' sources");
 
@@ -162,10 +188,13 @@ export async function run() {
     step(4, "the formats pack and its fork: the same render checks and renders");
     await formatsLeg({ server, sd, work, project: a, render: frames.ran, skip: frames.skip });
 
-    step(5, "the journal: the bundled plugin named, the forks keyed, the same facts otherwise, no free text");
+    step(5, "the agents pack and its fork: content profile, guide topics, saved prompts, and editor launch parity");
+    await agentsLeg({ server, sd, work, project: a, fakeClaude });
+
+    step(6, "the journal: the bundled plugin named, the forks keyed, the same facts otherwise, no free text");
     const entries = await storedEntries(server);
     journalChecks(entries, { examples: examplesNote === undefined });
-    const needles = [FORK, FORMATS_FORK, "e2e/captions-basic", "e2e/formats", "e2e/ts-tools", "e2e/rust-tools", "e2e/agent-content", ...WORDS, tmp, sd, work];
+    const needles = [FORK, FORMATS_FORK, AGENTS_FORK, "e2e/captions-basic", "e2e/formats", "e2e/agents", "e2e/ts-tools", "e2e/rust-tools", "e2e/agent-content", FAKE_ACCOUNT, EDITOR_PROMPT, ...WORDS, tmp, sd, work];
     need(filesUnder(join(sd, "events")).length > 0, "the journal wrote no file: the grep would pass vacuously");
     const found = leaks(filesUnder(join(sd, "events")), needles);
     need(found.length === 0, `free text in the journal: ${JSON.stringify(found.slice(0, 3))}`);
@@ -176,7 +205,7 @@ export async function run() {
     await origin?.close();
     for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k];
     else process.env[k] = v;
-    removeTmp(tmp);
+    if (tmp) removeTmp(tmp);
   }
 }
 

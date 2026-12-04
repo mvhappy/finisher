@@ -308,7 +308,7 @@ export const ContentLightSchema = Schema.Struct({
   maxFall: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(65535)),
 });
 export const contentLightMatches: Same<typeof ContentLightSchema.Type, T.ContentLight> = true;
-export const ContributionKindSchema = Schema.Union([Schema.Literals(["fontCatalogs", "captionStyles", "commands", "hooks", "skills", "prompts", "roles", "rubrics", "analyzers", "providers", "codecBackends", "matteProducers", "audioProcessors", "luts", "effects", "transitions", "lottieTemplates", "formatTemplates", "exportPresets", "qaProfiles", "duckingRules", "editPresets", "ui.surfaces", "ui.inspectors", "ui.overlays", "ui.railItems", "ui.menus", "ui.keybindings", "ui.keymaps", "ui.themes", "ui.layouts", "ui.panels", "ui.handles", "ui.tools", "ui.overlays.clip", "ui.editors", "ui.surfaces.cards", "agentProviders", "slots", "fileCommands", "embedders"]), Schema.Literal("settings"), Schema.Literal("profiles"), Schema.Literal("suggestions")], { mode: "oneOf" });
+export const ContributionKindSchema = Schema.Union([Schema.Literals(["fontCatalogs", "captionStyles", "commands", "hooks", "skills", "prompts", "roles", "rubrics", "analyzers", "providers", "codecBackends", "matteProducers", "audioProcessors", "luts", "effects", "transitions", "lottieTemplates", "formatTemplates", "exportPresets", "qaProfiles", "duckingRules", "editPresets", "ui.surfaces", "ui.inspectors", "ui.overlays", "ui.railItems", "ui.menus", "ui.keybindings", "ui.keymaps", "ui.themes", "ui.layouts", "ui.panels", "ui.handles", "ui.tools", "ui.overlays.clip", "ui.editors", "ui.surfaces.cards", "agentProviders", "slots", "fileCommands", "embedders"]), Schema.Literal("generators"), Schema.Literal("settings"), Schema.Literal("profiles"), Schema.Literal("suggestions")], { mode: "oneOf" });
 export const contributionKindMatches: Same<typeof ContributionKindSchema.Type, T.ContributionKind> = true;
 export const CopyPathSchema = Schema.Literals(["copy", "zeroCopy"]);
 export const copyPathMatches: Same<typeof CopyPathSchema.Type, T.CopyPath> = true;
@@ -1269,6 +1269,10 @@ export const PluginUiContributionsSchema = Schema.Struct({
   skipped: Schema.mutable(Schema.Array(UiSkippedSchema)),
 });
 export const pluginUiContributionsMatches: Same<typeof PluginUiContributionsSchema.Type, T.PluginUiContributions> = true;
+export const PluginUiRenderResultSchema = Schema.Struct({
+  documentJson: Schema.optionalKey(Schema.String),
+});
+export const pluginUiRenderResultMatches: Same<typeof PluginUiRenderResultSchema.Type, T.PluginUiRenderResult> = true;
 export const PreflightReportSchema = Schema.Struct({
   refusals: Schema.mutable(Schema.Array(CoreErrorSchema)),
   warnings: Schema.mutable(Schema.Array(CoreErrorSchema)),

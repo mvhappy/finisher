@@ -93,6 +93,8 @@ mod events_media;
 mod events_plugin;
 #[path = "events_plugin_file.rs"]
 mod events_plugin_file;
+#[path = "events_plugin_ui.rs"]
+mod events_plugin_ui;
 #[path = "events_redact.rs"]
 mod events_redact;
 #[path = "events_review.rs"]

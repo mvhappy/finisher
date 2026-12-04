@@ -3972,8 +3972,14 @@
     },
     "CopyleftNotAccepted": {
       "additionalProperties": false,
-      "description": "`COPYLEFT_NOT_ACCEPTED` (8A Task 9b): a plan approved without accepting its copyleft\nlicence (`spdx`).",
+      "description": "`COPYLEFT_NOT_ACCEPTED` (8A Task 9b): a plan approved without accepting its copyleft\nlicence (`spdx`): the manifest's own, or (plan 8H Task 27) the codec `backend` whose licence\nmade the plan copyleft.",
       "properties": {
+        "backend": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "spdx": {
           "type": "string"
         }
@@ -15463,7 +15469,7 @@
     },
     "PluginManifestInvalid": {
       "additionalProperties": false,
-      "description": "`PLUGIN_MANIFEST_INVALID` (8A Tasks 2–3): a manifest or package that breaks a rule, at JSON\npointer `path` for `reason`; the rest name what the rule is about. Every key is optional: the\nhost's own refusals (a command's args schema that does not compile, a store folder's manifest\ngone) carry only some, `fin-node`'s args compile carries none when the schema is not JSON.",
+      "description": "`PLUGIN_MANIFEST_INVALID` (8A Tasks 2–3): a manifest or package that breaks a rule, at JSON\npointer `path` for `reason` (8H's pack shaders add `stageAbi`, `stageSource`,\n`stageBinding`, `stagePasses`, `stageTextures`, `stageUniform` and `stageBounds`, and its\nmedia files `fileUnreadable`); the rest name what the rule is about. Every key is optional: the\nhost's own refusals (a command's args schema that does not compile, a store folder's manifest\ngone) carry only some, `fin-node`'s args compile carries none when the schema is not JSON.",
       "properties": {
         "admits": {
           "type": [
@@ -15490,6 +15496,14 @@
           "description": "The licence's class (`fin-plugin-api::LicenceClass`).",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "column": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -15610,6 +15624,15 @@
         "license": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "line": {
+          "description": "A pack shader's problem (8H Task 3: `stageSource`, `stageBinding`) at a 1-based `line`\nand `column` of its WGSL `file`, as `naga` reports it; a stage pass's `entry`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -16188,6 +16211,13 @@
           ]
         },
         "signal": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "surface": {
+          "description": "A surface's render (`plugin.ui`, 8K Task 8): the surface's id, with `name` `<plugin>:<surface>`.",
           "type": [
             "string",
             "null"
@@ -17514,7 +17544,7 @@
     },
     "ProviderUnavailable": {
       "additionalProperties": false,
-      "description": "`PROVIDER_UNAVAILABLE`: a provider that cannot be used now (`reason`: `disabled`,\n`notBundled`, `previousProcessAlive`, `rollbackNotBuilt`, `turnError`, …), named by `harness`\n(a CLI) or `provider` (`local`, `openrouter`); a model server's base URL (`preset`,\n`protocol`) or answer (`status`); a process that would not run (`cause`, `syscall`, `name`,\n`exitCode`); a CLI home that reaches a session's folders (`folder`, `at`, a home variable's\n`name`); Codex's exec-policy allows (`count`, `files`); Claude Code's auto mode (`reported`,\n`version`) or Git Bash (`gitBash`); a failed turn's facts.",
+      "description": "`PROVIDER_UNAVAILABLE`: a provider that cannot be used now (`reason`: `disabled`,\n`notBundled`, `previousProcessAlive`, `rollbackNotBuilt`, `turnError`, …), named by `harness`\n(a CLI) or `provider` (`local`, `openrouter`); a model server's base URL (`preset`,\n`protocol`) or answer (`status`); a process that would not run (`cause`, `syscall`, `name`,\n`exitCode`); a CLI home that reaches a session's folders (`folder`, `at`, a home variable's\n`name`); Codex's exec-policy allows (`count`, `files`); Codex's code-mode host (`at`, the path\nchecked; for a mismatch the `version` Codex reports and the one its install `reported`, #831);\nClaude Code's auto mode (`reported`, `version`) or Git Bash (`gitBash`); a failed turn's facts.",
       "properties": {
         "at": {
           "type": [
@@ -22502,6 +22532,71 @@
       },
       "required": [
         "space"
+      ],
+      "type": "object"
+    },
+    "UiStateInvalid": {
+      "additionalProperties": false,
+      "description": "`UI_STATE_INVALID` (fc §5.4; 8K Task 8): the state document a `plugin.ui` render answered is\noutside its surface's declared `state` schema, or over 64 KiB serialised (one problem, `path`\nempty, `reason: size`). Nothing is cached or shown. The render's answer (people only) carries\nevery problem; the failed job's error, which any `jobs.read` caller sees, keeps each problem's\n`reason` alone, its `path` and `message` empty (they name the document's keys and values).",
+      "properties": {
+        "plugin": {
+          "description": "The plugin's id.",
+          "type": "string"
+        },
+        "problems": {
+          "items": {
+            "$ref": "#/$defs/UiStateProblem"
+          },
+          "type": "array"
+        },
+        "surface": {
+          "description": "The surface's id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "plugin",
+        "surface",
+        "problems"
+      ],
+      "type": "object"
+    },
+    "UiStateProblem": {
+      "additionalProperties": false,
+      "description": "One way a state document misses its schema: where (an RFC 6901 pointer into the document),\nwhy (the schema subset's reason) and a message; never the value itself.",
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "reason",
+        "message"
+      ],
+      "type": "object"
+    },
+    "UiSurfaceUnknown": {
+      "additionalProperties": false,
+      "description": "`UI_SURFACE_UNKNOWN` (fc §5.4; 8K Task 8, the first to raise it): a request names a surface\nthe plugin's installed version does not declare (a status item or pane, by `id`).",
+      "properties": {
+        "plugin": {
+          "description": "The plugin's id.",
+          "type": "string"
+        },
+        "surface": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "plugin",
+        "surface"
       ],
       "type": "object"
     },
@@ -27602,6 +27697,22 @@
       "code": "UI_SPACE_UNKNOWN",
       "details": {
         "$ref": "#/$defs/UiSpaceUnknown"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "UI_STATE_INVALID",
+      "details": {
+        "$ref": "#/$defs/UiStateInvalid"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "UI_SURFACE_UNKNOWN",
+      "details": {
+        "$ref": "#/$defs/UiSurfaceUnknown"
       },
       "feature": "plugins"
     },

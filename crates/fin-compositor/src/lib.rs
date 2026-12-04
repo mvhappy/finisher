@@ -29,7 +29,8 @@ mod digest;
 #[cfg(not(target_os = "wasi"))]
 mod drive;
 pub mod export_nv12;
-pub mod f16;
+/// IEEE binary16 rounding, in `fin-media` with the `.cube` parser that uses it.
+pub use fin_media::colour::f16;
 pub mod geometry;
 #[cfg(not(target_os = "wasi"))]
 mod gpu;
@@ -44,7 +45,8 @@ pub mod letterbox;
 #[cfg(not(target_os = "wasi"))]
 #[allow(unsafe_code)]
 mod luid;
-pub mod lut_cube;
+/// The `.cube` parser, in `fin-media` so pack validation links it without the compositor.
+pub use fin_media::colour::lut_cube;
 pub mod matte_track;
 pub mod memory;
 #[cfg(not(target_os = "wasi"))]

@@ -6,7 +6,7 @@
 use super::*;
 use std::path::Path;
 
-fn input(root: &Path) -> AgentInput {
+pub(super) fn input(root: &Path) -> AgentInput {
     let project = root.join("p");
     let data = root.join("data");
     AgentInput {
@@ -22,6 +22,8 @@ fn input(root: &Path) -> AgentInput {
         secret_files: vec![],
         cli_tmp: None,
         program: None,
+        helper: None,
+        package_manifest: None,
         toolchains: vec![],
         server_data: data,
         home: root.join("home"),
@@ -30,7 +32,7 @@ fn input(root: &Path) -> AgentInput {
 }
 
 /// The standalone installer's release binary under `home`.
-fn standalone(home: &Path) -> PathBuf {
+pub(super) fn standalone(home: &Path) -> PathBuf {
     under(
         home,
         ".codex/packages/standalone/releases/0.167.0-aarch64-apple-darwin/bin/codex",
@@ -163,7 +165,7 @@ fn only_the_launched_program_is_a_hole() {
 }
 
 /// The refusal's text, or what was granted.
-fn refusal(r: Result<SandboxPolicy, PolicyError>) -> String {
+pub(super) fn refusal(r: Result<SandboxPolicy, PolicyError>) -> String {
     match r {
         Ok(p) => format!(
             "not refused: files {:?}, reads {:?}",
