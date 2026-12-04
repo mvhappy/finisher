@@ -24,6 +24,7 @@ Base: home/sp4c-edit-breadth (lane c's #874 landed there), last merged at 60e0fd
 - Not runnable on Linux: macOS Seatbelt and Windows ACL tests; the provisioned bundle's exec under Seatbelt (only the bundle binary is granted) is unverified.
 
 ## Last verification
+- 2026-12-04 (e51cff141, d13a71c26 review fix): vitest from the root (agent-codex-, agent-sandbox, agent-cli-trust): 29 files, 600 passed, 5 skipped; cargo fmt --check; clippy -p fin-sandbox -D warnings Linux and x86_64-pc-windows-gnu; cargo test -p fin-sandbox; check-typecheck, check-file-size, check-commit-messages: pass.
 - 2026-12-04 (885798e61 review fix): vitest from the root (agent-codex-, agent-sandbox, agent-cli-trust, agent-trust): 30 files, 613 passed, 5 skipped; agent-codex-host-reading's 3 tests fail on 885798e61's host*.ts (the review's rewrite passes the guard there); check-typecheck, check-file-size, check-test-waits: pass.
 - pc-worker, 2026-12-03: cargo fmt --check; clippy -D warnings Linux and x86_64-pc-windows-gnu; cargo test -p fin-sandbox (all suites incl. linux_landlock 14/14); vitest (agent-codex-, agent-sandbox, agent-claude-detect, agent-cli-trust, agent-trust, agent-cli-home): 32 files, 665 passed, 5 skipped.
 - Run vitest from the repo root: from apps/finisherd the root vitest.config.ts is not loaded (no test-hooks addon, so the fake harness is HARNESS_UNKNOWN; 5 s default timeout fails the execpolicy differential).
