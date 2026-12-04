@@ -68,7 +68,7 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<protocol::PluginUiStreamItem>();
     // 8K Task 10: surface writes, their confirmation and the surfaces-edit records.
     g.subschema_for::<protocol::ClientContext>();
-    g.subschema_for::<protocol::UiAction>();
+    g.subschema_for::<protocol::UiActionRef>();
     g.subschema_for::<protocol::PluginUiActRequest>();
     g.subschema_for::<protocol::PluginUiConfirmRequest>();
     g.subschema_for::<protocol::PluginUiActionsRequest>();

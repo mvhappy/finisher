@@ -10,7 +10,7 @@ import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type FinError, type JobView, type Principal, PluginCommandRunPayload, PluginUiActPayload, PluginUiConfirmPayload, type Session } from "@finisher/contracts";
-import type { CommittedTx, PluginCommandRunResult, PluginUiActions, PluginUiCard, PluginUiEditList, PluginUiRenderResult, PluginUiStreamItem, UiAction } from "@finisher/core-types";
+import type { CommittedTx, PluginCommandRunResult, PluginUiActions, PluginUiCard, PluginUiEditList, PluginUiRenderResult, PluginUiStreamItem, UiActionRef } from "@finisher/core-types";
 import { Effect, Exit, Schema } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { chainOf } from "../src/chain/chain.ts";
@@ -192,13 +192,13 @@ async function rig(): Promise<Rig> {
       jobs: () => r.engine.list({ limit: 100 }).jobs.filter((j) => j.kind === "plugin.command"),
     }),
     { now: live("now"), offered: live("offered"), rowPatch: live("rowPatch") },
-  );
+  ) as Rig;
   self.setState(self.doc(5, { rows: [{ n: 1 }, { n: 2 }] }));
   return self;
 }
 
 /** The action of `out` at `pointer` (and list `items`). */
-const at = (out: { readonly actions?: ReadonlyArray<UiAction> }, pointer: string, items: number[] = []): UiAction => {
+const at = (out: { readonly actions?: ReadonlyArray<UiActionRef> }, pointer: string, items: number[] = []): UiActionRef => {
   const a = (out.actions ?? []).find((x) => x.pointer === pointer && JSON.stringify(x.items ?? []) === JSON.stringify(items));
   if (a === undefined) throw new Error(`no action at ${pointer} ${JSON.stringify(items)} in ${JSON.stringify(out.actions)}`);
   return a;
@@ -533,7 +533,7 @@ describe("the action reference check runs first", () => {
   test("retained_refs_run_their_own_render", async () => {
     const r = await rig();
     await r.allow();
-    const refs: Array<{ a: UiAction; rev: number; at: number }> = [];
+    const refs: Array<{ a: UiActionRef; rev: number; at: number }> = [];
     for (let i = 0; i < ACTION_RENDERS_KEPT; i++) {
       // Each render binds its own arguments at its own revision.
       r.setState(r.doc(10 + i * 2));
@@ -553,7 +553,7 @@ describe("the action reference check runs first", () => {
     const r = await rig();
     await r.allow();
     const first = at(await r.render(), BUTTON);
-    const kept: UiAction[] = [];
+    const kept: UiActionRef[] = [];
     for (let i = 0; i < ACTION_RENDERS_KEPT; i++) kept.push(at(await r.render(), BUTTON));
     expect(errorOf(await r.act(2, first.actionRef))).toMatchObject({ code: "UI_ACTION_REF_INVALID", details: { reason: "ended" } });
     // Another connection's renders keep their own four.

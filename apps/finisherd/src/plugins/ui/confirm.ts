@@ -195,8 +195,8 @@ export function makeUiGate(d: GateDeps) {
           branch: r.branch,
           args: args as PluginCommandRunRequest["args"],
           seenRev: r.rev,
-          ...(r.generation == null ? {} : { seenGeneration: r.generation as PluginCommandRunRequest["seenGeneration"] }),
-          ...(r.clientContext == null ? {} : { clientContext: r.clientContext as PluginCommandRunRequest["clientContext"] }),
+          ...(r.generation == null ? {} : { seenGeneration: r.generation as NonNullable<PluginCommandRunRequest["seenGeneration"]> }),
+          ...(r.clientContext == null ? {} : { clientContext: r.clientContext as NonNullable<PluginCommandRunRequest["clientContext"]> }),
         },
         { plugin: r.plugin.id, version: r.plugin.version, grants: r.plugin.grants, entry: r.command },
       )

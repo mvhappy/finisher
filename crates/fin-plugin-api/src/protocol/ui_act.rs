@@ -10,7 +10,7 @@
 //!   an agent through a reveal or a card), the plugin, the command, the arguments bound at
 //!   render, the project and branch, and the revision and generation it was rendered at. A write
 //!   sends only the reference and the gesture inputs its action declares
-//!   ([`UiAction::inputs`]); every request here refuses any other field (`deny_unknown_fields`).
+//!   ([`UiActionRef::inputs`]); every request here refuses any other field (`deny_unknown_fields`).
 //! - **Retained renders.** A surface's last [`ACTION_RENDERS_KEPT`] renders on a connection keep
 //!   their references, each its own record; a fifth ends the oldest's.
 //! - **Confirmation tokens** are one-use, live [`CONFIRM_TOKEN_TTL_MS`], and are confirmed on the
@@ -87,7 +87,7 @@ pub struct ClientVisible {
 /// `drop`); nothing else is accepted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct UiAction {
+pub struct UiActionRef {
     pub action_ref: String,
     pub pointer: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -151,7 +151,7 @@ pub struct PluginUiActionsRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PluginUiActions {
-    pub actions: Vec<UiAction>,
+    pub actions: Vec<UiActionRef>,
 }
 
 /// `plugin.ui.card {projectId, branch?, job, clientContext?}`: the conversation card of a command
@@ -176,7 +176,7 @@ pub struct PluginUiCard {
     pub plugin: String,
     pub command: String,
     pub document_json: String,
-    pub actions: Vec<UiAction>,
+    pub actions: Vec<UiActionRef>,
 }
 
 /// `plugin.ui.edit.set {projectId, plugin, allow}` (a person's): "let this plugin's surfaces

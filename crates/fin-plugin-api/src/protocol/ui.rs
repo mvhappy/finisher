@@ -91,7 +91,7 @@ pub struct PluginUiRenderResult {
     /// A reference for each action of the surface's tree as rendered (plan 8K Task 10): a write
     /// from it is `plugin.ui.act` of its reference. Omitted when the tree has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub actions: Vec<super::UiAction>,
+    pub actions: Vec<super::UiActionRef>,
 }
 
 /// The `context` of a render of a surface that declares `depends_on`: each declared path that is

@@ -17,7 +17,7 @@
 //   `ended`, not `unknown`, up to `ENDED_KEPT` of them (oldest first out): no map here grows
 //   without bound.
 import { randomBytes } from "node:crypto";
-import type { UiAction } from "@finisher/core-types";
+import type { UiActionRef } from "@finisher/core-types";
 
 /** How many renders of one surface on one connection keep their references (`fin_plugin_api` `ACTION_RENDERS_KEPT`). */
 export const ACTION_RENDERS_KEPT = 4;
@@ -112,7 +112,7 @@ export function makeActionRefs(o: { readonly mintId?: () => string } = {}) {
 
   return {
     /** One render's references (module docs): each spec's, in order, up to `MAX_ACTIONS_PER_RENDER`. */
-    mint(base: MintBase, specs: ReadonlyArray<ActionSpec>): UiAction[] {
+    mint(base: MintBase, specs: ReadonlyArray<ActionSpec>): UiActionRef[] {
       const g = groupOf(base);
       const mine = conns.get(base.conn) ?? new Set<string>();
       conns.set(base.conn, mine);
@@ -122,7 +122,7 @@ export function makeActionRefs(o: { readonly mintId?: () => string } = {}) {
       while (mine.size > GROUPS_PER_CONNECTION) dropGroup(base.conn, mine.values().next().value as string);
       const renders = groups.get(g) ?? [];
       groups.set(g, renders);
-      const out: UiAction[] = [];
+      const out: UiActionRef[] = [];
       const refs: string[] = [];
       for (const spec of specs.slice(0, MAX_ACTIONS_PER_RENDER)) {
         const ref = mintId();

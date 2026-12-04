@@ -27,7 +27,7 @@ export type {
   PluginUiRevealRequest,
   PluginUiStreamItem,
   PluginUiSubscribeRequest,
-  UiAction,
+  UiActionRef,
   UiEditRecord,
   UiSkipped,
   UiSkipReason,
@@ -92,7 +92,7 @@ export const PluginUiSubscribeUpdateSuccess = EmptySuccess;
 /**
  * `plugin.ui.act` (a person's client, 8K Task 10; fc §5.4): runs the action `actionRef` names, as
  * the server recorded it when it rendered the surface to this connection, with the gesture inputs
- * the action declares (`UiAction.inputs`). Nothing else: a `via`, arguments, project, branch,
+ * the action declares (`UiActionRef.inputs`). Nothing else: a `via`, arguments, project, branch,
  * instance or card id beside the reference is a schema error. A write the host confirms is
  * refused `UI_CONFIRMATION_REQUIRED {plugin, command, title, args, token, origin, via}`; answers
  * as `plugin.command.run`.

@@ -126,7 +126,7 @@ export function makeActionMint(d: ActionMintDeps) {
         if (head.branch !== params.branch) return yield* Effect.fail(noCard(req.job));
         const ui = yield* d.uiOf(row);
         const cards = ui?.surfaces?.cards ?? [];
-        const i = cards.findIndex((c) => c.command === params.command || (c as unknown as { for?: string }).for === params.command);
+        const i = cards.findIndex((c) => c.for === params.command);
         if (i < 0) return yield* Effect.fail(finError("UI_SURFACE_UNKNOWN", `${row.id} has no card for ${params.command}`, { plugin: row.id, surface: `card:${params.command}` }));
         const card = cards[i]!;
         const problems = d.stateProblems(card.state, out.value);
