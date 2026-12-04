@@ -1269,6 +1269,10 @@ export const PluginUiContributionsSchema = Schema.Struct({
   skipped: Schema.mutable(Schema.Array(UiSkippedSchema)),
 });
 export const pluginUiContributionsMatches: Same<typeof PluginUiContributionsSchema.Type, T.PluginUiContributions> = true;
+export const PluginUiRenderResultSchema = Schema.Struct({
+  state: Schema.Unknown,
+});
+export const pluginUiRenderResultMatches: Same<typeof PluginUiRenderResultSchema.Type, T.PluginUiRenderResult> = true;
 export const PreflightReportSchema = Schema.Struct({
   refusals: Schema.mutable(Schema.Array(CoreErrorSchema)),
   warnings: Schema.mutable(Schema.Array(CoreErrorSchema)),

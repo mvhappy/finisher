@@ -7,7 +7,7 @@ import { Schema } from "effect";
 import * as G from "./generated/schemas.ts";
 import { kept } from "./kept.ts";
 
-export type { PluginUi, PluginUiContributions, UiSkipped, UiSkipReason } from "@finisher/core-types";
+export type { PluginUi, PluginUiContributions, PluginUiRenderRequest, PluginUiRenderResult, UiSkipped, UiSkipReason } from "@finisher/core-types";
 
 /**
  * `plugin.ui.contributions` (`project.read`): `projectId`'s offer. No `branch` yet: nothing in the
@@ -16,3 +16,19 @@ export type { PluginUi, PluginUiContributions, UiSkipped, UiSkipReason } from "@
  */
 export const PluginUiContributionsPayload = Schema.Struct({ projectId: Schema.String });
 export const PluginUiContributionsSuccess = kept(G.PluginUiContributionsSchema);
+
+/**
+ * `plugin.ui.render` (`project.read`, 8K Task 8): `plugin`'s surface (a status item's or pane's
+ * `id`) on `projectId`'s `branch` (`main` when absent), with the host context the client holds
+ * (`context`, path → value). The server keeps only the paths the surface declares in `dependsOn`
+ * (never a live source, fc §5.13) and answers its state document: `null` for a surface with no
+ * `state`, whose content is host context alone (no plugin process runs).
+ */
+export const PluginUiRenderPayload = Schema.Struct({
+  projectId: Schema.String,
+  branch: Schema.optional(Schema.String),
+  plugin: Schema.String,
+  surface: Schema.String,
+  context: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+});
+export const PluginUiRenderSuccess = kept(G.PluginUiRenderResultSchema);

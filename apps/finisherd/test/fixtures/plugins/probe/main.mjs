@@ -347,10 +347,11 @@ async function run(job) {
       if (v.sleepMs) await new Promise((r) => setTimeout(r, v.sleepMs));
       // `fail`: a `JobError` as JSON, sent as the job's error (the SDKs' wire form: `fix` in `details`).
       if (v.fail) return { [FAIL]: JSON.parse(v.fail) };
-      // `calls`: each host call in turn, answered as data: a fetch's status or the error's code (8K Task 8).
+      // `calls`: each host call in turn (a JSON string: an argument schema holds no open object),
+      // answered as data: a fetch's status or the error's code (8K Task 8).
       if (v.calls) {
         const out = [];
-        for (const c of v.calls) {
+        for (const c of JSON.parse(v.calls)) {
           const r = await call(c.method, c.params ?? {});
           out.push(r.error === undefined ? { status: r.value?.status ?? null } : { error: r.error.code });
         }

@@ -1581,6 +1581,9 @@
           "$ref": "#/$defs/PluginFileEvent"
         },
         {
+          "$ref": "#/$defs/PluginUiEvent"
+        },
+        {
           "$ref": "#/$defs/AnalysisRun"
         },
         {
@@ -7696,6 +7699,28 @@
             },
             "payload": {
               "$ref": "#/$defs/PluginFileEvent"
+            }
+          },
+          "required": [
+            "kind",
+            "kv",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "plugin.ui",
+              "type": "string"
+            },
+            "kv": {
+              "const": 1,
+              "type": "integer"
+            },
+            "payload": {
+              "$ref": "#/$defs/PluginUiEvent"
             }
           },
           "required": [
@@ -24179,6 +24204,86 @@
       ],
       "type": "object"
     },
+    "PluginUiEvent": {
+      "description": "`plugin.ui`: one render of a plugin surface (`ui.render`).",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/Code"
+        },
+        "micros": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "outcome": {
+          "$ref": "#/$defs/PluginUiOutcome"
+        },
+        "plugin": {
+          "$ref": "#/$defs/PluginRef"
+        },
+        "surface": {
+          "$ref": "#/$defs/Hashed"
+        }
+      },
+      "required": [
+        "plugin",
+        "surface",
+        "outcome",
+        "micros"
+      ],
+      "type": "object"
+    },
+    "PluginUiOutcome": {
+      "description": "How a render ended.",
+      "enum": [
+        "ok",
+        "invalid",
+        "timeout",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "PluginUiRenderRequest": {
+      "additionalProperties": false,
+      "description": "`plugin.ui.render` (a person's client, when a surface becomes visible or a declared\ndependency changes): `plugin`'s `surface` on `projectId`'s `branch` (`main` when absent), with\nthe host context the client holds (`context`, path → value; the server keeps only what the\nsurface declares, [`render_context`]).",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "context": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "plugin": {
+          "description": "The plugin's id (`@publisher/name`).",
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "surface": {
+          "description": "The surface's `id`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "plugin",
+        "surface"
+      ],
+      "type": "object"
+    },
+    "PluginUiRenderResult": {
+      "additionalProperties": false,
+      "description": "The answer: the state document, `null` for a surface that declares no `state` (its content is\nhost context alone, and no plugin process runs for it).",
+      "properties": {
+        "state": true
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
     "PreRoll": {
       "description": "Where an item the range clips really starts, and where its pre-roll does.",
       "properties": {
@@ -34001,6 +34106,42 @@
         "title",
         "entry",
         "zones"
+      ],
+      "type": "object"
+    },
+    "UiRender": {
+      "description": "`ui.render`: the surface (its `id` in `contributes.ui`) and the host context its declared\ndependencies read, path → value, on `project`'s `branch` (a branch id; the host calls of the\nrender read that branch at its head). Decoded leniently (a field from a newer host is ignored).",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "context": {
+          "additionalProperties": true,
+          "default": {},
+          "type": "object"
+        },
+        "project": {
+          "type": "string"
+        },
+        "surface": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "surface",
+        "project",
+        "branch"
+      ],
+      "type": "object"
+    },
+    "UiRenderOut": {
+      "additionalProperties": false,
+      "description": "What a render answers: the surface's state document.",
+      "properties": {
+        "state": true
+      },
+      "required": [
+        "state"
       ],
       "type": "object"
     },

@@ -67,7 +67,8 @@ afterEach(async () => {
 
 const SEARCH_ARGS = {
   type: "object",
-  properties: { op: { type: "string", enum: ["command"] }, calls: { type: "array", maxItems: 4, items: { type: "object", properties: { method: { type: "string" }, params: { type: "object" } } } } },
+  // `calls`: the host calls as a JSON string (an argument schema holds no open object).
+  properties: { op: { type: "string", enum: ["command"] }, calls: { type: "string", maxLength: 4096 } },
   required: ["op"],
   additionalProperties: false,
 };
@@ -232,7 +233,7 @@ describe("ui.render", () => {
     expect(jobs.map((j) => (j.params as { context: Record<string, unknown> }).context["selection.count"])).toEqual([1, 4]);
     // The second started after the first ended, and at least 250 ms after the first started.
     expect(jobs[1]!.startedAt! - jobs[0]!.startedAt!).toBeGreaterThanOrEqual(250);
-    expect(jobs[1]!.startedAt!).toBeGreaterThanOrEqual(jobs[0]!.endedAt!);
+    expect(jobs[1]!.startedAt!).toBeGreaterThanOrEqual(jobs[0]!.finishedAt!);
     // The first ask gets its own render; the superseded ones the latest's.
     expect(got.map((e) => echoed(e).context["selection.count"])).toEqual([1, 4, 4, 4]);
     // Another surface is not held by this one's pace.
@@ -297,7 +298,7 @@ describe("ui.render", () => {
 
   test("pane_network_through_command: the pane's writes: false search command reaches the approved origin, its result returned, unconfirmed", async () => {
     const r = await rig();
-    const out = value(await r.run("search", { op: "command", calls: [{ method: "net.fetch", params: { request: { method: "GET", url: `${origin()}/search?q=take` } } }] }));
+    const out = value(await r.run("search", { op: "command", calls: JSON.stringify([{ method: "net.fetch", params: { request: { method: "GET", url: `${origin()}/search?q=take` } } }]) }));
     expect(out).toEqual({ outcome: "data", data: [{ status: 200 }] });
     expect(received).toEqual(["GET /search?q=take"]);
   });
@@ -333,17 +334,20 @@ describe("plugin.ui through the server", () => {
     }
     const local = await server.local();
     const created = ok<{ projectId: string }>(await local.call("project.create", { dir: join(dir, "P"), name: "UI", rate: "30" }));
-    return { local, projectId: created.projectId };
+    // A surface is a person's client's: the owner's console (`local` is no person, `RULE_WHO.people`).
+    return { local, person: await server.console(), projectId: created.projectId };
   }
 
   test("render_on_visible_returns_state through plugin.ui.render; ui_kind_refused_by_rpc_submit", async () => {
-    const { local, projectId } = await boot();
-    const got = ok<PluginUiRenderResult>(await local.call("plugin.ui.render", { projectId, plugin: ID, surface: "takes", context: { "selection.count": 1 } }));
+    const { local, person, projectId } = await boot();
+    const got = ok<PluginUiRenderResult>(await person.call("plugin.ui.render", { projectId, plugin: ID, surface: "takes", context: { "selection.count": 1 } }));
     expect(got).toEqual({ state: { rows: [{ title: "Take 1" }] } });
-    expect(ok<PluginUiRenderResult>(await local.call("plugin.ui.render", { projectId, plugin: ID, surface: "plain" }))).toEqual({ state: null });
+    expect(ok<PluginUiRenderResult>(await person.call("plugin.ui.render", { projectId, plugin: ID, surface: "plain" }))).toEqual({ state: null });
+    // No surface for anyone but a person (fc §5.10 U5): `local` (fin) is refused by the chain.
+    expect(code(await local.call("plugin.ui.render", { projectId, plugin: ID, surface: "takes" }))).toBe("SCOPE_DENIED");
     // Never submittable by RPC (pl §3.4): the kind is unknown to `jobs.submit`.
     expect(code(await local.call("jobs.submit", { kind: "plugin.ui", params: { surface: "takes", context: {}, project: projectId, branch: "main" }, project: projectId }))).toBe("JOB_KIND_UNKNOWN");
     const jobs = ok<{ jobs: Array<{ kind: string; owner: { kind: string } }> }>(await local.call("jobs.list", { kind: "plugin.ui" })).jobs;
-    expect(jobs.map((j) => j.owner.kind)).toEqual(["local"]);
+    expect(jobs.map((j) => j.owner.kind)).toEqual(["console"]);
   }, 60_000);
 });

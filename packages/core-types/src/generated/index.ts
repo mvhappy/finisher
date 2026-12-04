@@ -392,6 +392,7 @@ export type AnyPayload =
   | PluginExit
   | PluginCommand
   | PluginFileEvent
+  | PluginUiEvent
   | AnalysisRun
   | ModelFetch
   | ErrorInternal
@@ -1176,6 +1177,13 @@ export type PluginFileDirection = "import" | "export" | "publish";
  */
 export type PluginFileOutcome =
   "ok" | "accepted" | "rebased" | "conflict" | "refused" | "invalid" | "timeout" | "failed";
+/**
+ * How a render ended.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginUiOutcome".
+ */
+export type PluginUiOutcome = "ok" | "invalid" | "timeout" | "failed";
 /**
  * How a model fetch ended: downloaded, already placed, failed, or stopped by a person taking
  * its choice back (8C Task 29: `model.fetch` v2; not a failure, what arrived is kept).
@@ -2595,6 +2603,11 @@ export type EventPayload =
       kind: "plugin.file";
       kv: 1;
       payload: PluginFileEvent;
+    }
+  | {
+      kind: "plugin.ui";
+      kv: 1;
+      payload: PluginUiEvent;
     }
   | {
       kind: "analysis.run";
@@ -6867,6 +6880,19 @@ export interface PluginFileEvent {
   outcome: PluginFileOutcome;
   plugin: PluginRef;
   txId?: IdRef;
+}
+/**
+ * `plugin.ui`: one render of a plugin surface (`ui.render`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginUiEvent".
+ */
+export interface PluginUiEvent {
+  code?: Code;
+  micros: number;
+  outcome: PluginUiOutcome;
+  plugin: PluginRef;
+  surface: Hashed;
 }
 /**
  * `model.fetch`: one model fetch (a download, or a request for a placed model).
@@ -15575,6 +15601,40 @@ export interface UiSkipped {
   tool?: string;
 }
 /**
+ * `plugin.ui.render` (a person's client, when a surface becomes visible or a declared
+ * dependency changes): `plugin`'s `surface` on `projectId`'s `branch` (`main` when absent), with
+ * the host context the client holds (`context`, path → value; the server keeps only what the
+ * surface declares, [`render_context`]).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginUiRenderRequest".
+ */
+export interface PluginUiRenderRequest {
+  branch?: string;
+  context?: {
+    [k: string]: unknown;
+  };
+  /**
+   * The plugin's id (`@publisher/name`).
+   */
+  plugin: string;
+  projectId: string;
+  /**
+   * The surface's `id`.
+   */
+  surface: string;
+}
+/**
+ * The answer: the state document, `null` for a surface that declares no `state` (its content is
+ * host context alone, and no plugin process runs for it).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginUiRenderResult".
+ */
+export interface PluginUiRenderResult {
+  state: unknown;
+}
+/**
  * What the preflight decides from (Decision 9).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -18459,6 +18519,31 @@ export interface UiExprTable {
   maxDepth: number;
   maxNodes: number;
   ops: ExprOp[];
+}
+/**
+ * `ui.render`: the surface (its `id` in `contributes.ui`) and the host context its declared
+ * dependencies read, path → value, on `project`'s `branch` (a branch id; the host calls of the
+ * render read that branch at its head). Decoded leniently (a field from a newer host is ignored).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiRender".
+ */
+export interface UiRender {
+  branch: string;
+  context?: {
+    [k: string]: unknown;
+  };
+  project: string;
+  surface: string;
+}
+/**
+ * What a render answers: the surface's state document.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiRenderOut".
+ */
+export interface UiRenderOut {
+  state: unknown;
 }
 /**
  * fin-node's answer: each half names the contribution it selected, or why it fell back.

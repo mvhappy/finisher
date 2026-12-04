@@ -36,6 +36,7 @@ import { finError } from "../../errors.ts";
 import type { JobEngine } from "../../jobs/api.ts";
 import type { KindRegistry } from "../../jobs/kinds.ts";
 import { pluginHookKind } from "../../jobs/kinds/plugin.hook.ts";
+import { pluginUiKind } from "../../jobs/kinds/plugin.ui.ts";
 import { makePluginHooks } from "./hooks.ts";
 import { RETIRE_GRACE_MS } from "../../jobs/warm-worker.ts";
 import type { PluginTables } from "../tables.ts";
@@ -402,7 +403,7 @@ export function makePluginHost(d: PluginHostDeps) {
     /** Whether a library stage's enabler reaches its library (set by `handler-ctx.ts`): a stage's job is held at dispatch without it (`program.ts` `stageHeld`). */
     stageReach: undefined as EnablerReach | undefined,
     /**
-     * Registers the `plugin` family and the `plugin.hook` kind (before the engine starts) and
+     * Registers the `plugin` family and the `plugin.hook` and `plugin.ui` kinds (before the engine starts) and
      * empties the keys' temp and moves the `pluginData` layout before #310 (`registerPluginFamily`).
      */
     register(r: KindRegistry): void {
@@ -430,6 +431,8 @@ export function makePluginHost(d: PluginHostDeps) {
         onStderr,
       });
       r.registerKind(pluginHookKind({ contextOf: (job, o) => host.contextOf(job, o), source: pluginHooks }));
+      // 8K Task 8: a surface's render (`plugins/ui/render.ts`).
+      r.registerKind(pluginUiKind({ contextOf: (job, o) => host.contextOf(job, o) }));
     },
     /**
      * Bumps the classes' generations from the credentials and devices: a credential minted or
