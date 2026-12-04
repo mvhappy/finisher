@@ -388,6 +388,23 @@ are stubbed per test, and anything about the process (exit codes, signals, what 
 start) stays in the spawned tests. The other 27 files that spawn a server per test are next, one
 per file.
 
+### 2026-12-04: seven more files run their server in-process (C(2), f-inproc-servers)
+
+**Problem.** The same cause as C(1), in the seven slowest of the other 27 files that spawn a
+server (median land-check wall time 32-104 s each). **Change.** `console-plugin`, `project-list`,
+`diagnostics`, `storage`, `diagnostics-principals`, `media-http` and `fonts` start `AgentServer`
+in the worker, one commit per file. Two tests stay spawned because they prove the process: the
+SIGKILLed server whose next start finds its session unclean (`diagnostics`), and the follower that
+sees another process's lease and edits (`storage`). Windows spawns every one, as in C(1). Per-start
+environment (the diagnostics consent switches, the fonts catalog read by fin-node's font manager
+when the server opens it) is stubbed before the start. **Numbers** (pc-worker, load average 7-8,
+one before and two after runs per file, whole-file wall time): console-plugin 40.3 -> 10.5/10.4 s,
+project-list 32.1 -> 10.0/7.0, diagnostics 31.3 -> 20.1/13.9, storage 27.8 -> 25.2/23.6,
+diagnostics-principals 8.4 -> 2.7/3.3, media-http 11.7 -> 6.9/11.6 (its two server tests 3.0 ->
+0.7-1.1 s; the rest is the file's unit tests), fonts 12.1 -> 4.4/4.8; sum 163.7 -> 79.8/74.6 s.
+**Trade-off.** As C(1): a spawned server's `stop()` also failed on stray server stdout, which an
+in-process server cannot show; the spawned tests keep that check.
+
 ## Dead ends
 
 - **sccache across target dirs (Rust).** A crate with a build script gets
