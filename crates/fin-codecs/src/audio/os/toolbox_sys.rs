@@ -136,7 +136,9 @@ fn check(status: Status) -> Result<(), Status> {
 pub(crate) struct Input {
     /// Bytes not handed out yet: one compressed packet, or whole PCM frames.
     pub(crate) pending: Vec<u8>,
-    /// What the last call handed out; the converter may read it until the next call.
+    /// What the last call handed out. The AAC decoder still reads a packet after it asked again
+    /// and got nothing (#823: freeing it then made the decode read freed memory, so two decodes
+    /// of one file differed), so a compressed packet stays here until the next one replaces it.
     handed: Vec<u8>,
     desc: AudioStreamPacketDescription,
     /// Bytes of one PCM frame; 0 for compressed input (one packet a call).
@@ -171,6 +173,10 @@ impl Input {
     /// The next piece for the converter, at most `want` packets: (packets, bytes).
     fn next(&mut self, want: u32) -> (u32, u32) {
         if self.frame_bytes == 0 {
+            // Nothing new: the converter keeps the last packet (see `handed`).
+            if self.pending.is_empty() {
+                return (0, 0);
+            }
             self.handed = std::mem::take(&mut self.pending);
             let n = u32::try_from(self.handed.len()).unwrap_or(u32::MAX);
             self.desc.mDataByteSize = n;
@@ -360,5 +366,29 @@ impl Converter {
         };
         let bytes = list.mBuffers[0].mDataByteSize.min(out.len() as u32);
         (n.min(packets), bytes, status)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Input;
+
+    /// A call with nothing pending hands out nothing and keeps the packet handed last, at the
+    /// same address (the converter may still read it); the next packet replaces it.
+    #[test]
+    fn an_empty_call_keeps_the_last_packet() {
+        let mut input = Input::new(0, 2);
+        input.pending = vec![1, 2, 3];
+        assert_eq!(input.next(1), (1, 3));
+        let at = input.handed.as_ptr();
+        assert_eq!(input.next(1), (0, 0));
+        assert_eq!(
+            (input.handed.as_ptr(), input.handed.as_slice()),
+            (at, &[1, 2, 3][..])
+        );
+        assert_eq!(input.desc.mDataByteSize, 3);
+        input.pending = vec![4];
+        assert_eq!(input.next(1), (1, 1));
+        assert_eq!(input.handed, [4]);
     }
 }
