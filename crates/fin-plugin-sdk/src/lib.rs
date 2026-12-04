@@ -12,7 +12,10 @@
 //! for a plugin with [`Plugin::ANALYZERS`], a cold `plugin.analyze` v1 run (params an
 //! [`AnalyzeRun`], result an [`AnalyzeResult`]; 8C Task 26, [`analyzer`]) or, for a plugin with
 //! [`Plugin::FILE_COMMANDS`], a cold `plugin.file` v1 run (params a [`FileRun`], result a
-//! [`FileResult`]; 8L Task 3, [`file_command`]); its `start.extra` is the [`PluginContext`].
+//! [`FileResult`]; 8L Task 3, [`file_command`]) or, for a plugin with [`Plugin::SURFACES`], a
+//! warm `plugin.ui` v1 render (params a [`UiRender`](fin_plugin_api::protocol::UiRender), result
+//! a [`UiRenderOut`](fin_plugin_api::protocol::UiRenderOut); 8K Task 8, [`surface`]); its
+//! `start.extra` is the [`PluginContext`].
 //!
 //! Typed host calls (`project.snapshot` with its pages joined, `project.view`, `net.fetch` with
 //! its body read through `net.read`, `log`) are [`Host`]'s methods. Plugins propose
@@ -69,6 +72,7 @@ pub mod prelude;
 pub mod roots;
 pub mod runtime;
 pub mod snapshot;
+pub mod surface;
 
 pub use analyzer::{AnalyzerCall, ProgressSink};
 pub use command::{CommandCall, Plugin};
@@ -90,6 +94,7 @@ pub use hook::HookCall;
 pub use host::{Host, HttpResponse, http_get};
 pub use roots::{DirEntry, EntryKind, FileMode, HandleFile};
 pub use snapshot::{SetAside, Snapshot};
+pub use surface::SurfaceCall;
 
 /// The `fin-core` types a plugin builds ops and reads snapshots with are [`model`]'s, named one
 /// by one (arch D45); these crates are re-exported whole.

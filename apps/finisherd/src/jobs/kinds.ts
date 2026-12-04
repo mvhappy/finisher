@@ -302,12 +302,10 @@ export interface FamilySpec {
    * the job ends `failed`, after the retry policy read the engine's code.
    */
   readonly mapError?: (e: FinErrorData) => FinErrorData;
-  /**
-   * A worker's own error answer (`t: error`) as the family accepts it, when it is read (before
-   * the retry policy and `mapError`): the `plugin` family keeps a plugin from answering with the
-   * host's codes (sp8b, `plugin-errors.ts`), its cold kinds read theirs first (8C Task 29). Errors the engine makes never pass through it.
-   */
+  /** A worker's error answer as the family accepts it, before the retry policy and `mapError` (`plugin-errors.ts`; cold kinds first, 8C Task 29). Never the engine's errors. */
   readonly workerError?: (e: JobErrorMsg, job: JobView) => JobErrorMsg;
+  /** A worker's result as the family takes it, before the engine records or publishes it (an error ends the job, never retried; `plugins/ui/documents.ts`). */
+  readonly workerResult?: (value: unknown, job: JobView & { readonly host?: unknown }) => { readonly value: unknown } | { readonly error: JobErrorMsg };
 }
 
 /** Variables and read grants a family adds to a process at spawn (`FamilySpec.spawnExtras`). */

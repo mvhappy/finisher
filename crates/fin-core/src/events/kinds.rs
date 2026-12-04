@@ -223,6 +223,8 @@ registry! {
     PluginCommand(p::PluginCommand) = "plugin.command" v 1 [Finisherd];
     // 8L Task 8, Decision 8: file command runs (direction, outcome, bundled-only plugin, log₂ sizes).
     PluginFile(p::PluginFileEvent) = "plugin.file" v 1 [Finisherd];
+    // 8K Task 8: surface renders (outcome, the surface hashed; never the state).
+    PluginUi(p::PluginUiEvent) = "plugin.ui" v 1 [Finisherd];
     // 8C Decision 26. `analysis.run`'s provider is `cpu`: the host runs only ONNX Runtime's CPU
     // provider in 8C.
     AnalysisRun(p::AnalysisRun) = "analysis.run" v 1 [Finisherd];
@@ -276,6 +278,7 @@ impl Payload for p::PluginCommand {
     }
 }
 impl Payload for p::PluginFileEvent {}
+impl Payload for p::PluginUiEvent {}
 impl Payload for p::AnalysisRun {}
 impl Payload for p::ModelFetch {}
 impl Payload for p::ErrorInternal {}

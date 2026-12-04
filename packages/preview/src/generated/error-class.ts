@@ -490,6 +490,8 @@ export const ERROR_CLASS = {
   UI_AGENT_PARITY: "validation",
   UI_LABEL_MISSING: "validation",
   UI_SPACE_UNKNOWN: "validation",
+  UI_STATE_INVALID: "validation",
+  UI_SURFACE_UNKNOWN: "validation",
   UI_TOOL_GESTURE_UNSUPPORTED: "validation",
   UNAUTHENTICATED: "denied",
   UNBOUND_PLACEHOLDER: "validation",

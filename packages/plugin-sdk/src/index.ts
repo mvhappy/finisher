@@ -9,6 +9,7 @@ export { defineAnalyzer } from "./analyzer.ts";
 export { ANALYZE_KIND, ANALYZE_KIND_VERSION, AnalyzerCall, MAX_OUTPUT_BYTES, outputNameOk, unknownAnalyzer } from "./analyzer-io.ts";
 export { defineFileCommands } from "./file-command.ts";
 export { FILE_KIND, FILE_KIND_VERSION, FileCall, fileNameOk, MAX_EXPORT_BYTES, MAX_EXPORT_FILES, MAX_FILE_INPUT_BYTES, MAX_FILE_NAME_BYTES, MAX_RECEIPT_TEXT_BYTES, unknownFileCommand } from "./file-command-io.ts";
+export { decodeUiRender, type SurfaceCall, type SurfaceHandler, UI_KIND, UI_KIND_VERSION, unknownSurface } from "./surface.ts";
 export { blake3Hex } from "./blake3.ts";
 export { ENVELOPE_VERSION, EXIT_HOST_GONE, EXIT_PROTOCOL, MAX_LINE_BYTES, SDK_MINOR } from "./envelope.ts";
 export { codes, PluginError, toPluginError } from "./errors.ts";
@@ -24,6 +25,7 @@ export {
   type CommandHandler,
   type CommandResult,
   definePlugin,
+  defineSurface,
   type FileCommandHandler,
   HOOK_KIND,
   HOOK_KIND_VERSION,

@@ -11,6 +11,8 @@
 // Cold jobs (8C Task 15): an `analyze` job (and a `test.echo` whose op is `cold`) is served by
 // `cold()`, driven by `params.params.probe` (an analyze run) or `params.value` (`test.echo`);
 // a `plugin.file` job (8L Task 4) by `file()`, driven by `params.args.probe`.
+// `plugin.ui` jobs (8K Task 8) are served by `ui()` from `ui.json` beside it, read at each job:
+// `{surfaces: {<surface>: {state?, echo?, calls?, sleepMs?, fail?}}}` (`kinds.json` names the kind).
 import { existsSync, readFileSync, watch } from "node:fs";
 import { createInterface } from "node:readline";
 
@@ -240,8 +242,32 @@ export async function held(ms, release, { dir = new URL(".", import.meta.url), w
 /** Marks a cold answer: `value`, then `[AFTER]()` once it is sent. */
 const AFTER = Symbol("after");
 
+/**
+ * A `plugin.ui` job (`ui.render {surface, context}`): waits `sleepMs`, then answers the surface's
+ * `fail` (a `JobError`), or `{state}`: its `state`, or with `echo` `{text}` of what the render was
+ * given (`{surface, context, project, branch}`), or with `calls` `{text}` of each host call's answer
+ * (`{value: "ok"}` or `{error: code, reason}`).
+ */
+async function ui(job) {
+  const cfg = JSON.parse(readFileSync(new URL("./ui.json", import.meta.url), "utf8"));
+  const s = cfg.surfaces?.[job.params.surface] ?? {};
+  if (s.sleepMs) await new Promise((r) => setTimeout(r, s.sleepMs));
+  if (s.fail) return { [FAIL]: s.fail };
+  if (s.echo) return { state: { text: JSON.stringify(job.params) } };
+  if (s.calls) {
+    const out = [];
+    for (const c of s.calls) {
+      const r = await call(c.method, c.params ?? {});
+      out.push(r.error === undefined ? { value: "ok" } : { error: r.error.code, reason: r.error.details?.reason ?? null });
+    }
+    return { state: { text: JSON.stringify(out) } };
+  }
+  return { state: s.state ?? null };
+}
+
 async function run(job) {
   if (job.kind === "plugin.hook") return hook(job);
+  if (job.kind === "plugin.ui") return ui(job);
   if (job.kind.endsWith("analyze")) return cold(job, job.params?.params?.probe ?? {});
   // `args.script` (a JSON string) is the probe for a file command installed through manifest validation, whose argument schema cannot hold an open object.
   if (job.kind === "plugin.file") return file(job, job.params?.args?.probe ?? (typeof job.params?.args?.script === "string" ? JSON.parse(job.params.args.script) : {}));
@@ -321,6 +347,16 @@ async function run(job) {
       if (v.sleepMs) await new Promise((r) => setTimeout(r, v.sleepMs));
       // `fail`: a `JobError` as JSON, sent as the job's error (the SDKs' wire form: `fix` in `details`).
       if (v.fail) return { [FAIL]: JSON.parse(v.fail) };
+      // `calls`: each host call in turn (a JSON string: an argument schema holds no open object),
+      // answered as data: a fetch's status or the error's code (8K Task 8).
+      if (v.calls) {
+        const out = [];
+        for (const c of JSON.parse(v.calls)) {
+          const r = await call(c.method, c.params ?? {});
+          out.push(r.error === undefined ? { status: r.value?.status ?? null } : { error: r.error.code });
+        }
+        return { kind: "data", value: out };
+      }
       // `big`: data whose one string is that many `y`s (8J Task 3: the spill and the 1 MiB limit).
       if (v.big) return { kind: "data", value: { rows: "y".repeat(v.big) } };
       return JSON.parse((v.out ?? '{"kind":"data","value":null}').replaceAll("$REV", String(rev)));
