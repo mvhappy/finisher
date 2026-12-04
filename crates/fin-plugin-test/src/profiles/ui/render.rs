@@ -96,9 +96,15 @@ pub(super) fn run_renders(
     Ok(std::mem::take(&mut runner.host.records))
 }
 
-/// A warm process whose `hello` announces `plugin.ui` v1; a finding (and `None`) otherwise.
-fn start_ui(runner: &mut Runner<'_>, surface: &str) -> Option<PluginProcess> {
-    let p = runner.start(true, Some(surface))?;
+/// A warm process whose `hello` announces `plugin.ui` v1 within `deadline`; a finding (and `None`)
+/// otherwise.
+fn start_ui(
+    runner: &mut Runner<'_>,
+    surface: &str,
+    deadline: Instant,
+    limit: Duration,
+) -> Option<PluginProcess> {
+    let p = runner.start_by(true, Some(surface), Some((deadline, limit)))?;
     if p.hello_kinds
         .contains(&KindVersion::new(UI_KIND, UI_KIND_VERSION))
     {
@@ -131,12 +137,14 @@ fn render_surface(
     report: &mut UiSurfaceReport,
 ) -> bool {
     report.context = Some(Value::Object(context.clone()));
+    let timeout = Duration::from_secs(UI_RENDER_TIMEOUT_S.into());
     let mut submitted = None;
     let mut p = match runner.warm.take() {
         Some(p) => p,
         None => {
-            submitted = Some(Instant::now());
-            match start_ui(runner, surface.id) {
+            let started = Instant::now();
+            submitted = Some(started);
+            match start_ui(runner, surface.id, started + timeout, timeout) {
                 Some(p) => p,
                 None => return false,
             }
@@ -153,7 +161,7 @@ fn render_surface(
             },
         },
         submitted,
-        timeout: Duration::from_secs(UI_RENDER_TIMEOUT_S.into()),
+        timeout,
         phase: "warm",
         cancel: false,
     };

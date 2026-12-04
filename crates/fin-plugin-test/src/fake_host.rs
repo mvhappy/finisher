@@ -8,13 +8,12 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use fin_jobs::plugin_wire::{
-    PLUGIN_PROTOCOL, PLUGIN_PROTOCOL_MAJOR, PLUGIN_WIRE_V, PluginStart, parse_protocol,
-};
+use fin_jobs::plugin_wire::PluginStart;
 use fin_jobs::{
-    Dirs, FileMode, Hello, HostMsg, JobError, KindVersion, Limits, PluginFile, Progress, Role,
-    Start, StartJob, WorkerMsg,
+    Dirs, FileMode, HostMsg, JobError, Limits, PluginFile, Progress, Start, StartJob, WorkerMsg,
 };
+
+mod lifecycle;
 use fin_plugin_api::protocol::{
     ANALYZE_KIND, ANALYZE_KIND_VERSION, COMMAND_KIND, COMMAND_KIND_VERSION, CallLimits, CommandRun,
     HOOK_KIND, HOOK_KIND_VERSION, HandleAccess, HandleInfo, HandleKind, HookRun, MAX_MESSAGE_BYTES,
@@ -186,67 +185,6 @@ impl<'a> FakeHost<'a> {
         PluginProcess::spawn(self.plugin, &self.dirs, warm)
     }
 
-    /// The process's `hello`, checked as the job host checks a `plugin` process (arch D46):
-    /// plugin protocol 1.x (`hello.plugin.protocol`; none is a pre-release plugin), envelope `v`
-    /// [`PLUGIN_WIRE_V`], a worker of the `plugin` family serving `plugin.command` v1, warm
-    /// exactly when started warm. `Err((code, message))` otherwise.
-    pub fn hello(p: &mut PluginProcess) -> Result<Hello, (&'static str, String)> {
-        let h = match p.recv(Instant::now() + HELLO_WAIT) {
-            Some(Event::Msg(WorkerMsg::Hello(h))) => h,
-            Some(Event::Eof) => {
-                let code = p.wait_exit(Duration::from_secs(1)).and_then(|s| s.code());
-                return Err((
-                    "PLUGIN_CRASHED",
-                    format!("the process exited before hello (exit {code:?})"),
-                ));
-            }
-            None => {
-                return Err((
-                    "PLUGIN_TIMEOUT",
-                    format!("no hello within {} s", HELLO_WAIT.as_secs()),
-                ));
-            }
-            Some(other) => return Err(("PLUGIN_PROTOCOL", format!("hello first, got {other:?}"))),
-        };
-        let kind = KindVersion::new(COMMAND_KIND, COMMAND_KIND_VERSION);
-        let protocol = h.plugin.as_ref().map(|p| p.protocol.as_str());
-        let problem = if protocol
-            .and_then(parse_protocol)
-            .is_none_or(|(major, _)| major != PLUGIN_PROTOCOL_MAJOR)
-        {
-            Some(format!(
-                "the plugin speaks plugin protocol {}, the host {PLUGIN_PROTOCOL}",
-                protocol.unwrap_or("prerelease")
-            ))
-        } else if h.v != PLUGIN_WIRE_V {
-            Some(format!("hello names protocol {}", h.v))
-        } else if h.role != Role::Worker || h.family != "plugin" {
-            Some(format!(
-                "hello names role {:?}, family {:?}",
-                h.role, h.family
-            ))
-        } else if !h.kinds.contains(&kind) {
-            Some(format!(
-                "hello does not name {COMMAND_KIND} v{COMMAND_KIND_VERSION}"
-            ))
-        } else if p.warm && !h.warm {
-            // A cold process's `warm` is not read (`jobs/attempt.ts`).
-            Some(format!(
-                "hello says warm: {} for a process started warm: {}",
-                h.warm, p.warm
-            ))
-        } else {
-            None
-        };
-        match problem {
-            Some(m) => Err(("PLUGIN_PROTOCOL", m)),
-            None => {
-                p.hello_kinds = h.kinds.clone();
-                Ok(h)
-            }
-        }
-    }
-
     /// Checks `args` against `schema` as the host does before a job exists:
     /// `PLUGIN_COMMAND_ARGS {problems}` and nothing sent when they do not pass.
     pub fn check_args(schema: &CompiledArgs, args: &Value) -> Result<(), JobError> {
@@ -327,11 +265,14 @@ impl<'a> FakeHost<'a> {
         msg
     }
 
-    fn cancel(p: &mut PluginProcess, id: &str) {
-        p.send(&HostMsg::Cancel {
-            job: id.into(),
-            reason: fin_jobs::CancelReason::Cancel,
-        });
+    fn cancel_by(p: &mut PluginProcess, id: &str, deadline: Instant) -> Sent {
+        p.send_by(
+            &HostMsg::Cancel {
+                job: id.into(),
+                reason: fin_jobs::CancelReason::Cancel,
+            },
+            deadline,
+        )
     }
 
     fn record(&mut self, job: &Job<'_>, method: &str, code: Option<String>, after_cancel: bool) {
@@ -353,7 +294,7 @@ impl<'a> FakeHost<'a> {
         call: (u64, &str, &Value),
         after_cancel: bool,
         deadline: Instant,
-    ) {
+    ) -> Sent {
         let (call_id, method, params) = call;
         let answer = self.calls.answer(method, params);
         let code = answer.reply.as_ref().err().map(|e| e.code.clone());
@@ -377,10 +318,11 @@ impl<'a> FakeHost<'a> {
             value,
             error,
         };
-        if p.send_by(&reply, deadline) == Sent::TooLarge {
+        let sent = p.send_by(&reply, deadline);
+        if sent == Sent::TooLarge {
             let e = JobError::new("INTERNAL", "the reply does not fit one envelope line")
                 .with_details(json!({ "reason": "replyTooLarge" }));
-            p.send_by(
+            return p.send_by(
                 &HostMsg::Reply {
                     id: call_id,
                     value: None,
@@ -389,6 +331,7 @@ impl<'a> FakeHost<'a> {
                 deadline,
             );
         }
+        sent
     }
 
     /// Runs one job on `p` to its end.
@@ -396,6 +339,7 @@ impl<'a> FakeHost<'a> {
         self.next_job += 1;
         let id = format!("j{}", self.next_job);
         let start = job.submitted.unwrap_or_else(Instant::now);
+        let deadline = start + job.timeout;
         let done = |ended: Ended, cancelled: Option<Instant>| {
             let now = Instant::now();
             JobRun {
@@ -413,48 +357,63 @@ impl<'a> FakeHost<'a> {
         {
             return done(Ended::Error(e), None);
         }
+        if Instant::now() >= deadline {
+            return done(Ended::Timeout, None);
+        }
         self.calls.start_job(job.command, job.phase);
         self.calls.surface_job = matches!(job.body, JobBody::UiRender { .. });
         let msg = self.start_msg(&id, job);
-        match p.send_start(&msg) {
+        match p.send_start_by(&msg, deadline) {
             Sent::Ok => {
                 if let JobBody::Command { args, .. } = &job.body {
                     self.sent.push((job.command.into(), args.clone()));
                 }
             }
             Sent::Gone => {
+                self.calls.end_job();
                 let code = p.wait_exit(Duration::from_secs(1)).and_then(|s| s.code());
                 return done(Ended::Crashed(code), None);
             }
             Sent::TooLarge => {
+                self.calls.end_job();
                 let e = JobError::new(
                     "PLUGIN_COMMAND_ARGS",
                     "the job does not fit one envelope line",
                 );
                 return done(Ended::Error(e), None);
             }
+            Sent::TimedOut => {
+                self.calls.end_job();
+                return done(Ended::Timeout, None);
+            }
         }
-        let deadline = start + job.timeout;
         let mut cancel_due = job.cancel.then(|| Instant::now() + CANCEL_AFTER);
         let mut cancelled: Option<Instant> = None;
         let mut timed_out = false;
+        let mut cancel_ignored = false;
+        let send_cancel = |p: &mut PluginProcess,
+                           at: Instant,
+                           cancelled: &mut Option<Instant>,
+                           due: &mut Option<Instant>| {
+            *cancelled = Some(at);
+            *due = None;
+            Self::cancel_by(p, &id, at + CANCEL_LIMIT) != Sent::TimedOut
+        };
         let result = loop {
             let now = Instant::now();
             // Enforce the wall-clock deadline and cancel grace on every iteration so a worker
             // that continuously emits progress/diag/alive/call messages cannot outlast them.
             if let Some(c) = cancelled {
                 if now >= c + CANCEL_LIMIT {
-                    self.calls.end_job();
-                    let mut run = done(Ended::Timeout, None);
-                    run.cancel_ignored = !timed_out;
-                    run.progress = progress;
-                    return run;
+                    cancel_ignored = !timed_out;
+                    break Ended::Timeout;
                 }
             } else if cancel_due.is_some_and(|c| now >= c) || now >= deadline {
                 timed_out = now >= deadline && cancel_due.is_none();
-                Self::cancel(p, &id);
-                cancelled = Some(now);
-                cancel_due = None;
+                if !send_cancel(p, now, &mut cancelled, &mut cancel_due) {
+                    cancel_ignored = !timed_out;
+                    break Ended::Timeout;
+                }
                 continue;
             }
             let until = match (cancelled, cancel_due) {
@@ -471,15 +430,29 @@ impl<'a> FakeHost<'a> {
                     method,
                     params,
                 })) => {
-                    if cancelled.is_none() && cancel_due.is_some() {
-                        // A cancel run: cancelled at its first call, which is still answered
-                        // (the host answers calls whatever the job's state; an SDK drops it).
-                        Self::cancel(p, &id);
-                        cancelled = Some(now);
-                        cancel_due = None;
+                    if cancelled.is_none()
+                        && cancel_due.is_some()
+                        && !send_cancel(p, now, &mut cancelled, &mut cancel_due)
+                    {
+                        cancel_ignored = !timed_out;
+                        break Ended::Timeout;
                     }
                     let after = cancelled.is_some();
-                    self.answer(p, job, (call, &method, &params), after, until);
+                    let reply_until = cancelled.map_or(until, |c| c + CANCEL_LIMIT);
+                    if self.answer(p, job, (call, &method, &params), after, reply_until)
+                        == Sent::TimedOut
+                    {
+                        if cancelled.is_some() {
+                            cancel_ignored = !timed_out;
+                            break Ended::Timeout;
+                        }
+                        let at = Instant::now();
+                        timed_out = at >= deadline || cancel_due.is_none();
+                        if !send_cancel(p, at, &mut cancelled, &mut cancel_due) {
+                            cancel_ignored = !timed_out;
+                            break Ended::Timeout;
+                        }
+                    }
                 }
                 Some(Event::Msg(WorkerMsg::Result { job: j, value })) if j == id => {
                     break Ended::Result(value);
@@ -504,51 +477,13 @@ impl<'a> FakeHost<'a> {
         let mut run = if timed_out {
             done(Ended::Timeout, None)
         } else {
-            done(result, cancelled)
+            let ended_cancel = (!matches!(result, Ended::Timeout))
+                .then_some(cancelled)
+                .flatten();
+            done(result, ended_cancel)
         };
+        run.cancel_ignored = cancel_ignored;
         run.progress = progress;
         run
-    }
-
-    /// After a job's end: a warm process sends `ready`, a cold one exits 0.
-    pub fn settle(p: &mut PluginProcess) -> Result<(), String> {
-        if p.warm {
-            return match p.recv(Instant::now() + SETTLE_WAIT) {
-                Some(Event::Msg(WorkerMsg::Ready {})) => Ok(()),
-                Some(Event::Unknown(t)) => Err(format!("a {t} message in place of ready")),
-                Some(e) => Err(format!("{e:?} in place of ready")),
-                None => Err(format!(
-                    "no ready within {} s of the job's end",
-                    SETTLE_WAIT.as_secs()
-                )),
-            };
-        }
-        match p.wait_exit(SETTLE_WAIT) {
-            Some(s) if s.success() => Ok(()),
-            Some(s) => Err(format!(
-                "the cold process exited {:?} after its job",
-                s.code()
-            )),
-            None => Err(format!(
-                "the cold process still runs {} s after its job",
-                SETTLE_WAIT.as_secs()
-            )),
-        }
-    }
-
-    /// Ends a warm process as the host does (`shutdown`); whether it exited 0 in time.
-    pub fn shutdown(p: &mut PluginProcess) -> Result<(), String> {
-        p.send(&HostMsg::Shutdown {});
-        match p.wait_exit(SETTLE_WAIT) {
-            Some(s) if s.success() => Ok(()),
-            Some(s) => Err(format!("the process exited {:?} on shutdown", s.code())),
-            None => {
-                p.kill();
-                Err(format!(
-                    "the process still ran {} s after shutdown",
-                    SETTLE_WAIT.as_secs()
-                ))
-            }
-        }
     }
 }

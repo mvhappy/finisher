@@ -169,6 +169,8 @@ pub enum Sent {
     Gone,
     /// Over the envelope's 1 MiB line: not sent.
     TooLarge,
+    /// The bounded stdin writer queue stayed full until the deadline: not sent, `seq` unchanged.
+    TimedOut,
 }
 
 /// What the process sent, or how its output ended.
@@ -190,6 +192,8 @@ const WRITER_QUEUE: usize = 16;
 
 pub struct PluginProcess {
     child: Child,
+    #[cfg(windows)]
+    kill_job: fin_jobhost::KillJob,
     writer_tx: Option<SyncSender<Vec<u8>>>,
     writer_dead: Arc<AtomicBool>,
     seq: u64,
@@ -200,6 +204,7 @@ pub struct PluginProcess {
     pub hello_kinds: Vec<fin_jobs::KindVersion>,
     ended: bool,
     reaped: bool,
+    exit: Option<ExitStatus>,
 }
 
 impl PluginProcess {
@@ -234,6 +239,35 @@ impl PluginProcess {
             )
             .with("reason", "spawn")
         })?;
+        // On Windows, attach the worker to a kill-on-close Job Object from `fin-jobhost` so any
+        // descendant subprocesses terminate with it on cleanup or host exit.
+        #[cfg(windows)]
+        let kill_job = {
+            let job = fin_jobhost::KillJob::new().map_err(|e| {
+                let _ = child.kill();
+                let _ = child.wait();
+                HarnessError::new(
+                    "PLUGIN_RUNTIME_UNAVAILABLE",
+                    format!("cannot create Windows job object: {e}"),
+                )
+                .with("reason", "jobObject")
+            })?;
+            if let Err(e) = job.assign_child(&child)
+                && !matches!(child.try_wait(), Ok(Some(_)))
+            {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(HarnessError::new(
+                    "PLUGIN_RUNTIME_UNAVAILABLE",
+                    format!(
+                        "cannot assign {} to Windows job object: {e}",
+                        program.display()
+                    ),
+                )
+                .with("reason", "jobObject"));
+            }
+            job
+        };
         let stdin = child.stdin.take().expect("piped stdin");
         let stdout = child.stdout.take().expect("piped stdout");
         let stderr = child.stderr.take().expect("piped stderr");
@@ -248,6 +282,8 @@ impl PluginProcess {
         std::thread::spawn(move || read_stderr(stderr, &kept));
         Ok(PluginProcess {
             child,
+            #[cfg(windows)]
+            kill_job,
             writer_tx: Some(writer_tx),
             writer_dead,
             seq: 0,
@@ -257,13 +293,14 @@ impl PluginProcess {
             hello_kinds: Vec::new(),
             ended: false,
             reaped: false,
+            exit: None,
         })
     }
 
     /// Sends `msg`: [`Sent::Gone`] when the process no longer reads (it exited),
-    /// [`Sent::TooLarge`] (nothing sent, `seq` unchanged) when it does not fit one line.
-    /// Never blocks indefinitely when the child stops reading stdin (writes run on a dedicated
-    /// writer thread; if its queue is full, enqueueing returns once `deadline` elapses).
+    /// [`Sent::TooLarge`] (nothing sent, `seq` unchanged) when it does not fit one line,
+    /// [`Sent::TimedOut`] (nothing sent, `seq` unchanged) when the bounded stdin writer queue
+    /// stays full past the deadline.
     pub fn send(&mut self, msg: &HostMsg) -> Sent {
         self.send_by(msg, Instant::now() + Duration::from_millis(50))
     }
@@ -276,41 +313,73 @@ impl PluginProcess {
 
     /// Sends the plugin-facing `start` ([`Sent`] as [`PluginProcess::send`]).
     pub fn send_start(&mut self, start: &PluginStart) -> Sent {
+        self.send_start_by(start, Instant::now() + Duration::from_millis(50))
+    }
+
+    /// [`PluginProcess::send_start`], bounded by `deadline` when the writer queue is full.
+    pub fn send_start_by(&mut self, start: &PluginStart, deadline: Instant) -> Sent {
         let line = plugin_wire::encode_start(self.seq + 1, start);
-        self.write(line, Instant::now() + Duration::from_millis(50))
+        self.write(line, deadline)
     }
 
     fn write<E>(&mut self, line: Result<Vec<u8>, E>, deadline: Instant) -> Sent {
         let Ok(mut line) = line else {
             return Sent::TooLarge;
         };
-        if self.writer_dead.load(Ordering::Acquire) {
-            return Sent::Gone;
-        }
-        if !self.reaped
-            && let Ok(Some(_)) = self.child.try_wait()
-        {
-            self.reaped = true;
+        if self.writer_dead.load(Ordering::Acquire) || self.try_wait_no_reap().is_some() {
             return Sent::Gone;
         }
         let Some(tx) = self.writer_tx.as_ref() else {
             return Sent::Gone;
         };
-        self.seq += 1;
         loop {
             match tx.try_send(line) {
-                Ok(()) => return Sent::Ok,
+                Ok(()) => {
+                    self.seq += 1;
+                    return Sent::Ok;
+                }
                 Err(TrySendError::Disconnected(_)) => return Sent::Gone,
                 Err(TrySendError::Full(returned)) => {
+                    if self.writer_dead.load(Ordering::Acquire) || self.try_wait_no_reap().is_some()
+                    {
+                        return Sent::Gone;
+                    }
                     if Instant::now() >= deadline {
-                        // The worker stopped draining stdin and filled the bounded queue; leave
-                        // the host loop free to enforce the job's wall-clock timeout.
-                        return Sent::Ok;
+                        return Sent::TimedOut;
                     }
                     line = returned;
-                    std::thread::sleep(Duration::from_millis(5));
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    std::thread::sleep(left.min(Duration::from_millis(5)));
                 }
             }
+        }
+    }
+
+    /// Observes an exited child without reaping it on Unix (`WNOWAIT`), keeping its process
+    /// group id reserved until [`PluginProcess::kill`] signals the whole group and reaps it.
+    fn try_wait_no_reap(&mut self) -> Option<ExitStatus> {
+        if let Some(status) = self.exit {
+            return Some(status);
+        }
+        if self.reaped {
+            return None;
+        }
+        #[cfg(unix)]
+        {
+            if let Ok(Some(status)) = fin_jobhost::try_wait_nowait(self.child.id()) {
+                self.exit = Some(status);
+                return Some(status);
+            }
+            None
+        }
+        #[cfg(not(unix))]
+        {
+            if let Ok(Some(status)) = self.child.try_wait() {
+                self.reaped = true;
+                self.exit = Some(status);
+                return Some(status);
+            }
+            None
         }
     }
 
@@ -352,8 +421,7 @@ impl PluginProcess {
     pub fn wait_exit(&mut self, within: Duration) -> Option<ExitStatus> {
         let until = Instant::now() + within;
         loop {
-            if let Ok(Some(status)) = self.child.try_wait() {
-                self.reaped = true;
+            if let Some(status) = self.try_wait_no_reap() {
                 return Some(status);
             }
             if Instant::now() >= until {
@@ -363,22 +431,21 @@ impl PluginProcess {
         }
     }
 
-    /// Kills the process (and its whole process group on Unix) and reaps it.
+    /// Kills the process (its whole process group on Unix, its Job Object on Windows) and reaps
+    /// it.
     pub fn kill(&mut self) {
         self.writer_tx = None;
+        // On Windows, terminate the Job Object unconditionally so descendants die even if the
+        // leader already exited and was observed by `try_wait`.
+        #[cfg(windows)]
+        let _ = self.kill_job.terminate();
         if !self.reaped {
+            // On Unix, signal the process group before reaping the leader; `try_wait_no_reap`
+            // keeps an exited leader unreaped (`WNOWAIT`) so `pgid` cannot be recycled first.
             #[cfg(unix)]
-            {
-                // Signal the process group created by `process_group(0)` before reaping the
-                // leader so its PGID cannot be recycled and any descendant subprocesses die too.
-                if let Ok(pgid) = i32::try_from(self.child.id()) {
-                    unsafe {
-                        libc::kill(-pgid, libc::SIGKILL);
-                    }
-                }
+            if let Ok(pgid) = i32::try_from(self.child.id()) {
+                let _ = fin_jobhost::kill_pgid(pgid);
             }
-            // Note: on Windows `fin-plugin-test` does not yet attach a Job Object; only the direct
-            // child is terminated via `Child::kill`.
             let _ = self.child.kill();
             let _ = self.child.wait();
             self.reaped = true;

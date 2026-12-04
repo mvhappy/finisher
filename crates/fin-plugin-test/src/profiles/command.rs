@@ -84,6 +84,16 @@ impl Runner<'_> {
 
     /// A new process that said a good `hello`; a finding (and `None`) otherwise.
     pub(super) fn start(&mut self, warm: bool, command: Option<&str>) -> Option<PluginProcess> {
+        self.start_by(warm, command, None)
+    }
+
+    /// [`Runner::start`], bounded by an optional `(deadline, limit)` budget for `hello`.
+    pub(super) fn start_by(
+        &mut self,
+        warm: bool,
+        command: Option<&str>,
+        budget: Option<(Instant, Duration)>,
+    ) -> Option<PluginProcess> {
         let mut p = match self.host.spawn(warm) {
             Ok(p) => p,
             Err(e) => {
@@ -98,7 +108,11 @@ impl Runner<'_> {
                 return None;
             }
         };
-        match FakeHost::hello(&mut p) {
+        let hello = match budget {
+            Some((deadline, limit)) => FakeHost::hello_by(&mut p, deadline, limit),
+            None => FakeHost::hello(&mut p),
+        };
+        match hello {
             Ok(_) => Some(p),
             Err((code, message)) => {
                 let check = if code == "PLUGIN_PROTOCOL" {
@@ -106,13 +120,17 @@ impl Runner<'_> {
                 } else {
                     "answer"
                 };
+                let details = match (code, budget) {
+                    ("PLUGIN_TIMEOUT", Some((_, limit))) => json!({ "timeoutS": limit.as_secs() }),
+                    _ => Value::Null,
+                };
                 self.findings.push(finding(
                     check,
                     code,
                     command,
                     Some("hello"),
                     message,
-                    Value::Null,
+                    details,
                 ));
                 self.retire(p);
                 None

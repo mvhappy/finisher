@@ -47,12 +47,16 @@ mod writer;
 mod unix;
 #[cfg(unix)]
 use unix as os;
+#[cfg(unix)]
+pub use unix::{kill_pgid, try_wait_nowait};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 use windows as os;
 #[cfg(windows)]
 pub use windows::KILLED_EXIT_CODE;
+#[cfg(windows)]
+pub use windows::KillJob;
 #[cfg(windows)]
 pub use windows::process_dacl;
 

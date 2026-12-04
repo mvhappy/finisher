@@ -236,8 +236,43 @@ pub(crate) fn kill_one(_os: &OsProc, pid: u32) {
     unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
 }
 
+/// Non-blocking `waitid(P_PID, pid, WEXITED | WNOWAIT | WNOHANG)`: observes an exited child
+/// without reaping it so its process group id remains reserved until the caller reaps it.
+pub fn try_wait_nowait(pid: u32) -> io::Result<Option<std::process::ExitStatus>> {
+    use std::os::unix::process::ExitStatusExt as _;
+    // SAFETY: a zeroed siginfo_t is a valid out-buffer for waitid.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    retry(|| unsafe {
+        libc::waitid(
+            libc::P_PID,
+            pid as libc::id_t,
+            &mut info,
+            libc::WEXITED | libc::WNOWAIT | libc::WNOHANG,
+        )
+    })?;
+    #[cfg(target_os = "linux")]
+    // SAFETY: waitid filled a SIGCHLD siginfo (or left it zeroed when WNOHANG found no exit).
+    let exited_pid = unsafe { info.si_pid() };
+    #[cfg(not(target_os = "linux"))]
+    let exited_pid = info.si_pid;
+    if exited_pid == 0 {
+        return Ok(None);
+    }
+    #[cfg(target_os = "linux")]
+    // SAFETY: waitid filled a SIGCHLD siginfo.
+    let status = unsafe { info.si_status() };
+    #[cfg(not(target_os = "linux"))]
+    let status = info.si_status;
+    let raw = match info.si_code {
+        libc::CLD_EXITED => (status & 0xff) << 8,
+        libc::CLD_DUMPED => (status & 0x7f) | 0x80,
+        _ => status & 0x7f,
+    };
+    Ok(Some(std::process::ExitStatus::from_raw(raw)))
+}
+
 /// `kill(-pgid, SIGKILL)`; a group with no process left is not an error.
-pub(crate) fn kill_pgid(pgid: i32) -> io::Result<()> {
+pub fn kill_pgid(pgid: i32) -> io::Result<()> {
     if pgid <= 1 {
         return Ok(());
     }

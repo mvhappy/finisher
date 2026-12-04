@@ -28,6 +28,7 @@ mod env_block;
 mod iocp;
 pub(crate) mod job;
 mod jobapi;
+pub use jobapi::KillJob;
 pub mod process_dacl;
 mod spawn;
 

@@ -1,0 +1,684 @@
+//! Runtime process-tree, deadline, and writer-queue tests for the `ui` conformance profile
+//! (plan 8K Task 13):
+//! - crash recovery across stateful surfaces;
+//! - hung and crashed native plugins with spawned descendants cleaned up without orphans
+//!   (cfg-portable across Unix and Windows; `/proc` liveness check on Linux);
+//! - silent handshake bounded by the single 2 s render deadline;
+//! - continuous valid `progress` streaming bounded by the single wall-clock deadline;
+//! - blocked stdin and full writer queue failing cleanly without deadlocking or skipping `seq`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use fin_plugin_api::protocol::{UI_RENDER_TIMEOUT_S, UiRender};
+use fin_plugin_test::calls::Calls;
+use fin_plugin_test::fake_host::{Ended, FakeHost, Job, JobBody};
+use fin_plugin_test::fixtures::Snapshot;
+use fin_plugin_test::plugin::load as load_plugin;
+use fin_plugin_test::process::RunDirs;
+use fin_plugin_test::{Options, Profile, Report};
+use serde_json::{Map, Value, json};
+use tempfile::TempDir;
+
+fn node() -> Option<PathBuf> {
+    std::env::var_os("FIN_PLUGIN_TEST_NODE").map(PathBuf::from)
+}
+
+fn run_ui(dir: &Path) -> Report {
+    let opts = Options {
+        profile: Profile::Ui,
+        node: node(),
+        ..Options::new(dir)
+    };
+    fin_plugin_test::run(&opts).unwrap_or_else(|e| panic!("{e}: {}", json!(e.details)))
+}
+
+fn one_pane() -> Value {
+    json!([{
+        "id": "hung",
+        "title": "pane.title",
+        "tree": [{ "type": "text", "text": { "key": "pane.text" } }],
+        "state": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["ok"],
+            "properties": { "ok": { "type": "boolean" } }
+        }
+    }])
+}
+
+fn write_runtime_plugin(panes: Value, script: &str, extra_perms: Value) -> TempDir {
+    let tmp = TempDir::new().unwrap();
+    fs::create_dir_all(tmp.path().join("messages")).unwrap();
+    fs::write(
+        tmp.path().join("messages/en.json"),
+        serde_json::to_string_pretty(&json!({
+            "pane.title": "Runtime pane",
+            "pane.text": "Runtime text",
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    fs::write(tmp.path().join("main.mjs"), script).unwrap();
+    let manifest = json!({
+        "manifestVersion": 1,
+        "id": "@example/ui-runtime",
+        "version": "0.1.0",
+        "kind": "code",
+        "hostApi": "^1.6",
+        "requires": ["kind:ui.surfaces", "field:preview"],
+        "preview": ["ui.surfaces"],
+        "license": "MIT",
+        "publisher": { "name": "Finisher tests" },
+        "platforms": ["darwin-arm64", "linux-x64", "linux-arm64", "win32-x64"],
+        "runtime": { "type": "node", "main": "main.mjs", "node": ">=24.22" },
+        "permissions": extra_perms,
+        "messages": "messages",
+        "locales": ["en"],
+        "contributes": { "ui": { "surfaces": { "panes": panes } } }
+    });
+    fs::write(
+        tmp.path().join("finisher-plugin.json"),
+        serde_json::to_string_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+    tmp
+}
+
+fn write_native_descendant_plugin(marker: &str, crash_immediately: bool) -> (TempDir, PathBuf) {
+    let tmp = TempDir::new().unwrap();
+    fs::create_dir_all(tmp.path().join("messages")).unwrap();
+    fs::create_dir_all(tmp.path().join("bin")).unwrap();
+    fs::write(
+        tmp.path().join("messages/en.json"),
+        serde_json::to_string_pretty(&json!({
+            "pane.title": "Native pane",
+            "pane.text": "Native text",
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    #[cfg(unix)]
+    let exe_path = {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let path = tmp.path().join("bin/native-ui");
+        // Both paths include a 20 s self-exit bound so a cleanup regression fails the test
+        // instead of leaking forever. On the crash path, the grandchild redirects stdout/stderr
+        // (so the host sees EOF right away) while keeping stdin open.
+        let body = if crash_immediately {
+            format!("sh -c 'sleep 20' _ \"{marker}\" >/dev/null 2>&1 &\nexit 7\n")
+        } else {
+            format!("sh -c 'sleep 20' _ \"{marker}\" &\nsleep 20\n")
+        };
+        let script = format!(
+            "#!/bin/sh\n\
+printf '{{\"v\":1,\"t\":\"hello\",\"seq\":1,\"pid\":%d,\"minor\":0,\"role\":\"worker\",\"family\":\"plugin\",\"plugin\":{{\"protocol\":\"1.0\"}},\"kinds\":[{{\"kind\":\"plugin.command\",\"version\":1}},{{\"kind\":\"plugin.ui\",\"version\":1}}],\"warm\":true}}\\n' \"$$\"\n\
+IFS= read -r _start\n\
+{body}"
+        );
+        fs::write(&path, script).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+
+    #[cfg(windows)]
+    let exe_path = {
+        let path = tmp.path().join("bin/native-ui.cmd");
+        let body = if crash_immediately {
+            format!(
+                "start /b \"\" cmd /c \"ping -n 20 127.0.0.1 >nul 2>&1 & rem {marker}\"\r\nexit /b 7\r\n"
+            )
+        } else {
+            format!(
+                "start /b \"\" cmd /c \"ping -n 20 127.0.0.1 >nul & rem {marker}\"\r\nping -n 20 127.0.0.1 >nul\r\n"
+            )
+        };
+        let script = format!(
+            "@echo off\r\n\
+echo {{\"v\":1,\"t\":\"hello\",\"seq\":1,\"pid\":1,\"minor\":0,\"role\":\"worker\",\"family\":\"plugin\",\"plugin\":{{\"protocol\":\"1.0\"}},\"kinds\":[{{\"kind\":\"plugin.command\",\"version\":1}},{{\"kind\":\"plugin.ui\",\"version\":1}}],\"warm\":true}}\r\n\
+set /p _start=\r\n\
+{body}"
+        );
+        fs::write(&path, script).unwrap();
+        path
+    };
+
+    #[cfg(not(any(unix, windows)))]
+    let exe_path = {
+        let _ = (marker, crash_immediately);
+        unreachable!("unsupported OS for native descendant test")
+    };
+
+    let manifest = json!({
+        "manifestVersion": 1,
+        "id": "@example/ui-native-descendant",
+        "version": "0.1.0",
+        "kind": "code",
+        "hostApi": "^1.6",
+        "requires": ["kind:ui.surfaces", "field:preview"],
+        "preview": ["ui.surfaces"],
+        "license": "MIT",
+        "publisher": { "name": "Finisher tests" },
+        "platforms": ["darwin-arm64", "linux-x64", "linux-arm64", "win32-x64"],
+        "runtime": {
+            "type": "native",
+            "exec": {
+                "darwin-arm64": "bin/native-ui",
+                "linux-x64": "bin/native-ui",
+                "linux-arm64": "bin/native-ui",
+                "win32-x64": "bin/native-ui.cmd"
+            }
+        },
+        "permissions": [],
+        "messages": "messages",
+        "locales": ["en"],
+        "contributes": { "ui": { "surfaces": { "panes": one_pane() } } }
+    });
+    fs::write(
+        tmp.path().join("finisher-plugin.json"),
+        serde_json::to_string_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+    (tmp, exe_path)
+}
+
+fn assert_no_orphans_on_linux(parent_needle: &str, grandchild_marker: &str) {
+    #[cfg(target_os = "linux")]
+    {
+        let proc_alive = |needle: &str| {
+            fs::read_dir("/proc").unwrap().flatten().any(|entry| {
+                let name = entry.file_name();
+                if !name
+                    .to_str()
+                    .is_some_and(|s| s.bytes().all(|b| b.is_ascii_digit()))
+                {
+                    return false;
+                }
+                let cmd = fs::read(entry.path().join("cmdline")).ok();
+                let alive = fs::read_to_string(entry.path().join("stat"))
+                    .ok()
+                    .is_some_and(|s| !s.contains(") Z "));
+                alive && cmd.is_some_and(|bytes| String::from_utf8_lossy(&bytes).contains(needle))
+            })
+        };
+        let wait_until = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < wait_until
+            && (proc_alive(parent_needle) || proc_alive(grandchild_marker))
+        {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(
+            !proc_alive(parent_needle),
+            "orphaned native leader found for {parent_needle}"
+        );
+        assert!(
+            !proc_alive(grandchild_marker),
+            "orphaned grandchild process found for {grandchild_marker}"
+        );
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (parent_needle, grandchild_marker);
+}
+
+fn big_snapshot_fixture() -> (TempDir, PathBuf, Snapshot) {
+    let mut proj = Snapshot::builtin().project;
+    for i in 0..1000 {
+        proj.timelines[0].markers.push(fin_core::model::Marker {
+            id: format!("m-big-{i}"),
+            at: fin_core::Rational::from_int(i),
+            duration: Some(fin_core::Rational::from_int(1)),
+            label: "padding-".repeat(40),
+            color: None,
+        });
+    }
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("big-snapshot.json");
+    let bytes = serde_json::to_vec(&proj).unwrap();
+    assert!(
+        bytes.len() > 350 * 1024 && bytes.len() < 600 * 1024,
+        "fixture must exceed OS pipe buffer and fit one base64 envelope line, got {} bytes",
+        bytes.len()
+    );
+    fs::write(&path, &bytes).unwrap();
+    let snap = Snapshot::load(&path).unwrap();
+    (dir, path, snap)
+}
+
+fn unique_marker(prefix: &str) -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    format!("{prefix}-{}-{nanos}", std::process::id())
+}
+
+#[test]
+fn ui_render_crash_recovers_for_next_surface() {
+    let two_panes = json!([
+        {
+            "id": "first",
+            "title": "pane.title",
+            "tree": [{ "type": "text", "text": { "key": "pane.text" } }],
+            "state": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["ok"],
+                "properties": { "ok": { "type": "boolean" } }
+            }
+        },
+        {
+            "id": "second",
+            "title": "pane.title",
+            "tree": [{ "type": "text", "text": { "key": "pane.text" } }],
+            "state": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["ok"],
+                "properties": { "ok": { "type": "boolean" } }
+            }
+        }
+    ]);
+    let script = r#"
+import { createInterface } from "node:readline";
+let seq = 0;
+const send = (t, f) => process.stdout.write(`${JSON.stringify({ v: 1, t, seq: ++seq, ...f })}\n`);
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const m = JSON.parse(line);
+  if (m.t === "start") {
+    if (m.job.params.surface === "first") process.exit(7);
+    send("result", { job: m.job.id, value: { state: { ok: true } } });
+    send("ready", {});
+  } else if (m.t === "shutdown") process.exit(0);
+});
+send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", plugin: { protocol: "1.0" }, kinds: [{ kind: "plugin.command", version: 1 }, { kind: "plugin.ui", version: 1 }], warm: true });
+"#;
+    let tmp = write_runtime_plugin(two_panes, script, json!([]));
+    let r = run_ui(tmp.path());
+    assert!(!r.ok);
+    let crash = r
+        .findings
+        .iter()
+        .find(|f| f.code == "PLUGIN_CRASHED" && f.command.as_deref() == Some("first"))
+        .unwrap_or_else(|| panic!("expected PLUGIN_CRASHED, got {:?}", r.findings));
+    assert_eq!(crash.details["exitCode"], 7);
+    let second =
+        r.ui.as_ref()
+            .unwrap()
+            .surfaces
+            .iter()
+            .find(|s| s.id == "second")
+            .unwrap();
+    assert_eq!(second.state, Some(json!({ "ok": true })));
+}
+
+#[test]
+fn ui_render_hung_native_kills_descendants() {
+    let marker = unique_marker("fin-ui-hung-grandchild");
+    let (tmp, exe_path) = write_native_descendant_plugin(&marker, false);
+    let opts = Options {
+        profile: Profile::Ui,
+        exec: Some(exe_path),
+        ..Options::new(tmp.path())
+    };
+    let started = Instant::now();
+    let r = fin_plugin_test::run(&opts).unwrap();
+    let elapsed = started.elapsed();
+    assert!(!r.ok);
+    let timeout = r
+        .findings
+        .iter()
+        .find(|f| f.code == "PLUGIN_TIMEOUT" && f.command.as_deref() == Some("hung"))
+        .unwrap_or_else(|| panic!("expected PLUGIN_TIMEOUT, got {:?}", r.findings));
+    assert_eq!(timeout.details["timeoutS"], 2);
+    assert!(
+        elapsed < Duration::from_secs(12),
+        "hung native render took {elapsed:?}"
+    );
+    assert_no_orphans_on_linux(&tmp.path().to_string_lossy(), &marker);
+}
+
+#[test]
+fn ui_render_crashed_native_kills_descendants() {
+    let marker = unique_marker("fin-ui-crashed-grandchild");
+    let (tmp, exe_path) = write_native_descendant_plugin(&marker, true);
+    let opts = Options {
+        profile: Profile::Ui,
+        exec: Some(exe_path),
+        ..Options::new(tmp.path())
+    };
+    let started = Instant::now();
+    let r = fin_plugin_test::run(&opts).unwrap();
+    let elapsed = started.elapsed();
+    assert!(!r.ok);
+    let crash = r
+        .findings
+        .iter()
+        .find(|f| f.code == "PLUGIN_CRASHED" && f.command.as_deref() == Some("hung"))
+        .unwrap_or_else(|| panic!("expected PLUGIN_CRASHED, got {:?}", r.findings));
+    assert_eq!(crash.details["exitCode"], 7);
+    assert!(
+        elapsed < Duration::from_secs(10),
+        "crashed native render took {elapsed:?}"
+    );
+    assert_no_orphans_on_linux(&tmp.path().to_string_lossy(), &marker);
+}
+
+#[test]
+fn ui_render_silent_handshake_hits_render_deadline() {
+    // Starts and never sends `hello`; self-exits after 15 s so a regression fails the test
+    // rather than hanging. Must time out under the 2 s render deadline, not the 15 s hello wait.
+    let script = r#"
+setTimeout(() => process.exit(42), 15_000);
+"#;
+    let tmp = write_runtime_plugin(one_pane(), script, json!([]));
+    let started = Instant::now();
+    let r = run_ui(tmp.path());
+    let elapsed = started.elapsed();
+    assert!(!r.ok);
+    assert!(
+        r.findings.iter().all(|f| f.code != "PLUGIN_PROTOCOL"),
+        "unexpected protocol finding: {:?}",
+        r.findings
+    );
+    let timeout = r
+        .findings
+        .iter()
+        .find(|f| f.code == "PLUGIN_TIMEOUT" && f.command.as_deref() == Some("hung"))
+        .unwrap_or_else(|| panic!("expected PLUGIN_TIMEOUT, got {:?}", r.findings));
+    assert_eq!(timeout.details["timeoutS"], 2);
+    assert!(
+        elapsed >= Duration::from_millis(1800) && elapsed < Duration::from_secs(8),
+        "silent handshake must hit the 2 s render deadline, took {elapsed:?}"
+    );
+}
+
+#[test]
+fn ui_render_progress_spam_hits_wall_clock_deadline() {
+    // Sends valid `WorkerMsg::Progress` (`job`, `done`, `total`, `unit`, `phase`) every 5 ms
+    // past the 2 s render deadline and 2 s cancel grace; independent 15 s self-exit prevents a
+    // hang if a regression breaks deadline enforcement.
+    let script = r#"
+import { createInterface } from "node:readline";
+let seq = 0;
+let done = 0;
+const send = (t, f) => process.stdout.write(`${JSON.stringify({ v: 1, t, seq: ++seq, ...f })}\n`);
+setTimeout(() => process.exit(42), 15_000);
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const m = JSON.parse(line);
+  if (m.t === "start") {
+    const jobId = m.job.id;
+    setInterval(() => {
+      send("progress", { job: jobId, done: ++done, total: 1_000_000, unit: "items", phase: "spam" });
+    }, 5);
+  }
+});
+send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", plugin: { protocol: "1.0" }, kinds: [{ kind: "plugin.command", version: 1 }, { kind: "plugin.ui", version: 1 }], warm: true });
+"#;
+    let tmp = write_runtime_plugin(one_pane(), script, json!([]));
+
+    // 1. Direct FakeHost run proves valid progress frames actually decoded and streamed past the
+    //    deadline without triggering a protocol error.
+    {
+        let plugin = load_plugin(tmp.path(), None, node().as_deref()).unwrap();
+        let snap = Snapshot::builtin();
+        let work = TempDir::new().unwrap();
+        let dirs = RunDirs {
+            tmp: work.path().to_path_buf(),
+            data: None,
+            job: None,
+        };
+        let calls = Calls::new(plugin.manifest.permissions.clone(), snap.clone(), None);
+        let mut host = FakeHost::new(&plugin, dirs, calls);
+        let mut p = host.spawn(true).unwrap();
+        FakeHost::hello(&mut p).unwrap();
+        let started = Instant::now();
+        let job = Job {
+            command: "hung",
+            body: JobBody::UiRender {
+                render: UiRender {
+                    surface: "hung".into(),
+                    context: Map::new(),
+                    project: snap.project.id.clone(),
+                    branch: "main".into(),
+                },
+            },
+            submitted: Some(started),
+            timeout: Duration::from_secs(UI_RENDER_TIMEOUT_S.into()),
+            phase: "warm",
+            cancel: false,
+        };
+        let run = host.run(&mut p, &job);
+        let elapsed = started.elapsed();
+        p.kill();
+        assert_eq!(run.ended, Ended::Timeout, "expected timeout, got {run:?}");
+        assert!(
+            run.progress.len() >= 10,
+            "expected valid progress messages to stream past deadline, got {}",
+            run.progress.len()
+        );
+        assert!(
+            elapsed >= Duration::from_millis(1800) && elapsed < Duration::from_secs(10),
+            "progress-spamming render took {elapsed:?}"
+        );
+    }
+
+    // 2. End-to-end `Profile::Ui` run reports `PLUGIN_TIMEOUT { timeoutS: 2 }` with no protocol
+    //    finding.
+    let started = Instant::now();
+    let r = run_ui(tmp.path());
+    let elapsed = started.elapsed();
+    assert!(!r.ok);
+    assert!(
+        r.findings.iter().all(|f| f.code != "PLUGIN_PROTOCOL"),
+        "progress spam must not fail with PLUGIN_PROTOCOL: {:?}",
+        r.findings
+    );
+    let timeout = r
+        .findings
+        .iter()
+        .find(|f| f.code == "PLUGIN_TIMEOUT" && f.command.as_deref() == Some("hung"))
+        .unwrap_or_else(|| panic!("expected PLUGIN_TIMEOUT, got {:?}", r.findings));
+    assert_eq!(timeout.details["timeoutS"], 2);
+    assert!(
+        elapsed >= Duration::from_millis(1800) && elapsed < Duration::from_secs(10),
+        "progress-spamming ui profile took {elapsed:?}"
+    );
+}
+
+#[test]
+fn ui_render_blocked_stdin_does_not_deadlock_host() {
+    let (_fixture_dir, fixture_path, _snap) = big_snapshot_fixture();
+    let script = r#"
+import { createInterface } from "node:readline";
+let seq = 0;
+const send = (t, f) => process.stdout.write(`${JSON.stringify({ v: 1, t, seq: ++seq, ...f })}\n`);
+setTimeout(() => process.exit(42), 15_000);
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const m = JSON.parse(line);
+  if (m.t === "start") {
+    send("call", { id: 1, method: "project.snapshot", params: { page: 0 } });
+    rl.close();
+    process.stdin.pause();
+  }
+});
+send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", plugin: { protocol: "1.0" }, kinds: [{ kind: "plugin.command", version: 1 }, { kind: "plugin.ui", version: 1 }], warm: true });
+"#;
+    let tmp = write_runtime_plugin(one_pane(), script, json!([{ "perm": "project:read" }]));
+    let opts = Options {
+        profile: Profile::Ui,
+        fixture: Some(fixture_path),
+        node: node(),
+        ..Options::new(tmp.path())
+    };
+    let started = Instant::now();
+    let r = fin_plugin_test::run(&opts).unwrap();
+    let elapsed = started.elapsed();
+    assert!(!r.ok);
+    assert!(
+        r.findings.iter().all(|f| f.code != "PLUGIN_PROTOCOL"),
+        "unexpected protocol finding: {:?}",
+        r.findings
+    );
+    let timeout = r
+        .findings
+        .iter()
+        .find(|f| f.code == "PLUGIN_TIMEOUT" && f.command.as_deref() == Some("hung"))
+        .unwrap_or_else(|| panic!("expected PLUGIN_TIMEOUT, got {:?}", r.findings));
+    assert_eq!(timeout.details["timeoutS"], 2);
+    assert!(
+        elapsed >= Duration::from_millis(1800) && elapsed < Duration::from_secs(10),
+        "blocked-stdin render outlasted timeout: {elapsed:?}"
+    );
+}
+
+#[test]
+fn ui_render_full_writer_queue_preserves_seq_on_cancel_grace() {
+    let (_fixture_dir, fixture_path, snap) = big_snapshot_fixture();
+    // Pauses stdin on `start`, fires 24 large `project.snapshot` calls (filling the OS pipe
+    // buffer and all 16 slots of the host writer queue so at least one reply expires at the 2 s
+    // deadline), then resumes reading at 2.3 s (inside the 2 s cancellation grace period).
+    // Reports every received `seq` via a valid `progress` frame when `cancel` arrives.
+    let script = r#"
+let buf = "";
+let seq = 0;
+let started = false;
+let jobId = "";
+const seenSeqs = [];
+const send = (t, f) => process.stdout.write(`${JSON.stringify({ v: 1, t, seq: ++seq, ...f })}\n`);
+setTimeout(() => process.exit(42), 15_000);
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  buf += chunk;
+  let nl;
+  while ((nl = buf.indexOf("\n")) !== -1) {
+    const line = buf.slice(0, nl);
+    buf = buf.slice(nl + 1);
+    if (!line) continue;
+    const m = JSON.parse(line);
+    seenSeqs.push(m.seq);
+    if (m.t === "start" && !started) {
+      started = true;
+      jobId = m.job.id;
+      process.stdin.pause();
+      for (let id = 1; id <= 24; id++) {
+        send("call", { id, method: "project.snapshot", params: { page: 0 } });
+      }
+      setTimeout(() => process.stdin.resume(), 2300);
+      return;
+    }
+    if (m.t === "cancel") {
+      send("progress", {
+        job: jobId,
+        done: seenSeqs.length,
+        total: seenSeqs.length,
+        unit: "items",
+        phase: `cancel:${seenSeqs.join(",")}`,
+      });
+      send("error", { job: jobId, error: { code: "CANCELLED", message: "cancelled" } });
+      send("ready", {});
+      return;
+    }
+  }
+});
+send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", plugin: { protocol: "1.0" }, kinds: [{ kind: "plugin.command", version: 1 }, { kind: "plugin.ui", version: 1 }], warm: true });
+"#;
+    let tmp = write_runtime_plugin(one_pane(), script, json!([{ "perm": "project:read" }]));
+
+    // 1. Direct FakeHost run verifies exact received `seq` continuity through queue expiry and
+    //    cancellation grace, and a clear `Ended::Timeout` outcome.
+    {
+        let plugin = load_plugin(tmp.path(), None, node().as_deref()).unwrap();
+        let work = TempDir::new().unwrap();
+        let dirs = RunDirs {
+            tmp: work.path().to_path_buf(),
+            data: None,
+            job: None,
+        };
+        let calls = Calls::new(plugin.manifest.permissions.clone(), snap.clone(), None);
+        let mut host = FakeHost::new(&plugin, dirs, calls);
+        let mut p = host.spawn(true).unwrap();
+        FakeHost::hello(&mut p).unwrap();
+        let started = Instant::now();
+        let job = Job {
+            command: "hung",
+            body: JobBody::UiRender {
+                render: UiRender {
+                    surface: "hung".into(),
+                    context: Map::new(),
+                    project: snap.project.id.clone(),
+                    branch: "main".into(),
+                },
+            },
+            submitted: Some(started),
+            timeout: Duration::from_secs(UI_RENDER_TIMEOUT_S.into()),
+            phase: "warm",
+            cancel: false,
+        };
+        let run = host.run(&mut p, &job);
+        let elapsed = started.elapsed();
+        p.kill();
+
+        assert_eq!(run.ended, Ended::Timeout, "expected timeout, got {run:?}");
+        let cancel_phase = run
+            .progress
+            .iter()
+            .filter_map(|(_, pr)| pr.phase.as_deref())
+            .find_map(|ph| ph.strip_prefix("cancel:"))
+            .unwrap_or_else(|| {
+                panic!(
+                    "worker did not report cancel during grace period: progress={:?}",
+                    run.progress
+                )
+            });
+        let seqs: Vec<u64> = cancel_phase
+            .split(',')
+            .map(|s| s.parse::<u64>().unwrap())
+            .collect();
+        assert!(
+            seqs.len() >= 18 && seqs.len() < 26,
+            "expected full writer queue to expire at least one reply before cancel, got seqs={seqs:?}"
+        );
+        let expected: Vec<u64> = (1..=seqs.len() as u64).collect();
+        assert_eq!(
+            seqs, expected,
+            "full writer queue expiry must not leave a gap in host seq"
+        );
+        assert!(
+            elapsed < Duration::from_secs(10),
+            "full-writer-queue run took {elapsed:?}"
+        );
+    }
+
+    // 2. End-to-end `Profile::Ui` run fails cleanly with `PLUGIN_TIMEOUT { timeoutS: 2 }`.
+    let opts = Options {
+        profile: Profile::Ui,
+        fixture: Some(fixture_path),
+        node: node(),
+        ..Options::new(tmp.path())
+    };
+    let started = Instant::now();
+    let r = fin_plugin_test::run(&opts).unwrap();
+    let elapsed = started.elapsed();
+    assert!(!r.ok);
+    assert!(
+        r.findings.iter().all(|f| f.code != "PLUGIN_PROTOCOL"),
+        "unexpected protocol finding: {:?}",
+        r.findings
+    );
+    let timeout = r
+        .findings
+        .iter()
+        .find(|f| f.code == "PLUGIN_TIMEOUT" && f.command.as_deref() == Some("hung"))
+        .unwrap_or_else(|| panic!("expected PLUGIN_TIMEOUT, got {:?}", r.findings));
+    assert_eq!(timeout.details["timeoutS"], 2);
+    assert!(
+        elapsed < Duration::from_secs(10),
+        "full-writer-queue ui profile took {elapsed:?}"
+    );
+}
