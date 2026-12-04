@@ -1,10 +1,13 @@
 // State documents (plan 8K Task 8, Decision 6; first-class spec §5.4): the last state a surface's
-// render answered, kept per surface, viewer and context. A key names the plugin version, the
-// surface, the **authority** the render ran under (`<class>.<rightsHash>.<generation>`,
-// `host/authority.ts`), the project, the branch and the digest of the render's context, so a
-// state made under one authority (an agent's) is never another's (a person's) answer, and a
-// declared dependency that changed misses. Kept in memory only (never persisted: a restart
-// renders again), at most `UI_STATES_KEPT`, least recently used first out; errors are never kept.
+// render answered, kept per surface and viewer for its latest context only. A key names the
+// plugin version, the surface and the digest of its declaration (`state` schema and `dependsOn`:
+// a developer plugin edited in place under one version misses), the **authority** the render ran
+// under (`<class>.<rightsHash>.<generation>`, `host/authority.ts`), the project, the branch and
+// the digest of the render's context, so a state made under one authority (an agent's) is never
+// another's (a person's), and a declared dependency that changed misses. A viewer keeps one
+// state: another context's replaces it (A, B, then A renders A again). Kept in memory only (never
+// persisted: a restart renders again), at most `UI_STATES_KEPT` viewers, least recently used
+// first out; errors are never kept.
 import { createHash } from "node:crypto";
 
 /** How many state documents the server keeps (each ≤ 64 KiB). */
@@ -29,12 +32,17 @@ export function contextDigest(context: Readonly<Record<string, unknown>>): strin
   return createHash("sha256").update(canonical(context)).digest("hex").slice(0, 32);
 }
 
+/** A surface declaration's digest: its `state` schema and `dependsOn`. */
+export const surfaceDigest = (s: { readonly state?: unknown; readonly dependsOn?: ReadonlyArray<string> | null }): string => contextDigest({ state: s.state ?? null, dependsOn: s.dependsOn ?? [] });
+
 /** What a state is kept under. */
 export interface UiStateKeyParts {
   /** `@publisher/name`. */
   readonly plugin: string;
   readonly version: string;
   readonly surface: string;
+  /** `surfaceDigest` of the surface's declaration now. */
+  readonly schema: string;
   /** The authority key the render runs under. */
   readonly authority: string;
   readonly project: string;
@@ -43,35 +51,47 @@ export interface UiStateKeyParts {
 }
 
 /** The viewer a render is paced for (Decision 6): one surface of one plugin version, under one authority, on one branch. */
-export const viewerKey = (p: UiStateKeyParts): string => JSON.stringify([p.plugin, p.version, p.surface, p.authority, p.project, p.branch]);
+export const viewerKey = (p: UiStateKeyParts): string => JSON.stringify([p.plugin, p.version, p.surface, p.schema, p.authority, p.project, p.branch]);
 
 /** The key of the state the viewer's render of `context` answers. */
 export const stateKey = (p: UiStateKeyParts, context: Readonly<Record<string, unknown>>): string => `${viewerKey(p)}#${contextDigest(context)}`;
 
-/** The kept state documents. */
+/** The viewer part of a state key (`stateKey`'s, before the context's digest). */
+const viewerOf = (key: string): string => key.slice(0, Math.max(0, key.lastIndexOf("#")));
+
+/** The kept state documents: one per viewer, its latest context's. */
 export interface UiStates {
-  /** The state kept under `key` (`undefined`: none), now the most recently used. */
+  /** The state kept under `key` (`undefined`: none, or its viewer's latest context is another), now the most recently used. */
   get(key: string): unknown;
   has(key: string): boolean;
+  /** Keeps `state` as `key`'s viewer's one state. */
   set(key: string, state: unknown): void;
+  /** Forgets `key`'s viewer's state unless it is `key`'s (a render of another context is asked). */
+  supersede(key: string): void;
   readonly size: () => number;
 }
 
 export function makeUiStates(keep = UI_STATES_KEPT): UiStates {
-  const kept = new Map<string, unknown>();
+  const kept = new Map<string, { readonly key: string; readonly state: unknown }>();
   return {
     get(key) {
-      if (!kept.has(key)) return undefined;
-      const v = kept.get(key);
-      kept.delete(key);
-      kept.set(key, v);
-      return v;
+      const viewer = viewerOf(key);
+      const e = kept.get(viewer);
+      if (e === undefined || e.key !== key) return undefined;
+      kept.delete(viewer);
+      kept.set(viewer, e);
+      return e.state;
     },
-    has: (key) => kept.has(key),
+    has: (key) => kept.get(viewerOf(key))?.key === key,
     set(key, state) {
-      kept.delete(key);
-      kept.set(key, state);
+      const viewer = viewerOf(key);
+      kept.delete(viewer);
+      kept.set(viewer, { key, state });
       while (kept.size > keep) kept.delete(kept.keys().next().value as string);
+    },
+    supersede(key) {
+      const viewer = viewerOf(key);
+      if (kept.get(viewer)?.key !== key) kept.delete(viewer);
     },
     size: () => kept.size,
   };

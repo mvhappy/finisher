@@ -37,6 +37,7 @@ import type { JobEngine } from "../../jobs/api.ts";
 import type { KindRegistry } from "../../jobs/kinds.ts";
 import { HOOK_KIND, pluginHookKind } from "../../jobs/kinds/plugin.hook.ts";
 import { pluginUiKind } from "../../jobs/kinds/plugin.ui.ts";
+import { makeUiDocuments, type UiDocuments, uiWorkerResult } from "../ui/documents.ts";
 import { makePluginHooks } from "./hooks.ts";
 import { RETIRE_GRACE_MS } from "../../jobs/warm-worker.ts";
 import type { PluginTables } from "../tables.ts";
@@ -400,7 +401,12 @@ export function makePluginHost(d: PluginHostDeps) {
     stopScope: (id, scope) => void Effect.runFork(stop(id, { scope, fail: crashLoopError(id, scope) })),
   });
 
+  /** Checked render documents, out of the jobs' rows (8K Task 8, `plugins/ui/documents.ts`). */
+  const uiDocuments = makeUiDocuments();
+
   const host = {
+    /** The checked documents of `plugin.ui` jobs, for `ui.render` to take. */
+    uiDocuments: uiDocuments as UiDocuments,
     /** Whether a library stage's enabler reaches its library (set by `handler-ctx.ts`): a stage's job is held at dispatch without it (`program.ts` `stageHeld`). */
     stageReach: undefined as EnablerReach | undefined,
     /**
@@ -431,6 +437,7 @@ export function makePluginHost(d: PluginHostDeps) {
         },
         onCall: calls.onCall,
         onStderr,
+        workerResult: uiWorkerResult(uiDocuments),
       });
       r.registerKind(pluginHookKind({ contextOf: (job, o) => host.contextOf(job, o), source: pluginHooks }));
       // 8K Task 8: a surface's render (`plugins/ui/render.ts`).

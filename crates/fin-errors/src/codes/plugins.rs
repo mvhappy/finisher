@@ -40,7 +40,8 @@ pub const CODES: &[Entry] = &[
     Entry::typed::<CopyleftNotAccepted>(F, Denied),
     Entry::typed::<ThirdPartyCodeNotAccepted>(F, Denied),
     // A plugin call or commit whose permission the job's rights (invoker ∩ grants) lack
-    // (8B Task 6; `details.perm`).
+    // (8B Task 6; `details.perm`). `{perm: jobs:submit, reason: surfaceJob}` (8K Task 8, fc U7):
+    // a surface's job submits no job.
     Entry::open(F, "PLUGIN_PERMISSION_DENIED", Denied),
     // Plugin egress (8B Task 8, spec §9.3): an origin the plugin was not approved for
     // (`details.origin`), a scheme other than HTTPS, a name or literal that is (or resolves to)

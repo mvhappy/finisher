@@ -58,7 +58,17 @@ afterAll(() => {
 });
 
 const origin = () => `https://${API}:${port}`;
-const hooks = () => egressTestHooks({ lookup: async (h) => (h === API ? ["127.0.0.1"] : []), allow: [{ host: API, address: "127.0.0.1" }], ca });
+/** The DNS lookups the egress made, in order. */
+const lookups: string[] = [];
+const hooks = () =>
+  egressTestHooks({
+    lookup: async (h) => {
+      lookups.push(h);
+      return h === API ? ["127.0.0.1"] : [];
+    },
+    allow: [{ host: API, address: "127.0.0.1" }],
+    ca,
+  });
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
@@ -97,6 +107,7 @@ const SURFACES = () => ({
   slow: { sleepMs: 5000, state: { rows: [] } },
   paced: { echo: true, sleepMs: 100 },
   net: { calls: fetches(`${origin()}/surface`) },
+  submits: { calls: [{ method: "job.submit", params: { kind: "plugin.analyze", params: { url: `${origin()}/child` } } }] },
 });
 
 /** The manifest's `contributes.ui`: a pane per probe surface, and `plain`, whose content is host context alone. */
@@ -110,6 +121,7 @@ const UI = {
       pane("slow", ROWS),
       pane("paced", TEXT, ["selection.count"]),
       pane("net", TEXT),
+      pane("submits", TEXT),
       pane("plain"),
     ],
   },
@@ -126,7 +138,7 @@ function placeProbe(full: string): void {
       hostApi: "^1.6.0",
       messages: "messages",
       locales: ["en"],
-      permissions: [{ perm: "project:read" }, { perm: "net", origins: [origin()] }],
+      permissions: [{ perm: "project:read" }, { perm: "net", origins: [origin()] }, { perm: "jobs:submit" }],
       preview: ["ui.surfaces"],
       requires: ["kind:commands", "kind:ui.surfaces", "field:preview"],
       contributes: { commands: [{ name: "search", title: "cmd.search", args: SEARCH_ARGS }], ui: UI },
@@ -150,7 +162,8 @@ interface Rig extends CommandRig {
 
 async function rig(): Promise<Rig> {
   received.length = 0;
-  const r = await commandRig({ id: ID, cleanups, grants: [{ perm: "project:read" }, { perm: "net", origins: [origin()] }], egressHooks: hooks(), place: placeProbe, setup: [] });
+  lookups.length = 0;
+  const r = await commandRig({ id: ID, cleanups, grants: [{ perm: "project:read" }, { perm: "net", origins: [origin()] }, { perm: "jobs:submit" }], egressHooks: hooks(), place: placeProbe, setup: [] });
   const events: UiRenderEvent[] = [];
   const ui = makeUiRender({
     host: r.host,
@@ -159,6 +172,7 @@ async function rig(): Promise<Rig> {
     installed: (id) => r.tables.installedFull(id),
     grants: (id) => r.tables.grants(id).map((g) => JSON.parse(g)),
     readUi: storedUi(r.serverData),
+    documents: r.host.uiDocuments,
     onRender: (e) => void events.push(e),
   });
   return Object.assign(r, {
@@ -254,13 +268,13 @@ describe("ui.render", () => {
     const agent: Principal = { kind: "agent", id: "01S0000000000000000000000S", scopes: ["project.read"], projects: "*", branches: "*", human: false };
     const branch = await Effect.runPromise(r.projects.resolveBranch(r.projectId, "main"));
     // What an agent's authority made for this surface and context (as `ui.state.set` under an agent would, Task 9).
-    const forAgent = r.ui.keyOf(agent, { plugin: ID, version: "1.0.0", surface: "takes", project: r.projectId, branch, context: { "selection.count": 1 } });
+    const forAgent = await Effect.runPromise(r.ui.keyOf(agent, { plugin: ID, surface: "takes", project: r.projectId, branch, context: { "selection.count": 1 } }));
     r.ui.states.set(forAgent, { rows: [{ title: "agent-only" }] });
     const person = await r.render("takes", { "selection.count": 1 });
     expect(stateOf(person)).toEqual({ rows: [{ title: "Take 1" }] });
     expect(r.uiJobs()).toHaveLength(1);
     // And the person's own document is keyed apart from the agent's.
-    const forPerson = r.ui.keyOf(LOCAL, { plugin: ID, version: "1.0.0", surface: "takes", project: r.projectId, branch, context: { "selection.count": 1 } });
+    const forPerson = await Effect.runPromise(r.ui.keyOf(LOCAL, { plugin: ID, surface: "takes", project: r.projectId, branch, context: { "selection.count": 1 } }));
     expect(forPerson).not.toEqual(forAgent);
     expect(r.ui.states.get(forAgent)).toEqual({ rows: [{ title: "agent-only" }] });
     expect(r.ui.states.get(forPerson)).toEqual({ rows: [{ title: "Take 1" }] });
@@ -299,7 +313,29 @@ describe("ui.render", () => {
       { error: "EGRESS_DENIED", reason: "surfaceJob" },
     ]);
     expect(received).toEqual([]);
+    // Refused before the name is looked up.
+    expect(lookups).toEqual([]);
     expect(r.host.egress.stats().get(ID)).toMatchObject({ denied: 3, completed: 0 });
+  });
+
+  test("render_job_submits_no_child: job.submit from a ui.render job is PLUGIN_PERMISSION_DENIED {reason: surfaceJob}, no child job (its net would be the plugin's)", async () => {
+    const r = await rig();
+    const replies = JSON.parse((stateOf(await r.render("submits")) as { text: string }).text) as unknown[];
+    expect(replies).toEqual([{ error: "PLUGIN_PERMISSION_DENIED", reason: "surfaceJob" }]);
+    expect(r.engine.list({ limit: 100 }).jobs.map((j) => j.kind)).toEqual(["plugin.ui"]);
+    expect(received).toEqual([]);
+  });
+
+  test("render_state_not_in_job_views: a render's document never enters its job's view, and an invalid one fails the job (U7)", async () => {
+    const r = await rig();
+    expect(stateOf(await r.render("takes", { "selection.count": 1 }))).toEqual({ rows: [{ title: "Take 1" }] });
+    const [ok1] = r.uiJobs();
+    expect(ok1!.state).toBe("succeeded");
+    expect(JSON.stringify(ok1)).not.toContain("Take 1");
+    expect(errorOf(await r.render("bad"))?.code).toBe("UI_STATE_INVALID");
+    const bad = r.uiJobs()[1]!;
+    expect(bad).toMatchObject({ state: "failed", error: { code: "UI_STATE_INVALID" } });
+    expect(bad.result ?? null).toBeNull();
   });
 
   test("pane_network_through_command: the pane's writes: false search command reaches the approved origin, its result returned, unconfirmed", async () => {
@@ -334,7 +370,7 @@ describe("plugin.ui through the server", () => {
     try {
       const tables = new PluginTables(control);
       tables.addPlugin({ id: ID, version: "1.0.0", source: "registry", treeHash: "t", dir: rel, kind: "code", enabled: true, state: "active", installedBy: "console:console", installedAt: 0 });
-      tables.setGrants(ID, "1.0.0", [JSON.stringify({ perm: "project:read" }), JSON.stringify({ perm: "net", origins: [origin()] })], "console:console", 0);
+      tables.setGrants(ID, "1.0.0", [JSON.stringify({ perm: "project:read" }), JSON.stringify({ perm: "net", origins: [origin()] }), JSON.stringify({ perm: "jobs:submit" })], "console:console", 0);
     } finally {
       await control.close();
     }
@@ -355,5 +391,7 @@ describe("plugin.ui through the server", () => {
     expect(code(await local.call("jobs.submit", { kind: "plugin.ui", params: { surface: "takes", context: {}, project: projectId, branch: "main" }, project: projectId }))).toBe("JOB_KIND_UNKNOWN");
     const jobs = ok<{ jobs: Array<{ kind: string; owner: { kind: string } }> }>(await local.call("jobs.list", { kind: "plugin.ui" })).jobs;
     expect(jobs.map((j) => j.owner.kind)).toEqual(["console"]);
+    // The document is the surface's alone: never in a job view (U7).
+    expect(JSON.stringify(ok(await local.call("jobs.get", { job: (jobs[0] as unknown as { id: string }).id })))).not.toContain("Take 1");
   }, 60_000);
 });
