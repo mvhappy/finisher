@@ -388,7 +388,7 @@ are stubbed per test, and anything about the process (exit codes, signals, what 
 start) stays in the spawned tests. The other 27 files that spawn a server per test are next, one
 per file.
 
-### 2026-12-04: seven more files run their server in-process (C(2), f-inproc-servers)
+### 2026-12-04: seven more files run their server in-process (C(1) continued, f-inproc-servers)
 
 **Problem.** The same cause as C(1), in the seven slowest of the other 27 files that spawn a
 server (median land-check wall time 32-104 s each). **Change.** `console-plugin`, `project-list`,
