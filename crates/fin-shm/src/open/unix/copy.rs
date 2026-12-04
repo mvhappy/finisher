@@ -60,7 +60,10 @@ pub(super) fn copy_across(
             }
         });
     if let Err(f) = done {
-        unlink_own(dfd, &tmp, temp_id);
+        // Test hooks: a cancelled copy stopped as a killed process stops, its temporary left.
+        if !(f.reason == Reason::Cancelled && crate::hooks::abandons_cancelled()) {
+            unlink_own(dfd, &tmp, temp_id);
+        }
         return Err(f);
     }
     sync_dir(dir);

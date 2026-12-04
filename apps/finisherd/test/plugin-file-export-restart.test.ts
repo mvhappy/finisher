@@ -21,7 +21,7 @@ import { FILE_KIND, type FileOutputCtx, fileKind } from "../src/jobs/kinds/plugi
 import { readExportRecord, recordExport } from "../src/media/destination.ts";
 import { sweepExportTemporaries } from "../src/media/export-sweep.ts";
 import { tempRecordOf } from "../src/media/exports-record.ts";
-import { ORIGINAL_FS, OriginalFs } from "../src/media/original-fs.ts";
+import { ORIGINAL_FS } from "../src/media/original-fs.ts";
 import { type ExportHooks, PLACED, type PlacedEntry } from "../src/plugins/files/export.ts";
 import { makeFileRun } from "../src/plugins/files/run.ts";
 import { LOCAL } from "../src/principal.ts";
@@ -38,10 +38,21 @@ const GRANTS: Permission[] = [{ perm: "project:read" }];
 const EXPORTS = "workspace/shared/exports/probe";
 
 const cleanups: Array<() => Promise<void> | void> = [];
-afterEach(async () => {
-  for (const c of cleanups.splice(0).reverse()) await c();
-  await closeColdRigs();
-});
+
+/**
+ * This test's cleanups, then the cold rigs': the project registry (in the rig's server data) is
+ * closed before that data is removed (Windows refuses to remove a file a handle holds; #942
+ * review round 7). Each runs even when one before it fails, so a failed test strands no rig for
+ * the next; the first failure is thrown after.
+ */
+async function finish(): Promise<void> {
+  const failures: unknown[] = [];
+  for (const c of cleanups.splice(0).reverse()) await Promise.resolve().then(c).catch((e: unknown) => failures.push(e));
+  await closeColdRigs().catch((e: unknown) => failures.push(e));
+  if (failures.length > 0) throw failures[0];
+}
+
+afterEach(finish);
 
 /** The probe's export of `names`, each `VTT`. */
 const files = (...names: string[]) => ({
@@ -65,7 +76,7 @@ interface Rig {
   jobDir(job: JobView): string;
   ls(rel: string): string[];
   /** The next server: the sweep, then an engine that recovers the job; answers the job's end. */
-  restart(job: JobView, opts?: { readonly manifest?: false; readonly afterSweep?: () => Promise<void>; readonly ownLimiter?: true }): Promise<{ end: JobView; swept: string[]; left: string[] }>;
+  restart(job: JobView, opts?: { readonly manifest?: false; readonly afterCrash?: () => Promise<void>; readonly afterSweep?: () => Promise<void> }): Promise<{ end: JobView; swept: string[]; left: string[] }>;
 }
 
 async function rig(): Promise<Rig> {
@@ -102,11 +113,9 @@ async function rig(): Promise<Rig> {
     ls: (rel) => (existsSync(join(dir, rel)) ? readdirSync(join(dir, rel)).sort() : []),
     async restart(job, opts = {}) {
       await crashColdRig(cold);
+      await opts.afterCrash?.();
       const left: string[] = [];
-      // `ownLimiter`: the sweep's next server is a new process, with a limiter of its own, so a
-      // call the stopped one still runs in this process (a copy asleep in its throttle) holds no
-      // place of it.
-      const swept = await sweepExportTemporaries(cold.serverData, () => false, { left: (p) => left.push(p), ...(opts.ownLimiter === true ? { fs: new OriginalFs() } : {}) });
+      const swept = await sweepExportTemporaries(cold.serverData, () => false, { left: (p) => left.push(p) });
       await opts.afterSweep?.();
       let again: ReturnType<typeof makeFileRun> | undefined;
       let ready!: (r: ReturnType<typeof makeFileRun>) => void;
@@ -169,14 +178,16 @@ const COPY_MS = 2500;
 /**
  * Starts an export of `subs.vtt` whose stage copy is throttled, and stops it once the copy made
  * its temporary and recorded its identity (`tempRecordOf`): the job and the temporary's path.
- * Every copy stays throttled until the caller's restart answered (`unthrottle`), or the test
+ * Every copy stays throttled until the caller's crash ended this one (`copyStopped`), or the test
  * ends: the record is written before the copy reads the throttle, so lifting it at once could let
- * this copy finish before the crash (#942 review round 5).
+ * this copy finish before the crash (#942 review round 5). A cancelled copy is left as a killed
+ * process leaves it (`commitAbandon`): its temporary where it is, no handle open (round 7).
  */
 async function midCopy(r: Rig): Promise<{ job: JobView; temp: string }> {
   const temps = join(r.cold.serverData, "media", "export-temps");
   testHooks!.commitThrottle(Math.ceil((VTT.length * 1000) / COPY_MS));
-  cleanups.push(unthrottle);
+  testHooks!.commitAbandon(true);
+  cleanups.push(unthrottle, () => testHooks!.commitAbandon(false));
   void r.start(files("subs.vtt"));
   const nonce = await until(() => (existsSync(temps) ? readdirSync(temps).find((n) => /^[0-9]+$/u.test(n)) : undefined), LONG / 4);
   const job = r.job();
@@ -188,6 +199,18 @@ async function midCopy(r: Rig): Promise<{ job: JobView; temp: string }> {
 
 /** Every later copy unthrottled (`midCopy`). */
 const unthrottle = () => testHooks!.commitThrottle(0);
+
+/**
+ * After the crash: the stopped copy wakes from its throttle, finds itself cancelled and stops as
+ * a killed process does (`midCopy`), so the next start finds its temporary with no handle on it,
+ * as after a real crash (Windows refuses to remove or replace a file another handle holds open,
+ * and the copy shares its temporary with no one). Later copies run unthrottled.
+ */
+const copyStopped = async (): Promise<void> => {
+  // wall-clock: the stopped copy sleeps out its throttle (COPY_MS) before its cancel check; nothing to wait on.
+  await sleep(COPY_MS + 500);
+  unthrottle();
+};
 
 const placed = (r: Rig, job: JobView): Record<string, PlacedEntry> => (JSON.parse(readFileSync(join(r.jobDir(job), PLACED), "utf8")) as { files: Record<string, PlacedEntry> }).files;
 
@@ -258,34 +281,35 @@ describe("a file export across a restart", () => {
       // A real copy, stopped while its temporary exists: the native move made it exclusively and
       // recorded its identity before writing (#942 review round 4).
       const { job, temp } = await midCopy(r);
-      const { end, swept } = await r.restart(job, { ownLimiter: true });
-      unthrottle();
+      const { end, swept } = await r.restart(job, { afterCrash: async () => {
+        await copyStopped();
+        expect(existsSync(temp)).toBe(true);
+      } });
       expect(swept).toContain(temp);
       expect(end).toMatchObject({ state: "succeeded" });
-      // The stopped copy wakes, fails (cancelled), and leaves nothing either.
-      // wall-clock: the stopped copy sleeps out its throttle (COPY_MS) before it fails; nothing to wait on.
-      await sleep(COPY_MS + 500);
       expect(r.ls(EXPORTS)).toEqual(["subs.vtt"]);
     },
     LONG,
   );
 
   test(
-    "a_temporary_replaced_after_the_crash_is_left_by_the_sweep_and_the_stopped_copy",
+    "a_temporary_replaced_after_the_crash_is_left_by_the_sweep",
     async () => {
       const r = await rig();
       const { job, temp } = await midCopy(r);
-      // Someone puts another file at the temporary's name (a new file, renamed over it).
-      writeFileSync(`${temp}.theirs`, "someone else's");
-      renameSync(`${temp}.theirs`, temp);
-      const theirs = idOf(temp);
-      const { end, swept, left } = await r.restart(job, { ownLimiter: true });
-      unthrottle();
+      let theirs = "";
+      const { end, swept, left } = await r.restart(job, {
+        afterCrash: async () => {
+          await copyStopped();
+          // Someone puts another file at the temporary's name (a new file, renamed over it).
+          writeFileSync(`${temp}.theirs`, "someone else's");
+          renameSync(`${temp}.theirs`, temp);
+          theirs = idOf(temp);
+        },
+      });
       expect(swept).not.toContain(temp);
       expect(left).toContain(temp);
       expect(end).toMatchObject({ state: "succeeded" });
-      // wall-clock: the stopped copy sleeps out its throttle (COPY_MS) before it fails; nothing to wait on.
-      await sleep(COPY_MS + 500);
       expect([idOf(temp), readFileSync(temp, "utf8")]).toEqual([theirs, "someone else's"]);
       expect(r.ls(EXPORTS)).toEqual([basename(temp), "subs.vtt"].sort());
     },
@@ -361,8 +385,7 @@ describe("a file export across a restart", () => {
           pending.filter((e) => e.path === record["b.vtt"]!.stage).map((e) => e.id),
           at,
         ).toEqual([record["b.vtt"]!.stagedId]);
-        await closeColdRigs();
-        for (const c of cleanups.splice(0).reverse()) await c();
+        await finish();
       }
     },
     LONG * 2,
@@ -392,8 +415,7 @@ describe("a file export across a restart", () => {
           pending.filter((e) => e.path === a).map((e) => e.id),
           at,
         ).toEqual([record["a.vtt"]!.stagedId]);
-        await closeColdRigs();
-        for (const c of cleanups.splice(0).reverse()) await c();
+        await finish();
       }
     },
     LONG * 2,
@@ -473,8 +495,7 @@ describe("a file export across a restart", () => {
           expect(r.ls(EXPORTS)).toEqual([]);
         }
         expect((await readExportRecord(r.cold.serverData)).filter((e) => e.job.startsWith(`${job.id}:late:`)), String(swapped)).toEqual([]);
-        await closeColdRigs();
-        for (const c of cleanups.splice(0).reverse()) await c();
+        await finish();
       }
     },
     LONG * 2,
@@ -487,7 +508,8 @@ describe("a file export across a restart", () => {
       // The stage's copy makes its temporary, records it, then its writes fail (a full disk): it
       // removes the temporary and answers `noSpace`. The temporary is gone (ENOENT), so its record
       // goes too (#942 review rounds 5-6); nothing is left in the destination.
-      testHooks!.commitFail(28);
+      // A full disk: ENOSPC (28) on Linux and macOS, ERROR_DISK_FULL (112) on Windows.
+      testHooks!.commitFail(process.platform === "win32" ? 112 : 28);
       cleanups.push(() => testHooks!.commitFail(0));
       const exit = await r.start(files("subs.vtt"));
       expect(Exit.isFailure(exit) ? (Exit.findErrorOption(exit) as { value?: FinError }).value?.details : undefined).toMatchObject({ reason: "space" });
@@ -525,8 +547,7 @@ describe("a file export across a restart", () => {
         await sweepExportTemporaries(r.cold.serverData, () => false);
         expect([idOf(a), readFileSync(a, "utf8")], at).toEqual([id, VTT]);
         expect(r.ls(EXPORTS), at).toEqual(["a.vtt", "b.vtt"]);
-        await closeColdRigs();
-        for (const c of cleanups.splice(0).reverse()) await c();
+        await finish();
       }
     },
     LONG * 2,
@@ -581,7 +602,12 @@ describe("a file export across a restart", () => {
     expect(BIRTH).toBe(true);
   });
 
-  test.skipIf(!BIRTH)(
+  // Not on Windows (#942 review round 7), where its case cannot happen: an NTFS file ID carries its
+  // MFT record's sequence number, which changes when the record is reused, so a new file never
+  // takes the placed file's identity; this test forges that, and NTFS tunnelling gives the copy
+  // written at the name within about 15 s the placed file's creation time too, so nothing would
+  // tell them apart but the identity it forged.
+  test.skipIf(!BIRTH || process.platform === "win32")(
     "rollback_never_removes_an_identical_copy_that_reused_the_placed_identity",
     async () => {
       const r = await rig();
@@ -659,8 +685,7 @@ describe("a file export across a restart", () => {
         expect(r.ls(EXPORTS), corrupt).toEqual(["a.vtt"]);
         expect(idOf(a), corrupt).toBe(mine);
         expect(readFileSync(join(r.cold.serverData, "media", "export-records", `${job.id}.json`), "utf8"), corrupt).toBe(bad);
-        await closeColdRigs();
-        for (const c of cleanups.splice(0).reverse()) await c();
+        await finish();
       }
     },
     LONG * 2,

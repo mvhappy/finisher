@@ -120,9 +120,11 @@
 // fails `EXPORT_DESTINATION {reason: record}` and keeps the record in the server's data
 // (`media/export-records/<job>.json`). Before anything may fail, a tried name holding its stage's
 // identity, birth time and checked bytes is reconciled as placed (a rename keeps them), so every
-// failure's undo reaches it. A residual (round 5): on a file system that tunnels creation times,
-// a crash between a rename and its record can leave the placed file with another birth time than
-// the stage's; it is not provably the export's then, so it is left and told to `d.log`. A re-run answers a placed file still of its identity and checked bytes. Ownership is
+// failure's undo reaches it. A file system that tunnels creation times (NTFS, FAT) gives a file
+// renamed into a name removed there within about 15 s the removed file's: fin-shm sets the moved
+// file's own back after the rename (round 7). A residual: a crash between the two, or a volume
+// that refuses the change, leaves the placed file with another birth time than the stage's; it is
+// not provably the export's then, so it is left and told to `d.log`. A re-run answers a placed file still of its identity and checked bytes. Ownership is
 // identity, never bytes alone: a file at a tried name with the checked bytes but another identity
 // (one that was there first, or a copy the crash left unrecorded) is not the export's, and is
 // never answered nor removed. A stage is continued only while it holds its recorded identity and

@@ -171,7 +171,10 @@ pub fn commit_output_nonced(
 /// both read from the handle moved or written once the move is made, never from the destination's
 /// path. A rename may change a file's creation time (NTFS and FAT tunnelling: a name removed from
 /// a folder within about 15 s hands its creation time on to the next file given that name there),
-/// so the birth is the moved file's own, read after the move (#942 review round 5).
+/// so the birth is the moved file's own, read after the move (#942 review round 5). On Windows a
+/// commit sets the moved file's creation time back to its own (the source's, or the copy's
+/// temporary's) after the rename, best effort (round 7): a move a crash leaves unrecorded then
+/// still holds the birth its stage recorded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Landed {
     pub id: (u64, u64),

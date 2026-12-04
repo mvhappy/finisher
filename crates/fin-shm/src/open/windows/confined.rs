@@ -361,6 +361,7 @@ fn commit_held(
     if !plan.copy {
         // The test hooks' link fallback stands for a volume that cannot take the move: a copy
         // across, as on another volume.
+        let before = super::super::birth_of(&src.file);
         let moved = if crate::hooks::link_fallback_forced() {
             Err(io::Error::from_raw_os_error(ERROR_NOT_SAME_DEVICE as i32))
         } else {
@@ -369,6 +370,7 @@ fn commit_held(
         match moved {
             Ok(()) => {
                 backstop(&src.file, &held.root_path, to)?;
+                super::keep_birth(&src.file, before);
                 let verdict = info(&src.file).and_then(|now| check_file(&now, cap));
                 if verdict.is_err() {
                     let _ = delete_now(&src.file);
@@ -414,6 +416,8 @@ fn commit_held(
             ));
         }
     }
+    // Its creation time, which its rename may change (tunnelling): set back after it.
+    let temp_birth = super::super::birth_of(&out);
     // Its identity recorded before anything is written (`TempName::record`).
     if let Err(f) = info(&out).and_then(|f| record_temp(plan, f.id, &out).map_err(Fail::io)) {
         return Err(with_removal(
@@ -439,6 +443,10 @@ fn commit_held(
                 .map_err(|e| step("moving the temporary into place", move_refusal(e, plan)))
         });
     if let Err(f) = done {
+        // Test hooks: a cancelled copy stopped as a killed process stops, its temporary left.
+        if f.reason == Reason::Cancelled && crate::hooks::abandons_cancelled() {
+            return Err(f);
+        }
         return Err(with_removal(
             f,
             &out,
@@ -447,6 +455,7 @@ fn commit_held(
         ));
     }
     backstop(&out, &held.root_path, to)?;
+    super::keep_birth(&out, temp_birth);
     // Its birth from the handle written, after its move (#942 review round 5: tunnelling).
     let landed = Landed::of(id, &out);
     drop(out);

@@ -8,7 +8,7 @@ import { hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { pluginFileRemove, sweepExportTemps } from "@finisher/fin-node";
 import { dropExports, type ExportRecordEntry, readExportRecord, tempRecordOf } from "./exports-record.ts";
-import { ORIGINAL_FS, type OriginalFs, readDeadlineFor } from "./original-fs.ts";
+import { ORIGINAL_FS, readDeadlineFor } from "./original-fs.ts";
 
 const errno = (e: unknown): unknown => (e as { code?: unknown }).code;
 
@@ -28,8 +28,6 @@ export interface SweepSeams {
   removing?(dir: string): void | Promise<void>;
   /** Told each file a recorded removal left because another file is there (`pluginFileRemove`'s `other`). */
   left?(path: string): void;
-  /** The limiter its calls run under (default `ORIGINAL_FS`): a test's next server, whose process has a fresh one. */
-  readonly fs?: Pick<OriginalFs, "call">;
 }
 
 /**
@@ -61,7 +59,6 @@ export async function sweepExportTemporaries(serverData: string, alive: (pid: nu
   const seen = new Set<string>();
   const here = hostname();
   const settled = new Set<ExportRecordEntry>();
-  const fs = seams.fs ?? ORIGINAL_FS;
   for (const entry of await readExportRecord(serverData)) {
     const { path, host, pid, root, rootId, nonce, id } = entry;
     const key = `${pid}:${path}:${root ?? ""}:${rootId ?? ""}:${nonce ?? ""}:${id ?? ""}`;
@@ -78,7 +75,7 @@ export async function sweepExportTemporaries(serverData: string, alive: (pid: nu
         if (m === null) continue;
         const temp = join(dir, `.${basename(path)}.fin-shm-${pid}-${nonce}.tmp`);
         const birth = m[2] === undefined ? {} : { birth: m[2] };
-        const r = await fs.call(dir, () => pluginFileRemove(root, rootId, temp, m[1]!, birth), { kind: "read" });
+        const r = await ORIGINAL_FS.call(dir, () => pluginFileRemove(root, rootId, temp, m[1]!, birth), { kind: "read" });
         if (r === "removed") removed.push(temp);
         if (r === "other") seams.left?.(temp);
         // Gone, as renamed to `path` by a move that stopped before its caller recorded it (#942
@@ -87,7 +84,7 @@ export async function sweepExportTemporaries(serverData: string, alive: (pid: nu
         // file with this content.
         if (r !== "other" && entry.bytes !== undefined && entry.blake3 !== undefined) {
           const evidence = { bytes: entry.bytes, blake3: entry.blake3, ...birth };
-          const landed = await fs.call(dir, () => pluginFileRemove(root, rootId, path, m[1]!, evidence), { kind: "read", deadlineMs: readDeadlineFor(entry.bytes) });
+          const landed = await ORIGINAL_FS.call(dir, () => pluginFileRemove(root, rootId, path, m[1]!, evidence), { kind: "read", deadlineMs: readDeadlineFor(entry.bytes) });
           if (landed === "removed") removed.push(path);
         }
         await rm(at, { force: true });
@@ -99,7 +96,7 @@ export async function sweepExportTemporaries(serverData: string, alive: (pid: nu
         // A whole-file read (the hash), under a read's deadline for its size (#942 review round 4).
         // Never by identity alone (an identity is reused once its file is gone): no content recorded, nothing removed.
         const evidence = { bytes: entry.bytes!, blake3: entry.blake3!, ...(entry.birth === undefined ? {} : { birth: entry.birth }) };
-        const r = entry.bytes === undefined || entry.blake3 === undefined ? "other" : await fs.call(dir, () => pluginFileRemove(root, rootId, path, id, evidence), { kind: "read", deadlineMs: readDeadlineFor(entry.bytes) });
+        const r = entry.bytes === undefined || entry.blake3 === undefined ? "other" : await ORIGINAL_FS.call(dir, () => pluginFileRemove(root, rootId, path, id, evidence), { kind: "read", deadlineMs: readDeadlineFor(entry.bytes) });
         if (r === "removed") removed.push(path);
         if (r === "other") seams.left?.(path);
         settled.add(entry);
@@ -107,7 +104,7 @@ export async function sweepExportTemporaries(serverData: string, alive: (pid: nu
       }
       const opts = root === undefined ? undefined : { confineRoot: root, ...(rootId === undefined ? {} : { confineRootId: rootId }) };
       // The destination's folder is the user's (a share, a NAS): under the shared limiter (#218).
-      const swept = await fs.call(dir, () => sweepExportTemps(path, pid, opts));
+      const swept = await ORIGINAL_FS.call(dir, () => sweepExportTemps(path, pid, opts));
       removed.push(...swept);
     } catch {
       // Gone, refused (a link on the way, a changed root), or not ours to remove: left, and listed by Task 23's residual.

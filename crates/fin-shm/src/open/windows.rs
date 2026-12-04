@@ -31,6 +31,7 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::fs::FileTimesExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Component, Path, Prefix};
 
@@ -43,8 +44,8 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DEVICE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
     FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TYPE_DISK,
-    GetFileInformationByHandle, GetFileType, GetFinalPathNameByHandleW, MOVEFILE_WRITE_THROUGH,
-    MoveFileExW, OPEN_EXISTING,
+    FILE_WRITE_ATTRIBUTES, GetFileInformationByHandle, GetFileType, GetFinalPathNameByHandleW,
+    MOVEFILE_WRITE_THROUGH, MoveFileExW, OPEN_EXISTING, ReOpenFile,
 };
 
 use super::{Landed, Mode, Opened, Plan, copy_exact, record_temp, temp_name};
@@ -471,6 +472,36 @@ fn move_fail(e: io::Error) -> Fail {
 
 pub(crate) use confined::{remove as remove_confined, remove_matching};
 
+/// Sets the creation time of the file behind `file` back to `birth`, its own from before a rename
+/// (#942 review round 7): NTFS and FAT tunnelling give a file moved into a name removed from the
+/// same folder within about 15 s the removed file's creation time, and a move a crash left
+/// unrecorded is then no longer provably the one its stage recorded. Through a handle reopened
+/// for `FILE_WRITE_ATTRIBUTES` alone (the moved handle may lack it; attributes are not
+/// share-checked). Best effort: the birth a move answers is read after it either way.
+fn keep_birth(file: &File, birth: Option<u128>) {
+    let Some(b) = birth else { return };
+    if super::birth_of(file) == Some(b) {
+        return;
+    }
+    let Ok(ns) = u64::try_from(b) else { return };
+    let created = std::time::UNIX_EPOCH + std::time::Duration::from_nanos(ns);
+    // SAFETY: `file` is an open handle for the call; the result is checked before it is owned.
+    let h = unsafe {
+        ReOpenFile(
+            file.as_raw_handle() as HANDLE,
+            FILE_WRITE_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            0,
+        )
+    };
+    if h.is_null() || h == INVALID_HANDLE_VALUE {
+        return;
+    }
+    // SAFETY: `h` is a new, valid handle no one else owns.
+    let attrs = unsafe { File::from_raw_handle(h as _) };
+    let _ = attrs.set_times(std::fs::FileTimes::new().set_created(created));
+}
+
 /// The move (`commit::commit`): answers the identity of the file now at `to`, from its handle, and
 /// its birth from that handle after the move where one is held (an unconfined copy is renamed by
 /// its path: none).
@@ -479,8 +510,10 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<L
         return confined::commit(src, root, to, cap, plan);
     }
     if !plan.copy {
+        let before = super::birth_of(&src.file);
         match rename_handle(&src.file, to, plan.replace) {
             Ok(()) => {
+                keep_birth(&src.file, before);
                 // No other handle can write it (no `FILE_SHARE_WRITE`), but a hard link may
                 // have been made since the checks.
                 let verdict = info(&src.file).and_then(|now| check_file(&now, cap));
@@ -523,7 +556,10 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<L
         }
     });
     if let Err(f) = done {
-        let _ = std::fs::remove_file(&tmp);
+        // Test hooks: a cancelled copy stopped as a killed process stops, its temporary left.
+        if !(f.reason == Reason::Cancelled && crate::hooks::abandons_cancelled()) {
+            let _ = std::fs::remove_file(&tmp);
+        }
         return Err(f);
     }
     if !plan.keep_source {

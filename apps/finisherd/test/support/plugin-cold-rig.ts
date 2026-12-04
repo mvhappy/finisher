@@ -106,8 +106,11 @@ export function recipe(fingerprint: string, params: Record<string, unknown>, mod
 export const writes = (text = TRANSCRIPT, extra: Record<string, unknown> = {}) => ({ text, blake3: blake3Hex(Buffer.from(text)), ...extra });
 
 const cleanups: Array<() => Promise<void> | void> = [];
+/** Closes every rig, each even when one before it fails (none is stranded for a later test); then throws the first failure. */
 export async function closeColdRigs(): Promise<void> {
-  for (const c of cleanups.splice(0).reverse()) await c();
+  const failures: unknown[] = [];
+  for (const c of cleanups.splice(0).reverse()) await Promise.resolve().then(c).catch((e: unknown) => failures.push(e));
+  if (failures.length > 0) throw failures[0];
 }
 
 export async function coldRig(opts: RigOptions = {}): Promise<ColdRig> {
