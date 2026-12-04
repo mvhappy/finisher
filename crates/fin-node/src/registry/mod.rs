@@ -489,6 +489,12 @@ fn resolve(
             custom.yanked = yanked;
             Ok((
                 PlanInput::Registry(Box::new(fin_registry::target::VerifiedTarget {
+                    // Test hooks only: the root of the registry added under the id now.
+                    root_sha256: fin_registry::registry::Registry::added_root(
+                        inner.store.base(),
+                        &registry_id,
+                    )
+                    .unwrap_or_default(),
                     registry_id,
                     archive: archive.into(),
                     length: d.length,

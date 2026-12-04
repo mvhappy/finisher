@@ -238,9 +238,9 @@
     {
       "path": "crates/fin-plugin-api/src/provenance.rs",
       "rule": "P2",
-      "sites": 1,
+      "sites": 2,
       "row": "licence",
-      "why": "bundled licences (and their models') are held to the strict rules"
+      "why": "bundled licences (and their models') are held to the strict rules; a copyleft or unknown codec backend comes only from a registry (pl §10.1)"
     },
     {
       "path": "crates/fin-plugin-api/src/provenance.rs",
@@ -332,6 +332,13 @@
       "sites": 6,
       "row": "whatItIs",
       "why": "PlanInput's defining file: a registry target is staged and recorded from its registry, a bundled tree from the app's folder"
+    },
+    {
+      "path": "crates/fin-registry/src/plan/mod.rs",
+      "rule": "P2",
+      "sites": 1,
+      "row": "licence",
+      "why": "a copyleft or unknown codec backend from a registry needs one the owner added (pl §10.1, 8H Task 27)"
     },
     {
       "path": "crates/fin-node/src/registry/provenance.rs",

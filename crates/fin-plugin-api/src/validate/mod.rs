@@ -17,6 +17,8 @@
 //!   licence gate's list;
 //! - `analyzers`: the analyzer contributions, whenever listed (8C Task 4);
 //! - `slots`: the slot contributions, whenever listed (8H Task 11): names, unique, byte cap, schema;
+//! - `codecs`: the codec backends, whenever listed (8H Task 27): ids, capabilities, `mux`
+//!   refused, `media:file` for demuxing, the seek cost and each backend's licence;
 //! - [`customise`]: `settings`, `profiles` and `suggestions` once consumed (8I Task 2): the
 //!   settings' types, bounds, scopes and worst-case size, the fragments' kernel keys and aliases;
 //! - [`media`]: `effects`, `transitions`, `generators` and `luts` once consumed (plan 8H Task 2):
@@ -34,10 +36,12 @@
 
 mod agent_content;
 mod analyzers;
+mod codecs;
 mod command_text;
 pub mod compat;
 mod content;
 mod customise;
+pub mod duplicates;
 mod file_commands;
 mod files;
 pub(crate) mod host_api;
@@ -245,6 +249,13 @@ pub fn validate(
             "the manifest starts with a byte-order mark",
         )]);
     }
+    if let Some(path) = duplicates::first_duplicate(text) {
+        return Err(vec![Invalid::manifest(
+            &path,
+            "duplicateKey",
+            format!("the manifest has the key at {path} twice"),
+        )]);
+    }
     // A missing feature beats a schema error (#742): what an older host cannot parse may be a
     // field it lacks, so the manifest's own `hostApi` and `requires` answer first. A manifest
     // that parses is checked as before (`kind`'s `PLUGIN_HOST_API` among the others).
@@ -280,6 +291,7 @@ pub fn validate(
     customise::check(&manifest, ctx, &mut out);
     analyzers::check(&manifest, &mut out);
     slots::check(&manifest, &mut out);
+    codecs::check(&manifest, ctx, &mut out);
     ui::check(&manifest, files, ctx, &mut out);
     if out.is_empty() {
         Ok(manifest)

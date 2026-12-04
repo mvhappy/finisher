@@ -9,7 +9,13 @@
 //!
 //! An entry declares a **bare** kind (`[a-z][A-Za-z0-9]{0,63}`); the project stores the
 //! qualified `@publisher/name:kind` ([`qualified_kind`]).
+//!
+//! `codecBackends` (pl §10.1, plan 8H Task 27) is a top-level [`Contributes`] key of its own,
+//! typed here ([`CodecBackendContribution`]).
+//!
+//! [`Contributes`]: crate::manifest::Contributes
 
+mod codecs;
 mod effects;
 mod generators;
 mod luts;
@@ -21,6 +27,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use codecs::{
+    CodecBackendCaps, CodecBackendContribution, CodecChroma, MAX_BIT_DEPTH, SeekCost,
+};
 pub use effects::{EffectBounds, EffectContribution};
 pub use generators::GeneratorContribution;
 pub use luts::LutContribution;

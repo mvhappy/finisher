@@ -2331,12 +2331,14 @@ export interface ControlDbTooNew {
 }
 /**
  * `COPYLEFT_NOT_ACCEPTED` (8A Task 9b): a plan approved without accepting its copyleft
- * licence (`spdx`).
+ * licence (`spdx`): the manifest's own, or (plan 8H Task 27) the codec `backend` whose licence
+ * made the plan copyleft.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "CopyleftNotAccepted".
  */
 export interface CopyleftNotAccepted {
+  backend?: string | null;
   spdx: string;
 }
 /**
@@ -9994,6 +9996,7 @@ export const ControlDbTooNewSchema = Schema.Struct({
 });
 export const controlDbTooNewMatches: Same<typeof ControlDbTooNewSchema.Type, ControlDbTooNew> = true;
 export const CopyleftNotAcceptedSchema = Schema.Struct({
+  backend: Schema.optionalKey(Schema.NullOr(Schema.String)),
   spdx: Schema.String,
 });
 export const copyleftNotAcceptedMatches: Same<typeof CopyleftNotAcceptedSchema.Type, CopyleftNotAccepted> = true;

@@ -4325,6 +4325,106 @@
       "type": "string",
       "x-fin-class": "meta"
     },
+    "CodecBackendCaps": {
+      "additionalProperties": false,
+      "description": "What one codec a backend decodes or encodes covers.",
+      "properties": {
+        "bitDepths": {
+          "description": "Bits per sample, 1 to 16, at least one.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "chroma": {
+          "description": "At least one.",
+          "items": {
+            "$ref": "#/$defs/CodecChroma"
+          },
+          "type": "array"
+        },
+        "codec": {
+          "description": "The codec, `[a-z][A-Za-z0-9]{0,31}` (`h264`, `vp9`, `proRes`, `opus`).",
+          "type": "string"
+        },
+        "profiles": {
+          "default": [],
+          "description": "The codec's profiles it covers, as the codec names them; empty: every profile.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "codec",
+        "bitDepths",
+        "chroma"
+      ],
+      "type": "object"
+    },
+    "CodecBackendContribution": {
+      "additionalProperties": false,
+      "description": "A codec backend: what it decodes, encodes and demuxes, how it ranks among backends that\ncan do the same, and its own licence. Templates ask for capabilities, never backends\n(media §9.2).",
+      "properties": {
+        "bitExact": {
+          "default": false,
+          "description": "Whether its decoded frames are bit-exact (the conformance profile checks it at T3).",
+          "type": "boolean"
+        },
+        "decode": {
+          "items": {
+            "$ref": "#/$defs/CodecBackendCaps"
+          },
+          "type": "array"
+        },
+        "demux": {
+          "description": "Containers it demuxes (`mp4`, `webm`), each `[a-z][a-z0-9]{0,15}`; needs `media:file`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "encode": {
+          "items": {
+            "$ref": "#/$defs/CodecBackendCaps"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "`[a-z][a-z0-9-]{0,31}`, unique in the plugin.",
+          "type": "string"
+        },
+        "licence": {
+          "description": "The backend's own SPDX expression, classed by its worst term: a copyleft or unknown one\nneeds the copyleft acknowledgement and a registry the owner added.",
+          "type": "string"
+        },
+        "priority": {
+          "default": 0,
+          "description": "Higher first among backends with the same capability.",
+          "format": "int16",
+          "maximum": 32767,
+          "minimum": -32768,
+          "type": "integer"
+        },
+        "seekCost": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/SeekCost"
+            }
+          ],
+          "description": "Required when it decodes or demuxes."
+        }
+      },
+      "required": [
+        "id",
+        "licence"
+      ],
+      "type": "object"
+    },
     "CodecCaps": {
       "description": "One codec (and profile and bit depth, when the row is about one) on this machine.",
       "properties": {
@@ -4367,6 +4467,16 @@
         "backends"
       ],
       "type": "object"
+    },
+    "CodecChroma": {
+      "description": "Chroma subsampling, as the capability report names it (`fin-media` `Chroma`).",
+      "enum": [
+        "mono",
+        "yuv420",
+        "yuv422",
+        "yuv444"
+      ],
+      "type": "string"
     },
     "CodecDirection": {
       "description": "Which way a backend serves a codec.",
@@ -5196,6 +5306,14 @@
           "default": [],
           "items": {
             "$ref": "#/$defs/CaptionStyleContribution"
+          },
+          "type": "array"
+        },
+        "codecBackends": {
+          "default": [],
+          "description": "Codec backends, once the host announces `kind:codecBackends` (8H Task 31).",
+          "items": {
+            "$ref": "#/$defs/CodecBackendContribution"
           },
           "type": "array"
         },
@@ -22638,6 +22756,27 @@
       ],
       "type": "string"
     },
+    "PlanBackendLicence": {
+      "additionalProperties": false,
+      "description": "A codec backend's licence, classed by its worst term (`classify_worst`).",
+      "properties": {
+        "class": {
+          "$ref": "#/$defs/LicenceClass"
+        },
+        "id": {
+          "type": "string"
+        },
+        "spdx": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "spdx",
+        "class"
+      ],
+      "type": "object"
+    },
     "PlanCrop": {
       "description": "A layer's crop, resolved at the plan's time: fractions of the item's size cut from each\nside, each in `[0, 1]`, every field present.",
       "properties": {
@@ -22668,7 +22807,15 @@
     },
     "PlanLicence": {
       "additionalProperties": false,
+      "description": "The manifest's licence, and its codec backends' own (plan 8H Task 27). `class` is the\nmanifest's, raised to `copyleft` when a backend's licence is held to the copyleft rules\n(`fin_plugin_api::licence::codec_needs_copyleft_rules`), so approving needs the copyleft\nacknowledgement.",
       "properties": {
+        "backends": {
+          "description": "Each codec backend's licence, in manifest order; absent when there is none.",
+          "items": {
+            "$ref": "#/$defs/PlanBackendLicence"
+          },
+          "type": "array"
+        },
         "class": {
           "$ref": "#/$defs/LicenceClass"
         },
@@ -22857,6 +23004,10 @@
         },
         "registryId": {
           "type": "string"
+        },
+        "registryRootSha256": {
+          "description": "The pinned root (SHA-256) of the registry a plan with a copyleft codec backend came\nfrom (plan 8H Task 27): the commit installs only while that same registry is added under\n`registryId`, not one removed since or another added under the id. Absent otherwise.",
+          "type": "string"
         }
       },
       "required": [
@@ -22957,7 +23108,7 @@
     },
     "PlanWarning": {
       "additionalProperties": false,
-      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running), `previewApi\n{kinds}` (the preview contribution kinds it contributes, which the host may change in a\nminor, fc §3.14), `lowContrast {theme, roles, pairs}` (a theme whose resolved tokens fall\nbelow WCAG AA, fc §5.6; `pairs` lists each failing `{role, against, ratio, required}`),\n`uiOnlySole {command}` (a `ui`-only command when the manifest exposes no\nanalyzer, slot or agent-callable read command, fc §5.15), `blockingHooks {handlers}` (each\nhandler that can refuse an action, `[{event, handler, onTimeout}]`, with the policy a failure\nfollows: `block` or `allow`, fc §4.6, §9) and `addsAgentContext {events}` (the events whose\nhandlers may answer `context`, which the host puts in front of an agent, fc §6.3).",
+      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx, class, backends?}` (`backends`: the codec\nbackends held to the copyleft rules, each `{id, spdx, class}`, 8H Task 27), `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running), `previewApi\n{kinds}` (the preview contribution kinds it contributes, which the host may change in a\nminor, fc §3.14), `lowContrast {theme, roles, pairs}` (a theme whose resolved tokens fall\nbelow WCAG AA, fc §5.6; `pairs` lists each failing `{role, against, ratio, required}`),\n`uiOnlySole {command}` (a `ui`-only command when the manifest exposes no\nanalyzer, slot or agent-callable read command, fc §5.15), `blockingHooks {handlers}` (each\nhandler that can refuse an action, `[{event, handler, onTimeout}]`, with the policy a failure\nfollows: `block` or `allow`, fc §4.6, §9) and `addsAgentContext {events}` (the events whose\nhandlers may answer `context`, which the host puts in front of an agent, fc §6.3).",
       "properties": {
         "code": {
           "type": "string"
@@ -29796,6 +29947,26 @@
         {
           "const": "raw",
           "description": "The plugin receives the secret's value.",
+          "type": "string"
+        }
+      ]
+    },
+    "SeekCost": {
+      "description": "How far a seek may have to decode, which the `codec` conformance profile holds the backend\nto (media §13.5).",
+      "oneOf": [
+        {
+          "const": "frame",
+          "description": "Any frame decodes on its own (intra-only codecs).",
+          "type": "string"
+        },
+        {
+          "const": "keyframe",
+          "description": "From the nearest earlier key frame.",
+          "type": "string"
+        },
+        {
+          "const": "stream",
+          "description": "From the start of the stream.",
           "type": "string"
         }
       ]
