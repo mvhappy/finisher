@@ -13,12 +13,15 @@ Land #870 (Windows media worker in the AppContainer cannot open its job's files;
   red rows there are not #870's (orch routes them to b under #228).
 - Land: try 2 (l3-land-870b, c3d49f58c) died 15:00 CET in rust tests: host OOM on t3code
   (kernel killed fin-probe worker_memory + a claude process; land-check SIGTERM), not #870.
-  Try 3 (870c) refused at disk (34 GB < 45); removed l3-870 target dir. Try 4: unit l3-land-870d
-  (log ~/.cache/l3-land-870d.log).
+  Try 3 refused at disk (removed l3-870 target dir). Try 4 OOM-killed like try 2: cause is
+  fin-probe worker_memory tests running side by side under nextest (SERIAL mutex is in-process);
+  fixed by a nextest test-group in .config/nextest.toml. Try 5 refused at disk; try 6
+  timed out at 150m in vitest (rust tests green incl. worker_memory). Try 7 with
+  LAND_CHECK_TIMEOUT=4h: unit l3-land-870g (log ~/.cache/l3-land-870g.log).
 - Child threads: none running (the Codex review child finished). Filed #1111 (gc flake).
 
 ## Next step
-1. Wait for l3-land-870d to end (`systemctl --user is-active l3-land-870d`); don't move the branch
+1. Wait for l3-land-870g to end (`systemctl --user is-active l3-land-870g`); don't move the branch
    meanwhile. If red on a test
    outside this diff that passes alone: merge origin/sp4c-edit-breadth, resubmit
    (`land submit --lane l3 --task 870`, in a detached unit: it outlives a 30-min tool limit).
@@ -29,7 +32,7 @@ Land #870 (Windows media worker in the AppContainer cannot open its job's files;
    final report to orch (merges, closed/new issues, open).
 
 ## Blockers/questions
-- None. Land check is gated on the host heavy lock (other lanes' builds).
+- None. #1111 fix (signals instead of sleeps in the test) waits as a patch for its own branch.
 
 ## Last verification
 - Merged head (pre-c3d49f58c integration merge, 7badd350c): `pnpm gates` 66/66 incl cargo deny;
