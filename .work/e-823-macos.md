@@ -5,7 +5,7 @@
 
 ## Status
 - Done (macOS): 7d70e2e12 verified on a real M4 Mac (#823 comment 22358): self_sandbox_macos 11/11 on hardware and with FIN_TEST_MAC_VM=1.
-- Done (all OSes): row 6 mixDigest equal on Windows, macOS and Linux (f4636d18…, comments 11371, 11430).
+- Done (all OSes): row 6 mixDigest equal on Windows, macOS and Linux (f4636d18…, comments 11371, 11430, 22443). To do in this branch: media_render_a1.rs `mix_digest_equal_for_pcm_sources` pins only LINUX_X86_64 and its doc says "Task 22 records it on the other OSes"; record that macOS arm64 and Windows x64 give the same value (one pin for all three).
 - Earlier results, don't redo: macOS rows 0, 2, 3, 5, 6 (Mac side), 8, 9 (11371, row 8 fixed by ca5c31f5c); Windows rows (11430); Linux rows 0, 2 (21715), 1, 3, 5, 6, 7, 8 (11899, 11920).
 - Row 1 at d63d8ef60 on the Mac: full suites running under heavy (cargo test --workspace, pnpm test, gates, e2e) with FIN_REQUIRE_SERVER=1 FIN_REQUIRE_PLATFORM_CODECS=1. Logs: path in the relaunch message.
 - Row 6 harness for the Mac side is written (path in the relaunch message): clips-only 10 s 1920x1080 project, av1-web + master-16x9-1080p + social-9x16-1080p, each T5-checked with reference_render --export and kept with its aside-<name>/ and report.
