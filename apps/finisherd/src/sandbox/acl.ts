@@ -118,31 +118,42 @@ export function parseGetfacl(text: string, gid: number | undefined): AclEntry[] 
   return out;
 }
 
-type Exec = (cmd: string, args: readonly string[]) => string | undefined;
+/** A command's output, else `undefined`; `failed`, when given, hears why (an errno code, or `exit <n>`). */
+type Exec = (cmd: string, args: readonly string[], failed?: (why: string) => void) => string | undefined;
 /** A path's own macOS node and ACL as read (fin-node's `pathAcl`); throws when it cannot be read. */
 type ReadMacAcl = (p: string) => PathAclRead;
 /** `execFileSync` with the options `exec` passes (a seam for tests). */
 export type ExecSync = (cmd: string, args: readonly string[], opts: { encoding: "utf8"; timeout: number; stdio: ["ignore", "pipe", "ignore"]; maxBuffer: number }) => string;
-/** Each try's limit: a second, longer one only after a run the host stalled or could not start. */
-export const EXEC_TIMEOUTS_MS = [5_000, 20_000] as const;
-/** Failures of the host, not of the command: timed out (`ETIMEDOUT`), or no process, memory or descriptor to start it. */
-const TRANSIENT = new Set(["ETIMEDOUT", "EAGAIN", "ENOMEM", "EMFILE", "ENFILE"]);
+/** Each try's limit. The runs block the event loop, so a second try is no longer than the first. */
+export const EXEC_TIMEOUT_MS = 5_000;
+/** The pause before trying again a run that could not start: an immediate try meets the same limit. */
+export const EXEC_RESPAWN_PAUSE_MS = 200;
+/** A run that stalled (`ETIMEDOUT`: a loaded host, or a command stuck on a mount) is tried again at once. */
+const STALLED = "ETIMEDOUT";
+/** A run that found no process, memory or descriptor to start is tried again after a pause. */
+const UNSTARTED = new Set(["EAGAIN", "ENOMEM", "EMFILE", "ENFILE"]);
+const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 /**
  * A command's output, else `undefined`. A loaded host may stall `getfacl` past its limit or fail to
  * start it, which read as an unreadable ACL and refused a trusted CLI (agent-claude-auto under a
- * loaded presubmit): such a run is tried once more, longer. A command that ran and failed, or is
- * missing, is not; and a second failure still answers `undefined`, which refuses.
+ * loaded presubmit): such a run is tried once more. A command that ran and failed, or is missing,
+ * is not; and a second failure still answers `undefined`, which refuses.
  */
-export function retryingExec(sync: ExecSync = execFileSync as ExecSync): Exec {
-  return (cmd, args) => {
-    for (const timeout of EXEC_TIMEOUTS_MS) {
+export function retryingExec(sync: ExecSync = execFileSync, wait: (ms: number) => void = pause): Exec {
+  return (cmd, args, failed) => {
+    let why = "";
+    for (let tries = 0; tries < 2; tries++) {
       try {
-        return sync(cmd, args, { encoding: "utf8", timeout, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1024 * 1024 });
+        return sync(cmd, args, { encoding: "utf8", timeout: EXEC_TIMEOUT_MS, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1024 * 1024 });
       } catch (e) {
-        const code = (e as { code?: unknown }).code;
-        if (typeof code !== "string" || !TRANSIENT.has(code)) return undefined;
+        const { code, status } = e as { code?: unknown; status?: unknown };
+        why = typeof code === "string" ? code : typeof status === "number" ? `exit ${status}` : "failed";
+        if (why === STALLED) continue;
+        if (!UNSTARTED.has(why)) break;
+        if (tries === 0) wait(EXEC_RESPAWN_PAUSE_MS);
       }
     }
+    failed?.(why);
     return undefined;
   };
 }
@@ -198,9 +209,12 @@ export function hostTrust(platform: NodeJS.Platform, uid: number, run: Exec = ex
     const acl = keptReader((p, st) => {
       // A link has no ACL of its own on Linux (`getfacl` would read its target's).
       if (st.isSymbolicLink()) return [];
-      const t = run("getfacl", ["-n", "-p", "--", p]);
+      let why: string | undefined;
+      const t = run("getfacl", ["-n", "-p", "--", p], (w) => (why = w));
       if (t !== undefined) return parseGetfacl(t, st.gid);
-      // No `getfacl`: an ACL `ls` shows (`+` after the mode) cannot be read, so it refuses.
+      // Only without `getfacl` (a runner that says nothing counts as one): an ACL `ls` shows (`+`
+      // after the mode) cannot be read, so it refuses. A `getfacl` that failed otherwise refuses.
+      if (why !== undefined && why !== "ENOENT") return undefined;
       const l = run("ls", ["-ld", "--", p]);
       if (l === undefined) return undefined;
       return /^\S{10}\+/.test(l) ? undefined : [];

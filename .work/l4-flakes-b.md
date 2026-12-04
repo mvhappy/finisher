@@ -4,4 +4,4 @@ Goal: fix two flakes lane b met in a presubmit (not quarantined, no issue): plug
 Status: hook_timeout_ordering bound widened to 8 s (the error details prove the 1 s cut). denied_escalation: the session start failed in the CLI trust walk (getfacl/ls on /tmp failed under load, read as an unreadable ACL); sandbox/acl.ts now retries a timed-out or unstartable run once, longer.
 Next step: verify plugins-hooks, agent-cli-trust, agent-claude-auto and typecheck on a build host, Opus review, land.
 Blockers/questions: none.
-Last verification: none yet.
+Last verification: Opus review r1 (should-fix applied in the review commit); build-host verify pending.

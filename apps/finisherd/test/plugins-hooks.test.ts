@@ -397,8 +397,8 @@ describe("timeouts and rights", () => {
     const t0 = Date.now();
     const cut = await edit(a, b.projectId, root);
     // Cut at the manifest's 1 s, not the 10 s default nor the kind's 60 s; and blocked. The details below prove
-    // the 1 s cut (under either default the 4 s handler would finish unblocked). The clock only catches a cut that
-    // came far too late, with room for a loaded host (3.6 s was seen against the former 3.5 s bound).
+    // a cut before the 4 s handler answered (under either default it would answer and not block); the clock rules
+    // out the 10 s default's cut, with room for a loaded host (3.6 s was seen against the former 3.5 s bound).
     expect(Date.now() - t0).toBeLessThan(8000);
     expect(details(cut)).toMatchObject({ hook: name("slow"), reason: "timeout", plugin: PLUGIN, handler: "slow", failure: "timeout", timeoutS: 1 });
     expect(cut.ok ? "" : cut.error.message).toContain("did not answer within 1 s");
