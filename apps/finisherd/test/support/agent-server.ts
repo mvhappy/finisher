@@ -33,6 +33,8 @@ export class AgentServer {
   readonly clients: NdjsonClient[] = [];
   readonly time = testClock();
   #running: { fiber: Fiber.Fiber<unknown, unknown>; info: ServerInfo; core: AgentCore; agents: AgentRuntimeParts } | undefined;
+  /** The server while it starts: a test that times out before it is ready still stops it. */
+  #starting: Fiber.Fiber<unknown, unknown> | undefined;
 
   readonly serverData: string;
   /** The agent runtime's options (7A Task 12: the fake harness's scripts, no timers). */
@@ -78,6 +80,7 @@ export class AgentServer {
         onReady: (i) => ready(i as ServerInfo),
       }).pipe(Effect.provide(StderrLogger)),
     );
+    this.#starting = fiber;
     // A start that fails (a socket path too long for macOS's deep `TMPDIR`, say) fails here, not
     // with the test's timeout.
     const ended = Effect.runPromise(Fiber.await(fiber)).then((exit) => {
@@ -85,12 +88,16 @@ export class AgentServer {
     });
     const got = await Promise.race([info, ended]);
     ended.catch(() => undefined);
+    this.#starting = undefined;
     this.#running = { fiber, info: got, core: core!, agents: agents! };
     useRegistry(core!, agents!);
   }
 
   async stop(): Promise<void> {
     for (const c of this.clients.splice(0)) await c.close();
+    const starting = this.#starting;
+    this.#starting = undefined;
+    if (starting !== undefined) await Effect.runPromise(Fiber.interrupt(starting));
     if (this.#running === undefined) return;
     await Effect.runPromise(Fiber.interrupt(this.#running.fiber));
     this.#running = undefined;

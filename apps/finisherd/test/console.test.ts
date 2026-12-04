@@ -54,9 +54,12 @@ function env(): NodeJS.ProcessEnv {
  * A fresh server in this process (its own server data, socket, `finisherd.json` and console
  * key): what these tests check is the console against a server, not the server's process. A
  * spawned one costs ~1 CPU-s to load the server graph per test; the tests that prove the process
- * (`serve` from the command line, the graceful stop's exit) spawn it (`spawnedServer`).
+ * (`serve` from the command line, the graceful stop's exit) spawn it (`spawnedServer`). On
+ * Windows it is spawned too: a server there takes native state the process keeps after its stop
+ * (the ACL broker's handles, the token's and threads' DACLs), which belongs to a child.
  */
-async function start(): Promise<AgentServer> {
+async function start(): Promise<Pick<AgentServer, "info" | "serverData">> {
+  if (process.platform === "win32") return spawnedServer();
   const s = new AgentServer(serverData);
   server = s;
   await s.start();
