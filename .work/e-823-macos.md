@@ -6,8 +6,8 @@
 ## Status
 - Earlier results, don't redo: macOS rows 0, 2, 3, 5, 8, 9 (11371); Windows rows (11430); Linux rows 0, 2 (21715), 1, 3, 5, 6, 7, 8 (11899, 11920).
 - Done today, macOS: row 1 green (22586); row 6 cross-decodes within T5 (Mac/Win/Linux sets, 22586, 22594, 22580); row 2 VT 1080p 3.94x miss -> owner (c)+(a): §14 v1 >= 3.9x + plan Task 36 / #1113 (0d49b6780); #189 recheck green (#189 22662).
-- Done, macOS row 4 (22744): reference_render --decoders platform (5b52adada); iPhone HEVC HLG per-frame T5: master 1080p/2160p all pass; av1-web 17 frames below (9-47, SSIM .966-.970; worker verify checks first/last only); social-9x16 7 frames (0-6, keyframe ramp, apple/encode.rs:304). VT AV1 on M4 decodes all three av1-web sets = dav1d. AAC decoder UAF fixed (8017845d6).
-- Defect found: #1114 every macOS export with an AAC original fails INTERNAL mixDiffers (not the UAF). Blocks iPhone audio exports.
+- Done, macOS row 4 (22744): reference_render --decoders platform (5b52adada); iPhone HEVC HLG per-frame T5: master 1080p/2160p all pass; av1-web 17 frames below (9-47, SSIM .966-.970; worker verify checks first/last only); social-9x16 7 frames (0-6, keyframe ramp, apple/encode.rs:304). VT AV1 on M4 decodes all three av1-web sets = dav1d. With audio (22782) T5 unchanged.
+- #1114 fixed in branch (merge 3628ca384): AudioToolbox AAC decode depends on caller stack phase; each decoder now runs on its own thread (toolbox_thread.rs); the earlier "UAF fix" reverted (wrong). Close #1114 after landing, citing the land merge.
 - mixDigest pinned for Linux x86_64, macOS arm64, Windows x64 (be5be01e9).
 - Running: t3code child "e child: #823 row 1 Linux" (user unit e823-row1, at a3fe80231; scratch branch e-823-row1-linux, delete after). Post its table on #823.
 - Running: pc-worker child "e child: #823 release build for worker2 iGPU" (release fin/fin-node/examples at c2f50facc -> tarball to worker2 ~/incoming/823-rel/).
@@ -15,9 +15,8 @@
 
 ## Next step
 1. Tarball arrives: unpack into ~/.cache/fin-targets/lane-e + packages/fin-node/; warm fonts; dry-run reel under sg render (caps gpu UHD 630, software:false); row 2 reel x3 + encoder-alone x3, then row 0 audio2h x3, one at a time; post by role; update §14 SVT-AV1 provisional figure.
-2. #1114 on the Mac (child branch off this one), merge back.
-3. Row 6 remaining: Linux decodes the Mac zip; Windows MF AV1 decode via --decoders platform (ask p3b after push).
-4. Land: full gates on branch+integration, review combined diff, `land submit --lane e --task 823`.
+2. Row 6 remaining: Linux decodes the Mac zip; Windows MF AV1 decode via --decoders platform (ask p3b after push).
+3. Land (Mac: full fin-codecs/fin-workers suites + clippy once on the merged head): full gates on branch+integration, review combined diff, `land submit --lane e --task 823`.
 
 ## Blockers/questions
 - Owed, no host/owner: D31-minimum row; row 10 owner uploads + Safari; row 4 VFR/edit-listed owner fixtures; row 11 CI; Linux row 8 SMB.
