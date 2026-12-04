@@ -257,7 +257,13 @@ fn check_node(node: &Path, need: &semver::VersionReq) -> Result<PathBuf, Harness
             .fix("install Node or pass its path with --node")
     };
     let node = fin_jobhost::resolve_program(node).map_err(not_found)?;
-    let text = probe_version(&node, VERSION_WAIT).map_err(not_found)?;
+    let text = probe_version(&node, VERSION_WAIT).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::InvalidData {
+            unavailable("version", format!("cannot read Node's version: {e}"))
+        } else {
+            not_found(e)
+        }
+    })?;
     let version = semver::Version::parse(text.trim().trim_start_matches('v')).map_err(|_| {
         unavailable(
             "version",
@@ -274,9 +280,11 @@ fn check_node(node: &Path, need: &semver::VersionReq) -> Result<PathBuf, Harness
     Ok(node)
 }
 
-/// `<node> --version`'s stdout (at most [`VERSION_BYTES`]), started as a plugin is started (a
-/// [`TreeCommand`] with the plugin's base environment, in a kill domain of its own) and read for
-/// at most `wait`; the process and anything it started are then killed and reaped.
+/// `<node> --version`'s stdout, started as a plugin is started (a [`TreeCommand`] with the
+/// plugin's base environment, in a kill domain of its own) and read for at most `wait`; the
+/// process and anything it started are then killed and reaped. Its stderr stays open and is
+/// read and discarded (a shim that writes a startup diagnostic there must not die on a closed
+/// pipe). Stdout longer than [`VERSION_BYTES`] is not a version: an error, never cut short.
 fn probe_version(node: &Path, wait: Duration) -> io::Result<String> {
     let cmd = TreeCommand {
         program: node.to_path_buf(),
@@ -286,7 +294,10 @@ fn probe_version(node: &Path, wait: Duration) -> io::Result<String> {
     };
     let mut tree = ProcessTree::spawn(&cmd)?;
     drop(tree.take_stdin());
-    drop(tree.take_stderr());
+    if let Some(mut stderr) = tree.take_stderr() {
+        // Ends at EOF: the process's exit, or the kill below.
+        std::thread::spawn(move || io::copy(&mut stderr, &mut io::sink()));
+    }
     let stdout = tree
         .take_stdout()
         .ok_or_else(|| io::Error::other("no stdout"))?;
@@ -294,9 +305,18 @@ fn probe_version(node: &Path, wait: Duration) -> io::Result<String> {
     std::thread::spawn(move || {
         let mut buf = Vec::new();
         let r = stdout
-            .take(VERSION_BYTES)
+            .take(VERSION_BYTES + 1)
             .read_to_end(&mut buf)
-            .map(|_| buf);
+            .and_then(|_| {
+                if buf.len() as u64 > VERSION_BYTES {
+                    Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("--version wrote more than {VERSION_BYTES} bytes"),
+                    ))
+                } else {
+                    Ok(buf)
+                }
+            });
         let _ = tx.send(r);
     });
     let read = rx.recv_timeout(wait);

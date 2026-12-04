@@ -334,7 +334,20 @@ impl<'a> FakeHost<'a> {
         sent
     }
 
-    /// Runs one job on `p` to its end.
+    /// The process's output ended (or its exit was seen) before the job did: its exit code if
+    /// it comes within a second.
+    fn crashed(p: &mut PluginProcess) -> Ended {
+        Ended::Crashed(p.wait_exit(Duration::from_secs(1)).and_then(|s| s.code()))
+    }
+
+    /// Whether the process's exit was seen before `limit`: it did not outlast the limit, even
+    /// when reading its output to the end takes past it (a descendant holding the pipe).
+    fn exited_before(p: &PluginProcess, limit: Instant) -> bool {
+        p.exit_seen().is_some_and(|t| t < limit)
+    }
+
+    /// Runs one job on `p` to its end. Only a process still running at the job's deadline
+    /// ends in [`Ended::Timeout`]; one whose exit was seen before it ends as its exit does.
     pub fn run(&mut self, p: &mut PluginProcess, job: &Job<'_>) -> JobRun {
         self.next_job += 1;
         let id = format!("j{}", self.next_job);
@@ -399,16 +412,33 @@ impl<'a> FakeHost<'a> {
             *due = None;
             Self::cancel_by(p, &id, at + CANCEL_LIMIT) != Sent::TimedOut
         };
+        // Set when a hard limit (the deadline, or the cancel's) passes after the process's exit
+        // was already seen: the process did not outlast the limit, so the verdict is its exit's
+        // (`PLUGIN_CRASHED`, or what its output still delivers), never a timeout. Its output is
+        // read on to its end, for at most [`CANCEL_LIMIT`] more.
+        let mut exit_drain: Option<Instant> = None;
         let result = loop {
             let now = Instant::now();
             // Enforce the wall-clock deadline and cancel grace on every iteration so a worker
             // that continuously emits progress/diag/alive/call messages cannot outlast them.
-            if let Some(c) = cancelled {
+            if let Some(end) = exit_drain {
+                if now >= end {
+                    break Self::crashed(p);
+                }
+            } else if let Some(c) = cancelled {
                 if now >= c + CANCEL_LIMIT {
+                    if Self::exited_before(p, c + CANCEL_LIMIT) {
+                        exit_drain = Some(now + CANCEL_LIMIT);
+                        continue;
+                    }
                     cancel_ignored = !timed_out;
                     break Ended::Timeout;
                 }
             } else if cancel_due.is_some_and(|c| now >= c) || now >= deadline {
+                if now >= deadline && Self::exited_before(p, deadline) {
+                    exit_drain = Some(now + CANCEL_LIMIT);
+                    continue;
+                }
                 timed_out = now >= deadline && cancel_due.is_none();
                 if !send_cancel(p, now, &mut cancelled, &mut cancel_due) {
                     cancel_ignored = !timed_out;
@@ -416,10 +446,11 @@ impl<'a> FakeHost<'a> {
                 }
                 continue;
             }
-            let until = match (cancelled, cancel_due) {
-                (Some(c), _) => c + CANCEL_LIMIT,
-                (None, Some(c)) => c.min(deadline),
-                (None, None) => deadline,
+            let until = match (exit_drain, cancelled, cancel_due) {
+                (Some(end), _, _) => end,
+                (None, Some(c), _) => c + CANCEL_LIMIT,
+                (None, None, Some(c)) => c.min(deadline),
+                (None, None, None) => deadline,
             };
             let event = p.recv(until);
             let now = Instant::now();
@@ -470,10 +501,7 @@ impl<'a> FakeHost<'a> {
                     break Ended::Protocol(format!("a {} message during job {id}", m.type_name()));
                 }
                 Some(Event::Bad(e)) => break Ended::Protocol(e),
-                Some(Event::Eof) => {
-                    let code = p.wait_exit(Duration::from_secs(1)).and_then(|s| s.code());
-                    break Ended::Crashed(code);
-                }
+                Some(Event::Eof) => break Self::crashed(p),
             }
         };
         self.calls.end_job();

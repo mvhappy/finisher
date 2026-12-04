@@ -55,6 +55,12 @@ pub struct ProcessTree {
 }
 
 impl ProcessTree {
+    /// The tree's live processes and their images (Windows tests).
+    #[cfg(all(test, windows))]
+    pub(crate) fn os_processes(&self) -> Vec<(u32, String)> {
+        os_tree::job_processes(&self.os)
+    }
+
     /// Spawns `cmd` in a kill domain of its own.
     pub fn spawn(cmd: &TreeCommand) -> io::Result<ProcessTree> {
         let resolved = TreeCommand {

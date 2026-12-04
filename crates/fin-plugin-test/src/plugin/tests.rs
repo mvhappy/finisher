@@ -41,6 +41,51 @@ fn a_silent_node_is_not_awaited_forever() {
     assert_eq!(e.kind(), io::ErrorKind::TimedOut, "{e:?}");
 }
 
+/// A fake `node` at `dir/node` running `body` under `#!/bin/sh`.
+#[cfg(unix)]
+fn fake_node(dir: &Path, body: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let node = dir.join("node");
+    std::fs::write(&node, format!("#!/bin/sh\n{body}")).unwrap();
+    std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755)).unwrap();
+    absolute(&node).unwrap()
+}
+
+/// A `set -e` shim that writes a startup diagnostic to stderr before the version: the probe
+/// keeps its stderr open (and reads it), so the write does not kill it.
+#[cfg(unix)]
+#[test]
+fn a_node_writing_to_stderr_first_still_answers() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let node = fake_node(
+        dir.path(),
+        "set -e\nsleep 0.2\necho 'shim: starting node' >&2\necho v24.30.0\n",
+    );
+    assert_eq!(check_node(&node, &need(">=24.22")).unwrap(), node);
+}
+
+/// A padded version followed by junk past the 4096-byte cap is not a version: never cut short
+/// at the cap and read as `v24.30.0`.
+#[cfg(unix)]
+#[test]
+fn version_output_over_the_cap_is_an_error() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let node = fake_node(
+        dir.path(),
+        "echo v24.30.0\ni=0\nwhile [ $i -lt 600 ]; do printf '        '; i=$((i+1)); done\n\
+         echo junk\n",
+    );
+    let e = check_node(&node, &need(">=24.22")).unwrap_err();
+    assert_eq!(e.code, "PLUGIN_RUNTIME_UNAVAILABLE", "{e:?}");
+    assert!(e.message.contains("more than 4096 bytes"), "{e:?}");
+    // Exactly at the cap is still read.
+    let at_cap = fake_node(
+        dir.path(),
+        "printf 'v24.30.0'\ni=0\nwhile [ $i -lt 511 ]; do printf '        '; i=$((i+1)); done\n",
+    );
+    assert_eq!(check_node(&at_cap, &need(">=24.22")).unwrap(), at_cap);
+}
+
 /// A `node.cmd` with a `node.cmd.exe` beside it: the probe runs `node.cmd` itself, the file the
 /// plugin later runs, never the `.exe` sibling std's `Command` would try first (here a copy of
 /// `cmd.exe`, which answers no version).

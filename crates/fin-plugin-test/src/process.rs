@@ -28,7 +28,7 @@ use crate::HarnessError;
 use crate::plugin::{Plugin, Program};
 
 mod drain;
-use drain::Next;
+use drain::{Drain, Next};
 
 /// The argument that makes a process warm: the last one.
 pub const WARM_ARG: &str = "--warm";
@@ -217,8 +217,9 @@ pub struct PluginProcess {
     /// The job kinds its `hello` named (set by [`crate::fake_host::FakeHost::hello`]).
     pub hello_kinds: Vec<fin_jobs::KindVersion>,
     ended: bool,
-    /// When its exit was first seen while reading ([`drain::next`]).
-    exit_seen: Option<Instant>,
+    /// Its reading between calls: when its exit was first seen, and an event received past a
+    /// call's deadline ([`Drain`]).
+    drain: Drain<Event>,
 }
 
 impl PluginProcess {
@@ -290,7 +291,7 @@ impl PluginProcess {
             warm,
             hello_kinds: Vec::new(),
             ended: false,
-            exit_seen: None,
+            drain: Drain::new(),
         }
     }
 
@@ -347,9 +348,9 @@ impl PluginProcess {
     /// open never reaches EOF, so once the exit is seen the output is read until the reader's
     /// EOF, for at most [`drain::EXIT_GRACE`] while the reader is blocked, and then
     /// [`Event::Eof`] is reported, never a timeout. The deadline is a hard cutoff in either
-    /// state: past it nothing more is taken from the queue, and a process that has exited by
-    /// then answers [`Event::Exited`], which is provisional: a later call still reads what is
-    /// queued or still to come. After `Eof` or [`Event::Bad`], every call answers `Eof`.
+    /// state: past it nothing more is delivered (an event received across it is kept, first for
+    /// the next call), and a process that has exited by then answers [`Event::Exited`], which
+    /// is provisional: a later call still reads what is queued or still to come. After `Eof` or [`Event::Bad`], every call answers `Eof`.
     pub fn recv(&mut self, deadline: Instant) -> Option<Event> {
         if self.ended {
             return Some(Event::Eof);
@@ -357,10 +358,9 @@ impl PluginProcess {
         loop {
             let tree = &mut self.tree;
             let done = &self.reader_done;
-            let next = drain::next(
+            let next = self.drain.next(
                 &self.rx,
                 deadline,
-                &mut self.exit_seen,
                 || tree.try_wait().ok().flatten().is_some(),
                 || done.load(Ordering::Acquire),
             );
@@ -380,6 +380,13 @@ impl PluginProcess {
                 Next::TimedOut => return None,
             }
         }
+    }
+
+    /// When [`PluginProcess::recv`] first saw the process's exit, if it has: the verdict of a
+    /// job whose deadline passed while its output was still being read depends on it (an exit
+    /// seen before the deadline is a crash, not a timeout).
+    pub fn exit_seen(&self) -> Option<Instant> {
+        self.drain.exit_seen
     }
 
     /// Closes stdin (the host is gone: a runtime exits 70).

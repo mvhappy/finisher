@@ -94,20 +94,27 @@ impl Child {
             .ok_or_else(|| io::Error::other("an unbounded wait timed out"))
     }
 
-    /// Terminates it; an exited process is not an error.
+    /// Terminates it; an exited process is not an error, nor is one already exiting. A process
+    /// that is exiting (its own exit, or its Job's termination just before) refuses
+    /// `TerminateProcess` with `ERROR_ACCESS_DENIED` before its handle is signalled, so a failure
+    /// waits up to [`KILL_SETTLE_MS`] for the exit before it is reported.
     pub(crate) fn kill(&mut self) -> io::Result<()> {
         // SAFETY: a process handle we own, with PROCESS_TERMINATE access.
         if unsafe { TerminateProcess(raw(&self.process), KILLED_EXIT_CODE) } != 0 {
             return Ok(());
         }
         let e = io::Error::last_os_error();
-        if self.status(0)?.is_some() {
+        if self.status(KILL_SETTLE_MS)?.is_some() {
             Ok(())
         } else {
             Err(e)
         }
     }
 }
+
+/// How long [`Child::kill`] waits for a process that refused `TerminateProcess` to finish
+/// exiting.
+const KILL_SETTLE_MS: u32 = 5_000;
 
 /// A created, not yet resumed process. Dropped unresumed, it is terminated and waited for.
 pub(crate) struct Suspended {
@@ -289,6 +296,15 @@ pub(crate) fn peek_exit(child: &mut Child) -> io::Result<Option<ExitStatus>> {
 /// Windows has no other reaper.
 pub(crate) fn is_lost(_e: &io::Error) -> bool {
     false
+}
+
+/// The Job's live processes with their image paths (tests: what holds a pipe open).
+#[cfg(test)]
+pub(crate) fn job_processes(os: &OsTree) -> Vec<(u32, String)> {
+    super::conhost::live_pids(&os.job)
+        .into_iter()
+        .map(|pid| (pid, super::conhost::image_of(pid).unwrap_or_default()))
+        .collect()
 }
 
 /// Terminates every process in the Job, the child's descendants included.

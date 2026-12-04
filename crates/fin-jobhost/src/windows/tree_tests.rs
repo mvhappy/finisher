@@ -253,6 +253,49 @@ fn a_batch_script_in_a_spaced_folder_gets_its_arguments_whole() {
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn FreeConsole() -> i32;
+    fn GetStdHandle(which: u32) -> HANDLE;
+    fn GetConsoleWindow() -> HANDLE;
+    fn GetConsoleProcessList(ids: *mut u32, count: u32) -> u32;
+}
+
+/// `STD_OUTPUT_HANDLE` and `STD_ERROR_HANDLE` ((DWORD)-11 and (DWORD)-12).
+const STD_OUTPUT: u32 = -11i32 as u32;
+const STD_ERROR: u32 = -12i32 as u32;
+/// [`close_stdout_helper`]'s exit codes when a step fails: never confused with a hang.
+const FREE_CONSOLE_FAILED: i32 = 71;
+const CLOSE_HANDLE_FAILED: i32 = 72;
+
+/// The helper's console: its window and the processes attached to it.
+fn console_report() -> String {
+    // SAFETY: no arguments.
+    let window = unsafe { GetConsoleWindow() };
+    let mut ids = [0u32; 16];
+    // SAFETY: `ids` holds 16 entries.
+    let n = unsafe { GetConsoleProcessList(ids.as_mut_ptr(), ids.len() as u32) };
+    let shown = &ids[..(n as usize).min(ids.len())];
+    format!("console window {window:?}, attached processes {shown:?} (count {n})")
+}
+
+/// The name of the pipe or file behind `h` (`GetFileInformationByHandleEx`), or the error.
+fn handle_name(h: HANDLE) -> String {
+    use windows_sys::Win32::Storage::FileSystem::{FileNameInfo, GetFileInformationByHandleEx};
+    let mut buf = [0u32; 260];
+    // SAFETY: `buf` is 4-byte aligned and large enough for a FILE_NAME_INFO with a name.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            h,
+            FileNameInfo,
+            buf.as_mut_ptr().cast(),
+            size_of_val(&buf) as u32,
+        )
+    };
+    if ok == 0 {
+        return format!("? ({})", io::Error::last_os_error());
+    }
+    let bytes = (buf[0] as usize).min(size_of_val(&buf) - 4);
+    // SAFETY: FILE_NAME_INFO's name follows its 4-byte length, `bytes` of UTF-16.
+    let name = unsafe { std::slice::from_raw_parts(buf.as_ptr().add(1).cast::<u16>(), bytes / 2) };
+    String::from_utf16_lossy(name)
 }
 
 /// The helper [`a_live_child_closing_stdout_ends_it_in_eof`] runs: with
@@ -260,26 +303,69 @@ unsafe extern "system" {
 /// the standard output handle, not a C runtime descriptor) and sleeps. Without it it does
 /// nothing. Leaving the console ends its hidden console's `conhost.exe` (it is the only client),
 /// which was started from it with its inheritable handles, the pipe ends included (see the
-/// module docs of [`super`]); its own handle is then the last copy.
+/// module docs of [`super`]); its own handle is then the last copy. Every step is reported on
+/// its stderr (the handles, the pipes behind them, the console before and after), and a failed
+/// `FreeConsole` or `CloseHandle` exits [`FREE_CONSOLE_FAILED`] or [`CLOSE_HANDLE_FAILED`].
 #[test]
 fn close_stdout_helper() {
     use std::io::Write as _;
-    use std::os::windows::io::AsRawHandle as _;
     if std::env::var_os("FIN_TREE_CLOSE_STDOUT").is_none() {
         return;
     }
-    let out = std::io::stdout();
-    out.lock().flush().unwrap();
+    std::io::stdout().lock().flush().unwrap();
+    // SAFETY: plain queries of this process's standard handles.
+    let (out, err) = unsafe { (GetStdHandle(STD_OUTPUT), GetStdHandle(STD_ERROR)) };
+    eprintln!(
+        "diag: stdout {out:?} = {}, stderr {err:?} = {}, same handle: {}",
+        handle_name(out),
+        handle_name(err),
+        out == err
+    );
+    eprintln!("diag: before FreeConsole: {}", console_report());
     // SAFETY: detaches this process from its console; nothing here uses the console after.
-    unsafe { FreeConsole() };
+    if unsafe { FreeConsole() } == 0 {
+        eprintln!("diag: FreeConsole failed: {}", io::Error::last_os_error());
+        std::process::exit(FREE_CONSOLE_FAILED);
+    }
+    eprintln!("diag: after FreeConsole: {}", console_report());
     // SAFETY: the process's standard output handle, closed once; nothing writes to it after.
-    unsafe { windows_sys::Win32::Foundation::CloseHandle(out.as_raw_handle() as HANDLE) };
-    std::thread::sleep(Duration::from_secs(30));
+    if unsafe { windows_sys::Win32::Foundation::CloseHandle(out) } == 0 {
+        eprintln!(
+            "diag: CloseHandle(stdout) failed: {}",
+            io::Error::last_os_error()
+        );
+        std::process::exit(CLOSE_HANDLE_FAILED);
+    }
+    eprintln!("diag: stdout closed");
+    std::thread::sleep(Duration::from_secs(2));
+    eprintln!("diag: 2 s after the close: {}", console_report());
+    std::thread::sleep(Duration::from_secs(28));
+}
+
+/// What the helper reported on stderr so far, its exit, and the tree's live processes.
+fn helper_report(
+    err: &std::sync::mpsc::Receiver<Option<String>>,
+    tree: &mut crate::ProcessTree,
+) -> String {
+    let lines: Vec<String> = err.try_iter().flatten().collect();
+    let exit = match tree.try_wait() {
+        Ok(Some(s)) => match s.code() {
+            Some(FREE_CONSOLE_FAILED) => "exited: FreeConsole failed".to_owned(),
+            Some(CLOSE_HANDLE_FAILED) => "exited: CloseHandle failed".to_owned(),
+            code => format!("exited {code:?}"),
+        },
+        Ok(None) => "running".to_owned(),
+        Err(e) => format!("unknown ({e})"),
+    };
+    format!(
+        "helper {exit}; its stderr: {lines:#?}; the tree's processes: {:?}",
+        tree.os_processes()
+    )
 }
 
 /// A child that closes its only copy of the stdout write end (having left its console, whose
 /// host holds copies too) ends our stdout in EOF while it still runs: no other copy exists (none
-/// in this process, none left in the broker).
+/// in this process, none left in the broker). A failure carries the helper's report.
 #[test]
 fn a_live_child_closing_stdout_ends_it_in_eof() {
     let mut env = base_env();
@@ -293,18 +379,25 @@ fn a_live_child_closing_stdout_ends_it_in_eof() {
     let mut tree = crate::ProcessTree::spawn(&cmd).unwrap();
     drop(tree.take_stdin());
     let out = lines_of(tree.take_stdout().unwrap());
-    let _err = lines_of(tree.take_stderr().unwrap());
+    let err = lines_of(tree.take_stderr().unwrap());
     loop {
         match out.recv_timeout(Duration::from_secs(10)) {
             Ok(None) => break,
             Ok(Some(_)) => {}
-            Err(e) => panic!("stdout did not reach EOF within 10 s of its close: {e}"),
+            Err(e) => {
+                let report = helper_report(&err, &mut tree);
+                let _ = tree.kill();
+                panic!("stdout did not reach EOF within 10 s of its close ({e}): {report}");
+            }
         }
     }
-    assert!(
-        tree.try_wait().unwrap().is_none(),
-        "EOF came only with the exit"
-    );
+    if tree.try_wait().unwrap().is_some() {
+        std::thread::sleep(Duration::from_millis(200));
+        panic!(
+            "EOF came only with the exit: {}",
+            helper_report(&err, &mut tree)
+        );
+    }
     tree.kill().unwrap();
 }
 

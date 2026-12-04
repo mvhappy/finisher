@@ -14,6 +14,16 @@ const READER_DELAY: Duration = Duration::from_millis(350);
 
 /// A native `ui` plugin whose program (`exe`) reads its `start`, writes `line` and exits 0.
 fn result_then_exit(dir: &Path, line: &str) -> PathBuf {
+    native_ui_plugin(
+        dir,
+        &format!("read start\necho '{line}'\nexit 0\n"),
+        &format!("@set /p start=\r\n@echo {line}\r\n@exit /b 0\r\n"),
+    )
+}
+
+/// A native `ui` plugin whose program (`exe`) runs `sh` (Unix, after a `#!/bin/sh` line) or
+/// `cmd` (Windows, a `.cmd` script).
+fn native_ui_plugin(dir: &Path, sh: &str, cmd: &str) -> PathBuf {
     std::fs::create_dir_all(dir.join("messages")).unwrap();
     std::fs::write(
         dir.join("messages/en.json"),
@@ -57,19 +67,11 @@ fn result_then_exit(dir: &Path, line: &str) -> PathBuf {
     .unwrap();
     if cfg!(windows) {
         let exe = dir.join("p.cmd");
-        std::fs::write(
-            &exe,
-            format!("@set /p start=\r\n@echo {line}\r\n@exit /b 0\r\n"),
-        )
-        .unwrap();
+        std::fs::write(&exe, cmd).unwrap();
         exe
     } else {
         let exe = dir.join("p");
-        std::fs::write(
-            &exe,
-            format!("#!/bin/sh\nread start\necho '{line}'\nexit 0\n"),
-        )
-        .unwrap();
+        std::fs::write(&exe, format!("#!/bin/sh\n{sh}")).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
@@ -96,7 +98,32 @@ fn a_result_queued_across_the_cancel_checkpoint_is_recorded() {
     let line = String::from_utf8(line).unwrap();
     let pkg = tempfile::TempDir::new().unwrap();
     let exe = result_then_exit(pkg.path(), line.trim_end());
-    let plugin = crate::plugin::load(pkg.path(), Some(&exe), None).unwrap();
+    let run = run_ui_job(
+        pkg.path(),
+        &exe,
+        READER_DELAY,
+        Duration::from_secs(10),
+        true,
+        None,
+    );
+    assert_eq!(run.ended, Ended::Result(value), "{run:?}");
+    // The checkpoint came first: the cancel was sent before the result was read.
+    assert!(run.after_cancel_ms.is_some(), "{run:?}");
+    assert!(!run.cancel_ignored, "{run:?}");
+}
+
+/// Loads the plugin in `pkg`, starts `exe` through a [`ProcessTree`] (its reader holding each
+/// event `reader_delay`), waits for `ready` (a file the script creates) when given, and runs one
+/// warm `ui` render job on it with `timeout`, cancelled when `cancel`.
+fn run_ui_job(
+    pkg: &Path,
+    exe: &Path,
+    reader_delay: Duration,
+    timeout: Duration,
+    cancel: bool,
+    ready: Option<&Path>,
+) -> JobRun {
+    let plugin = crate::plugin::load(pkg, Some(exe), None).unwrap();
     let work = tempfile::TempDir::new().unwrap();
     let dirs = RunDirs {
         tmp: work.path().to_path_buf(),
@@ -116,7 +143,14 @@ fn a_result_queued_across_the_cancel_checkpoint_is_recorded() {
         cwd: dirs.tmp.clone(),
     };
     let tree = ProcessTree::spawn(&cmd).unwrap();
-    let mut p = PluginProcess::from_tree_with(tree, true, READER_DELAY);
+    let mut p = PluginProcess::from_tree_with(tree, true, reader_delay);
+    if let Some(ready) = ready {
+        let until = Instant::now() + Duration::from_secs(10);
+        while !ready.exists() {
+            assert!(Instant::now() < until, "the plugin did not start");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
     let job = Job {
         command: "pane",
         body: JobBody::UiRender {
@@ -128,14 +162,74 @@ fn a_result_queued_across_the_cancel_checkpoint_is_recorded() {
             },
         },
         submitted: None,
-        timeout: Duration::from_secs(10),
-        phase: "cancel",
-        cancel: true,
+        timeout,
+        phase: if cancel { "cancel" } else { "warm" },
+        cancel,
     };
     let run = host.run(&mut p, &job);
     p.kill();
-    assert_eq!(run.ended, Ended::Result(value), "{run:?}");
-    // The checkpoint came first: the cancel was sent before the result was read.
-    assert!(run.after_cancel_ms.is_some(), "{run:?}");
+    run
+}
+
+/// A worker that exits 7 without answering, well before the job's deadline, while a descendant
+/// keeps its stdout open: the drain's grace (500 ms, longer than the whole 400 ms timeout) ends
+/// after the deadline, yet the verdict is the crash, with its exit code, not a timeout. The
+/// script is waiting at its `read` before the job starts (its `ready` file), so its exit comes
+/// right after the `start`.
+#[cfg(unix)]
+#[test]
+fn a_crash_before_the_deadline_is_not_a_timeout() {
+    let pkg = tempfile::TempDir::new().unwrap();
+    let ready = pkg.path().join("ready");
+    let script = format!(
+        "sleep 30 &\ntouch '{}'\nread start\nexit 7\n",
+        ready.display()
+    );
+    let exe = native_ui_plugin(pkg.path(), &script, "");
+    let t = Instant::now();
+    let run = run_ui_job(
+        pkg.path(),
+        &exe,
+        Duration::ZERO,
+        Duration::from_millis(400),
+        false,
+        Some(&ready),
+    );
+    assert_eq!(run.ended, Ended::Crashed(Some(7)), "{run:?}");
     assert!(!run.cancel_ignored, "{run:?}");
+    assert!(run.after_cancel_ms.is_none(), "no cancel was sent: {run:?}");
+    // The descendant held the pipe: the end came from the drain's grace, past the deadline.
+    assert!(
+        t.elapsed() >= Duration::from_millis(400),
+        "{:?}",
+        t.elapsed()
+    );
+}
+
+/// The same within a cancel's grace: a worker that ignores the cancel but exits 7 shortly
+/// before the cancel's limit ([`CANCEL_LIMIT`] after it), a descendant holding its stdout, ends
+/// as a crash, not as an ignored cancel.
+#[cfg(unix)]
+#[test]
+fn a_crash_before_the_cancel_limit_is_not_an_ignored_cancel() {
+    let pkg = tempfile::TempDir::new().unwrap();
+    let ready = pkg.path().join("ready");
+    // The cancel comes CANCEL_AFTER (200 ms) after the start, its limit 2 s later: the exit at
+    // about 1.95 s is seen inside the limit's last 500 ms, so the drain's grace crosses it.
+    let script = format!(
+        "sleep 30 &\ntouch '{}'\nread start\nsleep 1.95\nexit 7\n",
+        ready.display()
+    );
+    let exe = native_ui_plugin(pkg.path(), &script, "");
+    let run = run_ui_job(
+        pkg.path(),
+        &exe,
+        Duration::ZERO,
+        Duration::from_secs(10),
+        true,
+        Some(&ready),
+    );
+    assert_eq!(run.ended, Ended::Crashed(Some(7)), "{run:?}");
+    assert!(!run.cancel_ignored, "{run:?}");
+    assert!(run.after_cancel_ms.is_some(), "{run:?}");
 }
