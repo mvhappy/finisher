@@ -66,6 +66,8 @@ export interface PackFacts {
   readonly profiles: ReadonlyArray<ProfileContribution>;
   readonly definitions: DefinitionsByKind;
   readonly titles: Readonly<Partial<Record<AliasKind, Readonly<Record<string, string>>>>>;
+  /** The contribution kinds its manifest contributes (ContributionKind keys; Task 11c). */
+  readonly kinds?: ReadonlyArray<string>;
 }
 
 /** Why a layer, or a person's pack, applies nothing (listed in `problems`). */
@@ -120,7 +122,12 @@ export function factsOf(m: Manifest, templateNames: ReadonlyArray<string>): Pack
   for (const s of c?.captionStyles ?? []) add("captionStyle", s.name, s.title);
   for (const t of templateNames) add("formatTemplate", t);
   for (const p of own.profiles ?? []) add("profile", p.name, p.title);
-  return { settings: own.settings ?? [], profiles: own.profiles ?? [], definitions, titles };
+  // The contribution kinds it contributes (a forbidden one's entry names it, `enablement.ts`).
+  const kinds = Object.entries(c ?? {})
+    .filter(([, v]) => Array.isArray(v) && v.length > 0)
+    .map(([k]) => k)
+    .sort();
+  return { settings: own.settings ?? [], profiles: own.profiles ?? [], definitions, titles, kinds };
 }
 
 
