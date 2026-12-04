@@ -38,6 +38,7 @@ import type { KindRegistry } from "../../jobs/kinds.ts";
 import { HOOK_KIND, pluginHookKind } from "../../jobs/kinds/plugin.hook.ts";
 import { pluginUiKind } from "../../jobs/kinds/plugin.ui.ts";
 import { makeUiDocuments, type UiDocuments, uiWorkerResult } from "../ui/documents.ts";
+import type { UiHostCalls } from "../ui/host-calls.ts";
 import { makePluginHooks } from "./hooks.ts";
 import { RETIRE_GRACE_MS } from "../../jobs/warm-worker.ts";
 import type { PluginTables } from "../tables.ts";
@@ -233,7 +234,7 @@ export function makePluginHost(d: PluginHostDeps) {
   // Refusals go to the server log under the plugin's keyed id, scrubbed (never to the journal).
   const egressLog = (plugin: string, message: string): void => serverLog("warning", `[${pluginLog.name(plugin)}] ${scrubLogText(message)}`);
   const egress = makeEgress({ log: egressLog, ...(d.egressHooks === undefined ? {} : { hooks: d.egressHooks }) });
-  const calls = makeHostCalls({ deps: () => callDeps, keyNow: warmKeyOf, coldKey: (job) => cold.get(job)?.key, log: pluginLog, egress, stats, rootsOf });
+  const calls = makeHostCalls({ deps: () => callDeps, keyNow: warmKeyOf, coldKey: (job) => cold.get(job)?.key, log: pluginLog, egress, stats, rootsOf, ui: () => host.ui });
   const onStderr = (line: string, from: { readonly job?: string; readonly key?: string }): void => {
     const plugin = from.key !== undefined ? (keyPlugin(from.key).split("|")[0] ?? "") : (cold.get(from.job ?? "")?.plugin ?? "");
     pluginLog.stderr(from.key ?? `job:${from.job ?? ""}`, plugin, line);
@@ -409,6 +410,8 @@ export function makePluginHost(d: PluginHostDeps) {
     uiDocuments: uiDocuments as UiDocuments,
     /** Whether a library stage's enabler reaches its library (set by `handler-ctx.ts`): a stage's job is held at dispatch without it (`program.ts` `stageHeld`). */
     stageReach: undefined as EnablerReach | undefined,
+    /** The UI host calls (8K Task 9): set by the UI service (`plugins/ui/rpc.ts`); unset, those calls are `PLUGIN_RUNTIME_UNAVAILABLE`. */
+    ui: undefined as UiHostCalls | undefined,
     /**
      * Registers the `plugin` family and the `plugin.hook` and `plugin.ui` kinds (before the engine starts) and
      * empties the keys' temp and moves the `pluginData` layout before #310 (`registerPluginFamily`).

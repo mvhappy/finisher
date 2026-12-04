@@ -4,14 +4,14 @@
 Host calls `ui.state.set`, `ui.notify`, `ui.reveal`; RPCs `plugin.ui.reveal`, `plugin.ui.subscribe` (stream), `plugin.ui.subscribe.update`.
 
 ## Status
-- Rust protocol (`protocol/ui_calls.rs`), `call:` ids, `UI_RATE_LIMITED`, `pluginUiMissingIds`: done, generated.
-- finisherd: tests and implementation next.
+- Protocol, error codes, render seams, UI service (`apps/finisherd/src/plugins/ui/{budget,subscribe,notices,host-calls,service,calls-rpc}.ts`), contracts and naming: done.
+- Tests: `apps/finisherd/test/plugin-ui-calls.test.ts` (27) green.
 
 ## Next step
-Write `apps/finisherd/test/plugin-ui-calls.test.ts` (failing), then `plugins/ui/{calls,notify,reveal,subscribe,budget}.ts`.
+Lane A review; not submitted to the land queue.
 
 ## Blockers/questions
 None.
 
 ## Last verification
-cargo test -p fin-plugin-api -p fin-errors -p fin-plugin-test: green; fin-node plugin_ui: green.
+vitest plugin-ui-calls + 17 neighbouring files green; tsc clean; check-registries, generated types, error ledger green; cargo test (fin-plugin-api, fin-errors, fin-plugin-test, fin-node) 984 passed.

@@ -57,6 +57,10 @@ export const METHOD_PERMISSION: Readonly<Record<ServedMethod, Permission["perm"]
   "analysis.get": "project:read",
   "analysis.find": "project:read",
   "job.submit": "jobs:submit",
+  // 8K Task 9: a plugin's own surfaces, on its job's project (`plugins/ui/host-calls.ts`).
+  "ui.state.set": undefined,
+  "ui.notify": undefined,
+  "ui.reveal": undefined,
 };
 
 /** Methods either of whose permissions is enough (spec 8 §3.6: `project:read` or `media:read`). */
