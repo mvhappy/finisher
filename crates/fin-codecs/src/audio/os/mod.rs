@@ -10,3 +10,5 @@ pub(crate) mod toolbox;
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
 mod toolbox_sys;
+#[cfg(target_os = "macos")]
+mod toolbox_thread;
