@@ -9,7 +9,7 @@
 // outlives the job and is tried again at the next start.
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { FinError, JobView, Principal } from "@finisher/contracts";
 import type { CommittedTx, FileExported, Permission } from "@finisher/core-types";
 import { Effect, Exit, Scope } from "effect";
@@ -116,10 +116,15 @@ async function rig(): Promise<Rig> {
 
 /** Holds the export at `at` (the seam's step and target), forever: what a crash there leaves. */
 function holdAt(r: Rig, which: "moving" | "moved", at: (step: "stage" | "place", to: string) => boolean, then?: (to: string) => void): Promise<string> {
-  return new Promise((held) => {
+  return new Promise((held, failed) => {
     r.hooks[which] = (step, to) => {
       if (!at(step, to)) return;
-      then?.(to);
+      try {
+        then?.(to);
+      } catch (e) {
+        failed(e);
+        throw e;
+      }
       held(to);
       return new Promise<void>(() => undefined);
     };
@@ -169,6 +174,8 @@ describe("a file export across a restart", () => {
         "moving",
         (step) => step === "stage",
         (to) => {
+          // Before the stage's move its folder may not exist yet (fin-shm makes it).
+          mkdirSync(dirname(to), { recursive: true });
           writeFileSync(to, "an occupant");
           occupant = idOf(to);
         },
@@ -199,7 +206,8 @@ describe("a file export across a restart", () => {
         (step) => step === "stage",
         (to) => {
           const nonce = /-([0-9]+)\.fin-export\.tmp$/u.exec(basename(to))![1];
-          temp = join(to, "..", `.${basename(to)}.fin-shm-${process.pid}-${nonce}.tmp`);
+          temp = join(dirname(to), `.${basename(to)}.fin-shm-${process.pid}-${nonce}.tmp`);
+          mkdirSync(dirname(to), { recursive: true });
           writeFileSync(temp, "half a copy");
         },
       );
@@ -228,7 +236,8 @@ describe("a file export across a restart", () => {
       const { end } = await r.restart(job);
       expect(end).toMatchObject({ state: "failed", error: { code: "FILE_OUTPUT_INVALID", details: { file: "b.vtt", reason: "size" } } });
       expect(r.ls(EXPORTS)).toEqual([]);
-      expect(existsSync(r.jobDir(job))).toBe(false);
+      // The engine's terminal end deletes the job's folder (after the end is answered).
+      await until(() => !existsSync(r.jobDir(job)), LONG / 4);
     },
     LONG,
   );
