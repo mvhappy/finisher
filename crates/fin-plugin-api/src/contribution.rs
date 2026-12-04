@@ -48,6 +48,8 @@ pub enum ContributionKind {
     Luts,
     Effects,
     Transitions,
+    /// Generator items' shaders (fc §3.3, arch D47; plan 8H Task 2).
+    Generators,
     LottieTemplates,
     FormatTemplates,
     ExportPresets,
@@ -97,7 +99,7 @@ pub enum ContributionKind {
 }
 
 impl ContributionKind {
-    pub const ALL: [ContributionKind; 44] = [
+    pub const ALL: [ContributionKind; 45] = [
         ContributionKind::FontCatalogs,
         ContributionKind::CaptionStyles,
         ContributionKind::Commands,
@@ -114,6 +116,7 @@ impl ContributionKind {
         ContributionKind::Luts,
         ContributionKind::Effects,
         ContributionKind::Transitions,
+        ContributionKind::Generators,
         ContributionKind::LottieTemplates,
         ContributionKind::FormatTemplates,
         ContributionKind::ExportPresets,
@@ -163,6 +166,7 @@ impl ContributionKind {
             ContributionKind::Luts => "luts",
             ContributionKind::Effects => "effects",
             ContributionKind::Transitions => "transitions",
+            ContributionKind::Generators => "generators",
             ContributionKind::LottieTemplates => "lottieTemplates",
             ContributionKind::FormatTemplates => "formatTemplates",
             ContributionKind::ExportPresets => "exportPresets",

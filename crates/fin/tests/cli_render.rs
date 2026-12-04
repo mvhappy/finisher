@@ -368,7 +368,11 @@ fn render_json_is_report_only() {
     let path = doc["file"]["path"].as_str().unwrap();
     assert!(dir.join(path).is_file(), "{doc}");
 
-    // Without --json: the file and the summary lines.
+    // Without --json: the file and the summary lines. An export does not replace a file on
+    // Windows yet (`EXPORT_DESTINATION`), so there the first one is removed first (#228).
+    if cfg!(windows) {
+        std::fs::remove_file(dir.join(path)).unwrap();
+    }
     let text = ok_any(fin_cmd(
         sd,
         dir,

@@ -215,6 +215,7 @@ fn installed(fx: &Fx, version: &str, commands: Cmds) -> InstalledPlugin {
         target_sha256: None,
         dir,
         commands: Vec::new(),
+        created: false,
     }
 }
 

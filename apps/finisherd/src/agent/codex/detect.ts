@@ -4,8 +4,8 @@
 // - **The binary** is the user's own `codex` (#874, owner decision A of 2026-11-29; `locate.ts`):
 //   `agents.codex.path`, else the login `PATH`, the server's own, then the usual install folders,
 //   trust-checked; a test-hooks build's `FIN_CODEX_BIN` replaces the search (`pin.ts`). Not found
-//   is `PROVIDER_UNAVAILABLE {reason: notOnPath}` with the install hint. Detection resolves it and
-//   takes its identity; a launch runs that file and refuses another (`cli/locate.ts` `checkProbed`).
+//   is `PROVIDER_UNAVAILABLE {reason: notOnPath}`, one without a usable code-mode host `codeModeHost*` with the repair
+//   (`host.ts`, #831). Both are resolved, trust-checked and their identities taken; a launch refuses another file (`checkProbed`).
 // - **The version**: `codex --version` must print `codex-cli <x.y.z>` within 10 s (anything else is
 //   `PROVIDER_PROTOCOL`). It is reported, and decides nothing.
 // - **Drift against the vendored protocol** (`drift.ts`, judge decisions of 2026-11-30): the
@@ -43,11 +43,12 @@ import type { Capabilities } from "../adapter.ts";
 import { accountChanged, accountKey, accountProblem, accountsOf, type AuthStatus } from "../cli/account.ts";
 import { openHostSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../sandbox.ts";
 import { type CodexSettings, codexSettings } from "../settings.ts";
-import { appServerArgs, DETECT_CONFIG, DETECT_FEATURES, disabledFeatures, pinnedFeatures } from "./launch.ts";
+import { APP_SERVER_ENV, appServerArgs, DETECT_CONFIG, DETECT_FEATURES, disabledFeatures, pinnedFeatures } from "./launch.ts";
 import { type PinDeps, defaultPinDeps, devCodexBinary } from "./pin.ts";
 import { checkProbed, type CliIdentity, type CliSearch, cliIdentity, identityKey, invalidateCliSearch, type Located } from "../cli/locate.ts";
 import { binaryDeniedRefusal, codexInstallRead } from "./install.ts";
 import { CODEX_SPEC, codexNotInstalled, codexSearch, locateCodex } from "./locate.ts";
+import { checkCodeModeHost, checkCodeModeHostVersion, type CodexHost, codeModeHostRefusal } from "./host.ts";
 import { resolveLoginEnv, resolveLoginPath } from "../../sandbox/login-path.ts";
 import { codexRpc } from "./rpc.ts";
 import { SEMVER } from "./version.ts";
@@ -85,6 +86,8 @@ export interface CodexDetection {
   readonly real?: string;
   /** `real`'s identity when probed: a launch refuses another (`checkProbed`). */
   readonly identity?: CliIdentity;
+  /** Its code-mode host, checked as it is (`host.ts`, #831): a launch refuses another file. */
+  readonly host?: CodexHost;
   readonly version: string;
   /** The tested version (the drift reference, `pin.ts`). */
   readonly pinned: string;
@@ -277,12 +280,12 @@ export function accountAnswer(serverData: string, a: Account | null | undefined)
 
 // Detection runs on every `agent.providers` call, so its answers are kept: the version while the
 // binary is the same file (realpath, mtime, size), the account for `AUTH_TTL_MS`; concurrent
-// callers share one run.
+// callers share one run and return the host it checked, never their own (review of 3bd3cfb15).
 type Answer = Omit<CodexDetection, "path" | "pinned">;
 let generation = 0;
 const versions = new Map<string, string>();
 const accounts = new Map<string, { at: number; answer: Omit<Answer, "version"> }>();
-const flights = new Map<string, Promise<Exit.Exit<Answer, FinError>>>();
+const flights = new Map<string, Promise<Exit.Exit<{ readonly answer: Answer; readonly host: CodexHost }, FinError>>>();
 
 /**
  * Forgets what detection has kept: tests, and `agent.providers {fresh: true}` (#474, `rpc.ts`),
@@ -305,7 +308,7 @@ export function codexDetectionKept(real: string, identity: CliIdentity | undefin
   return key !== undefined && (versions.has(key) || schemaKnown(key) || [...accounts.keys()].some((k) => k.endsWith(`\0${key}`)));
 }
 
-function probe(deps: CodexDetectDeps, real: string, identity: CliIdentity | undefined, pinned: string, home: string): Effect.Effect<Answer, FinError> {
+function probe(deps: CodexDetectDeps, real: string, identity: CliIdentity | undefined, pinned: string, home: string, hostVersion: (version: string) => void): Effect.Effect<Answer, FinError> {
   const ms = deps.timeoutMs ?? DETECT_TIMEOUT_MS;
   const deadline: Deadline = { ms, after: deps.after ?? systemTimer };
   const now = deps.now ?? Date.now;
@@ -328,11 +331,11 @@ function probe(deps: CodexDetectDeps, real: string, identity: CliIdentity | unde
     }
   };
   const unchanged = Effect.try({ try: checkNow, catch: (e) => e as FinError });
-  // `account/read` runs on the user's own Codex home (`cliHome`, plan 7D Task 19); `--version` not.
-  // Its install is read, as for a session (`install.ts`).
-  const extraRead = codexInstallRead(real, deps.platform ?? deps.sandbox.platform ?? process.platform);
+  // `account/read` runs on the user's own Codex home (`cliHome`, 7D Task 19), `--version` not; both read the install (`install.ts`).
+  const os = deps.platform ?? deps.sandbox.platform ?? process.platform;
+  const extraRead = codexInstallRead(real, os);
   const spawn = (box: SessionSandbox, args: readonly string[], cliHome = false) =>
-    box.spawn([real, ...args], { cwd: box.workspace, stdio: "pipe", extraRead, beforeExec: checkNow, ...(cliHome ? { cliHome: true as const } : {}) }).pipe(Effect.mapError((e) => binaryDeniedRefusal(e, real)));
+    box.spawn([real, ...args], { cwd: box.workspace, stdio: "pipe", extraRead, beforeExec: checkNow, ...(cliHome ? { cliHome: true as const, env: APP_SERVER_ENV } : {}) }).pipe(Effect.mapError((e) => binaryDeniedRefusal(e, real, real, os)));
   return Effect.scoped(
     Effect.gen(function* () {
       const gen = generation;
@@ -365,14 +368,12 @@ function probe(deps: CodexDetectDeps, real: string, identity: CliIdentity | unde
       yield* unchanged;
       const verdict = yield* sync(() => codexSchemaVerdict(referenceSchema(pinned), schema, version, pinned));
       if ("problem" in verdict) return yield* Effect.fail(verdict.problem);
+      yield* sync(() => hostVersion(version));
       const added = verdict.added;
       if (answer === undefined) {
         const readAt = Date.now();
         const read = yield* Effect.result(
-          sync(() => {
-            const os = deps.platform ?? deps.sandbox.platform ?? process.platform;
-            return appServerArgs(DETECT_CONFIG, disabledFeatures(pinnedFeatures(pinned, os), { ...DETECT_FEATURES, os }));
-          }).pipe(
+          sync(() => appServerArgs(DETECT_CONFIG, disabledFeatures(pinnedFeatures(pinned, os), { ...DETECT_FEATURES, os }))).pipe(
             Effect.flatMap((argv) => Effect.flatMap(opened, (b) => spawn(b, argv, true))),
             Effect.flatMap((child) => Effect.tryPromise({ try: () => readAccount(child, deadline), catch: (e) => e as FinError })),
             Effect.flatMap((r) => sync(() => accountAnswer(deps.sandbox.serverData, r.account))),
@@ -413,10 +414,11 @@ export function detectCodex(deps: CodexDetectDeps): Effect.Effect<CodexDetection
     // Unreadable here: nothing is kept, and the probe refuses it (`binaryChanged`).
     const key = identityKey(real, identity);
     const home = yield* Effect.tryPromise({ try: () => cliHomeKey(HARNESS, deps.sandbox.serverData, deps.platform ?? deps.sandbox.platform ?? process.platform, deps.sandbox.parent ?? process.env), catch: (e) => toFinError(e) });
+    const host = yield* sync(() => checkCodeModeHost(real, { platform: deps.platform ?? deps.sandbox.platform ?? process.platform, ...(home === "" ? {} : { codexHome: home }), ...(deps.isFile === undefined ? {} : { isFile: deps.isFile }), ...(deps.trust === undefined ? {} : { trust: deps.trust }), dev: devCodexBinary(pin) !== undefined }));
     const flightKey = key === undefined ? undefined : `${deps.sandbox.serverData}\0${home}\0${key}`;
     let flight = flightKey === undefined ? undefined : flights.get(flightKey);
     if (flight === undefined) {
-      const started = Effect.runPromiseExit(probe(deps, real, identity, pin.version, home));
+      const started = Effect.runPromiseExit(probe(deps, real, identity, pin.version, home, (v) => checkCodeModeHostVersion(host, v)).pipe(Effect.map((answer) => ({ answer, host }))));
       flight = started;
       if (flightKey !== undefined) {
         flights.set(flightKey, started);
@@ -426,8 +428,8 @@ export function detectCodex(deps: CodexDetectDeps): Effect.Effect<CodexDetection
       }
     }
     const r = yield* Effect.promise(() => flight);
-    const d = yield* r;
-    return { path, real, ...(identity === undefined ? {} : { identity }), pinned: pin.version, ...d } satisfies CodexDetection;
+    const { answer: d, host: checked } = yield* r;
+    return { path, real, ...(identity === undefined ? {} : { identity }), host: checked, pinned: pin.version, ...d } satisfies CodexDetection;
   });
 }
 
@@ -525,8 +527,8 @@ export function codexProviderInfo(deps: CodexDetectDeps): Effect.Effect<Provider
       ),
       Effect.catch((e: FinError) => {
         const version = (e.details as { version?: unknown } | null)?.version;
-        const detected = e.code === "PROVIDER_VERSION" || e.code === "PROVIDER_PROTOCOL";
-        const account = detected && typeof version !== "string" ? accountProblem(deps.sandbox.serverData, HARNESS) : undefined;
+        const detected = e.code === "PROVIDER_VERSION" || e.code === "PROVIDER_PROTOCOL" || codeModeHostRefusal(e);
+        const account = detected && typeof version !== "string" && !codeModeHostRefusal(e) ? accountProblem(deps.sandbox.serverData, HARNESS) : undefined;
         return Effect.succeed<ProviderInfo>({
           ...base,
           detected,

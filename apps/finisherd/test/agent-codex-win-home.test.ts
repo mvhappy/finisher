@@ -1,19 +1,21 @@
 // #861 (judge ruling on #832, comment 17561): Codex's Windows build.
 // 1. The probe's throwaway home: on Windows Codex reads its home through the profile API, so the
-//    probe sets `CODEX_HOME` to its throwaway `HOME\.codex` (only there, only the probe); a real
-//    session never has one (plan 7D Task 19), and the isolation check still refuses the user's own.
+//    probe needs `CODEX_HOME` = its throwaway `HOME\.codex`; the host sandbox sets it, on every OS
+//    since #831 (`codexHome: "throwaway"`), and admits no other value; a real session's launch never
+//    carries one, and the isolation check still refuses the user's own.
 // 2. `secret_auth_storage`, on by default in the Windows build: a per-OS section of the pinned
 //    features (`features.win32.txt`), classified for Windows alone (`FEATURE_POLICY_WIN32`).
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix, win32 } from "node:path";
 import type { Session } from "@finisher/contracts";
 import { describe, expect, test } from "vitest";
 import { mergeFeatureRows } from "../src/agent/codex/features-os.ts";
-import { codexLaunch, codexPinFacts, disabledFeatures, FEATURE_POLICY, FEATURE_POLICY_WIN32, featurePolicy, PROBE_WINDOWS_SANDBOX, pinnedFeatures } from "../src/agent/codex/launch.ts";
-import { probeLaunch, probeSpawnEnv, windowsHomeSpellings } from "../src/agent/codex/probe.ts";
+import { APP_SERVER_ENV, codexLaunch, codexPinFacts, disabledFeatures, FEATURE_POLICY, FEATURE_POLICY_WIN32, featurePolicy, PROBE_WINDOWS_SANDBOX, pinnedFeatures } from "../src/agent/codex/launch.ts";
+import { probeHomeSpellings, probeLaunch } from "../src/agent/codex/probe.ts";
 import { checkInitialize, checkThread } from "../src/agent/codex/probe-check.ts";
-import { assertSessionEnv, assertSpawnEnv, harnessExtra, hostEnv, probeCodexHome, sessionEnv } from "../src/agent/sandbox-env.ts";
+import { assertSessionEnv, assertSpawnEnv, harnessExtra, hostEnv, sessionEnv } from "../src/agent/sandbox-env.ts";
+import { spawnEnv } from "../src/agent/spawn-env.ts";
 import { sessionDirs } from "../src/agent/session-dirs.ts";
 
 const HOST = `host-${"0".repeat(26)}`;
@@ -22,58 +24,55 @@ const parent = (os: NodeJS.Platform) => (os === "win32" ? { Path: "C:\\Windows\\
 const hostEnvOf = (os: NodeJS.Platform) => hostEnv({ harness: "codex", dirs: sessionDirs(os === "win32" ? "C:\\fin\\agents" : "/fin/agents", HOST, os), platform: os, parent: parent(os) });
 const host = { id: HOST, harness: "codex" } as const;
 const codex = { harness: "codex" } as const;
-const THROWAWAY = (env: Record<string, string>) => probeCodexHome(env.HOME!);
+const THROWAWAY = (env: Record<string, string>, os: NodeJS.Platform) => (os === "win32" ? win32 : posix).join(env.HOME!, ".codex");
 const RAW = readFileSync(new URL("../../../vendor/codex/0.167.0/features.txt", import.meta.url), "utf8");
 const WIN = readFileSync(new URL("../../../vendor/codex/0.167.0/features.win32.txt", import.meta.url), "utf8");
 const rows = (t: string) => t.split("\n").map((l) => l.trim().split(/\s+/)).filter((r) => r.length >= 3);
 
-describe("the probe's CODEX_HOME on Windows (#861)", () => {
-  test("the_probe_spawn_env_has_CODEX_HOME_exactly_on_win32", () => {
+describe("the probe's CODEX_HOME on Windows (#861, by the host sandbox's own home of #831)", () => {
+  /** The host sandbox's own throwaway home, as `sandbox.ts` passes it (`codexHome: "throwaway"`). */
+  const own = (env: Record<string, string>, os: NodeJS.Platform) => {
+    const written = THROWAWAY(env, os);
+    return { written, canonical: written };
+  };
+
+  test("a_host_sandbox_on_win32_may_name_its_throwaway_home_and_no_other", () => {
     const env = hostEnvOf("win32");
-    const home = THROWAWAY(env);
-    expect(home).toBe(`${env.HOME}\\.codex`);
-    const launch = { NO_COLOR: "1" };
-    expect(probeSpawnEnv(launch, home, "win32")).toEqual({ NO_COLOR: "1", CODEX_HOME: home });
-    for (const os of ["linux", "darwin"] as const) expect(probeSpawnEnv(launch, "/h/.codex", os)).toEqual({ NO_COLOR: "1" });
-    expect(launch).toEqual({ NO_COLOR: "1" });
+    const home = own(env, "win32");
+    expect(home.written).toBe(`${env.HOME}\\.codex`);
+    const ok = { ...env, CODEX_HOME: home.canonical };
+    expect(() => assertSessionEnv(ok, host, { host: true, platform: "win32", extra: harnessExtra("codex"), expect: env, hostCodexHome: home })).not.toThrow();
+    // The user's own home, another spelling, another folder under the throwaway: refused.
+    for (const other of ["C:\\Users\\u\\.codex", `${env.HOME}\\.codex\\`, `${env.HOME}\\other`, env.HOME!]) {
+      expect(() => assertSessionEnv({ ...env, CODEX_HOME: other }, host, { host: true, platform: "win32", extra: harnessExtra("codex"), hostCodexHome: home }), other).toThrow(/not the host sandbox's own Codex home/);
+    }
+    expect(() => assertSessionEnv({ ...env, codex_home: home.canonical }, host, { host: true, platform: "win32", extra: harnessExtra("codex"), hostCodexHome: home })).toThrow(/CLI home variable/);
+  });
+
+  test("only_the_sandbox_names_it: no other process, no other environment, no real session", () => {
+    for (const os of ["linux", "darwin", "win32"] as const) {
+      const env = hostEnvOf(os);
+      // Without the sandbox's own home (`hostCodexHome`), the same value is refused.
+      expect(() => assertSessionEnv({ ...env, CODEX_HOME: THROWAWAY(env, os) }, host, { host: true, platform: os, extra: harnessExtra("codex") }), os).toThrow(/CLI home variable/);
+      // A process never adds it itself.
+      expect(() => assertSpawnEnv({ CODEX_HOME: THROWAWAY(env, os) }, host, os), os).toThrow(/outside the harness's/);
+    }
+    // A session's own process on Windows (not a host sandbox).
+    const dirs = sessionDirs("C:\\fin\\agents", SID, "win32");
+    const session = sessionEnv({ session: { id: SID, harness: "codex" }, server: "\\\\.\\pipe\\fin", projectDir: "C:\\p", dirs, parent: parent("win32"), platform: "win32" });
+    const s = { id: SID, harness: "codex" } as const;
+    expect(() => assertSessionEnv({ ...session, CODEX_HOME: THROWAWAY(session, "win32") }, s, { platform: "win32", extra: harnessExtra("codex") })).toThrow(/CLI home variable/);
+    expect(() => assertSpawnEnv({ CODEX_HOME: "C:\\x" }, s, "win32")).toThrow(/outside the harness's/);
+    expect(() => assertSpawnEnv({ CODEX_HOME: "C:\\x" }, { id: HOST, harness: "claudeCode" }, "win32")).toThrow();
   });
 
   test("the_probe_launch_and_its_flags_hash_do_not_carry_it", () => {
     for (const os of ["linux", "darwin", "win32"] as const) {
       const env = hostEnvOf(os);
       const l = probeLaunch({ env, workspace: os === "win32" ? `C:\\fin\\project\\workspace\\${HOST}` : `/fin/project/workspace/${HOST}` }, os, "manual", os === "win32" ? "codex.exe" : "codex");
-      expect(l.env, os).toEqual({ NO_COLOR: "1" });
+      expect(l.env, os).toEqual({ NO_COLOR: "1", ...APP_SERVER_ENV });
       expect(env.CODEX_HOME, os).toBeUndefined();
     }
-  });
-
-  test("a_host_sandbox_on_win32_may_name_its_throwaway_home_and_no_other", () => {
-    const env = hostEnvOf("win32");
-    const ok = { ...env, CODEX_HOME: THROWAWAY(env) };
-    expect(() => assertSessionEnv(ok, host, { host: true, platform: "win32", extra: harnessExtra("codex"), expect: env })).not.toThrow();
-    expect(() => assertSpawnEnv({ CODEX_HOME: ok.CODEX_HOME }, host, "win32", true)).not.toThrow();
-    // The user's own home, another spelling, another folder under the throwaway: refused.
-    for (const home of ["C:\\Users\\u\\.codex", `${env.HOME}\\.codex\\`, `${env.HOME}\\other`, env.HOME!]) {
-      expect(() => assertSessionEnv({ ...env, CODEX_HOME: home }, host, { host: true, platform: "win32", extra: harnessExtra("codex") }), home).toThrow(/CLI home variable outside the CLI process/);
-    }
-    expect(() => assertSessionEnv({ ...env, codex_home: ok.CODEX_HOME }, host, { host: true, platform: "win32", extra: harnessExtra("codex") })).toThrow(/CLI home variable/);
-  });
-
-  test("no_other_platform_and_no_real_session_may_set_it", () => {
-    // Another platform's host sandbox.
-    for (const os of ["linux", "darwin"] as const) {
-      const env = hostEnvOf(os);
-      const home = `${env.HOME}/.codex`;
-      expect(() => assertSessionEnv({ ...env, CODEX_HOME: home }, host, { host: true, platform: os, extra: harnessExtra("codex") }), os).toThrow(/CLI home variable/);
-      expect(() => assertSpawnEnv({ CODEX_HOME: home }, host, os, true), os).toThrow(/outside the harness's/);
-    }
-    // A session's own process on Windows (not a host sandbox), and the spawn without the host flag.
-    const dirs = sessionDirs("C:\\fin\\agents", SID, "win32");
-    const session = sessionEnv({ session: { id: SID, harness: "codex" }, server: "\\\\.\\pipe\\fin", projectDir: "C:\\p", dirs, parent: parent("win32"), platform: "win32" });
-    const s = { id: SID, harness: "codex" } as const;
-    expect(() => assertSessionEnv({ ...session, CODEX_HOME: probeCodexHome(session.HOME!) }, s, { platform: "win32", extra: harnessExtra("codex") })).toThrow(/CLI home variable/);
-    expect(() => assertSpawnEnv({ CODEX_HOME: "C:\\x" }, s, "win32")).toThrow(/outside the harness's/);
-    expect(() => assertSpawnEnv({ CODEX_HOME: "C:\\x" }, { id: HOST, harness: "claudeCode" }, "win32", true)).toThrow();
   });
 
   test("a_real_sessions_launch_never_has_CODEX_HOME", () => {
@@ -84,32 +83,60 @@ describe("the probe's CODEX_HOME on Windows (#861)", () => {
       const spec = { sessionId: SID, projectId: "P", model: "m", role: "editor" as const, mode: "draft" as const, system: "s", cwd: os === "win32" ? `C:\\p\\workspace\\${SID}` : `/p/workspace/${SID}`, env, providerRef: null, tools: ["fin"] };
       const probe = { version: codexPinFacts().version, mode: "manual", finServer: os === "win32" ? "pipe" : "socket", sandbox: "direct", codexSandbox: "ok", models: [] } as never;
       const l = codexLaunch(session, spec, probe, os, { binary: os === "win32" ? "codex.exe" : "codex", mode: "manual" });
-      expect(Object.keys(l.env), os).toEqual(["NO_COLOR"]);
+      // The launch carries none; the sandbox sets the chosen home on the app server alone (§4.6, #831).
+      expect(Object.keys(l.env), os).toEqual(["NO_COLOR", ...Object.keys(APP_SERVER_ENV)]);
       expect(env.CODEX_HOME, os).toBeUndefined();
     }
   });
 
   test("the_throwaway_home_is_made_and_named_as_codex_resolves_it", async () => {
     // `CODEX_HOME` must exist (the real binary refuses a missing one), and Codex answers it resolved.
-    // Resolved first: macOS's `/tmp` is itself a link, which would make a third spelling.
+    // The temp dir canonical first (macOS's `/tmp` is a link to `/private/tmp`): only `link` is resolved below.
     const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "fin-codexhome-")));
     try {
       mkdirSync(join(dir, "real"));
       symlinkSync(join(dir, "real"), join(dir, "link"), "dir");
       const home = join(dir, "link", "tmp", "home", ".codex");
       mkdirSync(join(dir, "real", "tmp", "home"), { recursive: true });
-      const spellings = await windowsHomeSpellings(home);
+      const spellings = await probeHomeSpellings(home);
       expect(existsSync(home)).toBe(true);
       expect(spellings).toEqual([home, realpathSync.native(home)]);
-      expect(spellings[1]).toBe(join(dir, "real", "tmp", "home", ".codex"));
+      expect(spellings[1]).toBe(join(realpathSync.native(dir), "real", "tmp", "home", ".codex"));
       expect(checkInitialize({ userAgent: `codex_cli_rs/${codexPinFacts().version} (Linux)`, codexHome: spellings[1] } as never, codexPinFacts().version, spellings)).toBeNull();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
+  test("the_probe's_spawn_on_simulated_windows: the child gets the throwaway home resolved, a spelling the probe accepts (Codex review of 2e9457965)", async () => {
+    // The spawn's own environment step (`sandbox.ts` → `spawnEnv`) with Windows paths, the folder
+    // resolved to its long name as an 8.3 or linked profile folder is (`C:\fin` → `C:\Finisher Data`).
+    const env = hostEnvOf("win32");
+    const written = `${env.HOME}\\.codex`;
+    const canonical = written.replace("C:\\fin\\", "C:\\Finisher Data\\");
+    const made: string[] = [];
+    const fs = { mkdir: async (p: string) => void made.push(p), realpath: async (p: string) => (p === written ? canonical : p) };
+    const probe = probeLaunch({ env, workspace: `C:\\fin\\project\\workspace\\${HOST}` }, "win32", "auto", "codex.exe");
+    const child = await spawnEnv(env, { id: HOST, harness: "codex", host: true }, { platform: "win32", add: probe.env, throwaway: true }, fs);
+    expect(made).toEqual([written]);
+    expect(child.CODEX_HOME).toBe(canonical);
+    expect(child.HOME).toBe(env.HOME);
+    // The probe's spellings of that home (Codex answers it resolved, `\\?\`-prefixed or not): its initialisation accepts each.
+    const spellings = await probeHomeSpellings(written, { mkdir: async () => undefined, realpath: async () => `\\\\?\\${canonical}` });
+    expect(spellings).toEqual([written, `\\\\?\\${canonical}`, canonical]);
+    expect(spellings).toContain(child.CODEX_HOME);
+    const v = codexPinFacts().version;
+    for (const answered of [canonical, `\\\\?\\${canonical}`]) {
+      expect(checkInitialize({ userAgent: `codex_cli_rs/${v} (Windows 11; x86_64) WindowsTerminal`, codexHome: answered } as never, v, spellings), answered).toBeNull();
+    }
+    expect(checkInitialize({ userAgent: `codex_cli_rs/${v} (Windows 11; x86_64)`, codexHome: "C:\\Users\\u\\.codex" } as never, v, spellings)).toMatchObject({ details: { missing: "isolation" } });
+    // Without the throwaway flag none; a session's process (not a host sandbox) may not ask for one.
+    expect((await spawnEnv(env, { id: HOST, harness: "codex", host: true }, { platform: "win32", add: probe.env }, fs)).CODEX_HOME).toBeUndefined();
+    await expect(spawnEnv(env, { id: SID, harness: "codex", host: false }, { platform: "win32", throwaway: true }, fs)).rejects.toMatchObject({ details: { reason: "codexHome" } });
+  });
+
   test("the_isolation_check_still_refuses_the_users_real_home", () => {
-    const throwaway = THROWAWAY(hostEnvOf("win32"));
+    const throwaway = THROWAWAY(hostEnvOf("win32"), "win32");
     const answer = (codexHome: string) => ({ userAgent: `codex_cli_rs/${codexPinFacts().version} (Windows 11; x86_64) WindowsTerminal`, codexHome }) as never;
     expect(checkInitialize(answer(throwaway), codexPinFacts().version, throwaway)).toBeNull();
     // Without `CODEX_HOME` Codex answers its profile's `.codex`: the check refuses it.
@@ -207,7 +234,7 @@ describe("Codex's Windows sandbox (#861, judge ruling (a) on #832)", () => {
         const l = sessionLaunchOf(os, mode);
         expect(l.argv.join(" "), `${os} ${mode}`).not.toContain("windows");
         expect(overrides(l.argv)).toEqual([]);
-        expect(Object.keys(l.env)).toEqual(["NO_COLOR"]);
+        expect(Object.keys(l.env)).toEqual(["NO_COLOR", ...Object.keys(APP_SERVER_ENV)]);
         expect(l.cliHome).toBe(true);
       }
     }

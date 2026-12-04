@@ -82,9 +82,9 @@ pub fn check_read_links(policy: &SandboxPolicy) -> Result<(), ApplyError> {
 /// granted inside a denied path) must also have one link: another name of it may be a denied
 /// file (`~/.codex/auth.json` linked as the granted binary, #874); any other file root may be
 /// hard-linked (package stores, job inputs). Seatbelt matches paths, not the inode: a file replaced after this check and
-/// before the program runs is granted by name (the spec's accepted residual). Unix only: its
-/// link count is Unix metadata, and only Seatbelt (macOS) applies it.
-#[cfg(unix)]
+/// before the program runs is granted by name (the spec's accepted residual). Built on a Mac
+/// only: it reads the paths in their `/private/…` form ([`SYSTEM_LINKS`]).
+#[cfg(target_os = "macos")]
 pub fn check_files(policy: &SandboxPolicy) -> Result<(), ApplyError> {
     use std::os::unix::fs::MetadataExt;
     for f in &policy.files {
@@ -177,7 +177,7 @@ pub fn resolve_real(p: &Path, u: Use) -> Result<PathBuf, ApplyError> {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
     use crate::policy::{Limits, Net, Os, Profile, ReadPolicy};

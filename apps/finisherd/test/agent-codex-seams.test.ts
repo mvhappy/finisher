@@ -171,10 +171,12 @@ describe("the Codex session environment (Decision 5)", () => {
   });
 
   test("codex_extra_names_only", async () => {
-    expect(harnessExtra("codex")).toEqual(["NO_COLOR", "FIN_CALL"]);
-    // No other harness gains it.
+    // Codex's own switches: no colour, and Remote Control off (#831, fifth review).
+    expect(harnessExtra("codex")).toEqual(["NO_COLOR", "FIN_CALL", "CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED"]);
+    // No other harness gains them.
     expect(harnessExtra("fake")).toEqual(["FIN_CALL"]);
     expect(harnessExtra("claudeCode")).not.toContain("NO_COLOR");
+    expect(harnessExtra("claudeCode")).not.toContain("CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED");
     const d = deps();
     await within(openSessionSandbox(session(), "codex", d), async (box) => {
       const r = await run(box, printEnv("NO_COLOR", "FIN_CALL"), { NO_COLOR: "1", FIN_CALL: "01C0000000000000000000000A" });

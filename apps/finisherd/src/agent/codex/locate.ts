@@ -11,9 +11,12 @@
 //   `@openai/codex-<platform>-<arch>/vendor/<target triple>/bin/codex[.exe]`: the launcher (on
 //   Windows its `.cmd`/`.ps1` shim) stands for that binary when its package holds it (beside it,
 //   as npm and pnpm lay it out, or nested under its own `node_modules`), else it is passed over.
+//   A provisioned macOS package's `bin/codex` (upstream `provisioned_macos_cli_package.py` at
+//   rust-v0.167.0) is a shell launcher that execs `../CodexCLI.app/Contents/MacOS/codex`: it
+//   stands for that binary, recognised by layout alone (`provisionedNative`), never by its text.
 // - **`FIN_CODEX_BIN`** (a `test-hooks` build of fin-node only: `fake-codex` or a fetched real
 //   binary) replaces the search, as before (`pin.ts` `devCodexBinary`).
-import { closeSync, openSync, readSync } from "node:fs";
+import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
 import { type CliSearch, type CliSpec, absolute, cliNotInstalled, cliSearch, type LocateInput, type Located, locateCli } from "../cli/locate.ts";
@@ -70,8 +73,34 @@ export function shimPackage(real: string, read: (p: string) => string = headOf):
   return posix.isAbsolute(rel) ? posix.normalize(rel) : posix.join(posix.dirname(real), rel);
 }
 
-/** Codex's search for this machine's `arch` (`cli/locate.ts`); `readHead` reads a shim (tests). */
-export function codexSpec(arch: string = process.arch, readHead: (p: string) => string = headOf): CliSpec {
+/** Whether `p` is a regular file (links followed), whatever its modes. */
+function plainFile(p: string): boolean {
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The binary a provisioned macOS package's launcher `real` (canonical) execs: `real` is
+ * `<package>/bin/codex`, `<package>/codex-package.json` a regular file (`manifest`) and
+ * `<package>/CodexCLI.app/Contents/MacOS/codex` one this account may run (`isFile`); else
+ * `undefined`. The layout alone decides (the launcher resolves its own links, then execs that
+ * path), and Codex started there finds its package from the bundle, as Codex's resolver does.
+ */
+export function provisionedNative(real: string, isFile: (p: string) => boolean, os: NodeJS.Platform, manifest: (p: string) => boolean = plainFile): string | undefined {
+  if (os !== "darwin" || posix.basename(real) !== "codex" || posix.basename(posix.dirname(real)) !== "bin") return undefined;
+  const pkg = posix.dirname(posix.dirname(real));
+  const native = posix.join(pkg, "CodexCLI.app", "Contents", "MacOS", "codex");
+  return manifest(posix.join(pkg, "codex-package.json")) && isFile(native) ? native : undefined;
+}
+
+/**
+ * Codex's search for this machine's `arch` (`cli/locate.ts`); `readHead` reads a shim and
+ * `manifest` tells a provisioned package's manifest is there (tests).
+ */
+export function codexSpec(arch: string = process.arch, readHead: (p: string) => string = headOf, manifest: (p: string) => boolean = plainFile): CliSpec {
   return {
     harness: "codex",
     name: "codex",
@@ -79,14 +108,17 @@ export function codexSpec(arch: string = process.arch, readHead: (p: string) => 
     installFix: "install Codex (`npm install -g @openai/codex`, or its native build), or set agents.codex.path in settings.json to its absolute path",
     // `%APPDATA%\npm\codex.cmd` beside `node_modules\@openai\codex`.
     shimNative: (shim, isFile) => codexPackageNative(win32.join(win32.dirname(shim), "node_modules", "@openai", "codex"), "win32", arch, isFile),
-    // `…/@openai/codex/bin/codex.js`, resolved from `bin/codex` (a link), or a shell shim that
-    // starts it (pnpm's and mise's `node_modules/.bin/codex`); any other file is native.
+    // `…/@openai/codex/bin/codex.js`, resolved from `bin/codex` (a link), a shell shim that
+    // starts it (pnpm's and mise's `node_modules/.bin/codex`), or a provisioned macOS package's
+    // launcher (`provisionedNative`); any other file is native.
     // The search's platform, not this process's (a test searching a Linux layout on macOS).
     posixNative: (real, isFile, os) => {
       if (posix.extname(real) === ".js") {
         if (posix.basename(posix.dirname(real)) !== "bin") return undefined;
         return codexPackageNative(posix.dirname(posix.dirname(real)), os, arch, isFile);
       }
+      const bundled = provisionedNative(real, isFile, os, manifest);
+      if (bundled !== undefined) return bundled;
       const pkg = shimPackage(real, readHead);
       return pkg === undefined ? real : (codexPackageNative(pkg, os, arch, isFile) ?? real);
     },

@@ -1,9 +1,10 @@
 // The one fork helper of the e2e scenarios (fc §2.4 gate 1; P0 Task 3): a bundled plugin's tree
 // copied under another id (`forkTree`), then published to a throwaway local registry and
 // installed and enabled through a plan (`installFork`). Every bundled plugin's fork test uses it.
+import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { consoleCall, socketCall } from "./lib.mjs";
+import { FIN_PLUGIN, ROOT, consoleCall, log, socketCall } from "./lib.mjs";
 import { makeRegistry } from "./plugins-lib.mjs";
 
 const PLUGIN_ID = /^@[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*$/;
@@ -92,4 +93,16 @@ export async function installFork({ server, work, src, from, to, editManifest, i
   const installed = await person(server, "plugin.install", { planId: plan.planId, digest: plan.digest, accept });
   const enabled = await person(server, "plugin.enable", { id: to });
   return { fork, registry, changed, plan, installed, enabled };
+}
+
+/** `fin-plugin test <dir> --profile <profile>`: exit status and JSON report (the failure's `details.report` when it failed). */
+export function runProfile(dir, profile) {
+  const r = spawnSync(FIN_PLUGIN, ["test", dir, "--profile", profile], { cwd: ROOT, encoding: "utf8", timeout: 180_000 });
+  const text = (r.status === 0 ? r.stdout : r.stderr).trim();
+  let json;
+  try {
+    json = JSON.parse(text);
+  } catch {}
+  log(`fin-plugin test ${dir} --profile ${profile} (exit ${r.status}) → ${text.slice(0, 160)}`);
+  return { status: r.status, report: r.status === 0 ? json : json?.details?.report };
 }

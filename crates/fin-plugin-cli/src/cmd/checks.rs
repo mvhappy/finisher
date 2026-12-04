@@ -72,6 +72,11 @@ impl ContentChecks for HostChecks {
             .map_err(|e| format!("{}: {}", e.code, e.message))
     }
 
+    /// 8H Task 2: a pack's `.cube` file through the real parser (`fin_media`'s `parse_cube`).
+    fn lut_cube(&self, bytes: &[u8]) -> Result<(), String> {
+        fin_media::colour::lut_cube::check_cube_file(bytes)
+    }
+
     fn font_families(&self) -> Vec<String> {
         self.families.clone()
     }

@@ -62,6 +62,16 @@ pub(super) fn referenced(m: &Manifest) -> Vec<(String, String)> {
             v.push((format!("/contributes/{key}/{i}"), file.clone()));
         }
     }
+    for (kind, i, e) in m.contributes.media.shaders() {
+        let at = format!("/contributes/{}/{i}", kind.key());
+        v.push((format!("{at}/wgsl"), e.wgsl().to_string()));
+        for (j, t) in e.textures().iter().enumerate() {
+            v.push((format!("{at}/textures/{j}/file"), t.file.clone()));
+        }
+    }
+    for (i, l) in m.contributes.media.luts.iter().flatten().enumerate() {
+        v.push((format!("/contributes/luts/{i}/file"), l.file.clone()));
+    }
     v
 }
 

@@ -521,11 +521,22 @@ fn publish_without_requires_is_feature_undeclared() {
     assert_eq!(e.reason(), Some("featureUndeclared"));
     assert_eq!(e.path(), Some("/requires"));
     assert_eq!(e.details["features"], json!([PUBLISH_FIELD]));
-    // A legacy manifest (no `requires`) is told to require what this host has (the kind, not
-    // the field it does not announce); requiring the field then refuses it as above.
+    // A legacy manifest (no `requires`) is told to require what the host it is validated for
+    // announces (`ctx.features`, as `fin-plugin validate --features` widens it): here the field
+    // too; a host without the field leaves it out.
     let legacy = remove(plugin(), "/requires");
     let e = one(&legacy);
     assert_eq!(e.reason(), Some("featureUndeclared"));
+    assert_eq!(
+        e.details["features"],
+        json!(["field:commands[].aliases", PUBLISH_FIELD, KIND])
+    );
+    let plain = ctx(SourceClass::Registry);
+    let errs = check_with(&legacy, &files(), &plain).unwrap_err();
+    let e = errs
+        .iter()
+        .find(|e| e.reason() == Some("featureUndeclared"))
+        .unwrap();
     assert_eq!(
         e.details["features"],
         json!(["field:commands[].aliases", KIND])
