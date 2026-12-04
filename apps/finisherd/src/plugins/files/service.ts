@@ -57,7 +57,16 @@ export interface ServerFilesDeps {
   /** Diagnostics journal for `plugin.file` v1 entries (Decision 8). */
   readonly journal?: FileJournal | undefined;
   readonly log?: ((level: "debug" | "warning", message: string) => void) | undefined;
+  /** How long a direction waits for the engine's bind (`BIND_WAIT_MS`). */
+  readonly bindWaitMs?: number;
 }
+
+/**
+ * How long a direction handler waits for `bind` (#942 review round 3): the engine's start recovers
+ * a job stopped in its `onSucceeded` hook while the engine layer is still being built, before
+ * `main.ts` binds it, and that job's export or import must not fail for it.
+ */
+export const BIND_WAIT_MS = 60_000;
 
 const unbound = () => finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not run file commands yet", { kind: "plugin.file", reason: "engineNotBound" });
 
@@ -67,6 +76,14 @@ export function serverPluginFiles(d: ServerFilesDeps) {
   let runner: FileRunner | undefined;
   let caller: FileCaller = {};
   let engine: JobEngine | undefined;
+  let bound!: () => void;
+  const binding = new Promise<void>((r) => (bound = r));
+  /** `bind`, or the wait's end, whichever comes first. */
+  const bindOrGiveUp = () =>
+    new Promise<void>((r) => {
+      const t = setTimeout(r, d.bindWaitMs ?? BIND_WAIT_MS);
+      void binding.then(() => (clearTimeout(t), r()));
+    });
   /** The runner, made with the engine (`bind`): its direction handlers run in the kind's hooks, which only an engine runs. */
   const made = (): FileRunner | undefined => {
     if (runner === undefined && engine !== undefined) {
@@ -81,22 +98,31 @@ export function serverPluginFiles(d: ServerFilesDeps) {
         seenOf: (p, projectId, branch) => caller.seenOf?.(p, projectId, branch),
         serverData: d.serverData,
         ...(d.swept === undefined ? {} : { swept: d.swept }),
+        log: (m) => d.log?.("warning", m),
       });
     }
     return runner;
   };
-  const lazy = (direction: "import" | "export"): FileDirectionHandler => (ctx) => {
-    const r = made();
-    return r === undefined ? Effect.fail(unbound()) : r.directions[direction](ctx);
-  };
+  const lazy =
+    (direction: "import" | "export"): FileDirectionHandler =>
+    (ctx) =>
+      Effect.gen(function* () {
+        if (made() === undefined) yield* Effect.promise(bindOrGiveUp);
+        const r = made();
+        return r === undefined ? yield* Effect.fail(unbound()) : yield* r.directions[direction](ctx);
+      });
+  const directions = { import: lazy("import"), export: lazy("export") };
   return {
     registry,
+    /** The kind's direction handlers (what a restart's recovered hook calls). */
+    directions,
     /** The `plugin.file` kind, its import and export directions served by the runner. */
-    kind: fileKind({ serverData: d.serverData, host: d.host, tables: d.tables, directions: { import: lazy("import"), export: lazy("export") } }) as unknown as KindSpec,
+    kind: fileKind({ serverData: d.serverData, host: d.host, tables: d.tables, directions }) as unknown as KindSpec,
     /** The started engine (`PluginWiring.bind`). */
     bind(e: JobEngine): void {
       engine = e;
       made();
+      bound();
     },
     /** The service for the handlers' layer, once the engine runs. */
     service(): PluginFilesService {
