@@ -17,7 +17,7 @@
 - Row 6 owed: Linux decodes the Mac zip (t3code child after row 1); Windows decoded it: all within T5 (p3b, 22594 on #833). AV1 decodes ran dav1d everywhere (reference_render's software-first): platform AV1 decoders (VT M3+, MF AV1) unexercised; note it in the summary.
 - Asked p3b (lane-msg 22528) for the Windows cross set's originals so Linux can decode its av1-web with reference_render.
 
-- orch 22555: row 0 RUN on worker1 OK (3 renders, one at a time, binaries built on t3code; no builds on worker1); asked l2 for the harness (22556). Linux row 2 GPU host: owed, orch asking owner.
+- orch 22555: row 0 RUN on worker1 OK (3 renders, one at a time, binaries built on t3code; no builds on worker1); asked l2 for the harness (22556). Linux row 2 GPU host: worker2 got an Intel UHD 630 by passthrough (19:31 CET); Vulkan needs olhapi in group 'render' (asked orch 22655). Then: release build on t3code, 3 timed reel renders on worker2.
 
 ## Next step
 0. Finish row 1 (heavy): `pnpm --filter @finisher/fin-node build`, then FIN_REQUIRE_SERVER=1 cargo test -p fin --test all; rerun analyzer.test.ts alone (flake? search issues, file only per the bar); `cargo install wasm-bindgen-cli --version =0.2.129 --locked --root <target>/tools/wasm-bindgen-0.2.129`, then pnpm e2e; post the result on #823.
