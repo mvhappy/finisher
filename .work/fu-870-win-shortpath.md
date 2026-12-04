@@ -27,7 +27,7 @@ Windows CI `media_sandbox_windows` green (#870): `SHM_REFUSED … jobs\job-…: 
 - p3b on Windows 11 at the head: fin-shm anchor_windows + lib final_path/learned; fin-library
   open_contained_windows + leaf unit tests; fin-workers media_sandbox_windows 3/3; clippy.
 - Codex review 6aeef900d..a68fc9ad7: blocker (first record learns a cross-volume link) -> system
-  directory vouches; leaf docs precise; volume-GUID refused; wording nit. Re-check next.
+  directory vouches; leaf docs precise; volume-GUID refused; wording nit. Re-check: all resolved.
 - orch re-pushes the head to PR #2; read ci (windows-2025).
 - Gates at the final head; then remove ~/.cache/fin-targets/l3-870.
 
