@@ -95,7 +95,7 @@
 //      removed from a folder within about 15 s hands its creation time on, round 5).
 //    Every move and every check of a file there runs under the originals' limiter with a read's
 //    deadline for its size (a dead mount never holds the hook); a move that answers after its call
-//    was refused records what landed for removal (`<job>:late:<step>:<i>`), which the next start's
+//    was refused records what landed for removal (`<job>:late:<step>:<i>:<nonce>`), which the next start's
 //    sweep removes under the same checks.
 //    Every file is staged before any is placed. An agent may edit the stage in its own folder
 //    between the moves: within the model (it could write any file there). The export is all or
@@ -103,7 +103,7 @@
 //    removes every stage and every file this export placed, each relative to its folder's handle
 //    and only while it is the file of its recorded identity with the checked size and hash (an
 //    identity is reused once its file is gone; a file that is not provably the export's is left
-//    and logged). Each removal is recorded first in `exports.json` (`<job>:remove:<i>`), which
+//    and logged). Each removal is recorded first in `exports.json` (`<job>:remove:<key>`), which
 //    outlives the job's folder: one that fails keeps it, and the next start's sweep tries it
 //    again under the same checks. A stopped server answers nothing (no file is claimed placed):
 //    the start-up sweep removes its stages and copies' temporaries, and its re-run places the rest
@@ -129,7 +129,8 @@
 // bytes. Anything else is placed again from `out/` (`EXPORT_DESTINATION {reason: changed}` if
 // `out/` lost it); a re-run's refusal, of the outputs' check included, undoes what the earlier run
 // placed.
-import { copyFile, mkdir, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { copyFile, lstat, mkdir, rm } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
@@ -139,10 +140,10 @@ import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
 import type { FileOutputCtx } from "../../jobs/kinds/plugin.file.ts";
 import { isStateName, reportedFile } from "../../media/destination.ts";
-import { dropExports, readExportRecord, recordExport, settleExports, tempRecordOf } from "../../media/exports-record.ts";
+import { dropExports, isPendingRemoval, readExportRecord, recordExport, settleExports, tempRecordOf } from "../../media/exports-record.ts";
 import { forClient, isBusy, ORIGINAL_FS, readDeadlineFor } from "../../media/original-fs.ts";
 import { destinationRefused, MAX_SUFFIX, moveError, newNonce, PLACED, type PlacedAnchor, type PlacedEntry, type PlacedRecord, readPlaced, reasonOf, suffixed, writePlaced } from "./export-record.ts";
-import { type ExportTarget, factsOf, targetOf, type Where, where } from "./export-where.ts";
+import { type ExportTarget, targetOf, type Where, where } from "./export-where.ts";
 
 export { MAX_SUFFIX, PLACED, type PlacedEntry, suffixed } from "./export-record.ts";
 export { type ExportTarget, type ExportTargetRequest, exportTarget, isShortName, pluginLocal, shortNameIn, targetOf } from "./export-where.ts";
@@ -163,6 +164,10 @@ export interface ExportHooks {
   removing?(path: string): void | Promise<void>;
   /** The removals' deadline in place of a read's for the file's size (tests). */
   removeDeadlineMs?: number;
+  /** The moves' deadline in place of a read's for the file's size (tests: a move that answers after its call was refused). */
+  moveDeadlineMs?: number;
+  /** After the native move landed at `to`, before its answer reaches the limiter (tests: a move that answers late). */
+  answering?(step: "stage" | "place", to: string): void | Promise<void>;
 }
 
 export interface PlaceDeps {
@@ -234,6 +239,11 @@ export function placeExport(d: PlaceDeps, ctx: FileOutputCtx): Effect.Effect<Fil
       Effect.andThen(ctx.undo === undefined ? placeAll(d, ctx, w, report, record, save, declared) : Effect.fail(ctx.undo)),
       Effect.catch((err: FinError) => cleanUp.pipe(Effect.andThen(Effect.fail(err)))),
     );
+    // What this run answers as placed is no longer to be removed (#942 review round 6): an earlier
+    // run's undo that stopped after recording a removal of it (its sweep failing too) leaves a
+    // pending entry of that name and identity, which the next start's sweep would act on.
+    const answered = new Set(Object.values(record).flatMap((e) => (e.placed === undefined ? [] : [`${e.placed.path}\0${e.placed.id}`])));
+    yield* Effect.promise(() => dropExports(d.serverData, (x) => x.job.startsWith(`${job}:`) && isPendingRemoval(x.job) && answered.has(`${x.path}\0${x.id ?? ""}`)).catch(() => undefined));
     yield* Effect.promise(() => settleExports(d.serverData, (id) => id === job || id.startsWith(`${job}:`)).catch(() => undefined));
     return { files: placed };
   });
@@ -291,10 +301,19 @@ function undoRecorded(d: PlaceDeps, job: string, recordPath: string): Effect.Eff
  * (`sweepExportTemporaries`); one that settles drops it. The entries go back to "nothing proven
  * staged", and once nothing is left the job's `exports.json` entries settle.
  */
+/**
+ * A removal's key in `exports.json` (`<job>:remove:<key>`, #942 review round 6): a digest of what it
+ * removes (the path, identity, size, hash and birth time), so another removal never replaces it,
+ * and the same removal recorded again (the export's undo, then the kind's rollback; an earlier
+ * run's, then a re-run's) is one entry.
+ */
+function removalKey(path: string, id: string, e: PlacedEntry, birth: string | undefined): string {
+  return createHash("sha256").update(JSON.stringify([path, id, e.bytes, e.blake3, birth ?? ""])).digest().readBigUInt64BE().toString();
+}
+
 function undoAll(d: PlaceDeps, w: Anchor, job: string, record: PlacedRecord, save: Effect.Effect<void, FinError>): Effect.Effect<void> {
   return Effect.gen(function* () {
     let open = false;
-    let n = 0;
     for (const [name, e] of Object.entries(record)) {
       const id = e.placed?.id ?? e.stagedId;
       if (id === undefined) continue;
@@ -302,7 +321,7 @@ function undoAll(d: PlaceDeps, w: Anchor, job: string, record: PlacedRecord, sav
       const targets = e.placed !== undefined ? [{ path: e.placed.path, mine: true }] : [{ path: e.stage, mine: true }, ...(e.attempted === true && e.candidate !== undefined ? [{ path: e.candidate, mine: false }] : [])];
       let settled = true;
       for (const { path, mine } of targets) {
-        const pending = { job: `${job}:remove:${n++}`, path, host: hostname(), pid: process.pid, root: w.walkRoot, rootId: w.walkRootId, id, bytes: e.bytes, blake3: e.blake3, ...(birth === undefined ? {} : { birth }) };
+        const pending = { job: `${job}:remove:${removalKey(path, id, e, birth)}`, path, host: hostname(), pid: process.pid, root: w.walkRoot, rootId: w.walkRootId, id, bytes: e.bytes, blake3: e.blake3, ...(birth === undefined ? {} : { birth }) };
         const removal = yield* Effect.promise(() =>
           recordExport(d.serverData, pending)
             .then(() =>
@@ -351,8 +370,8 @@ function placeAll(d: PlaceDeps, ctx: FileOutputCtx, w: Where, report: (path: str
      * recorded for removal by its identity, birth time and the entry's checked bytes, which the next
      * start's sweep removes under the same checks; never left unrecorded.
      */
-    const lateLanded = (step: Step, i: number, to: string, landed: FileLanded, e: PlacedEntry) =>
-      void recordExport(d.serverData, { job: `${job}:late:${step}:${i}`, path: to, host: hostname(), pid: process.pid, root: w.walkRoot, rootId: w.walkRootId, id: landed.id, bytes: e.bytes, blake3: e.blake3, ...(landed.birth === undefined ? {} : { birth: landed.birth }) }).catch(() => undefined);
+    const lateLanded = (step: Step, i: number, nonce: string, to: string, landed: FileLanded, e: PlacedEntry) =>
+      void recordExport(d.serverData, { job: `${job}:late:${step}:${i}:${nonce}`, path: to, host: hostname(), pid: process.pid, root: w.walkRoot, rootId: w.walkRootId, id: landed.id, bytes: e.bytes, blake3: e.blake3, ...(landed.birth === undefined ? {} : { birth: landed.birth }) }).catch(() => undefined);
     /**
      * One confined, no-replace move (module docs, steps 3-4), under the originals' limiter with a
      * read's deadline for its size: what landed at `to` (its identity and birth time, from the
@@ -378,19 +397,23 @@ function placeAll(d: PlaceDeps, ctx: FileOutputCtx, w: Where, report: (path: str
         };
         const entry = record[f.name]!;
         const moving = () =>
-          ORIGINAL_FS.call(dirname(to), () => pluginFileMove(from, to, f.bytes, options, cancel), { kind: "read", deadlineMs: readDeadlineFor(f.bytes), discard: (late) => lateLanded(step, i, to, late, entry) }).catch((e: unknown) => {
+          ORIGINAL_FS.call(dirname(to), () => pluginFileMove(from, to, f.bytes, options, cancel).then(async (l) => (await d.hooks?.answering?.(step, to), l)), { kind: "read", deadlineMs: d.hooks?.moveDeadlineMs ?? readDeadlineFor(f.bytes), discard: (late) => lateLanded(step, i, nonce, to, late, entry) }).catch((e: unknown) => {
             // Refused by the limiter: the copy stops at its next check (`discard` records it if it lands).
             if (isBusy(e)) cancel.cancel();
             throw forClient(e);
           });
         const landed = yield* Effect.tryPromise({ try: moving, catch: (e) => e }).pipe(
-          // Its temporary's record stays unless the move left none (#942 review round 5): the
-          // start-up sweep removes a temporary only by it.
-          Effect.tapError(() =>
-            Effect.promise(async () => {
-              const temp = join(dirname(to), `.${basename(to)}.fin-shm-${process.pid}-${nonce}.tmp`);
-              if ((await factsOf(temp).catch(() => null)) === undefined) await rm(options.tempRecord, { force: true }).catch(() => undefined);
-            }),
+          // Its temporary's record stays unless the move answered and left none (#942 review rounds
+          // 5-6): the start-up sweep removes a temporary only by it. A refusal by the limiter is no
+          // answer (the native move may still run and make it), and only `ENOENT` proves it gone.
+          Effect.tapError((e) =>
+            isBusy(e)
+              ? Effect.void
+              : Effect.promise(async () => {
+                  const temp = join(dirname(to), `.${basename(to)}.fin-shm-${process.pid}-${nonce}.tmp`);
+                  const gone = await ORIGINAL_FS.call(dirname(to), () => lstat(temp).then(() => false, (x: unknown) => ((x as { code?: unknown }).code === "ENOENT" ? true : Promise.reject(x)))).catch(() => false);
+                  if (gone) await rm(options.tempRecord, { force: true }).catch(() => undefined);
+                }),
           ),
           Effect.catch((e) => (reasonOf(e) === "exists" ? Effect.succeed(undefined) : Effect.fail(moveError(e, report(to), f.name)))),
           Effect.onInterrupt(() => Effect.sync(() => cancel.cancel())),
@@ -436,7 +459,7 @@ function placeAll(d: PlaceDeps, ctx: FileOutputCtx, w: Where, report: (path: str
           yield* save;
           // Its copy's temporary, by its nonce, and the stage it becomes, by the temporary's
           // recorded identity and this content: what a crash mid-move leaves for the start-up sweep.
-          yield* register(`stage:${i}`, { path: stage, nonce, bytes: f.bytes, blake3: f.blake3 });
+          yield* register(`stage:${i}:${nonce}`, { path: stage, nonce, bytes: f.bytes, blake3: f.blake3 });
           const landed = yield* move("stage", i, from, stage, f, nonce);
           if (landed !== undefined) {
             // Its identity and birth straight from the move, before any other call (#942 review round 5).
@@ -446,7 +469,7 @@ function placeAll(d: PlaceDeps, ctx: FileOutputCtx, w: Where, report: (path: str
             yield* save;
             // Then the stage itself, by its identity, birth and content: removed by the next start's
             // sweep if this job stops; its temporary's record is needed no more.
-            yield* register(`stage:${i}`, { path: stage, id: landed.id, bytes: f.bytes, blake3: f.blake3, ...(birth === undefined ? {} : { birth }) });
+            yield* register(`stage:${i}:${nonce}`, { path: stage, id: landed.id, bytes: f.bytes, blake3: f.blake3, ...(birth === undefined ? {} : { birth }) });
             yield* dropTemp(nonce);
           }
         }
@@ -465,14 +488,14 @@ function placeAll(d: PlaceDeps, ctx: FileOutputCtx, w: Where, report: (path: str
         e = { ...e, candidate: to, attempted: true, placeNonce };
         record[f.name] = e;
         yield* save;
-        yield* register(`place:${i}`, { path: to, nonce: placeNonce, bytes: e.bytes, blake3: e.blake3 });
+        yield* register(`place:${i}:${placeNonce}`, { path: to, nonce: placeNonce, bytes: e.bytes, blake3: e.blake3 });
         const landed = yield* move("place", i, e.stage, to, f, placeNonce, e.stagedId);
         if (landed === undefined) continue;
         // The birth the move read after it, never the stage's: a rename can change it (tunnelling).
         record[f.name] = { ...e, placed: { path: to, id: landed.id, ...(landed.birth === undefined ? {} : { birth: landed.birth }) } };
         yield* save;
         // Its copy's temporary is gone with the move: its name is no longer the export's.
-        yield* Effect.promise(() => dropExports(d.serverData, (x) => x.job === `${job}:place:${i}`).catch(() => undefined));
+        yield* Effect.promise(() => dropExports(d.serverData, (x) => x.job === `${job}:place:${i}:${placeNonce}`).catch(() => undefined));
         yield* dropTemp(placeNonce);
         answer(i, f, to);
         break;

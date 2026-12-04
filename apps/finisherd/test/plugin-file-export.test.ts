@@ -20,9 +20,10 @@ import { afterEach, describe, expect, test } from "vitest";
 import { authorOf } from "../src/chain/policy.ts";
 import type { KindSpec } from "../src/jobs/kinds.ts";
 import { FILE_KIND, type FileOutputCtx, fileKind } from "../src/jobs/kinds/plugin.file.ts";
-import { pluginFileMove, testHooks } from "@finisher/fin-node";
+import { blake3Hex, pluginFileMove, testHooks } from "@finisher/fin-node";
 import { readExportRecord, recordExport } from "../src/media/destination.ts";
 import { sweepExportTemporaries } from "../src/media/export-sweep.ts";
+import { tempRecordOf } from "../src/media/exports-record.ts";
 import { type ExportHooks, type ExportTarget, exportTarget, isShortName, PLACED, type PlacedEntry, shortNameIn } from "../src/plugins/files/export.ts";
 import { makeFileRun } from "../src/plugins/files/run.ts";
 import type { RunDecision } from "../src/plugins/host/command-run.ts";
@@ -671,7 +672,7 @@ describe("plugin.file export", () => {
         // carries it too, so neither is a name anyone could know before it was recorded.
         if (!awaited) throw new Error("the record changed before the sweep ran");
         const entries = (await readExportRecord(r.cold.serverData)).filter((e) => e.job.startsWith(`${d.id}:`));
-        const entry = entries.find((e) => e.job === `${d.id}:${step}:0`);
+        const entry = entries.find((e) => e.job.startsWith(`${d.id}:${step}:0:`));
         if (entry?.path !== to || entry.nonce === undefined || entry.id !== undefined) throw new Error(`the ${step} move to ${to} is not in the record by its nonce`);
         if (step === "stage" && !basename(to).endsWith(`-${entry.nonce}.fin-export.tmp`)) throw new Error(`the stage ${to} is not named with its nonce`);
         seen.push(step);
@@ -680,7 +681,7 @@ describe("plugin.file export", () => {
       expect(seen).toEqual(["stage", "place"]);
       // Once placed: the place's temporary entry is gone, the stage's is by its identity and settled.
       const mine = (await readExportRecord(r.cold.serverData)).filter((e) => e.job.startsWith(`${d.id}:`));
-      expect(mine.map((e) => e.job)).toEqual([`${d.id}:stage:0`]);
+      expect(mine.map((e) => e.job)).toEqual([expect.stringMatching(new RegExp(`^${d.id}:stage:0:[0-9]+$`, "u"))]);
       expect(mine[0]).toMatchObject({ settled: true, id: expect.any(String), bytes: VTT.length });
     },
     LONG,
@@ -732,6 +733,38 @@ describe("plugin.file export", () => {
       });
       expect(readFileSync(owners, "utf8")).toBe("the owner's");
       expect(swept.every((p) => !p.includes(`${sep}assets${sep}`))).toBe(true);
+    },
+    LONG,
+  );
+
+  test(
+    "sweep_removes_a_copy_linked_into_place_by_a_move_stopped_before_its_unlink",
+    async () => {
+      const r = await rig();
+      // The copy fallback links its temporary to the destination, then unlinks the temporary: a
+      // stop between the two leaves both names on one file (#942 review round 6). The sweep
+      // removes the temporary by its recorded identity, then the destination while it is that same
+      // file with the recorded content; a byte-identical file of another identity there is left.
+      const dead = 2 ** 30 + 11;
+      const drop = join(r.dir, "workspace", "shared", "drop3");
+      mkdirSync(drop);
+      mkdirSync(join(r.cold.serverData, "media", "export-temps"), { recursive: true });
+      const temps: string[] = [];
+      for (const [nonce, name, linked] of [["21", "a.vtt", true], ["22", "b.vtt", false]] as const) {
+        const to = join(drop, name);
+        const temp = join(drop, `.${name}.fin-shm-${dead}-${nonce}.tmp`);
+        temps.push(temp);
+        writeFileSync(temp, VTT);
+        const st = lstatSync(temp, { bigint: true });
+        if (linked) linkSync(temp, to);
+        else writeFileSync(to, VTT);
+        writeFileSync(tempRecordOf(r.cold.serverData, nonce), `${st.dev}:${st.ino}${st.birthtimeNs > 0n ? `:${st.birthtimeNs}` : ""}\n`);
+        await recordExport(r.cold.serverData, { job: `01jobsweep2000000000000000:place:0:${nonce}`, path: to, nonce, bytes: VTT.length, blake3: blake3Hex(new TextEncoder().encode(VTT)), root: drop, rootId: idOf(drop), host: hostname(), pid: dead });
+      }
+      const swept = await sweepExportTemporaries(r.cold.serverData, () => false);
+      expect(swept.sort()).toEqual([...temps, join(drop, "a.vtt")].sort());
+      expect(readdirSync(drop)).toEqual(["b.vtt"]);
+      expect(readFileSync(join(drop, "b.vtt"), "utf8")).toBe(VTT);
     },
     LONG,
   );

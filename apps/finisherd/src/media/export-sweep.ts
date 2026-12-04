@@ -49,8 +49,8 @@ export interface SweepSeams {
  * time, where the file system keeps one) the native move recorded right after making it
  * (`tempRecordOf`; no record, nothing removed: the copy never made one, or a crash came between
  * the making and the record), and, when that temporary is gone and the entry carries the size and
- * hash written, `path` itself only while it is that same file with that content (the copy renamed
- * into place by a move that stopped before its caller recorded it); one with an `id` removes `path` itself only while it is a regular
+ * hash written, `path` itself only while it is that same file with that content (the copy renamed,
+ * or linked, into place by a move that stopped before its caller recorded it); one with an `id` removes `path` itself only while it is a regular
  * file of that identity, birth time and recorded size and hash (`pluginFileRemove`), and is
  * dropped once that settles (removed, gone, or another file's: left, and told to `seams.left`).
  * Each runs under the originals' limiter with a read's deadline; an I/O error or a timeout keeps
@@ -82,8 +82,10 @@ export async function sweepExportTemporaries(serverData: string, alive: (pid: nu
         if (r === "removed") removed.push(temp);
         if (r === "other") seams.left?.(temp);
         // Gone, as renamed to `path` by a move that stopped before its caller recorded it (#942
-        // review round 5): `path` is removed only while it is that same file with this content.
-        if (r === "gone" && entry.bytes !== undefined && entry.blake3 !== undefined) {
+        // review round 5), or removed while `path` may hold it too (a stop between the link
+        // fallback's link and its unlink, round 6): `path` is removed only while it is that same
+        // file with this content.
+        if (r !== "other" && entry.bytes !== undefined && entry.blake3 !== undefined) {
           const evidence = { bytes: entry.bytes, blake3: entry.blake3, ...birth };
           const landed = await fs.call(dir, () => pluginFileRemove(root, rootId, path, m[1]!, evidence), { kind: "read", deadlineMs: readDeadlineFor(entry.bytes) });
           if (landed === "removed") removed.push(path);

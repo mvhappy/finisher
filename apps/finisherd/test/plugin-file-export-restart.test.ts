@@ -8,7 +8,7 @@
 // or replaced; after a failure no file of it stays, unless its removal failed, whose record then
 // outlives the job and is tried again at the next start.
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { FinError, JobView, Principal } from "@finisher/contracts";
 import type { CommittedTx, FileExported, Permission } from "@finisher/core-types";
@@ -18,8 +18,9 @@ import { afterEach, describe, expect, test } from "vitest";
 import { authorOf } from "../src/chain/policy.ts";
 import type { KindSpec } from "../src/jobs/kinds.ts";
 import { FILE_KIND, type FileOutputCtx, fileKind } from "../src/jobs/kinds/plugin.file.ts";
-import { readExportRecord } from "../src/media/destination.ts";
+import { readExportRecord, recordExport } from "../src/media/destination.ts";
 import { sweepExportTemporaries } from "../src/media/export-sweep.ts";
+import { tempRecordOf } from "../src/media/exports-record.ts";
 import { ORIGINAL_FS, OriginalFs } from "../src/media/original-fs.ts";
 import { type ExportHooks, PLACED, type PlacedEntry } from "../src/plugins/files/export.ts";
 import { makeFileRun } from "../src/plugins/files/run.ts";
@@ -426,6 +427,109 @@ describe("a file export across a restart", () => {
       expect(r.ls(EXPORTS)).toEqual([]);
     },
     LONG,
+  );
+
+  test(
+    "a_move_that_answers_after_its_deadline_records_what_landed_and_the_next_start_removes_only_that",
+    async () => {
+      for (const swapped of [false, true]) {
+        const r = await rig();
+        // The stage's move lands, then answers after its deadline (a slow share): its call is
+        // refused `MEDIA_BUSY` and the job fails knowing nothing of the stage; the late answer
+        // records it for removal by its identity and content (#942 review round 6). With the
+        // stage swapped for another file of the same bytes before the answer, that file is left.
+        let release!: () => void;
+        const answered = new Promise<void>((res) => (release = res));
+        cleanups.push(() => release());
+        let stage = "";
+        r.hooks.moveDeadlineMs = 300;
+        r.hooks.answering = (step, to) => {
+          if (step !== "stage") return;
+          stage = to;
+          return answered;
+        };
+        const exit = await r.start(files("subs.vtt"));
+        expect(Exit.isFailure(exit) ? (Exit.findErrorOption(exit) as { value?: FinError }).value?.code : "succeeded", String(swapped)).toBe("MEDIA_BUSY");
+        const job = r.job();
+        const landed = idOf(stage);
+        if (swapped) {
+          writeFileSync(`${stage}.theirs`, VTT);
+          renameSync(`${stage}.theirs`, stage);
+        }
+        const theirs = idOf(stage);
+        release();
+        const late = await until(async () => (await readExportRecord(r.cold.serverData)).find((e) => e.job.startsWith(`${job.id}:late:stage:0:`)), LONG / 4);
+        expect([late.path, late.id], String(swapped)).toEqual([stage, landed]);
+        await until(() => !ORIGINAL_FS.stuck().some((x) => x.mount === ORIGINAL_FS.placeOf(r.dir)), LONG / 4);
+        const left: string[] = [];
+        const swept = await sweepExportTemporaries(r.cold.serverData, () => false, { left: (p) => left.push(p) });
+        if (swapped) {
+          expect(swept, "swapped").not.toContain(stage);
+          expect(left, "swapped").toContain(stage);
+          expect([idOf(stage), readFileSync(stage, "utf8")]).toEqual([theirs, VTT]);
+          expect(r.ls(EXPORTS)).toEqual([basename(stage)]);
+        } else {
+          expect(swept, "landed").toContain(stage);
+          expect(r.ls(EXPORTS)).toEqual([]);
+        }
+        expect((await readExportRecord(r.cold.serverData)).filter((e) => e.job.startsWith(`${job.id}:late:`)), String(swapped)).toEqual([]);
+        await closeColdRigs();
+        for (const c of cleanups.splice(0).reverse()) await c();
+      }
+    },
+    LONG * 2,
+  );
+
+  test(
+    "a_move_that_fails_after_making_its_temporary_drops_the_temporary_record_once_it_is_gone",
+    async () => {
+      const r = await rig();
+      // The stage's copy makes its temporary, records it, then its writes fail (a full disk): it
+      // removes the temporary and answers `noSpace`. The temporary is gone (ENOENT), so its record
+      // goes too (#942 review rounds 5-6); nothing is left in the destination.
+      testHooks!.commitFail(28);
+      cleanups.push(() => testHooks!.commitFail(0));
+      const exit = await r.start(files("subs.vtt"));
+      expect(Exit.isFailure(exit) ? (Exit.findErrorOption(exit) as { value?: FinError }).value?.details : undefined).toMatchObject({ reason: "space" });
+      testHooks!.commitFail(0);
+      const job = r.job();
+      const stage = (await readExportRecord(r.cold.serverData)).find((e) => e.job.startsWith(`${job.id}:stage:0:`));
+      expect(stage?.nonce).toMatch(/^[0-9]+$/u);
+      expect(existsSync(tempRecordOf(r.cold.serverData, stage!.nonce!))).toBe(false);
+      expect(r.ls(EXPORTS)).toEqual([]);
+    },
+    LONG,
+  );
+
+  test(
+    "a_re_run_that_answers_a_file_placed_drops_the_earlier_removals_of_that_file",
+    async () => {
+      for (const at of ["placed", "renamedUnrecorded"] as const) {
+        const r = await rig();
+        const held = at === "placed" ? holdAt(r, "moving", (step, to) => step === "place" && basename(to) === "b.vtt") : holdAt(r, "moved", (step, to) => step === "place" && basename(to) === "a.vtt");
+        void r.start(files("a.vtt", "b.vtt"));
+        await held;
+        const job = r.job();
+        const raw = JSON.parse(readFileSync(join(r.jobDir(job), PLACED), "utf8")) as { root: string; rootId: string; files: Record<string, PlacedEntry> };
+        const e = raw.files["a.vtt"]!;
+        const a = join(r.dir, EXPORTS, "a.vtt");
+        // An earlier undo of this job recorded a.vtt's removal and stopped before it settled (its
+        // sweep failing too): the re-run adopts a.vtt and answers it placed, so that removal is
+        // dropped; the start after must never remove the user's exported file (#942 review round 6).
+        const id = e.placed?.id ?? e.stagedId!;
+        const birth = e.placed?.birth ?? e.stagedBirth;
+        const pending = { job: `${job.id}:remove:1:0`, path: a, host: hostname(), pid: process.pid, root: raw.root, rootId: raw.rootId, id, bytes: e.bytes, blake3: e.blake3, ...(birth === undefined ? {} : { birth }) };
+        const { end } = await r.restart(job, { afterSweep: () => recordExport(r.cold.serverData, pending) });
+        expect(end, at).toMatchObject({ state: "succeeded" });
+        expect((await readExportRecord(r.cold.serverData)).filter((x) => x.path === a && x.job.includes(":remove:")), at).toEqual([]);
+        await sweepExportTemporaries(r.cold.serverData, () => false);
+        expect([idOf(a), readFileSync(a, "utf8")], at).toEqual([id, VTT]);
+        expect(r.ls(EXPORTS), at).toEqual(["a.vtt", "b.vtt"]);
+        await closeColdRigs();
+        for (const c of cleanups.splice(0).reverse()) await c();
+      }
+    },
+    LONG * 2,
   );
 
   test(

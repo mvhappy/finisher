@@ -311,7 +311,13 @@ fn a_landed_commit_answers_the_birth_of_the_file_now_at_the_destination() {
 fn a_removal_in_a_folder_that_cannot_be_listed_is_made() {
     use std::os::unix::fs::PermissionsExt;
     // A folder this process may write and search but not list (0o300): its sync cannot reopen it
-    // for reading, which is no failure of the removal (#942 review round 5).
+    // for reading, which is no failure of the removal (#942 review round 5). Root reads any folder
+    // whatever its mode: the case cannot be made there (round 6).
+    // SAFETY: no arguments, no side effects.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("skipped: running as root, a 0o300 folder can still be listed");
+        return;
+    }
     let t = tree();
     let x = t.root.join("x");
     std::fs::create_dir(&x).unwrap();
