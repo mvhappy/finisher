@@ -25,4 +25,10 @@ export const PLUGIN_PAYLOADS: { readonly [T in Extract<FinRpcTag, `plugin.${stri
   "plugin.ui.reveal": { projectId: P, branch: "main", plugin: "@acme/pack", surface: "takes" },
   "plugin.ui.subscribe": { projectId: P, branch: "main" },
   "plugin.ui.subscribe.update": { projectId: P, branch: "main" },
+  "plugin.ui.act": { actionRef: "0".repeat(32) },
+  "plugin.ui.confirm": { actionRef: "0".repeat(32), token: "0".repeat(32) },
+  "plugin.ui.actions": { projectId: P, plugin: "@acme/pack" },
+  "plugin.ui.card": { projectId: P, job: "01dddddddddddddddddddddddd" },
+  "plugin.ui.edit.set": { projectId: P, plugin: "@acme/pack", allow: true },
+  "plugin.ui.edit.list": { projectId: P },
 };

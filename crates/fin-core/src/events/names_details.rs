@@ -3,12 +3,46 @@
 //! are sorted and kept in two halves, `A_L` here and `M_Z` in `names_details_mz.rs`, so neither
 //! file outgrows the source-size limit; add a key to the half its first letter belongs to.
 
+use serde_json::Value;
+
+use super::class::Name;
 use super::names::NameTable;
 use super::names_details_mz::M_Z;
 
 /// Keys of an error's `details` object (`error.internal.details`), as Finisher code writes
-/// them: `A_L` followed by `M_Z`.
+/// them: `A_L` followed by `M_Z`. Never a [`SECRET_DETAIL_KEYS`] key.
 pub static DETAIL_KEYS: NameTable = NameTable::new("DETAIL_KEYS", &ENTRIES);
+
+/// Detail keys that name a bearer secret (`UI_CONFIRMATION_REQUIRED.token`, the one-use token a
+/// shell confirms a surface write with; 8K Task 10). The journal writes [`REDACTED_DETAIL`] in
+/// their place, never their name, and (as for every key) never their value; a catalogue row may
+/// declare one only through this list (`fin`'s `catalogue_details` test).
+pub static SECRET_DETAIL_KEYS: &[&str] = &["token"];
+
+/// What the journal writes for a [`SECRET_DETAIL_KEYS`] key: a [`DETAIL_KEYS`] entry.
+pub const REDACTED_DETAIL: &str = "redacted";
+
+/// The journal's names for the keys of an error's `details` (`error.internal.details`): a key
+/// [`DETAIL_KEYS`] holds, [`REDACTED_DETAIL`] for a secret one, `other` for any other; sorted,
+/// each once. Never a value.
+pub fn detail_names(details: &Value) -> Vec<Name> {
+    let mut out: Vec<Name> = details
+        .as_object()
+        .into_iter()
+        .flat_map(|d| d.keys())
+        .map(|k| {
+            let k = if SECRET_DETAIL_KEYS.contains(&k.as_str()) {
+                REDACTED_DETAIL
+            } else {
+                k
+            };
+            DETAIL_KEYS.get_or_other(k)
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
 
 const ENTRIES: [&str; A_L.len() + M_Z.len()] = join(A_L, M_Z);
 
@@ -50,6 +84,7 @@ const A_L: &[&str] = &[
     "approvalPolicy",
     "approvalsReviewer",
     "archived",
+    "args",
     "arrayHeight",
     "arrayWidth",
     "artifact",

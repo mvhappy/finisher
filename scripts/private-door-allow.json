@@ -10,6 +10,7 @@
     "licence": "Licence refusals",
     "modelOrigins": "Model download origins",
     "agentVisible": "Visible to `agent` and `mcp` principals",
+    "serverProviderKey": "A server provider key",
     "egressDefault": "Default agent rule for plugins that can send data out",
     "shortName": "A short name without an alias",
     "fallback": "Fallback when a capability has several providers and no default is set",

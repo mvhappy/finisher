@@ -15,13 +15,17 @@ import type { JobError } from "@finisher/core-types";
 import type { JobView } from "@finisher/contracts";
 import { pluginUiState } from "@finisher/fin-node";
 import { UI_KIND } from "../../jobs/kinds/plugin.ui.ts";
+import type { StateAt } from "./state.ts";
 
 /** How many checked documents no render awaits are held (each ≤ 64 KiB) until their jobs end. */
 export const UI_DOCUMENTS_HELD = 64;
 
-/** What `render.ts` puts in a `plugin.ui` job's host-only state. */
+/**
+ * What `render.ts` puts in a `plugin.ui` job's host-only state: the surface and its schema, and
+ * `at`, the head read before the render was asked (where a state it puts before it reads is made).
+ */
 export interface UiJobHost {
-  readonly ui: { readonly plugin: string; readonly surface: string; readonly schema: unknown };
+  readonly ui: { readonly plugin: string; readonly surface: string; readonly schema: unknown; readonly at?: StateAt };
 }
 
 /** One problem of a refused document (fin-node `pluginUiState`). */
@@ -32,7 +36,8 @@ export interface UiStateProblem {
 }
 
 /** A job's checked outcome: its document, or why it was refused. */
-export type UiDocument = { readonly ok: true; readonly state: unknown } | { readonly ok: false; readonly problems: ReadonlyArray<UiStateProblem> };
+/** A checked outcome; an accepted state with where its job read (`at`, absent: it read nothing). */
+export type UiDocument = { readonly ok: true; readonly state: unknown; readonly at?: StateAt } | { readonly ok: false; readonly problems: ReadonlyArray<UiStateProblem> };
 
 /** Checked outcomes by job, until their render takes them. */
 export interface UiDocuments {
@@ -89,8 +94,11 @@ const uiHost = (host: unknown): UiJobHost["ui"] | undefined => {
   return ui !== null && typeof ui === "object" && typeof ui.plugin === "string" && typeof ui.surface === "string" ? ui : undefined;
 };
 
-/** The `plugin` family's `workerResult`: a `plugin.ui` job's answer checked and taken; any other kind's as it is. */
-export function uiWorkerResult(docs: Pick<UiDocuments, "put">) {
+/**
+ * The `plugin` family's `workerResult`: a `plugin.ui` job's answer checked and taken, with where
+ * the job read (`pinAt`, `HostCalls.pinAt`); any other kind's as it is.
+ */
+export function uiWorkerResult(docs: Pick<UiDocuments, "put">, pinAt: (job: string) => StateAt | undefined = () => undefined) {
   return (value: unknown, job: JobView & { readonly host?: unknown }): { readonly value: unknown } | { readonly error: JobError } => {
     if (job.kind !== UI_KIND) return { value };
     const ui = uiHost(job.host);
@@ -103,7 +111,8 @@ export function uiWorkerResult(docs: Pick<UiDocuments, "put">) {
       const problems = checked.problems.map((p) => ({ path: "", reason: p.reason, message: "" }));
       return { error: { code: "UI_STATE_INVALID", message: `${ui.plugin}'s surface ${ui.surface} answered a state its schema does not allow`, details: { plugin: ui.plugin, surface: ui.surface, problems } } };
     }
-    docs.put(job.id, { ok: true, state });
+    const at = pinAt(job.id);
+    docs.put(job.id, { ok: true, state, ...(at === undefined ? {} : { at }) });
     return { value: { bytes: Buffer.byteLength(JSON.stringify(state)) } };
   };
 }
