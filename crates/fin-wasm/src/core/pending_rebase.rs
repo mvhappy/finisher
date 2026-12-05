@@ -203,6 +203,8 @@ impl Pending {
         let applied =
             apply_in(&self.frame().project, &tx, ApplyEnv::measuring(m)).map_err(failed)?;
         self.distribute(&applied.bindings, None);
+        let own = |s: &&fin_core::Shift| s.op as usize >= off;
+        self.proposed = applied.diff.shifts.iter().filter(own).cloned().collect();
         self.speculative = Some(applied.project);
         Ok(())
     }

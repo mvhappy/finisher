@@ -1,6 +1,8 @@
 //! Plain Rust: the session, the sampling rules and the verdicts, with no JS types, so they run
 //! and are tested natively and reproduce the committed hashes on wasm32 (Decision 2).
 
+/// Reads for a client store: the entities and what changed (sub-project 9 Task 6).
+pub mod changes;
 pub mod pending;
 mod pending_exact;
 mod pending_names;

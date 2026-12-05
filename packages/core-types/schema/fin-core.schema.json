@@ -30374,6 +30374,41 @@
       ],
       "type": "object"
     },
+    "SessionChanges": {
+      "description": "What changed in the session's state since a client store last took its changes.",
+      "properties": {
+        "all": {
+          "description": "Read everything; the other fields are empty.",
+          "type": "boolean"
+        },
+        "changed": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/SessionIds"
+            }
+          ],
+          "description": "The entities to read again; one that is not read back is gone."
+        },
+        "project": {
+          "description": "The project's own part changed.",
+          "type": "boolean"
+        },
+        "shifts": {
+          "description": "The shifts of every other item, in order.",
+          "items": {
+            "$ref": "#/$defs/SessionShift"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "all",
+        "project",
+        "changed",
+        "shifts"
+      ],
+      "type": "object"
+    },
     "SessionEnd": {
       "description": "The run ended cleanly.",
       "properties": {
@@ -30385,6 +30420,76 @@
       },
       "required": [
         "uptimeS"
+      ],
+      "type": "object"
+    },
+    "SessionEntities": {
+      "description": "The project's own part and entities of it, by kind (asset, bin, style, timeline, track, item)\nand then by id.",
+      "properties": {
+        "entities": {
+          "items": {
+            "$ref": "#/$defs/Upsert"
+          },
+          "type": "array"
+        },
+        "project": {
+          "$ref": "#/$defs/PatchProject"
+        }
+      },
+      "required": [
+        "project",
+        "entities"
+      ],
+      "type": "object"
+    },
+    "SessionIds": {
+      "additionalProperties": false,
+      "description": "Entity ids by kind: the entities a take of the session's changes names, and the ones to read.",
+      "properties": {
+        "asset": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "bin": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "item": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "style": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "timeline": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "track": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "asset",
+        "bin",
+        "style",
+        "timeline",
+        "track",
+        "item"
       ],
       "type": "object"
     },
@@ -30405,6 +30510,26 @@
         "ended"
       ],
       "type": "string"
+    },
+    "SessionShift": {
+      "description": "Every item on `track` starting at or after `from` moved by `by`, unless the take names it.",
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/Rational"
+        },
+        "from": {
+          "$ref": "#/$defs/Rational"
+        },
+        "track": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "track",
+        "from",
+        "by"
+      ],
+      "type": "object"
     },
     "SessionStart": {
       "description": "The process run began (the journal opened with a purpose on, or one turned on). Platform\nfacts only (Decision 5): no host, user, IP, serial or hardware model.",
