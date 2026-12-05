@@ -34,10 +34,12 @@ export const isConsole = (p: Kinded): boolean => p.kind === "console";
 export const isDevice = (p: Kinded): boolean => p.kind === "device";
 /**
  * A person's own device (sub-project 9 plan decision P6): a paired device whose principal is a
- * person's (it carries a subject). The server also asks that the person is present
- * (`apps/finisherd/src/principal.ts` `personsOwnDevice`).
+ * person's (it carries a subject and is `human`). The one statement of who the personal waiver
+ * admits: `mayCall` asks it as it is, and the server asks it with the person present
+ * (`apps/finisherd/src/principal.ts` `personsOwnDevice`), so a condition added here reaches both.
  */
-export const isPersonsDevice = (p: Kinded & Subjected): boolean => isDevice(p) && isPerson(p);
+// person-check: who the principal is; the server's chain asks presence beside it
+export const isPersonsOwnDevice = (p: Kinded & Subjected & { readonly human: boolean }): boolean => isDevice(p) && isPerson(p) && p.human;
 /** An agent session's own credential. */
 export const isAgentSession = (p: Kinded): boolean => p.kind === "agent";
 /** Acts for an agent: a session's credential, or an MCP client's (confined to its project). */
