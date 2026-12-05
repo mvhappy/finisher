@@ -23,15 +23,8 @@ use super::pass::{StageInput, StagePass};
 use super::{Resources, Stage, StageContext, StageKind, StageShader};
 use crate::source::LayerIssue;
 
-/// A parsed 3D LUT: `size`³ entries, red fastest (`.cube` order), the input domain
-/// `[min, max]`, each value rounded through `f16` (the GPU's `rgba16float` table reads the
-/// same values).
-#[derive(Debug, Clone, PartialEq)]
-pub struct Lut3d {
-    pub size: u32,
-    pub domain: [[f32; 3]; 2],
-    pub table: Vec<[f32; 3]>,
-}
+/// A parsed 3D LUT (`fin_media::colour::lut_cube`, where the parser lives).
+pub use fin_media::colour::lut_cube::Lut3d;
 
 pub(crate) const SHADER: StageShader = StageShader {
     module: "stage lut",

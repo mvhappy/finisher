@@ -3,7 +3,7 @@
 // removal whose folder is gone (L3), store folders without rows and rows without folders (L4),
 // the audit details (L5), and the lifecycle's lock and rollbacks (L6).
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
 import { Effect, Exit, Fiber } from "effect";
 import { describe, expect, test, vi } from "vitest";
@@ -66,7 +66,7 @@ describe("M1: a registry id is not a trust root", () => {
   // advisory lookup then failed, and its folder was left without a row. They take the lock now.
   const consistent = (s: Setup, id: string) => {
     const row = s.tables.installedFull(id);
-    expect(f.storeDirs(id).map((d) => join("store", ...id.split("/"), d))).toEqual(row === undefined ? [] : [row.dir]);
+    expect(f.storeDirs(id).map((d) => posix.join("store", ...id.split("/"), d))).toEqual(row === undefined ? [] : [row.dir]);
     return row;
   };
 
@@ -662,7 +662,7 @@ describe("a signed disable is applied whatever interrupts its refresh", () => {
   test("a_queued_job_of_a_plugin_revoked_while_down_is_refused_at_start", async () => {
     // Review (codex): the engine recovers and dispatches queued jobs at start; the advisories a
     // previous process left unapplied are applied before it (`applyAdvisoriesAtStart`, run by
-    // `pluginWiring`, which `main.ts` builds before the job engine).
+    // `pluginWiring`, which `server.ts` builds before the job engine).
     const s = await f.setup({ packages: [code("@acme/tool", "1.0.0")] });
     const plan = (await run(s.life.plan({ id: "@acme/tool" }, CONSOLE))).plan;
     await run(s.life.install({ planId: plan.planId, digest: plan.digest, accept: { thirdPartyCode: true } }, CONSOLE));

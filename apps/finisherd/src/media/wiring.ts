@@ -1,4 +1,4 @@
-// The server's proxy wiring (6B-1 Task 14), kept out of `main.ts`: the capability cache and the
+// The server's proxy wiring (6B-1 Task 14), kept out of `server.ts`: the capability cache and the
 // proxy service, made once the job engine runs; the project registry's hooks (an asset first used
 // here, by opening its project or adding it, gets a background 1080 proxy; a commit's added assets
 // only; a project opened before the service starts is scanned when it does); the `media.proxy`
@@ -98,7 +98,7 @@ import type { RefreshPolicy } from "./refresh-wiring.ts";
 import { type AnalysisCache, libraryCanonicalRoot } from "@finisher/fin-node";
 import type { VolumeIdentity } from "@finisher/core-types";
 import type { MediaHashKindDeps } from "../jobs/kinds/media.hash.ts";
-// `main.ts` registers the kind after the `library` family it runs on.
+// `server.ts` registers the kind after the `library` family it runs on.
 export { mediaHashKind } from "../jobs/kinds/media.hash.ts";
 import { readBps } from "../library/kind-params.ts";
 import { LOCAL } from "../principal.ts";
@@ -145,7 +145,7 @@ export interface MediaWiring {
   readonly hashKindDeps: MediaHashKindDeps;
   /** `media.probe` of a file over the in-process sample limit (MEDIAIO-2 part 2; its engine bound by `start`). */
   readonly mediaProbes: MediaProbeWorker;
-  /** 6E Task 27: the automatic refresh's server side (`main.ts`); nothing refreshes on its own before it. */
+  /** 6E Task 27: the automatic refresh's server side (`server.ts`); nothing refreshes on its own before it. */
   readonly bindRefresh: (policy: RefreshPolicy) => void;
   /** Makes the cache and the service once the engine and the library service run. */
   readonly start: (
@@ -215,7 +215,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
   const exportsSwept =
     serverData === undefined
       ? undefined
-      : sweepExportTemporaries(serverData).then(
+      : sweepExportTemporaries(serverData, undefined, { left: (path) => log(`finisherd: an export's recorded removal left ${path}: another file than the one it placed is there`) }).then(
           (removed) => removed.length > 0 && log(`finisherd: removed ${removed.length} export commit temporar${removed.length === 1 ? "y" : "ies"} a stopped server left`),
           (e: unknown) => log(`finisherd: the export temporaries sweep failed: ${e instanceof Error ? e.message : String(e)}`),
         );

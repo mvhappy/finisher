@@ -38,6 +38,9 @@ use media_support::{Fixture, av1_decoder, gpu_or_skip, on_disk, r, worker_env};
 use serde_json::{Value, json};
 use support::{End, Job, no_calls, spawn_with};
 
+/// The tests grant and revoke ACEs on the one `fin-workers.exe` and make fixed-name AppContainer
+/// profiles: one at a time in this process, and across processes (cargo-nextest) through
+/// `.config/nextest.toml`'s `win-sandbox-acl` group.
 static SERIAL: Mutex<()> = Mutex::new(());
 
 /// More environment for the confined worker, set by a test under `SERIAL`.

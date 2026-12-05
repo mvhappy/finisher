@@ -100,6 +100,8 @@ export interface FileRunDeps {
   readonly swept?: PromiseLike<unknown>;
   /** Test seams of an export's placement. */
   readonly exportHooks?: ExportHooks;
+  /** Told what an export's undo leaves that it cannot prove its own. */
+  readonly log?: (message: string) => void;
 }
 
 export interface FileImportRequest {
@@ -477,7 +479,7 @@ export function makeFileRun(d: FileRunDeps) {
   const exportDirection: FileDirectionHandler = (ctx) =>
     d.serverData === undefined
       ? Effect.fail(exportUnserved())
-      : placeExport({ serverData: d.serverData, ...(d.swept === undefined ? {} : { swept: d.swept }), ...(d.exportHooks === undefined ? {} : { hooks: d.exportHooks }) }, ctx);
+      : placeExport({ serverData: d.serverData, ...(d.swept === undefined ? {} : { swept: d.swept }), ...(d.exportHooks === undefined ? {} : { hooks: d.exportHooks }), ...(d.log === undefined ? {} : { log: d.log }) }, ctx);
 
   return { runImport, runExport, directions: { import: importDirection, export: exportDirection } };
 }

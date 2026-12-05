@@ -308,7 +308,7 @@ export const ContentLightSchema = Schema.Struct({
   maxFall: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(65535)),
 });
 export const contentLightMatches: Same<typeof ContentLightSchema.Type, T.ContentLight> = true;
-export const ContributionKindSchema = Schema.Union([Schema.Literals(["fontCatalogs", "captionStyles", "commands", "hooks", "skills", "prompts", "roles", "rubrics", "analyzers", "providers", "codecBackends", "matteProducers", "audioProcessors", "luts", "effects", "transitions", "lottieTemplates", "formatTemplates", "exportPresets", "qaProfiles", "duckingRules", "editPresets", "ui.surfaces", "ui.inspectors", "ui.overlays", "ui.railItems", "ui.menus", "ui.keybindings", "ui.keymaps", "ui.themes", "ui.layouts", "ui.panels", "ui.handles", "ui.tools", "ui.overlays.clip", "ui.editors", "ui.surfaces.cards", "agentProviders", "slots", "fileCommands", "embedders"]), Schema.Literal("settings"), Schema.Literal("profiles"), Schema.Literal("suggestions")], { mode: "oneOf" });
+export const ContributionKindSchema = Schema.Union([Schema.Literals(["fontCatalogs", "captionStyles", "commands", "hooks", "skills", "prompts", "roles", "rubrics", "analyzers", "providers", "codecBackends", "matteProducers", "audioProcessors", "luts", "effects", "transitions", "lottieTemplates", "formatTemplates", "exportPresets", "qaProfiles", "duckingRules", "editPresets", "ui.surfaces", "ui.inspectors", "ui.overlays", "ui.railItems", "ui.menus", "ui.keybindings", "ui.keymaps", "ui.themes", "ui.layouts", "ui.panels", "ui.handles", "ui.tools", "ui.overlays.clip", "ui.editors", "ui.surfaces.cards", "agentProviders", "slots", "fileCommands", "embedders"]), Schema.Literal("generators"), Schema.Literal("settings"), Schema.Literal("profiles"), Schema.Literal("suggestions")], { mode: "oneOf" });
 export const contributionKindMatches: Same<typeof ContributionKindSchema.Type, T.ContributionKind> = true;
 export const CopyPathSchema = Schema.Literals(["copy", "zeroCopy"]);
 export const copyPathMatches: Same<typeof CopyPathSchema.Type, T.CopyPath> = true;
@@ -1273,6 +1273,37 @@ export const PluginUiRenderResultSchema = Schema.Struct({
   documentJson: Schema.optionalKey(Schema.String),
 });
 export const pluginUiRenderResultMatches: Same<typeof PluginUiRenderResultSchema.Type, T.PluginUiRenderResult> = true;
+export const RevealArgSchema = Schema.Union([Schema.String, Schema.mutable(Schema.Array(Schema.String))]);
+export const revealArgMatches: Same<typeof RevealArgSchema.Type, T.RevealArg> = true;
+export const RevealModeSchema = Schema.Literals(["open", "suggest"]);
+export const revealModeMatches: Same<typeof RevealModeSchema.Type, T.RevealMode> = true;
+export const UiOriginSchema = Schema.Literals(["person", "agent", "other"]);
+export const uiOriginMatches: Same<typeof UiOriginSchema.Type, T.UiOrigin> = true;
+export const PluginUiStreamItemSchema = Schema.Union([Schema.Struct({
+  kind: Schema.Literal("toast"),
+  origin: UiOriginSchema,
+  plugin: Schema.String,
+  projectId: Schema.String,
+  toast: Schema.String,
+}), Schema.Struct({
+  args: Schema.optionalKey(Schema.Record(Schema.String, RevealArgSchema)),
+  branch: Schema.String,
+  kind: Schema.Literal("reveal"),
+  mode: RevealModeSchema,
+  origin: UiOriginSchema,
+  plugin: Schema.String,
+  projectId: Schema.String,
+  reveal: Schema.String,
+  surface: Schema.String,
+}), Schema.Struct({
+  branch: Schema.String,
+  documentJson: Schema.String,
+  kind: Schema.Literal("stateChanged"),
+  plugin: Schema.String,
+  projectId: Schema.String,
+  surface: Schema.String,
+})], { mode: "oneOf" });
+export const pluginUiStreamItemMatches: Same<typeof PluginUiStreamItemSchema.Type, T.PluginUiStreamItem> = true;
 export const PreflightReportSchema = Schema.Struct({
   refusals: Schema.mutable(Schema.Array(CoreErrorSchema)),
   warnings: Schema.mutable(Schema.Array(CoreErrorSchema)),

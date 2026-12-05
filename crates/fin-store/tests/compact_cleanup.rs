@@ -76,7 +76,8 @@ fn assert_verifies(r: &VerifyReport) {
 
 /// The grace period passes (heartbeats keep beating), then one poll.
 fn after_grace(e: &Env, s: &mut Store) -> fin_store::CompactReport {
-    e.advance(GRACE.as_secs() + 1);
+    let _bound = s.lease().map(|_| bind_main(s));
+    e.advance_stepped(&tables(&[s]), GRACE.as_secs() + 1);
     e.poll(s).compact
 }
 
@@ -110,7 +111,10 @@ fn a_pack_left_by_a_crash_before_the_manifest_is_deleted_after_the_grace() {
     assert_eq!(g.head(MAIN), 4);
     // The first poll notes the orphan; before its grace is over nothing goes.
     assert_eq!(e.poll(&mut a).compact.deleted, 0);
-    e.advance(GRACE.as_secs() - 2);
+    {
+        let _bound = bind_main(&a);
+        e.advance_stepped(&tables(&[&a]), GRACE.as_secs() - 2);
+    }
     assert_eq!(e.poll(&mut a).compact.deleted, 0);
     assert_eq!(packs(&e.dir).len(), 1);
     let r = after_grace(&e, &mut a);
@@ -131,12 +135,15 @@ fn a_pack_left_by_a_crash_before_the_manifest_is_deleted_after_the_grace() {
 fn a_follower_never_deletes_an_orphan_pack() {
     let e = env();
     let a = crashed_before_the_manifest(&e);
+    let _bound = bind_main(&a);
     let mut g = e.open("g");
     short_grace(&mut g);
     for _ in 0..3 {
-        assert_eq!(after_grace(&e, &mut g).deleted, 0);
+        e.advance_stepped(&tables(&[&a]), GRACE.as_secs() + 1);
+        assert_eq!(e.poll(&mut g).compact.deleted, 0);
     }
     assert_eq!(packs(&e.dir).len(), 1);
+    drop(_bound);
     drop(a);
 }
 
@@ -227,7 +234,10 @@ fn a_live_compaction_is_not_touched() {
     let away = e.root.join("in-transit.json");
     fs::rename(&real, &away).unwrap();
     assert_eq!(e.poll(&mut a).compact.deleted, 0);
-    e.advance(GRACE.as_secs() - 2);
+    {
+        let _bound = bind_main(&a);
+        e.advance_stepped(&tables(&[&a]), GRACE.as_secs() - 2);
+    }
     assert_eq!(e.poll(&mut a).compact.deleted, 0);
     assert_eq!(packs(&e.dir).len(), 1);
     // It arrives: the pack is named again, and phase 2 finishes as usual.
@@ -269,7 +279,8 @@ fn poll_until_held(e: &Env, s: &mut Store) {
     let mut waited = 0;
     while held_epoch(s).is_none() || s.read_only_for(MAIN).is_some() {
         assert!(waited <= 120, "not writable: {:?}", s.read_only_for(MAIN));
-        e.advance(2);
+        let _bound = s.lease().map(|_| bind_main(s));
+        e.advance_stepped(&tables(&[s]), 2);
         waited += 2;
         e.poll(s);
         // Leases are acquired on demand (U2 stage 3 Task 6): try as a write would.
@@ -302,7 +313,10 @@ fn a_server_that_knew_only_the_pack_exports_after_deleting_it() {
         short_grace(&mut g);
         poll_until_held(&e, &mut g);
         e.poll(&mut g); // notes the orphan
-        e.advance(GRACE.as_secs() + 1);
+        {
+            let _bound = bind_main(&g);
+            e.advance_stepped(&tables(&[&g]), GRACE.as_secs() + 1);
+        }
         if crash {
             g.fail_next_compaction_at(CompactFail::AfterOrphanDelete);
             let err = fin_core::CoreError::from(g.compact(false).unwrap_err());
@@ -403,7 +417,10 @@ fn a_manifest_whose_snapshot_is_still_syncing_is_not_abandoned() {
     poll_until_held(&e, &mut b);
     for _ in 0..2 {
         let r = after_grace(&e, &mut b);
-        assert!(r.deleted == 0 && r.finished.is_empty(), "{r:?}");
+        assert!(
+            r.skipped.is_none() && r.deleted == 0 && r.finished.is_empty(),
+            "{r:?}"
+        );
         let st = b.compaction_status();
         assert_eq!(st.pending[0].state, "arriving", "{st:?}");
         assert_eq!(st.pending[0].reason, None, "{st:?}");

@@ -296,7 +296,7 @@ describe("customise.set", () => {
     await run(set(h, { layer: "server", key: "defaults.provider.matte", value: "@acme/brand:matte" }));
     expect(readJson(join(sd, "settings.json"))).toEqual({ customise: { values: { "@acme/brand:opacity": 0.75 } } });
     expect(readJson(serverCustomisePath(sd))).toEqual({ values: { "defaults.provider.matte": "@acme/brand:matte" } });
-    expect(statSync(serverCustomisePath(sd)).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(serverCustomisePath(sd)).mode & 0o777).toBe(0o600);
     // `profiles.active` names profiles in reach; an alias, a ref of its kind.
     const p = await fail(set(h, { layer: "user", key: "profiles.active", value: ["@acme/brand:nope"] }));
     expect([p.code, p.details]).toEqual(["PROFILE_UNKNOWN", { id: "@acme/brand:nope" }]);
@@ -478,6 +478,12 @@ describe("customise RPCs: review fixes", () => {
     };
     const before = `sha256:${createHash("sha256").update("{}").digest("hex")}`;
     expect(writeFileAsk({ path, bytes: Buffer.from('{"a":1}'), mode: 0o644, before }, env)).toEqual({ error: "not a regular file" });
+    expect(readFileSync(decoy, "utf8")).toBe("{}");
+    // Exercise the Windows fallback (`O_NOFOLLOW === 0`) on every platform.
+    rmSync(path);
+    writeFileSync(path, "{}");
+    calls = 0;
+    expect(writeFileAsk({ path, bytes: Buffer.from('{"a":1}'), mode: 0o644, before }, env, 0)).toEqual({ error: "not a regular file" });
     expect(readFileSync(decoy, "utf8")).toBe("{}");
   });
 

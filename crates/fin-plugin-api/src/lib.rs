@@ -48,7 +48,7 @@ pub use contribution::{
 pub use customise::{AliasKind, KERNEL_KEYS, KernelKey};
 pub use features::{FeatureId, host_features};
 pub use lenient::Lenient;
-pub use licence::{LicenceClass, classify};
+pub use licence::{LicenceClass, classify, classify_worst, codec_needs_copyleft_rules};
 pub use manifest::{
     AnalyzerContribution, COMMAND_CATEGORIES, CaptionStyleContribution, CommandAlias,
     CommandAliasState, CommandAudience, CommandContribution, CommandInput, Contributes,

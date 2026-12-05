@@ -489,6 +489,15 @@ pub fn commit_fail_for_test(errno: i32) {
     fin_shm::hooks::fail_copy_writes(errno);
 }
 
+/// `fin_shm`'s abandon hook (test hooks): a cancelled commit copy leaves its temporary and closes
+/// its handle, process-wide, as a process killed mid-copy does (#942 review round 7).
+#[cfg(feature = "test-hooks")]
+#[cfg_attr(test, allow(dead_code))] // called from JS only
+#[napi(catch_unwind)]
+pub fn commit_abandon_for_test(on: bool) {
+    fin_shm::hooks::abandon_cancelled_copies(on);
+}
+
 /// `fin_shm`'s no-links hook (test hooks): every no-replace rename and hard link fails, process
 /// wide, as on a volume with neither (some SMB and FAT ones).
 #[cfg(feature = "test-hooks")]

@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { pathAcl, type PathAclEntry, type PathAclRead } from "@finisher/fin-node";
 import { ADMIN_GID, type AclEntry, checkedTarget, hostTrust, macAclEntries, macPrincipal, parseGetfacl, type TrustFs, type TrustStat } from "../src/agent/cli/trust.ts";
+import { EXEC_RESPAWN_PAUSE_MS, EXEC_TIMEOUT_MS, type ExecSync, retryingExec } from "../src/sandbox/acl.ts";
 
 type Entry = [uid: number, gid: number, mode: number, kind: "d" | "f" | "l", target?: string];
 const UID = 501;
@@ -206,6 +207,72 @@ describe("ACL readers", () => {
     expect(checkedTarget("/x/u/codex", fs((g) => g === 1000, named))).toMatchObject({ real: "/x/u/codex" });
     expect(checkedTarget("/x/u/codex", fs(() => false, named))).toMatchObject({ problem: expect.stringMatching(/lets group 1000/) });
     expect(checkedTarget("/x/u/codex", fs(() => true, parseGetfacl("user:1001:-w-\n", 1000)!))).toMatchObject({ problem: expect.stringMatching(/lets user 1001/) });
+  });
+});
+
+describe("the host's runs (retryingExec)", () => {
+  const failing = (code: string | undefined, status: number | null) => Object.assign(new Error("x"), { code, status });
+  const seq = (outcomes: (string | Error)[]) => {
+    const timeouts: number[] = [];
+    const waits: number[] = [];
+    const sync: ExecSync = (_c, _a, o) => {
+      timeouts.push(o.timeout);
+      const next = outcomes.shift()!;
+      if (next instanceof Error) throw next;
+      return next;
+    };
+    const run = (failed?: (why: string) => void) => retryingExec(sync, (ms) => waits.push(ms))("getfacl", ["-n", "/tmp"], failed);
+    return { run, timeouts, waits };
+  };
+
+  test("a stalled run is tried again at once; one that could not start, after a pause", () => {
+    const stalled = seq([failing("ETIMEDOUT", null), "user::rwx\n"]);
+    expect(stalled.run()).toBe("user::rwx\n");
+    expect([stalled.timeouts, stalled.waits]).toEqual([[EXEC_TIMEOUT_MS, EXEC_TIMEOUT_MS], []]);
+    for (const code of ["EAGAIN", "ENOMEM", "EMFILE", "ENFILE"]) {
+      const r = seq([failing(code, null), "user::rwx\n"]);
+      expect(r.run(), code).toBe("user::rwx\n");
+      expect([r.timeouts.length, r.waits], code).toEqual([2, [EXEC_RESPAWN_PAUSE_MS]]);
+    }
+  });
+
+  test("a second failure, a failed command or a missing one answers undefined and says why", () => {
+    const cases: [Error[], string, number][] = [
+      [[failing("ETIMEDOUT", null), failing("ETIMEDOUT", null)], "ETIMEDOUT", 2],
+      [[failing("EAGAIN", null), failing("EAGAIN", null)], "EAGAIN", 2],
+      [[failing(undefined, 1)], "exit 1", 1],
+      [[failing("ENOENT", null)], "ENOENT", 1],
+    ];
+    for (const [outcomes, why, tries] of cases) {
+      const r = seq([...outcomes, "never"]);
+      const heard: string[] = [];
+      expect(r.run((w) => heard.push(w)), why).toBeUndefined();
+      expect([heard, r.timeouts.length], why).toEqual([[why], tries]);
+    }
+  });
+
+  test("Linux: a getfacl that failed but exists refuses; only a missing one falls back to ls", () => {
+    const st: TrustStat = { uid: 1000, gid: 0, mode: 0o1777, dev: 1, ino: 2, ctimeMs: 3, isDirectory: () => true, isSymbolicLink: () => false };
+    const ran: string[] = [];
+    const runner = (getfacl: string) => (cmd: string, _a: readonly string[], failed?: (why: string) => void) => {
+      ran.push(cmd);
+      if (cmd === "getfacl") return void failed?.(getfacl);
+      return "drwxrwxrwt 1 root root 1 Nov 30 07:34 /t\n";
+    };
+    expect(hostTrust("linux", 1000, runner("ETIMEDOUT")).acl!("/t1", st)).toBeUndefined();
+    expect(ran).toEqual(["getfacl"]);
+    ran.length = 0;
+    expect(hostTrust("linux", 1000, runner("ENOENT")).acl!("/t2", st)).toEqual([]);
+    expect(ran).toEqual(["getfacl", "ls"]);
+  });
+
+  test.skipIf(process.platform === "win32")("the real runner: output, a non-zero exit and a missing command", () => {
+    const run = retryingExec();
+    expect(run("echo", ["hi"])).toBe("hi\n");
+    const heard: string[] = [];
+    expect(run("false", [], (w) => heard.push(w))).toBeUndefined();
+    expect(run("finisher-no-such-command", [], (w) => heard.push(w))).toBeUndefined();
+    expect(heard).toEqual(["exit 1", "ENOENT"]);
   });
 });
 

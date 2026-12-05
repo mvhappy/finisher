@@ -489,3 +489,12 @@ let shared: PathWorker | undefined;
 export function pathWorker(): PathWorker {
   return (shared ??= new PathWorker());
 }
+
+/**
+ * Closes this process's path worker (`close`), and the next use makes a new one: for a server run
+ * in a test's own process, stopped as a spawned one would exit (test/support/agent-server.ts).
+ */
+export function resetPathWorker(): void {
+  shared?.close();
+  shared = undefined;
+}

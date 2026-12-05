@@ -38,8 +38,11 @@ const bytesText = (n: number): string => (!Number.isFinite(n) ? "?" : n < 1024 ?
 const quieter = (w: { code: string; details?: Record<string, unknown> }): string => {
   const d = w.details ?? {};
   switch (w.code) {
-    case "copyleft":
-      return `Licence: ${asText(d.spdx)} (${asText(d.class)}); installing it means accepting its terms (add --accept-copyleft)`;
+    case "copyleft": {
+      const backends = Array.isArray(d.backends) ? (d.backends as { id?: unknown; spdx?: unknown }[]) : [];
+      const of = backends.length === 0 ? "" : ` through codec backend${backends.length === 1 ? "" : "s"} ${backends.map((b) => `${safe(b.id)} (${safe(b.spdx)})`).join(", ")}`;
+      return `Licence: ${asText(d.spdx)} (${asText(d.class)})${of}; installing it means accepting its terms (add --accept-copyleft)`;
+    }
     case "licenceUnknown":
       return `Licence: ${asText(d.spdx)} is not a licence Finisher recognises`;
     case "lookalikeId":
@@ -91,6 +94,7 @@ export function renderPlan(plan: InstallPlan): Rendered {
   lines.push(`${verb} ${safe(plugin.id)} ${move}${from}`);
   lines.push(`  ${plugin.kind === "code" ? "a code plugin" : "a content pack"} by ${safe(plugin.publisher)}, ${bytesText(plan.bytes)} unpacked`);
   lines.push(`  Licence: ${safe(plan.licence.spdx)} (${safe(plan.licence.class)})`);
+  for (const b of plan.licence.backends ?? []) lines.push(`  Codec backend ${safe(b.id)}: ${safe(b.spdx)} (${safe(b.class)})`);
   lines.push(`  Risk: ${safe(plan.risk)}`);
   if (plan.permissions.length === 0) lines.push("Permissions: none");
   else {

@@ -31,6 +31,9 @@ use fin_media::testing::{pattern, read_id_y};
 use fin_media::{ColourTags, PixelFormat, Rotation, Size, VideoCodec};
 
 /// The stall hook and the Media Foundation hook are process-wide.
+/// The process-wide hooks, one test at a time. It also keeps the hardware encoder sessions one at
+/// a time (session limits, cancel and encode times): across processes (cargo-nextest) that is
+/// `.config/nextest.toml`'s `win-media-foundation` group.
 static HOOKS: Mutex<()> = Mutex::new(());
 
 fn hooks() -> std::sync::MutexGuard<'static, ()> {

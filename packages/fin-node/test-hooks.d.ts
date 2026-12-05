@@ -43,6 +43,8 @@ export declare const testHooks:
       commitThrottle(bytesPerSecond: number): void;
       /** Every commit copy's writes fail with OS error `errno` (0: none), process-wide: a full disk (6E Task 13). */
       commitFail(errno: number): void;
+      /** A cancelled commit copy leaves its temporary and closes its handle, process-wide, as a process killed mid-copy does (#942 review round 7). */
+      commitAbandon(on: boolean): void;
       /** Every no-replace rename and hard link fails, process-wide, as on a volume with neither (6E Task 13 review). */
       commitNoLinks(on: boolean): void;
       /** `Engine.sweepMattes`' floor on `minAgeS`, process-wide: `seconds`, or the production floor (60) again when negative (#363). */

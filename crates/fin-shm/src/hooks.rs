@@ -74,6 +74,21 @@ mod imp {
     /// Every no-replace rename and every hard link fails as on a file system with neither.
     static NO_LINKS: AtomicBool = AtomicBool::new(false);
 
+    /// A cancelled copy leaves its temporary, as a killed process does.
+    static ABANDON: AtomicBool = AtomicBool::new(false);
+
+    /// From now on, on every thread, a copy that is cancelled leaves its temporary where it is and
+    /// closes its handle, as a process killed mid-copy does (#942 review round 7): a test stops a
+    /// copy in its own process as a crash stops one, with no handle left open (Windows refuses
+    /// to remove or replace a file another handle holds).
+    pub fn abandon_cancelled_copies(on: bool) {
+        ABANDON.store(on, Ordering::Relaxed);
+    }
+
+    pub(crate) fn abandons_cancelled() -> bool {
+        ABANDON.load(Ordering::Relaxed)
+    }
+
     /// From now on, on every thread, a no-replace rename answers `EINVAL` and a hard link
     /// `EPERM`, as on a volume that has neither (some SMB and FAT ones).
     pub fn simulate_no_links(on: bool) {
@@ -355,6 +370,10 @@ mod imp {
     pub(crate) fn copy_chunk(_at: u64) {}
 
     pub(crate) fn throttle(_bytes: u64) {}
+
+    pub(crate) fn abandons_cancelled() -> bool {
+        false
+    }
 
     pub(crate) fn write_fault() -> Option<std::io::Error> {
         None

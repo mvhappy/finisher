@@ -22,4 +22,7 @@ export const PLUGIN_PAYLOADS: { readonly [T in Extract<FinRpcTag, `plugin.${stri
   "plugin.project.list": { projectId: P },
   "plugin.ui.contributions": { projectId: P },
   "plugin.ui.render": { projectId: P, plugin: "@acme/pack", surface: "takes" },
+  "plugin.ui.reveal": { projectId: P, branch: "main", plugin: "@acme/pack", surface: "takes" },
+  "plugin.ui.subscribe": { projectId: P, branch: "main" },
+  "plugin.ui.subscribe.update": { projectId: P, branch: "main" },
 };

@@ -121,7 +121,7 @@ export class FakeRegistry implements BranchRegistry {
   }
 }
 
-/** Task 7's per-server core over `store`, as `main.ts` builds it (connections and tickets stubbed). */
+/** Task 7's per-server core over `store`, as `server.ts` builds it (connections and tickets stubbed). */
 export function testCore(store: AgentStore, control: ControlStore, clock: Clock): AgentCore & { readonly auth: Credentials } {
   const audit = new Audit(control, () => clock.now());
   const auth = new Credentials(control, randomBytes(32), audit, () => clock.now());

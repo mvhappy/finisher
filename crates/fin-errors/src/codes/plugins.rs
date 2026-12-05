@@ -90,6 +90,9 @@ pub const CODES: &[Entry] = &[
     // or over 64 KiB; a render of a surface the plugin does not declare.
     Entry::typed::<UiStateInvalid>(F, Validation),
     Entry::typed::<UiSurfaceUnknown>(F, Validation),
+    // The host calls' budgets (8K Task 9, fc §6.4): `ui.state.set` 4 a second a surface, and
+    // `ui.notify` with `ui.reveal` 1 per 10 s and 6 a minute a plugin; the excess is dropped.
+    Entry::typed::<UiRateLimited>(F, Unavailable),
     // The lifecycle (8A Task 9b): a plan gone or expired, or no longer what is installed;
     // nothing installed under that id; that version already installed; an older version
     // without `--allow-downgrade`; a bundled plugin (it updates with the app).

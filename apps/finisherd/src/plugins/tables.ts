@@ -1,6 +1,6 @@
 // The `plugins` chain's tables (8A Task 9a, spec §5.1): the only module that touches
 // `registries`, `plugins`, `plugin_grants`, `plugin_plans` (`plugin_authority` is `host/authority.ts`'s, `models` and `model_uses` `analysis/models.ts`'s, `plugin_command_names` `command-names.ts`'s, `plugin_crash_loops` `crash-loops.ts`'s, `plugin_project` `project-store.ts`'s). Importing it registers the chain
-// (`main.ts` imports it before it opens the control store). Statements are prepared once.
+// (`server.ts` imports it before it opens the control store). Statements are prepared once.
 import type { StatementSync } from "node:sqlite";
 import type { InstalledRow, RegistryEntry } from "@finisher/contracts";
 import type { ControlStore } from "../control/db.ts";

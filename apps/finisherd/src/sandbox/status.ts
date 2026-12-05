@@ -176,7 +176,7 @@ const reporters = new WeakMap<object, SandboxReporter>();
 
 /**
  * The reporter of the server start that opened `journal` (one journal per start, so one
- * reporter per start): `main.ts` reports at start, `server.status` on each call.
+ * reporter per start): `server.ts` reports at start, `server.status` on each call.
  */
 export function reporterFor(journal: JournalLike & object, log?: (message: string) => void): SandboxReporter {
   let r = reporters.get(journal);

@@ -24,8 +24,9 @@ describe("UV_THREADPOOL_SIZE (NODE-3)", () => {
     expect(kept.UV_THREADPOOL_SIZE).toBe("32");
   });
 
-  test("main.ts imports it before anything else", () => {
-    const first = readFileSync(join(SRC, "main.ts"), "utf8")
+  // `main.ts` is the entry; `server.ts` is imported by it only to serve, and by tests directly.
+  test.each(["main.ts", "server.ts"])("%s imports it before anything else", (file) => {
+    const first = readFileSync(join(SRC, file), "utf8")
       .split("\n")
       .find((l) => l.startsWith("import "));
     expect(first).toMatch(/^import "\.\/threadpool\.ts";/);

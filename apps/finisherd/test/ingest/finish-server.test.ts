@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { serve, StderrLogger } from "../../src/main.ts";
+import { serve, StderrLogger } from "../../src/server.ts";
 import { pairDevice } from "../support/device.ts";
 import { type Content, GIB, inMemory, MIB, silence, wav } from "../support/ingest-content.ts";
 import { tx, type ServerInfo } from "../support/ndjson-client.ts";

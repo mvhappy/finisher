@@ -4,9 +4,9 @@
 # Each path is canonicalised where it is used (on a merged-/usr system `/lib` is a link to
 # `usr/lib`) and skipped when it does not exist.
 # Source: the files the Vulkan loader, Mesa and lavapipe open for `media.look`, measured with
-# strace on the Linux VM (plan 7C Task 2). Sub-project 6 (6B-1) proves the hardware drivers'
-# rows on its GPUs and extends the list (`/sys/devices/pci*` for a real adapter, `/dev/nvidia*`
-# in 6G).
+# strace on the Linux VM (plan 7C Task 2). A real adapter's PCI device directory (each render
+# node's own, read-only) is added in code, not here: `gpu::render_node_devices` (6E Task 22,
+# measured on an Intel UHD 630). `/dev/nvidia*` is 6G's.
 rw /dev/dri/renderD*
 r /dev/dri
 r /usr/share/vulkan

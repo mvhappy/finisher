@@ -14,9 +14,10 @@ use std::path::{Component, Path};
 
 use libc::c_int;
 
-use super::{Mode, Opened, Plan, copy_exact, temp_name};
+use super::{Landed, Mode, Opened, Plan, copy_exact, record_temp, temp_name};
 
 mod confined;
+mod copy;
 mod umask;
 use crate::checks::{Facts, Fail, Kind, Reason, check_file};
 pub(crate) use confined::{
@@ -323,8 +324,8 @@ fn sync_dir(dir: &OwnedFd) {
     }
 }
 
-/// The move (`commit::commit`): answers the identity of the file now at `to`.
-pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(u64, u64), Fail> {
+/// The move (`commit::commit`): answers the identity and birth of the file now at `to`.
+pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<Landed, Fail> {
     if let Some(root) = plan.confine {
         return confined::commit(src, root, to, cap, plan);
     }
@@ -333,7 +334,7 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(
 }
 
 /// The move (or copy) into the destination's folder `dir`, opened by the caller: answers the
-/// identity of the file now at `name`.
+/// identity of the file now at `name` and its birth, read from the handle after the move.
 fn commit_in(
     src: &Opened,
     dir: &OwnedFd,
@@ -341,7 +342,7 @@ fn commit_in(
     os_name: &OsStr,
     cap: u64,
     plan: &Plan,
-) -> Result<(u64, u64), Fail> {
+) -> Result<Landed, Fail> {
     if !plan.copy {
         if let Some(mode) = plan.mode {
             fchmod(&src.file, mode)?;
@@ -354,7 +355,9 @@ fn commit_in(
             native_no_replace(pfd, &src.anchor.name, dir.as_raw_fd(), name)
         };
         match moved {
-            Ok(()) => return arrived(src, dir, name, cap).map(|()| src.facts.id),
+            Ok(()) => {
+                return arrived(src, dir, name, cap).map(|()| Landed::of(src.facts.id, &src.file));
+            }
             Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {}
             // No atomic no-replace rename here: the copy path's fallback links a copy, never the
             // job's own file (a crash between its link and its unlink would leave the output with
@@ -363,7 +366,7 @@ fn commit_in(
             Err(e) => return Err(rename_fail(e)),
         }
     }
-    copy_across(src, dir, name, os_name, plan)
+    copy::copy_across(src, dir, name, os_name, plan)
 }
 
 /// A failed final rename: `Exists` for a destination a no-replace rename found, else the OS's.
@@ -525,53 +528,4 @@ fn arrived(src: &Opened, dir: &OwnedFd, name: &CStr, cap: u64) -> Result<(), Fai
     }
     sync_dir(dir);
     verdict
-}
-
-/// Across volumes: a private copy (`O_EXCL` beside the destination, 0600), given the plan's mode
-/// and renamed into place (over the destination, or never over one); then the source is removed
-/// if it is still the checked file (unless `keep_source`). A cancel, a full disk or a refused
-/// rename removes the copy. Answers the copy's identity, from its own descriptor.
-fn copy_across(
-    src: &Opened,
-    dir: &OwnedFd,
-    name: &CStr,
-    os_name: &OsStr,
-    plan: &Plan,
-) -> Result<(u64, u64), Fail> {
-    plan.check_cancel()?;
-    let tmp = cname(&temp_name(os_name))?;
-    let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-    let fd = openat(dir.as_raw_fd(), &tmp, flags, 0o600).map_err(Fail::io)?;
-    let mut out = File::from(fd);
-    let dfd = dir.as_raw_fd();
-    let mut id = (0, 0);
-    let done = copy_exact(&src.file, src.facts.size, &mut out, plan)
-        .and_then(|()| plan.mode.map_or(Ok(()), |m| fchmod(&out, m)))
-        .and_then(|()| facts(&out).map(|f| id = f.id))
-        .and_then(|()| {
-            if plan.replace {
-                renameat(dfd, &tmp, dfd, name).map_err(rename_fail)
-            } else {
-                rename_no_replace(dfd, &tmp, dfd, name)
-            }
-        });
-    if let Err(f) = done {
-        unlinkat(dfd, &tmp);
-        return Err(f);
-    }
-    sync_dir(dir);
-    // The name must now hold the copy written: a temporary swapped before its rename is refused.
-    if !stat_nofollow(dfd, name).is_ok_and(|st| facts_of(&st).id == id) {
-        return Err(Fail::new(
-            Reason::Changed,
-            "the copy was swapped before it was moved",
-        ));
-    }
-    let pfd = src.anchor.parent.as_raw_fd();
-    let ours =
-        stat_nofollow(pfd, &src.anchor.name).is_ok_and(|st| facts_of(&st).id == src.facts.id);
-    if ours && !plan.keep_source {
-        unlinkat(pfd, &src.anchor.name);
-    }
-    Ok(id)
 }

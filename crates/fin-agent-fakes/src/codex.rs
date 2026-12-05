@@ -8,6 +8,7 @@ mod argv;
 mod config;
 mod config_check;
 mod fixture;
+mod host;
 mod observed;
 mod params;
 mod patch_fs;
@@ -20,5 +21,8 @@ mod toml_value;
 
 /// Runs the fake with the arguments after `argv[0]`; returns the process exit code.
 pub fn run(args: Vec<String>) -> i32 {
+    if args.first().map(String::as_str) == Some(host::COMMAND) {
+        return host::main(&args[1..]);
+    }
     runner::main(args)
 }

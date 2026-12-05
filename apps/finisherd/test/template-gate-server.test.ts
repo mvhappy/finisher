@@ -1,5 +1,5 @@
 // The template commit gate through a whole server in this process (6D Task 24 review, S2):
-// `main.ts`'s `serve` wires `media.commitGate` into the registry, so a client's `tx.commit` of an
+// `server.ts`'s `serve` wires `media.commitGate` into the registry, so a client's `tx.commit` of an
 // `asset.add lottieTemplate` whose file was never probed here runs `media.templateCheck` in a real
 // test-hooks media worker before anything commits. The crash marker makes that worker abort:
 // `TEMPLATE_INVALID {reason: crashed}`, exit 3, and the project stays at rev 0.

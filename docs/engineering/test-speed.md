@@ -358,6 +358,71 @@ reading what it opens, which is where a wrong declaration would hide a failure. 
 other than the install record are not keyed, and a file edited and put back during a run is not
 seen.
 
+### 2026-12-04: the client gates' skew cache, per build (d9c006286)
+
+**Problem.** The client gates' skew cache (#317) hit once in 19 runner checks (1-2 Dec): it held
+one entry per key, which every check overwrote with its own build whether or not the batch landed,
+so a red batch or a check killed in its build left the next one nothing to use. A miss costs the
+client gates step 25-30 min, the land check's long pole. **Change.** Each build is its own entry
+(key and the commit it was built from); a hit is the most recent landed one with the same exports,
+and the pinned client is an entry of its own, keyed by the pin and its recipe. **Numbers** (7
+runner checks after it landed): 2 hits, client gates 6m14s and 6m54s; 5 misses, 24-28 min, each of
+which still hit the pinned client. The misses: 1 cold cache, 1 after a red batch, 3 where the
+export surface changed, which changes the key by design (#317).
+
+### 2026-12-04: what a vitest test pays in its fixtures (A+B d63d8ef60, C(1) f-console-inproc)
+
+**Problem.** Per-test cost in the slowest finisherd files came from three fixture causes, not the
+code under test: (A) the probe plugin fixture ignored shutdown, so every test that started it paid
+the host's 2 s grace before the kill; (B) the fake Claude's `mcp_wait` slept 1 s instead of waking
+on the handshake's answer; (C) each test that started a server spawned `node src/main.ts`, whose
+cold load of the server graph costs about 1.1 CPU-s. **Change.** (A) the fixture exits on
+shutdown; (B) `mcp_wait` wakes only on a handshake answer; (C), first file: `console.test.ts` runs
+its server in-process (`AgentServer`, its own server data and socket), and the two tests that prove
+the process itself (`serve` from the command line, the graceful stop's exit) still spawn it.
+**Numbers** (pc-worker, land runner beside it): A+B, one sample each: `agent-claude-session`
+103.5 -> 75.2 s, `plugins-hooks` 68.2 -> 52.4 s. C, `console.test.ts`, 26 tests, three runs
+interleaved before/after: 59.0, 46.5, 56.9 s -> 37.1, 25.3, 29.2 s (median 56.9 -> 29.2 s).
+**Trade-off.** An in-process server shares the test worker's process: its environment switches
+are stubbed per test, and anything about the process (exit codes, signals, what it reads at
+start) stays in the spawned tests. The other 27 files that spawn a server per test are next, one
+per file.
+
+### 2026-12-04: seven more files run their server in-process (C(1) continued, f-inproc-servers)
+
+**Problem.** The same cause as C(1), in the seven slowest of the other 27 files that spawn a
+server (median land-check wall time 32-104 s each). **Change.** `console-plugin`, `project-list`,
+`diagnostics`, `storage`, `diagnostics-principals`, `media-http` and `fonts` start `AgentServer`
+in the worker, one commit per file. Two tests stay spawned because they prove the process (a third, below, for its peer): the
+SIGKILLed server whose next start finds its session unclean (`diagnostics`), and the follower that
+sees another process's lease and edits (`storage`). Windows spawns every one, as in C(1). Per-start
+environment (the diagnostics consent switches, the fonts catalog read by fin-node's font manager
+when the server opens it) is stubbed before the start. **Numbers** (pc-worker, load average 7-8,
+one before and two after runs per file, whole-file wall time): console-plugin 40.3 -> 10.5/10.4 s,
+project-list 32.1 -> 10.0/7.0, diagnostics 31.3 -> 20.1/13.9, storage 27.8 -> 25.2/23.6,
+diagnostics-principals 8.4 -> 2.7/3.3, media-http 11.7 -> 6.9/11.6 (its two server tests 3.0 ->
+0.7-1.1 s; the rest is the file's unit tests), fonts 12.1 -> 4.4/4.8; sum 163.7 -> 79.8/74.6 s.
+**Trade-off.** A spawned server's `stop()` failed on anything the server printed to stdout; these
+eight files (with `console.test.ts`) turn on `AgentServer.likeSpawned`, which fails `stop()` the
+same way on `process.stdout` and the console's printing methods (native code writing to descriptor
+1 itself is seen only by a spawned server; no crate the addon links prints to stdout), and on a
+shutdown that fails, and closes the path worker as a spawned server's exit does. The diagnostics test of a known agent session's console
+stays spawned too: its peer must be a process other than the server.
+
+### 2026-12-05: nine more server files in-process (C(1) continued, f-inproc-rest)
+
+**Change.** `server`, `websocket`, `keys`, `history-drop`, `media-folder-map`, `media-cache`,
+`tx-via` and `analysis-rpc-adopt` start `AgentServer` (`likeSpawned`) where a test checks what a
+server answers or writes; what proves the process stays spawned (its stderr, its exit on SIGTERM,
+the lock file's pid, a second process over the same data, a failed start's code, the
+`--preview-harness` and no-flag command lines, the client's peer pid in `protocol.test.ts`). The
+discovery tests read `finisherd.json` from disk and connect to the socket it publishes.
+**Numbers** (pc-worker at load average 12-35, so CPU time, user + sys, is the steadier measure;
+one before, two after): websocket 12.6 -> 6.2 s, history-drop 10.1 -> 6.1, media-cache 9.6 ->
+5.7, media-folder-map 7.5 -> 5.2, analysis-rpc-adopt 6.4 -> 5.1, keys 10.9 -> 9.5, tx-via 5.2 ->
+4.8, server 39.2 -> 32.5 (its converted tests 1.6 -> 0.6 s each; its wall time is dominated by
+the spawned lifecycle tests). **Trade-off.** As above.
+
 ## Dead ends
 
 - **sccache across target dirs (Rust).** A crate with a build script gets

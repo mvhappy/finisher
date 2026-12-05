@@ -2,7 +2,17 @@
 // plugins a project offers. Payloads are in `plugin-ui.ts`.
 import { Rpc } from "effect/rpc";
 import { FinError } from "../errors.ts";
-import { PluginUiContributionsPayload, PluginUiContributionsSuccess, PluginUiRenderPayload, PluginUiRenderSuccess } from "../plugin-ui.ts";
+import {
+  PluginUiContributionsPayload,
+  PluginUiContributionsSuccess,
+  PluginUiRenderPayload,
+  PluginUiRenderSuccess,
+  PluginUiRevealPayload,
+  PluginUiRevealSuccess,
+  PluginUiStreamItemSuccess,
+  PluginUiSubscribePayload,
+  PluginUiSubscribeUpdateSuccess,
+} from "../plugin-ui.ts";
 import type { ResolverName, RulesFor } from "./rule.ts";
 
 export const RPCS = [
@@ -10,6 +20,11 @@ export const RPCS = [
   Rpc.make("plugin.ui.contributions", { payload: PluginUiContributionsPayload, success: PluginUiContributionsSuccess, error: FinError }),
   // 8K Task 8: a surface's state document, from a `plugin.ui` render in the plugin's process.
   Rpc.make("plugin.ui.render", { payload: PluginUiRenderPayload, success: PluginUiRenderSuccess, error: FinError }),
+  // 8K Task 9: a plugin's surface revealed to the people viewing a branch.
+  Rpc.make("plugin.ui.reveal", { payload: PluginUiRevealPayload, success: PluginUiRevealSuccess, error: FinError }),
+  // 8K Task 9: a person's client's toasts, reveals and state changes on the branch it views.
+  Rpc.make("plugin.ui.subscribe", { payload: PluginUiSubscribePayload, success: PluginUiStreamItemSuccess, error: FinError, stream: true }),
+  Rpc.make("plugin.ui.subscribe.update", { payload: PluginUiSubscribePayload, success: PluginUiSubscribeUpdateSuccess, error: FinError }),
 ] as const;
 
 // A closed project is served from what is indexed, never reopened; its folder is captured (`projectDirs`)
@@ -23,6 +38,12 @@ export const RULES: RulesFor<typeof RPCS> = {
   // A render reads the branch it shows (its host calls read that branch's head), so the project is
   // open and the branch resolved; people only, as the contributions it renders.
   "plugin.ui.render": { branchDefault: "main", scopes: ["project.read"], resolve: ["project", "branch"], only: "people" },
+  // Anyone who reads the branch may ask its viewers to look (fc §5.15); an agent's call meets the
+  // command rules as `plugin:<id>/reveal:<surface>` (M5, M6) and is a suggestion only.
+  "plugin.ui.reveal": { scopes: ["project.read"], resolve: ["project", "branch"] },
+  // A person's client watches the branch it views; never `fin` or an agent (U5, D16).
+  "plugin.ui.subscribe": { scopes: ["project.read"], resolve: ["project", "branch"], only: "people" },
+  "plugin.ui.subscribe.update": { scopes: ["project.read"], resolve: ["project", "branch"], only: "people" },
 };
 
-export const STREAMS: ReadonlyArray<(typeof RPCS)[number]["_tag"]> = [];
+export const STREAMS: ReadonlyArray<(typeof RPCS)[number]["_tag"]> = ["plugin.ui.subscribe"];

@@ -27,6 +27,7 @@ import { contentTypeOf, makeMediaHttp, parseRange } from "../src/media/http.ts";
 import { LOCAL } from "../src/principal.ts";
 import { makeTicketedWebSocketServer } from "../src/upgrade.ts";
 import { pattern, writeEntry } from "./support/media-entry.ts";
+import { AgentServer } from "./support/agent-server.ts";
 import { confirmed, connectProved, hello, NdjsonClient, ok, startServer, type RunningServer } from "./support/ndjson-client.ts";
 import { closeCaches, openCache } from "./support/media-caches.ts";
 
@@ -44,10 +45,14 @@ const HUGE_FILES: Record<string, Buffer | string> = { "proxy.mp4": HUGE, "thumb.
 
 let tmp: string;
 let serverData: string;
-let server: RunningServer | undefined;
+let server: RunningServer | AgentServer | undefined;
 const scopes: Scope.Closeable[] = [];
 
+/** The server's own switches: a test server never takes them from the environment the tests run in. */
+const SERVER_SWITCHES = ["DO_NOT_TRACK", "FIN_DIAGNOSTICS", "FIN_TRAINING", "FIN_SERVER_DATA"] as const;
+
 beforeEach(() => {
+  for (const k of SERVER_SWITCHES) vi.stubEnv(k, undefined);
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "fin-media-http-")));
   serverData = join(tmp, "sd");
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
@@ -58,8 +63,24 @@ afterEach(async () => {
   await closeCaches();
   await server?.stop();
   server = undefined;
+  vi.unstubAllEnvs();
   rmSync(tmp, { recursive: true, force: true });
 });
+
+/**
+ * A fresh server on `serverData` in this process: what these tests check is the media URLs
+ * against a server, not the server's process, and a spawned one costs ~1 CPU-s to load the server
+ * graph per start. On Windows it is spawned: a server there takes native state the process keeps
+ * after its stop (the ACL broker's handles, the token's and threads' DACLs).
+ */
+async function serverHere(): Promise<RunningServer | AgentServer> {
+  if (process.platform === "win32") return (server = await startServer(serverData));
+  const s = new AgentServer(serverData);
+  s.likeSpawned = true;
+  server = s;
+  await s.start();
+  return s;
+}
 
 let jobs = 0;
 /** Commits an entry of `files` serving `projects`; its key. */
@@ -901,7 +922,7 @@ describe("ranges (units)", () => {
 describe("on a running server", () => {
   test("media.url over the RPC, then the bytes over the loopback listener; revoked and expired tokens are gone", { timeout: 120_000 }, async () => {
     // An entry committed while the server is down, serving a project created through it.
-    server = await startServer(serverData);
+    server = await serverHere();
     const local = await connectProved(server);
     const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
     await local.close();
@@ -909,7 +930,7 @@ describe("on a running server", () => {
     const offline = await openCache(serverData);
     const key = await commitEntry(offline, "fp-live", [projectId]);
     const stranger = await commitEntry(offline, "fp-stranger", ["01jpzzzzzzzzzzzzzzzzzzzzzz"]);
-    server = await startServer(serverData);
+    server = await serverHere();
     const c = await connectProved(server);
 
     const got = ok<{ url: string; expiresAt: number }>(await c.call("media.url", { key, file: "proxy.mp4" }));
@@ -943,15 +964,15 @@ describe("on a running server", () => {
     await c.close();
   });
 
-  test("revoking a credential through the RPC drops its tokens (main.ts wires the tickets to them)", { timeout: 120_000 }, async () => {
-    server = await startServer(serverData);
+  test("revoking a credential through the RPC drops its tokens (server.ts wires the tickets to them)", { timeout: 120_000 }, async () => {
+    server = await serverHere();
     const local = await connectProved(server);
     const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
     await local.close();
     await server.stop();
     const offline = await openCache(serverData);
     const key = await commitEntry(offline, "fp-revoke", [projectId]);
-    server = await startServer(serverData);
+    server = await serverHere();
     const console = await connectProved(server, "console");
     const minted = ok<{ credential: { id: string }; file: CredentialFile }>(
       await confirmed(console, "auth.credential.mint", { kind: "agent", label: "media", projects: [projectId] }),

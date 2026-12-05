@@ -342,3 +342,29 @@ fn a_read_write_device_must_be_a_character_device() {
         other => panic!("{other:?}"),
     }
 }
+
+/// A file root inside a folder root is read through the folder's rule (Codex's package manifest
+/// in npm's `vendor/<triple>`, re-check of ba7e5b1c6); a `oneLink` root never is.
+#[test]
+fn a_file_root_inside_a_folder_root_is_read_through_it() {
+    let Some(_) = landlock_or_skip("a_file_root_inside_a_folder_root_is_read_through_it") else {
+        return;
+    };
+    let (_d, t) = tempdir();
+    fixture(&t);
+    write(&t.join("r/sub/m.json"), "m");
+    let mut p = policy(&t);
+    p.read = ReadPolicy::Only(vec![t.join("r"), t.join("r/sub/m.json")]);
+    p.files = vec![t.join("r/sub/m.json")];
+    let flags = ["--policy".to_string(), json_file(&t, "p.json", &p)];
+    assert_eq!(
+        probe(&flags, &["read".into(), s(&t.join("r/sub/m.json"))]),
+        Outcome::Ran(None)
+    );
+    p.one_link = p.files.clone();
+    let flags = ["--policy".to_string(), json_file(&t, "p1.json", &p)];
+    match probe(&flags, &["read".into(), s(&t.join("r/sub/m.json"))]) {
+        Outcome::Apply(e) => assert!(e.contains("not granted as itself"), "{e}"),
+        other => panic!("{other:?}"),
+    }
+}

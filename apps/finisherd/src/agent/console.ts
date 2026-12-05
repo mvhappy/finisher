@@ -487,11 +487,11 @@ export interface ProviderLine {
   readonly planType?: string;
   readonly enabled?: boolean;
   readonly warnings?: ReadonlyArray<{ readonly code: string; readonly message: string; readonly fix?: string }>;
-  readonly error?: { readonly code: string; readonly message: string };
+  readonly error?: { readonly code: string; readonly message: string; readonly fix?: string };
 }
 
 /**
- * One harness in `agent providers`' text: its line, then each sign-in warning and its fix
+ * One harness in `agent providers`' text: its line, its problem's fix, then each sign-in warning and its fix
  * (`accountUnidentified`, 7E Owner Q7a). The sign-in method and plan type are one word each;
  * no label or e-mail is ever on the wire to print.
  */
@@ -500,6 +500,8 @@ export function providerLine(p: ProviderLine): string[] {
   const signed = p.harness === "builtin" || p.signedIn === undefined || p.signedIn === null ? "" : p.signedIn ? `  signed in${how.length === 0 ? "" : ` (${how.join(", ")})`}` : "  not signed in";
   return [
     `${p.harness}  ${p.detected ? "available" : "not available"}${p.version === undefined ? "" : `  ${safe(p.version)}`}${signed}${p.enabled === false ? "  off" : ""}${p.error === undefined ? "" : `  ${p.error.code}: ${safe(p.error.message)}`}`,
+    // The problem's fix (#831: the repair of a Codex install without its code-mode host).
+    ...(p.error?.fix === undefined ? [] : [`  fix: ${safe(p.error.fix)}`]),
     ...(p.warnings ?? []).flatMap((w) => [`  warning: ${safe(w.code)}: ${safe(w.message)}`, ...(w.fix === undefined ? [] : [`  fix: ${safe(w.fix)}`])]),
   ];
 }

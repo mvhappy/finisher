@@ -1,5 +1,5 @@
 // The reviews store (5E plan Decisions 8–10, 18): the only module that touches the `reviews`
-// chain's tables. Importing it registers the chain (`main.ts` imports it before it opens the
+// chain's tables. Importing it registers the chain (`server.ts` imports it before it opens the
 // control store). Review text (titles, summaries, comments, reasons) is content: it is stored
 // and returned, never put in an error or an audit row. An item's author is set when it opens, or
 // once by `adopt` (#354), never changed after.

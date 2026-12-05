@@ -23,6 +23,8 @@ CLI_FLAGS	crates/fin-core/src/events/names.rs	a name table's own name (journal e
 CLOCK_BOOTTIME	crates/fin-store-xhost/src/emit.rs	a clock's name
 CLOCK_MONOTONIC	crates/fin-store-xhost/src/emit.rs	a clock's name
 CLOUD_ONLY	crates/fin-library/src/walk/mod.rs	a library walk entry's reason, not an error code
+CODEX_HOME	apps/finisherd/src/agent/sandbox-env.ts	an environment variable's name (Codex's home), not a code
+CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED	apps/finisherd/src/agent/sandbox-env.ts	an environment variable's name (Codex's Remote Control switch), not a code
 CONFIRM_REQUIRED	crates/fin-store/src/lease/branch/mod.rs	a `details.reason` of LEASE_TAKEOVER_REFUSED, not a code
 CONFLICT_COPY	crates/fin-library/src/exclude.rs	a library walk's exclusion reason, not an error code
 CONFLICT_COPY	crates/fin-store/src/import/quarantine.rs	a quarantine reason, not an error code
@@ -108,6 +110,7 @@ JOURNAL_PANIC	crates/fin-journal/src/disk.rs	a journal suspension reason (`repor
 JOURNAL_UNWRITABLE	crates/fin-journal/src/disk.rs	a journal suspension reason (`report.code`); the error sent is JOURNAL_UNAVAILABLE
 KIND_FILTER	crates/fin-library/src/params.rs	a library walk's exclusion reason, not an error code
 LEASE_HELD	crates/fin-store/src/import/report.rs	a `details.reason` of PROJECT_READ_ONLY, not a code
+LUT_3D_SIZE	crates/fin-plugin-api/src/validate/mod.rs	a .cube file's size keyword the structural LUT check looks for, not a code
 MEDIA_AUDIO_CODECS	crates/fin-core/src/events/names_media.rs	a name table's own name (journal event names), not a code
 MEDIA_BACKENDS	crates/fin-core/src/events/names_media.rs	a name table's own name (journal event names), not a code
 MEDIA_CODECS	crates/fin-core/src/events/names_media.rs	a name table's own name (journal event names), not a code

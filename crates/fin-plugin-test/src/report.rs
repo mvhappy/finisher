@@ -29,14 +29,17 @@ pub struct Finding {
 pub struct RunSummary {
     /// `tx`, `data`, `reply` (a hook's), `error`, `timeout`, `crashed`, `protocol` or `skipped`.
     pub outcome: &'static str,
+    /// The run's length. Kept for the checks, never in the report: a report is the same on
+    /// every run of the same plugin and fixture.
+    #[serde(skip)]
     pub ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ops: Option<usize>,
     /// The error code the job ended with.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
-    /// A cancel run: milliseconds from the cancel to the job's end.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// A cancel run: milliseconds from the cancel to the job's end (not in the report).
+    #[serde(skip)]
     pub after_cancel_ms: Option<u64>,
 }
 
@@ -94,9 +97,35 @@ pub struct AnalyzerReport {
     pub cancel: Option<RunSummary>,
     /// `progress` messages in the cold run.
     pub progress: usize,
-    /// The cold run's longest stretch without one (from its start to its end).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// The cold run's longest stretch without one (from its start to its end; not in the
+    /// report, a timing).
+    #[serde(skip)]
     pub longest_gap_ms: Option<u64>,
+}
+
+/// One declared file command (the `file` profile).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileCommandReport {
+    pub name: String,
+    /// `import` or `export`.
+    pub direction: &'static str,
+    /// The sample arguments the runs used (made from the schema).
+    pub args: Value,
+    /// The sample input's name and type (an import's).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
+    /// Why it was not run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skipped: Option<String>,
+    /// `tx` (an import's transaction, applied to the fixture) or `files` (an export's).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cold: Option<RunSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancel: Option<RunSummary>,
+    /// An export's files as the plugin declared them: name, media type and size.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<(String, String, u64)>,
 }
 
 /// One declared content definition checked by the `content` profile (8J Task 15, fc §7.3).
@@ -144,6 +173,8 @@ pub struct Report {
     pub hooks: Vec<HookReport>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub analyzers: Vec<AnalyzerReport>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub file_commands: Vec<FileCommandReport>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub content: Vec<ContentReport>,
     pub calls: Vec<CallRecord>,

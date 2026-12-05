@@ -20,6 +20,8 @@ fn input(harness: Harness) -> AgentInput {
         secret_files: vec![],
         cli_tmp: None,
         program: None,
+        helper: None,
+        package_manifest: None,
         toolchains: vec![],
         server_data: data,
         home: PathBuf::from("/h"),
