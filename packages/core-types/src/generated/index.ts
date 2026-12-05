@@ -1435,7 +1435,18 @@ export type ChangeKind = "added" | "removed" | "updated";
  * via the `definition` "EntityKind".
  */
 export type EntityKind =
-  "asset" | "track" | "timeline" | "item" | "transition" | "link" | "marker" | "bin" | "effect" | "style" | "font";
+  | "asset"
+  | "track"
+  | "timeline"
+  | "item"
+  | "transition"
+  | "link"
+  | "marker"
+  | "bin"
+  | "effect"
+  | "style"
+  | "font"
+  | "project";
 /**
  * How a caption's words animate (schema 7, plan 6D Decision 19): `none`, `pop` (the spoken
  * word bumps in scale), `karaoke` (spoken words take the highlight), `fade` (each word fades

@@ -9,8 +9,10 @@
 //! or `tooLong`.
 //!
 //! It writes the member `contentLanguage`, new in its step, and nothing else, so the step is
-//! additive. A project-level member has no entity kind, so the diff records nothing; the
-//! inverse is one `project.setContentLanguage` carrying the previous value (absent included).
+//! additive. The member is an entity of its own, of kind `project` and named by its key: the
+//! diff records its one parameter, so another author's set or unset is a change the seen-rev
+//! judgment finds and a conflict names (`rebase::seen`), as any setter's. The inverse is one
+//! `project.setContentLanguage` carrying the previous value (absent included).
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -24,7 +26,7 @@ use crate::ops::util::{OpDiff, wrong_op};
 use crate::ops::{Bindings, Op};
 use crate::rebase::{Footprint, Touch};
 use crate::time::Rational;
-use crate::tx::Diff;
+use crate::tx::{Diff, EntityKind};
 
 /// The member the op sets, as a footprint parameter of the project.
 const MEMBER: &str = "contentLanguage";
@@ -91,7 +93,7 @@ pub(crate) fn apply(
     op: &Op,
     _bindings: &mut Bindings,
     _ids: &mut dyn IdAlloc,
-    _diff: &mut OpDiff<'_>,
+    diff: &mut OpDiff<'_>,
 ) -> Result<Vec<Op>, CoreError> {
     let Op::ProjectSetContentLanguage(p) = op else {
         return Err(wrong_op(op));
@@ -100,6 +102,7 @@ pub(crate) fn apply(
         check(tag)?;
     }
     let before = std::mem::replace(&mut project.content_language, p.language.clone());
+    diff.record_path_of(EntityKind::Project, MEMBER, None, MEMBER);
     Ok(vec![ProjectSetContentLanguage { language: before }.into()])
 }
 

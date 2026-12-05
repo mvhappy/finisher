@@ -7256,7 +7256,8 @@
         "bin",
         "effect",
         "style",
-        "font"
+        "font",
+        "project"
       ],
       "type": "string"
     },

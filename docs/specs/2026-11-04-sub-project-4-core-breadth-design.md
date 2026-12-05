@@ -1910,7 +1910,7 @@ Points where a decision meets existing code or another section in a way the owne
 | `style.add` / `.set` / `.remove` | §5.5 (`STYLE_IN_USE`) |
 | `caption.setText` / `.split` / `.merge` / `.setStyle`; internal `caption.setWords` | §5.5 |
 | `font.pin` / `.unpin` / `.repin` | §5.6 |
-| `project.setContentLanguage` | (sub-project 9 O19, model schema 15) sets the project's `contentLanguage` to `language`, a well-formed BCP 47 tag in canonical case of at most 64 bytes, or returns it to unset when `language` is absent; the inverse carries the value before. No language registry is consulted. `INVALID_OP {op, field: language, reason}`: `language` (not a tag), `notCanonical` (with `canonical`), `tooLong` |
+| `project.setContentLanguage` | (sub-project 9 O19, model schema 15) sets the project's `contentLanguage` to `language`, a well-formed BCP 47 tag in canonical case of at most 64 bytes, or returns it to unset when `language` is absent; the inverse carries the value before. The diff records one change of kind `project`, id and path `contentLanguage`, so another author's set or unset is judged as any setter's (`SAME_PARAM`, the change named). No language registry is consulted. `INVALID_OP {op, field: language, reason}`: `language` (not a tag), `notCanonical` (with `canonical`), `tooLong` |
 
 - **Link groups** (Decision 19): move, trim and delete act on every member (only the named item changes track); slip, slide and split act on the named item; every member changed is recorded in the diff.
 - **Track lock** is policy (`TRACK_LOCKED`). At most one id allocation per op (Decision 17).

@@ -82,7 +82,7 @@ fn targets(
             let item = c.id.split('/').next().unwrap_or_default();
             vec![Some((PatchKind::Item, item.to_string()))]
         }
-        EntityKind::Font => vec![None],
+        EntityKind::Font | EntityKind::Project => vec![None],
     }
 }
 
