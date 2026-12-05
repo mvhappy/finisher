@@ -148,7 +148,7 @@ import { destinationRefused, MAX_SUFFIX, moveError, newNonce, PLACED, type Place
 import { type ExportTarget, targetOf, type Where, where } from "./export-where.ts";
 
 export { MAX_SUFFIX, PLACED, type PlacedEntry, suffixed } from "./export-record.ts";
-export { type ExportTarget, type ExportTargetRequest, exportTarget, isShortName, pluginLocal, shortNameIn, targetOf } from "./export-where.ts";
+export { type ExportTarget, type ExportTargetRequest, exportTarget, isShortName, normalizeLinkTarget, pluginLocal, shortNameIn, targetOf } from "./export-where.ts";
 
 type Step = "stage" | "place";
 

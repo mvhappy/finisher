@@ -2,7 +2,7 @@
 // folder a run fixes before any job (`exportTarget`) and the placement checks again (`where`),
 // with the folder every move walks from.
 import { lstat, readlink } from "node:fs/promises";
-import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, parse, posix, relative, resolve, sep, win32 } from "node:path";
 import { actsForAgent, type FinError, type Principal } from "@finisher/contracts";
 import type { ExportFile } from "@finisher/core-types";
 import { Effect } from "effect";
@@ -231,6 +231,51 @@ async function workspaceRoots(root: string): Promise<string[]> {
 }
 
 /**
+ * A link target (`readlink`) normalised for `canonicalOf` so `inside` always compares canonical
+ * volume spellings: on Windows, junctions and symlinks often return `\\?\X:\…`, `\??\X:\…` or
+ * `\\?\UNC\srv\share\…` (stripped to `X:\` / `\\srv\share\`), and a rooted-without-drive target
+ * (`\x`) resolves on `curRoot`; any other device/NT prefix (`\\?\Volume{…}`, `\\.\…`, `\??\…`) or
+ * drive-relative target (`X:foo`) is refused fail-closed.
+ */
+export function normalizeLinkTarget(
+  target: string,
+  curRoot: string,
+  platform: NodeJS.Platform = process.platform,
+): { readonly root?: string; readonly names: string[] } | { readonly refused: true } {
+  if (platform !== "win32") {
+    const absolute = posix.isAbsolute(target);
+    const names = target
+      .slice(absolute ? 1 : 0)
+      .split("/")
+      .filter((p) => p !== "");
+    return absolute ? { root: "/", names } : { names };
+  }
+  let s = target;
+  if (/^(?:\\\\\?|\\\?\?)[\\/]/u.test(s)) {
+    const drive = /^(?:\\\\\?|\\\?\?)[\\/]([A-Za-z]:)(?:[\\/]|$)/u.exec(s);
+    const unc = /^(?:\\\\\?|\\\?\?)[\\/]UNC[\\/]([^\\/]+[\\/][^\\/]+)(?:[\\/]|$)/iu.exec(s);
+    if (drive !== null) s = `${drive[1]}\\${s.slice(drive[0].length)}`;
+    else if (unc !== null) s = `\\\\${unc[1]!.replaceAll("/", "\\")}\\${s.slice(unc[0].length)}`;
+    else return { refused: true };
+  } else if (/^\\\\\.[\\/]/u.test(s)) {
+    return { refused: true };
+  }
+  if (/^[A-Za-z]:(?![\\/])/u.test(s)) return { refused: true };
+  if (/^[\\/](?![\\/])/u.test(s)) {
+    if (!/^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+[\\/]?$)/u.test(curRoot)) return { refused: true };
+    const normRoot = curRoot.replaceAll("/", "\\");
+    return { root: normRoot.endsWith("\\") ? normRoot : `${normRoot}\\`, names: s.slice(1).split(/[/\\]/u).filter((p) => p !== "") };
+  }
+  if (win32.isAbsolute(s)) {
+    const root = win32.parse(s).root;
+    if (!/^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/u.test(root)) return { refused: true };
+    const normRoot = root.replaceAll("/", "\\");
+    return { root: normRoot.endsWith("\\") ? normRoot : `${normRoot}\\`, names: s.slice(root.length).split(/[/\\]/u).filter((p) => p !== "") };
+  }
+  return { names: s.split(/[/\\]/u).filter((p) => p !== "") };
+}
+
+/**
  * `asked` (absolute) resolved one component at a time with `lstat`: a link is followed (its target
  * walked the same way) unless the folder holding it is in the workspace (`workspaceRoots`, either
  * form): then `{linked}` (an agent can rewrite it at any time). What does not exist yet is taken as
@@ -249,20 +294,33 @@ async function canonicalOf(asked: string, root: string): Promise<{ readonly dir:
       continue;
     }
     const next = join(cur, c);
-    const st = await ORIGINAL_FS.lstat(next).catch(() => undefined);
+    let st: Awaited<ReturnType<typeof lstat>> | undefined;
+    try {
+      st = await ORIGINAL_FS.lstat(next);
+    } catch (e) {
+      if (isBusy(e)) throw forClient(e);
+      const code = (e as { code?: unknown }).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") throw e;
+    }
     if (st === undefined) return { dir: resolve(next, ...rest) };
     if (!st.isSymbolicLink()) {
       cur = next;
       continue;
     }
     if (agents(cur) || ++hops > 40) return { linked: next };
-    const target = await readlink(next);
-    const absolute = isAbsolute(target);
-    const names = target.slice(absolute ? parse(target).root.length : 0).split(SEPARATORS).filter((p) => p !== "");
-    const short = shortNameIn(names);
+    let target: string;
+    try {
+      target = await ORIGINAL_FS.call(next, () => readlink(next));
+    } catch (e) {
+      if (isBusy(e)) throw forClient(e);
+      throw e;
+    }
+    const norm = normalizeLinkTarget(target, parse(cur).root);
+    if ("refused" in norm) return { linked: next };
+    const short = shortNameIn(norm.names);
     if (short !== undefined) return { short };
-    if (absolute) cur = parse(target).root;
-    rest.unshift(...names);
+    if (norm.root !== undefined) cur = norm.root;
+    rest.unshift(...norm.names);
   }
   return { dir: cur };
 }

@@ -24,7 +24,7 @@ import { blake3Hex, pluginFileMove, testHooks } from "@finisher/fin-node";
 import { readExportRecord, recordExport } from "../src/media/destination.ts";
 import { sweepExportTemporaries } from "../src/media/export-sweep.ts";
 import { tempRecordOf } from "../src/media/exports-record.ts";
-import { type ExportHooks, type ExportTarget, exportTarget, isShortName, PLACED, type PlacedEntry, shortNameIn } from "../src/plugins/files/export.ts";
+import { type ExportHooks, type ExportTarget, exportTarget, isShortName, normalizeLinkTarget, PLACED, type PlacedEntry, shortNameIn } from "../src/plugins/files/export.ts";
 import { makeFileRun } from "../src/plugins/files/run.ts";
 import type { RunDecision } from "../src/plugins/host/command-run.ts";
 import { grantsDigest } from "../src/agent/egress-authorization.ts";
@@ -958,6 +958,42 @@ describe("plugin.file export", () => {
     expect(shortNameIn(["workspace", "EXPORT~1"], "win32")).toBe("EXPORT~1");
     expect(shortNameIn(["workspace", "EXPORT~1"], "linux")).toBeUndefined();
     expect(shortNameIn(["workspace", "exports"], "win32")).toBeUndefined();
+  });
+
+  test("normalize_link_target_strips_windows_prefixes_and_refuses_device_roots", () => {
+    // Extended-length and NT prefixes from Windows junctions/symlinks normalise to the volume spelling `inside()` compares.
+    expect(normalizeLinkTarget("\\\\?\\C:\\Users\\alice\\proj\\workspace\\s1", "C:\\", "win32")).toEqual({
+      root: "C:\\",
+      names: ["Users", "alice", "proj", "workspace", "s1"],
+    });
+    expect(normalizeLinkTarget("\\??\\D:\\server-data\\secrets", "C:\\", "win32")).toEqual({
+      root: "D:\\",
+      names: ["server-data", "secrets"],
+    });
+    expect(normalizeLinkTarget("\\\\?\\UNC\\srv\\share\\out\\sub", "C:\\", "win32")).toEqual({
+      root: "\\\\srv\\share\\",
+      names: ["out", "sub"],
+    });
+    // Rooted-without-drive targets keep the current drive or share instead of dropping it to `\`.
+    expect(normalizeLinkTarget("\\Users\\alice\\out", "D:\\", "win32")).toEqual({
+      root: "D:\\",
+      names: ["Users", "alice", "out"],
+    });
+    expect(normalizeLinkTarget("/Users/alice/out", "\\\\srv\\share\\", "win32")).toEqual({
+      root: "\\\\srv\\share\\",
+      names: ["Users", "alice", "out"],
+    });
+    // Relative targets stay relative.
+    expect(normalizeLinkTarget("..\\sibling\\out", "C:\\", "win32")).toEqual({
+      names: ["..", "sibling", "out"],
+    });
+    // Non-drive device/object-manager prefixes and drive-relative targets are refused fail-closed.
+    for (const bad of ["\\\\?\\Volume{01234567-89ab-cdef-0123-456789abcdef}\\out", "\\??\\GLOBALROOT\\Device\\HarddiskVolume1\\out", "\\\\.\\pipe\\fin", "C:relative"]) {
+      expect(normalizeLinkTarget(bad, "C:\\", "win32"), bad).toEqual({ refused: true });
+    }
+    // POSIX keeps literal backslashes inside file names and only treats `/` as a separator.
+    expect(normalizeLinkTarget("/var/out/sub", "/", "linux")).toEqual({ root: "/", names: ["var", "out", "sub"] });
+    expect(normalizeLinkTarget("a\\b/c", "/", "linux")).toEqual({ names: ["a\\b", "c"] });
   });
 
   test(
