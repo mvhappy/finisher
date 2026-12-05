@@ -30,8 +30,9 @@ export function TabList({ className, children, activateOnFocus = true, ...rest }
       <Base.Indicator
         className={cn(
           "absolute bg-master transition-[translate] duration-base ease-ripple",
-          "data-[orientation=horizontal]:bottom-0 data-[orientation=horizontal]:left-0 data-[orientation=horizontal]:h-0.5",
-          "data-[orientation=horizontal]:w-(--active-tab-width) data-[orientation=horizontal]:translate-x-(--active-tab-left)",
+          "data-[orientation=horizontal]:start-0 data-[orientation=horizontal]:bottom-0 data-[orientation=horizontal]:h-0.5 data-[orientation=horizontal]:w-(--active-tab-width)",
+          // Base UI measures the active tab from each edge of the list: the indicator starts at the reading side and moves from there.
+          "data-[orientation=horizontal]:ltr:translate-x-(--active-tab-left) data-[orientation=horizontal]:rtl:-translate-x-(--active-tab-right)",
           "data-[orientation=vertical]:top-0 data-[orientation=vertical]:-end-px data-[orientation=vertical]:w-0.5",
           "data-[orientation=vertical]:h-(--active-tab-height) data-[orientation=vertical]:translate-y-(--active-tab-top)",
         )}

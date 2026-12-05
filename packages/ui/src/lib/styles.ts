@@ -11,8 +11,7 @@ export type WithClassName<P> = Omit<P, "className"> & { className?: string | und
 export const TOUCH_SIZE = "pointer-coarse:size-10";
 
 export const TOUCH_AREA =
-  "relative pointer-coarse:after:absolute pointer-coarse:after:top-1/2 pointer-coarse:after:left-1/2 " +
-  "pointer-coarse:after:size-10 pointer-coarse:after:-translate-1/2 pointer-coarse:after:content-['']";
+  "relative pointer-coarse:after:absolute pointer-coarse:after:inset-[calc(50%-1.25rem)] pointer-coarse:after:content-['']";
 
 /**
  * The focus ring is amber. A control whose own selection mark is an amber

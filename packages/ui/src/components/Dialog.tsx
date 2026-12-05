@@ -33,7 +33,7 @@ export function DialogContent({ className, children, closeLabel, ...rest }: Dial
       <Base.Backdrop className="fixed inset-0 z-(--z-overlay) bg-room-950/80" />
       <Base.Popup
         className={cn(
-          "gate-wipe fixed left-1/2 z-(--z-overlay) grid w-[min(30rem,calc(100vw-2rem))] -translate-x-1/2 gap-4",
+          "gate-wipe fixed inset-x-0 z-(--z-overlay) mx-auto grid w-[min(30rem,calc(100vw-2rem))] gap-4",
           "max-sm:bottom-[max(1rem,env(safe-area-inset-bottom))] sm:top-1/2 sm:-translate-y-1/2",
           "max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-sheet border border-line bg-room-850 p-5 text-ink shadow-sheet outline-none sm:p-6",
           className,
