@@ -333,6 +333,22 @@ test("a message joined to anything with + or a template, or by joining a list, i
   );
 });
 
+test("a message joined by concat, at the end of a chain over a list, or after its case is changed is refused", () => {
+  assert.deepEqual(
+    inComponent(
+      'const a = t("export.title").concat(": ", name);',
+      'const b = prefix.concat(t("export.title"));',
+      'const c = [t("export.title"), name].filter(Boolean).map(trim).join(" ");',
+      'const d = t("export.title").toUpperCase() + name;',
+    ),
+    ["1: I18N_JOINED: a message joined with concat", "2: I18N_JOINED: a message joined with concat", "3: I18N_JOINED: messages joined as a list", "4: I18N_JOINED: a message joined with +"],
+  );
+});
+
+test("a call to t whose first argument is not written as a string is not a message call: a curve's t(x) is arithmetic", () => {
+  assert.deepEqual(inComponent("const a = t(0.5) + offset;", "const b = curve.t(x) + 1;", "const c = `${t(i / n)}px`;", "const d = t(key) + suffix;", 'const e = [a, b].filter(Boolean).join(" ");', "const f = name.concat(suffix);", 'const g = t("export.title").toUpperCase();'), []);
+});
+
 test("a message alone, sums and templates without a message pass", () => {
   assert.deepEqual(inComponent('const a = t("export.title");', "const b = `${t(\"export.title\")}`;", "const c = width + gap;", "const d = `${id}-${n}`;", 'const e = [a, b].join(" ");'), []);
 });

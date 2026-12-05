@@ -1,13 +1,21 @@
 // check-i18n.mjs, the rule about a message built by joining pieces (I18N_JOINED). Word order
 // differs between languages, so a sentence is one message with arguments, never a message put
-// beside something else: with `+`, inside a template, in a list that is joined, or as neighbours
-// in one JSX element.
+// beside something else: with `+` or `concat`, inside a template, in a list that is joined, or as
+// neighbours in one JSX element. Not followed: a message through a variable (`a += x` after
+// `a = t(...)`) or through a function (`String(t(...)) + x`), which need data flow.
 import { calleeName, textOf, unwrap, walk, yieldsMessage } from "./source.mjs";
 
 /** The operands of a chain of `+`. */
 function operands(node) {
   const at = unwrap(node);
   return at.type === "BinaryExpression" && at.operator === "+" ? [...operands(at.left), ...operands(at.right)] : [at];
+}
+
+/** What a chain of calls is made on: the list under `[a, b].filter(Boolean).map(f)`. */
+function listUnder(node) {
+  let at = unwrap(node);
+  while (at?.type === "CallExpression" || at?.type === "OptionalCallExpression") at = unwrap(unwrap(at.callee).object);
+  return at;
 }
 
 /** Whether `node` can only be an element or nothing: `<Icon />`, `busy && <Spinner />`, `open ? <A /> : null`. */
@@ -61,9 +69,9 @@ export function joinFindings(ast) {
       case "CallExpression":
       case "OptionalCallExpression":
         if (calleeName(node) === "join") {
-          const list = unwrap(unwrap(node.callee).object);
-          if (list.type === "ArrayExpression" && list.elements.some(yieldsMessage)) joined(node, "messages joined as a list");
-        }
+          const list = listUnder(unwrap(node.callee).object);
+          if (list?.type === "ArrayExpression" && list.elements.some(yieldsMessage)) joined(node, "messages joined as a list");
+        } else if (calleeName(node) === "concat" && (yieldsMessage(unwrap(node.callee).object) || node.arguments.some(yieldsMessage))) joined(node, "a message joined with concat");
         break;
       case "BinaryExpression":
         // Once for a chain: at its outermost `+`.

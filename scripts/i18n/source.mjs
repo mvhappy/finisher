@@ -73,12 +73,29 @@ export function calleeName(node) {
 
 /** How a first-party message is asked for, and a plugin's. */
 const MESSAGE_CALLS = new Set(["t", "tPlugin"]);
+/** What a string's method gives back that is still the message. */
+const STILL_TEXT = new Set(["toUpperCase", "toLowerCase", "toLocaleUpperCase", "toLocaleLowerCase", "trim", "trimStart", "trimEnd", "normalize"]);
 
-/** Whether `node`'s value is a message: a call that asks for one, or a choice that may yield one. */
+/** Whether `node` is written as a string: a literal, a template, or a choice between them. */
+function isWrittenString(node) {
+  const at = unwrap(node);
+  if (at?.type === "ConditionalExpression") return isWrittenString(at.consequent) || isWrittenString(at.alternate);
+  return at?.type === "StringLiteral" || at?.type === "TemplateLiteral";
+}
+
+/**
+ * Whether `node`'s value is a message: a call that asks for one, a choice that may yield one, or
+ * one whose case or white space is changed. A call to `t` asks for a message when its first
+ * argument is written as a string: `curve.t(x)` and `t(0.5)` are arithmetic, and a key in a
+ * variable is the type checker's.
+ */
 export function yieldsMessage(node) {
   const at = unwrap(node);
   if (at === null || at === undefined) return false;
   if (at.type === "ConditionalExpression") return yieldsMessage(at.consequent) || yieldsMessage(at.alternate);
   if (at.type === "LogicalExpression") return yieldsMessage(at.left) || yieldsMessage(at.right);
-  return at.type !== "NewExpression" && MESSAGE_CALLS.has(calleeName(at));
+  if (at.type !== "CallExpression" && at.type !== "OptionalCallExpression") return false;
+  const name = calleeName(at);
+  if (MESSAGE_CALLS.has(name)) return isWrittenString(at.arguments[0]);
+  return STILL_TEXT.has(name) && yieldsMessage(unwrap(at.callee).object);
 }
