@@ -9,21 +9,26 @@ import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { blake3Hex, MediaCache } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { readMediaSettings } from "../src/config.ts";
 import { exitCodeOf } from "@finisher/contracts/errors";
 import { runConsole } from "../src/console/main.ts";
 import { capFromSettings, GIB, makeMediaCache, type MediaCacheService } from "../src/media/cache.ts";
+import { AgentServer } from "./support/agent-server.ts";
 import { connectProved, type Exit as RpcExit, ok, type RunningServer, startServer } from "./support/ndjson-client.ts";
 import { person } from "./support/person.ts";
 import { closeCaches, openCache } from "./support/media-caches.ts";
 
 let tmp: string;
 let serverData: string;
-let server: RunningServer | undefined;
+let server: RunningServer | AgentServer | undefined;
 const open = (capBytes?: number): Promise<MediaCache> => openCache(serverData, capBytes);
 
+/** The server's own switches: a test server never takes them from the environment the tests run in. */
+const SERVER_SWITCHES = ["DO_NOT_TRACK", "FIN_DIAGNOSTICS", "FIN_TRAINING", "FIN_SERVER_DATA"] as const;
+
 beforeEach(() => {
+  for (const k of SERVER_SWITCHES) vi.stubEnv(k, undefined);
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "fin-media-cache-")));
   serverData = join(tmp, "sd");
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
@@ -32,6 +37,7 @@ beforeEach(() => {
 afterEach(async () => {
   await server?.stop();
   server = undefined;
+  vi.unstubAllEnvs();
   await closeCaches();
   rmSync(tmp, { recursive: true, force: true });
 });
@@ -253,6 +259,21 @@ describe("the service", () => {
 describe("the RPCs on a running server", () => {
   const code = (e: RpcExit) => (e.ok ? undefined : e.error.code);
 
+  /**
+   * A fresh server in this process: these tests check the RPCs against a server, not the
+   * server's process, and a spawned one costs ~1 CPU-s to load the server graph per start.
+   * On Windows it is spawned: a server there takes native state the process keeps after its stop
+   * (the ACL broker's handles, the token's and threads' DACLs).
+   */
+  async function start(): Promise<RunningServer | AgentServer> {
+    if (process.platform === "win32") return (server = await startServer(serverData));
+    const s = new AgentServer(serverData);
+    s.quietStdout = true;
+    server = s;
+    await s.start();
+    return s;
+  }
+
   async function consoleRun(argv: string[]): Promise<{ code: number; out: string; err: string }> {
     let out = "";
     let err = "";
@@ -264,7 +285,7 @@ describe("the RPCs on a running server", () => {
   }
 
   test("status is server.read; gc is the owner's; the cap comes from settings.json; open projects pin again after a restart", { timeout: 120_000 }, async () => {
-    server = await startServer(serverData);
+    server = await start();
     const local = await connectProved(server);
     const projectDir = join(tmp, "P");
     const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: projectDir, name: "P", rate: "30" })).projectId;
@@ -282,7 +303,7 @@ describe("the RPCs on a running server", () => {
     await offline.commit(out2, key2, []);
     settingsFile({ media: { cacheMaxGiB: 3 } });
 
-    server = await startServer(serverData);
+    server = await start();
     const again = await connectProved(server);
     let s = ok<{ entriesTotal: number; pinnedTotal: number; capBytes: number }>(await again.call("media.cache.status", {}));
     expect(s).toMatchObject({ entriesTotal: 2, pinnedTotal: 0, capBytes: 3 * GIB });
@@ -309,7 +330,7 @@ describe("the RPCs on a running server", () => {
   test("a cache that cannot open does not stop the server: media.cache.* answer CACHE_IO", { timeout: 120_000 }, async () => {
     mkdirSync(join(serverData, "cache"));
     writeFileSync(join(serverData, "cache", "media"), "not a directory");
-    server = await startServer(serverData);
+    server = await start();
     const local = await connectProved(server);
     expect(code(await local.call("media.cache.status", {}))).toBe("CACHE_IO");
     const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
