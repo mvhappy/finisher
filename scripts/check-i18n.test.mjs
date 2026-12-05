@@ -352,8 +352,27 @@ test("a message joined by concat, at the end of a chain over a list, or after it
   );
 });
 
-test("a call to t whose first argument is not written as a string is not a message call: a curve's t(x) is arithmetic", () => {
-  assert.deepEqual(inComponent("const a = t(0.5) + offset;", "const b = curve.t(x) + 1;", "const c = `${t(i / n)}px`;", "const d = t(key) + suffix;", 'const e = [a, b].filter(Boolean).join(" ");', "const f = name.concat(suffix);", 'const g = t("export.title").toUpperCase();'), []);
+test("a call to t with its key in a variable is a message call: joined to anything it is refused, in a sum and in an element", () => {
+  assert.deepEqual(
+    inComponent(
+      "const a = t(key) + suffix;",
+      "const b = `${t(key)} ${n}`;",
+      "export const C = ({ t, name, n }) => <p>{t(name)} {n}</p>;",
+      "const d = i18n.t(ok ? key : other).concat(suffix);",
+      "const e = curve.t(x) + 1;",
+    ),
+    [
+      "1: I18N_JOINED: a message joined with +",
+      "2: I18N_JOINED: a message inside a template",
+      "3: I18N_JOINED: a message beside a value in one element",
+      "4: I18N_JOINED: a message joined with concat",
+      "5: I18N_JOINED: a message joined with +",
+    ],
+  );
+});
+
+test("a call to t whose first argument is a literal of another kind is not a message call: t(0.5) is arithmetic", () => {
+  assert.deepEqual(inComponent("const a = t(0.5) + offset;", "const b = `${t(1)}px`;", "const c = t(-1) + t(2n) + x;", "export const D = ({ t, n }) => <p>{t(0)} {n}</p>;", 'const e = [a, b].filter(Boolean).join(" ");', "const f = name.concat(suffix);", 'const g = t("export.title").toUpperCase();'), []);
 });
 
 test("a message alone, sums and templates without a message pass", () => {

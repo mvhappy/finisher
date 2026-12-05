@@ -79,18 +79,20 @@ const MESSAGE_CALLS = new Set(["t", "tPlugin"]);
 /** What a string's method gives back that is still the message. */
 const STILL_TEXT = new Set(["toUpperCase", "toLowerCase", "toLocaleUpperCase", "toLocaleLowerCase", "trim", "trimStart", "trimEnd", "normalize"]);
 
-/** Whether `node` is written as a string: a literal, a template, or a choice between them. */
-function isWrittenString(node) {
+const OTHER_LITERAL = new Set(["NumericLiteral", "BigIntLiteral", "BooleanLiteral", "NullLiteral", "RegExpLiteral"]);
+
+/** Whether `node` is a literal that is no string: a number (also under a sign), a boolean, `null`, a pattern. */
+function isOtherLiteral(node) {
   const at = unwrap(node);
-  if (at?.type === "ConditionalExpression") return isWrittenString(at.consequent) || isWrittenString(at.alternate);
-  return at?.type === "StringLiteral" || at?.type === "TemplateLiteral";
+  if (at?.type === "UnaryExpression" && (at.operator === "-" || at.operator === "+")) return isOtherLiteral(at.argument);
+  return OTHER_LITERAL.has(at?.type);
 }
 
 /**
  * Whether `node`'s value is a message: a call that asks for one, a choice that may yield one, or
- * one whose case or white space is changed. A call to `t` asks for a message when its first
- * argument is written as a string: `curve.t(x)` and `t(0.5)` are arithmetic, and a key in a
- * variable is the type checker's.
+ * one whose case or white space is changed. A call to `t` asks for a message whether its key is
+ * written or held in a variable (`t(key)`); only a first argument that is a literal of another
+ * kind makes it something else: `t(0.5)` is arithmetic.
  */
 export function yieldsMessage(node) {
   const at = unwrap(node);
@@ -99,6 +101,6 @@ export function yieldsMessage(node) {
   if (at.type === "LogicalExpression") return yieldsMessage(at.left) || yieldsMessage(at.right);
   if (at.type !== "CallExpression" && at.type !== "OptionalCallExpression") return false;
   const name = calleeName(at);
-  if (MESSAGE_CALLS.has(name)) return isWrittenString(at.arguments[0]);
+  if (MESSAGE_CALLS.has(name)) return !isOtherLiteral(at.arguments[0]);
   return STILL_TEXT.has(name) && yieldsMessage(unwrap(at.callee).object);
 }
