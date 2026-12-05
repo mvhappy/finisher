@@ -39,6 +39,11 @@ web-sys = { version = "=0.3.106", features = ["OffscreenCanvas", "Performance"] 
 reference = []
 # Test-only stages (the no-op `stages::IDENTITY` effect kind); never in a shipped build.
 testing = []
+# The software-adapter oracle's test harness (tests/oracle, sp8h Task 20): opens lavapipe (Linux)
+# or WARP (Windows) with `force_fallback_adapter` and compares renders at T1/T5 (media spec
+# §13.2). Tests only, never a product path; it needs a software adapter and fails without one,
+# so only the lavapipe CI job turns it on (`cargo test -p fin-compositor --features oracle`).
+oracle = []
 
 [dev-dependencies]
 # `layout::testing`'s fixed-advance measurer: the eval corpus's caption cases (tests/corpus_layers.rs).
