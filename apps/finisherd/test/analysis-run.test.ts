@@ -115,15 +115,23 @@ describe("analysis.run", () => {
     expect((await r.ok({})).artifact).not.toBe(uk.artifact);
   });
 
-  test("language_from_project_content_language", async () => {
-    const r = await runRig({ contentLanguage: "PT-br" });
+  test("analysis_run_uses_the_field_and_a_request_language_still_wins", async () => {
+    // The project's model JSON holds `contentLanguage` (sub-project 9 O19): a run naming none uses it.
+    const r = await runRig({ contentLanguage: "pt-BR" });
     const got = await r.ok({});
     expect(got.language).toBe("pt-BR");
     expect(((await r.job(got.job!)).params as { input: { language?: string } }).input.language).toBe("pt-BR");
     // The request's language wins over the project's.
-    expect((await r.ok({ language: "en" })).language).toBe("en");
+    const en = await r.ok({ language: "en" });
+    expect(en.language).toBe("en");
+    expect(en.artifact).not.toBe(got.artifact);
     const bad = await r.run({ language: "en_GB" });
     expect(bad._tag === "Failure" && bad.failure).toMatchObject({ code: "INVALID_REQUEST", details: { field: "language" } });
+    // A project with none set, and a request naming none: the analyzer detects it.
+    const unset = await runRig();
+    const detected = await unset.ok({});
+    expect(detected.language).toBeUndefined();
+    expect(((await unset.job(detected.job!)).params as { input: { language?: string } }).input.language).toBeUndefined();
   });
 
   test("run_while_models_fetch_answers_making_with_models", async () => {

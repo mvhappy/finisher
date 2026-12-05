@@ -1,8 +1,9 @@
 // `analysis.run {projectId, branch?, asset | clip, kind, language?, analyzer?, params?, wait?}`
 // (plan 8C Task 17-run, Decisions 11, 13, 16, 19, 20; `project.read` + `jobs.submit`):
 // 1. **The input**: the asset (a clip's asset) on the branch, by the fingerprint its record holds.
-// 2. **The language**: the request's, else the project's content language (`contentLanguageOf`,
-//    arch §17.1), in fin-core's one spelling; none: the analyzer detects it.
+// 2. **The language**: the request's, else the project's content language (`contentLanguageOf`:
+//    the model's `contentLanguage` on the branch, arch §17.1), in fin-core's one spelling; none:
+//    the analyzer detects it.
 // 3. **The analyzer** (`chooseAnalyzer`), **its models** (8C Task 29, `model-choice.ts`: the
 //    chosen ones serving the language; with none asked, the one available language is forced,
 //    or two or more detect on their models' union; none chosen is `MODEL_MISSING` naming the
@@ -95,6 +96,8 @@ interface AssetJson {
 }
 
 interface ProjectJson {
+  /** `Project.contentLanguage` (model schema 15): a canonical BCP 47 tag, absent while unset. */
+  readonly contentLanguage?: unknown;
   readonly assets?: Readonly<Record<string, AssetJson>>;
   readonly timelines?: ReadonlyArray<{ readonly tracks?: ReadonlyArray<{ readonly items?: ReadonlyArray<{ readonly id?: unknown; readonly asset?: unknown }> }> }>;
 }
@@ -127,8 +130,6 @@ export interface RunDeps {
   readonly models?: { readonly need: (plugin: string, ids: ReadonlyArray<string>, opts?: { readonly fetch?: boolean }) => Effect.Effect<{ readonly state: "ready" } | MakingModels, FinError> } & ModelChoiceView;
   /** Whether `principal` is a plan-mode agent session, by the server's own session record (never the request). */
   readonly planSession?: (principal: Principal) => boolean;
-  /** The project's content language (arch §17.1); none until that setting exists. */
-  readonly contentLanguageOf?: (projectId: string, branch: string) => string | undefined;
   readonly making: Making;
   readonly waitMs?: number;
   readonly log?: (message: string) => void;
@@ -164,6 +165,12 @@ function assetOf(project: ProjectJson, req: AnalysisRunRequest, branch: string):
   const record = Object.hasOwn(assets, asset!) ? assets[asset!] : undefined;
   if (record === undefined) return finError("ASSET_NOT_FOUND", `no asset ${asset} on ${branch}`, asset === undefined ? {} : { asset }, "use the id of an existing asset");
   return { asset: asset!, record };
+}
+
+/** The content language of a project's model JSON (arch §17.1, sub-project 9 O19); none while it is unset. */
+export function contentLanguageOf(project: unknown): string | undefined {
+  const language = isObj(project) ? project.contentLanguage : undefined;
+  return typeof language === "string" ? language : undefined;
 }
 
 const isFinError = (v: unknown): v is FinError => isObj(v) && typeof v.code === "string" && typeof v.message === "string";
@@ -255,7 +262,7 @@ export function makeAnalysisRun(deps: RunDeps) {
       if (record.kind !== "media" || typeof fingerprint !== "string" || durationMs === undefined) {
         return yield* Effect.fail(finError("ASSET_TYPE_UNSUPPORTED", `asset ${asset} is not a media file this server can analyze`, { asset, kind: record.kind ?? null }, "analyze an asset with a fingerprint and a duration"));
       }
-      const asked = req.language ?? deps.contentLanguageOf?.(req.projectId, branch);
+      const asked = req.language ?? contentLanguageOf(project);
       const requested = asked === undefined ? undefined : yield* canonicalLanguage(asked);
       const chosen = yield* chooseAnalyzer(req.kind, requested, req.projectId, req.analyzer);
       const { row, language } = yield* selectionOf(deps, chosen, requested);
