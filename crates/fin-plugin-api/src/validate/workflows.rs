@@ -28,7 +28,7 @@ use crate::manifest::{
 };
 use crate::protocol::HookEvent;
 use crate::workflow::OutputIdKind;
-use crate::workflow::expr::{self, WorkflowExprProblem, ExprSchema, ExprType};
+use crate::workflow::expr::{self, ExprSchema, ExprType, WorkflowExprProblem};
 use crate::workflow::steps::{
     KernelStepOutput, StepArgProblem, is_json_pointer, is_kernel_file_command, is_kernel_step,
     is_output_name, kernel_step_arg_problems, kernel_step_outputs,

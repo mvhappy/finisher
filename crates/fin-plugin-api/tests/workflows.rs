@@ -504,7 +504,7 @@ fn json_container_literals_accepted_and_bounded() {
 fn million_element_literal_refuses_fast_without_queuing() {
     use fin_plugin_api::workflow::OutputIdKind;
     use fin_plugin_api::workflow::expr::{
-        EvalCtx, EvalError, WorkflowExprProblem, ExprSchema, ExprType, WorkflowExpr, check, eval,
+        EvalCtx, EvalError, ExprSchema, ExprType, WorkflowExpr, WorkflowExprProblem, check, eval,
     };
 
     struct EmptySchema;
