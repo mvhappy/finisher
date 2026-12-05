@@ -11,15 +11,16 @@
 //   `Menu.buildFromTemplate`, `new MenuItem`, `dialog.show*` and `new Notification`, and what is
 //   given to `showErrorBox`, `setToolTip`, `setTitle` and `app.setName`; the About panel's
 //   options; and such options or arguments built in a `const` of the same file;
-// - what the browser's own `alert`, `confirm` and `prompt` are given, and what `setAttribute`
-//   gives an attribute that is text.
+// - what the browser's own `alert`, `confirm` and `prompt` are given (the global: called on the
+//   window, or by its bare name where the file neither imports nor declares that name), and what
+//   `setAttribute` gives an attribute that is text.
 // Read by its name and its element: a JSX attribute (the three tiers of i18n/names.mjs).
 // Not read: text inside `<code>` (a command is not translated; `<kbd>` is read, since key names
 // come from the shortcut formatter); the arguments of any other call, so a key given to `t` is
 // never a literal; and a product's own name as the whole value of its position, which is written
 // the same in every language.
 import { attributeMode, isDomText, isIntrinsic, nameMode, reads } from "./names.mjs";
-import { calleeName, nameOf, textOf, unwrap, walk } from "./source.mjs";
+import { calleeName, nameOf, scopesDeclaring, textOf, unwrap, walk } from "./source.mjs";
 
 /** Electron's calls that take text options, and the options that are text there and nowhere else. */
 const DESKTOP_METHODS = new Set(["buildFromTemplate", "showMessageBox", "showMessageBoxSync", "showOpenDialog", "showOpenDialogSync", "showSaveDialog", "showSaveDialogSync", "showCertificateTrustDialog", "setAboutPanelOptions"]);
@@ -27,14 +28,14 @@ const DESKTOP_CLASSES = new Set(["MenuItem", "Notification"]);
 const DESKTOP_TEXT = new Set(["message", "detail", "body", "subtitle", "buttons", "text", "name", "applicationName", "copyright", "credits", "authors"]);
 /** Calls whose own arguments are shown as they are. */
 const SHOWN_ARGUMENTS = new Set(["showErrorBox", "setToolTip", "setTitle"]);
-/** The browser's own dialogs: shown as given when called bare or on the window, not as a method of anything else. */
+/** The browser's own dialogs: shown as given when the global is called, bare or on the window, not as a method of anything else. */
 const BROWSER_DIALOGS = new Set(["alert", "confirm", "prompt"]);
 const WINDOW = new Set(["window", "globalThis", "self"]);
 
-/** Whether a call is to the browser's own `alert`, `confirm` or `prompt`. */
-function isBrowserDialog(node) {
+/** Whether a call is to the browser's own `alert`, `confirm` or `prompt`: `local(name)` is whether the file's own declaration of that name is called. */
+function isBrowserDialog(node, local) {
   const callee = unwrap(node.callee);
-  if (callee.type === "Identifier") return true;
+  if (callee.type === "Identifier") return !local(callee.name);
   const object = unwrap(callee.object);
   return object?.type === "Identifier" && WINDOW.has(object.name);
 }
@@ -44,10 +45,10 @@ const isDesktopCall = (node) => (node.type === "NewExpression" ? DESKTOP_CLASSES
 const isDesktopText = (name) => DESKTOP_TEXT.has(name) || nameMode(name) !== undefined;
 
 /** Whether a call's own arguments are shown as they are. `app.setName` is the app's: another object's `setName` is not. */
-function showsArguments(node, name) {
+function showsArguments(node, name, local) {
   if (node.type === "NewExpression") return name === "Notification";
   if (SHOWN_ARGUMENTS.has(name)) return true;
-  if (BROWSER_DIALOGS.has(name)) return isBrowserDialog(node);
+  if (BROWSER_DIALOGS.has(name)) return isBrowserDialog(node, local);
   const object = unwrap(unwrap(node.callee).object);
   return name === "setName" && object?.type === "Identifier" && object.name === "app";
 }
@@ -133,6 +134,10 @@ export function literalFindings(ast) {
     return at?.type === "Identifier" ? (constants.get(at.name) ?? []) : [];
   };
 
+  /** The scopes that declare a dialog's name, read once a call by that name is met. */
+  const declaring = new Map();
+  const scopesOf = (name) => declaring.get(name) ?? declaring.set(name, scopesDeclaring(ast, name)).get(name);
+
   walk(ast, (node, above) => {
     const parent = above.at(-1);
     switch (node.type) {
@@ -171,7 +176,7 @@ export function literalFindings(ast) {
       case "OptionalCallExpression":
       case "NewExpression": {
         const name = calleeName(node);
-        if (showsArguments(node, name)) {
+        if (showsArguments(node, name, (called) => above.some((scope) => scopesOf(called).has(scope)))) {
           for (const argument of node.arguments) for (const value of [argument, ...followed(argument)]) literal(value, "text", `given to ${name}`);
         } else if (name === "setAttribute" && node.type !== "NewExpression" && isDomText(textOf(unwrap(node.arguments[0])))) literal(node.arguments[1], "text", "given to setAttribute");
         // Options built in a constant of the file before the call.

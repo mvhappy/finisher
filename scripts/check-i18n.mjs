@@ -44,7 +44,8 @@ const INSTEAD = {
   ],
   I18N_JOINED:
     "word order differs between languages: pass the value to the message as an {argument} (ICU has plural and select; a list is formatters(locale).list)," +
-    ' or, when the neighbour is a node such as an icon, give the message an element of its own: <span>{t("<key>")}</span>.',
+    ' or, when the neighbour is a node such as an icon, give the message an element of its own: <span>{t("<key>")}</span>.' +
+    " Any function called t or tPlugin is read as the message call, so curve.t(x) + 1 is refused too: one that is not the message call takes another name.",
   I18N_KEY_MISSING: `add the key, with its message and a description, to ${AREA} and run \`pnpm regen\`.`,
   I18N_ARGUMENTS: "a message is given exactly the arguments it names; a translation names its source message's, each of the same kind or plain text.",
   I18N_KEY_UNUSED:

@@ -198,6 +198,18 @@ test("what the browser's own alert, confirm and prompt are given is refused; a m
   ]);
 });
 
+test("a prompt, alert or confirm the file imports or declares is not the browser's: only the global is read by its bare name", () => {
+  const lines = [
+    'import { prompt } from "./agent";',
+    'prompt("Cut the silence");',
+    'export const A = ({ confirm }) => <button onClick={() => confirm("Delete")} />;',
+    'function b() { const alert = toast; alert("Saved"); }',
+    'alert("Done");',
+    'window.prompt("Name");',
+  ];
+  assert.deepEqual(inComponent(...lines), ['5: I18N_LITERAL: "Done" given to alert', '6: I18N_LITERAL: "Name" given to prompt']);
+});
+
 test("the desktop app's menus, dialogs and notifications take no literal", () => {
   const main = [
     'const menu = Menu.buildFromTemplate([{ label: "Quit", role: "quit", accelerator: "CmdOrCtrl+Q" }, new MenuItem({ sublabel: "Recent" })]);',
@@ -509,12 +521,13 @@ test("a failing gate names the file, the line and the rule, then says once what 
   );
 });
 
-test("the closing line of a joined message names both ways out: an argument, or an element of its own", () => {
+test("the closing line of a joined message names the ways out: an argument, an element of its own, another name for a function that is no message call", () => {
   const out = violations(tree({ [A]: 'export const A = ({ t, icon }) => <button>{icon} {t("export.title")}</button>;\n' }));
   assert.deepEqual(out, [
     "apps/client/src/a.tsx:1: I18N_JOINED: a message beside a value in one element",
     "I18N_JOINED: word order differs between languages: pass the value to the message as an {argument} (ICU has plural and select; a list is formatters(locale).list)," +
-      ' or, when the neighbour is a node such as an icon, give the message an element of its own: <span>{t("<key>")}</span>.',
+      ' or, when the neighbour is a node such as an icon, give the message an element of its own: <span>{t("<key>")}</span>.' +
+      " Any function called t or tPlugin is read as the message call, so curve.t(x) + 1 is refused too: one that is not the message call takes another name.",
   ]);
 });
 
