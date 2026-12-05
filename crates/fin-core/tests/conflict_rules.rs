@@ -979,6 +979,8 @@ fn every_op_has_a_footprint() {
             Op::MaskAdd(_) | Op::MaskUpdate(_) | Op::MaskMove(_) | Op::MaskDrop(_) => {
                 common::mask_list::footprint_ok(&op, &f)
             }
+            // Its footprint is `content_language.rs`'s.
+            Op::ProjectSetContentLanguage(_) => unreachable!("not listed here"),
             // The test-only synthetic op (#317) is in no table of this file.
             #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
             Op::SkewProbe(_) => unreachable!("skew.probe is not listed here"),

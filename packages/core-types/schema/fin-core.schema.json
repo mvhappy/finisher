@@ -20837,6 +20837,26 @@
           "description": "Points a clip or image item at another asset of the same kind, keeping everything else."
         },
         {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ProjectSetContentLanguage"
+            },
+            {
+              "properties": {
+                "op": {
+                  "const": "project.setContentLanguage",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "Sets the project's content language, or returns it to unset (schema 15)."
+        },
+        {
           "description": "Client alias of `item.insert` of a clip in ripple mode.",
           "properties": {
             "asset": {
@@ -21878,6 +21898,9 @@
     "PatchProject": {
       "description": "The project's own fields: a `Project` without its assets, bins and styles (entities of their\nown) and with its timelines as ids, the main one first.",
       "properties": {
+        "contentLanguage": {
+          "type": "string"
+        },
         "fonts": {
           "$ref": "#/$defs/Fonts"
         },
@@ -25820,6 +25843,10 @@
           },
           "type": "object"
         },
+        "contentLanguage": {
+          "description": "The language of the project's speech and captions (not of the interface), a canonical\nBCP 47 tag; absent while none is set (schema 15, `project.setContentLanguage`).",
+          "type": "string"
+        },
         "fonts": {
           "$ref": "#/$defs/Fonts"
         },
@@ -25920,6 +25947,16 @@
         "unknown"
       ],
       "type": "string"
+    },
+    "ProjectSetContentLanguage": {
+      "description": "`project.setContentLanguage`: the project's content language is `language`.",
+      "properties": {
+        "language": {
+          "description": "A BCP 47 tag in canonical case (`en`, `pt-BR`); absent returns the project to unset.",
+          "type": "string"
+        }
+      },
+      "type": "object"
     },
     "ProjectSnapshot": {
       "additionalProperties": false,
@@ -38241,7 +38278,7 @@
     ],
     "version": 1
   },
-  "x-schemaVersion": 14,
+  "x-schemaVersion": 15,
   "x-ui": {
     "baseThemes": {
       "dark": {

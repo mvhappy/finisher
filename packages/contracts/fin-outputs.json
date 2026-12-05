@@ -28602,6 +28602,20 @@
               "type": "object"
             },
             {
+              "$ref": "#/$defs/ProjectSetContentLanguage",
+              "description": "Sets the project's content language, or returns it to unset (schema 15).",
+              "properties": {
+                "op": {
+                  "const": "project.setContentLanguage",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
               "description": "Client alias of `item.insert` of a clip in ripple mode.",
               "properties": {
                 "asset": {
@@ -29430,6 +29444,19 @@
           "pattern": "^[0-7][0-9a-hjkmnp-tv-z]{25}$",
           "type": "string",
           "x-fin-class": "meta"
+        },
+        "ProjectSetContentLanguage": {
+          "description": "`project.setContentLanguage`: the project's content language is `language`.",
+          "properties": {
+            "language": {
+              "description": "A BCP 47 tag in canonical case (`en`, `pt-BR`); absent returns the project to unset.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
         },
         "Provenance": {
           "description": "A session's provenance, as the agent-trace store stamps it on every content entry that is\nnot a session or a turn (those carry the same fields flat).",
@@ -51388,6 +51415,20 @@
               "type": "object"
             },
             {
+              "$ref": "#/$defs/ProjectSetContentLanguage",
+              "description": "Sets the project's content language, or returns it to unset (schema 15).",
+              "properties": {
+                "op": {
+                  "const": "project.setContentLanguage",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
               "description": "Client alias of `item.insert` of a clip in ripple mode.",
               "properties": {
                 "asset": {
@@ -51521,6 +51562,19 @@
             }
           ],
           "description": "A parameter value: finite numbers round-trip bit for bit through stored JSON (serde_json's\n`float_roundtrip`). Times, rationals, colours (`#rrggbb[aa]`) and enum values are text; an\nasset reference is `{\"asset\": id}`, so every id a value carries is found without the\nregistry (plan 4C Decision 24)."
+        },
+        "ProjectSetContentLanguage": {
+          "description": "`project.setContentLanguage`: the project's content language is `language`.",
+          "properties": {
+            "language": {
+              "description": "A BCP 47 tag in canonical case (`en`, `pt-BR`); absent returns the project to unset.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
         },
         "Rational": {
           "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
@@ -64249,6 +64303,20 @@
               "type": "object"
             },
             {
+              "$ref": "#/$defs/ProjectSetContentLanguage",
+              "description": "Sets the project's content language, or returns it to unset (schema 15).",
+              "properties": {
+                "op": {
+                  "const": "project.setContentLanguage",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
               "description": "Client alias of `item.insert` of a clip in ripple mode.",
               "properties": {
                 "asset": {
@@ -64428,6 +64496,19 @@
           "required": [
             "outcome"
           ],
+          "type": "object"
+        },
+        "ProjectSetContentLanguage": {
+          "description": "`project.setContentLanguage`: the project's content language is `language`.",
+          "properties": {
+            "language": {
+              "description": "A BCP 47 tag in canonical case (`en`, `pt-BR`); absent returns the project to unset.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
           "type": "object"
         },
         "Rational": {
@@ -69650,6 +69731,13 @@
                 "$ref": "#/$defs/Bin"
               },
               "type": "object"
+            },
+            "contentLanguage": {
+              "description": "The language of the project's speech and captions (not of the interface), a canonical\nBCP 47 tag; absent while none is set (schema 15, `project.setContentLanguage`).",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "fonts": {
               "$ref": "#/$defs/Fonts"
@@ -80838,6 +80926,20 @@
               "type": "object"
             },
             {
+              "$ref": "#/$defs/ProjectSetContentLanguage",
+              "description": "Sets the project's content language, or returns it to unset (schema 15).",
+              "properties": {
+                "op": {
+                  "const": "project.setContentLanguage",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
               "description": "Client alias of `item.insert` of a clip in ripple mode.",
               "properties": {
                 "asset": {
@@ -81015,6 +81117,19 @@
             "conflict"
           ],
           "type": "string"
+        },
+        "ProjectSetContentLanguage": {
+          "description": "`project.setContentLanguage`: the project's content language is `language`.",
+          "properties": {
+            "language": {
+              "description": "A BCP 47 tag in canonical case (`en`, `pt-BR`); absent returns the project to unset.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
         },
         "Rational": {
           "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",

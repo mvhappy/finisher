@@ -343,6 +343,14 @@ pub const FEATURE_SUMMARIES: &[(Feature, &str)] = &[
         Feature::Model("item.relink"),
         "The `item.relink` op (model schema 14, breaking).",
     ),
+    (
+        Feature::Model("project.setContentLanguage"),
+        "The `project.setContentLanguage` op (model schema 15).",
+    ),
+    (
+        Feature::Model("project.contentLanguage"),
+        "A project's content language, `Project.contentLanguage` (model schema 15).",
+    ),
 ];
 
 /// The handbook sentence of a `field:`, `model:` or `wire:` feature ([`FEATURE_SUMMARIES`]).
@@ -448,6 +456,9 @@ pub const HOST_FEATURES: &[Feature] = &[
     Feature::Model("common.masks"),
     // Model schema 14 (6E Task 28, OD2d; breaking): the `item.relink` op.
     Feature::Model("item.relink"),
+    // Model schema 15 (sub-project 9 O19; additive): a project's content language and its op.
+    Feature::Model("project.setContentLanguage"),
+    Feature::Model("project.contentLanguage"),
 ];
 
 /// `(feature, batch)`: features `fin-plugin-api` already types that the host does not serve

@@ -681,6 +681,18 @@ The `item.relink` op (model schema 14, breaking).
 
 To rely on it, add `"requires": ["model:item.relink"]` to the manifest.
 
+### `model:project.setContentLanguage`
+
+The `project.setContentLanguage` op (model schema 15).
+
+To rely on it, add `"requires": ["model:project.setContentLanguage"]` to the manifest.
+
+### `model:project.contentLanguage`
+
+A project's content language, `Project.contentLanguage` (model schema 15).
+
+To rely on it, add `"requires": ["model:project.contentLanguage"]` to the manifest.
+
 ## Wire behaviours
 
 Protocol behaviour no manifest key names.

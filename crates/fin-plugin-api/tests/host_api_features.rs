@@ -249,6 +249,9 @@ fn the_host_announces_the_built_rows() {
             "model:common.masks",
             // Model schema 14 (6E Task 28, OD2d): `item.relink`.
             "model:item.relink",
+            // Model schema 15 (sub-project 9 O19): the content language.
+            "model:project.setContentLanguage",
+            "model:project.contentLanguage",
         ])
     );
 }

@@ -129,7 +129,8 @@ impl Op {
 /// Whether the post-op transition pass runs after `op` (plan 4C Decision 22): after every op
 /// but `transition.*`, and an alias's runs as the op it stands for. Track, timeline, marker,
 /// bin, asset, `param.set`, `effect.*`, `keyframe.*`, `style.*`, `font.*`,
-/// `caption.setText|setWords|setStyle`, `mask.*`, `item.relink` ops never part touching items, so it
+/// `caption.setText|setWords|setStyle`, `mask.*`, `item.relink` and
+/// `project.setContentLanguage` ops never part touching items, so it
 /// does not run after them either: a track or timeline removal records its own transitions as
 /// removed, and a restore brings them back whole.
 pub(crate) fn prunes(op: &Op) -> bool {
@@ -182,6 +183,7 @@ pub(crate) fn prunes(op: &Op) -> bool {
                 | Op::MaskMove(_)
                 | Op::MaskDrop(_)
                 | Op::ItemRelink(_)
+                | Op::ProjectSetContentLanguage(_)
         )
 }
 
@@ -312,6 +314,7 @@ ops_table! {
     MaskMove => mask_move,
     MaskDrop => mask_drop,
     ItemRelink => item_relink,
+    ProjectSetContentLanguage => project_set_content_language,
     ClipInsert => clip_insert,
     ClipTrim => clip_trim,
     ClipDelete => clip_delete,

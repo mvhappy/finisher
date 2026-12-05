@@ -56,6 +56,7 @@ pub use ops::{
     KeyframeSet, MaskAdd, MaskDrop, MaskMove, MaskRemove, MaskSet, MaskUpdate, TrackCloseRange,
     TrackOpenRange,
 };
+pub use ops::{MAX_CONTENT_LANGUAGE_BYTES, ProjectSetContentLanguage};
 pub use rebase::{Conflict, Conflicts, rebase_tx, rebase_tx_env};
 pub use record::{
     Link, LogPos, MAX_DROP_IDS, MAX_PRESENT_IDS, MIN_READER, PRESENT_FORMAT, RECORD_FORMAT, Record,

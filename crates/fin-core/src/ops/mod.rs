@@ -6,7 +6,8 @@
 //! `transition.remove`, `track.add|remove|move|set|closeRange`, `timeline.add|set|remove`,
 //! `marker.add|set|remove`, `bin.add|move|remove`, `asset.move|remove|reprobe|update|hash`,
 //! `param.set`, `effect.add|remove|move`, `keyframe.set|remove`, `style.add|set|remove|setSafeArea`,
-//! `font.pin|unpin|repin`, `caption.setText|split|merge|setStyle`, `mask.set|remove|add|update|move|drop` (and the
+//! `font.pin|unpin|repin`, `caption.setText|split|merge|setStyle`, `mask.set|remove|add|update|move|drop`,
+//! `project.setContentLanguage` (and the
 //! `clip.*` aliases of `item.insert`, `item.trim` and `item.delete`, [`alias`]). Internal ops
 //! exist only as inverses (`item.remove`, `item.restore`, `track.restore`,
 //! `timeline.restore`, `track.openRange`, `effect.restore`, `keyframe.restore`, `caption.setWords`, and `item.trim` in `strict` mode
@@ -76,6 +77,7 @@ mod mask_remove;
 mod mask_set;
 mod mask_update;
 mod param_set;
+mod project_set_content_language;
 #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
 mod skew_probe;
 mod style_add;
@@ -131,6 +133,7 @@ pub use mask_remove::MaskRemove;
 pub use mask_set::MaskSet;
 pub use mask_update::MaskUpdate;
 pub use param_set::ParamSet;
+pub use project_set_content_language::{MAX_CONTENT_LANGUAGE_BYTES, ProjectSetContentLanguage};
 #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
 pub use skew_probe::SkewProbeOp;
 pub use style_set_safe_area::StyleSetSafeArea;

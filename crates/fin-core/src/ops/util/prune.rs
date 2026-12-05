@@ -164,6 +164,7 @@ fn touched_only(project: &Project, touched: &[TrackAt]) -> Project {
         assets: project.assets.clone(),
         styles: project.styles.clone(),
         fonts: project.fonts.clone(),
+        content_language: project.content_language.clone(),
         #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
         skew_probe: project.skew_probe,
     }
