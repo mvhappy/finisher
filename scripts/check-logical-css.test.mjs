@@ -191,6 +191,16 @@ test("the same shorthands and transitions are refused as arbitrary utilities and
   ]);
 });
 
+test("escape: a stylesheet's rule under [dir] or :dir() says a side is meant, so it passes, nested rules and @apply included", () => {
+  const text = ['[dir="rtl"] .a { left: 0; }', ".a:dir(rtl) { margin-left: 2px; }", "[dir=ltr] .b {", "  padding-left: 1px;", "  @apply left-0;", "  .c { right: 0; }", "}", ".d { &:dir( ltr ) { text-align: left; } }"].join("\n");
+  assert.deepEqual(css(text), []);
+});
+
+test("a rule that is not under [dir] or :dir() is read, also beside one that is and under another dir value", () => {
+  const text = ['[dir="rtl"] .a { left: 0; } .b { left: 1px; }', ".c {", "  &:dir(rtl) { right: 0; }", "  right: 2px;", "}", '[dir="auto"] .d { margin-left: 0; }'].join("\n");
+  assert.deepEqual(css(text), ["1: left -> inset-inline-start", "4: right -> inset-inline-end", "6: margin-left -> margin-inline-start"]);
+});
+
 const CLEAN = { "packages/ui/src/components/A.tsx": 'export const A = () => <div className="ms-2 text-start" />;\n' };
 
 test("only the client and the design system are read, and never their tests", () => {
@@ -211,8 +221,17 @@ test("only the client and the design system are read, and never their tests", ()
 test("the gate fails with the file, the line, the rule and what to write instead; a logical tree passes", () => {
   const bad = runGate("./check-logical-css.mjs", ["--root", fixtureRoot({ "packages/ui/src/components/Dialog.tsx": 'export const D = () => (\n  <div className="fixed left-1/2 -translate-x-1/2" />\n);\n' })]);
   assert.equal(bad.code, 1);
-  assert.match(bad.out, /^packages\/ui\/src\/components\/Dialog\.tsx:2: LOGICAL_CSS: "left-1\/2" is physical: write "start-1\/2", or centre without a side \(below\)$/m);
-  assert.match(bad.out, /^LOGICAL_CSS: .*right-to-left.*ltr: or rtl:.*inset-x-0 mx-auto/m);
+  assert.equal(
+    bad.out,
+    [
+      'packages/ui/src/components/Dialog.tsx:2: LOGICAL_CSS: "left-1/2" is physical: write "start-1/2", or centre without a side (below)',
+      "LOGICAL_CSS: layout mirrors for right-to-left languages (sp9 spec §11.1), so write the logical form. Where one side is meant in both directions, say so:" +
+        ' an ltr: or rtl: variant on a utility (in @apply too: "@apply ltr:left-0 rtl:left-0"), or a [dir="rtl"] or :dir(rtl) selector in a stylesheet; to centre, "inset-x-0 mx-auto" names no side.',
+      'LOGICAL_CSS: every string of a source file is read as classes, so a string that only looks like one ("left-1" as an id) takes another name.' +
+        ' A position measured in pixels from the left goes in a custom property under both variants ("ltr:left-(--x) rtl:left-(--x)"), not in a style\'s left.',
+      "",
+    ].join("\n"),
+  );
   const good = runGate("./check-logical-css.mjs", ["--root", fixtureRoot(CLEAN)]);
   assert.deepEqual(good, { code: 0, out: "" });
 });

@@ -3,20 +3,26 @@
 // layout change. Read: the non-test source and stylesheets of `apps/client` and `packages/ui`.
 //
 // Refused, each as `<path>:<line>: LOGICAL_CSS: "<found>" is physical: write "<logical>"`:
-// - Tailwind's physical utilities in any string of a source file, behind any variants: `ml-`, `mr-`,
-//   `pl-`, `pr-` (and `scroll-`), `left-`, `right-`, `border-l`, `border-r`, `rounded-l`, `-r`,
-//   `-tl`, `-tr`, `-bl`, `-br`, `text-left`, `text-right`, `float-` and `clear-left` and `-right`,
-//   and an arbitrary property (`[margin-left:4px]`);
+// - Tailwind's physical utilities in any string of a source file, behind any variants
+//   (logical-css/utilities.mjs): `ml-`, `mr-`, `pl-`, `pr-` (and `scroll-`), `left-`, `right-`,
+//   `border-l`, `border-r`, `rounded-l`, `-r`, `-tl`, `-tr`, `-bl`, `-br`, `text-left`,
+//   `text-right`, `float-` and `clear-left` and `-right`, and an arbitrary property or value
+//   (`[margin-left:4px]`, `inset-[0_auto_0_0]`, `transition-[left]`);
 // - a stylesheet's physical properties (`margin-left`, `left`, `border-top-left-radius`, ...),
-//   `text-align`, `float` and `clear` set to `left` or `right`, and the utilities of an `@apply`;
-// - in source, a style property by its physical name (`marginLeft`, `borderLeftWidth`) wherever
-//   it is written, and `left`, `right` and the three values in a `style` attribute or assigned to
-//   `x.style` (a box's own `left` and `right` elsewhere are numbers, not layout).
+//   a value that is a side (`text-align`, `justify-content`, `float`: `left` or `right`), a
+//   four-value shorthand that names its sides, a transition of a physical property, and the
+//   utilities of an `@apply` (logical-css/stylesheet.mjs, properties.mjs);
+// - the same in a style written in source, in the places logical-css/source.mjs lists: a `style`
+//   attribute, a `CSSProperties` object, `Object.assign(x.style, ...)`, `x.style.<property>`,
+//   `setProperty` and `cssText`. An object that is none of these is not a style.
 //
-// One escape: a utility under an `ltr:` or `rtl:` variant, which says that a side is meant.
+// The escapes say that a side is meant: a utility under an `ltr:` or `rtl:` variant, and a
+// stylesheet's rule under `[dir="rtl"]`, `[dir="ltr"]` or `:dir()`. There is no comment that
+// silences a finding. Every string is read as classes, so a string that only looks like one
+// ("left-1" as an id) takes another name: that is the cost of catching a table of classes.
 // Not covered: the block axis (`mt-`, `top-`: every language shipped is written in lines from the
-// top), `translate-x-*`, `origin-*` and `clip-path`, which have no logical form (README of
-// packages/ui, "Right-to-left"), and a stylesheet's own `[dir]` rules.
+// top), and `translate-x-*`, `origin-*` and `clip-path`, which have no logical form (README of
+// packages/ui, "Right-to-left").
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isTestFile, SOURCE, UNPARSED } from "./i18n/source.mjs";
@@ -29,9 +35,12 @@ export { cssFindings, sourceFindings };
 
 const ROOTS = ["apps/client/", "packages/ui/"];
 
-const HINT =
-  "LOGICAL_CSS: layout mirrors for right-to-left languages (sp9 spec §11.1), so write the logical form. Where one side is meant in both directions, say so with an ltr: or rtl: variant;" +
-  ' to centre, "inset-x-0 mx-auto" names no side.';
+const HINT = [
+  "LOGICAL_CSS: layout mirrors for right-to-left languages (sp9 spec §11.1), so write the logical form. Where one side is meant in both directions, say so:" +
+    ' an ltr: or rtl: variant on a utility (in @apply too: "@apply ltr:left-0 rtl:left-0"), or a [dir="rtl"] or :dir(rtl) selector in a stylesheet; to centre, "inset-x-0 mx-auto" names no side.',
+  'LOGICAL_CSS: every string of a source file is read as classes, so a string that only looks like one ("left-1" as an id) takes another name.' +
+    ' A position measured in pixels from the left goes in a custom property under both variants ("ltr:left-(--x) rtl:left-(--x)"), not in a style\'s left.',
+];
 
 /** The gate's lines for the tree at `root`: one per finding, then what to do instead. */
 export function violations(root) {
@@ -53,7 +62,7 @@ export function violations(root) {
     }
   }
   const unparsed = out.some((line) => line.includes(": LOGICAL_CSS: does not parse: "));
-  if (out.some((line) => line.includes(" is physical: "))) out.push(HINT);
+  if (out.some((line) => line.includes(" is physical: "))) out.push(...HINT);
   if (unparsed) out.push(`LOGICAL_CSS: ${UNPARSED}`);
   return out;
 }
