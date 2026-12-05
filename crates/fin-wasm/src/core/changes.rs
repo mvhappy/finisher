@@ -337,6 +337,13 @@ impl Session {
     /// gives nothing. An entity a change named since the take before the last is read where
     /// that change found it (or not at all, when it found it gone); any other timeline, track or
     /// item, and one that moved since, by one walk of the project.
+    ///
+    /// The walk is the cost of a stale place: one pass over the project (over its items only
+    /// when an item is sought) for the whole call, however many ids it serves. A place is stale
+    /// when a change after the one that named the entity moved its index without naming it
+    /// again (it inserts or removes an item before it on its track, say) and the read comes
+    /// after both. A store that takes and reads after every apply reads each id where its one
+    /// change found it, and never walks for a place.
     pub fn entities_by_ids(&self, ids: &Ids) -> Entities {
         let project = self.speculative();
         let mut found = Vec::new();
