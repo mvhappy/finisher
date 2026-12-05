@@ -657,7 +657,11 @@ checks that it appears in the language setting and renders, with no other change
   catalogue.
 - **A missing or broken message.** A message that is missing from the shown language, or that cannot be
   formatted, falls to the next language of the chain, for that key only. A raw key is never shown; where no
-  language has the message, nothing is shown. Each problem is reported once to diagnostics.
+  language has the message, nothing is shown. A fallback to another language is silent, since it is how a
+  partial translation works: a key a translation lacks is reported nowhere while running and by no gate today
+  (`check-i18n` reads a translation for unknown keys, syntax and arguments, not for the keys it lacks), and is
+  found as source-language text when that language is shown. Reported once to diagnostics are a key that no
+  language of the chain has, a message that is not ICU and one that cannot be formatted.
 - **Formatting.** Numbers, dates, durations, relative times, file sizes, lists and sorting go through `Intl`
   with the active locale. Timecode is locale-independent. No string is built by joining pieces.
 - **Layout.** Logical CSS properties everywhere and the document's direction set from the locale, so a
