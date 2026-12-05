@@ -15,7 +15,7 @@
 
 ## Next step
 1. Row 2 owner decision applied (spec §14 v1 >= 1.0x Linux iGPU; plan Task 37 pipelining). Post the record on #823.
-2. Land e-gpu-pci-row first (review findings fixed, full gates merged with integration), then e-823-macos (merge integration first: branch predates fu-831, no Windows build; Mac: full fin-codecs/fin-workers suites + clippy once on the merged head): full gates on branch+integration, review combined diff, `land submit --lane e --task 823`.
+2. Merged integration d5334e594 into e-823-macos (58385d7e1); carbon review running on pc-worker ('e review: e-823-macos combined diff'). Land e-gpu-pci-row first (review findings fixed, full gates merged with integration), then e-823-macos (merge integration first: branch predates fu-831, no Windows build; Mac: full fin-codecs/fin-workers suites + clippy once on the merged head): full gates on branch+integration, review combined diff, `land submit --lane e --task 823`.
 
 ## Blockers/questions
 - Owner: allow a build-host child to run `land submit --lane e` for e-gpu-pci-row (denied by its classifier).
