@@ -788,16 +788,16 @@ v1 ships two first-party providers, each a Node plugin installed as a bundled pl
 
 The modalities and origins are the design's target; each is confirmed against the providers' catalogues and API documentation at 8G start, and a modality neither covers becomes a v1 gap like those below.
 
+- **Catalogs are curated subsets.** Both services list far more models than v1 needs, and fal.ai's catalog changes weekly. Each bundled catalog (§9.1) lists only models whose terms and output licence were checked, with `outputLicence.commercialUse` true; a model whose output terms forbid commercial use or are unclear is left out. Catalogs change with app releases only (bundled plugins update with the app, §5.2), so a new upstream model waits for a release.
+- **Paid-call safety** (§9.2) maps onto fal.ai's queue API: the request id it returns is the `externalRef`, polled and fetched as usual. Whether either API takes an idempotency key is checked at 8G start; without one, a crash between submit and `externalRef` ends in `GEN_SUBMIT_UNKNOWN` (§9.2 step 5).
+- **Spend:** generation through OpenRouter draws on the same key, and therefore the same provider-side spend limit, as the built-in agent in that project; Finisher's own budgets (agent §13) count each call against its invoker, and the server cap of §9.2 (OD2) counts every call.
+- **Known v1 gaps.** **Dubbing** (translation re-voiced to the original timing) and **voice cloning** have no first-party provider in v1 unless the curated catalogs cover them; their presence and terms on OpenRouter and fal.ai are to be confirmed against the providers' catalogues at 8G start. Voice cloning, if offered, also needs a consent design (whose voice) that v1 does not have, so it stays out of the v1 catalog either way. The `dubbing` modality stays in the contract (§9.1) for third-party providers.
+
 **Owner decisions 2026-12-05 (plan 8G OD5, OD7, OD8):**
 
 - **The shared OpenRouter key (OD7)** is resolved only in `provenance.ts`, for `@finisher/openrouter` with a verified bundled tree, and allow-listed by the private-door gate (fc §2.4); any other plugin that names a secret `openrouter` gets its own plugin secret, never the agent's key.
 - **Catalog sign-off (OD5).** The owner signs off each bundled catalog's models (model, price, commercial-use clause) before it merges, and again at each release that changes it.
 - **First run (OD8).** Both providers install disabled, as every bundled code plugin; a person enables them, and the model list shows them with "enable" and "set key" fixes.
-
-- **Catalogs are curated subsets.** Both services list far more models than v1 needs, and fal.ai's catalog changes weekly. Each bundled catalog (§9.1) lists only models whose terms and output licence were checked, with `outputLicence.commercialUse` true; a model whose output terms forbid commercial use or are unclear is left out. Catalogs change with app releases only (bundled plugins update with the app, §5.2), so a new upstream model waits for a release.
-- **Paid-call safety** (§9.2) maps onto fal.ai's queue API: the request id it returns is the `externalRef`, polled and fetched as usual. Whether either API takes an idempotency key is checked at 8G start; without one, a crash between submit and `externalRef` ends in `GEN_SUBMIT_UNKNOWN` (§9.2 step 5).
-- **Spend:** generation through OpenRouter draws on the same key, and therefore the same provider-side spend limit, as the built-in agent in that project; Finisher's own budgets (agent §13) count each call against its invoker, and the server cap of §9.2 (OD2) counts every call.
-- **Known v1 gaps.** **Dubbing** (translation re-voiced to the original timing) and **voice cloning** have no first-party provider in v1 unless the curated catalogs cover them; their presence and terms on OpenRouter and fal.ai are to be confirmed against the providers' catalogues at 8G start. Voice cloning, if offered, also needs a consent design (whose voice) that v1 does not have, so it stays out of the v1 catalog either way. The `dubbing` modality stays in the contract (§9.1) for third-party providers.
 
 ### 9.5 Conformance (`provider` profile)
 
