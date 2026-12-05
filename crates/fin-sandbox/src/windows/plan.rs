@@ -258,6 +258,8 @@ mod tests {
             onnx_runtime: None,
             models: vec![],
             call_dir: r.join("data").join("calls").join("c1"),
+            job_read: vec![],
+            job_write: vec![],
             tmp: r.join("data").join("calls").join("c1").join("tmp"),
             plugin_data: None,
             gpu: vec![],

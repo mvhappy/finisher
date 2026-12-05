@@ -43,7 +43,15 @@ impl PluginEncoder {
     /// `codec.frames`: sends `frames`, in as many requests as the slot needs.
     pub fn send(&mut self, frames: &[Frame]) -> Result<(), JobError> {
         let mut rest = frames;
-        for n in self.plugin.batches(frames, |f| f.data.len() as u64)? {
+        let sized = |f: &Frame| {
+            let mut info = f.info;
+            info.bytes = f.data.len() as u32;
+            info
+        };
+        for n in self
+            .plugin
+            .batches(frames, |f| f.data.len() as u64, sized)?
+        {
             let (batch, tail) = rest.split_at(n);
             rest = tail;
             let infos = batch

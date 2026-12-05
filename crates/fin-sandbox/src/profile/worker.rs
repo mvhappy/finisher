@@ -134,13 +134,22 @@ pub fn worker_on(os: Os, i: &WorkerInput) -> Result<SandboxPolicy, PolicyError> 
             }
             exactly("tmp", &i.tmp, &helper_dir.join("tmp"))?;
             // Each file strictly inside `in/` (read) or `out/` (write); `..` is refused as a
-            // path component by `path`.
+            // path component by `path`. One read in `out/`: a codec helper's own request ring,
+            // which the worker writes (`HelperKind::worker_ring`; the mapper grants it to a
+            // codec helper only).
+            let ring = helper_dir
+                .file_name()
+                .and_then(|id| id.to_str())
+                .and_then(|id| fin_jobs::HelperKind::Codec.worker_ring(id))
+                .map(|n| n.split('/').fold(job_dir.clone(), |p, s| p.join(s)));
             for (field, list, dir) in [
                 ("scope.read", files_read, "in"),
                 ("scope.write", files_write, "out"),
             ] {
                 let dir = job_dir.join(dir);
-                list.iter().try_for_each(|f| inside(field, f, &dir))?;
+                list.iter()
+                    .filter(|f| field != "scope.read" || ring.as_ref() != Some(*f))
+                    .try_for_each(|f| inside(field, f, &dir))?;
             }
             read.extend(files_read.iter().cloned());
             write.extend(files_write.iter().cloned());

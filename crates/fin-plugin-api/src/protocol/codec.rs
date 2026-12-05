@@ -378,6 +378,48 @@ pub fn message_bytes(header: &[u8], payload_len: u64) -> u64 {
     4 + header.len() as u64 + payload_len
 }
 
+/// The room the header of a message that holds `count` items keeps besides the items: the
+/// method, ids and flags. A sender budgets an item at [`item_header_bytes`] of its metadata.
+pub const HEADER_BASE_BYTES: u64 = 1024;
+
+/// The bytes an item's metadata takes in a header's JSON (with its separator). A sender stops
+/// adding items to a message once [`HEADER_BASE_BYTES`] and its items' would pass
+/// [`MAX_HEADER_BYTES`], whatever room the slot still has.
+pub fn item_header_bytes(info: &impl Serialize) -> u64 {
+    serde_json::to_vec(info).map_or(u64::from(MAX_HEADER_BYTES), |v| v.len() as u64 + 1)
+}
+
+/// The longest message a [`bounded_error`] keeps, in bytes.
+pub const MAX_ERROR_MESSAGE: usize = 4096;
+
+/// `e` in a form whose reply always fits a header: its code, its message cut to
+/// [`MAX_ERROR_MESSAGE`] bytes, its fix cut alike, and its details only when they are small
+/// (else `{truncated: true}`). A helper sends it in place of an error whose reply would not
+/// encode, so an ordinary backend error never ends the helper.
+pub fn bounded_error(e: PluginError) -> PluginError {
+    fn cut(s: String, max: usize) -> String {
+        if s.len() <= max {
+            return s;
+        }
+        let mut end = max;
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{}…", &s[..end])
+    }
+    let small = serde_json::to_vec(&e.details).is_ok_and(|v| v.len() <= MAX_ERROR_MESSAGE);
+    let mut details = if small { e.details } else { Map::new() };
+    if !small {
+        details.insert("truncated".into(), Value::Bool(true));
+    }
+    PluginError {
+        code: cut(e.code, 64),
+        message: cut(e.message, MAX_ERROR_MESSAGE),
+        details,
+        fix: e.fix.map(|f| cut(f, MAX_ERROR_MESSAGE)),
+    }
+}
+
 /// The JSON header of `header`, checked against [`MAX_HEADER_BYTES`].
 pub fn encode_header(header: &impl Serialize) -> Result<Vec<u8>, FramingError> {
     let json = serde_json::to_vec(header).map_err(|e| FramingError(e.to_string()))?;
@@ -471,5 +513,34 @@ mod tests {
         assert!(serde_json::from_value::<ReplyHeader>(reply).is_err());
         assert_eq!(FrameFormat::Yuv420p.frame_bytes(4, 2), Some(12));
         assert_eq!(FrameFormat::Yuv420p.frame_bytes(3, 2), None);
+    }
+
+    #[test]
+    fn a_bounded_error_always_encodes() {
+        let mut e = PluginError::new("PLUGIN_COMMAND_FAILED", "é".repeat(400_000));
+        e.details
+            .insert("blob".into(), Value::String("x".repeat(400_000)));
+        let reply = ReplyHeader {
+            epoch: 1,
+            id: 2,
+            result: None,
+            error: Some(e.clone()),
+        };
+        assert!(encode_header(&reply).is_err());
+        let b = bounded_error(e);
+        assert_eq!(b.code, "PLUGIN_COMMAND_FAILED");
+        assert!(b.message.len() <= MAX_ERROR_MESSAGE + 3);
+        assert_eq!(
+            b.details,
+            json!({ "truncated": true }).as_object().cloned().unwrap()
+        );
+        let reply = ReplyHeader {
+            error: Some(b),
+            ..reply
+        };
+        assert!(encode_header(&reply).is_ok());
+        // Small details are kept.
+        let small = PluginError::new("X", "m").with("file", "in/a");
+        assert_eq!(bounded_error(small.clone()), small);
     }
 }

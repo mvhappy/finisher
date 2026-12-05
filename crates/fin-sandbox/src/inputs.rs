@@ -187,6 +187,13 @@ pub struct PluginInput {
     pub models: Vec<PathBuf>,
     /// The call's or job's directory: `in/` is read-only, `out/` writable.
     pub call_dir: PathBuf,
+    /// A helper's files of its job read, one rule per file (a codec helper's source and its
+    /// request ring; `spawner/grants/helper.rs`). Linux only, as the worker profile's helper.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub job_read: Vec<PathBuf>,
+    /// A helper's files of its job written (a codec helper's reply ring).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub job_write: Vec<PathBuf>,
     /// A private temporary directory.
     pub tmp: PathBuf,
     /// The per-project plugin data directory, when the manifest is granted `fs pluginData`.

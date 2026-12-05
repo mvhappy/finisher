@@ -82,6 +82,8 @@ fn policies() -> Vec<(&'static str, SandboxPolicy)> {
         onnx_runtime: None,
         models: vec![p("/u/data/plugins/models/m.onnx")],
         call_dir: p("/u/data/plugins/calls/c1"),
+        job_read: vec![],
+        job_write: vec![],
         tmp: p("/u/data/plugins/calls/c1/tmp"),
         plugin_data: Some(PluginData {
             dir: p("/u/proj/.finisher/plugin-data/acme.x"),

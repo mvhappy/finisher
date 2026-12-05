@@ -40,18 +40,14 @@ use fin_jobs::JobError;
 use fin_jobs::worker::CancelToken;
 use fin_plugin_api::protocol::PluginError;
 use fin_plugin_api::protocol::codec::{
-    ALIVE_SLOT, ALIVE_STALE_MS, CODEC_PROTOCOL, CodecOutput, CodecRequest, MIN_SLOT_BYTES,
-    REPLY_SLOT, REPLY_SLOTS, REQUEST_SLOT, REQUEST_SLOTS, ReplyHeader, RequestHeader,
-    decode_message, encode_header, encode_message, message_bytes, payload_matches, reply_ring_name,
-    request_ring_name,
+    ALIVE_SLOT, ALIVE_STALE_MS, CODEC_PROTOCOL, CodecOutput, CodecRequest, HEADER_BASE_BYTES,
+    MAX_HEADER_BYTES, MIN_SLOT_BYTES, REPLY_SLOT, REPLY_SLOTS, REQUEST_SLOT, REQUEST_SLOTS,
+    ReplyHeader, RequestHeader, decode_message, encode_header, encode_message, item_header_bytes,
+    message_bytes, payload_matches, reply_ring_name, request_ring_name,
 };
 pub use fin_plugin_api::protocol::codec::{FrameInfo, PacketInfo};
 use fin_shm::{JobDir, RingReader, RingSpec, RingWriter, SlotState};
 
-/// The header room a request keeps per item (its metadata's JSON).
-const ITEM_HEADER_BYTES: u64 = 200;
-/// The header room a request keeps besides its items.
-const REQUEST_HEADER_BYTES: u64 = 512;
 /// The longest sleep between two reads of the reply ring.
 const POLL: Duration = Duration::from_millis(1);
 
@@ -389,23 +385,35 @@ impl CodecPlugin {
         self.lock()?.call(request, parts)
     }
 
-    /// The batches of `items` (each `size` bytes) that fit one request with the slot.
-    fn batches<T>(&self, items: &[T], size: impl Fn(&T) -> u64) -> Result<Vec<usize>, JobError> {
+    /// The batches of `items` that fit one request each: their bytes (`size`) in the slot and
+    /// their metadata (`meta`, as sent) in a header. A broken link answers its error first.
+    fn batches<T, M: serde::Serialize>(
+        &self,
+        items: &[T],
+        size: impl Fn(&T) -> u64,
+        meta: impl Fn(&T) -> M,
+    ) -> Result<Vec<usize>, JobError> {
         let link = self.lock()?;
+        if let Some(e) = &link.broken {
+            return Err(e.clone());
+        }
         let slot = link.opts.slot_bytes;
+        let base = HEADER_BASE_BYTES + 4;
         let mut out = Vec::new();
-        let (mut n, mut used) = (0usize, REQUEST_HEADER_BYTES + 4);
+        let (mut n, mut used, mut header) = (0usize, base, HEADER_BASE_BYTES);
         for item in items {
-            let need = size(item) + ITEM_HEADER_BYTES;
-            if need + REQUEST_HEADER_BYTES + 4 > slot {
-                return Err(link.over_slot(need + REQUEST_HEADER_BYTES + 4));
+            let info = item_header_bytes(&meta(item));
+            let need = size(item) + info;
+            if need + base > slot {
+                return Err(link.over_slot(need + base));
             }
-            if used + need > slot {
+            if n > 0 && (used + need > slot || header + info > u64::from(MAX_HEADER_BYTES)) {
                 out.push(n);
-                (n, used) = (0, REQUEST_HEADER_BYTES + 4);
+                (n, used, header) = (0, base, HEADER_BASE_BYTES);
             }
             n += 1;
             used += need;
+            header += info;
         }
         if n > 0 {
             out.push(n);

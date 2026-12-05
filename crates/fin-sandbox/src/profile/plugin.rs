@@ -5,7 +5,10 @@
 //! plugin data directory with `fs pluginData readWrite`, a private temp. The whole store is
 //! protected (read-only, never linkable). No network, no pathname socket; GPU nodes only with
 //! the `gpu` grant and never `/dev/dri/card*`; server data, the sensitive home paths and the
-//! user's document folders (macOS: TCC-protected) denied. Limits of sp8 §3.3.
+//! user's document folders (macOS: TCC-protected) denied. Limits of sp8 §3.3. A helper's own
+//! files of its job (`jobRead`, `jobWrite`): one rule per file, inside the jobs directory, on
+//! Linux only (Seatbelt's subpath is wider than a file, and Windows maps no helper; as the
+//! worker profile's helper).
 
 use std::path::{Path, PathBuf};
 
@@ -44,6 +47,23 @@ pub fn plugin_on(os: Os, i: &PluginInput) -> Result<SandboxPolicy, PolicyError> 
     paths("system", &i.system)?;
     paths("onnxRuntime", &i.onnx_runtime)?;
     paths("models", &i.models)?;
+    paths("jobRead", &i.job_read)?;
+    paths("jobWrite", &i.job_write)?;
+    if !(i.job_read.is_empty() && i.job_write.is_empty()) {
+        if os != Os::Linux {
+            return Err(PolicyError::input(
+                "jobRead",
+                "a helper's job files are mapped on Linux only (one rule per file)",
+            ));
+        }
+        let jobs = under(&i.server_data, "jobs");
+        for p in &i.job_read {
+            inside("jobRead", p, &jobs)?;
+        }
+        for p in &i.job_write {
+            inside("jobWrite", p, &jobs)?;
+        }
+    }
     paths("pluginData.dir", i.plugin_data.iter().map(|d| &d.dir))?;
     paths("gpu", i.gpu.iter().map(|d| &d.path))?;
     if let Some(d) = i.gpu.iter().find(|d| is_card_node(&d.path)) {
@@ -120,7 +140,9 @@ pub fn plugin_on(os: Os, i: &PluginInput) -> Result<SandboxPolicy, PolicyError> 
     read.extend(i.system.iter().cloned());
     read.extend(i.onnx_runtime.iter().cloned());
     read.extend(i.models.iter().cloned());
+    read.extend(i.job_read.iter().cloned());
     let mut write = vec![i.call_dir.join("out"), i.tmp.clone()];
+    write.extend(i.job_write.iter().cloned());
     if let Some(d) = &i.plugin_data {
         if d.write {
             write.push(d.dir.clone())
@@ -133,7 +155,8 @@ pub fn plugin_on(os: Os, i: &PluginInput) -> Result<SandboxPolicy, PolicyError> 
         profile: Profile::Plugin,
         write,
         read: ReadPolicy::Only(read),
-        files: vec![],
+        // A helper's job files: one regular file per rule, never a directory beneath.
+        files: i.job_read.iter().chain(&i.job_write).cloned().collect(),
         one_link: vec![],
         protect: vec![store],
         deny_read: deny,

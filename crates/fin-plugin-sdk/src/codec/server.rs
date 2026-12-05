@@ -1,11 +1,20 @@
 //! The sessions of a codec helper and the requests that reach them ([`super`]'s runtime).
+//!
+//! **A backend error ends its session.** An error from a session's backend (its `send`, `next`
+//! or `flush`) may come after part of a batch went in or part of a reply came out; neither can
+//! be undone or reported item by item, so the session is terminal from then on: every later
+//! call on it answers the same error (`PLUGIN_COMMAND_FAILED`-class, as the backend gave it),
+//! until `codec.close`. The helper and its other sessions go on; a new session may be opened.
 
 use std::collections::BTreeMap;
 use std::fs::File;
 
 use fin_jobs::FileGrant;
 use fin_plugin_api::protocol::PluginError;
-use fin_plugin_api::protocol::codec::{CodecFrames, CodecPackets, CodecRequest, payload_matches};
+use fin_plugin_api::protocol::codec::{
+    CodecFrames, CodecPackets, CodecRequest, HEADER_BASE_BYTES, MAX_HEADER_BYTES,
+    item_header_bytes, payload_matches,
+};
 use fin_plugin_api::protocol::errors::codes::{
     PLUGIN_COMMAND_FAILED, PLUGIN_OUTPUT_INVALID, PLUGIN_PERMISSION_DENIED,
 };
@@ -15,11 +24,6 @@ use super::{
     MAX_ITEMS_PER_REPLY, Next, Packet, protocol,
 };
 use crate::files::error_from_shm;
-
-/// The header room kept per output in a reply (its metadata's JSON).
-const ITEM_HEADER_BYTES: u64 = 200;
-/// The header room kept per reply besides the outputs.
-const REPLY_HEADER_BYTES: u64 = 512;
 
 pub(super) enum Session {
     Decode {
@@ -36,9 +40,23 @@ pub(super) enum Session {
     },
 }
 
+/// An open session, and the backend error that ended it.
+pub(super) struct Open {
+    session: Session,
+    ended: Option<PluginError>,
+}
+
+/// `r`, ending the session when it is a backend's error.
+fn ending<T>(ended: &mut Option<PluginError>, r: Result<T, PluginError>) -> Result<T, PluginError> {
+    if let Err(e) = &r {
+        *ended = Some(e.clone());
+    }
+    r
+}
+
 pub(super) struct Server<'a, B> {
     pub(super) backend: &'a mut B,
-    pub(super) sessions: BTreeMap<u32, Session>,
+    pub(super) sessions: BTreeMap<u32, Open>,
     pub(super) next: u32,
     pub(super) sources: Vec<FileGrant>,
     pub(super) budget: u64,
@@ -117,21 +135,24 @@ impl<B: CodecBackend> Server<'_, B> {
             CodecRequest::Frames(f) => self.frames(f, payload),
             CodecRequest::DemuxRead(r) => {
                 let budget = self.budget;
-                match self.session(r.session)? {
+                let Open { session, ended } = self.session(r.session)?;
+                match session {
                     Session::Demux { demuxer, held } => {
-                        let (packets, eos) =
-                            drain(held, r.max, budget, |c| demuxer.next(c), &cancel)?;
+                        let drained = drain(held, r.max, budget, |c| demuxer.next(c), &cancel);
+                        let (packets, eos) = ending(ended, drained)?;
                         Ok(packets_out(packets, eos))
                     }
                     _ => Err(protocol("demux.read of a codec session")),
                 }
             }
             CodecRequest::Flush(s) => {
-                match self.session(s.session)? {
-                    Session::Decode { codec, .. } => codec.flush(&cancel)?,
-                    Session::Encode { codec, .. } => codec.flush(&cancel)?,
-                    Session::Demux { .. } => {}
-                }
+                let Open { session, ended } = self.session(s.session)?;
+                let flushed = match session {
+                    Session::Decode { codec, .. } => codec.flush(&cancel),
+                    Session::Encode { codec, .. } => codec.flush(&cancel),
+                    Session::Demux { .. } => Ok(()),
+                };
+                ending(ended, flushed)?;
                 Ok((CodecOutput::Done {}, Vec::new()))
             }
             CodecRequest::Close(s) => {
@@ -145,17 +166,22 @@ impl<B: CodecBackend> Server<'_, B> {
 
     fn packets(&mut self, p: CodecPackets, payload: &[u8]) -> Result<Handled, PluginError> {
         let (cancel, budget) = (self.cancel.clone(), self.budget);
-        match self.session(p.session)? {
+        let Open { session, ended } = self.session(p.session)?;
+        match session {
             Session::Decode { codec, .. } => {
                 let count = p.packets.len() as u32;
                 let data = split(payload, p.packets.iter().map(|i| i.bytes));
-                for (info, data) in p.packets.into_iter().zip(data) {
-                    codec.send(Packet { info, data }, &cancel)?;
-                }
+                let sent = p
+                    .packets
+                    .into_iter()
+                    .zip(data)
+                    .try_for_each(|(info, data)| codec.send(Packet { info, data }, &cancel));
+                ending(ended, sent)?;
                 Ok((CodecOutput::Accepted { count }, Vec::new()))
             }
             Session::Encode { codec, held } => {
-                let (packets, eos) = drain(held, p.max, budget, |c| codec.next(c), &cancel)?;
+                let drained = drain(held, p.max, budget, |c| codec.next(c), &cancel);
+                let (packets, eos) = ending(ended, drained)?;
                 Ok(packets_out(packets, eos))
             }
             Session::Demux { .. } => Err(protocol("codec.packets of a demux session")),
@@ -164,17 +190,22 @@ impl<B: CodecBackend> Server<'_, B> {
 
     fn frames(&mut self, f: CodecFrames, payload: &[u8]) -> Result<Handled, PluginError> {
         let (cancel, budget) = (self.cancel.clone(), self.budget);
-        match self.session(f.session)? {
+        let Open { session, ended } = self.session(f.session)?;
+        match session {
             Session::Encode { codec, .. } => {
                 let count = f.frames.len() as u32;
                 let data = split(payload, f.frames.iter().map(|i| i.bytes));
-                for (info, data) in f.frames.into_iter().zip(data) {
-                    codec.send(Frame { info, data }, &cancel)?;
-                }
+                let sent = f
+                    .frames
+                    .into_iter()
+                    .zip(data)
+                    .try_for_each(|(info, data)| codec.send(Frame { info, data }, &cancel));
+                ending(ended, sent)?;
                 Ok((CodecOutput::Accepted { count }, Vec::new()))
             }
             Session::Decode { codec, held } => {
-                let (frames, eos) = drain(held, f.max, budget, |c| codec.next(c), &cancel)?;
+                let drained = drain(held, f.max, budget, |c| codec.next(c), &cancel);
+                let (frames, eos) = ending(ended, drained)?;
                 let (infos, data) = frames.into_iter().map(|f| (f.info, f.data)).unzip();
                 Ok((CodecOutput::Frames { frames: infos, eos }, data))
             }
@@ -193,23 +224,43 @@ impl<B: CodecBackend> Server<'_, B> {
         Ok(())
     }
 
-    fn insert(&mut self, s: Session) -> u32 {
+    fn insert(&mut self, session: Session) -> u32 {
         let id = self.next;
         self.next = self.next.wrapping_add(1).max(1);
-        self.sessions.insert(id, s);
+        self.sessions.insert(
+            id,
+            Open {
+                session,
+                ended: None,
+            },
+        );
         id
     }
 
-    fn session(&mut self, id: u32) -> Result<&mut Session, PluginError> {
-        self.sessions.get_mut(&id).ok_or_else(|| unknown(id))
+    /// Open session `id`, or the error that ended it.
+    fn session(&mut self, id: u32) -> Result<&mut Open, PluginError> {
+        let open = self.sessions.get_mut(&id).ok_or_else(|| unknown(id))?;
+        match &open.ended {
+            Some(e) => Err(e.clone()),
+            None => Ok(open),
+        }
     }
 
-    /// The job's read grant `name` of its source file, opened through `fin-shm`.
+    /// The job's read grant `name` of its source file, opened through `fin-shm`. The job grants
+    /// a codec helper one source file (`media:file`) besides its rings; with any other read
+    /// grant beside it, which one the job meant is unknown, so none is opened.
     fn source(&self, name: &str) -> Result<File, PluginError> {
-        let Some(g) = self.sources.iter().find(|g| g.name == name) else {
+        let only = match self.sources.as_slice() {
+            [g] => Some(g),
+            _ => None,
+        };
+        let Some(g) = only.filter(|g| g.name == name) else {
             return Err(PluginError::new(
                 PLUGIN_PERMISSION_DENIED,
-                format!("{name:?} is not the job's granted source file"),
+                format!(
+                    "{name:?} is not the job's one granted source file ({} granted)",
+                    self.sources.len()
+                ),
             )
             .with("perm", "media:file")
             .with("file", name));
@@ -234,10 +285,11 @@ fn packets_out(packets: Vec<Packet>, eos: bool) -> Handled {
     )
 }
 
-/// What can travel in a reply: its bytes and its metadata's `bytes` field.
+/// What can travel in a reply: its bytes, its metadata's `bytes` field and its metadata's size.
 trait Output {
     fn size(&self) -> u64;
     fn stamp(&mut self);
+    fn meta_bytes(&self) -> u64;
 }
 
 impl Output for Frame {
@@ -246,6 +298,9 @@ impl Output for Frame {
     }
     fn stamp(&mut self) {
         self.info.bytes = self.data.len() as u32;
+    }
+    fn meta_bytes(&self) -> u64 {
+        item_header_bytes(&self.info)
     }
 }
 
@@ -256,10 +311,15 @@ impl Output for Packet {
     fn stamp(&mut self) {
         self.info.bytes = self.data.len() as u32;
     }
+    fn meta_bytes(&self) -> u64 {
+        item_header_bytes(&self.info)
+    }
 }
 
-/// Outputs for one reply: at most `max` (0: as many as fit) and what fits in a `slot`; one
-/// that does not fit is held for the next read. The second value is end of stream.
+/// Outputs for one reply: at most `max` (0: as many as fit), what fits in a `slot` and what
+/// fits in a header ([`MAX_HEADER_BYTES`]); one that does not fit is held for the next read. The
+/// second value is end of stream. On an error, the outputs taken so far are lost with it: the
+/// caller ends the session ([`ending`]).
 fn drain<T: Output>(
     held: &mut Option<T>,
     max: u32,
@@ -273,7 +333,7 @@ fn drain<T: Output>(
         (max as usize).min(MAX_ITEMS_PER_REPLY)
     };
     let mut out = Vec::new();
-    let mut used = REPLY_HEADER_BYTES + 4;
+    let (mut used, mut header) = (HEADER_BASE_BYTES + 4, HEADER_BASE_BYTES);
     while out.len() < max {
         if cancel.is_cancelled() {
             return Err(cancel.error());
@@ -286,21 +346,23 @@ fn drain<T: Output>(
                 Next::Eos => return Ok((out, true)),
             },
         };
-        let need = item.size() + ITEM_HEADER_BYTES;
-        if item.size() > u64::from(u32::MAX) || need + REPLY_HEADER_BYTES + 4 > slot {
+        let mut item = item;
+        item.stamp();
+        let meta = item.meta_bytes();
+        let need = item.size() + meta;
+        if item.size() > u64::from(u32::MAX) || need + HEADER_BASE_BYTES + 4 > slot {
             return Err(PluginError::new(
                 PLUGIN_OUTPUT_INVALID,
                 format!("an output of {} bytes is over the ring's slot", item.size()),
             )
             .with("reason", "size"));
         }
-        if used + need > slot {
+        if used + need > slot || header + meta > u64::from(MAX_HEADER_BYTES) {
             *held = Some(item);
             break;
         }
         used += need;
-        let mut item = item;
-        item.stamp();
+        header += meta;
         out.push(item);
     }
     Ok((out, false))

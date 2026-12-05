@@ -93,7 +93,15 @@ impl PluginDecoder {
     /// `codec.packets`: sends `packets`, in as many requests as the slot needs.
     pub fn send(&mut self, packets: &[Packet]) -> Result<(), JobError> {
         let mut rest = packets;
-        for n in self.plugin.batches(packets, |p| p.data.len() as u64)? {
+        let sized = |p: &Packet| {
+            let mut info = p.info;
+            info.bytes = p.data.len() as u32;
+            info
+        };
+        for n in self
+            .plugin
+            .batches(packets, |p| p.data.len() as u64, sized)?
+        {
             let (batch, tail) = rest.split_at(n);
             rest = tail;
             let infos = batch

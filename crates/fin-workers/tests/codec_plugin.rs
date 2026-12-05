@@ -42,6 +42,8 @@ struct Helper {
     child: Child,
     stdin: ChildStdin,
     lines: Receiver<Vec<u8>>,
+    /// Its stderr, line by line (the echo backend's `codec-echo: stalled`).
+    errors: Option<Receiver<String>>,
     seq: u64,
 }
 
@@ -100,12 +102,22 @@ fn zero_file(path: &Path, bytes: u64) {
 
 /// A job holding `files` (name, bytes), the helper granted the rings and `granted` (read).
 fn job_with(files: &[(&str, Vec<u8>)], granted: &[&str], prepare: impl FnOnce(&Path)) -> Job {
+    job_sized(SLOT, files, granted, prepare)
+}
+
+/// [`job_with`] with rings of `slot`-byte slots.
+fn job_sized(
+    slot: u64,
+    files: &[(&str, Vec<u8>)],
+    granted: &[&str],
+    prepare: impl FnOnce(&Path),
+) -> Job {
     let dir = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(dir.path()).unwrap().join("job");
     for d in ["in", "out", "helpers/codec-echo/tmp"] {
         std::fs::create_dir_all(root.join(d)).unwrap();
     }
-    let (req, rep) = ring_specs(SLOT);
+    let (req, rep) = ring_specs(slot);
     let req_name = request_ring_name(HELPER);
     let rep_name = reply_ring_name(HELPER);
     zero_file(
@@ -152,9 +164,19 @@ fn spawn_helper() -> Helper {
         .env("FIN_TEST_MARKER", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let (etx, errors) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines() {
+            let Ok(line) = line else { return };
+            if etx.send(line).is_err() {
+                return;
+            }
+        }
+    });
     let stdout = child.stdout.take().unwrap();
     let (tx, lines) = mpsc::channel();
     std::thread::spawn(move || {
@@ -177,13 +199,18 @@ fn spawn_helper() -> Helper {
         stdin: child.stdin.take().unwrap(),
         child,
         lines,
+        errors: Some(errors),
         seq: 0,
     }
 }
 
 fn connect(job: &Job, cancel: &CancelToken) -> CodecPlugin {
+    connect_sized(job, cancel, SLOT)
+}
+
+fn connect_sized(job: &Job, cancel: &CancelToken, slot: u64) -> CodecPlugin {
     let opts = Options {
-        slot_bytes: SLOT,
+        slot_bytes: slot,
         ..Options::default()
     };
     CodecPlugin::connect(&job.root, HELPER, opts, cancel.clone()).unwrap()
@@ -429,6 +456,13 @@ fn crash_mid_stream_fails_job_typed() {
     // Every later call fails the same way at once.
     let again = dec.receive(0).expect_err("still failed");
     helper_failed(&again, "WORKER_CRASHED");
+    // Nothing to send, or too much for a slot: the link's failure still comes first.
+    helper_failed(&dec.send(&[]).expect_err("failed"), "WORKER_CRASHED");
+    let big = Packet {
+        info: packet(0).info,
+        data: vec![0; 2 * SLOT as usize],
+    };
+    helper_failed(&dec.send(&[big]).expect_err("failed"), "WORKER_CRASHED");
     drop(dec);
 }
 
@@ -442,9 +476,15 @@ fn cancel_within_2s() {
         .unwrap();
     dec.send(&[packet(0), packet(1)]).unwrap();
     let canceller = cancel.clone();
+    let errors = job.helper.errors.take().unwrap();
     let at = std::thread::spawn(move || {
-        // wall-clock: the cancel has to land while the stalled read is in flight.
-        std::thread::sleep(Duration::from_millis(300));
+        // The backend says it is in the stalled read: the cancel lands while it is in flight.
+        loop {
+            let line = errors.recv_timeout(WAIT).expect("the backend stalls");
+            if line.contains("codec-echo: stalled") {
+                break;
+            }
+        }
         canceller.cancel(CancelReason::Cancel);
         Instant::now()
     });
@@ -461,4 +501,154 @@ fn cancel_within_2s() {
     // wall-clock: the 2 s cancel bound is what this test checks.
     assert!(t.elapsed() < Duration::from_secs(2));
     let _ = job.helper.lines.try_recv();
+}
+
+#[test]
+fn demux_refuses_any_file_beside_a_second_read_grant() {
+    let job = job_with(
+        &[
+            ("in/source.bin", pattern(1, 100)),
+            ("in/metadata.bin", b"{}".to_vec()),
+        ],
+        &["in/source.bin", "in/metadata.bin"],
+        |_| {},
+    );
+    let cancel = CancelToken::new();
+    let link = connect(&job, &cancel);
+    // Which grant is the job's one source is unknown: neither is opened.
+    for name in ["in/metadata.bin", "in/source.bin"] {
+        let e = link
+            .demuxer(name)
+            .err()
+            .unwrap_or_else(|| panic!("{name} opened"));
+        helper_failed(&e, "PLUGIN_PERMISSION_DENIED");
+    }
+}
+
+#[test]
+fn demux_metadata_is_checked_at_the_client() {
+    for (head, at_open) in [
+        (fin_codec_echo::DEN0, true),
+        (fin_codec_echo::DUP, true),
+        (fin_codec_echo::STRAY, false),
+    ] {
+        let mut source = head.to_vec();
+        source.extend(pattern(2, 100));
+        let job = job_with(&[("in/source.bin", source)], &["in/source.bin"], |_| {});
+        let cancel = CancelToken::new();
+        let link = connect(&job, &cancel);
+        if at_open {
+            // Three times over two sessions at most: a refused demuxer's session was closed.
+            for _ in 0..3 {
+                let e = link.demuxer("in/source.bin").err().expect("refused");
+                helper_failed(&e, "PLUGIN_OUTPUT_INVALID");
+            }
+        } else {
+            let mut dmx = link.demuxer("in/source.bin").unwrap();
+            let e = dmx.read(0).expect_err("a stream it did not list");
+            helper_failed(&e, "PLUGIN_OUTPUT_INVALID");
+        }
+    }
+}
+
+#[test]
+fn a_backend_error_ends_its_session_only() {
+    let job = job();
+    let cancel = CancelToken::new();
+    let link = connect(&job, &cancel);
+    // A send that fails after the batch's first packet went in: the session is over.
+    let mut dec = link
+        .decoder(&stream(), &[], config(json!({ "failSendAt": 1 })))
+        .unwrap();
+    let e = dec
+        .send(&(0..3).map(packet).collect::<Vec<_>>())
+        .expect_err("refused");
+    helper_failed(&e, "PLUGIN_COMMAND_FAILED");
+    assert!(e.message.contains("packet 1 refused"), "{}", e.message);
+    for again in [dec.send(&[packet(3)]), dec.flush()] {
+        let e = again.expect_err("the session ended");
+        assert!(e.message.contains("packet 1 refused"), "{}", e.message);
+    }
+    let e = dec.receive(0).expect_err("the session ended");
+    assert!(e.message.contains("packet 1 refused"), "{}", e.message);
+    dec.close().unwrap();
+    // A read that fails after a frame came out: that frame is not silently skipped.
+    let mut dec = link
+        .decoder(&stream(), &[], config(json!({ "failNextAfter": 1 })))
+        .unwrap();
+    dec.send(&(0..4).map(packet).collect::<Vec<_>>()).unwrap();
+    for _ in 0..2 {
+        let e = dec.receive(0).expect_err("the read failed");
+        helper_failed(&e, "PLUGIN_COMMAND_FAILED");
+        assert!(e.message.contains("frame 1 lost"), "{}", e.message);
+    }
+    dec.close().unwrap();
+    // The helper and a new session go on.
+    let mut ok = link.decoder(&stream(), &[], config(json!({}))).unwrap();
+    ok.send(&[packet(0)]).unwrap();
+    ok.flush().unwrap();
+    assert_eq!(ok.receive(0).unwrap().0.len(), 1);
+}
+
+#[test]
+fn headers_bound_batches_and_errors() {
+    // A 1 MiB slot holds thousands of 1-byte frames whose metadata is over a 256 KiB header.
+    const BIG: u64 = 1 << 20;
+    const N: usize = 4000;
+    let job = job_sized(BIG, &[], &[], |_| {});
+    let cancel = CancelToken::new();
+    let link = connect_sized(&job, &cancel, BIG);
+    let mut enc = link.encoder(&stream(), &[], config(json!({}))).unwrap();
+    let base = i64::MAX - N as i64;
+    let frames: Vec<Frame> = (0..N)
+        .map(|i| Frame {
+            info: FrameInfo {
+                bytes: 1,
+                pts: base + i as i64,
+                duration: u32::MAX,
+                keyframe: true,
+            },
+            data: vec![i as u8],
+        })
+        .collect();
+    enc.send(&frames).unwrap();
+    enc.flush().unwrap();
+    let (mut got, mut replies) = (Vec::new(), 0);
+    loop {
+        let (packets, eos) = enc.receive(0).unwrap();
+        replies += 1;
+        got.extend(packets);
+        if eos {
+            break;
+        }
+    }
+    // 4000 items fit one reply's item count and its slot, not its header.
+    assert!(replies >= 2, "{replies} replies");
+    assert_eq!(got.len(), N);
+    for (i, p) in got.iter().enumerate() {
+        assert_eq!((p.info.pts, p.data[0]), (base + i as i64, i as u8));
+    }
+    enc.close().unwrap();
+    // An error far over a header answers its call, bounded; the helper goes on.
+    let mut dec = link
+        .decoder(&stream(), &[], config(json!({ "hugeError": true })))
+        .unwrap();
+    let e = dec.send(&[packet(0)]).expect_err("refused");
+    helper_failed(&e, "PLUGIN_COMMAND_FAILED");
+    assert!(e.message.len() < 8192, "{}", e.message.len());
+    dec.close().unwrap();
+    let mut ok = link.decoder(&stream(), &[], config(json!({}))).unwrap();
+    ok.send(&[packet(0)]).unwrap();
+    ok.flush().unwrap();
+    assert_eq!(ok.receive(0).unwrap().0.len(), 1);
+}
+
+#[test]
+fn the_sandbox_knows_the_request_ring_by_name() {
+    // `fin-sandbox` grants a codec helper this one file of `out/` read-only, by `fin-jobs`' name.
+    assert_eq!(
+        fin_jobs::HelperKind::Codec.worker_ring(HELPER),
+        Some(request_ring_name(HELPER))
+    );
+    assert_eq!(fin_jobs::HelperKind::Plugin.worker_ring(HELPER), None);
 }

@@ -8,7 +8,7 @@ use fin_plugin_api::protocol::codec::{
 };
 
 use super::encode::packets_of;
-use super::{CodecPlugin, Packet, unexpected};
+use super::{CodecPlugin, Packet, helper_failed, unexpected};
 
 /// An open demuxer of the helper's; closed by [`PluginDemuxer::close`] or its drop.
 pub struct PluginDemuxer {
@@ -22,7 +22,9 @@ pub struct PluginDemuxer {
 impl CodecPlugin {
     /// `demux.open {file}`: `file` is the name of the job's read grant of its source file (as
     /// 5C named it, `in/…`), never a path; the helper refuses any other name
-    /// (`PLUGIN_PERMISSION_DENIED`) and a link (`PLUGIN_PROTOCOL {reason: link}`).
+    /// (`PLUGIN_PERMISSION_DENIED`) and a link (`PLUGIN_PROTOCOL {reason: link}`). Streams with
+    /// a zero time base denominator or a repeated index are `PLUGIN_OUTPUT_INVALID` (the
+    /// session is closed).
     pub fn demuxer(&self, file: &str) -> Result<PluginDemuxer, JobError> {
         let open = DemuxOpen {
             file: file.to_owned(),
@@ -32,19 +34,42 @@ impl CodecPlugin {
                 session,
                 container,
                 streams,
-            } => Ok(PluginDemuxer {
-                plugin: self.clone(),
-                session,
-                container,
-                streams,
-                closed: false,
-            }),
+            } => {
+                let d = PluginDemuxer {
+                    plugin: self.clone(),
+                    session,
+                    container,
+                    streams,
+                    closed: false,
+                };
+                // A refused demuxer closes its session on drop.
+                d.check_streams()?;
+                Ok(d)
+            }
             other => Err(unexpected(self, "demux.open", &other)),
         }
     }
 }
 
 impl PluginDemuxer {
+    fn invalid(&self, what: String) -> JobError {
+        helper_failed(&self.plugin.helper(), "PLUGIN_OUTPUT_INVALID", what)
+    }
+
+    fn check_streams(&self) -> Result<(), JobError> {
+        for (n, s) in self.streams.iter().enumerate() {
+            if s.time_base.den == 0 {
+                let what = format!("demux.open: stream {} has a time base of x/0", s.index);
+                return Err(self.invalid(what));
+            }
+            if self.streams[..n].iter().any(|t| t.index == s.index) {
+                let what = format!("demux.open: stream {} is listed twice", s.index);
+                return Err(self.invalid(what));
+            }
+        }
+        Ok(())
+    }
+
     /// The container, as the manifest's `demux` names it.
     pub fn container(&self) -> &str {
         &self.container
@@ -55,14 +80,25 @@ impl PluginDemuxer {
     }
 
     /// `demux.read {max}` (0: as many as one reply holds): the next packets, and whether the
-    /// file ended.
+    /// file ended. A packet of a stream `demux.open` did not list is `PLUGIN_OUTPUT_INVALID`.
     pub fn read(&mut self, max: u32) -> Result<(Vec<Packet>, bool), JobError> {
         let request = CodecRequest::DemuxRead(DemuxRead {
             session: self.session,
             max,
         });
         let (out, payload) = self.plugin.call(request, &[])?;
-        packets_of(&self.plugin, "demux.read", out, &payload, max)
+        let (packets, eos) = packets_of(&self.plugin, "demux.read", out, &payload, max)?;
+        if let Some(p) = packets
+            .iter()
+            .find(|p| !self.streams.iter().any(|s| s.index == p.info.stream))
+        {
+            let what = format!(
+                "demux.read: a packet of stream {}, not listed",
+                p.info.stream
+            );
+            return Err(self.invalid(what));
+        }
+        Ok((packets, eos))
     }
 
     /// `codec.close` of the demux session.

@@ -154,6 +154,18 @@ pub enum HelperKind {
     Plugin,
 }
 
+impl HelperKind {
+    /// The job file a helper `id` of this kind reads although it lies in `out/`: a codec
+    /// helper's request ring, which the worker alone writes (plan 8H Task 28; `fin-plugin-api`
+    /// `protocol::codec::request_ring_name`). The sandbox grants it to the helper read-only.
+    pub fn worker_ring(self, id: &str) -> Option<String> {
+        match self {
+            HelperKind::Codec => Some(format!("out/codec-{id}.requests")),
+            HelperKind::Plugin => None,
+        }
+    }
+}
+
 /// A helper started beside the worker: its id, kind and the names of the files it sees.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]

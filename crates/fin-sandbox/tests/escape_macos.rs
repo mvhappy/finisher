@@ -167,6 +167,8 @@ impl Tree {
             onnx_runtime: None,
             models: vec![],
             call_dir: self.p("data/plugins/calls/c1"),
+            job_read: vec![],
+            job_write: vec![],
             tmp: self.p("data/plugins/calls/c1/tmp"),
             plugin_data: None,
             gpu: vec![],

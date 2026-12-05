@@ -8,13 +8,17 @@
 //!   time base), pts the chunk's index;
 //! - at most [`MAX_SESSIONS`] sessions at once.
 //!
-//! Faults, from a session's `config`: `crashAfterPackets: n` panics at the packet after the
-//! `n`th (the helper process dies mid-stream); `stallFrames: true` makes every frame read wait
-//! for the cancel (a decoder that never answers).
+//! Faults, from a decode session's `config`: `crashAfterPackets: n` panics at the packet after
+//! the `n`th (the helper process dies mid-stream); `stallFrames: true` makes every frame read
+//! write `codec-echo: stalled` to stderr and wait for the cancel (a decoder that never
+//! answers); `failSendAt: n` fails the send of packet `n` (counted from 0); `failNextAfter: n`
+//! fails the frame read after `n` frames came out; `hugeError: true` fails every send with an
+//! error far over a header. A source file that starts with [`DEN0`], [`DUP`] or [`STRAY`]
+//! demuxes with a `x/0` time base, stream 0 listed twice, or packets of stream 7.
 
 use std::collections::VecDeque;
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::time::Duration;
 
 use fin_plugin_sdk::PluginError;
@@ -29,6 +33,12 @@ pub const HELPER_ID: &str = "codec-echo";
 pub const CHUNK: usize = 4096;
 /// Sessions open at once, at most.
 pub const MAX_SESSIONS: usize = 2;
+/// A source that starts so demuxes with a time base of `1/0`.
+pub const DEN0: &[u8] = b"ECHO:den0";
+/// A source that starts so lists stream 0 twice.
+pub const DUP: &[u8] = b"ECHO:dup";
+/// A source that starts so demuxes into packets of stream 7, which it does not list.
+pub const STRAY: &[u8] = b"ECHO:stray";
 
 /// Runs the echo backend as the codec helper [`HELPER_ID`] and exits.
 pub fn run() -> ! {
@@ -42,18 +52,27 @@ pub struct Echo;
 struct Faults {
     crash_after: Option<u64>,
     stall: bool,
+    fail_send_at: Option<u64>,
+    fail_next_after: Option<u64>,
+    huge_error: bool,
 }
 
 impl Faults {
     fn of(open: &CodecOpen) -> Faults {
+        let n = |k: &str| open.config.get(k).and_then(|v| v.as_u64());
+        let on = |k: &str| open.config.get(k).and_then(|v| v.as_bool()) == Some(true);
         Faults {
-            crash_after: open
-                .config
-                .get("crashAfterPackets")
-                .and_then(|v| v.as_u64()),
-            stall: open.config.get("stallFrames").and_then(|v| v.as_bool()) == Some(true),
+            crash_after: n("crashAfterPackets"),
+            stall: on("stallFrames"),
+            fail_send_at: n("failSendAt"),
+            fail_next_after: n("failNextAfter"),
+            huge_error: on("hugeError"),
         }
     }
+}
+
+fn failed(msg: String) -> PluginError {
+    PluginError::new("PLUGIN_COMMAND_FAILED", msg)
 }
 
 impl CodecBackend for Echo {
@@ -66,6 +85,7 @@ impl CodecBackend for Echo {
         let d = EchoDecoder {
             faults: Faults::of(open),
             seen: 0,
+            out_count: 0,
             held: None,
             out: VecDeque::new(),
             flushed: false,
@@ -98,15 +118,31 @@ impl CodecBackend for Echo {
         Ok((Box::new(e), CodecCaps::default()))
     }
 
-    fn demuxer(&mut self, source: File, _cancel: &Cancel) -> Result<Demuxed, PluginError> {
+    fn demuxer(&mut self, mut source: File, _cancel: &Cancel) -> Result<Demuxed, PluginError> {
+        let mut head = Vec::new();
+        (&mut source).take(16).read_to_end(&mut head)?;
+        source.seek(SeekFrom::Start(0))?;
+        let stream = |den| DemuxStream {
+            index: 0,
+            codec: "echo".into(),
+            time_base: TimeBase { num: 1, den },
+        };
+        let streams = if head.starts_with(DEN0) {
+            vec![stream(0)]
+        } else if head.starts_with(DUP) {
+            vec![stream(1000), stream(1000)]
+        } else {
+            vec![stream(1000)]
+        };
+        let packet_stream = if head.starts_with(STRAY) { 7 } else { 0 };
         Ok(Demuxed {
-            demuxer: Box::new(EchoDemuxer { source, index: 0 }),
-            container: "echo".into(),
-            streams: vec![DemuxStream {
+            demuxer: Box::new(EchoDemuxer {
+                source,
                 index: 0,
-                codec: "echo".into(),
-                time_base: TimeBase { num: 1, den: 1000 },
-            }],
+                stream: packet_stream,
+            }),
+            container: "echo".into(),
+            streams,
         })
     }
 
@@ -118,6 +154,7 @@ impl CodecBackend for Echo {
 struct EchoDecoder {
     faults: Faults,
     seen: u64,
+    out_count: u64,
     held: Option<Packet>,
     out: VecDeque<Frame>,
     flushed: bool,
@@ -143,6 +180,12 @@ impl Decoder for EchoDecoder {
                 self.seen
             );
         }
+        if self.faults.huge_error {
+            return Err(failed("x".repeat(400_000)).with("blob", "y".repeat(400_000)));
+        }
+        if self.faults.fail_send_at == Some(self.seen) {
+            return Err(failed(format!("codec-echo: packet {} refused", self.seen)));
+        }
         self.seen += 1;
         if let Some(p) = self.held.replace(packet) {
             self.out.push_back(frame_of(p));
@@ -160,13 +203,20 @@ impl Decoder for EchoDecoder {
 
     fn next(&mut self, cancel: &Cancel) -> Result<Next<Frame>, PluginError> {
         if self.faults.stall {
+            let _ = writeln!(std::io::stderr(), "codec-echo: stalled");
             while !cancel.is_cancelled() {
                 std::thread::sleep(Duration::from_millis(10));
             }
             return Err(cancel.error());
         }
+        if self.faults.fail_next_after == Some(self.out_count) {
+            return Err(failed(format!("codec-echo: frame {} lost", self.out_count)));
+        }
         Ok(match self.out.pop_front() {
-            Some(f) => Next::Item(f),
+            Some(f) => {
+                self.out_count += 1;
+                Next::Item(f)
+            }
             None if self.flushed => Next::Eos,
             None => Next::Pending,
         })
@@ -215,6 +265,7 @@ impl Encoder for EchoEncoder {
 struct EchoDemuxer {
     source: File,
     index: i64,
+    stream: u32,
 }
 
 impl Demuxer for EchoDemuxer {
@@ -232,7 +283,7 @@ impl Demuxer for EchoDemuxer {
             dts: Some(self.index),
             duration: 1,
             keyframe: true,
-            stream: 0,
+            stream: self.stream,
         };
         self.index += 1;
         Ok(Next::Item(Packet { info, data }))

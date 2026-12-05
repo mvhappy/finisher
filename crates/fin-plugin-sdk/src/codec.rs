@@ -33,10 +33,13 @@ pub use fin_plugin_api::protocol::codec::{
     FrameInfo, PacketInfo, TimeBase,
 };
 use fin_plugin_api::protocol::codec::{
-    ALIVE_SLOT, REPLY_SLOT, REPLY_SLOTS, REQUEST_SLOT, ReplyHeader, RequestHeader, decode_message,
-    encode_header, encode_message, message_bytes, reply_ring_name, request_ring_name,
+    ALIVE_SLOT, REPLY_SLOT, REPLY_SLOTS, REQUEST_SLOT, ReplyHeader, RequestHeader, bounded_error,
+    decode_message, encode_header, encode_message, message_bytes, reply_ring_name,
+    request_ring_name,
 };
-use fin_plugin_api::protocol::errors::codes::{PLUGIN_COMMAND_FAILED, PLUGIN_PROTOCOL};
+use fin_plugin_api::protocol::errors::codes::{
+    PLUGIN_COMMAND_FAILED, PLUGIN_OUTPUT_INVALID, PLUGIN_PROTOCOL,
+};
 use fin_shm::{RingReader, RingSpec, RingWriter, SlotState};
 
 use server::Server;
@@ -325,27 +328,52 @@ impl<B: CodecBackend> Helper for CodecHelper<B> {
                 result,
                 error,
             };
-            write_reply(&writer, &reply, &parts, spec.slot_bytes)?;
+            write_reply(&writer, reply, &parts, spec.slot_bytes)?;
         }
         Ok(())
     }
 }
 
+/// Writes `reply`. One that does not fit (an error too large for a header, or outputs over the
+/// header or the slot, which [`server`]'s budget prevents) goes as a bounded error instead, so
+/// a reply never ends the helper.
 fn write_reply(
     writer: &Mutex<RingWriter>,
-    reply: &ReplyHeader,
+    reply: ReplyHeader,
     parts: &[Vec<u8>],
     slot_bytes: u64,
 ) -> Result<(), JobError> {
     let internal = |m: String| JobError::new(PLUGIN_PROTOCOL, m);
-    let json = encode_header(reply).map_err(|e| internal(e.to_string()))?;
     let payload: u64 = parts.iter().map(|p| p.len() as u64).sum();
-    let len = message_bytes(&json, payload);
-    if len > slot_bytes {
-        return Err(internal(format!(
-            "a reply of {len} bytes is over the slot of {slot_bytes}"
-        )));
-    }
+    let fits = encode_header(&reply)
+        .map_err(|e| e.to_string())
+        .and_then(|json| {
+            let len = message_bytes(&json, payload);
+            if len > slot_bytes {
+                Err(format!(
+                    "a reply of {len} bytes is over the slot of {slot_bytes}"
+                ))
+            } else {
+                Ok(json)
+            }
+        });
+    let (json, parts) = match fits {
+        Ok(json) => (json, parts),
+        Err(why) => {
+            let error = match reply.error {
+                Some(e) => e,
+                None => PluginError::new(PLUGIN_OUTPUT_INVALID, why).with("reason", "size"),
+            };
+            let bounded = ReplyHeader {
+                result: None,
+                error: Some(bounded_error(error)),
+                ..reply
+            };
+            let json = encode_header(&bounded).map_err(|e| internal(e.to_string()))?;
+            (json, &[][..])
+        }
+    };
+    let len = message_bytes(&json, parts.iter().map(|p| p.len() as u64).sum());
     let slices: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
     let mut w = writer
         .lock()
