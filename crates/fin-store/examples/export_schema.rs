@@ -92,6 +92,7 @@ fn main() {
         // Sub-project 9 Task 6: the session's reads for a client store.
         g.subschema_for::<fin_wasm::core::changes::Changes>();
         g.subschema_for::<fin_wasm::core::changes::Entities>();
+        g.subschema_for::<fin_wasm::core::changes::IdsToRead>();
         g.subschema_for::<fin_core::params::EffectDomain>();
         g.subschema_for::<fin_core::Fit>();
         g.subschema_for::<fin_core::FrameBlend>();

@@ -31,7 +31,7 @@ use fin_core::{CoreError, Item, Project, Rational, Timeline, Track};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::core::changes_compare::compare;
 use crate::core::session::Session;
@@ -79,6 +79,21 @@ impl Ids {
         .into_iter()
         .flat_map(|(kind, ids)| ids.iter().map(move |id| (kind, id.as_str())))
     }
+}
+
+/// The ids [`Session::entities_by_ids`] is asked for, by kind: a kind left out names none, so
+/// what a take gives in `changed` ([`Ids`]) is one as it is.
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "SessionIdsToRead"))]
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct IdsToRead {
+    pub asset: Vec<String>,
+    pub bin: Vec<String>,
+    pub style: Vec<String>,
+    pub timeline: Vec<String>,
+    pub track: Vec<String>,
+    pub item: Vec<String>,
 }
 
 /// Every item on `track` starting at or after `from` moved by `by`, unless the take names it.
@@ -205,20 +220,33 @@ impl Tracker {
     }
 }
 
-/// `ids_json` as ids by kind, a kind it leaves out having none; `INVALID_FORMAT` when it does
-/// not decode.
+/// `ids_json` (an [`IdsToRead`]) as ids by kind, a kind it leaves out having none;
+/// `INVALID_FORMAT` when it does not decode.
 pub fn ids(ids_json: &str) -> Result<Ids, CoreError> {
-    let by_kind: BTreeMap<PatchKind, Vec<String>> =
-        serde_json::from_str(ids_json).map_err(|e| {
+    // An object only: a struct would decode from a list of its fields too.
+    let read = serde_json::from_str::<serde_json::Map<String, Value>>(ids_json)
+        .and_then(|kinds| IdsToRead::deserialize(Value::Object(kinds)))
+        .map_err(|e| {
             CoreError::new("INVALID_FORMAT", format!("the ids do not decode: {e}"))
                 .with_details(json!({ "what": "ids", "reason": e.to_string() }))
                 .with_fix("pass ids by kind, as takeChanges gives them in `changed`")
         })?;
-    let mut ids = Ids::default();
-    for (kind, of_kind) in by_kind {
-        *ids.of(kind) = of_kind;
-    }
-    Ok(ids)
+    let IdsToRead {
+        asset,
+        bin,
+        style,
+        timeline,
+        track,
+        item,
+    } = read;
+    Ok(Ids {
+        asset,
+        bin,
+        style,
+        timeline,
+        track,
+        item,
+    })
 }
 
 fn timeline_upsert(timeline: &Timeline) -> Upsert {

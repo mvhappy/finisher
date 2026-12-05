@@ -30493,6 +30493,55 @@
       ],
       "type": "object"
     },
+    "SessionIdsToRead": {
+      "additionalProperties": false,
+      "description": "The ids [`Session::entities_by_ids`] is asked for, by kind: a kind left out names none, so\nwhat a take gives in `changed` ([`Ids`]) is one as it is.",
+      "properties": {
+        "asset": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "bin": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "item": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "style": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "timeline": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "track": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "SessionMode": {
       "description": "The session mode a role's ceiling and a saved prompt's `mode` name, for a crate that reads\ndefinitions and has no `fin-core` of its own (the SDK makes no `fin_core` type reachable).\nA mirror of `fin-core`'s `AgentMode`: the same variants and wire form, kept equal by the\nexhaustive [`From`] below (a new variant there does not compile here) and `session_mode_*`.",
       "enum": [

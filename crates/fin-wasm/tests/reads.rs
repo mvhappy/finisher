@@ -827,7 +827,15 @@ fn ids_decode_with_the_kinds_given() {
 
 #[test]
 fn ids_that_do_not_decode_are_invalid_format() {
-    for bad in [r#"{"clip":["c1"]}"#, r#"{"item":"c1"}"#, r#"["c1"]"#, "{"] {
+    let bad = [
+        r#"{"clip":["c1"]}"#,
+        r#"{"item":"c1"}"#,
+        r#"["c1"]"#,
+        // A list of the kinds' lists is no object of them.
+        r#"[["a1"],[],[],[],[],[]]"#,
+        "{",
+    ];
+    for bad in bad {
         let e = changes::ids(bad).unwrap_err();
         assert_eq!(e.code, "INVALID_FORMAT", "{bad}: {e:?}");
         assert_eq!(e.details["what"], "ids", "{bad}: {e:?}");

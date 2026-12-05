@@ -17863,6 +17863,21 @@ export interface SessionEntities {
   project: PatchProject;
 }
 /**
+ * The ids [`Session::entities_by_ids`] is asked for, by kind: a kind left out names none, so
+ * what a take gives in `changed` ([`Ids`]) is one as it is.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SessionIdsToRead".
+ */
+export interface SessionIdsToRead {
+  asset?: string[];
+  bin?: string[];
+  item?: string[];
+  style?: string[];
+  timeline?: string[];
+  track?: string[];
+}
+/**
  * A record kept in quarantine ([`TxStatus::SetAside`](crate::TxStatus)). `reason`:
  * `SUPERSEDED`, `DIVERGED_TAIL`, `SALVAGED`, `MISSING_FROM_FOLDER`, `STALE_EPOCH`,
  * `MALFORMED`, `CONFLICT_COPY`, `ID_COLLISION`, `IMPORTED`; `origin`: `local`, `folder`,
