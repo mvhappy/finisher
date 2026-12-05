@@ -142,8 +142,10 @@ export function processGoneWith(pid: number, readStat: (path: string) => string,
   try {
     stat = readStat(`/proc/${pid}/stat`);
   } catch (e) {
-    // The entry went between the two calls: only `kill` can say whether the process did.
-    if ((e as { code?: string }).code === "ENOENT") return killSaysNoSuchProcess(pid);
+    // The entry went between the two calls (ENOENT), or the read found no task behind it (ESRCH: the
+    // process was released while its entry was open): only `kill` can say whether the process did.
+    const code = (e as { code?: string }).code;
+    if (code === "ENOENT" || code === "ESRCH") return killSaysNoSuchProcess(pid);
     throw e;
   }
   const state = stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3);
