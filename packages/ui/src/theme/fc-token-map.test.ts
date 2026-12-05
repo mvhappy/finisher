@@ -101,4 +101,14 @@ describe("the fc token map", () => {
       expect(target !== undefined && "unit" in target ? target.unit : undefined, role.name).toBe(units[role.kind]);
     }
   });
+
+  it("a_locked_token_names_the_unit_the_stylesheet_writes_its_value_in", () => {
+    // fc gives a locked token no kind: the stylesheet's own value says whether it is a length.
+    for (const name of lockedNames) {
+      const target = MAP[name];
+      const property = target !== undefined && "property" in target ? target.property : "";
+      const written = /^-?[\d.]+(px|ms)$/.exec(tokens[property] ?? "")?.[1];
+      expect(target !== undefined && "unit" in target ? target.unit : undefined, name).toBe(written);
+    }
+  });
 });
