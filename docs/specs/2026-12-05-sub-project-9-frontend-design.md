@@ -1,9 +1,10 @@
 # Sub-project 9: frontend and Electron — Design
 
-- **Status:** draft 2 (2026-12-05), awaiting the owner's approval. Draft 2 answers an independent review of
-  draft 1 (§18). No code is written before the implementation plan is approved.
+- **Status:** approved by the owner on 2026-12-05, with the answers recorded as O17 to O20 (revision 3). Draft 2
+  answered an independent review of draft 1 (§18). No code is written before the implementation plan is approved.
 - **Outcome (arch §24 row 9):** editor, libraries UI, timeline, transcript view, branch bar, conversation, review
-  mode; macOS, Windows and Linux packaging.
+  mode; macOS, Windows and Linux packaging. **Narrowed by the owner (O17):** this sub-project packages the desktop
+  app for macOS on Apple Silicon; the Windows and Linux desktop apps follow in a later sub-project.
 - **Parents:** the architecture spec (`2026-11-01-finisher-architecture-design.md`, "arch"), the first-class plugins
   spec (`2026-11-15-plugins-first-class-design.md`, "fc"), sub-project specs 4 to 8 ("sp4" … "sp8"; "pl" is the
   plugins one), and `sub-project-9-release-checklist.md`.
@@ -16,7 +17,8 @@
 
 **Goal.** One web app that a browser and the desktop app both load, in which a person points agents at their
 footage, watches them cook drafts on branches, reviews and picks one, and finishes it by hand; and a thin desktop
-app that starts the server, confines plugin panels and ships on three operating systems.
+app that starts the server and confines plugin panels, shipped first for macOS on Apple Silicon (O17) and built
+so that Windows and Linux are added without a redesign.
 
 **In scope**
 
@@ -24,14 +26,16 @@ app that starts the server, confines plugin panels and ships on three operating 
    manager, every trust dialog, the renderer for the `ui.*` vocabulary, and the web panel host.
 2. The desktop app: server start and self-pairing, the window fronts and panel protocols, the host and panel
    sessions, the panel views with their watchdog and drop shield, windows, menus, environments (local, remote,
-   SSH, WSL), updates.
-3. Packaging for macOS, Windows and Linux, and every item of the release checklist: its packaging items and its
-   contract gate for renames (#541), which the action registry of §6.2 shares.
+   SSH), updates. It is built and tested on macOS (O17); everything that differs by OS sits behind a named seam.
+3. Packaging for macOS on Apple Silicon, and every item of the release checklist that does not need another OS:
+   its packaging items and its contract gate for renames (#541), which the action registry of §6.2 shares.
 4. The feature UI of bundled plugins that fc assigns here: the `@finisher/ui-defaults` pack (theme, keymap,
    layouts) and the rail items of the bundled plugins that own Templates, Captions, Text and Lottie, Effects,
    Audio and Generate, all written in the public vocabulary.
 5. The server and core additions the client cannot work without (§12).
 6. The first-run privacy screen: the diagnostics notice and the training question (arch §21, §21.1).
+7. Everything multi-language support needs except translations (O18, §11.1), and the project's content language
+   (O19).
 
 **Out of scope, with the owner**
 
@@ -39,6 +43,8 @@ app that starts the server, confines plugin panels and ships on three operating 
 |---|---|
 | QA gate, critic, review markers, the shareable review page | sub-project 10 |
 | The rest of onboarding (sample tour, guided model downloads), signing identities, notarisation, the release itself, the Linux real-desktop rows (#812, #246), a first-party light theme | sub-project 11 |
+| The Windows and Linux desktop apps: their packages, installer steps (the AppArmor profile, the Windows network filter, the error-reporting exclusion), WSL servers, Linux launch switches, and the desktop suite's runs on those systems (O17) | a later sub-project, with the Linux rows of sub-project 11 |
+| The stream design for server-rendered frames (O20) | sub-project 11 |
 | Native mobile, hosted cloud, a remote job-input materialiser | sub-project 12 or later |
 | Types, validation, server calls and pure predicates of headless UI | 8K (it writes no Electron code and no pixels) |
 | Generation providers and their cost rules | 8G |
@@ -65,6 +71,11 @@ app that starts the server, confines plugin panels and ships on three operating 
 | O14 | **Quitting stops everything.** Closing the last window quits the app and its embedded server. If agent runs or exports would be interrupted, a dialog lists them first. | owner 2026-12-05 |
 | O15 | **Review is a layout inside Edit,** not a third workspace. | owner 2026-12-05 |
 | O16 | **No remote job-input materialiser in v1** (arch §6.7's question for this sub-project). Jobs run on the server that holds the project. | owner 2026-12-05 |
+| O17 | **macOS on Apple Silicon first; the other desktops later.** This sub-project builds, tests and packages the desktop app for macOS arm64 only. The Windows and Linux desktop apps move to a later sub-project. The web client and the code stay cross-platform, and CI keeps running on Linux. This narrows arch §24 row 9. | owner 2026-12-05 |
+| O18 | **Everything for several languages is prepared; no translation is made.** English is the only language shipped. Adding a language must need a catalogue file and nothing else (§11.1). | owner 2026-12-05 |
+| O19 | **A project's content language is a model field, added with this sub-project's project settings** (arch §17.1's open item). It is a format change. | owner 2026-12-05 |
+| O20 | **Server-rendered frames keep their per-frame URLs in v1.** The stream design sp6 §7.3 owes is taken with the Linux rows in sub-project 11. | owner 2026-12-05 |
+| O21 | **Every agent and every review of this sub-project runs on Fable.** | owner 2026-12-05 |
 
 ### 2.2 Constraints taken as given
 
@@ -72,7 +83,8 @@ D10 (Electron, thin, one web app), D19 (Electron and web in v1), D31 and D32 (mi
 D34 (diagnostics), D35 (bundled Node 26.13.1, `runAsNode` off; the main process proves as `console` and pairs a
 device for the app), D42 and D44 (per-author review, per-person undo), D49 to D51 and D53 (client contract,
 additions, error catalogue, gate on scopes), the Linux plan of record (AV1 proxies unless hardware H.264 decode
-is reported, arch §27.2's switches, the server-rendered fallback), the export floor of 1.0x realtime (owner
+is reported, arch §27.2's switches, the server-rendered fallback; under O17 it reaches this sub-project through
+the web client in a Linux browser and through CI), the export floor of 1.0x realtime (owner
 2026-12-05, #823), fc §5 for plugin UI, and 8G's owner decisions on paid generation, which live in 8G's plan on
 its own branch until it lands.
 
@@ -86,8 +98,8 @@ These are technical and were settled by the author. The plan may revise one with
 | X2 | Vite builds the client; TanStack Router and Virtual; no global state library. | Arch §17 names the stack; the bundler is this sub-project's to choose. |
 | X3 | Messages are ICU, formatted at run time through one formatter for first-party and plugin catalogues; first-party keys are a generated type. The client's catalogue holds a message and a fix for every error code and reason, and a gate fails when the contracts' error list has a code the catalogue lacks. | Plugin catalogues and error codes arrive as data, so a compile-only library cannot serve them, and the server's own `fix` strings are English text the client may not show (arch §17.1). The library (Lingui's core is the candidate) is chosen by the plan's first task against the licence and age gates. This amends arch §17.1's "tree-shakable message functions" (§17). |
 | X4 | Docking uses one MIT docking library under a zone model of our own; a secondary window is a child window of the same renderer. | One React tree, one store and one connection per project, wherever a pane sits. The candidate is `dockview`; the plan confirms it. |
-| X5 | The desktop app is built with `electron-builder`. Updates use `electron-updater`'s logic over a transport the main process owns, on Node's HTTP stack. | One tool covers DMG, NSIS, AppImage, deb and rpm. Chromium's resolver refuses every name but loopback (fc §5.8), and the updater's own default transport is Chromium's, so it must be replaced, and a test holds that. |
-| X6 | **Each window has a front**: a loopback HTTP listener in the main process that serves the bundled client and forwards `/rpc` and media to that window's server, local or remote (§8.2). | The page, its socket and its media are then one origin, which the server's origin and resource policies and the preview engine's isolation need. The page only ever talks to loopback. Server verification happens in one place, and SSH and WSL forwarding are the same mechanism. |
+| X5 | The desktop app is built with `electron-builder`. Updates use `electron-updater`'s logic over a transport the main process owns, on Node's HTTP stack. | One tool covers the DMG now and the Windows and Linux packages later. Chromium's resolver refuses every name but loopback (fc §5.8), and the updater's own default transport is Chromium's, so it must be replaced, and a test holds that. |
+| X6 | **Each window has a front**: a loopback HTTP listener in the main process that serves the bundled client and forwards `/rpc` and media to that window's server, local or remote (§8.2). | The page, its socket and its media are then one origin, which the server's origin and resource policies and the preview engine's isolation need. The page only ever talks to loopback. Server verification happens in one place, and SSH forwarding is the same mechanism. |
 | X7 | In the web client a panel's package comes from **a second listener of `finisherd`: the same name and certificate, its own port.** | 8K serves panels on a listener of their own and never on the API's port; keeping that keeps plugin files out of the client's own origin (fc U3). A self-hosted server still needs only one name and one certificate. |
 | X8 | Closing the last window quits on macOS too. | O14: the server stops with the app, so an app with no window would be a stopped editor in the Dock. |
 
@@ -354,13 +366,15 @@ person-only calls. Mapping follows the order sp5 §7.8 fixes. Indexing progress 
   per project. One local endpoint with "test connection".
 - **Devices and pairing:** offer a pairing (QR and link, with the warning that a link is a credential), approve
   or reject pending ones by their safety code, rename and revoke devices, the audit list.
-- **Servers:** this client's environments; add by pairing link, SSH or WSL; `TLS_PIN_MISMATCH` explained with
+- **Servers:** this client's environments; add by pairing link or SSH; `TLS_PIN_MISMATCH` explained with
   re-pairing as its fix.
 - **Keys and appearance:** the keymap editor (search, rebind, conflicts listed, reserved chords shown as fixed),
-  keymaps from packs, the theme, saved layouts, reduced motion.
+  keymaps from packs, the theme, saved layouts, reduced motion, and the interface language (§11.1).
 - **Media:** the codec capability report in plain words: what this machine decodes and encodes in hardware, which
   export templates that allows, and the fix where one is missing (arch §21).
-- **Project:** trust (each hook shown with the hash), enabled plugins, review policy.
+- **Project:** trust (each hook shown with the hash), enabled plugins, review policy, and the content language
+  (O19): the language of speech and captions, which picks the speech models, caption fonts and shaping. It is
+  separate from the interface language. Left unset, the language is detected as today.
 
 ### 5.11 First run (O9)
 
@@ -489,11 +503,11 @@ The main process wires 8K's shared tables into Electron and adds nothing to the 
 
 ### 7.3 Acceptance
 
-Per desktop OS, in the desktop app's suite: `resolver_rule_acceptance`, `host_session_filter_acceptance`,
+On macOS in this sub-project, and on each further desktop OS when it is added (O17), in the desktop app's suite: `resolver_rule_acceptance`, `host_session_filter_acceptance`,
 `panel_cors_loads_acceptance`, `os_file_drop_on_panel_reaches_host_only`,
 `host_element_drop_on_panel_reaches_host_only`, `panel_cannot_read_dropped_file_contents`,
 `drag_types_not_exposed_to_panel`, focus return and Tab order with real key events, and session growth under
-open and close churn. Panels stay `preview` until the drop tests pass on all three. The macOS permission-prompt
+open and close churn. Panels stay `preview` on an OS until the drop tests pass there. The macOS permission-prompt
 row that pl §24.4 could not run without a packaged app is run here.
 
 ## 8. The desktop app
@@ -507,8 +521,9 @@ row that pl §24.4 could not run without a packaged app is run here.
   `console`; if the server is this app's version it is adopted, otherwise it is stopped and started again.
 - **The server never outlives the app unnoticed.** `finisherd` started by the app exits when the app's process
   goes away, by a signal the two share that needs no clean shutdown.
-- **Linux:** detect the session type and pass arch §27.2's switches at launch; the proxy codec rule is already in
-  the preview package.
+- **Per-OS seams (O17).** What differs by OS is behind a named interface with the macOS side built and the
+  others specified: key storage, the memory metric, launch switches (Linux's are arch §27.2's), the parent-death
+  signal, installer steps, the update trust root. No other code may test the platform; a lint holds that.
 - **Quitting (O13, O14, X8).** A window is a project or home. Closing the last one quits.
   - If the embedded server has live agent runs or exports, a dialog lists them with what is lost (a run is
     interrupted and keeps its branch; an export starts again from the beginning next time) and offers "keep
@@ -542,7 +557,7 @@ row that pl §24.4 could not run without a packaged app is run here.
     route (sp5 §5.5): an identity route by the key pinned at pairing; a `webpki` route in the normal way, so a
     renewed certificate is not an alarm; and the server's `envId` on both. A mismatch is `TLS_PIN_MISMATCH`,
     never a silent reconnect.
-  - SSH and WSL: a forward to the far loopback listener, then as local.
+  - SSH: a forward to the far loopback listener, then as local. WSL comes with the Windows app.
 - **Names (fc §5.11 item 14):** updates are fetched by Node in the main process; sign-in and any external page
   opens in the system browser after the app shows the address. A test asserts that no code of the app uses
   Chromium's network stack for a named host.
@@ -551,9 +566,10 @@ row that pl §24.4 could not run without a packaged app is run here.
 
 - The server and workers are locked to the app's version, so an update restarts the server; it is offered, never
   applied while runs or exports are live.
-- **What is trusted:** on macOS and Windows the OS signature with a check of the publisher; on Linux a signed
-  update manifest verified in the main process against a key the app carries, with the verification code the
-  registry already uses. A hash that comes from the same host as the file is not a trust root.
+- **What is trusted:** on macOS the OS signature with a check of the publisher. Specified for later (O17): the
+  same on Windows; on Linux a signed update manifest verified in the main process against a key the app carries,
+  with the verification code the registry already uses. A hash that comes from the same host as the file is not
+  a trust root.
 - An unsigned or ad hoc build never applies an update; it only reports that one exists.
 - Node does not use the OS's proxy settings. When the feed cannot be reached the app says so in Settings and
   honours the usual proxy environment variables.
@@ -591,7 +607,7 @@ Arch §17's budgets have no measurement in the tree outside the preview harness.
 
 | Budget | Measured by |
 |---|---|
-| First paint under 1.5 s | a trace of the packaged client's cold load on the reference machine of each OS; a loose bound on every CI push |
+| First paint under 1.5 s | a trace of the packaged client's cold load on the reference Mac (D31's minimum); a loose bound on every CI push |
 | An op visible in a LAN client within 100 ms | commit through `fin`, time to the item's change on screen |
 | 5,000 items | a generated project: load, scroll, zoom and select stay within frame budget |
 | 60 fps scrubbing, A/V within one frame | the preview harness's rows, run inside the real editor layout, with the largest plugin overlay load of fc §6.4 |
@@ -603,18 +619,47 @@ Strict bounds gate on real hosts under `FIN_STRICT_TIMING=1`; loose bounds gate 
 client-gates job keeps passing: the files in the skew pin's seam list stay where they are, or the pin moves in
 the same change. The fallback preview runs in CI on every push, since it is the path a failing desktop takes.
 
-## 11. Accessibility, languages, diagnostics
+## 11. Accessibility, diagnostics, languages
 
 - **Accessibility (arch §21):** every kernel pane and every vocabulary element is keyboard-operable with a
   visible focus ring; the timeline and transcript have a keyboard model (move between items, extend selection,
   nudge, trim); roles and labels for screen readers; reduced motion; text contrast at WCAG AA in both dark
   themes; focus returns to where it was when a panel or a dialog closes.
-- **Languages (D33):** the no-literal lint from the first commit; `en-XA` renders every screen in visual QA,
-  plugin surfaces included; logical CSS properties; layouts hold 40 % longer text.
 - **Diagnostics (arch §21.1):** `ui.*` events of metadata only: app start with the client kind and viewport
   class, actions by registry id and source (pointer, key, palette, menu), workspace and layout changes, error
   codes shown, and `preview.stats`. The kinds are reserved today with empty payloads, so §12 asks for theirs.
   Commits from the client carry the UI as their actor.
+
+### 11.1 Languages (D33, O18)
+
+The test of readiness: **a new language is one catalogue file.** A test adds a made-up locale from a fixture and
+checks that it appears in the language setting and renders, with no other change.
+
+- **One catalogue for everything a person reads:** the client; the desktop app's native menus, dialogs and
+  notifications; the installer and the update prompts; error codes with their fixes (X3); the first-party
+  packs' titles. Messages are ICU, with plurals, select and arguments; keys are semantic; every key carries a
+  description for translators.
+- **No literal reaches the screen.** The lint covers JSX text, attributes and `aria-*` from the first commit, in
+  the client and in the desktop app's main process. A gate fails on a key used but missing from the source
+  catalogue, on a key present but unused, and on a message whose arguments differ from its declared ones.
+- **Choosing the language.** The interface language is a person's setting (Settings, Appearance), "follow the
+  system" by default, resolved through a fallback chain (`pt-BR` to `pt` to `en`). The picker lists exactly the
+  locales that have a catalogue, so it shows English alone at launch. A catalogue loads on demand; switching
+  needs no restart. It is separate from a project's content language (O19).
+- **Formatting.** Numbers, dates, durations, relative times, file sizes, lists and sorting go through `Intl`
+  with the active locale. Timecode is locale-independent. No string is built by joining pieces.
+- **Layout.** Logical CSS properties everywhere and the document's direction set from the locale, so a
+  right-to-left language needs no layout change; a lint refuses physical properties. Layouts hold 40 % longer
+  text. No text in images or icons. Icons that imply direction mirror.
+- **Scripts.** The interface font stack names fallbacks by script, so Cyrillic, Greek, CJK, Arabic, Hebrew and
+  Indic text renders in system fonts where the brand faces lack it. Text input works with input methods:
+  composition is never interrupted by a shortcut or a re-render, in the transcript, captions and every field.
+- **Pseudo-locales in CI.** `en-XA` (accented, 40 % longer) and a right-to-left pseudo-locale render every
+  screen in visual QA, plugin surfaces included, and catch literals, truncation and physical layout.
+- **Plugins.** A plugin's catalogue is served with its contributions and formatted by the same formatter under
+  its own namespace; a missing key falls back to the plugin's source language, never to a raw key.
+- **Translators' kit.** The catalogue with descriptions and a screenshot per key from the visual QA run is an
+  artefact of the build, so a translation can be made later without reading code.
 
 ## 12. Additions outside the client
 
@@ -632,14 +677,16 @@ Approving this design approves these as work of this sub-project. Each wire chan
 | Optional `poster` and `duration` on `project.list` entries | contracts, `finisherd` | §5.1 |
 | Payloads, with field classes, for the `ui.*` events and `preview.stats` | `fin-core` events | D34's closed payload enum; §11 |
 | A release build ignores `FIN_NODE_BINARY_DIR`; the checkpoint worker ships beside `control/db.ts`; `fin-workers` ships beside `fin-node`, ready to be signed | packaging | the release checklist |
-| Installer steps: the AppArmor profile on Ubuntu 24.04 and later, the Windows network filter with its admin prompt, the error-reporting exclusion for the worker binaries | installers | sp7 §25, sp5 §6.12 |
+| A project's content language as a model field (O19): a schema step, with the skew pin moved in the same change; it fills the `contentLanguageOf` seam, and a request's own language still wins | `fin-core` model, generated types, `finisherd` | arch §17.1 |
+| A person's interface language as a user-layer setting | 8I's key table | §11.1 |
 
-Not added here: a project's content language (arch §17.1, open) needs a model field, a format change, so it is
-an owner question (§16).
+The installer steps for Linux and Windows (the AppArmor profile, the network filter, the error-reporting
+exclusion; sp7 §25, sp5 §6.12) move with those desktop apps (O17).
 
 ## 13. Packaging
 
-- **Targets (D32):** DMG for macOS arm64; an installer for Windows 11 x64; AppImage, deb and rpm for Linux x64.
+- **Target (D32, O17):** a DMG for macOS arm64. The Windows installer and the Linux packages follow later; the
+  build configuration is written per target so that adding one adds a section, not a rewrite.
 - **Contents:** the pinned Electron with its open-codecs ffmpeg, unmodified and replaceable (AGENTS.md's one
   exception); the Node 26.13.1 binary; `finisherd`'s production tree laid out as spike (c) measured; `fin-node`,
   `fin-workers`, `fin-sandbox-exec`; the client bundle; notices assembled from the real target and feature
@@ -648,31 +695,33 @@ an owner question (§16).
   identities as inputs, and the update mechanism proven against a local feed with a test key. **Sub-project 11**
   supplies the identities, notarises, proves an update end to end on signed builds (on macOS the apply step
   needs a stable identity) and releases.
-- macOS packages are built on a Mac; Linux desktop runs use the real-desktop host with artifacts built elsewhere.
+- macOS packages are built on a Mac.
 
 ## 14. Testing and gates
 
 - Unit and component tests beside the code; stores are tested without React.
 - End-to-end with Playwright against a real `finisherd`, in headless Chromium and both Electron builds, as the
   client-gates job already does.
-- The desktop app's acceptance suite (§7.3, §8) on each desktop OS, including a front that refuses a foreign
+- The desktop app's acceptance suite (§7.3, §8) on macOS, including a front that refuses a foreign
   `Host`, a foreign `Origin` and a request without the window's secret.
-- Visual QA in `en-XA` and both dark themes; an accessibility pass on every screen.
+- Visual QA in both pseudo-locales and both dark themes; an accessibility pass on every screen; the language
+  gates of §11.1.
 - The budgets of §10.
 - Every dependency passes the licence and seven-day age gates before it is locked. Model types stay generated.
 - Reviews: an independent review for each batch; an additional security review for anything touching the
-  fronts, sessions, filters, panel hosts, server verification, key storage, pairing or the updater.
+  fronts, sessions, filters, panel hosts, server verification, key storage, pairing or the updater. Reviewers
+  and implementers alike run on Fable (O21).
 
 ## 15. Milestones
 
 | # | Milestone | Holds |
 |---|---|---|
-| M0 | Foundations | `packages/ui` landed; `client-core`, `i18n`, the client and desktop skeletons; the server serves the client; lint, visual and budget harnesses in CI; self-pairing; the window front with its tests and its measured cost; resolver rules |
+| M0 | Foundations | `packages/ui` landed; `client-core`, `i18n` with the gates and pseudo-locales of §11.1, the client and desktop skeletons; the server serves the client; lint, visual and budget harnesses in CI; self-pairing; the window front with its tests and its measured cost; resolver rules; the per-OS seams |
 | M1 | Watch agents cook (O4) | first-run privacy screen, home, Cook, preview with the compositor as default, read-only timeline, conversation and approvals, branch bar and compare, contract and read-only states |
 | M2 | Finish by hand | timeline editing, transcript view, inspector, palette, undo, export and the Jobs pane, docking with all six zones, layout and keymap editors |
-| M3 | Review, libraries, plugins | Review layout, libraries, the declarative renderer and gesture layer, the default pack and the bundled rail items, plugin manager and trust dialogs, generation, settings |
-| M4 | Panels and reach | the desktop panel host with its gates, the web panel host and listener, the companion layout, remote, SSH and WSL servers, pairing pages and links, devices |
-| M5 | Packages | installers on three OSes, the update mechanism, the release checklist, installer steps, the desktop suite on Windows and Linux |
+| M3 | Review, libraries, plugins | Review layout, libraries, the declarative renderer and gesture layer, the default pack and the bundled rail items, plugin manager and trust dialogs, generation, settings with the content language |
+| M4 | Panels and reach | the desktop panel host with its gates, the web panel host and listener, the companion layout, remote and SSH servers, pairing pages and links, devices |
+| M5 | Package | the macOS DMG, the update mechanism, the release checklist, the translators' kit, the desktop suite on the packaged app |
 
 M0 is sequential. After it, M1 to M5 are split into lanes by pane and by area of the desktop app; each milestone
 ends with a run a person can judge.
@@ -698,15 +747,14 @@ ends with a run a person can judge.
 8. **The updater's transport and trust (X5, §8.3)** rest on library behaviour not yet run here; the plan's first
    packaging task is a spike of exactly that.
 
+9. **Other desktops later (O17)** means their S-UI1 runs, launch switches and installers are unproven until
+   then. The per-OS seams (§8.1) and CI on Linux keep the code honest in between.
+
 **Questions for the owner**
 
-1. Linux and Windows on arm64: this design ships x64 only for both. Confirm.
-2. The project's content language needs a model field (a format change). Add it with this sub-project's project
-   settings, or leave detection as today until sub-project 11?
-3. Server-rendered frames (sp6 §7.3 owes "a design for the owner" for moving them from one URL a frame to a
-   stream). With O5 they are the fallback only. Proposal: keep the per-frame URLs in v1 and take the stream
-   design with the Linux rows in sub-project 11. Confirm.
-4. Signing identities (an Apple Developer ID team, a Windows certificate) are sub-project 11's. No action now.
+Draft 2's questions are answered: the platforms (O17), the content language (O19) and server frames (O20).
+Still the owner's, with no action now: the signing identity (an Apple Developer ID team), which sub-project 11
+supplies.
 
 ## 17. Amendments this design asks of other documents
 
@@ -714,7 +762,11 @@ Applied in this branch once the design is approved:
 
 - **arch §17:** the layout gains the Cook workspace and the home screen (O3, O6); Review is a layout (O15); full
   docking (O10, O11).
-- **arch §17.1:** messages are formatted at run time; the library is chosen by this sub-project's plan (X3).
+- **arch §17.1:** messages are formatted at run time; the library is chosen by this sub-project's plan (X3); the
+  content language becomes a model field (O19).
+- **arch §24 rows 9 and 11, and §21's Distribution row:** the desktop app ships for macOS on Apple Silicon first;
+  the Windows and Linux desktop apps follow later (O17).
+- **sp6 §7.3:** the stream design for server-rendered frames moves to sub-project 11 (O20).
 - **arch §6.7, sp5 and sp6 where they repeat it:** no remote job-input materialiser in v1 (O16).
 - **arch §21,** Onboarding row: the privacy screen is this sub-project's, the rest sub-project 11's (O9).
 - **sp6 §29.6 and arch §27's closing note:** the compositor is the default provider (O5); the code flag changes
@@ -738,3 +790,4 @@ Applied in this branch once the design is approved:
   how a cook starts; the full read-only table; what `project.list` holds; the kernel list and approvals as trust
   dialogs; obligations of fc, sp5, sp6, sp7 and the release checklist that draft 1 missed; the second window's
   clock, keys and limits; stream recovery rules and the delta rate; the socket and stream limits; wording.
+- **Revision 3 (2026-12-05):** the owner approved draft 2 and answered its questions: O17 to O21, §11.1.
