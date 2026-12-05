@@ -1,0 +1,14 @@
+{
+  "clips.count": {
+    "message": "{count, plural, =0 {No clips} one {# clip} other {# clips}}",
+    "description": "Fixture: a plural with an exact case."
+  },
+  "clips.kind": {
+    "message": "{kind, select, video {Video file} audio {Audio file} other {File}}",
+    "description": "Fixture: a select."
+  },
+  "clips.moved": {
+    "message": "{who} moved {count, plural, one {{kind, select, video {a video clip} other {a clip}}} other {# {kind, select, video {video clips} other {clips}}}} to {track}",
+    "description": "Fixture: a select nested in a plural, between plain arguments."
+  }
+}
