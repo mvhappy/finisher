@@ -7,10 +7,12 @@
 import type { FinError, JobView, Principal } from "@finisher/contracts";
 import type { PluginCommandRunResult, PluginUiCard, UiContributions } from "@finisher/core-types";
 import { Effect, Exit } from "effect";
-import { describe, expect, test } from "vitest";
+import { describe, expect, expectTypeOf, test } from "vitest";
 import { finError } from "../src/errors.ts";
+import type { commandHandlers } from "../src/plugins/host/command-rpc.ts";
 import type { CommandEntry } from "../src/plugins/host/commands.ts";
 import type { InstalledFull } from "../src/plugins/tables.ts";
+import type { actHandlers } from "../src/plugins/ui/act-rpc.ts";
 import { missingIds, treeActions, withPointer } from "../src/plugins/ui/action-bind.ts";
 import { type ActionRecord, makeActionRefs } from "../src/plugins/ui/action-ref.ts";
 import { makeActionMint, seenOf } from "../src/plugins/ui/actions.ts";
@@ -391,5 +393,17 @@ describe("the gate's tokens", () => {
     g.gate.closeConnection("socket:2");
     expect(Exit.isFailure(await running)).toBe(true);
     expect(g.gate.sizes()).toEqual({ tokens: 0, connections: 0 });
+  });
+});
+
+describe("a surface write's answer", () => {
+  /** What a handler's effect succeeds with. */
+  type Answer<F> = F extends (...args: never[]) => Effect.Effect<infer A, unknown, unknown> ? A : never;
+  type Act = ReturnType<typeof actHandlers>;
+
+  test("is plugin.command.run's very result, the generated PluginCommandRunResult (ruling 2026-12-05, #919)", () => {
+    expectTypeOf<Answer<Act["plugin.ui.act"]>>().toEqualTypeOf<PluginCommandRunResult>();
+    expectTypeOf<Answer<Act["plugin.ui.confirm"]>>().toEqualTypeOf<PluginCommandRunResult>();
+    expectTypeOf<Answer<ReturnType<typeof commandHandlers>["plugin.command.run"]>>().toEqualTypeOf<PluginCommandRunResult>();
   });
 });
