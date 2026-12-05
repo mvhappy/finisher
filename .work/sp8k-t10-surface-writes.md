@@ -5,13 +5,13 @@ Surface writes through action references: `plugin.ui.act`, the shell's `plugin.u
 
 ## Status
 - Opus review (0e00a86a3) and re-review fixed: B2 c2f200d90; B1/O1/O2/O3/O5/nit 638952247; stateless-surface regression e00dce378; regen eed6d6a3d; gates (principal, private door, test wait) 80fdc3e86.
-- Opus final check items: 2 e9c09edff, 4 b1829b57a, 1 ff04aab9e, 3 f294f2ad6; #740 ruling: APPROVALS e61b182d3, allow entries fd46f3e8a, type pins in the commit after.
+- Opus final check items: 2 e9c09edff, 4 b1829b57a, 1 ff04aab9e, 3 f294f2ad6; #740 ruling: APPROVALS e61b182d3, allow entries fd46f3e8a, type pins da9bdd9f4; core-types regen da6ba1545; pin test schema c7315b105.
 
 ## Next step
-Verify the final commit: regen (commit its output), addon, tsc, fmt, Rust tests, every plugin test file, contracts, clippy, gates, red run on 0cddd3496 sources (queued as one detached run).
+Lane a's verdict on the final-check round; land per lane a (not this child).
 
 ## Blockers/questions
 None.
 
 ## Last verification
-eed6d6a3d: regen, addon, tsc, fmt, Rust tests, clippy, confirm/mint (59), neighbours (560), contracts green; gates 4 of 66 failed (3 fixed in 80fdc3e86, the #740 place by the ruling).
+da6ba1545: regen, addon, tsc, fmt, Rust tests, contracts, clippy green; gates 66/66; every plugin test file 1292 passed, 1 failed (the pin test's schema, fixed in c7315b105); red run on 0cddd3496 sources: the 5 new tests fail. Final commit: tsc, confirm/mint, gates, red run (one detached run).
