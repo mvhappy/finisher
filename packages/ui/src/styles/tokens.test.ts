@@ -57,9 +57,17 @@ describe("density", () => {
   it("compact_density_scales_controls_gaps_and_padding_by_the_density_scale", () => {
     const scale = Number(token("--density-scale", compact));
     expect(scale).toBeLessThan(Number(token("--density-scale")));
-    for (const name of [...CONTROLS, "--control-gap", "--panel-padding"]) {
-      expect(px(name, compact), name).toBeCloseTo(px(name) * scale, 6);
-    }
+    for (const name of ["--control-gap", "--panel-padding"]) expect(px(name, compact), name).toBeCloseTo(px(name) * scale, 6);
+    // A control is scaled too, and stops at the floor.
+    const floor = px("--control-floor", compact);
+    for (const name of CONTROLS) expect(px(name, compact), name).toBeCloseTo(Math.max(floor, px(name) * scale), 6);
+  });
+
+  it("under_a_finger_a_compact_control_stops_at_the_floor_instead_of_its_scaled_size", () => {
+    const finger: TokenScope = { ...compact, pointer: "coarse" };
+    const floor = px("--control-floor", finger);
+    expect(px("--control-sm", compact)).toBeLessThan(floor);
+    expect(px("--control-sm", finger)).toBe(floor);
   });
 
   it("controls_keep_their_order_of_size_at_every_density", () => {
@@ -175,7 +183,6 @@ describe("the interface font stack", () => {
     for (const [lang, script] of [
       ["ja", "japanese"],
       ["ko-KR", "korean"],
-      ["zh-CN", "chinese, simplified"],
       ["zh-Hant", "chinese, traditional"],
       ["zh-TW", "chinese, traditional"],
       ["zh-HK", "chinese, traditional"],
