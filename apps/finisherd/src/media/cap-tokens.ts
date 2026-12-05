@@ -6,7 +6,8 @@
 // kept beside it so `media.url` can answer a live one again), bound to `{key, file, principal}`
 // and live for `CAP_TTL_MS`; `media.url` is idempotent per target and principal (`urlFor`). A
 // principal holds `MAX_CAP_TOKENS_PER_PRINCIPAL` at once (a newer one drops its oldest), and a
-// preview frame's single-use token is in a budget of its own (`MAX_FRAME_TOKENS_PER_PRINCIPAL`).
+// preview frame's single-use token is in a budget of its own (`MAX_FRAME_TOKENS_PER_PRINCIPAL`),
+// and so is a `project.list` poster's (`MAX_POSTER_TOKENS_PER_PRINCIPAL`, #1148).
 // A principal loses them all when it is revoked (`Tickets.onDrop`, the one revoke path): its
 // streams in flight are cut then too, as a revoked connection's are. A principal reads at most
 // `MAX_MEDIA_STREAMS_PER_PRINCIPAL` streams at once. The URL is origin-relative: the client
@@ -44,6 +45,13 @@ export const MAX_FRAME_TOKENS_PER_PRINCIPAL = 120;
  * or dead within seconds.
  */
 export const FRAME_TOKEN_TTL_MS = 10_000;
+/**
+ * `project.list` hands out one URL per project with a poster (#1148), every time the home screen
+ * lists: from the 64 they would push out the media URLs the caller holds. A poster's token is an
+ * ordinary one (reusable, `CAP_TTL_MS`) in a budget of its own; the list gives no more posters
+ * than it holds (`posterPool`), so every URL it answers is live.
+ */
+export const MAX_POSTER_TOKENS_PER_PRINCIPAL = 256;
 /** The recipe of server-rendered preview frames (`fin-media` `jobs::preview_frames::PREVIEW`; a test holds them equal). */
 export const PREVIEW_RECIPE = "preview";
 /** A token is 32 random bytes in base64url. */
@@ -65,11 +73,16 @@ export type CapGrant = CapTarget & {
   readonly single?: true;
 };
 
-/** Which budget a token is minted in. */
+/** Which budget a token is minted in (neither: the principal's ordinary one). */
 export interface MintOptions {
   /** A preview frame's token: its own budget and life, single-use. */
   readonly frame?: boolean;
+  /** A `project.list` poster's token: its own budget, otherwise an ordinary token. */
+  readonly poster?: boolean;
 }
+
+type Pool = "media" | "frame" | "poster";
+const poolOf = (o: MintOptions): Pool => (o.frame === true ? "frame" : o.poster === true ? "poster" : "media");
 
 /** The file name a target's URL ends in (`/media/cap/<token>/<file>`). */
 export function capFileOf(t: CapTarget): string {
@@ -78,6 +91,7 @@ export function capFileOf(t: CapTarget): string {
 
 type Held = CapGrant & {
   readonly owner: string;
+  readonly pool: Pool;
   /** The token itself, kept beside its digest (in memory only) so `urlFor` can answer it again. */
   readonly token: string;
   readonly ttl: number;
@@ -99,6 +113,7 @@ export interface CapTokensOptions {
   readonly max?: number;
   readonly maxStreams?: number;
   readonly maxFrames?: number;
+  readonly maxPosters?: number;
   readonly frameTtlMs?: number;
 }
 
@@ -114,6 +129,7 @@ export class CapTokens {
   readonly #max: number;
   readonly #maxStreams: number;
   readonly #maxFrames: number;
+  readonly #maxPosters: number;
   readonly #frameTtl: number;
   /** Streams being served, by principal key. */
   readonly #streams = new Map<string, Set<Stream>>();
@@ -124,6 +140,7 @@ export class CapTokens {
     this.#max = options.max ?? MAX_CAP_TOKENS_PER_PRINCIPAL;
     this.#maxStreams = options.maxStreams ?? MAX_MEDIA_STREAMS_PER_PRINCIPAL;
     this.#maxFrames = options.maxFrames ?? MAX_FRAME_TOKENS_PER_PRINCIPAL;
+    this.#maxPosters = options.maxPosters ?? MAX_POSTER_TOKENS_PER_PRINCIPAL;
     this.#frameTtl = options.frameTtlMs ?? FRAME_TOKEN_TTL_MS;
   }
 
@@ -133,27 +150,29 @@ export class CapTokens {
   }
 
   /**
-   * A new token for `target`, for `principal`, in its budget (`o.frame`: the frames'). Reach is
-   * the caller's to have checked.
+   * A new token for `target`, for `principal`, in its budget (`o.frame`: the frames',
+   * `o.poster`: the posters'). Reach is the caller's to have checked.
    */
   mintFor(principal: Principal, target: CapTarget, o: MintOptions = {}): { token: string; expiresAt: number } {
     const now = this.#now();
     this.#sweep(now);
     const owner = principalKeyOf(principal);
-    const frame = o.frame === true;
-    const max = frame ? this.#maxFrames : this.#max;
+    const pool = poolOf(o);
+    const frame = pool === "frame";
+    const max = frame ? this.#maxFrames : pool === "poster" ? this.#maxPosters : this.#max;
     // The principal's own oldest of the same budget first (the map keeps insertion order).
-    const own = [...this.#live].filter(([, g]) => g.owner === owner && (g.single === true) === frame);
+    const own = [...this.#live].filter(([, g]) => g.owner === owner && g.pool === pool);
     for (const [d] of own.slice(0, Math.max(0, own.length - max + 1))) this.#live.delete(d);
     const token = randomBytes(CAP_TOKEN_BYTES).toString("base64url");
     const ttl = frame ? Math.min(this.#frameTtl, this.#ttl) : this.#ttl;
     const expiresAt = now + ttl;
-    this.#live.set(digest(token), { ...target, principal, expiresAt, owner, token, ttl, ...(frame ? { single: true as const } : {}) });
+    this.#live.set(digest(token), { ...target, principal, expiresAt, owner, pool, token, ttl, ...(frame ? { single: true as const } : {}) });
     return { token, expiresAt };
   }
 
   /**
-   * `media.url`'s token for `target` and `principal`. An ordinary one is the live one again while
+   * `media.url`'s token for `target` and `principal` (and `project.list`'s, for a poster, from
+   * the posters' budget). An ordinary one is the live one of its budget again while
    * more than half its life is left, else a new one: a client that renews before the end
    * (`CapUrls`, a minute before) gets a fresh one, and the old one serves until it expires. A frame
    * token is always new: the client never reads a frame's URL twice, and every loopback client
@@ -166,8 +185,9 @@ export class CapTokens {
     this.#sweep(now);
     const owner = principalKeyOf(principal);
     const key = targetKey(target);
+    const pool = poolOf(o);
     for (const g of this.#live.values()) {
-      if (g.owner !== owner || g.single === true || targetKey(g) !== key) continue;
+      if (g.owner !== owner || g.pool !== pool || targetKey(g) !== key) continue;
       if (g.expiresAt - now > g.ttl / 2) return { token: g.token, expiresAt: g.expiresAt };
     }
     return this.mintFor(principal, target, o);
@@ -190,7 +210,7 @@ export class CapTokens {
       this.#live.delete(d);
       return undefined;
     }
-    const { token: _token, ...grant } = held;
+    const { token: _token, pool: _pool, ...grant } = held;
     return grant;
   }
 
@@ -246,6 +266,11 @@ export class CapTokens {
 
   get size(): number {
     return this.#live.size;
+  }
+
+  /** How many poster tokens one principal holds at once: the posters one `project.list` answers. */
+  get posterPool(): number {
+    return this.#maxPosters;
   }
 }
 

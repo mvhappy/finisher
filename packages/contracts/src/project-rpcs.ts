@@ -11,9 +11,15 @@ export const ProjectListPayload = Schema.Struct({});
  * `lastOpenedAt` in ms since the epoch. `duration` (rational seconds, as `fin-core` spells one)
  * and `poster` (#1148) are what the server recorded while the project was last open, never
  * worked out by the list: the extent of the first timeline on `main`, and a capability URL
- * (origin-relative, as `media.url` answers one, live for ten minutes) to its first frame. Both
- * are absent for a project not opened since the server learned to record them; `poster` also
- * for an empty timeline, a server that could not draw the frame, and a frame its cache dropped.
+ * (origin-relative, as `media.url` answers one) to its first frame, drawn once `main` has been
+ * quiet for a moment. Both are absent for a project not opened since the server learned to
+ * record them; `poster` also for an empty timeline, a server that could not draw the frame, a
+ * frame its cache dropped, and the older projects of a list of more than 256 with posters.
+ *
+ * `poster` lives ten minutes from when it was first handed out and has no `expiresAt`: listing
+ * again answers a URL that works (the same one while more than five minutes of it are left, a
+ * new one after), so a client lists again when it regains focus and when a poster fails to load.
+ * The URLs have a budget of their own: a list never pushes out the caller's other media URLs.
  */
 export const ProjectListEntry = Schema.Struct({
   projectId: Schema.String,

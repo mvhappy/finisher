@@ -551,6 +551,10 @@ export function makeProjectRegistry(
       indexedDirOf: (projectId) => (closed ? undefined : index.dirOf(projectId)),
       listing: () => (closed ? undefined : { index, live: (id: string) => byId.has(id) }),
       resolveBranch,
+      whileOpen: {
+        snapshot: (projectId, branch) => onOpen(projectId, (e) => e.snapshot(branch)),
+        onBranch: (projectId, branch, f) => onOpen(projectId, (e, roots) => f(e, branch, roots)),
+      },
       on,
       locked: (projectId, f) =>
         Effect.suspend(() => {

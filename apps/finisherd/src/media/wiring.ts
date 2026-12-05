@@ -120,6 +120,10 @@ export interface MediaWiring {
   /** The registry's `onRebuilt`: the open's file work again, for the branches a seed rebuild held (#762). */
   readonly onRebuilt: (projectId: string) => void;
   readonly onCommitted: (projectId: string, committed: CommittedTx) => void;
+  /** The registry let a project's engine go (#1148: its pending poster is not drawn). */
+  readonly onClosed: (projectId: string) => void;
+  /** The server stops: no poster is drawn after it (#1148). */
+  readonly stop: () => void;
   /** For `registerMediaKinds`' `proxy`. */
   readonly kindDeps: Pick<ProxyKindDeps, "cache" | "report"> & { readonly checking: (codec: string) => ReadonlyArray<string>; readonly previewRetry?: PreviewRetry };
   /** For `registerMediaKinds`' `shaderCache` (bound to the engine by `start`); given `serverData`. */
@@ -152,7 +156,7 @@ export interface MediaWiring {
   readonly start: (
     engine: JobEngine,
     library: Pick<LibraryService, "registerStage" | "registry">,
-    projects: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "rootsOf" | "rootsChanged" | "onBranch" | "commit" | "status" | "branches" | "locked" | "listing"> & Partial<Pick<ProjectRegistryShape, "snapshotAt" | "assetLog" | "txGet">>,
+    projects: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "rootsOf" | "rootsChanged" | "onBranch" | "commit" | "status" | "branches" | "locked" | "listing" | "whileOpen"> & Partial<Pick<ProjectRegistryShape, "snapshotAt" | "assetLog" | "txGet">>,
   ) => { readonly hashFill: HashFill; readonly legacyRelink: LegacyRelink; readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly frames: FramesService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings; readonly fontUrls?: FontUrls; readonly assetUrls?: AssetUrls; readonly previewFrames: PreviewFramesService; readonly vetted?: VettedOriginals; readonly folders?: LinkedFolders; readonly rootDirs: () => RootDirs; readonly refresh: () => AutoRefresh | undefined; readonly bindRefresh: (policy: RefreshPolicy) => void; readonly declined?: DeclinedFiles; readonly refreshed: (projectId: string) => Refreshed[]; readonly settled: (projectId: string) => Promise<void> };
 }
 
@@ -177,7 +181,7 @@ export function commitGateOf(vetted: Pick<VettedOriginals, "claimFolders" | "che
   return Object.assign(gate, { dry: ((_p, _r, tx) => vetted?.checkFolders(tx) ?? Effect.void) satisfies CommitCheck });
 }
 
-export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets, "onDrop">, log: (message: string) => void, serverData?: string, control?: DatabaseSync, previewHarness?: PreviewHarnessOptions, audit?: Pick<Audit, "append">, analysis?: () => AnalysisCache | undefined): MediaWiring {
+export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets, "onDrop">, log: (message: string) => void, serverData?: string, control?: DatabaseSync, previewHarness?: PreviewHarnessOptions, audit?: Pick<Audit, "append">, analysis?: () => AnalysisCache | undefined, clock?: () => number): MediaWiring {
   const capTokens = new CapTokens();
   // The limiter for originals (#218) logs a mount stuck and answering again, path and mount included.
   ORIGINAL_FS.setLog(log);
@@ -185,7 +189,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
   // the linked folders (`media.folder.map`, and where a consumed probe's new folder is written).
   // Bound by `start`: the library registry's roots and the project registry.
   let libraryDirs: () => ReadonlyArray<{ readonly id: string; readonly root: string }> = () => [];
-  let registry: Pick<ProjectRegistryShape, "dirOf" | "rootsChanged" | "branches"> | undefined;
+  let registry: Pick<ProjectRegistryShape, "dirOf" | "rootsChanged" | "branches" | "listing"> | undefined;
   const folders = control === undefined ? undefined : new LinkedFolders(control, Date.now, () => registry?.rootsChanged?.(), audit);
   const roots = (projectId: string) => {
     const project = registry?.dirOf(projectId);
@@ -234,7 +238,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
   const early = new Set<string>();
   /** Projects opened before `start`: their files are looked at once it runs. */
   const opened = new Set<string>();
-  let posters: Posters | undefined; // #1148: `project.list`'s poster and duration (bound by `start`)
+  let posters: Posters | undefined; // #1148: `project.list`'s poster and duration (bound by `start`; `clock`: the server's, when it was handed one)
   // 6E Task 27: the automatic refresh, made once `start` and `bindRefresh` have both run; the
   // projects opened before it are swept then. The open's sweep follows the open's file work.
   let autoRefresh: AutoRefresh | undefined;
@@ -320,6 +324,9 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       sweepAtOpen(id);
     },
     onRebuilt: (id) => void fileWorkOnce(id),
+    // The hold an open takes is let go late when its project closed first: by then the project may be open again.
+    onClosed: (id) => void (registry?.listing()?.live(id) !== true && posters?.closed(id)),
+    stop: () => posters?.stop(),
     // NODE-4: on the branch the record was written on (a merge's or pick's too, through the
     // registry's `history`), coalesced per branch so a burst of commits reads one snapshot.
     onCommitted: (id, committed) => {
@@ -451,7 +458,13 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
         },
         log,
       });
-      posters = makePosters({ registry: projects, previewFrames, owner: MEDIA_SYSTEM_OWNER });
+      // #1148: the poster's frames are planned over `whileOpen`, so a poster run opens no project (made at the first run).
+      let posterFrames: PreviewFramesService | undefined;
+      const framesWhileOpen = (): PreviewFramesService => {
+        const open = projects.whileOpen;
+        return (posterFrames ??= makePreviewFramesService({ registry: { ensure: () => Effect.void, resolveBranch: (_id, branch) => Effect.succeed(branch), snapshot: open.snapshot }, evalFrame: evalFrameVia(open.onBranch), engine, capabilities, cache: () => mediaCache.cache, ...(previewRetry === undefined ? {} : { retry: previewRetry }) }));
+      };
+      posters = makePosters({ registry: projects, previewFrames: { request: (owner, req) => framesWhileOpen().request(owner, req) }, owner: MEDIA_SYSTEM_OWNER, now: clock });
       for (const id of opened) (posters.opened(id), void fileWorkOnce(id));
       opened.clear();
       matteSweep = makeMatteSweep({ projects, log });

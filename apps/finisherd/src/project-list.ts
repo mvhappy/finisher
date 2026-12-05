@@ -6,8 +6,10 @@
 // (read as the chain reads it, a few at a time; an open one is read only for a name not yet
 // recorded); the name the file gives is shown, and recorded for when the folder cannot be
 // read. Nothing is opened, nothing removed. The duration and the poster (#1148) are the ones
-// recorded while the project was open (`project-poster.ts`); the list only mints the poster's
-// capability URL for the caller, when the cache still holds the frame.
+// recorded while the project was open (`project-poster.ts`); the list only hands the caller the
+// poster's capability URL, when the cache still holds the frame. The URLs come from the tokens'
+// poster budget, so the newest `posterPool` projects with a poster get one and every URL
+// answered is live; a longer list's older cards show the project's name.
 import type { FinError, Principal, ProjectListEntry } from "@finisher/contracts";
 import { Effect } from "effect";
 import { chainOf } from "./chain/chain.ts";
@@ -34,13 +36,14 @@ export interface ProjectListDeps {
 export function projectListHandlers({ guard, registry, posters, principalOf }: ProjectListDeps) {
   return {
     "project.list": (_req: object, options: object) =>
-      guard("project.list", listProjects(registry, chainOf(options)?.principal, (poster) => posterUrl(posters, principalOf(options), poster))),
+      guard("project.list", listProjects(registry, chainOf(options)?.principal, posters.tokens.posterPool, (poster) => posterUrl(posters, principalOf(options), poster))),
   };
 }
 
 function listProjects(
   registry: ProjectListDeps["registry"],
   principal: Principal | undefined,
+  posterPool: number,
   urlOf: (poster: IndexedPoster) => Promise<string | undefined>,
 ): Effect.Effect<{ projects: ProjectListEntry[] }, FinError> {
   return Effect.gen(function* () {
@@ -49,6 +52,7 @@ function listProjects(
     const { index, live } = listing;
     const reach = principal?.projects ?? "*";
     const rows = index.list().filter((r) => reach === "*" || reach.includes(r.id));
+    const withPoster = new Set(rows.filter((r) => r.poster !== undefined).slice(0, posterPool).map((r) => r.id));
     const projects = yield* Effect.forEach(
       rows,
       (r) =>
@@ -59,7 +63,7 @@ function listProjects(
           const available = open || file?.id === r.id;
           const name = file?.id === r.id && file.name !== undefined ? file.name : r.name;
           if (name !== undefined && name !== r.name) index.setName(r.id, name);
-          const poster = r.poster === undefined ? undefined : await urlOf(r.poster);
+          const poster = r.poster === undefined || !withPoster.has(r.id) ? undefined : await urlOf(r.poster);
           const card = { ...(poster === undefined ? {} : { poster }), ...(r.duration === undefined ? {} : { duration: r.duration }) };
           return { projectId: r.id, ...(name === undefined ? {} : { name }), open, available, lastOpenedAt: r.lastOpened, dir: r.dir, ...card };
         }),
