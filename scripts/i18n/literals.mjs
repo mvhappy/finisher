@@ -15,8 +15,9 @@
 //   gives an attribute that is text.
 // Read by its name and its element: a JSX attribute (the three tiers of i18n/names.mjs).
 // Not read: text inside `<code>` (a command is not translated; `<kbd>` is read, since key names
-// come from the shortcut formatter); the arguments of a call, so a key given to `t` is never a literal; and a product's
-// own name standing alone, which is written the same in every language.
+// come from the shortcut formatter); the arguments of any other call, so a key given to `t` is
+// never a literal; and a product's own name as the whole value of its position, which is written
+// the same in every language.
 import { attributeMode, isDomText, isIntrinsic, nameMode, reads } from "./names.mjs";
 import { calleeName, nameOf, textOf, unwrap, walk } from "./source.mjs";
 
