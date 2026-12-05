@@ -81,7 +81,9 @@ test("every rule that reads its payload or the facts has calls here that change 
 
 /** Each member of `tag`'s payload by name, on one side of its schema (`SchemaAST.toEncoded`: the wire; `toType`: decoded): whether it may be missing, and its type. */
 function payloadMembers(tag, side) {
-  const ast = side(FEATURE_RPCS.find((rpc) => rpc._tag === tag).payloadSchema.ast);
+  const schema = FEATURE_RPCS.find((rpc) => rpc._tag === tag).payloadSchema.ast;
+  // A struct that refuses other keys (strictStruct) reads any value unchanged, so its encoded side is `Any`: the wire carries the struct, each member on its own side.
+  const ast = side(schema)._tag === "Any" && schema._tag === "Objects" ? { _tag: "Objects", propertySignatures: schema.propertySignatures.map(({ name, type }) => ({ name, type: side(type) })) } : side(schema);
   assert.equal(ast._tag, "Objects", `${tag}'s payload is an object`);
   return new Map(ast.propertySignatures.map(({ name, type }) => [name, `${type.context?.isOptional ? "?" : ""}: ${typeOf(Schema.make(type), `${tag}.${String(name)}`, { modelTypes: { has: () => true } })}`]));
 }
