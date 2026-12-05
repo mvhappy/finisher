@@ -8,7 +8,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { auditDetailsValid, type FinError, type Principal, SCOPES } from "@finisher/contracts";
+import { auditDetailsValid, type FinError, type Principal, ruleOf, SCOPES } from "@finisher/contracts";
 import type { ProfileContribution, SettingContribution } from "@finisher/core-types";
 import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -32,7 +32,9 @@ const { CustomiseStore } = await import("../src/customise/store.ts");
 const { LayerWriter } = await import("../src/customise/write.ts");
 const { patchSection } = await import("../src/settings-write.ts");
 const { DeviceStore } = await import("../src/auth/devices.ts");
+const { authorize } = await import("../src/chain/authorize.ts");
 const { chainOf } = await import("../src/chain/chain.ts");
+const { resolve } = await import("../src/chain/resolve.ts");
 const { openControlStore } = await import("../src/control/db.ts");
 const { rpcHandlers } = await import("../src/customise/rpc.ts");
 const { finError } = await import("../src/errors.ts");
@@ -1200,11 +1202,13 @@ describe("customise.set: personal keys", () => {
   /** The minted device with its scopes narrowed: no device lacks `settings.admin` today, so the test makes one. */
   const device = (over: Partial<Principal> = {}): Principal => ({ ...paired, scopes: NO_ADMIN, ...over });
 
+  /** The project index the chain resolves against: both projects are indexed, neither is open. */
+  const chainProjects = () => ({ isOpen: () => false, dirOf: () => undefined, indexedDirOf: (id: string) => (id === P || id === Q ? join(projects, id) : undefined), resolveBranch: () => Effect.succeed("b"), branches: () => Effect.succeed([]), allowedRoots: () => Effect.succeed([projects]) });
+
   /** The chain in front of the wired handler; client 1 is `who`. `origin`: its peer process is an agent session's. */
   function chained(who: Principal, over: { origin?: { session: string }; policies?: ReadonlyArray<PolicyRule> } = {}) {
     const h = harness();
-    const deps = { isOpen: () => false, dirOf: () => undefined, indexedDirOf: (id: string) => (id === P || id === Q ? join(projects, id) : undefined), resolveBranch: () => Effect.succeed("b"), branches: () => Effect.succeed([]), allowedRoots: () => Effect.succeed([projects]) };
-    const c = chainHarness({ 1: who }, { projects: deps, ...(over.policies === undefined ? {} : { policies: over.policies }) }, ({ audit }) =>
+    const c = chainHarness({ 1: who }, { projects: chainProjects(), ...(over.policies === undefined ? {} : { policies: over.policies }) }, ({ audit }) =>
       rpcHandlers({ customise: { sources: h.sources, writer: h.writer }, guard: (_t: string, e: unknown) => e, principalOf: (o: object) => chainOf(o)!.principal, audit } as never),
     );
     if (over.origin !== undefined) {
@@ -1303,6 +1307,16 @@ describe("customise.set: personal keys", () => {
     const inReach = await chained(device({ projects: [P] })).refused(payload);
     expect([inReach.code, inReach.details]).toEqual(["INVALID_REQUEST", { field: "projectId", reason: "notForLayer" }]);
     expect(existsSync(settings())).toBe(false);
+  });
+
+  test("the_waiver_needs_an_origin_that_says_a_person_is_there", async () => {
+    // The chain always passes the connection's origin. A caller of `authorize` that passes none
+    // has not said a person is there, so the waiver does not apply and the scope is asked.
+    const payload = { layer: "user", key: "ui.locale", value: "de" };
+    const deps = chainProjects();
+    const resolved = await run(resolve(ruleOf("customise.set"), payload, deps));
+    const e = await fail(authorize("customise.set", device(), payload, resolved, deps));
+    expect([e.code, (e.details as { scopes?: string[] }).scopes]).toEqual(["SCOPE_DENIED", ["settings.admin"]]);
   });
 
   test("oversize_value_is_refused_with_its_code", async () => {

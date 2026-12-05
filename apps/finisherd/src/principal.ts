@@ -58,7 +58,10 @@ export function personPresent(p: { readonly human: boolean }, origin: (() => Age
  * - a person's (it carries a subject and is `human`): a device row that names no person is not one;
  * - the person is present (`personPresent`): the device's key used from a process an agent
  *   session started, or one that cannot be cleared, is a program's request.
+ * Presence is said by the call's origin, so a caller that passes none gets no waiver: unlike
+ * `personPresent`, which the human-only rules ask and which reads no origin as a person's own
+ * process, this fails closed (the chain always passes one).
  */
 export function personsOwnDevice(p: Principal, origin: (() => AgentOrigin | undefined) | undefined): boolean {
-  return isPersonsOwnDevice(p) && personPresent(p, origin);
+  return origin !== undefined && isPersonsOwnDevice(p) && personPresent(p, origin);
 }
