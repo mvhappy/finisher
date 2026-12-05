@@ -15226,7 +15226,7 @@
           "type": "object"
         },
         {
-          "description": "A personal key's value, kept inline in the layer: at most `max_bytes` as compact JSON in\nUTF-8 (the layer's writer and readers measure it) and nested at most `max_depth` deep\n(a scalar is 0, `{}` is 1).",
+          "description": "A personal key's value, kept inline in the layer: at most `max_bytes` as JSON indented by\ntwo spaces, in UTF-8 (the form the layer's file holds it in; the layer's writer and\nreaders measure it), and nested at most `max_depth` deep (a scalar is 0, `{}` is 1).",
           "properties": {
             "maxBytes": {
               "format": "uint32",

@@ -4161,7 +4161,7 @@
     },
     "CustomiseValueTooLarge": {
       "additionalProperties": false,
-      "description": "`CUSTOMISE_VALUE_TOO_LARGE` (sub-project 9 Task 46): the value sent for the personal `key` is\n`size` bytes as JSON, more than the `max` its key holds; nothing was written.",
+      "description": "`CUSTOMISE_VALUE_TOO_LARGE` (sub-project 9 Task 46): the value sent for the personal `key` is\n`size` bytes as JSON indented by two spaces, more than the `max` its key holds; nothing was\nwritten.",
       "properties": {
         "key": {
           "type": "string"

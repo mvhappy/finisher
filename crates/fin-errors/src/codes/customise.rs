@@ -136,7 +136,8 @@ impl Details for CustomiseNotProjectSettable {
 }
 
 /// `CUSTOMISE_VALUE_TOO_LARGE` (sub-project 9 Task 46): the value sent for the personal `key` is
-/// `size` bytes as JSON, more than the `max` its key holds; nothing was written.
+/// `size` bytes as JSON indented by two spaces, more than the `max` its key holds; nothing was
+/// written.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct CustomiseValueTooLarge {

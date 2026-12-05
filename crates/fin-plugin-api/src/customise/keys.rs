@@ -44,9 +44,9 @@ pub enum KeyValueType {
     /// A provider for the key's capability: a ref of kind `provider`, or for `generate:<modality>`
     /// a `{provider, model}` pair, since a call names a model from the provider's catalogue (§4.5).
     Provider,
-    /// A personal key's value, kept inline in the layer: at most `max_bytes` as compact JSON in
-    /// UTF-8 (the layer's writer and readers measure it) and nested at most `max_depth` deep
-    /// (a scalar is 0, `{}` is 1).
+    /// A personal key's value, kept inline in the layer: at most `max_bytes` as JSON indented by
+    /// two spaces, in UTF-8 (the form the layer's file holds it in; the layer's writer and
+    /// readers measure it), and nested at most `max_depth` deep (a scalar is 0, `{}` is 1).
     Inline {
         of: InlineKind,
         #[serde(rename = "maxBytes")]
@@ -66,13 +66,15 @@ pub enum InlineKind {
     LanguageTag,
 }
 
-/// The most a personal value holds, as compact JSON in UTF-8: 32 KiB. A person's named
-/// arrangements (sp9 §6.1) are the largest such value: one arrangement is six zones of tab
-/// groups, about 1 KiB as JSON and about 4 KiB with every zone split and thirty surfaces open,
-/// so this holds some thirty ordinary ones or eight of the largest. It is half of what
-/// `customise.get` carries for one value (64 KiB of JSON text), so a value that was accepted
-/// always reads back, and an eighth of the file the `user` layer shares with the server's
-/// other settings (256 KiB).
+/// The most a personal value holds, as JSON indented by two spaces, in UTF-8: 32 KiB. A
+/// person's named arrangements (sp9 §6.1) are the largest such value: one arrangement is six
+/// zones of tab groups, about 2 KiB in that form and about 3.5 KiB with every zone split and
+/// thirty surfaces open, so this holds some fifteen ordinary ones or nine of the largest. The
+/// measure is the stored form because the `user` layer shares one file of at most 256 KiB with
+/// the server's other settings: there a document takes its measured size plus six spaces a
+/// line, at most 2.5 times it, and a language tag its own size, so the two personal keys
+/// together stay under half that file. It is also under what `customise.get` carries for one
+/// value (64 KiB of JSON text), so a value that was accepted always reads back.
 pub const PERSONAL_VALUE_MAX_BYTES: u32 = 32 * 1024;
 
 /// How deep an inline document nests: an arrangement needs about eight levels (names, zones,

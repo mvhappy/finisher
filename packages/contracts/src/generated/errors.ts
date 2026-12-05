@@ -2441,7 +2441,8 @@ export interface CustomiseNotProjectSettable {
 }
 /**
  * `CUSTOMISE_VALUE_TOO_LARGE` (sub-project 9 Task 46): the value sent for the personal `key` is
- * `size` bytes as JSON, more than the `max` its key holds; nothing was written.
+ * `size` bytes as JSON indented by two spaces, more than the `max` its key holds; nothing was
+ * written.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "CustomiseValueTooLarge".

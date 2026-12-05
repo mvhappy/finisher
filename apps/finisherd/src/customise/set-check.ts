@@ -10,6 +10,11 @@
 //   `CUSTOMISE_KEY_UNKNOWN`.
 // - `profiles.active` is a person's `user` or `local` choice (fc §4.7): at `server` it is
 //   `INVALID_REQUEST {field: layer, reason: outsideScope}`, as the readers ignore it there.
+// - A personal key (sub-project 9 plan decision P6: a row the kernel table marks `personal`) is
+//   set at `user` only: `CUSTOMISE_NOT_PROJECT_SETTABLE` at `project`, `INVALID_REQUEST {field:
+//   layer, reason: outsideScope}` at `server` and `local`, as the readers ignore it there. Its
+//   value is inline: checked for its kind and depth (`inline.ts`), then for its size against the
+//   row's cap, `CUSTOMISE_VALUE_TOO_LARGE {key, max, size}`, before anything is written.
 // - A value whose JSON is longer than an answer carries (`CUSTOMISE_VALUE_JSON_MAX`) is
 //   `INVALID_REQUEST {field: value, reason: tooLarge}`: `customise.get` must be able to return it.
 // - A key `managed` locks is `CUSTOMISE_LOCKED`; removing it is allowed (it changes nothing that applies).
@@ -27,6 +32,7 @@ import { ALIAS_KINDS, CAPABILITY_PATTERN } from "@finisher/contracts/customise-k
 import type { AliasKind, KernelKey } from "@finisher/core-types";
 import { finError } from "../errors.ts";
 import { findProfile, splitId } from "./packs.ts";
+import { inlineBytes } from "./inline.ts";
 import { aliasOk, isContentName, refLooksLikePath } from "./refs.ts";
 import type { Snapshot, SnapshotPack } from "./types.ts";
 import { kernelValueProblem, settingProjectProblem, settingValueOk, valueTooLarge } from "./values.ts";
@@ -62,6 +68,7 @@ const NAMES_PREFIX = "names.";
 
 const invalid = (field: string, reason: string, key?: string): FinError => finError("INVALID_REQUEST", `customise.set: ${field} ${reason}${key === undefined ? "" : ` (${key})`}`, { field, reason, ...(key === undefined ? {} : { key }) });
 const unknownKey = (key: string): FinError => finError("CUSTOMISE_KEY_UNKNOWN", `no customisable key ${key}`, { key }, "list the keys with `finisherd customise get`");
+const personalTooLarge = (key: string, max: number, size: number): FinError => finError("CUSTOMISE_VALUE_TOO_LARGE", `the value of ${key} is ${size} bytes as indented JSON, more than the ${max} it holds`, { key, max, size }, "send a smaller value");
 const notProjectSettable = (key: string): FinError => finError("CUSTOMISE_NOT_PROJECT_SETTABLE", `${key} cannot be set for a project`, { key }, "set it on the server or user layer");
 
 /** The kernel row of `key`: its own, or the capability row for `defaults.provider.<capability>`. */
@@ -129,9 +136,14 @@ function checkShape(s: Snapshot, ask: SetAsk, declared: ReadonlyArray<Pick<Snaps
   if (row === undefined) throw unknownKey(key);
   if (locked) throw lockedBy(key);
   if (layer === "project" && !row.projectSettable) throw notProjectSettable(key);
+  if (row.personal === true && layer !== "user") throw layer === "project" ? notProjectSettable(key) : invalid("layer", "outsideScope", key);
   if (!removing) {
     const problem = kernelValueProblem(row, key, value);
     if (problem !== undefined) throw invalid("value", problem, key);
+    if (row.type.shape === "inline") {
+      const size = inlineBytes(value);
+      if (size > row.type.maxBytes) throw personalTooLarge(key, row.type.maxBytes, size);
+    }
   }
   if (key === PROFILES_ACTIVE) {
     if (layer === "server") throw invalid("layer", "outsideScope", key);
