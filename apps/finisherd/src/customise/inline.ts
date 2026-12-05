@@ -31,7 +31,7 @@ const digits = (p: string | undefined, n: number) => sized(p, n, n, /^[0-9]+$/);
 const isX = (p: string | undefined) => p === "x" || p === "X";
 
 /** The longest language tag, in bytes: fin-plugin-api's `LANGUAGE_TAG_MAX_BYTES`, which the row's `maxBytes` carries (pinned by the shared vectors and `customise-refs.test.ts`). */
-export const LANGUAGE_TAG_MAX_BYTES = 64;
+const LANGUAGE_TAG_MAX_BYTES = 64;
 /** RFC 5646's legacy tags that begin with a language, lower-cased: fin-core takes them whole (its `IRREGULAR`, less the `i-` ones). */
 const LEGACY: ReadonlySet<string> = new Set(["en-gb-oed", "sgn-be-fr", "sgn-be-nl", "sgn-ch-de"]);
 /** A variant: 5 to 8 characters, or 4 starting with a digit. */
