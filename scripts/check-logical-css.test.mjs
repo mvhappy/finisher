@@ -61,22 +61,52 @@ test("classes are found wherever a string holds them, each on its own line", () 
   assert.deepEqual(found(text), ["1: pl-2 -> ps-2", "5: left-0 -> start-0", "5: mr-1 -> me-1"]);
 });
 
-test("a style object's physical property is refused; a box's left and right elsewhere are numbers, not layout", () => {
+test("a style is read where one is written: a style attribute, a CSSProperties object, Object.assign and what is set on x.style", () => {
   const text = [
-    "const box = { left: rect.left, right: rect.right };",
-    "const pad = { paddingLeft: 4, borderTopRightRadius: 2 };",
-    'export const A = () => <i style={{ left: box.left, marginRight: 1, textAlign: "right", top: 0, insetInlineStart: 2 }} />;',
+    'const s: CSSProperties = { textAlign: "right", float: "left" };',
+    "const base = { left: 0 } satisfies React.CSSProperties;",
+    "const frame = { left: 0, marginRight: 1 };",
+    "export const A = () => <div style={frame} />;",
+    "Object.assign(el.style, { left: x, right: 0 });",
+    'el.style.setProperty("margin-left", "4px");',
+    'el.style.setProperty("text-align", "left");',
+    'el.style.cssText = "left: 0; text-align: right";',
+    "export const B = () => <i style={{ textAlign: `left`, borderTopRightRadius: 2 }} />;",
+    "export const C = ({ on }) => <i style={on ? { left: 0 } : undefined} />;",
     'el.style.left = "0";',
-    'el.style.insetInlineStart = "0";',
   ].join("\n");
   assert.deepEqual(found(text), [
-    "2: paddingLeft -> paddingInlineStart",
-    "2: borderTopRightRadius -> borderStartEndRadius",
+    '1: textAlign: "right" -> textAlign: "end"',
+    '1: float: "left" -> float: "inline-start"',
+    "2: left -> insetInlineStart",
     "3: left -> insetInlineStart",
     "3: marginRight -> marginInlineEnd",
-    '3: textAlign: "right" -> textAlign: "end"',
-    "4: left -> insetInlineStart",
+    "5: left -> insetInlineStart",
+    "5: right -> insetInlineEnd",
+    "6: margin-left -> margin-inline-start",
+    '7: text-align: "left" -> text-align: "start"',
+    "8: left -> inset-inline-start",
+    "8: text-align: right -> text-align: end",
+    '9: textAlign: "left" -> textAlign: "start"',
+    "9: borderTopRightRadius -> borderStartEndRadius",
+    "10: left -> insetInlineStart",
+    "11: left -> insetInlineStart",
   ]);
+});
+
+test("an object that is no style is not read: a box's numbers, a constant for drawing, what is read from a computed style", () => {
+  const text = [
+    "const box = { left: rect.left, right: rect.right };",
+    "const PAD = { paddingLeft: 12, borderTopRightRadius: 2 };",
+    "const { paddingLeft, paddingRight } = getComputedStyle(el);",
+    "const { left, right } = el.style;",
+    "Object.assign(target, { left: 1 });",
+    'map.setProperty("margin-left", 1);',
+    'const s: CSSProperties = { insetInlineStart: 0, textAlign: "start", nested: { left: 0 } };',
+    'export const A = () => <i style={{ "--tab-left": 1, insetInlineStart: 2, top: 0 }} title={{ left: 0 }} />;',
+    'el.style.insetInlineStart = "0";',
+  ].join("\n");
+  assert.deepEqual(found(text), []);
 });
 
 test("a stylesheet's physical properties and values are refused; custom properties, comments and logical ones pass", () => {
