@@ -166,6 +166,28 @@ fn additive_record_with_an_unknown_member_is_read_only() {
     assert_newer(&sess.writable().unwrap_err(), "additive");
 }
 
+/// A newer record's diff names a change of a kind this build does not know, beside one it does
+/// (a client at 14 meets the `project` entry a schema-15 record carries): the record applies as
+/// any other, and the kind alone does not make the copy partial. A diff is derived data: the
+/// entry is left out ([`fin_core::upgrade::read_diff`]), never refused.
+#[test]
+fn additive_record_whose_diff_names_an_unknown_kind_applies_and_stays_writable() {
+    let mut s = server();
+    let mut sess = pending_support::session(&s);
+    let op = marker(&s, "$m", 1);
+    let item = next_item(&mut s, "n1", vec![op], Some(SCHEMA_VERSION), &[]);
+    let mut v: Value = serde_json::from_str(&item).unwrap();
+    let changes = v["diff"]["changes"].as_array_mut().unwrap();
+    assert_eq!(changes.len(), 1, "the marker's entry: {changes:?}");
+    changes.insert(
+        0,
+        json!({ "kind": "hologram", "id": "x1", "change": "added", "op": 0 }),
+    );
+    assert_eq!(sess.apply(&v.to_string()).unwrap(), s.rev());
+    assert_eq!(sess.project(), &s.head());
+    sess.writable().unwrap();
+}
+
 #[test]
 fn breaking_record_is_newer_format_and_changes_nothing() {
     let mut s = server();
