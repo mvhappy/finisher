@@ -55,7 +55,7 @@ import { JobEngineTag, layerJobEngine } from "./jobs/layer.ts";
 import { LibrariesTag } from "./library/api.ts";
 import { CatalogsTag, layerCatalogs } from "./library/catalog/client.ts";
 import { LibraryServiceTag, libraryWiring } from "./library/layer.ts";
-import { makeMediaCache, MediaCacheTag, releaseAll } from "./media/cache.ts";
+import { makeMediaCache, MediaCacheTag } from "./media/cache.ts";
 import { AnalysesTag, makeAnalyses } from "./analysis/api.ts";
 import { awaitAnalyzerOffer } from "./analysis/choose.ts";
 import { locateOrt } from "./analysis/ort.ts";
@@ -72,6 +72,7 @@ import { pluginWiring } from "./plugins/host/wiring.ts";
 import { SvgChecksTag } from "./media/svg-check.ts";
 import { TemplateChecksTag } from "./media/template-check.ts";
 import { layerProjectRegistry, ProjectRegistry } from "./projects.ts";
+import { registryHooks } from "./registry-hooks.ts";
 import { LookedProjects, retireClosedLooks } from "./jobs/kinds/media.look.ts";
 import { MAX_FRAME } from "./protocol.ts";
 import { claimSocketPath, makeLocalServer, serveRpc } from "./transport.ts";
@@ -195,23 +196,17 @@ export const serve = ({
       // (its `close` stops every worker); `<server-data>/jobs/` is made private. Its events go
       // to the journal (D34).
       // The project registry first: the `media.look` kind reads from it (its engine writes a
-      // job's inputs), and it closes after the job engine. An open project holds the libraries
-      // its assets live in (5D): the library service starts after the engine, so the hook is
-      // bound once it has; a project opened before that holds none.
-      let libraryHold: ((ids: ReadonlyArray<string>) => { release(): void }) | undefined;
+      // job's inputs), and it closes after the job engine. Its hooks are `registry-hooks.ts`'s:
+      // those of services that start after it are bound once each runs (`hooks.late`).
       // The libraries' roots: sandboxed agent sessions read them (plan 7C Decision 6), and so does a
       // confined warm media worker (Decision 19). Bound once the service runs.
       let libraryRoots: () => ReadonlyArray<string> = () => [];
-      let onOpened: ((projectId: string) => void) | undefined; // re-derived reviews (5E Decision 22), bound with the reviews
-      let ingestOpened: ((projectId: string) => void) | undefined; // remote ingest's waiting finishes (Task 7), bound with its wiring
       const looked = new LookedProjects(); // the projects that ran a look: their close retires the warm media workers
-      let retireWarm: ((projectId: string) => void) | undefined; // bound with the engine (retireClosedLooks)
       const pluginRootsChanged = rootsSignal(); // the plugin host's server roots are read again after it (#697)
       const media = mediaWiring(mediaCache, tickets, (m) => logSink("warning", m), realPathNative(serverData), controlStore.db, previewHarness, Context.get(control, AuditTag), () => analyses.cache, credentialOptions?.clock); // proxies, media URLs (6B-1 Tasks 14, 17), vetted originals (6E Task 25)
       media.onPendingFolders(pluginRootsChanged.bump); // a folder pending in the probe ledger is a root at once (#761)
-      const registryContext = yield* Layer.build(
-        layerProjectRegistry(serverData, { ...registry, libraryUse: (ids, projectId) => releaseAll([libraryHold?.(ids), mediaCache.holdProject(projectId), { release: () => retireWarm?.(projectId) }, { release: () => media.onClosed(projectId) }]), onOpened: (id) => (onOpened?.(id), media.onOpened(id), ingestOpened?.(id)), onRebuilt: media.onRebuilt, onCommitted: media.onCommitted, commitGate: media.commitGate, reservedTxId: media.reservedTxId, rootDirs: media.rootDirs, onRootsChanged: pluginRootsChanged.bump }),
-      );
+      const hooks = registryHooks({ media, mediaCache, onRootsChanged: pluginRootsChanged.bump });
+      const registryContext = yield* Layer.build(layerProjectRegistry(serverData, { ...registry, ...hooks.options }));
       const projects = Context.get(registryContext, ProjectRegistry);
       // The code plugins' processes (sp8b Tasks 4, 5): the `plugin` family is registered with
       // the engine's other families (a restart reconciles jobs against them), then bound to it;
@@ -243,7 +238,7 @@ export const serve = ({
         ),
       );
       const engine = Context.get(jobsContext, JobEngineTag);
-      retireWarm = (id) => retireClosedLooks(engine, looked, id, (m) => logSink("warning", m));
+      hooks.late.retireWarm = (id) => retireClosedLooks(engine, looked, id, (m) => logSink("warning", m));
       plugins.bind(engine);
       const caps = engine.workers().caps;
       yield* Effect.logInfo(
@@ -253,14 +248,14 @@ export const serve = ({
         Effect.tryPromise({ try: () => libraries.start(engine), catch: startFailure }),
         (s) => Effect.sync(() => s.close()),
       );
-      libraryHold = (ids) => library.use(ids);
+      hooks.late.libraryHold = (ids) => library.use(ids);
       libraryRoots = () => library.registry.list().map((l) => l.root);
       // The capability cache's pending re-probe of a provisional answer ends with the server.
       const mediaProxy = yield* Effect.acquireRelease(Effect.sync(() => media.start(engine, library, projects)), (m) => Effect.sync(() => (media.stop(), m.capabilities.dispose())));
 
       const audit = Context.get(control, AuditTag);
       const ingest = yield* wireIngest({ serverData, control: controlStore, audit, tickets, devices, clock: credentialOptions?.clock, projectOpen: projects.isOpen, registry: projects, libraryRoots: () => libraryRoots() }); // remote ingest (plan 2026-11-28): sessions, chunk route, finish
-      ingestOpened = ingest.opened;
+      hooks.late.ingestOpened = ingest.opened;
       // Windows: the native pipe listener (Task 11); a client of another user is refused
       // before its first byte and audited.
       // Each project's container SID is allowed on the pipe once its agents get a container.
@@ -480,7 +475,7 @@ export const serve = ({
       });
       onAgentRuntime?.(agentRuntime);
       const started = startAgentReviews({ control: controlStore, projects, audit, journal: diagnostics.journal, core: agentCore, runtime: agentRuntime.runtime, hooks: agentRuntime.hookWiring, jobs: engine, renderHooks: media.renderHooks, ...(agentOptions?.autoMerge === undefined ? {} : { autoMerge: agentOptions.autoMerge }) });
-      onOpened = started.opened;
+      hooks.late.onOpened = started.opened;
       onReviews?.(started);
       // One font layer for the handlers and the plugins, which feed it the packs' catalogs.
       const fontsLayer = layerFonts(serverData, fonts);
