@@ -10,13 +10,12 @@
 - #1114 fixed in branch (merge 3628ca384): AudioToolbox AAC decode depends on caller stack phase; each decoder now runs on its own thread (toolbox_thread.rs); the earlier "UAF fix" reverted (wrong). Close #1114 after landing, citing the land merge.
 - mixDigest pinned for Linux x86_64, macOS arm64, Windows x64 (be5be01e9).
 - Running: t3code child "e child: #823 row 1 Linux" (unit e823-row1b, split per stage, nextest; queued in heavy since 00:56 CET; scratch branch e-823-row1-linux, delete after). One failure so far to triage: lease_store_branch::review_fixes::a_server_writing_only_a_side_branch_still_compacts_it. Post its table on #823.
-- Row 2 first try picked llvmpipe (sandbox refused PCI sysfs). Narrow fix on its own branch e-gpu-pci-row (reviews done, gates running on pc-worker, lands first). Measure build e-823-measure 32e353a67 installed in e-823-run; caps gpu UHD 630 software:false.
-- worker2 iGPU (UHD 630, `sg render -c`) = Linux row 2 GPU-reference host; run worktree ~/.t3/worktrees/finisher/e-823-run (detached 32e353a67), fonts ~/.cache/fin-fonts-e823; row 0 slowest-class host. Harnesses in archive/sp6/.
+- Linux row 2 done (23085): iGPU 1.04x vs >= 1.5x, profiled (CPU/GPU serialized per frame), spec §14 note added; owner question 23086 (rec: hold v1, fix via Task 36 + render-thread pipelining, re-measure on the iGPU host). e-gpu-pci-row (narrow sandbox fix) lands first: gates running on pc-worker.
+- Linux row 6 done (23092): Mac and Windows av1-web decode on Linux, 0 below T5; H.264 n/a on Linux by design. Row 6 complete.
 
 ## Next step
-1. Row 2 running on worker2 (user unit e823-row2, started 02:52 CET: reel x3 then encoder-alone x3; log archive/sp6/6e22t-measure.log, /tmp/e22r/reel.log). Then post by role, update §14 SVT-AV1 provisional figure.
-2. Row 6 remaining: Linux decodes the Mac zip (worker2, reference_render from the tarball). Windows MF AV1 done (22841).
-3. Land e-gpu-pci-row first (review findings fixed, full gates merged with integration), then e-823-macos (merge integration first: branch predates fu-831, no Windows build; Mac: full fin-codecs/fin-workers suites + clippy once on the merged head): full gates on branch+integration, review combined diff, `land submit --lane e --task 823`.
+1. Owner answer on row 2 (23086): apply it to §14 (replace "provisional") and, if (a), add the Linux iGPU re-measure to plan Task 36's acceptance.
+2. Land e-gpu-pci-row first (review findings fixed, full gates merged with integration), then e-823-macos (merge integration first: branch predates fu-831, no Windows build; Mac: full fin-codecs/fin-workers suites + clippy once on the merged head): full gates on branch+integration, review combined diff, `land submit --lane e --task 823`.
 
 ## Blockers/questions
 - Owed, no host/owner: D31-minimum row; row 10 owner uploads + Safari; row 4 VFR/edit-listed owner fixtures; row 11 CI; Linux row 8 SMB.
