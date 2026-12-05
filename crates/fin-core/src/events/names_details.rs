@@ -50,6 +50,7 @@ const A_L: &[&str] = &[
     "approvalPolicy",
     "approvalsReviewer",
     "archived",
+    "args",
     "arrayHeight",
     "arrayWidth",
     "artifact",
