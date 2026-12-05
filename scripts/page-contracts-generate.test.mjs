@@ -11,6 +11,7 @@ import { typeOf } from "../packages/contracts/scripts/page/emit-type.mjs";
 import { sliceDeclarations, sliceRules } from "../packages/contracts/scripts/page/rule-source.mjs";
 import { stored } from "../packages/contracts/src/generated/schemas.ts";
 import { EmptyObject, kept, KEPT_TYPED } from "../packages/contracts/src/kept.ts";
+import { strictStruct } from "../packages/contracts/src/strict.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 // effect is the contracts' dependency, not the root's: the same module the generator loads.
@@ -58,6 +59,12 @@ test("what the page sends keeps undefined where JSON leaves the key out: an opti
   assert.equal(typeOf(S.Record(S.String, S.UndefinedOr(S.Number)), "x", sent), lines("{", "  readonly [key: string]: number | undefined;", "}"));
   // Under the optional member, a list's element and a required member are null again.
   assert.equal(typeOf(S.Struct({ o: S.optional(S.Struct({ r: S.UndefinedOr(S.String), l: S.Array(S.UndefinedOr(S.String)) })) }), "x", sent), lines("{", "  readonly o?: | {", "      readonly r: string | null;", "      readonly l: ReadonlyArray<string | null>;", "    }", "  | undefined;", "}"));
+});
+
+test("a struct that refuses other keys (strictStruct) is sent as its struct, alone and as a union's member", () => {
+  const sent = { sent: true };
+  assert.equal(typeOf(strictStruct({ a: S.String, b: S.optional(S.Number) }), "x", sent), lines("{", "  readonly a: string;", "  readonly b?: number | undefined;", "}"));
+  assert.equal(typeOf(S.Union([strictStruct({ a: S.String }), strictStruct({ b: S.String })]), "x", sent), lines("| {", "    readonly a: string;", "  }", "| {", "    readonly b: string;", "  }"));
 });
 
 test("a number is `number` whether or not a check holds it finite (#1246)", () => {
@@ -199,6 +206,16 @@ test("a bigint literal and a unique symbol are the text the codec sends, and ref
   // `kept` refuses a symbol-named member itself; a check that carries the annotation by hand reaches the emitter's own refusal.
   const byHand = S.Any.check(S.makeFilter(() => true, { [KEPT_TYPED]: S.Struct({ [Symbol.for("k")]: S.String }) }));
   refused(S.Struct({ v: byHand }), "a member named by a symbol at fixture.rpc payload.v");
+});
+
+test("a struct that refuses other keys is refused in what the page receives: the codec's null is not written inside it", () => {
+  refused(S.Struct({ v: strictStruct({ a: S.optional(S.String) }) }), "a struct that refuses other keys (strictStruct) in what the page receives at fixture.rpc payload.v");
+});
+
+test("inside a struct that refuses other keys, an undefined that JSON cannot leave out is refused: the server reads no null there", () => {
+  const where = "undefined where JSON cannot leave it out, in a struct that refuses other keys at x";
+  assert.throws(() => typeOf(strictStruct({ a: S.UndefinedOr(S.String) }), "x", { sent: true }), { message: `PAGE_TYPE_UNSUPPORTED ${where}.a|1` });
+  assert.throws(() => typeOf(strictStruct({ l: S.Array(S.UndefinedOr(S.String)) }), "x", { sent: true }), { message: `PAGE_TYPE_UNSUPPORTED ${where}.l[]|1` });
 });
 
 test("a recursive schema is refused, not followed for ever", () => {

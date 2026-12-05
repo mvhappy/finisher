@@ -17,6 +17,7 @@ import { typeOf } from "../packages/contracts/scripts/page/emit-type.mjs";
 import { FinError } from "../packages/contracts/src/errors.ts";
 import { stored } from "../packages/contracts/src/generated/schemas.ts";
 import { kept } from "../packages/contracts/src/kept.ts";
+import { strictStruct } from "../packages/contracts/src/strict.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 // effect is the contracts' dependency, not the root's: the same module the generator and the server load.
@@ -122,6 +123,8 @@ const SENT = [
   // Where JSON cannot leave it out, the page sends null and the server reads undefined.
   { name: "a required member that may be undefined is sent as null", schema: S.Struct({ a: S.UndefinedOr(S.String) }), value: { a: null }, line: '{"a":null}', read: { a: undefined } },
   { name: "a list element that may be undefined is sent as null", schema: S.Array(S.UndefinedOr(S.String)), value: [null, "x"], line: '[null,"x"]', read: [undefined, "x"] },
+  // A struct that refuses other keys reads any value unchanged: no codec rule runs inside it, and JSON leaves the undefined member out.
+  { name: "a strict struct's optional member the page sets to undefined", schema: strictStruct({ a: S.optional(S.String), b: S.String }), value: { a: undefined, b: "x" }, line: '{"b":"x"}', read: { b: "x" } },
   { name: "a bigint is sent as its digits", schema: S.Struct({ n: S.BigInt }), value: { n: "12" }, line: '{"n":"12"}', read: { n: 12n } },
 ].map((row) => typed(row, "fixture.rpc payload", { sent: true }));
 

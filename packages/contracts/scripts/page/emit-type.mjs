@@ -28,9 +28,14 @@
 // the model exports (`modelTypes`). A schema that has a shape of its own and carries the marker (a
 // stored key) is written by its shape.
 //
+// A struct that refuses other keys (`strictStruct`, src/strict.ts) is any value to the codec, read
+// unchanged into the struct, so no codec rule runs inside it: the page sends the struct as JSON
+// writes it. It is written by its own members, in a payload only; an `undefined` there that JSON
+// cannot leave out has no text the server reads, and is refused.
+//
 // What has no JSON form, or no finite text, is refused by name and place and never approximated:
 // PAGE_TYPE_UNSUPPORTED <what> at <where>.
-import { Schema } from "effect";
+import { Schema, SchemaTransformation } from "effect";
 import { KEPT_TYPED } from "../../src/kept.ts";
 
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
@@ -44,6 +49,8 @@ const nest = (text) => text.replaceAll("\n", "\n  ");
 
 /** How the codec turns a number into JSON: the transformation of the link it hangs on a number no check holds finite. */
 const NUMBER_TO_JSON = Schema.toCodecJson(Schema.Number).ast.encoding.at(-1).transformation;
+/** The link that changes no value: what `strictStruct` reads any value through. */
+const UNCHANGED = SchemaTransformation.passthrough();
 /** Whether `ast` is the codec's "any JSON value", where it sends what it is given. */
 const isJson = (ast) => ast._tag === "Declaration" && ast.annotations?.representation?.id === "effect/schema/Json";
 
@@ -133,6 +140,11 @@ function emit(ast, where, options, absent = false, tight = false) {
     if (ast._tag === "Unknown" && isJson(link.to)) return "unknown";
     if (ast._tag === "Declaration" && isJson(link.to)) refuse("a declared type with no encoding", where);
     if (ast._tag === "ObjectKeyword") refuse("ObjectKeyword", where);
+    // A struct read unchanged from any value: the wire carries the struct itself, with no codec rule inside.
+    if (ast._tag === "Objects" && link.transformation === UNCHANGED && link.to._tag === "Any" && keptTyped(link.to) === undefined) {
+      if (!options.sent) refuse("a struct that refuses other keys (strictStruct) in what the page receives", where);
+      return objects(ast, where, { ...options, strict: true });
+    }
     return emit(link.to, where, options, absent, tight);
   }
   // Under a kept value no encoding is followed, but a stored record is one by its encoding, and keeps its name.
@@ -150,6 +162,7 @@ function emit(ast, where, options, absent = false, tight = false) {
     case "Null":
       return "null";
     case "Undefined":
+      if (options.strict && !absent) refuse("undefined where JSON cannot leave it out, in a struct that refuses other keys", where);
       return absent ? "undefined" : "null";
     case "Never":
       return "never";

@@ -1031,12 +1031,69 @@ export interface RpcPayloads {
     readonly projectId: string;
     readonly branch: string;
   };
-  "plugin.ui.actions": unknown;
-  "plugin.ui.card": unknown;
-  "plugin.ui.act": unknown;
-  "plugin.ui.confirm": unknown;
-  "plugin.ui.edit.set": unknown;
-  "plugin.ui.edit.list": unknown;
+  "plugin.ui.actions": {
+    readonly projectId: string;
+    readonly branch?: string | undefined;
+    readonly plugin: string;
+    readonly clientContext?: | {
+        readonly timeline?: string;
+        readonly selection?: ReadonlyArray<{
+          readonly kind: "item" | "track" | "asset" | "marker" | "transition";
+          readonly id: string;
+        }>;
+        readonly playhead?: string;
+        readonly visible?: {
+          readonly from: string;
+          readonly to: string;
+        };
+        readonly branch?: string;
+        readonly rev?: number;
+      }
+    | undefined;
+  };
+  "plugin.ui.card": {
+    readonly projectId: string;
+    readonly branch?: string | undefined;
+    readonly job: string;
+    readonly clientContext?: | {
+        readonly timeline?: string;
+        readonly selection?: ReadonlyArray<{
+          readonly kind: "item" | "track" | "asset" | "marker" | "transition";
+          readonly id: string;
+        }>;
+        readonly playhead?: string;
+        readonly visible?: {
+          readonly from: string;
+          readonly to: string;
+        };
+        readonly branch?: string;
+        readonly rev?: number;
+      }
+    | undefined;
+  };
+  "plugin.ui.act": {
+    readonly actionRef: string;
+    readonly inputs?: | {
+        readonly [key: string]: unknown;
+      }
+    | undefined;
+  };
+  "plugin.ui.confirm": | {
+      readonly actionRef: string;
+      readonly token: string;
+    }
+  | {
+      readonly instance: string;
+      readonly token: string;
+    };
+  "plugin.ui.edit.set": {
+    readonly projectId: string;
+    readonly plugin: string;
+    readonly allow: boolean;
+  };
+  "plugin.ui.edit.list": {
+    readonly projectId: string;
+  };
   "registry.list": Record<string, never>;
   "registry.status": {
     readonly id: string;
@@ -1132,7 +1189,34 @@ export interface RpcPayloads {
   "plugin.commands": {
     readonly projectId?: string;
   };
-  "plugin.command.run": unknown;
+  "plugin.command.run": {
+    readonly projectId: string;
+    readonly branch?: string | undefined;
+    readonly name: string;
+    readonly args?: unknown | undefined;
+    readonly dryRun?: boolean | undefined;
+    readonly seenRev?: number | undefined;
+    readonly seenGeneration?: | {
+        readonly incarnation: string;
+        readonly n: number;
+      }
+    | undefined;
+    readonly clientContext?: | {
+        readonly timeline?: string;
+        readonly selection?: ReadonlyArray<{
+          readonly kind: "item" | "track" | "asset" | "marker" | "transition";
+          readonly id: string;
+        }>;
+        readonly playhead?: string;
+        readonly visible?: {
+          readonly from: string;
+          readonly to: string;
+        };
+        readonly branch?: string;
+        readonly rev?: number;
+      }
+    | undefined;
+  };
   "plugin.project.set": {
     readonly projectId: string;
     readonly id: string;
