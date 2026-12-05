@@ -20,7 +20,8 @@
 //   principal placed by number and record type (the compatibility UUIDs, the user's own
 //   `GeneratedUID`, else `dsmemberutil getid -X`; any other is someone else), Linux `getfacl -n`
 //   (named entries and the owning group, masked to their effective rights; `default:` entries
-//   only shape new files). Without `getfacl`, a path `ls` marks with an ACL (`+`) is refused.
+//   only shape new files; on a sticky folder write is dropped, as the mode check exempts it).
+//   Without `getfacl`, a path `ls` marks with an ACL (`+`) is refused.
 // A link's own mode means nothing; its owner and ACL are checked. Admins are trusted (spec 7
 // §25.4): any admin account can replace a CLI in an admin-writable folder.
 import { posix } from "node:path";

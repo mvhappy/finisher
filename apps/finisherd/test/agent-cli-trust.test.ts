@@ -251,6 +251,20 @@ describe("the host's runs (retryingExec)", () => {
     }
   });
 
+  test("Linux: getfacl's write on a sticky folder is the mode check's exemption, elsewhere it refuses (#228)", () => {
+    // GitHub's ubuntu runner has getfacl: `/tmp` (1777, root's) lists `group::rwx`, group 0.
+    const facl = hostTrust("linux", 1000, (cmd) => (cmd === "getfacl" ? "user::rwx\ngroup::rwx\nuser:1001:rwx\nmask::rwx\nother::rwx\n" : undefined));
+    const dir = (mode: number, ino: number): TrustStat => ({ uid: 0, gid: 0, mode, dev: 1, ino, isDirectory: () => true, isSymbolicLink: () => false });
+    const writes = (e: readonly { perms: readonly string[] }[] | undefined) => e!.filter((x) => x.perms.includes("write")).length;
+    expect(writes(facl.acl!("/tmp", dir(0o41777, 80)))).toBe(0);
+    expect(facl.acl!("/tmp", dir(0o41777, 80))).toMatchObject([{ kind: "group", id: 0, perms: ["read", "execute"] }, { kind: "user", id: 1001 }]);
+    // Not sticky: the same grants refuse.
+    expect(writes(facl.acl!("/srv/shared", dir(0o40775, 81)))).toBe(2);
+    // A file never is a sticky folder.
+    const file: TrustStat = { uid: 0, gid: 0, mode: 0o101775, dev: 1, ino: 82, isDirectory: () => false, isSymbolicLink: () => false };
+    expect(writes(facl.acl!("/srv/f", file))).toBe(2);
+  });
+
   test("Linux: a getfacl that failed but exists refuses; only a missing one falls back to ls", () => {
     const st: TrustStat = { uid: 1000, gid: 0, mode: 0o1777, dev: 1, ino: 2, ctimeMs: 3, isDirectory: () => true, isSymbolicLink: () => false };
     const ran: string[] = [];
