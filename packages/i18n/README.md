@@ -35,7 +35,7 @@ import { shippedI18n } from "@finisher/i18n";
 import { formatters } from "@finisher/i18n/core";
 
 const i18n = shippedI18n({ onProblem }); // once, where the app starts
-i18n.t("selection.count", { count: 3 }); // "3 items selected"; the key and its arguments are typed
+i18n.t("selection.count", { count: 3 }); // "3 items selected" for a key so declared; the key and its arguments are typed
 await i18n.setLocale(navigator.languages); // first with a catalogue, else English; loads on demand
 i18n.subscribe(listener); // with getSnapshot(): the pair useSyncExternalStore takes
 const { locale, direction } = i18n.getSnapshot();
@@ -70,6 +70,17 @@ namespace is null for first-party messages.
 English while running and are never stored. `setLocale("en-XA")` shows one;
 `availableLocales({ pseudo: true })` lists them for a developer's picker. Their numbers and dates
 are English.
+
+## The gate
+
+`scripts/check-i18n.mjs` (in `pnpm gates`, and in its fast set) holds the rules; its header lists
+them. In the client, the desktop app and the design system it refuses a literal where a person
+reads it and a message joined from pieces. It refuses a key that is used but not in `messages/en/`,
+a key there that no product source names, and arguments that are not the message's. It reads every
+file under `messages/`: a translation is named after a language, each message parses, has a key of
+the source language and takes that message's arguments. An error code of
+`packages/contracts/errors.json` has its words, `error.<CODE>.message` and `error.<CODE>.fix`, or
+its line in `scripts/i18n-error-ledger.json`.
 
 ## Tests
 

@@ -1,0 +1,273 @@
+// check-i18n.mjs, the source rules: literals, joined messages, keys and their arguments. The
+// catalogue files and the error ledger are scripts/i18n/catalogue.test.mjs.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { violations } from "./check-i18n.mjs";
+import { runGate } from "./gate-helpers.mjs";
+import { tree } from "./i18n/fixture.mjs";
+
+const A = "apps/client/src/a.tsx";
+/** The gate's findings for a tree (not the closing lines that say what to do instead). */
+const findings = (files, options) => violations(tree(files, options)).filter((line) => !/^I18N_[A-Z_]+: /.test(line));
+/** The findings of one client component, without its path. */
+const inComponent = (...lines) => findings({ [A]: `${lines.join("\n")}\n` }).map((line) => line.replace(`${A}:`, ""));
+
+test("a tree that shows only messages passes", () => {
+  assert.deepEqual(findings({ [A]: 'export const A = ({ t }) => <p title={t("export.title")}>{t("clips.count", { count: 2 })}</p>;\n' }), []);
+});
+
+// --- literals
+
+test("text in JSX is refused, on the line it is written", () => {
+  assert.deepEqual(inComponent("export const A = () => (", "  <p>", "    Save changes", "  </p>", ");"), ['3: I18N_LITERAL: "Save changes" in JSX text']);
+});
+
+test("a string a JSX expression renders is refused, in either branch of a condition and in a template", () => {
+  assert.deepEqual(inComponent('export const A = ({ open, n, t }) => <p>{open ? "Close" : t("export.title")}{open && "3 clips"}{`${n} left`}</p>;'), [
+    '1: I18N_LITERAL: "Close" in a JSX expression',
+    '1: I18N_LITERAL: "3 clips" in a JSX expression',
+    '1: I18N_LITERAL: "${…} left" in a JSX expression',
+  ]);
+});
+
+test("a literal in an attribute a person reads is refused, however short", () => {
+  assert.deepEqual(
+    inComponent(
+      "export const A = ({ busy }) => (",
+      '  <img title="Poster" alt="poster" aria-label="Poster of the clip">',
+      '  <Field placeholder="search" label="Name" closeLabel="close" tooltip="undo" aria-roledescription={busy ? "busy" : "clip"} /></img>',
+      ");",
+    ),
+    [
+      '2: I18N_LITERAL: "Poster" in the attribute title',
+      '2: I18N_LITERAL: "poster" in the attribute alt',
+      '2: I18N_LITERAL: "Poster of the clip" in the attribute aria-label',
+      '3: I18N_LITERAL: "search" in the attribute placeholder',
+      '3: I18N_LITERAL: "Name" in the attribute label',
+      '3: I18N_LITERAL: "close" in the attribute closeLabel',
+      '3: I18N_LITERAL: "undo" in the attribute tooltip',
+      '3: I18N_LITERAL: "busy" in the attribute aria-roledescription',
+      '3: I18N_LITERAL: "clip" in the attribute aria-roledescription',
+    ],
+  );
+});
+
+test("any other attribute is refused when its literal reads as words: a capital then small letters, or a space between words", () => {
+  assert.deepEqual(inComponent('export const A = () => <Viewer play="Play" summary="3 changes made" muted={`sound off`} />;'), [
+    '1: I18N_LITERAL: "Play" in the attribute play',
+    '1: I18N_LITERAL: "3 changes made" in the attribute summary',
+    '1: I18N_LITERAL: "sound off" in the attribute muted',
+  ]);
+});
+
+test("a literal that names a thing to the program passes: a variant, a type, an address, an icon", () => {
+  assert.deepEqual(inComponent('export const A = () => <Button variant="primary" type="button" href="/docs/Install" name="arrowLeft" dir="ltr" target="_blank" method="POST" zone="UTC" codec="H264" />;'), []);
+});
+
+test("an empty string and punctuation alone are not words", () => {
+  assert.deepEqual(inComponent('export const A = ({ a, b }) => <p title="">{a}{" "}<img alt="" /> · {b}</p>;'), []);
+});
+
+test("a literal in a property that names text is refused, a default in a parameter list included", () => {
+  assert.deepEqual(
+    inComponent(
+      'export const PANES = [{ id: "Media", title: "Media", icon: "film" }];',
+      'export function Close({ closeLabel = "Close", size = "Small" }: Props) { return null; }',
+      'const item = { label: on ? "pause" : "play", description: `Plays it`, tooltip: "t" };',
+      'type Fixed = { label: "File" };',
+    ),
+    [
+      '1: I18N_LITERAL: "Media" in the property title',
+      '2: I18N_LITERAL: "Close" in the property closeLabel',
+      '3: I18N_LITERAL: "pause" in the property label',
+      '3: I18N_LITERAL: "play" in the property label',
+      '3: I18N_LITERAL: "Plays it" in the property description',
+      '3: I18N_LITERAL: "t" in the property tooltip',
+    ],
+  );
+});
+
+test("text assigned to the page is refused", () => {
+  assert.deepEqual(inComponent('document.title = "Export";', 'el.textContent = "Done";', 'el.ariaLabel = "Close";', 'el.id = "Main";'), [
+    '1: I18N_LITERAL: "Export" assigned to title',
+    '2: I18N_LITERAL: "Done" assigned to textContent',
+    '3: I18N_LITERAL: "Close" assigned to ariaLabel',
+  ]);
+});
+
+test("the desktop app's menus, dialogs and notifications take no literal", () => {
+  const main = [
+    'const menu = Menu.buildFromTemplate([{ label: "Quit", role: "quit", accelerator: "CmdOrCtrl+Q" }, new MenuItem({ sublabel: "Recent" })]);',
+    'await dialog.showMessageBox(win, { type: "warning", message: "Delete it?", detail: "It cannot be undone.", buttons: ["Delete", "Cancel"] });',
+    'await dialog.showOpenDialog({ buttonLabel: "Import", properties: ["openFile"], filters: [{ name: "Movies", extensions: ["mkv"] }] });',
+    'dialog.showErrorBox("The server stopped", "Start it again.");',
+    'new Notification({ title: "Export done", body: "clip.mp4", urgency: "low" }).show();',
+    'tray.setToolTip("Editor");',
+    'log.info({ message: "Menu built", name: "Main" });',
+  ].join("\n");
+  const out = findings({ "apps/desktop/src/main/menu.ts": `${main}\n` }).map((line) => line.replace("apps/desktop/src/main/menu.ts:", ""));
+  assert.deepEqual(out, [
+    '1: I18N_LITERAL: "Quit" in the property label',
+    '1: I18N_LITERAL: "Recent" in the property sublabel',
+    '2: I18N_LITERAL: "Delete it?" in the property message',
+    '2: I18N_LITERAL: "It cannot be undone." in the property detail',
+    '2: I18N_LITERAL: "Delete" in the property buttons',
+    '2: I18N_LITERAL: "Cancel" in the property buttons',
+    '3: I18N_LITERAL: "Import" in the property buttonLabel',
+    '3: I18N_LITERAL: "Movies" in the property name',
+    '4: I18N_LITERAL: "The server stopped" given to showErrorBox',
+    '4: I18N_LITERAL: "Start it again." given to showErrorBox',
+    '5: I18N_LITERAL: "Export done" in the property title',
+    '5: I18N_LITERAL: "clip.mp4" in the property body',
+    '6: I18N_LITERAL: "Editor" given to setToolTip',
+  ]);
+});
+
+test("only the source of the client, the desktop app and the design system is read for literals", () => {
+  const page = 'export const A = () => <p title="Pair">Pair this device</p>;\n';
+  assert.deepEqual(findings({ "apps/client/vite.config.ts": 'export default { title: "Dev server" };\n', "apps/finisherd/src/http/pair.tsx": page, "packages/preview/src/a.tsx": page, "packages/client-core/src/a.tsx": page, "packages/ui/src/components/A.tsx": page, "apps/desktop/src/a.tsx": page }), [
+    'apps/desktop/src/a.tsx:1: I18N_LITERAL: "Pair" in the attribute title',
+    'apps/desktop/src/a.tsx:1: I18N_LITERAL: "Pair this device" in JSX text',
+    'packages/ui/src/components/A.tsx:1: I18N_LITERAL: "Pair" in the attribute title',
+    'packages/ui/src/components/A.tsx:1: I18N_LITERAL: "Pair this device" in JSX text',
+  ]);
+});
+
+// --- escapes
+
+test("escape: a test file may hold any literal", () => {
+  const text = 'render(<Button label="Save">Save</Button>);\nexpect(t("no.such.key")).toBe("x");\n';
+  assert.deepEqual(findings({ "apps/client/src/a.test.tsx": text, "apps/client/e2e/home.spec.ts": 'const o = { label: "Home" };\n', "packages/ui/test/support/x.tsx": text }), []);
+});
+
+test("escape: data-* attributes are for the program", () => {
+  assert.deepEqual(inComponent('export const A = () => <div data-testid="Save button" data-state="Open" />;'), []);
+});
+
+test("escape: a key is not a literal where a message is asked for", () => {
+  assert.deepEqual(inComponent('export const A = ({ t }) => <p title={t("export.title")} aria-label={i18n.t("export.title")}>{t("export.title")}</p>;', 'const item = { label: t("export.title") };'), []);
+});
+
+test("escape: class names", () => {
+  assert.deepEqual(inComponent('export const A = () => <div className="Card flex gap-1" class="Card wide" />;'), []);
+});
+
+test("escape: ARIA states and references are tokens and ids", () => {
+  assert.deepEqual(inComponent('export const A = () => <div aria-hidden="true" aria-live="polite" aria-labelledby="Title heading" aria-current="Page" />;'), []);
+});
+
+test("escape: what only the browser or React reads (key, rel, style, an SVG's geometry)", () => {
+  assert.deepEqual(inComponent('export const A = () => <a key="Home" rel="noopener noreferrer"><svg viewBox="0 0 20 20" preserveAspectRatio="xMidYMid meet"><path d="M3 4 L5 6" transform="rotate(45 10 10)" points="1 2" /></svg></a>;'), []);
+});
+
+test("escape: a product's own name is written the same in every language, alone", () => {
+  assert.deepEqual(inComponent('export const A = () => <a title="Finisher" aria-label="OpenAI">Finisher</a>;', 'const brand = { title: "Claude" };', 'export const B = () => <b title="Open Finisher">Finisher is open</b>;'), [
+    '3: I18N_LITERAL: "Open Finisher" in the attribute title',
+    '3: I18N_LITERAL: "Finisher is open" in JSX text',
+  ]);
+});
+
+// --- joined messages
+
+test("a message joined to anything with + or a template, or by joining a list, is refused", () => {
+  assert.deepEqual(
+    inComponent(
+      'const a = t("export.title") + ": " + name;',
+      'const b = `${t("export.title")} ${count}`;',
+      'const c = [t("export.title"), i18n.t("export.title")].join(", ");',
+      'const d = (ok ? t("export.title") : name) + "!";',
+      'const e = tPlugin("ns", "title") + suffix;',
+    ),
+    ["1: I18N_JOINED: a message joined with +", "2: I18N_JOINED: a message inside a template", "3: I18N_JOINED: messages joined as a list", "4: I18N_JOINED: a message joined with +", "5: I18N_JOINED: a message joined with +"],
+  );
+});
+
+test("a message alone, sums and templates without a message pass", () => {
+  assert.deepEqual(inComponent('const a = t("export.title");', "const b = `${t(\"export.title\")}`;", "const c = width + gap;", "const d = `${id}-${n}`;", 'const e = [a, b].join(" ");'), []);
+});
+
+test("messages side by side in one element, or a message beside text, are a joined sentence", () => {
+  assert.deepEqual(
+    inComponent(
+      'export const A = ({ t }) => <p>{t("export.title")} {t("clips.count", { count: 1 })}</p>;',
+      'export const B = ({ t }) => <label>{t("export.title")}:</label>;',
+      'export const C = ({ t, icon }) => <button>{icon}{t("export.title")}<kbd>{t("export.title")}</kbd></button>;',
+    ),
+    ["1: I18N_JOINED: messages side by side in one element", "2: I18N_JOINED: a message beside text in one element"],
+  );
+});
+
+// --- keys
+
+test("a key that is used but absent from the catalogue is refused, where it is used", () => {
+  assert.deepEqual(findings({ "packages/client-core/src/status.ts": 'export const s = (i18n) => i18n.t("export.titel");\n', [A]: 'export const A = ({ t }) => <p>{t?.("clips.none")}</p>;\n' }), [
+    'apps/client/src/a.tsx:1: I18N_KEY_MISSING: "clips.none" is not in the catalogue',
+    'packages/client-core/src/status.ts:1: I18N_KEY_MISSING: "export.titel" is not in the catalogue',
+  ]);
+});
+
+test("a plugin's key is its own catalogue's, not this one's", () => {
+  assert.deepEqual(inComponent('const a = tPlugin("@acme/looks", "pane.title");'), []);
+});
+
+test("a key that is present but unused is refused, where it is declared", () => {
+  assert.deepEqual(findings({}, { uses: ["export.title", "clips.moved"] }), ['packages/i18n/messages/en/core.json:6: I18N_KEY_UNUSED: "clips.count" is used nowhere']);
+});
+
+test("a key counts as used when product source writes it whole: in a call or in a table, never in a test", () => {
+  const files = {
+    [A]: 'export const A = ({ t }) => <p>{t("export.title")}</p>;\n',
+    "apps/desktop/src/main/menu.ts": 'export const ITEMS = [{ id: "moved", key: "clips.moved" }];\n',
+    "apps/client/src/a.test.tsx": 'expect(t("clips.count", { count: 1 })).toBe("1 clip");\n',
+  };
+  assert.deepEqual(findings(files, { uses: [] }), ['packages/i18n/messages/en/core.json:6: I18N_KEY_UNUSED: "clips.count" is used nowhere']);
+});
+
+test("arguments that differ from the message's are refused: missing, extra or misnamed", () => {
+  assert.deepEqual(
+    inComponent(
+      'const a = t("clips.count");',
+      'const b = t("export.title", { count: 1 });',
+      'const c = t("clips.moved", { who, count, to });',
+      'const d = t("clips.moved", { who, "count": 2 });',
+    ),
+    [
+      '1: I18N_ARGUMENTS: "clips.count" takes { count }, given none',
+      '2: I18N_ARGUMENTS: "export.title" takes none, given { count }',
+      '3: I18N_ARGUMENTS: "clips.moved" takes { count, track, who }, given { count, to, who }',
+      '4: I18N_ARGUMENTS: "clips.moved" takes { count, track, who }, given { count, who }',
+    ],
+  );
+});
+
+test("the declared arguments pass in any order, and what the gate cannot read is left to the type checker", () => {
+  assert.deepEqual(inComponent('const a = t("clips.moved", { track, who: name, count: n });', 'const b = t("clips.moved", values);', 'const c = t("clips.moved", { ...rest, who });', "const d = t(key);"), []);
+});
+
+// --- the gate as it is run
+
+test("a failing gate names the file, the line and the rule, then says once what to do instead", () => {
+  const root = tree({ [A]: 'export const A = () => (\n  <p>\n    Save <b title="Now">now</b>\n  </p>\n);\n' });
+  const gate = runGate("./check-i18n.mjs", ["--root", root]);
+  assert.equal(gate.code, 1);
+  assert.equal(
+    gate.out,
+    [
+      'apps/client/src/a.tsx:3: I18N_LITERAL: "Save" in JSX text',
+      'apps/client/src/a.tsx:3: I18N_LITERAL: "Now" in the attribute title',
+      'apps/client/src/a.tsx:3: I18N_LITERAL: "now" in JSX text',
+      'I18N_LITERAL: a person reads this, so it is a message: add a key with a description to packages/i18n/messages/en/<area>.json, run `pnpm regen`, and show it with t("<key>").',
+      "",
+    ].join("\n"),
+  );
+});
+
+test("a passing gate says nothing", () => {
+  assert.deepEqual(runGate("./check-i18n.mjs", ["--root", tree()]), { code: 0, out: "" });
+});
+
+test("a file that does not parse fails the gate by name", () => {
+  const out = findings({ [A]: "export const A = () => <p>;\n" });
+  assert.equal(out.length, 1);
+  assert.match(out[0], /^apps\/client\/src\/a\.tsx:\d+: I18N_PARSE: /);
+});

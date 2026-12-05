@@ -61,3 +61,24 @@ export function textOf(node) {
   if (node?.type === "TemplateLiteral" && node.expressions.length === 0) return node.quasis[0].value.cooked ?? node.quasis[0].value.raw;
   return undefined;
 }
+
+/** What a call or a `new` calls by its last name (`t`, `i18n.t`, `dialog?.showErrorBox`); undefined for anything else. */
+export function calleeName(node) {
+  if (node.type !== "CallExpression" && node.type !== "OptionalCallExpression" && node.type !== "NewExpression") return undefined;
+  const callee = unwrap(node.callee);
+  if (callee.type === "Identifier") return callee.name;
+  if (callee.type === "MemberExpression" || callee.type === "OptionalMemberExpression") return nameOf(callee.property, callee.computed);
+  return undefined;
+}
+
+/** How a first-party message is asked for, and a plugin's. */
+const MESSAGE_CALLS = new Set(["t", "tPlugin"]);
+
+/** Whether `node`'s value is a message: a call that asks for one, or a choice that may yield one. */
+export function yieldsMessage(node) {
+  const at = unwrap(node);
+  if (at === null || at === undefined) return false;
+  if (at.type === "ConditionalExpression") return yieldsMessage(at.consequent) || yieldsMessage(at.alternate);
+  if (at.type === "LogicalExpression") return yieldsMessage(at.left) || yieldsMessage(at.right);
+  return at.type !== "NewExpression" && MESSAGE_CALLS.has(calleeName(at));
+}
