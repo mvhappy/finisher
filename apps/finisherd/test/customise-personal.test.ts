@@ -81,7 +81,7 @@ describe("customise.set: personal keys", () => {
   /** The chain in front of the wired handler; client 1 is `who`. `origin`: its peer process is an agent session's. */
   function chained(who: Principal, over: { origin?: { session: string }; policies?: ReadonlyArray<PolicyRule> } = {}) {
     const c = chainHarness({ 1: who }, { projects: chainProjects(), ...(over.policies === undefined ? {} : { policies: over.policies }) }, ({ audit }) =>
-      rpcHandlers({ customise: { sources: rig.sources, writer: rig.writer }, guard: (_t: string, e: unknown) => e, principalOf: (o: object) => chainOf(o)!.principal, audit } as never),
+      rpcHandlers({ customise: { sources: rig.sources, writer: rig.writer, log: (m: string) => void rig.logged.push(m) }, guard: (_t: string, e: unknown) => e, principalOf: (o: object) => chainOf(o)!.principal, audit } as never),
     );
     if (over.origin !== undefined) {
       const origin = over.origin;
@@ -410,6 +410,22 @@ describe("customise.set: personal keys", () => {
       expect([e.code, e.details]).toEqual(["SETTINGS_WRITE_FAILED", { file: settings(), cause: "EACCES" }]);
     });
 
+    test("what_is_withheld_from_the_caller_is_written_to_the_servers_log_and_never_the_value", async () => {
+      // The owner diagnoses from the log what the caller was not told: the code, the key, who asked, and the refusal as it was made.
+      writeFileSync(settings(), `{"privacy": s3cret-in-the-file}`);
+      const c = chained(device());
+      const e = await c.refused({ layer: "user", key: "ui.arrangements", value: { Edit: "v4lue-of-the-write" } });
+      expect(e.message).toBe("the server's settings file cannot be updated as it stands");
+      expect(rig.logged).toHaveLength(1);
+      const line = rig.logged[0]!;
+      expect(line.startsWith(`finisherd: customise.set: device ${paired.id} was not told why "ui.arrangements" was not set: SETTINGS_INVALID {"message":"${settings()} cannot be updated: it is not valid JSON`)).toBe(true);
+      expect(line).not.toContain("v4lue-of-the-write");
+      expect(line).not.toContain("\n");
+      // A refusal the caller is told whole is not withheld, so it is not logged.
+      await c.refused({ layer: "user", key: "ui.locale", value: "not a tag" });
+      expect(rig.logged).toHaveLength(1);
+    });
+
     /** What a caller without the scope is told of a failure nothing lists: that it failed, in fixed words. */
     const UNLISTED = ["INTERNAL", "customise.set failed inside the server", {}, "retry; if it fails again, ask whoever administers this server"];
 
@@ -432,6 +448,7 @@ describe("customise.set: personal keys", () => {
         },
         presentOf: () => true,
         audit: { append() {} },
+        log() {},
       });
       const e = await fail(h["customise.set"](payload, {}));
       expect([e.code, e.message, e.details, e.fix]).toEqual(UNLISTED);

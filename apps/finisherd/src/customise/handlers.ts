@@ -31,7 +31,8 @@
 //   path and why. A caller without the scope (only a personal write gets this far without it) is
 //   told nothing by default: every failure that leaves `customise.set`, a thrown defect included,
 //   is made again from fixed words unless its code is listed as one this feature's own checks make
-//   from the request (`withoutSettingsFile`).
+//   from the request (`withoutSettingsFile`). What is withheld is written to the server's log
+//   (`withheldLine`), so whoever administers the server can see why the write failed.
 // - **Pins** (Task 13): a write of `profiles.active` or `ui.keymap` calls `pinned`, the hook
 //   point where the profiles' and keymap's content hashes will be recorded.
 
@@ -60,6 +61,8 @@ export interface CustomiseHandlerDeps {
   /** The folder the chain authorized for a closed project (`RuleFacts.indexedDirs`): read there, never looked up again. */
   readonly authorizedDir?: (options: object, projectId: string) => string | undefined;
   readonly audit: { append(input: AuditInput): void };
+  /** The server's log, at warning level: what a caller without `settings.admin` was not told. */
+  readonly log: (message: string) => void;
   /** Task 13's hook point: a write of a pinned key (`profiles.active`, `ui.keymap`). */
   readonly pinned?: (w: { readonly layer: string; readonly projectId?: string; readonly key: string; readonly value: unknown }) => void;
 }
@@ -95,6 +98,21 @@ function withoutSettingsFile(e: FinError): FinError {
     return finError("INVALID_REQUEST", "the server's settings file is full: the value does not fit", { field: "value", reason: "fileFull", section: d.section, max: d.max }, `send a smaller value, or ${admin} to remove other settings`);
   }
   return finError("INTERNAL", "customise.set failed inside the server", {}, `retry; if it fails again, ${admin}`);
+}
+
+/** The most of a withheld refusal one log line holds: a caller can make the server write such a line at will. */
+const WITHHELD_MAX = 2048;
+
+/**
+ * The log line for a refusal that was withheld from `who`: its code, the key asked for, who asked,
+ * and the refusal as it was made (its message and details: the file's path and why), on one line.
+ * Never the value of the write: it is not given to this function, and no refusal on this path
+ * quotes it.
+ */
+function withheldLine(who: Pick<Principal, "kind" | "id"> | undefined, key: string, e: FinError): string {
+  const made = JSON.stringify({ message: e.message, details: e.details });
+  const caller = who === undefined ? "a caller not yet known" : `${who.kind} ${who.id}`;
+  return `finisherd: customise.set: ${caller} was not told why ${JSON.stringify(key)} was not set: ${e.code} ${made.length > WITHHELD_MAX ? `${made.slice(0, WITHHELD_MAX)}…` : made}`;
 }
 
 const json = (v: unknown): string => JSON.stringify(v === undefined ? null : v);
@@ -164,8 +182,10 @@ export function customiseHandlers(d: CustomiseHandlerDeps) {
           // What the caller is told of a failure: all of it with `settings.admin`; else, and until the
           // principal is known, nothing of the settings file (`withoutSettingsFile`).
           let admin = false;
+          let who: Principal | undefined;
           const set = Effect.gen(function* () {
             const p = d.principalOf(options);
+            who = p;
             admin = p.scopes.includes("settings.admin");
             if (!d.presentOf(options)) {
               return yield* Effect.fail(finError("SCOPE_DENIED", "only a person changes customisation", { tag: "customise.set", scopes: ["settings.admin"], principal: p.kind, reason: "humanOnly" }, "ask a person to set it (`finisherd customise set`)"));
@@ -216,7 +236,18 @@ export function customiseHandlers(d: CustomiseHandlerDeps) {
           // whatever was thrown) and every refusal pass through the one decision.
           return set.pipe(
             Effect.catchDefect((defect) => Effect.fail(toFinError(defect))),
-            Effect.mapError((e) => (admin ? e : withoutSettingsFile(e))),
+            Effect.mapError((e) => {
+              if (admin) return e;
+              const told = withoutSettingsFile(e);
+              if (told !== e) {
+                try {
+                  d.log(withheldLine(who, ask.key, e));
+                } catch {
+                  // A log that fails changes nothing of the answer: the caller is told `told`, never the failure of the log.
+                }
+              }
+              return told;
+            }),
           );
         }),
       ),

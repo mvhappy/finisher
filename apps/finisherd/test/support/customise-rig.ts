@@ -67,6 +67,7 @@ export function customiseRig() {
     files: { read: async (path, max) => readFileAsk({ path, regular: true, max }, env, 0), write: async (w) => writeFileAsk(w, env) },
   });
   const audited: AuditInput[] = [];
+  const logged: string[] = [];
   /** The handlers with no chain in front: the caller says who it is and whether a person is present. */
   const direct = customiseHandlers({
     guard: (_tag, self) => self,
@@ -76,6 +77,7 @@ export function customiseRig() {
     presentOf: (o) => (o as { present?: boolean }).present === true,
     authorizedDir: (_o, id) => dirOf(id),
     audit: { append: (r) => void audited.push(r) },
+    log: (m) => void logged.push(m),
   });
   return {
     /** The server-data folder. */
@@ -87,6 +89,8 @@ export function customiseRig() {
     direct,
     /** What the direct handlers audited. */
     audited,
+    /** The server's log, as the handlers wrote to it (the direct ones, and a chain's that is given `logged`). */
+    logged,
     /** From now on the settings file's writer refuses every write of the `user` layer with `e`: a refusal the real one does not make today. */
     failSettingsWith(e: unknown) {
       patch = () => {

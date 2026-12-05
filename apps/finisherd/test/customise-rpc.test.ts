@@ -138,6 +138,7 @@ function harness(over: { packs?: boolean; beforeWrite?: () => void; gate?: () =>
     // for a chain that captured the index's folder (the chained tests use the real one).
     authorizedDir: (o, id) => (o as { facts?: { projectDirs?: Record<string, string> } }).facts?.projectDirs?.[id] ?? dirOf(id),
     audit: { append: (r) => void rows.push({ kind: r.kind, outcome: r.outcome, details: (r.details ?? {}) as Record<string, unknown> }) },
+    log() {},
   });
   return { h, sources, projectFiles, writer };
 }
