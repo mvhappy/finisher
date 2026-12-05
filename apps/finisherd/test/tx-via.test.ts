@@ -47,7 +47,7 @@ async function start(serverData: string): Promise<RunningServer | AgentServer> {
     return s;
   }
   const s = new AgentServer(serverData);
-  s.quietStdout = true;
+  s.likeSpawned = true;
   servers.push(s);
   await s.start();
   return s;

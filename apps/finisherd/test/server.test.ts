@@ -35,18 +35,23 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await Promise.all(clients.splice(0).map((c) => c.close().catch(() => undefined)));
-  const others = (await Promise.allSettled(starting.splice(0))).flatMap((r) => (r.status === "fulfilled" && r.value !== server ? [r.value] : []));
-  await Promise.all(others.map((s) => s.stop()));
-  if (server) {
-    const s = server;
-    const code = await s.stop();
-    // A spawned server's graceful stop exits 0.
-    if (!WIN && !(s instanceof AgentServer)) expect(code).toBe(0);
+  try {
+    await Promise.all(clients.splice(0).map((c) => c.close().catch(() => undefined)));
+    const others = (await Promise.allSettled(starting.splice(0))).flatMap((r) => (r.status === "fulfilled" && r.value !== server ? [r.value] : []));
+    await Promise.all(others.map((s) => s.stop()));
+    if (server) {
+      const s = server;
+      server = undefined;
+      const code = await s.stop();
+      // A spawned server's graceful stop exits 0 (an in-process one's `stop()` fails instead).
+      if (!WIN && !(s instanceof AgentServer)) expect(code).toBe(0);
+    }
+  } finally {
+    // A failed stop (stdout, a failed shutdown) still leaves the next test a clean start.
+    server = undefined;
+    vi.unstubAllEnvs();
+    rmSync(tmp, { recursive: true, force: true });
   }
-  server = undefined;
-  vi.unstubAllEnvs();
-  rmSync(tmp, { recursive: true, force: true });
 });
 
 /**
@@ -58,7 +63,7 @@ afterEach(async () => {
 async function start(): Promise<RunningServer | AgentServer> {
   if (WIN) return spawnedServer();
   const s = new AgentServer(serverData);
-  s.quietStdout = true;
+  s.likeSpawned = true;
   server = s;
   await s.start();
   return s;
@@ -111,9 +116,14 @@ describe("finisherd", () => {
 
   test("hello returns protocol 2; finisherd.json and run/fin.sock are 0600; finisherd_json_has_no_token", async () => {
     const { info } = await start();
-    expect(info.protocolVersion).toBe(2);
-    expect(info.socket).toBe(WIN ? socketPath(serverData) : join(serverData, "run", "fin.sock"));
-    expect(Object.keys(JSON.parse(readFileSync(join(serverData, "finisherd.json"), "utf8"))).sort()).toEqual(
+    // What a client reads is the published file: it holds what the server answered.
+    const published = JSON.parse(readFileSync(join(serverData, "finisherd.json"), "utf8")) as typeof info;
+    for (const i of [info, published]) {
+      expect(i.protocolVersion).toBe(2);
+      expect(i.socket).toBe(WIN ? socketPath(serverData) : join(serverData, "run", "fin.sock"));
+    }
+    expect(published.envId).toBe(info.envId);
+    expect(Object.keys(published).sort()).toEqual(
       ["diagnostics", "envId", "pid", "protocolVersion", "socket", "wsPort"],
     );
     if (!WIN) {

@@ -43,7 +43,7 @@ afterEach(async () => {
 async function start(): Promise<RunningServer | AgentServer> {
   if (WIN) return startServer(serverData);
   const s = new AgentServer(serverData);
-  s.quietStdout = true;
+  s.likeSpawned = true;
   server = s;
   await s.start();
   return s;
@@ -174,11 +174,16 @@ describe("start order", () => {
       if (!WIN) expect(readdirSync(runDir(serverData))).toEqual(["fin.sock"]);
       // Windows: a named pipe, and the ACL broker's lock and log (plan 7C Task 10) beside it.
       else expect(readdirSync(runDir(serverData)).sort()).toEqual(["acl-broker.lock", "acl-broker.wal"]);
-      expect(first.info.socket).toBe(socketPath(serverData));
-      expect(first.info.envId).toMatch(/^[0-9a-z]{26}$/);
+      // What a client reads is the published file: it holds what the server answered.
+      const published = JSON.parse(readFileSync(join(serverData, "finisherd.json"), "utf8")) as typeof first.info;
+      for (const i of [first.info, published]) {
+        expect(i.socket).toBe(socketPath(serverData));
+        expect(i.envId).toMatch(/^[0-9a-z]{26}$/);
+      }
+      expect(published.envId).toBe(first.info.envId);
       // The keys on disk are the ones this server holds: both rotated before it listened.
       const before = readFileSync(keyFile("local"), "utf8");
-      const c = await NdjsonClient.connect(first.info.socket);
+      const c = await NdjsonClient.connect(published.socket);
       ok(await c.call("server.hello", {}));
       await c.close();
       expect(readFileSync(keyFile("local"), "utf8")).toBe(before);

@@ -50,7 +50,7 @@ async function start(): Promise<NdjsonClient> {
   if (process.platform === "win32") server = await startServer(serverData);
   else {
     const s = new AgentServer(serverData);
-    s.quietStdout = true;
+    s.likeSpawned = true;
     server = s;
     await s.start();
   }

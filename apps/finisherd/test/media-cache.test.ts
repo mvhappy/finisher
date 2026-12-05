@@ -268,7 +268,7 @@ describe("the RPCs on a running server", () => {
   async function start(): Promise<RunningServer | AgentServer> {
     if (process.platform === "win32") return (server = await startServer(serverData));
     const s = new AgentServer(serverData);
-    s.quietStdout = true;
+    s.likeSpawned = true;
     server = s;
     await s.start();
     return s;

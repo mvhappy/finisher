@@ -41,7 +41,7 @@ async function start(): Promise<void> {
     return;
   }
   const s = new AgentServer(join(tmp, "sd"));
-  s.quietStdout = true;
+  s.likeSpawned = true;
   server = s;
   await s.start();
 }

@@ -9,13 +9,12 @@ import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Effect, Exit, Scope } from "effect";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { parseArgs } from "../src/config.ts";
 import { HARNESS_TYPES, makeHarness } from "../src/http/harness.ts";
 import { type ListenerPolicy, loopbackPolicy } from "../src/http/policy.ts";
 import { mediaWiring } from "../src/media/wiring.ts";
 import { makeTicketedWebSocketServer } from "../src/upgrade.ts";
-import { AgentServer } from "./support/agent-server.ts";
 import { startServer, type RunningServer } from "./support/ndjson-client.ts";
 import { DIR_LINK } from "./support/link-or-skip.ts";
 
@@ -23,16 +22,12 @@ let tmp: string;
 let fileLinks = true;
 let warned = false;
 let dir: string;
-let server: RunningServer | AgentServer | undefined;
+let server: RunningServer | undefined;
 const scopes: Scope.Closeable[] = [];
-
-/** The server's own switches: a test server never takes them from the environment the tests run in. */
-const SERVER_SWITCHES = ["DO_NOT_TRACK", "FIN_DIAGNOSTICS", "FIN_TRAINING", "FIN_SERVER_DATA"] as const;
 
 const WASM = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
 
 beforeEach(() => {
-  for (const k of SERVER_SWITCHES) vi.stubEnv(k, undefined);
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "fin-harness-")));
   dir = join(tmp, "harness");
   mkdirSync(join(dir, "wasm"), { recursive: true });
@@ -64,7 +59,6 @@ afterEach(async () => {
   for (const s of scopes.splice(0)) await Effect.runPromise(Scope.close(s, Exit.void));
   await server?.stop();
   server = undefined;
-  vi.unstubAllEnvs();
   rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -185,18 +179,10 @@ describe("the preview harness route", () => {
       expect(got.status, path).toBe(404);
       expect(got.headers["cross-origin-embedder-policy"], path).toBeUndefined();
     }
-    // The real server, started without the flag: in this process (the flag's own test spawns it,
-    // for the command line), spawned on Windows, where a server takes native state the process
-    // keeps after its stop (the ACL broker's handles, the token's and threads' DACLs).
+    // The real server, started without the flag.
     const sd = join(tmp, "sd");
     mkdirSync(sd, { mode: 0o700 });
-    if (process.platform === "win32") server = await startServer(sd);
-    else {
-      const s = new AgentServer(sd);
-      s.quietStdout = true;
-      server = s;
-      await s.start();
-    }
+    server = await startServer(sd);
     expect((await call(server.info.wsPort, "/harness/index.html")).status).toBe(404);
   });
 

@@ -69,7 +69,7 @@ const WIN = process.platform === "win32";
 async function start(): Promise<RunningServer | AgentServer> {
   if (WIN) return (server = await startServer(serverData));
   const s = new AgentServer(serverData);
-  s.quietStdout = true;
+  s.likeSpawned = true;
   server = s;
   await s.start();
   return s;
