@@ -57,28 +57,161 @@ fn resolve(from: &str, rel: &str) -> String {
     parts.join("/")
 }
 
-/// The crates the crate in `crates/<name>` links by path (`[dependencies]` and target
-/// dependencies, not dev or build), as directories under `crates/`.
-fn path_deps(name: &str) -> Vec<String> {
-    let toml = std::fs::read_to_string(repo().join("crates").join(name).join("Cargo.toml"))
-        .unwrap_or_else(|e| panic!("{name}/Cargo.toml: {e}"));
-    let mut linked = false;
-    let mut out = Vec::new();
-    for line in toml.lines().map(str::trim) {
-        if line.starts_with('#') {
-            continue;
-        }
-        if line.starts_with('[') {
-            linked = line == "[dependencies]"
-                || (line.starts_with("[target.") && line.ends_with(".dependencies]"));
-            continue;
-        }
-        if let (true, Some(at)) = (linked, line.find("path = \"")) {
-            let rest = &line[at + "path = \"".len()..];
-            out.push(resolve(name, &rest[..rest.find('"').unwrap()]));
+/// `s` split at each `sep` outside a TOML string (a basic one, `"…"` with `\` escapes, or a
+/// literal one, `'…'`); with `sep` = `#`, the first part is `s` without its comment.
+fn split_outside(s: &str, sep: char) -> Vec<&str> {
+    let (mut out, mut from, mut quote, mut escaped) = (Vec::new(), 0, None, false);
+    for (i, c) in s.char_indices() {
+        match quote {
+            Some('"') if escaped => escaped = false,
+            Some('"') if c == '\\' => escaped = true,
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None if c == sep => {
+                out.push(&s[from..i]);
+                from = i + c.len_utf8();
+            }
+            None => {}
         }
     }
+    out.push(&s[from..]);
     out
+}
+
+/// A key or a string value without its quotes.
+fn unquote(s: &str) -> String {
+    let s = s.trim();
+    let quoted = s.len() >= 2
+        && (s.starts_with('"') && s.ends_with('"') || s.starts_with('\'') && s.ends_with('\''));
+    (if quoted { &s[1..s.len() - 1] } else { s }).to_string()
+}
+
+/// A dotted key's parts.
+fn dotted(key: &str) -> Vec<String> {
+    split_outside(key, '.').into_iter().map(unquote).collect()
+}
+
+/// What a table header opens: `Some(None)` a table of linked dependencies (`[dependencies]`,
+/// `[target.<cfg>.dependencies]`), `Some(Some(key))` one linked dependency's table
+/// (`[dependencies.<key>]`, `[target.<cfg>.dependencies.<key>]`), `None` anything else (dev and
+/// build dependencies among them).
+fn dep_table(header: &str) -> Option<Option<String>> {
+    let parts = dotted(header.strip_prefix('[')?.strip_suffix(']')?);
+    let rest = match parts.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["dependencies", ..] => &parts[1..],
+        ["target", _, "dependencies", ..] => &parts[3..],
+        _ => return None,
+    };
+    match rest {
+        [] => Some(None),
+        [key] => Some(Some(key.clone())),
+        _ => None,
+    }
+}
+
+/// `key = value` split at its first `=` outside a string, the key in parts.
+fn entry(line: &str) -> Option<(Vec<String>, &str)> {
+    let at = split_outside(line, '=').first()?.len();
+    (at < line.len()).then(|| (dotted(&line[..at]), line[at + 1..].trim()))
+}
+
+/// The `(key, path)` of each dependency a manifest in `crates/<dir>` links by path (linked
+/// dependencies, not dev or build), the path as a directory under `crates/`.
+fn parse_path_deps(dir: &str, toml: &str) -> Vec<(String, String)> {
+    let (mut table, mut out) = (None, Vec::new());
+    for line in toml.lines() {
+        let line = split_outside(line, '#')[0].trim();
+        if line.starts_with('[') {
+            table = dep_table(line);
+            continue;
+        }
+        let (Some(table), Some((keys, value))) = (&table, entry(line)) else {
+            continue;
+        };
+        let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+        let found = match (table, &keys[..]) {
+            (Some(key), ["path"]) => Some((key.clone(), unquote(value))),
+            (None, [key, "path"]) => Some((key.to_string(), unquote(value))),
+            (None, [key]) => value
+                .strip_prefix('{')
+                .and_then(|v| v.strip_suffix('}'))
+                .and_then(|inline| {
+                    split_outside(inline, ',').into_iter().find_map(|field| {
+                        let (k, v) = entry(field)?;
+                        (k == ["path"]).then(|| (key.to_string(), unquote(v)))
+                    })
+                }),
+            _ => None,
+        };
+        out.extend(found.map(|(key, rel)| (key, resolve(dir, &rel))));
+    }
+    out
+}
+
+/// The `(key, crate directory)` of each crate the crate in `crates/<name>` links by path.
+fn path_deps(name: &str) -> Vec<(String, String)> {
+    let toml = std::fs::read_to_string(repo().join("crates").join(name).join("Cargo.toml"))
+        .unwrap_or_else(|e| panic!("{name}/Cargo.toml: {e}"));
+    parse_path_deps(name, &toml)
+}
+
+#[test]
+fn every_linked_path_dependency_form_is_read() {
+    let toml = r#"
+[package] # a comment
+name = "x"
+path = "../not-a-dep"
+
+[dependencies] # a comment
+a = { path = "../a" } # "../not-b"
+b={path="../b",features=["x"]}
+c = { version = "1", path = '../c' }
+d.path = "../d"
+'e'.path = '../e'
+renamed = { package = "fin-plugin-api", path = "../fin-plugin-api" }
+registry = "1"
+
+[dependencies.f] # a comment
+version = "1"
+path="../f"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+g = { path = "../g" }
+
+[target."cfg(windows)".dependencies.h]
+path = "../h"
+
+[dev-dependencies]
+dev = { path = "../dev" }
+
+[dev-dependencies.dev2]
+path = "../dev2"
+
+[build-dependencies]
+build = { path = "../build" }
+
+[target.'cfg(unix)'.dev-dependencies]
+tdev = { path = "../tdev" }
+
+[target.'cfg(unix)'.build-dependencies.tbuild]
+path = "../tbuild"
+"#;
+    let pair = |k: &str, d: &str| (k.to_string(), d.to_string());
+    assert_eq!(
+        parse_path_deps("fin-workers", toml),
+        [
+            pair("a", "a"),
+            pair("b", "b"),
+            pair("c", "c"),
+            pair("d", "d"),
+            pair("e", "e"),
+            pair("renamed", "fin-plugin-api"),
+            pair("f", "f"),
+            pair("g", "g"),
+            pair("h", "h"),
+        ]
+    );
 }
 
 /// `fin-workers` and every crate it links by path, transitively.
@@ -87,7 +220,7 @@ fn worker_crates() -> BTreeSet<String> {
     let mut queue = vec!["fin-workers".to_string()];
     while let Some(name) = queue.pop() {
         if seen.insert(name.clone()) {
-            queue.extend(path_deps(&name));
+            queue.extend(path_deps(&name).into_iter().map(|(_, dir)| dir));
         }
     }
     seen
@@ -129,8 +262,8 @@ const PARTIAL_USES: [&str; 3] = [
     "fin_plugin_api::protocol::CodecSession",
 ];
 
-fn is_ident(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
+fn is_ident(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
 }
 
 /// Where `name` stands in `text` as a whole identifier.
@@ -138,8 +271,8 @@ fn ident_at<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = usize> + '
     text.match_indices(name)
         .map(|(at, _)| at)
         .filter(move |&at| {
-            let before = text[..at].bytes().next_back();
-            let after = text[at + name.len()..].bytes().next();
+            let before = text[..at].chars().next_back();
+            let after = text[at + name.len()..].chars().next();
             !before.is_some_and(is_ident) && !after.is_some_and(is_ident)
         })
 }
@@ -148,7 +281,7 @@ fn ident_at<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = usize> + '
 fn allowed(line: &str) -> bool {
     PARTIAL_USES.iter().any(|u| {
         line.strip_prefix(u)
-            .is_some_and(|rest| !rest.bytes().next().is_some_and(is_ident))
+            .is_some_and(|rest| !rest.chars().next().is_some_and(is_ident))
     })
 }
 
@@ -162,11 +295,17 @@ fn the_worker_uses_only_the_scanned_part_of_a_partial_crate() {
         let deps = path_deps(c);
         if c != "fin-plugin-test/fixtures/codec-echo" {
             assert!(
-                !deps.iter().any(|d| d == "fin-plugin-sdk"),
+                !deps.iter().any(|(_, d)| d == "fin-plugin-sdk"),
                 "{c} links fin-plugin-sdk: job_codes scans it in full only behind the fixture"
             );
         }
-        if c != "fin-plugin-sdk" && deps.iter().any(|d| d == "fin-plugin-api") {
+        for (key, dir) in &deps {
+            assert!(
+                !PARTIAL.iter().any(|(p, _)| p == dir) || key == dir,
+                "{c} links {dir} as `{key}`: the scan below looks for its own name only"
+            );
+        }
+        if c != "fin-plugin-sdk" && deps.iter().any(|(_, d)| d == "fin-plugin-api") {
             sources(&repo().join("crates").join(c).join("src"), &mut files);
         }
     }
@@ -193,6 +332,11 @@ fn the_worker_uses_only_the_scanned_part_of_a_partial_crate() {
 fn a_partial_use_matches_whole_identifiers_only() {
     let text = "use fin_plugin_api as api; my_fin_plugin_api::x; fin_plugin_api::protocol::codec";
     assert_eq!(ident_at(text, "fin_plugin_api").count(), 2);
+    assert_eq!(
+        ident_at("fin_plugin_api_v2::x; éfin_plugin_api", "fin_plugin_api").count(),
+        0
+    );
+    assert!(!allowed("fin_plugin_api::protocol::codecé"));
     assert!(allowed("fin_plugin_api::protocol::codec::{"));
     assert!(allowed("fin_plugin_api::protocol::PluginError;"));
     assert!(!allowed("fin_plugin_api::protocol::codec_extra::X"));
