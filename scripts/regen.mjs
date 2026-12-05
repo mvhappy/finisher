@@ -2,7 +2,8 @@
 // order, each stage on disk before the next starts, then proves the result is a fixpoint.
 //   0. lock (only with `--merge --lock`): re-resolve a conflicted Cargo.lock before any Cargo consumer.
 //   1. source indexes: `gen-registries.mjs --stage index --write` (file names and text only).
-//   2. exporters (a) core types, (b) eval types, (c) the error catalogue, (d) the command registry.
+//   2. exporters (a) core types, (b) eval types, (c) the error catalogue, (d) the command registry,
+//      (e) the message keys.
 //   3. mirrors: `gen-registries.mjs --stage mirror --write` (may read stage 2's output).
 //   4. fixpoint: stages 1-3 run again and must change no generated file (REGEN_NOT_A_FIXPOINT);
 //      an exporter that read a mirror would see the new mirror and write something else.
@@ -128,6 +129,15 @@ export const ROWS = [
       "packages/contracts/fin-flags.json",
       { path: "packages/contracts/registry-ledger.txt", ledger: true },
     ],
+  },
+  {
+    // sp9 Task 3: the first-party message keys and their arguments, from messages/en/<area>.json.
+    stage: 2,
+    name: "message keys",
+    input: "packages/i18n/scripts/generate.mjs",
+    run: ["node", "packages/i18n/scripts/generate.mjs"],
+    outputs: ["packages/i18n/src/generated/keys.ts"],
+    code: ["packages/i18n/scripts/generate.mjs", "packages/i18n/src/catalogue.ts", "packages/i18n/messages/en/"],
   },
   {
     stage: 3,

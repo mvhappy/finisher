@@ -36,10 +36,21 @@ writeFileSync(join(out, "src/generated/error-class.ts"), "export const ERROR_CLA
 mkdirSync(join(out, "../preview/src/generated"), { recursive: true });
 writeFileSync(join(out, "../preview/src/generated/error-class.ts"), "export const ERROR_CLASS = {};\\n");
 `;
+// The message keys' generator (sp9 Task 3): `keys.ts` from the English catalogue of packages/i18n.
+const KEYS_TS = 'export interface Messages {}\n';
+const keysGenerator = `
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const out = process.argv[process.argv.indexOf("--out") + 1];
+mkdirSync(join(out, "src/generated"), { recursive: true });
+writeFileSync(join(out, "src/generated/keys.ts"), "export interface Messages {}\\n");
+`;
 const ERRORS_JSON = '{"version":1}\n';
 const ERRORS_TS = 'export type ErrorCode = "CONFLICT";\n';
 const ERRORS_CLASS = "export const ERROR_CLASS = {};\n";
-const files = (ts, effect = "export const ASchema = 1;\n", evalTs = "export type EvalTask = 1;\n", errors = { json: ERRORS_JSON, ts: ERRORS_TS, cls: ERRORS_CLASS }, sdkModel = "export const MODEL_FLOOR = 1;\n") => ({
+const files = (ts, effect = "export const ASchema = 1;\n", evalTs = "export type EvalTask = 1;\n", errors = { json: ERRORS_JSON, ts: ERRORS_TS, cls: ERRORS_CLASS }, sdkModel = "export const MODEL_FLOOR = 1;\n", keys = KEYS_TS) => ({
+  "packages/i18n/scripts/generate.mjs": keysGenerator,
+  ...(keys === null ? {} : { "packages/i18n/src/generated/keys.ts": keys }),
   "packages/core-types/scripts/generate-errors.mjs": errorsGenerator,
   ...(errors.json === null ? {} : { "packages/contracts/errors.json": errors.json }),
   ...(errors.ts === null ? {} : { "packages/contracts/src/generated/errors.ts": errors.ts }),
@@ -102,5 +113,13 @@ test("error_catalogue_generated: a hand edit of errors.json, generated/errors.ts
     const r = gate(fixtureRoot(files("export type A = 1;\n", undefined, undefined, errors)));
     assert.equal(r.code, 1, r.out);
     assert.match(r.out, file);
+  }
+});
+
+test("message_keys_generated: a hand edit of the i18n keys, or a missing file, is drift", () => {
+  for (const keys of ['export interface Messages { "added.by.hand": null }\n', null]) {
+    const r = gate(fixtureRoot(files("export type A = 1;\n", undefined, undefined, undefined, undefined, keys)));
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /GENERATED_TYPES_DRIFT: packages\/i18n\/src\/generated\/keys\.ts/);
   }
 });
