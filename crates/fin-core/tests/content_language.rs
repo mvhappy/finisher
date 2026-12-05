@@ -205,6 +205,13 @@ fn und_is_refused_because_unset_says_it() {
             .is_some_and(|f| f.contains("leave `language` out")),
         "{e:?}"
     );
+    // In another case it is the same tag: never `notCanonical`, whose fix would say to send
+    // the `und` this refuses.
+    for other_case in ["UND", "Und"] {
+        let e = refusal(&p, other_case);
+        assert_eq!(e.details["reason"], json!("undetermined"), "{other_case}");
+        assert_eq!(e.details.get("canonical"), None, "{other_case}");
+    }
 }
 
 /// Every form the grammar promises is held as written: no registry is consulted.

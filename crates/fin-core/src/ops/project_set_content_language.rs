@@ -6,8 +6,8 @@
 //! canonical case ([`language_tag_ok`]) of at most [`MAX_CONTENT_LANGUAGE_BYTES`] bytes; no
 //! registry of languages is consulted. Anything else is `INVALID_OP {op, field: "language",
 //! reason}`: `language` (not a tag), `notCanonical` (a tag in another case, with `canonical`),
-//! `tooLong`, or `undetermined` for `und`: unset is how a project says it has no language,
-//! and the server reads `und` as "none asked". The message quotes at most the first
+//! `tooLong`, or `undetermined` for `und` in any case: unset is how a project says it has no
+//! language, and the server reads `und` as "none asked". The message quotes at most the first
 //! [`MAX_CONTENT_LANGUAGE_BYTES`] bytes of what was sent.
 //!
 //! It writes the member `contentLanguage`, new in its step, and nothing else, so the step is
@@ -101,7 +101,8 @@ fn check(tag: &str) -> Result<(), CoreError> {
     if tag.len() > MAX_CONTENT_LANGUAGE_BYTES {
         return Err(invalid(tag, "tooLong", None));
     }
-    if tag == UNDETERMINED {
+    // In any case: `notCanonical` would say to send the `und` this refuses.
+    if tag.eq_ignore_ascii_case(UNDETERMINED) {
         return Err(invalid(tag, "undetermined", None));
     }
     if language_tag_ok(tag) {
