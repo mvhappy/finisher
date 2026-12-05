@@ -7,11 +7,12 @@
 // - what follows the first argument of `Object.assign(<x>.style, ...)`;
 // - the first argument of `<x>.style.setProperty`, with its value;
 // - an assignment to `<x>.style.<property>`, and the text assigned to `<x>.style.cssText`.
-// A value is read when it is written as a string or a template. An object that is none of these
+// A value is read when it is written as a string or a template: a side (`textAlign: "left"`), a
+// four-value shorthand that names its sides, a transition of a physical property. An object that is none of these
 // is not a style: a box's own `left` and `right`, a constant for canvas drawing
 // (`{ paddingLeft: 12 }`), what is destructured from a computed style.
 import { nameOf, parseSource, unwrap, walk as visit } from "../i18n/source.mjs";
-import { logicalProperty, logicalValue } from "./properties.mjs";
+import { logicalProperty, logicalShorthand, logicalTransition, logicalValue } from "./properties.mjs";
 import { cssFindings } from "./stylesheet.mjs";
 import { utilitiesIn } from "./utilities.mjs";
 
@@ -45,7 +46,7 @@ export function sourceFindings(text, path) {
     const at = unwrap(value);
     if (at?.type === "StringLiteral") return at.value;
     if (at?.type !== "TemplateLiteral") return undefined;
-    return at.quasis.map((q, i) => (q.value.cooked ?? q.value.raw) + (i < at.expressions.length ? text.slice(at.expressions[i].start, at.expressions[i].end).replace(/\s+/g, "") : "")).join("");
+    return at.quasis.map((q, i) => (q.value.cooked ?? q.value.raw) + (i < at.expressions.length ? `\${${text.slice(at.expressions[i].start, at.expressions[i].end).replace(/\s+/g, "")}}` : "")).join("");
   };
 
   /** A style property by its name, and by its value where the value is a side. `name` is camel case as an object writes it, or `css`: CSS's own, as `setProperty` takes it. */
@@ -54,8 +55,14 @@ export function sourceFindings(text, path) {
     const same = (logical) => (asCss ? logical : camel(logical));
     const logical = logicalProperty(css);
     if (logical !== null) add(node, name, same(logical));
-    const side = logicalValue(css, written(value));
-    if (side !== null) add(node, `${name}: "${written(value)}"`, `${name}: "${side}"`);
+    const given = written(value);
+    const found = `${name}: "${given}"`;
+    const side = logicalValue(css, given);
+    if (side !== null) add(node, found, `${name}: "${side}"`);
+    const moved = logicalTransition(css, given);
+    if (moved !== null) add(node, found, `${name}: "${moved}"`);
+    const pairs = logicalShorthand(css, given);
+    if (pairs !== null) add(node, found, pairs.map(([p, v]) => `${same(p)}: "${v}"`).join(", "));
   };
 
   const read = new Set();

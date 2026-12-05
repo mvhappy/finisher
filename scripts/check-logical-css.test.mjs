@@ -129,10 +129,65 @@ test("a stylesheet's physical properties and values are refused; custom properti
   assert.deepEqual(css(text), [
     "2: margin-left -> margin-inline-start",
     "3: left -> inset-inline-start",
+    "6: transition-property: left, right -> transition-property: inset-inline-start, inset-inline-end",
     "7: text-align: right -> text-align: end",
     "8: border-top-left-radius -> border-start-start-radius",
     "9: border-right-color -> border-inline-end-color",
     "13: mr-2 -> me-2",
+  ]);
+});
+
+test("a four-value shorthand that names its sides is refused: a box whose left and right differ, a radius whose corners do not mirror", () => {
+  const text = [
+    ".a {",
+    "  inset: 0 auto 0 0;",
+    "  margin: 0 4px 0 8px;",
+    "  padding: 0 1px 0 2px !important;",
+    "  border-width: 0 1px 0 0;",
+    "  border-radius: 4px 0 0 4px;",
+    "  border-radius: 4px 0 0 4px / 2px;",
+    "}",
+  ].join("\n");
+  assert.deepEqual(css(text), [
+    "2: inset: 0 auto 0 0 -> inset-block: 0 0; inset-inline: 0 auto",
+    "3: margin: 0 4px 0 8px -> margin-block: 0 0; margin-inline: 8px 4px",
+    "4: padding: 0 1px 0 2px !important -> padding-block: 0 0 !important; padding-inline: 2px 1px !important",
+    "5: border-width: 0 1px 0 0 -> border-block-width: 0 0; border-inline-width: 0 1px",
+    "6: border-radius: 4px 0 0 4px -> border-start-start-radius: 4px; border-start-end-radius: 0; border-end-end-radius: 0; border-end-start-radius: 4px",
+    "7: border-radius: 4px 0 0 4px / 2px -> border-start-start-radius: 4px 2px; border-start-end-radius: 0 2px; border-end-end-radius: 0 2px; border-end-start-radius: 4px 2px",
+  ]);
+});
+
+test("a shorthand that names no side passes: fewer than four values, equal sides, mirrored corners", () => {
+  const text = [".a {", "  inset: 0 auto;", "  margin: 0 4px 0 4px;", "  padding: calc(1px + 2px) 0 1px 0;", "  inset: 0 var(--a, 1px 2px) 0 var(--a, 1px 2px);", "  border-radius: 4px 4px 0 0;", "  border-radius: 4px 0;", "  border-color: red blue red blue;", "}"].join("\n");
+  assert.deepEqual(css(text), []);
+});
+
+test("a transition of a physical property, and justify-content and text-align-last to a side, are refused", () => {
+  const text = [".a {", "  transition: left 1s, opacity 1s;", "  justify-content: left;", "  text-align-last: right;", "  justify-self: right;", "  transition: opacity 1s;", "  justify-content: start;", "}"].join("\n");
+  assert.deepEqual(css(text), [
+    "2: transition: left 1s, opacity 1s -> transition: inset-inline-start 1s, opacity 1s",
+    "3: justify-content: left -> justify-content: start",
+    "4: text-align-last: right -> text-align-last: end",
+    "5: justify-self: right -> justify-self: end",
+  ]);
+});
+
+test("the same shorthands and transitions are refused as arbitrary utilities and in a style", () => {
+  assert.equal(logicalUtility("inset-[0_auto_0_0]"), "top-[0] bottom-[0] start-[0] end-[auto]");
+  assert.equal(logicalUtility("md:m-[0_4px_0_8px]"), "md:mt-[0] md:mb-[0] md:ms-[8px] md:me-[4px]");
+  assert.equal(logicalUtility("border-[0_1px_0_0]"), "border-t-[0] border-b-[0] border-s-[0] border-e-[1px]");
+  assert.equal(logicalUtility("rounded-[4px_0_0_4px]"), "rounded-ss-[4px] rounded-se-[0] rounded-ee-[0] rounded-es-[4px]");
+  assert.equal(logicalUtility("[margin:0_4px_0_8px]"), "[margin-block:0_0] [margin-inline:8px_4px]");
+  assert.equal(logicalUtility("transition-[left,opacity]"), "transition-[inset-inline-start,opacity]");
+  assert.equal(logicalUtility("[justify-content:left]"), "[justify-content:start]");
+  for (const token of ["inset-[0_auto]", "m-[0_4px_0_4px]", "rounded-[4px_4px_0_0]", "transition-[opacity]", "border-[0_1px_0_1px]", "border-[#fff]", "p-[calc(1px+2px)]"]) assert.equal(logicalUtility(token), null, token);
+  const text = 'export const A = ({ r }) => <i style={{ inset: "0 auto 0 0", borderRadius: `4px 0 0 ${r}px`, transition: "left 1s", justifyContent: "left", margin: "0 4px 0 4px" }} />;';
+  assert.deepEqual(found(text), [
+    '1: inset: "0 auto 0 0" -> insetBlock: "0 0", insetInline: "0 auto"',
+    '1: borderRadius: "4px 0 0 ${r}px" -> borderStartStartRadius: "4px", borderStartEndRadius: "0", borderEndEndRadius: "0", borderEndStartRadius: "${r}px"',
+    '1: transition: "left 1s" -> transition: "inset-inline-start 1s"',
+    '1: justifyContent: "left" -> justifyContent: "start"',
   ]);
 });
 
