@@ -19,6 +19,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FinError } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
+import { type FileIdentity, sameFile } from "../../file-identity.ts";
 import { diffCodexSchema } from "./schema-diff.ts";
 
 const HARNESS = "codex";
@@ -122,7 +123,8 @@ export interface ReadBundleRace {
  * The bundle `dir` holds, parsed, or `undefined` (reviews of f8ae69812 and ec8451e37). Node has no
  * `openat`, so the folder is held open and the file is proven to be in it:
  * - the folder is opened itself (`O_DIRECTORY|O_NOFOLLOW`) and its descriptor's status must be a
- *   folder this user owns, mode 0700, and (`made`) the one `schemaDir` made;
+ *   folder this user owns, mode 0700, and (`made`) the one `schemaDir` made (identities as
+ *   bigint: NTFS file ids pass 2^53, where Number ids of two folders can be equal, #228);
  * - the bundle is opened by its path without following a link and without blocking, and its
  *   descriptor's status must be a regular file this user owns, with one link (never another file
  *   linked in), of at most `cap` bytes;
@@ -136,7 +138,7 @@ export interface ReadBundleRace {
  * name the same folder and file after the open.
  * Anything else (missing, a link, a FIFO or device, another folder, too large, not JSON) is no schema.
  */
-export function readBundle(dir: string, made?: { readonly dev: number; readonly ino: number }, cap: number = BUNDLE_CAP, race?: ReadBundleRace): unknown {
+export function readBundle(dir: string, made?: FileIdentity, cap: number = BUNDLE_CAP, race?: ReadBundleRace): unknown {
   const posix = (race?.platform ?? process.platform) !== "win32";
   const uid = posix ? process.getuid?.() : undefined;
   let dfd: number | undefined;
@@ -144,23 +146,23 @@ export function readBundle(dir: string, made?: { readonly dev: number; readonly 
   try {
     // POSIX: the folder held open; Windows: its status (no folder descriptor there).
     if (posix) dfd = openSync(dir, constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0));
-    const d = dfd !== undefined ? fstatSync(dfd) : lstatSync(dir);
+    const d = dfd !== undefined ? fstatSync(dfd, { bigint: true }) : lstatSync(dir, { bigint: true });
     if (!d.isDirectory()) return undefined;
-    if (posix && ((d.mode & 0o777) !== 0o700 || (uid !== undefined && d.uid !== uid))) return undefined;
-    if (made !== undefined && (d.dev !== made.dev || d.ino !== made.ino)) return undefined;
+    if (posix && ((d.mode & 0o777n) !== 0o700n || (uid !== undefined && d.uid !== BigInt(uid)))) return undefined;
+    if (made !== undefined && !sameFile(d, made)) return undefined;
     race?.beforeOpen?.();
     const name = join(dir, SCHEMA_BUNDLE);
     fd = openSync(name, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
-    const st = fstatSync(fd);
-    if (!st.isFile() || st.size > cap) return undefined;
+    const st = fstatSync(fd, { bigint: true });
+    if (!st.isFile() || st.size > BigInt(cap)) return undefined;
     // One link on every OS (review of 8f5231eb5): libuv reads NTFS's link count on Windows too.
-    if (st.nlink !== 1 || (posix && uid !== undefined && st.uid !== uid)) return undefined;
+    if (st.nlink !== 1n || (posix && uid !== undefined && st.uid !== BigInt(uid))) return undefined;
     // The path again: still the held folder, and the name in it still the opened file.
-    const again = lstatSync(dir);
-    const there = lstatSync(name);
-    if (!again.isDirectory() || again.dev !== d.dev || again.ino !== d.ino || there.dev !== st.dev || there.ino !== st.ino) return undefined;
+    const again = lstatSync(dir, { bigint: true });
+    const there = lstatSync(name, { bigint: true });
+    if (!again.isDirectory() || !sameFile(again, d) || !sameFile(there, st)) return undefined;
     // One byte past the cap tells a file that grew since its status.
-    const buf = Buffer.alloc(Math.min(st.size, cap) + 1);
+    const buf = Buffer.alloc(Math.min(Number(st.size), cap) + 1);
     let n = 0;
     for (;;) {
       const r = readSync(fd, buf, n, buf.length - n, null);
@@ -181,9 +183,9 @@ export function readBundle(dir: string, made?: { readonly dev: number; readonly 
 export const schemaArgs = (dir: string): string[] => ["app-server", "generate-json-schema", "--experimental", "--out", dir];
 
 /** A fresh folder for one schema run, under the sandbox's workspace (`mkdtemp`: mode 0700), and its identity. */
-export function schemaDir(workspace: string): { readonly dir: string; readonly dev: number; readonly ino: number } {
+export function schemaDir(workspace: string): { readonly dir: string } & FileIdentity {
   const dir = mkdtempSync(join(workspace, "codex-schema-"));
-  const st = lstatSync(dir);
+  const st = lstatSync(dir, { bigint: true });
   return { dir, dev: st.dev, ino: st.ino };
 }
 
@@ -205,7 +207,7 @@ export const systemTimer: DeadlineTimer = (ms, fire) => clearTimeout.bind(undefi
  * exits 0 within `ms` on `after` (`readBundle`); else `undefined` (no such command, a failure, a
  * timeout: the child is killed).
  */
-export async function runSchema(child: SchemaChild, made: { readonly dir: string; readonly dev: number; readonly ino: number }, ms: number, after: DeadlineTimer = systemTimer): Promise<unknown> {
+export async function runSchema(child: SchemaChild, made: { readonly dir: string } & FileIdentity, ms: number, after: DeadlineTimer = systemTimer): Promise<unknown> {
   child.stdin.end();
   child.stdout.resume();
   child.stderr.resume();
