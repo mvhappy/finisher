@@ -132,8 +132,44 @@ fn set_content_language_validates_a_language_tag() {
     assert_eq!(undo(&unset), de.project);
 }
 
-/// The op touches the project's own member and nothing else: two edits of the language
-/// conflict, and an edit of anything else does not conflict with one.
+fn refusal(p: &Project, tag: &str) -> fin_core::CoreError {
+    try_apply(p, vec![set(Some(tag))]).unwrap_err()
+}
+
+/// A well-formed tag of `bytes` bytes: `en` and distinct variants.
+fn tag_of(bytes: usize) -> String {
+    let mut tag = String::from("en");
+    let mut n = 0;
+    while tag.len() < bytes {
+        // The last variant takes what is left (5 to 8 characters and its hyphen).
+        let left = bytes - tag.len();
+        let width = if left > 14 { 8 } else { left - 1 };
+        tag.push_str(&format!("-{:a<width$}", n));
+        n += 1;
+    }
+    tag
+}
+
+/// The model holds no tag over 64 bytes: one of exactly 64 is held, one of 65 is refused.
+#[test]
+fn a_content_language_over_64_bytes_is_too_long() {
+    let p = project();
+    let (fits, over) = (tag_of(64), tag_of(65));
+    assert_eq!((fits.len(), over.len()), (64, 65));
+    let a = apply(&p, vec![set(Some(&fits))]);
+    assert_eq!(a.project.content_language.as_deref(), Some(fits.as_str()));
+    let e = refusal(&p, &over);
+    assert_eq!(
+        (e.code.as_str(), &e.details),
+        (
+            "INVALID_OP",
+            &json!({ "op": NAME, "opIndex": 0, "field": "language", "reason": "tooLong" })
+        )
+    );
+}
+
+/// The op touches the project's own member and nothing else (what another author's edit of it
+/// meets is in `content_language_seen.rs`).
 #[test]
 fn the_op_touches_only_the_projects_language() {
     let p = project();
