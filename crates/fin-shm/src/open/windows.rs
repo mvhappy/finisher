@@ -43,8 +43,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DEVICE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
     FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TYPE_DISK,
-    GetFileInformationByHandle, GetFileType, GetFinalPathNameByHandleW, MOVEFILE_WRITE_THROUGH,
-    MoveFileExW, OPEN_EXISTING,
+    GetFileInformationByHandle, GetFileType, MOVEFILE_WRITE_THROUGH, MoveFileExW, OPEN_EXISTING,
 };
 
 use super::{Mode, Opened, Plan, copy_exact, temp_name};
@@ -52,9 +51,12 @@ use super::{Mode, Opened, Plan, copy_exact, temp_name};
 pub(crate) mod anchor;
 mod confined;
 mod confined_nt;
+mod final_path;
+mod learned;
 mod rename;
 mod spelling;
 use crate::checks::{Facts, Fail, Kind, Reason, check_file};
+use final_path::final_path;
 use rename::{delete_on_close, rename_handle, rename_relative};
 
 /// Nothing: a Windows move works on the checked handle itself.
@@ -289,31 +291,6 @@ fn check_final_path(h: &OwnedHandle, walked: &[u16]) -> Result<(), Fail> {
             "the open was redirected away from the walked path",
         )),
     }
-}
-
-/// The handle's final path (`GetFinalPathNameByHandleW`, normalised, with the DOS volume name).
-fn final_path(h: &impl AsRawHandle) -> Result<Vec<u16>, Fail> {
-    let mut buf = vec![0u16; 512];
-    loop {
-        // SAFETY: a valid handle and a buffer of `buf.len()` u16s; flags 0 = normalised, DOS volume name.
-        let n = unsafe {
-            GetFinalPathNameByHandleW(
-                h.as_raw_handle() as HANDLE,
-                buf.as_mut_ptr(),
-                buf.len() as u32,
-                0,
-            )
-        };
-        if n == 0 {
-            return Err(last_error());
-        }
-        if (n as usize) < buf.len() {
-            buf.truncate(n as usize);
-            break;
-        }
-        buf.resize(n as usize + 1, 0);
-    }
-    Ok(buf)
 }
 
 fn finish(h: OwnedHandle, walked: &[u16], held: Vec<OwnedHandle>) -> Result<Opened, Fail> {
