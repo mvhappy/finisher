@@ -105,7 +105,47 @@ export const CustomiseNamesSuccess = Schema.Struct({
   shorts: Schema.optionalKey(Schema.Array(CustomiseShortName)),
 });
 
-/** `customise.set`: `value` is what the key takes; `null` removes the key from the layer. */
+/**
+ * The size of an inline value (a personal key's, such as `ui.arrangements`) as its row's
+ * `maxBytes` counts it: the UTF-8 bytes of the value as JSON indented by two spaces, which is
+ * `JSON.stringify(value, null, 2)` and the form the `user` layer's file holds it in. Never the
+ * compact JSON: `{list: [1, 1, ...]}` with 6000 items is 12 KiB compact and 42 KiB by this
+ * measure. The server's check calls this function, and a client calls it before it sends, so the
+ * two cannot count differently. A value that cannot be written as JSON is over every cap.
+ */
+export function inlineValueBytes(value: unknown): number {
+  try {
+    return new TextEncoder().encode(JSON.stringify(value, null, 2) ?? "").length;
+  } catch {
+    return Number.MAX_SAFE_INTEGER;
+  }
+}
+
+/**
+ * `customise.set`: `value` is what the key takes; `null` removes the key from the layer.
+ *
+ * **A personal key** (a row of `KERNEL_KEYS` with `personal`, whose `type` is `inline`) is set at
+ * the `user` layer only, and a person's own device sets it without `settings.admin`. Its value is
+ * kept as sent, within the row's bounds:
+ * - its size, `inlineValueBytes(value)`, is at most the row's `type.maxBytes`; over it the answer
+ *   is `CUSTOMISE_VALUE_TOO_LARGE {key, max, size}`, with `size` by that same measure;
+ * - a `document` is a JSON object at the top, nested at most `type.maxDepth` levels (a scalar is
+ *   0, `{}` is 1, arrays count), holding finite numbers and no lone surrogate; anything else is
+ *   `INVALID_REQUEST {field: value, reason: invalidValue}`.
+ *
+ * The server reads nothing else into the value, so **a client treats what it reads back as
+ * untrusted**. The `user` layer is one document a server: every paired device writes these keys
+ * and every device reads them, so a value read may be another device's, written by another
+ * version of the client. A write replaces the whole value (the last one wins, nothing merges), no
+ * event announces it, and a server's managed settings may lock the key (`CUSTOMISE_LOCKED`).
+ *
+ * `ui.arrangements` (a document): check it against the client's own schema before use, and bound
+ * how many arrangements, tabs and splits are built from it. Never merge it with `Object.assign`
+ * or a recursive merge: it may hold own `__proto__`, `constructor` and `prototype` keys. Never use
+ * one of its strings as HTML, a URL, a path or a surface id without checking it against what is
+ * installed. A client that hosts plugin panels never sends `customise.set` on a panel's behalf:
+ * the server cannot tell such a call from the client's own.
+ */
 export const CustomiseSetPayload = Schema.Struct({
   layer: CustomiseSetLayer,
   projectId: Schema.optionalKey(Schema.String),

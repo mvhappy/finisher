@@ -19,7 +19,7 @@ writes it without `settings.admin`, and no project, profile, plugin or agent set
 | `defaults.provider.<capability>` | provider | V | no | yes | **yes** | no | unset | 8I for transcribe:&lt;language&gt; (Task 16); 8G for generate:&lt;modality&gt; |
 | `defaults.qa.profile` | ref `qaProfile` | V | no | yes | **yes** | no | unset | sub-project 10 |
 | `profiles.active` | list of ref `profile` | V | no | no | **yes** | no | `[]` | 8I (Task 13) |
-| `ui.arrangements` | inline document, at most 32768 bytes and 16 levels | V | no | no | no | **yes** | unset | sub-project 9 (the client's named arrangements) |
+| `ui.arrangements` | inline document, at most 32768 bytes (UTF-8, as JSON indented by two spaces) and 16 levels | V | no | no | no | **yes** | unset | sub-project 9 (the client's named arrangements) |
 | `ui.keymap` | ref `keymap` | V | no | no | **yes** | no | unset | 8K (pinned by 8I Task 13) |
 | `ui.layout` | ref `layout` | V | yes | no | no | no | unset | 8K / sub-project 9 |
 | `ui.locale` | inline language tag, at most 32768 bytes | V | no | no | no | **yes** | unset | sub-project 9 (the interface language; unset follows the system) |

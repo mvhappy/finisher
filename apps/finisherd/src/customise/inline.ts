@@ -8,10 +8,11 @@
 // - A `languageTag` is a well-formed RFC 5646 `langtag`, ported from fin-plugin-api's
 //   `is_language_tag` (`customise/names.rs`) and pinned against its vectors
 //   (`customise-refs.test.ts`): its form only, never a list of languages.
-// - The size is the value's JSON indented by two spaces, in UTF-8 (`inlineBytes`), against the
-//   row's `maxBytes`: the form the `user` layer's file holds it in (`settings-write.ts`
-//   `patchSection`), so the cap bounds what a personal value takes of that shared file. Compact
-//   JSON would not: indentation can multiply a deeply nested value many times over.
+// - The size is the value's JSON indented by two spaces, in UTF-8, against the row's `maxBytes`:
+//   the form the `user` layer's file holds it in (`settings-write.ts` `patchSection`), so the cap
+//   bounds what a personal value takes of that shared file. Compact JSON would not: indentation
+//   can multiply a deeply nested value many times over. The measure is contracts'
+//   `inlineValueBytes`, which a client calls too, so it is not kept here.
 
 import type { KernelKey } from "@finisher/core-types";
 
@@ -89,13 +90,4 @@ function jsonWithin(v: unknown, max: number): boolean {
 export function inlineOk(type: InlineType, v: unknown): boolean {
   if (type.of === "languageTag") return typeof v === "string" && isLanguageTag(v);
   return v !== null && typeof v === "object" && !Array.isArray(v) && jsonWithin(v, type.maxDepth);
-}
-
-/** The value's size as its row counts it: JSON indented by two spaces, in UTF-8. One that cannot be measured is over every cap. */
-export function inlineBytes(v: unknown): number {
-  try {
-    return Buffer.byteLength(JSON.stringify(v, null, 2) ?? "", "utf8");
-  } catch {
-    return Number.MAX_SAFE_INTEGER;
-  }
 }

@@ -2,7 +2,7 @@
 import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import { defaultScopes } from "./auth.ts";
-import { CUSTOMISE_GET_KEYS_MAX, CustomiseGetPayload, CustomiseNamesPayload, CustomiseSetPayload, CustomiseSetSuccess } from "./customise.ts";
+import { CUSTOMISE_GET_KEYS_MAX, CustomiseGetPayload, CustomiseNamesPayload, CustomiseSetPayload, CustomiseSetSuccess, inlineValueBytes } from "./customise.ts";
 import { FinRpcs } from "./rpc.ts";
 import { mayCall, needsConfirmation, requiredScopes, ruleOf, WRITE_RPCS } from "./scope-checks.ts";
 import { HUMAN_ONLY } from "./scopes.ts";
@@ -59,6 +59,28 @@ describe("customise.set: the personal payload", () => {
     expect(mayCall({ kind: "device", human: true, scopes }, "customise.set", payload)).toBe(false);
     expect(mayCall({ kind: "console", human: true, subject: "owner", scopes }, "customise.set", payload)).toBe(false);
     for (const kind of ["agent", "mcp", "plugin", "local"] as const) expect(mayCall({ kind, human: false, scopes: defaultScopes("console") }, "customise.set", payload), kind).toBe(false);
+  });
+});
+
+// The one measure of an inline value's size: the server's check and a client's pre-check both call it.
+describe("inlineValueBytes", () => {
+  it("counts the value as JSON indented by two spaces, not as compact JSON", () => {
+    const value = { list: [1, 2] };
+    expect(JSON.stringify(value)).toHaveLength(14);
+    // {⏎  "list": [⏎    1,⏎    2⏎  ]⏎}
+    expect(inlineValueBytes(value)).toBe(32);
+  });
+
+  it("counts UTF-8 bytes, not characters", () => {
+    // Three characters of one, two and four bytes, between the quotes.
+    expect(inlineValueBytes("a\u00e9\u{1F600}")).toBe(2 + 1 + 2 + 4);
+  });
+
+  it("puts a value that is not JSON over every cap", () => {
+    const loop: Record<string, unknown> = {};
+    loop.self = loop;
+    expect(inlineValueBytes(loop)).toBe(Number.MAX_SAFE_INTEGER);
+    expect(inlineValueBytes({ n: 1n })).toBe(Number.MAX_SAFE_INTEGER);
   });
 });
 

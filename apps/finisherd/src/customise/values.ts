@@ -20,9 +20,9 @@
 //   `~`, a drive letter) is refused at the project layer; a declared `enum` value is admitted by the
 //   declaration check above.
 
-import { CUSTOMISE_VALUE_JSON_MAX } from "@finisher/contracts";
+import { CUSTOMISE_VALUE_JSON_MAX, inlineValueBytes } from "@finisher/contracts";
 import type { AliasKind, KernelKey, SettingContribution } from "@finisher/core-types";
-import { inlineBytes, inlineOk, LONE_SURROGATE } from "./inline.ts";
+import { inlineOk, LONE_SURROGATE } from "./inline.ts";
 import { isQualifiedRef, refLooksLikePath, refOk } from "./refs.ts";
 
 /**
@@ -44,7 +44,7 @@ export function valueTooLarge(v: unknown): boolean {
  * (`valueTooLarge`), or, for an inline value, more bytes than its row's cap. Asked after the shape.
  */
 export function kernelValueTooLarge(row: KernelKey, v: unknown): boolean {
-  return valueTooLarge(v) || (row.type.shape === "inline" && inlineBytes(v) > row.type.maxBytes);
+  return valueTooLarge(v) || (row.type.shape === "inline" && inlineValueBytes(v) > row.type.maxBytes);
 }
 
 /** Why a value does not apply. */

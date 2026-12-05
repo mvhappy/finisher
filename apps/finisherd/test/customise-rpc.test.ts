@@ -8,7 +8,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { auditDetailsValid, type FinError, type Principal, ruleOf, SCOPES } from "@finisher/contracts";
+import { auditDetailsValid, type FinError, inlineValueBytes, type Principal, ruleOf, SCOPES } from "@finisher/contracts";
 import type { ProfileContribution, SettingContribution } from "@finisher/core-types";
 import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -1202,6 +1202,12 @@ describe("customise.set: personal keys", () => {
   /** The minted device with its scopes narrowed: no device lacks `settings.admin` today, so the test makes one. */
   const device = (over: Partial<Principal> = {}): Principal => ({ ...paired, scopes: NO_ADMIN, ...over });
 
+  /** That device as a row that names no person would make it: no subject. */
+  const nobodys = (): Principal => {
+    const { subject: _subject, ...rest } = device();
+    return rest;
+  };
+
   /** The project index the chain resolves against: both projects are indexed, neither is open. */
   const chainProjects = () => ({ isOpen: () => false, dirOf: () => undefined, indexedDirOf: (id: string) => (id === P || id === Q ? join(projects, id) : undefined), resolveBranch: () => Effect.succeed("b"), branches: () => Effect.succeed([]), allowedRoots: () => Effect.succeed([projects]) });
 
@@ -1242,7 +1248,7 @@ describe("customise.set: personal keys", () => {
       ["the local CLI, which an agent can run", () => as("local", { subject: "owner" }), undefined, "HUMAN_ONLY"],
       ["a device's key used from an agent's process", () => device(), SESSION, "HUMAN_ONLY"],
       ["a console, which is no device", () => as("console", { human: true, subject: "owner" }), undefined, "SCOPE_DENIED"],
-      ["a device that is no person's", () => device({ subject: undefined }), undefined, "SCOPE_DENIED"],
+      ["a device that is no person's", () => nobodys(), undefined, "SCOPE_DENIED"],
     ] as const)("%s is refused, whatever else it holds", async (_name, who, origin, code) => {
       const c = chained(who(), origin === undefined ? {} : { origin });
       const e = await c.refused({ layer: "user", key: "ui.locale", value: "de" });
@@ -1343,6 +1349,8 @@ describe("customise.set: personal keys", () => {
     const e = await chained(device()).refused({ layer: "user", key: "ui.arrangements", value });
     expect([e.code, e.details]).toEqual(["CUSTOMISE_VALUE_TOO_LARGE", { key: "ui.arrangements", max: MAX, size: Buffer.byteLength(JSON.stringify(value, null, 2)) }]);
     expect(existsSync(settings())).toBe(false);
+    // What a client measures before it sends is what the server counted: one function (`@finisher/contracts`).
+    expect(inlineValueBytes(value)).toBe((e.details as { size: number }).size);
   });
 
   test("personal_key_holds_an_inline_value_within_the_size_cap", async () => {

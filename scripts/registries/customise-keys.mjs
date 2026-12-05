@@ -78,7 +78,7 @@ function typeOf(t) {
   if (t.shape === "ref") return `ref ${code(t.of)}`;
   if (t.shape === "refList") return `list of ref ${code(t.of)}`;
   if (t.shape === "provider") return "provider";
-  if (t.shape === "inline" && t.of === "document") return `inline document, at most ${t.maxBytes} bytes and ${t.maxDepth} levels`;
+  if (t.shape === "inline" && t.of === "document") return `inline document, at most ${t.maxBytes} bytes (UTF-8, as JSON indented by two spaces) and ${t.maxDepth} levels`;
   if (t.shape === "inline" && t.of === "languageTag") return `inline language tag, at most ${t.maxBytes} bytes`;
   throw new Error(`a key type of unknown shape ${json(t)}`);
 }

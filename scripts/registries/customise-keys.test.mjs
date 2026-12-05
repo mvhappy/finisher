@@ -77,7 +77,7 @@ test("docs_table_generated", () => {
   assert.match(doc, /\| `defaults\.provider\.<capability>` \| provider \| V \| no \| yes \| \*\*yes\*\* \| no \| unset \| 8G for generate:&lt;modality&gt; \|/);
   assert.match(doc, /\| `profiles\.active` \| list of ref `profile` \| V \| no \| no \| \*\*yes\*\* \| no \| `\[\]` \| 8I \(Task 13\) \|/);
   // A personal key says so, with what its inline value is and its bounds.
-  assert.match(doc, /\| `ui\.arrangements` \| inline document, at most 32768 bytes and 16 levels \| V \| no \| no \| no \| \*\*yes\*\* \| unset \| sub-project 9 \|/);
+  assert.match(doc, /\| `ui\.arrangements` \| inline document, at most 32768 bytes \(UTF-8, as JSON indented by two spaces\) and 16 levels \| V \| no \| no \| no \| \*\*yes\*\* \| unset \| sub-project 9 \|/);
   assert.match(doc, /\| `ui\.locale` \| inline language tag, at most 32768 bytes \| V \| no \| no \| no \| \*\*yes\*\* \| unset \| sub-project 9 \|/);
   assert.match(doc, /\| `captionStyle` \| `names\.captionStyle\.<short>` \| yes \| yes \| no \|/);
   assert.match(doc, /\| `generate:<modality>` \| `\^generate:\(image\\\|voice\)\$` \|/);
