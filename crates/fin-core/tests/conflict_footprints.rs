@@ -16,6 +16,10 @@ use fin_core::{
     TrackRemove, TrackSet,
 };
 
+/// The project's content language: the entity and the parameter `project.setContentLanguage`
+/// touches.
+const LANGUAGE: &str = "contentLanguage";
+
 /// One op of every kind, applied for real so each footprint comes from its own diff, with a
 /// check that the match stays exhaustive: a new op must get a footprint (and a case here)
 /// before this compiles.
@@ -411,10 +415,15 @@ fn every_op_has_a_footprint() {
             vec![],
         ),
     ];
+    let language: Op = fin_core::ProjectSetContentLanguage {
+        language: Some("uk".into()),
+    }
+    .into();
     let styles_fonts = styles_and_fonts(&p)
         .into_iter()
         .chain(caption_edits(&p))
-        .chain(mask_ops(&p));
+        .chain(mask_ops(&p))
+        .chain([(p.clone(), language, vec![])]);
     let mut seen = BTreeSet::new();
     for (at, op, tracks) in cases
         .into_iter()
@@ -720,8 +729,13 @@ fn every_op_has_a_footprint() {
             Op::MaskAdd(_) | Op::MaskUpdate(_) | Op::MaskMove(_) | Op::MaskDrop(_) => {
                 common::mask_list::footprint_ok(&op, &f)
             }
-            // Its footprint is `content_language.rs`'s.
-            Op::ProjectSetContentLanguage(_) => unreachable!("not listed here"),
+            // The project's own member, an entity named by its key: one parameter, on no track.
+            Op::ProjectSetContentLanguage(_) => {
+                f.touches == [(LANGUAGE.to_string(), Touch::Param(LANGUAGE.into()))]
+                    && f.uses.is_empty()
+                    && f.creates.is_empty()
+                    && f.removes.is_empty()
+            }
             // The test-only synthetic op (#317) is in no table of this file.
             #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
             Op::SkewProbe(_) => unreachable!("skew.probe is not listed here"),
@@ -732,7 +746,7 @@ fn every_op_has_a_footprint() {
             "{f:?}"
         );
     }
-    assert_eq!(seen.len(), 63);
+    assert_eq!(seen.len(), 64);
 }
 
 /// What a mask op touches on `item`: its `mask` group, then each mask path.
