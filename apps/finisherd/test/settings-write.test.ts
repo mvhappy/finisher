@@ -105,5 +105,7 @@ describe("patchSection", () => {
     writeFileSync(settingsPath(dir), text);
     expect(patchSection(dir, "customise", () => undefined)).toEqual({ values: { a: 1 } });
     expect(readFileSync(settingsPath(dir), "utf8")).toBe(text);
+    // Nothing is left beside it either: the file made to ask that the folder takes one is removed.
+    expect(readdirSync(dir)).toEqual(["settings.json"]);
   });
 });

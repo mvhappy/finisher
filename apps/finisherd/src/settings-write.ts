@@ -72,7 +72,12 @@ export function mergeSettings(
  * `training.closedModelTargets`; 7A Task 12) are written through it, by the owner only. `patch`
  * may be a function of the section as read (a copy), for a change that depends on it (8I Task 10:
  * one key of `customise.values`), so the read and the write are one call; a function that answers
- * `undefined` changes nothing, and the file is left as it is (not rewritten). With `maxBytes`, a file
+ * `undefined` changes nothing, and the file is left as it is (not rewritten). That is decided last,
+ * after every check a write must pass: the file reads, `check` takes the section, the file as it
+ * would be written fits `maxBytes`, and a file can be made beside it (the write's own temporary
+ * file, made and removed empty). So a patch that changes nothing is refused where one that changes
+ * something would be, with the same error, and a caller cannot tell the two apart from a file that
+ * takes no write. Not asked: that the disk has room for the whole file. With `maxBytes`, a file
  * that would come out larger (one its readers would not read back) is refused `INVALID_REQUEST
  * {field: value, reason: fileFull}` before anything is written.
  */
@@ -106,13 +111,16 @@ export function patchSection(
   }
   const merged: Record<string, unknown> = { ...((current as Record<string, unknown> | undefined) ?? {}) };
   const changes = typeof patch === "function" ? patch(structuredClone(merged)) : patch;
-  if (changes === undefined) return current as Record<string, unknown> | undefined;
-  for (const [key, value] of Object.entries(changes)) {
-    if (value === null || value === undefined) delete merged[key];
-    else merged[key] = value;
+  // Nothing to change: the settings stay as read, and the checks below still run on them.
+  const unchanged = changes === undefined;
+  if (changes !== undefined) {
+    for (const [key, value] of Object.entries(changes)) {
+      if (value === null || value === undefined) delete merged[key];
+      else merged[key] = value;
+    }
+    if (Object.keys(merged).length === 0) delete settings[section];
+    else settings[section] = merged;
   }
-  if (Object.keys(merged).length === 0) delete settings[section];
-  else settings[section] = merged;
   check(settings[section] as Record<string, unknown> | undefined, file);
 
   const out = `${JSON.stringify(settings, null, 2)}\n`;
@@ -125,13 +133,20 @@ export function patchSection(
     rmSync(tmp, { force: true });
     const fd = openSync(tmp, "wx", 0o600);
     try {
-      writeSync(fd, out);
-      fsyncSync(fd);
+      if (!unchanged) {
+        writeSync(fd, out);
+        fsyncSync(fd);
+      }
     } finally {
       closeSync(fd);
     }
-    renameSync(tmp, file);
-    syncDir(dirname(file));
+    if (unchanged) {
+      // The folder takes a file, as a write needs; the settings file itself is left as it is.
+      rmSync(tmp, { force: true });
+    } else {
+      renameSync(tmp, file);
+      syncDir(dirname(file));
+    }
   } catch (e) {
     rmSync(tmp, { force: true });
     throw writeFailed(file, e);

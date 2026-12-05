@@ -712,8 +712,11 @@ can declare one.
   server reads nothing else into either value, so the client checks what it reads back: an arrangement against
   its own schema, and a tag against the languages it ships, falling back when none matches.
 - **What a write costs.** A write of the value the layer already holds changes nothing: the file is not
-  rewritten and no audit row is added. Two documents with the same keys in another order are two values. Writes
-  are not otherwise limited in rate, so the client saves when an edit settles, not while it is under way.
+  rewritten and no audit row is added. The server decides this only after every check a write must pass (the
+  file reads, it is not full, its folder takes a file). When the file cannot take a write, the stored value is
+  refused exactly as any other value is, so a refusal never says whether a value is the stored one. Two
+  documents with the same keys in another order are two values. Writes are not otherwise limited in rate, so
+  the client saves when an edit settles, not while it is under way.
 - **What a refusal says.** The `user` layer is a key of the server's settings file. When that file stands in the
   way of a write (it does not read, cannot be written, or is full), a holder of `settings.admin` is told its
   path and why. A caller without the scope is told only that the write failed, with the same code.

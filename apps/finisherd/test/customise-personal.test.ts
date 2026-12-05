@@ -410,6 +410,46 @@ describe("customise.set: personal keys", () => {
       expect([e.code, e.details]).toEqual(["SETTINGS_WRITE_FAILED", { file: settings(), cause: "EACCES" }]);
     });
 
+    describe("the_stored_value_sent_again_is_answered_as_any_other_value_when_the_file_cannot_take_a_write", () => {
+      // Else a failing file would tell a caller that holds no read scope whether its guess is the stored value.
+      const STORED = { Edit: { zones: "a" } };
+      const OTHER = { Edit: { zones: "b" } };
+      const said = (e: FinError) => [e.code, e.message, e.details, e.fix];
+      /** The stored value sent again, then another of the same size: what each is answered, and whether the file was replaced. */
+      const both = async (c: ReturnType<typeof chained>) => {
+        const before = statSync(settings()).ino;
+        const again = await c.refused({ layer: "user", key: "ui.arrangements", value: structuredClone(STORED) });
+        const another = await c.refused({ layer: "user", key: "ui.arrangements", value: OTHER });
+        return { again: said(again), another: said(another), replaced: statSync(settings()).ino !== before };
+      };
+
+      test("it is full", async () => {
+        const c = chained(device());
+        await c.set({ layer: "user", key: "ui.arrangements", value: STORED });
+        // Other settings fill the file past what its readers read; the stored value is still in it.
+        const held = JSON.parse(readFileSync(settings(), "utf8")) as Record<string, unknown>;
+        writeFileSync(settings(), JSON.stringify({ ...held, fonts: { pad: "x".repeat(256 * 1024) } }, null, 2));
+        const got = await both(c);
+        expect(got.again).toEqual(["INVALID_REQUEST", "the server's settings file is full: the value does not fit", { field: "value", reason: "fileFull", section: "customise", max: 256 * 1024 }, "send a smaller value, or ask whoever administers this server to remove other settings"]);
+        expect(got.another).toEqual(got.again);
+        expect(got.replaced).toBe(false);
+      });
+
+      test.skipIf(CANNOT_CHMOD)("it cannot be written", async () => {
+        const c = chained(device());
+        await c.set({ layer: "user", key: "ui.arrangements", value: STORED });
+        chmodSync(rig.sd, 0o500);
+        try {
+          const got = await both(c);
+          expect(got.again).toEqual(["SETTINGS_WRITE_FAILED", "the server's settings file could not be written", { file: "settings.json" }, "retry; if it fails again, ask whoever administers this server"]);
+          expect(got.another).toEqual(got.again);
+          expect(got.replaced).toBe(false);
+        } finally {
+          chmodSync(rig.sd, 0o700);
+        }
+      });
+    });
+
     test("what_is_withheld_from_the_caller_is_written_to_the_servers_log_and_never_the_value", async () => {
       // The owner diagnoses from the log what the caller was not told: the code, the key, who asked, and the refusal as it was made.
       writeFileSync(settings(), `{"privacy": s3cret-in-the-file}`);
