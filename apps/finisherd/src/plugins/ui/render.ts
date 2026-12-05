@@ -430,8 +430,8 @@ export function makeUiRender(d: UiRenderDeps) {
       if (opts.checked !== undefined && (row.version !== opts.checked.version || row.treeHash !== opts.checked.treeHash)) return yield* Effect.fail(pluginChanged(row.id, req.surface));
       if (d.offer !== undefined) yield* d.offer(req.projectId, row.id);
       const { surface } = yield* found(req.plugin, req.surface);
-      // Host context alone: nothing to render.
-      if (surface.state == null || row.kind !== "code") return { out: {} };
+      // Host context alone: nothing to render; its actions bind the context, read at the head given.
+      if (surface.state == null || row.kind !== "code") return { out: {}, ...(opts.at === undefined ? {} : { at: opts.at }) };
       const branch = yield* d.projects.resolveBranch(req.projectId, req.branch ?? "main");
       const context = yield* Effect.try({ try: () => pluginUiRenderContext(surface.dependsOn, req.context ?? {}, req.projectId, branch), catch: toFinError });
       const rights = d.host.rightsOf(invokerOf(principal), d.grants(row.id));
