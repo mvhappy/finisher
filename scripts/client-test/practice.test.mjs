@@ -71,7 +71,8 @@ test("a console warning or error fails the DOM test that wrote it, naming the me
 
 test("a test slower than 300 ms is named with its time, and passes", () => {
   assert.deepEqual(results("slow.fixture.ts"), [["takes longer than the slow threshold", "passed", ""], ["returns at once", "passed", ""]]);
-  assert.match(run.output, /✓ takes longer than the slow threshold 3\d\dms/);
+  // Its 350 ms timer may take any longer on a loaded machine: three digits or more.
+  assert.match(run.output, /✓ takes longer than the slow threshold \d{3,}ms/);
   assert.doesNotMatch(run.output, /returns at once/, "the fast test beside it is not listed");
 });
 
