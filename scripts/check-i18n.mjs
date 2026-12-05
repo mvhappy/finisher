@@ -2,8 +2,8 @@
 // message catalogue, so a new language is one file. Plain Node over source text: nothing is built.
 //
 // Each finding is `<path>[:<line>]: <RULE>: <what>`; after them, once per rule, what to do instead.
-// - I18N_LITERAL, I18N_JOINED (i18n/literals.mjs): no literal where a person reads it, and no
-//   message built by joining pieces. Read: the non-test source under src/ of apps/client,
+// - I18N_LITERAL (i18n/literals.mjs), I18N_JOINED (i18n/joins.mjs): no literal where a person
+//   reads it, and no message built by joining pieces. Read: the non-test source under src/ of apps/client,
 //   apps/desktop and packages/ui; joins also in packages/client-core.
 // - I18N_KEY_MISSING, I18N_ARGUMENTS, I18N_KEY_UNUSED (i18n/keys.mjs): a key that is used is in
 //   the source catalogue, with exactly its arguments; a key in the catalogue is used. Read: the
@@ -22,7 +22,8 @@ import { join } from "node:path";
 import { readCatalogue } from "./i18n/catalogue.mjs";
 import { codeOfKey, ERRORS, LEDGER, ledgerFindings, writeLedger } from "./i18n/error-ledger.mjs";
 import { callFindings, keyUses } from "./i18n/keys.mjs";
-import { textFindings } from "./i18n/literals.mjs";
+import { joinFindings } from "./i18n/joins.mjs";
+import { literalFindings } from "./i18n/literals.mjs";
 import { isTestFile, parseSource, SOURCE } from "./i18n/source.mjs";
 import { report, rootArg, walk } from "./walk.mjs";
 
@@ -76,7 +77,7 @@ function findingsOf(root) {
     }
     const uses = keyUses(ast);
     for (const text of uses.written) written.add(text);
-    for (const f of [...textFindings(ast, { literals: under(SHOWN, path) }), ...callFindings(uses.calls, source, names)]) findings.push({ path, ...f });
+    for (const f of [...(under(SHOWN, path) ? literalFindings(ast) : []), ...joinFindings(ast), ...callFindings(uses.calls, source, names)]) findings.push({ path, ...f });
   }
   // An error code's words are looked up by the code while running: no source names their keys.
   for (const key of Object.keys(source)) {

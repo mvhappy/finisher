@@ -1,6 +1,6 @@
-// check-i18n.mjs, the rules about text written in code: a literal where a person would read it
-// (I18N_LITERAL) and a message built by joining pieces (I18N_JOINED). What is refused is a message
-// for people, not a string: a position is read only when its value reaches a person.
+// check-i18n.mjs, the rule about text written in code: a literal where a person would read it
+// (I18N_LITERAL). What is refused is a message for people, not a string: a position is read only
+// when its value reaches a person.
 //
 // Read strictly (any letter or digit is a literal):
 // - JSX text and the strings a JSX expression renders;
@@ -17,7 +17,7 @@
 // Not read: `data-*`; class names; ARIA's states and references; `key`, `rel`, `style` and an
 // SVG's geometry; the arguments of a call, so a key given to `t` is never a literal; and a
 // product's own name standing alone (NAMES), which is written the same in every language.
-import { calleeName, nameOf, unwrap, walk, yieldsMessage } from "./source.mjs";
+import { calleeName, nameOf, unwrap, walk } from "./source.mjs";
 
 const TEXT_ARIA = new Set(["aria-label", "aria-description", "aria-placeholder", "aria-roledescription", "aria-valuetext", "aria-braillelabel", "aria-brailleroledescription"]);
 const TEXT_SUFFIX = /(Label|Title|Text|Placeholder|Description|Tooltip)$/;
@@ -91,39 +91,23 @@ function* literalsIn(value, mode) {
 const shown = (text) => JSON.stringify(text.trim().replace(/\s+/g, " "));
 const isElement = (node) => node?.type === "JSXElement" || node?.type === "JSXFragment";
 
-/** The operands of a chain of `+`. */
-function operands(node) {
-  const at = unwrap(node);
-  return at.type === "BinaryExpression" && at.operator === "+" ? [...operands(at.left), ...operands(at.right)] : [at];
-}
-
-/** Why the children of one element are a joined sentence, or undefined. */
-function joinedChildren(element) {
-  const messages = element.children.filter((child) => child.type === "JSXExpressionContainer" && yieldsMessage(child.expression));
-  if (messages.length === 0) return undefined;
-  if (messages.length > 1) return { node: messages[0], what: "messages side by side in one element" };
-  return element.children.some((child) => child.type === "JSXText" && child.value.trim() !== "") ? { node: messages[0], what: "a message beside text in one element" } : undefined;
-}
-
-/** The findings of a file's tree, `{ at, line, rule, what }`. `literals: false` leaves out I18N_LITERAL (a package whose text is not shown). */
-export function textFindings(ast, { literals = true } = {}) {
+/** The literals of a file's tree, `{ at, line, rule, what }`. */
+export function literalFindings(ast) {
   const out = [];
   const seen = new Set();
   const literal = (value, mode, where) => {
-    if (!literals) return;
     for (const { node, text } of literalsIn(value, mode)) {
       if (seen.has(node)) continue;
       seen.add(node);
       out.push({ at: node.start, line: node.loc.start.line, rule: "I18N_LITERAL", what: `${shown(text)} ${where}` });
     }
   };
-  const joined = (node, what) => out.push({ at: node.start, line: node.loc.start.line, rule: "I18N_JOINED", what });
 
   walk(ast, (node, above) => {
     const parent = above.at(-1);
     switch (node.type) {
       case "JSXText": {
-        if (!literals || !reads("strict", node.value)) break;
+        if (!reads("strict", node.value)) break;
         const lead = node.value.slice(0, node.value.length - node.value.trimStart().length);
         out.push({ at: node.start + lead.length, line: node.loc.start.line + lead.split("\n").length - 1, rule: "I18N_LITERAL", what: `${shown(node.value)} in JSX text` });
         break;
@@ -153,24 +137,6 @@ export function textFindings(ast, { literals = true } = {}) {
       case "NewExpression": {
         const name = calleeName(node);
         if (SHOWN_ARGUMENTS.has(name) || (node.type === "NewExpression" && name === "Notification")) for (const argument of node.arguments) literal(argument, "strict", `given to ${name}`);
-        if (name === "join" && node.type !== "NewExpression") {
-          const list = unwrap(unwrap(node.callee).object);
-          if (list.type === "ArrayExpression" && list.elements.some(yieldsMessage)) joined(node, "messages joined as a list");
-        }
-        break;
-      }
-      case "BinaryExpression":
-        // Once for a chain: at its outermost `+`.
-        if (node.operator === "+" && !(parent?.type === "BinaryExpression" && parent.operator === "+") && operands(node).some(yieldsMessage)) joined(node, "a message joined with +");
-        break;
-      case "TemplateLiteral":
-        // A template that is one message and nothing else joins nothing.
-        if (node.expressions.some(yieldsMessage) && (node.expressions.length > 1 || node.quasis.some((q) => q.value.raw !== ""))) joined(node, "a message inside a template");
-        break;
-      case "JSXElement":
-      case "JSXFragment": {
-        const why = joinedChildren(node);
-        if (why !== undefined) joined(why.node, why.what);
         break;
       }
     }
