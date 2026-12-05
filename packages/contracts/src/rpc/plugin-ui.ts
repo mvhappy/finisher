@@ -65,7 +65,9 @@ export const RULES: RulesFor<typeof RPCS> = {
   "plugin.ui.subscribe.update": { scopes: ["project.read"], resolve: ["project", "branch"], only: "people" },
   // Minting references is rendering (8K Task 10): the branch they act on is resolved, people only.
   "plugin.ui.actions": { branchDefault: "main", scopes: ["project.read"], resolve: ["project", "branch"], only: "people" },
-  "plugin.ui.card": { branchDefault: "main", scopes: ["project.read"], resolve: ["project", "branch"], only: "people" },
+  // `job`'s relation is resolved for the record only: the handler answers another's job without
+  // `jobs.read` as an unknown one (`NOT_FOUND`), which an escalation to `jobs.read` would not.
+  "plugin.ui.card": { branchDefault: "main", scopes: ["project.read"], resolve: ["project", "branch", "job"], only: "people" },
   // A surface write names no project: the server's record of the reference does (minted for this
   // connection under the render's own rule); the run is the person's own (`plugin.command.run`'s
   // rights) and its commit `tx.commit`'s through the chain, as the person, with that rule

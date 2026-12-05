@@ -19,6 +19,7 @@ import type { JobEngine } from "../../src/jobs/engine.ts";
 import { JobEventSinkTag, memorySink } from "../../src/jobs/events.ts";
 import { pluginCommandKind } from "../../src/jobs/kinds/plugin.command.ts";
 import { buildJobEngine } from "../../src/jobs/layer.ts";
+import { chainJobs } from "../../src/jobs/rpc.ts";
 import type { ReadCursors } from "../../src/agent/read-cursors.ts";
 import { seedFirstWrite } from "../../src/branch-seen.ts";
 import { commandHandlers, type PluginCommandsService } from "../../src/plugins/host/command-rpc.ts";
@@ -210,7 +211,7 @@ export async function commandRig(opts: CommandRigOptions): Promise<CommandRig> {
     ...opts.extra?.({ runner: commands.runner, connections, registry, host, engine, tables, projects, control, serverData, projectId }),
   };
   const seen = cursors === undefined ? {} : { seen: { cursorOf: (a: string, p: string, b: string) => cursors.get(a, p, b), resolveBranch: projects.resolveBranch } };
-  chained = withChain(handlers, { connections, projects: chainProjects, pluginCommands: { writes: registry.writes }, reviews: { item: () => undefined, protectedBranches: () => opts.protectedBranches ?? [] }, ...seen, ...(opts.policies === undefined ? {} : { policies: opts.policies(control) }) }) as unknown as Record<string, Handler>;
+  chained = withChain(handlers, { connections, jobs: chainJobs(engine), projects: chainProjects, pluginCommands: { writes: registry.writes }, reviews: { item: () => undefined, protectedBranches: () => opts.protectedBranches ?? [] }, ...seen, ...(opts.policies === undefined ? {} : { policies: opts.policies(control) }) }) as unknown as Record<string, Handler>;
   const call = <A>(tag: string, payload: unknown, client = 1) => Effect.runPromiseExit(chained[tag]!(payload, { client: { id: client }, headers: {} }) as Effect.Effect<A, FinError>);
   return {
     serverData,

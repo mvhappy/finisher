@@ -379,6 +379,8 @@ describe("provenance comes from the server's record", () => {
     const got: PluginUiStreamItem[] = [];
     const off = r.ui.hub.add({ conn: "socket:2", projectId: r.projectId, branch: r.main, who: { kind: "console", id: "console" }, principal: () => CONSOLE, push: (i) => void got.push(i) });
     cleanups.push(() => off?.());
+    // Past the plugin's reveal budget's gap: each reveal here is a new one.
+    r.now += 60_000;
     await Effect.runPromise(r.ui.notices.reveal({ principal: by }, { projectId: r.projectId, branch: "main", plugin: ID, surface: "takes", args, method: "plugin.ui.reveal" }));
     const item = got.find((i) => i.kind === "reveal") as { reveal: string } | undefined;
     expect(item).toBeDefined();
@@ -538,7 +540,9 @@ describe("the action reference check runs first", () => {
       // Each render binds its own arguments at its own revision.
       r.setState(r.doc(10 + i * 2));
       refs.push({ a: at(await r.render(), BUTTON), rev: await r.head(), at: 10 + i * 2 });
-      await r.commit(tx(`t-between-${i}`, await r.head(), [insert(40 + i, 1, r.ids["$a"])]));
+      // Another author's commit the write does not read (a ripple insert reads the track after
+      // its position, so a clip there would be the store's MOVED_SINCE_SEEN): an asset.
+      await r.commit(tx(`t-between-${i}`, await r.head(), [addAsset("$b", `media/b${i}.mov`)]));
     }
     for (const { a, rev, at: x } of refs) {
       const done = value(await r.act(2, a.actionRef));

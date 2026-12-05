@@ -81,9 +81,11 @@
     "rule": "OUTPUT_UNTYPED",
     "key": "(root)",
     "at": [
-      "rpc:plugin.command.run (root)"
+      "rpc:plugin.command.run (root)",
+      "rpc:plugin.ui.act (root)",
+      "rpc:plugin.ui.confirm (root)"
     ],
-    "reason": "typed by its generated type it breaks one type per key against other outputs (`data` is the plugin's own value (any JSON), a string elsewhere); renaming those keys is a byte change of the answer, the owner's call as #771's was (pinned by coordinator decision 2026-11-25, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "reason": "typed by its generated type it breaks one type per key against other outputs (`data` is the plugin's own value (any JSON), a string elsewhere; `plugin.ui.act` and `plugin.ui.confirm` answer the same result, 8K Task 10); renaming those keys is a byte change of the answer, the owner's call as #771's was (pinned by coordinator decision 2026-11-25, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
     "approved": "#740"
   },
   {

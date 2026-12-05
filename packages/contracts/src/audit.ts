@@ -418,7 +418,7 @@ const PluginDetails = Schema.Struct({ ...COMMON, ...PLUGIN_FIELDS });
 /** `plugin.project.disable` (8I Task 11b): a plugin's, and `hooks: true` (its blocking hooks stop for the project). */
 const PluginProjectDisableDetails = Schema.Struct({ ...COMMON, ...PLUGIN_FIELDS, hooks: Schema.optional(Schema.Literal(true)) });
 /** `plugin.uiEdit` (8K Task 10): a plugin's, and `allow` (the record set, or cleared). */
-const PluginUiEditDetails = Schema.Struct({ ...COMMON, ...PLUGIN_FIELDS, allow: Schema.Boolean });
+const PluginUiEditDetails = Schema.Struct({ ...COMMON, ...PLUGIN_FIELDS, allow: Schema.optional(Schema.Boolean) });
 const RuleDetails = Schema.Struct({ ...COMMON, ...RULE_FIELDS });
 const DenialDetails = Schema.Struct({ ...COMMON, ...DENIAL_FIELDS });
 const SandboxDetails = Schema.Struct({ ...COMMON, ...SANDBOX });

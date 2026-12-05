@@ -220,10 +220,22 @@ mod tests {
     #[test]
     fn act_refuses_every_field_but_the_reference_and_inputs() {
         assert!(serde_json::from_value::<PluginUiActRequest>(json!({"actionRef": "a"})).is_ok());
-        for extra in ["via", "args", "projectId", "branch", "instance", "card", "token", "name"] {
+        for extra in [
+            "via",
+            "args",
+            "projectId",
+            "branch",
+            "instance",
+            "card",
+            "token",
+            "name",
+        ] {
             let mut v = json!({"actionRef": "a"});
             v[extra] = json!("x");
-            assert!(serde_json::from_value::<PluginUiActRequest>(v).is_err(), "{extra}");
+            assert!(
+                serde_json::from_value::<PluginUiActRequest>(v).is_err(),
+                "{extra}"
+            );
         }
         assert!(serde_json::from_value::<PluginUiActRequest>(json!({"inputs": {}})).is_err());
     }

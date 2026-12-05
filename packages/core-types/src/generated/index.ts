@@ -16083,7 +16083,7 @@ export interface PluginUiActRequest {
  * via the `definition` "PluginUiActions".
  */
 export interface PluginUiActions {
-  actions: UiAction2[];
+  actions: UiActionRef[];
 }
 /**
  * One action of a rendered surface and its reference: `pointer` is the JSON pointer of the element
@@ -16094,9 +16094,9 @@ export interface PluginUiActions {
  * `drop`); nothing else is accepted.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "UiAction2".
+ * via the `definition` "UiActionRef".
  */
-export interface UiAction2 {
+export interface UiActionRef {
   actionRef: string;
   /**
    * The plugin's command it runs, by its manifest name.
@@ -16127,7 +16127,7 @@ export interface PluginUiActionsRequest {
  * via the `definition` "PluginUiCard".
  */
 export interface PluginUiCard {
-  actions: UiAction2[];
+  actions: UiActionRef[];
   command: string;
   documentJson: string;
   plugin: string;
@@ -16300,7 +16300,7 @@ export interface PluginUiRenderResult {
    * A reference for each action of the surface's tree as rendered (plan 8K Task 10): a write
    * from it is `plugin.ui.act` of its reference. Omitted when the tree has none.
    */
-  actions?: UiAction2[];
+  actions?: UiActionRef[];
   documentJson?: string;
 }
 /**

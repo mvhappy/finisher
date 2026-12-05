@@ -24771,7 +24771,7 @@
       "properties": {
         "actions": {
           "items": {
-            "$ref": "#/$defs/UiAction2"
+            "$ref": "#/$defs/UiActionRef"
           },
           "type": "array"
         }
@@ -24810,7 +24810,7 @@
       "properties": {
         "actions": {
           "items": {
-            "$ref": "#/$defs/UiAction2"
+            "$ref": "#/$defs/UiActionRef"
           },
           "type": "array"
         },
@@ -25034,7 +25034,7 @@
         "actions": {
           "description": "A reference for each action of the surface's tree as rendered (plan 8K Task 10): a write\nfrom it is `plugin.ui.act` of its reference. Omitted when the tree has none.",
           "items": {
-            "$ref": "#/$defs/UiAction2"
+            "$ref": "#/$defs/UiActionRef"
           },
           "type": "array"
         },
@@ -34845,7 +34845,7 @@
     "UiAction": {
       "type": "object"
     },
-    "UiAction2": {
+    "UiActionRef": {
       "additionalProperties": false,
       "description": "One action of a rendered surface and its reference: `pointer` is the JSON pointer of the element\n(a button, drop, tool's commit, menu entry, keybinding or card button) in the plugin's\n`contributes.ui`, `items` the item index of each list it sits in, outermost first. `inputs`\nnames the gesture inputs a write from it may send (a field's pointer into the command's\narguments, a tool's geometry, a menu entry's or tool's context-bound argument, a drop's\n`drop`); nothing else is accepted.",
       "properties": {

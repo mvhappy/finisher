@@ -1251,20 +1251,20 @@ export const PluginUiSchema = Schema.Struct({
   version: Schema.String,
 });
 export const pluginUiMatches: Same<typeof PluginUiSchema.Type, T.PluginUi> = true;
-export const UiAction2Schema = Schema.Struct({
+export const UiActionRefSchema = Schema.Struct({
   actionRef: Schema.String,
   command: Schema.String,
   inputs: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
   items: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))))),
   pointer: Schema.String,
 });
-export const uiAction2Matches: Same<typeof UiAction2Schema.Type, T.UiAction2> = true;
+export const uiActionRefMatches: Same<typeof UiActionRefSchema.Type, T.UiActionRef> = true;
 export const PluginUiActionsSchema = Schema.Struct({
-  actions: Schema.mutable(Schema.Array(UiAction2Schema)),
+  actions: Schema.mutable(Schema.Array(UiActionRefSchema)),
 });
 export const pluginUiActionsMatches: Same<typeof PluginUiActionsSchema.Type, T.PluginUiActions> = true;
 export const PluginUiCardSchema = Schema.Struct({
-  actions: Schema.mutable(Schema.Array(UiAction2Schema)),
+  actions: Schema.mutable(Schema.Array(UiActionRefSchema)),
   command: Schema.String,
   documentJson: Schema.String,
   plugin: Schema.String,
@@ -1299,7 +1299,7 @@ export const PluginUiEditListSchema = Schema.Struct({
 });
 export const pluginUiEditListMatches: Same<typeof PluginUiEditListSchema.Type, T.PluginUiEditList> = true;
 export const PluginUiRenderResultSchema = Schema.Struct({
-  actions: Schema.optionalKey(Schema.mutable(Schema.Array(UiAction2Schema))),
+  actions: Schema.optionalKey(Schema.mutable(Schema.Array(UiActionRefSchema))),
   documentJson: Schema.optionalKey(Schema.String),
 });
 export const pluginUiRenderResultMatches: Same<typeof PluginUiRenderResultSchema.Type, T.PluginUiRenderResult> = true;

@@ -133,7 +133,7 @@ describe("surface writes on a server", () => {
     expect(ok<{ records: unknown[] }>(await console.call("plugin.ui.edit.set", { projectId, plugin: ID, allow: true })).records).toEqual([{ plugin: ID, setBy: "console:console", setAt: expect.any(Number) }]);
     const rendered = ok<PluginUiRenderResult>(await console.call("plugin.ui.render", { projectId, plugin: ID, surface: "takes" }));
     expect(ok<PluginCommandRunResult>(await console.call("plugin.ui.act", { actionRef: rendered.actions![0]!.actionRef }))).toMatchObject({ outcome: "accepted" });
-    const audit = ok<{ entries: Array<{ kind: string; details?: unknown }> }>(await console.call("audit.list", { kind: "plugin.uiEdit" }));
+    const audit = ok<{ entries: Array<{ kind: string; details?: unknown }> }>(await console.call("auth.audit.list", { kind: "plugin.uiEdit" }));
     expect(audit.entries.map((e) => [e.kind, e.details])).toEqual([["plugin.uiEdit", expect.objectContaining({ rpc: "plugin.ui.edit.set", pluginId: ID, projectId, allow: true })]]);
   });
 });
