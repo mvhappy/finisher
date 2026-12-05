@@ -5,8 +5,9 @@
 //! The model holds one spelling of a language, so `language` is a well-formed BCP 47 tag in
 //! canonical case ([`language_tag_ok`]) of at most [`MAX_CONTENT_LANGUAGE_BYTES`] bytes; no
 //! registry of languages is consulted. Anything else is `INVALID_OP {op, field: "language",
-//! reason}`: `language` (not a tag), `notCanonical` (a tag in another case, with `canonical`)
-//! or `tooLong`.
+//! reason}`: `language` (not a tag), `notCanonical` (a tag in another case, with `canonical`),
+//! `tooLong`, or `undetermined` for `und`: unset is how a project says it has no language,
+//! and the server reads `und` as "none asked".
 //!
 //! It writes the member `contentLanguage`, new in its step, and nothing else, so the step is
 //! additive. The member is an entity of its own, of kind `project` and named by its key: the
@@ -49,6 +50,9 @@ impl From<ProjectSetContentLanguage> for Op {
     }
 }
 
+/// BCP 47's "undetermined": no language, which the model says by leaving the member unset.
+const UNDETERMINED: &str = "und";
+
 fn invalid(tag: &str, reason: &str, canonical: Option<&str>) -> CoreError {
     let mut details = json!({ "op": NAME, "field": "language", "reason": reason });
     let (message, fix) = match canonical {
@@ -59,6 +63,10 @@ fn invalid(tag: &str, reason: &str, canonical: Option<&str>) -> CoreError {
                 format!("send `{c}`"),
             )
         }
+        None if reason == "undetermined" => (
+            format!("{tag:?} names no language: an unset content language says that"),
+            "leave `language` out to unset it".to_string(),
+        ),
         None => (
             format!("{tag:?} is not a content language this model holds"),
             format!(
@@ -76,6 +84,9 @@ fn invalid(tag: &str, reason: &str, canonical: Option<&str>) -> CoreError {
 fn check(tag: &str) -> Result<(), CoreError> {
     if tag.len() > MAX_CONTENT_LANGUAGE_BYTES {
         return Err(invalid(tag, "tooLong", None));
+    }
+    if tag == UNDETERMINED {
+        return Err(invalid(tag, "undetermined", None));
     }
     if language_tag_ok(tag) {
         return Ok(());

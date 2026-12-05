@@ -168,6 +168,43 @@ fn a_content_language_over_64_bytes_is_too_long() {
     );
 }
 
+/// Unset is how a project says it has no language: `und` (BCP 47's undetermined, which the
+/// server reads as "none asked") is refused, and the fix says to leave `language` out.
+#[test]
+fn und_is_refused_because_unset_says_it() {
+    let p = project();
+    let e = refusal(&p, "und");
+    assert_eq!(
+        (e.code.as_str(), &e.details),
+        (
+            "INVALID_OP",
+            &json!({ "op": NAME, "opIndex": 0, "field": "language", "reason": "undetermined" })
+        )
+    );
+    assert!(
+        e.fix
+            .as_deref()
+            .is_some_and(|f| f.contains("leave `language` out")),
+        "{e:?}"
+    );
+}
+
+/// Every form the grammar promises is held as written: no registry is consulted.
+#[test]
+fn every_well_formed_form_is_accepted() {
+    let p = project();
+    for (form, tag) in [
+        ("private use", "x-foo"),
+        ("irregular", "i-klingon"),
+        ("an extension", "en-u-ca-gregory"),
+        ("no linguistic content", "zxx"),
+        ("multiple languages", "mul"),
+    ] {
+        let a = apply(&p, vec![set(Some(tag))]);
+        assert_eq!(a.project.content_language.as_deref(), Some(tag), "{form}");
+    }
+}
+
 /// The op touches the project's own member and nothing else (what another author's edit of it
 /// meets is in `content_language_seen.rs`).
 #[test]
