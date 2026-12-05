@@ -476,7 +476,7 @@ fn keyed_style_zone_retry_echoes_the_committed_area() {
 }
 
 /// A keyed retry of `project set contentLanguage` echoes the commit and commits nothing, a
-/// `--reset` too.
+/// `--reset` too; the record holds the one op, with the tag as given, or none to unset.
 #[test]
 fn keyed_project_set_retry_echoes_the_commit() {
     let (server, dir, tag) = setup!("keyed_project_set_retry_echoes_the_commit");
@@ -495,6 +495,14 @@ fn keyed_project_set_retry_echoes_the_commit() {
         json!({ "path": "contentLanguage", "value": "uk" }),
         "{first}"
     );
+    let ops = |doc: &Value| {
+        let tx_id = doc["txId"].as_str().unwrap();
+        t.run(&["log", tx_id])["tx"]["ops"].clone()
+    };
+    assert_eq!(
+        ops(&first),
+        json!([{ "op": "project.setContentLanguage", "language": "uk" }])
+    );
     let reset = [
         "--idem-key",
         "unset-key",
@@ -509,4 +517,5 @@ fn keyed_project_set_retry_echoes_the_commit() {
         json!({ "path": "contentLanguage", "value": null }),
         "{first}"
     );
+    assert_eq!(ops(&first), json!([{ "op": "project.setContentLanguage" }]));
 }
