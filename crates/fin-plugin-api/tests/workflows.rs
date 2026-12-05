@@ -504,7 +504,7 @@ fn json_container_literals_accepted_and_bounded() {
 fn million_element_literal_refuses_fast_without_queuing() {
     use fin_plugin_api::workflow::OutputIdKind;
     use fin_plugin_api::workflow::expr::{
-        EvalCtx, EvalError, ExprProblem, ExprSchema, ExprType, WorkflowExpr, check, eval,
+        EvalCtx, EvalError, WorkflowExprProblem, ExprSchema, ExprType, WorkflowExpr, check, eval,
     };
 
     struct EmptySchema;
@@ -519,7 +519,7 @@ fn million_element_literal_refuses_fast_without_queuing() {
 
     let huge = WorkflowExpr::new(Value::Array(vec![Value::Null; 1_000_000]));
     let err = check(&huge, 0, &EmptySchema).unwrap_err();
-    assert_eq!(err.problem, ExprProblem::Nodes);
+    assert_eq!(err.problem, WorkflowExprProblem::Nodes);
     let params = std::collections::BTreeMap::new();
     let ctx = EvalCtx {
         params: &params,

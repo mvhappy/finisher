@@ -28,7 +28,7 @@ use crate::manifest::{
 };
 use crate::protocol::HookEvent;
 use crate::workflow::OutputIdKind;
-use crate::workflow::expr::{self, ExprProblem, ExprSchema, ExprType};
+use crate::workflow::expr::{self, WorkflowExprProblem, ExprSchema, ExprType};
 use crate::workflow::steps::{
     KernelStepOutput, StepArgProblem, is_json_pointer, is_kernel_file_command, is_kernel_step,
     is_output_name, kernel_step_arg_problems, kernel_step_outputs,
@@ -479,18 +479,18 @@ impl ExprSchema for StepExprSchema<'_> {
     }
 }
 
-fn problem_reason(p: ExprProblem) -> &'static str {
+fn problem_reason(p: WorkflowExprProblem) -> &'static str {
     match p {
-        ExprProblem::Template => "exprTemplate",
-        ExprProblem::Operator => "exprOperator",
-        ExprProblem::Shape => "exprShape",
-        ExprProblem::Depth => "exprDepth",
-        ExprProblem::Nodes => "exprNodes",
-        ExprProblem::NestedComparison => "exprNestedComparison",
-        ExprProblem::Ref => "exprRef",
-        ExprProblem::UnknownParam => "unknownParam",
-        ExprProblem::StepOrder => "stepRefOrder",
-        ExprProblem::UnknownOutput => "undeclaredOutput",
-        ExprProblem::TypeMismatch => "comparisonType",
+        WorkflowExprProblem::Template => "exprTemplate",
+        WorkflowExprProblem::Operator => "exprOperator",
+        WorkflowExprProblem::Shape => "exprShape",
+        WorkflowExprProblem::Depth => "exprDepth",
+        WorkflowExprProblem::Nodes => "exprNodes",
+        WorkflowExprProblem::NestedComparison => "exprNestedComparison",
+        WorkflowExprProblem::Ref => "exprRef",
+        WorkflowExprProblem::UnknownParam => "unknownParam",
+        WorkflowExprProblem::StepOrder => "stepRefOrder",
+        WorkflowExprProblem::UnknownOutput => "undeclaredOutput",
+        WorkflowExprProblem::TypeMismatch => "comparisonType",
     }
 }

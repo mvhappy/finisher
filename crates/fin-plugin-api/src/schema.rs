@@ -215,7 +215,7 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<crate::manifest::CommandOutput>();
     g.subschema_for::<crate::workflow::expr::WorkflowExprOp>();
     g.subschema_for::<crate::workflow::expr::WorkflowExpr>();
-    g.subschema_for::<crate::workflow::expr::ExprProblem>();
+    g.subschema_for::<crate::workflow::expr::WorkflowExprProblem>();
     g.subschema_for::<crate::manifest::WorkflowFailPolicy>();
     g.subschema_for::<crate::manifest::WorkflowStepOn>();
     g.subschema_for::<crate::manifest::WorkflowStep>();

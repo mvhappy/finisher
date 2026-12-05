@@ -2804,24 +2804,6 @@ export type ExprOp = "path" | "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "and" | 
  */
 export type ExprProblem = "operator" | "shape" | "nodes" | "depth" | "path" | "liveSource";
 /**
- * What is wrong with a workflow expression at static validation.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "ExprProblem2".
- */
-export type ExprProblem2 =
-  | "template"
-  | "operator"
-  | "shape"
-  | "depth"
-  | "nodes"
-  | "nestedComparison"
-  | "ref"
-  | "unknownParam"
-  | "stepOrder"
-  | "unknownOutput"
-  | "typeMismatch";
-/**
  * A host-API feature id, `<area>:<name>` (`kind:commands`, `call:media.pcm`). It decodes from
  * any string so a manifest's `requires` reports a bad entry at its index
  * (`PLUGIN_MANIFEST_INVALID {path: /requires/<i>, reason: featureId}`); `FeatureId::parse` and
@@ -4411,6 +4393,24 @@ export type WorkflowTriggerBase = "event" | "main";
  * via the `definition` "WorkflowExprOp".
  */
 export type WorkflowExprOp = "$ref" | "$eq" | "$ne" | "$lt" | "$le" | "$gt" | "$ge";
+/**
+ * What is wrong with a workflow expression at static validation.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WorkflowExprProblem".
+ */
+export type WorkflowExprProblem =
+  | "template"
+  | "operator"
+  | "shape"
+  | "depth"
+  | "nodes"
+  | "nestedComparison"
+  | "ref"
+  | "unknownParam"
+  | "stepOrder"
+  | "unknownOutput"
+  | "typeMismatch";
 /**
  * What happens when a workflow step fails (`on.fail`, default `stop`).
  *

@@ -8908,66 +8908,6 @@
         }
       ]
     },
-    "ExprProblem2": {
-      "description": "What is wrong with a workflow expression at static validation.",
-      "oneOf": [
-        {
-          "const": "template",
-          "description": "String contains a `${...}` or `{{...}}` template (no string templates).",
-          "type": "string"
-        },
-        {
-          "const": "operator",
-          "description": "Object key starts with `$` but is not a valid top-level operator (or appears inside a literal).",
-          "type": "string"
-        },
-        {
-          "const": "shape",
-          "description": "Malformed shape (multiple keys alongside `$op`, wrong operand count, non-string `$ref`).",
-          "type": "string"
-        },
-        {
-          "const": "depth",
-          "description": "Literal container nesting exceeds [`MAX_LITERAL_DEPTH`].",
-          "type": "string"
-        },
-        {
-          "const": "nodes",
-          "description": "Literal value count exceeds [`MAX_LITERAL_NODES`].",
-          "type": "string"
-        },
-        {
-          "const": "nestedComparison",
-          "description": "Comparison nested inside a comparison (operands must be literals or `$ref`s).",
-          "type": "string"
-        },
-        {
-          "const": "ref",
-          "description": "`$ref` string is not `params.<name>` or `steps.<i>.<output>`.",
-          "type": "string"
-        },
-        {
-          "const": "unknownParam",
-          "description": "`$ref` names an undeclared workflow parameter.",
-          "type": "string"
-        },
-        {
-          "const": "stepOrder",
-          "description": "`$ref` targets the current step or a later step (`i >= current_step`).",
-          "type": "string"
-        },
-        {
-          "const": "unknownOutput",
-          "description": "`$ref` names an output not declared by step `i`.",
-          "type": "string"
-        },
-        {
-          "const": "typeMismatch",
-          "description": "Comparison operands have incompatible types or ordering on non-numbers.",
-          "type": "string"
-        }
-      ]
-    },
     "FeatureId": {
       "description": "A host-API feature id, `<area>:<name>` (`kind:commands`, `call:media.pcm`). It decodes from\nany string so a manifest's `requires` reports a bad entry at its index\n(`PLUGIN_MANIFEST_INVALID {path: /requires/<i>, reason: featureId}`); `FeatureId::parse` and\n`is_valid` check the grammar.",
       "type": "string"
@@ -37239,6 +37179,66 @@
         "$ge"
       ],
       "type": "string"
+    },
+    "WorkflowExprProblem": {
+      "description": "What is wrong with a workflow expression at static validation.",
+      "oneOf": [
+        {
+          "const": "template",
+          "description": "String contains a `${...}` or `{{...}}` template (no string templates).",
+          "type": "string"
+        },
+        {
+          "const": "operator",
+          "description": "Object key starts with `$` but is not a valid top-level operator (or appears inside a literal).",
+          "type": "string"
+        },
+        {
+          "const": "shape",
+          "description": "Malformed shape (multiple keys alongside `$op`, wrong operand count, non-string `$ref`).",
+          "type": "string"
+        },
+        {
+          "const": "depth",
+          "description": "Literal container nesting exceeds [`MAX_LITERAL_DEPTH`].",
+          "type": "string"
+        },
+        {
+          "const": "nodes",
+          "description": "Literal value count exceeds [`MAX_LITERAL_NODES`].",
+          "type": "string"
+        },
+        {
+          "const": "nestedComparison",
+          "description": "Comparison nested inside a comparison (operands must be literals or `$ref`s).",
+          "type": "string"
+        },
+        {
+          "const": "ref",
+          "description": "`$ref` string is not `params.<name>` or `steps.<i>.<output>`.",
+          "type": "string"
+        },
+        {
+          "const": "unknownParam",
+          "description": "`$ref` names an undeclared workflow parameter.",
+          "type": "string"
+        },
+        {
+          "const": "stepOrder",
+          "description": "`$ref` targets the current step or a later step (`i >= current_step`).",
+          "type": "string"
+        },
+        {
+          "const": "unknownOutput",
+          "description": "`$ref` names an output not declared by step `i`.",
+          "type": "string"
+        },
+        {
+          "const": "typeMismatch",
+          "description": "Comparison operands have incompatible types or ordering on non-numbers.",
+          "type": "string"
+        }
+      ]
     },
     "WorkflowFailPolicy": {
       "description": "What happens when a workflow step fails (`on.fail`, default `stop`).",

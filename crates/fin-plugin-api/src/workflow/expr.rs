@@ -174,7 +174,7 @@ impl ExprType {
 /// What is wrong with a workflow expression at static validation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub enum ExprProblem {
+pub enum WorkflowExprProblem {
     /// String contains a `${...}` or `{{...}}` template (no string templates).
     Template,
     /// Object key starts with `$` but is not a valid top-level operator (or appears inside a literal).
@@ -202,14 +202,14 @@ pub enum ExprProblem {
 /// Static validation failure for one workflow expression.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExprError {
-    pub problem: ExprProblem,
+    pub problem: WorkflowExprProblem,
     pub message: String,
     pub param: Option<String>,
     pub name: Option<String>,
 }
 
 impl ExprError {
-    fn new(problem: ExprProblem, message: impl Into<String>) -> Self {
+    fn new(problem: WorkflowExprProblem, message: impl Into<String>) -> Self {
         Self {
             problem,
             message: message.into(),
@@ -263,7 +263,7 @@ fn check_literal_tracked(root: &Value, peak_stack: &mut usize) -> Result<ExprTyp
             Value::String(s) => {
                 if has_template(s) {
                     return Err(ExprError::new(
-                        ExprProblem::Template,
+                        WorkflowExprProblem::Template,
                         "string templates (`${...}` / `{{...}}`) are not allowed; use JSON `{\"$ref\": ...}`",
                     ));
                 }
@@ -272,14 +272,14 @@ fn check_literal_tracked(root: &Value, peak_stack: &mut usize) -> Result<ExprTyp
                 let next = depth + 1;
                 if next > MAX_LITERAL_DEPTH {
                     return Err(ExprError::new(
-                        ExprProblem::Depth,
+                        WorkflowExprProblem::Depth,
                         format!("literal nesting exceeds maximum depth of {MAX_LITERAL_DEPTH}"),
                     ));
                 }
                 let remaining = MAX_LITERAL_NODES.saturating_sub(seen);
                 if arr.len() > remaining {
                     return Err(ExprError::new(
-                        ExprProblem::Nodes,
+                        WorkflowExprProblem::Nodes,
                         format!("literal exceeds {MAX_LITERAL_NODES} JSON values"),
                     ));
                 }
@@ -293,14 +293,14 @@ fn check_literal_tracked(root: &Value, peak_stack: &mut usize) -> Result<ExprTyp
                 let next = depth + 1;
                 if next > MAX_LITERAL_DEPTH {
                     return Err(ExprError::new(
-                        ExprProblem::Depth,
+                        WorkflowExprProblem::Depth,
                         format!("literal nesting exceeds maximum depth of {MAX_LITERAL_DEPTH}"),
                     ));
                 }
                 let remaining = MAX_LITERAL_NODES.saturating_sub(seen);
                 if map.len() > remaining {
                     return Err(ExprError::new(
-                        ExprProblem::Nodes,
+                        WorkflowExprProblem::Nodes,
                         format!("literal exceeds {MAX_LITERAL_NODES} JSON values"),
                     ));
                 }
@@ -308,7 +308,7 @@ fn check_literal_tracked(root: &Value, peak_stack: &mut usize) -> Result<ExprTyp
                 for k in map.keys() {
                     if k.starts_with('$') {
                         return Err(ExprError::new(
-                            ExprProblem::Operator,
+                            WorkflowExprProblem::Operator,
                             format!(
                                 "object key {k:?} starting with '$' is not allowed inside a literal (refs and comparisons are only allowed at the top level)"
                             ),
@@ -316,7 +316,7 @@ fn check_literal_tracked(root: &Value, peak_stack: &mut usize) -> Result<ExprTyp
                     }
                     if has_template(k) {
                         return Err(ExprError::new(
-                            ExprProblem::Template,
+                            WorkflowExprProblem::Template,
                             "string templates (`${...}` / `{{...}}`) are not allowed in object keys",
                         ));
                     }
@@ -349,13 +349,13 @@ fn check_atom(
         Value::Object(o) if has_dollar_key(o) => {
             let Some((key, arg)) = single(o) else {
                 return Err(ExprError::new(
-                    ExprProblem::Shape,
+                    WorkflowExprProblem::Shape,
                     "a workflow expression object with a '$' key must have exactly one operator key",
                 ));
             };
             let Some(op) = WorkflowExprOp::parse(key) else {
                 return Err(ExprError::new(
-                    ExprProblem::Operator,
+                    WorkflowExprProblem::Operator,
                     format!(
                         "{key:?} is not a workflow operator ($ref, $eq, $ne, $lt, $le, $gt, $ge)"
                     ),
@@ -364,7 +364,7 @@ fn check_atom(
             match op {
                 WorkflowExprOp::Ref => check_ref(arg, current_step, schema),
                 _ if inside_comparison => Err(ExprError::new(
-                    ExprProblem::NestedComparison,
+                    WorkflowExprProblem::NestedComparison,
                     format!(
                         "comparison {key} cannot be nested inside another comparison; operands must be literals or $ref"
                     ),
@@ -383,19 +383,19 @@ fn check_ref(
 ) -> Result<ExprType, ExprError> {
     let Some(s) = arg.as_str() else {
         return Err(ExprError::new(
-            ExprProblem::Shape,
+            WorkflowExprProblem::Shape,
             "$ref value must be a string",
         ));
     };
     let Some(r) = parse_ref(s) else {
         return Err(ExprError::new(
-            ExprProblem::Ref,
+            WorkflowExprProblem::Ref,
             format!("{s:?} is not a valid $ref (expected params.<name> or steps.<i>.<output>)"),
         ));
     };
     match r {
         WorkflowRef::Param(name) => schema.param_type(name).ok_or_else(|| ExprError {
-            problem: ExprProblem::UnknownParam,
+            problem: WorkflowExprProblem::UnknownParam,
             message: format!("parameter {name:?} is not declared in workflow params"),
             param: Some(name.to_owned()),
             name: None,
@@ -403,7 +403,7 @@ fn check_ref(
         WorkflowRef::StepOutput { step, output } => {
             if step >= current_step {
                 return Err(ExprError::new(
-                    ExprProblem::StepOrder,
+                    WorkflowExprProblem::StepOrder,
                     format!(
                         "step {current_step} cannot reference step {step}; only earlier steps (0..{current_step}) may be referenced"
                     ),
@@ -413,7 +413,7 @@ fn check_ref(
                 .step_output_type(step, output)
                 .map(ExprType::Id)
                 .ok_or_else(|| ExprError {
-                    problem: ExprProblem::UnknownOutput,
+                    problem: WorkflowExprProblem::UnknownOutput,
                     message: format!("step {step} does not declare output {output:?}"),
                     param: None,
                     name: Some(output.to_owned()),
@@ -447,13 +447,13 @@ fn check_comparison(
 ) -> Result<ExprType, ExprError> {
     let Some(list) = arg.as_array() else {
         return Err(ExprError::new(
-            ExprProblem::Shape,
+            WorkflowExprProblem::Shape,
             format!("{key} takes a 2-element array [a, b]"),
         ));
     };
     if list.len() != 2 {
         return Err(ExprError::new(
-            ExprProblem::Shape,
+            WorkflowExprProblem::Shape,
             format!("{key} takes exactly 2 operands, got {}", list.len()),
         ));
     }
@@ -461,7 +461,7 @@ fn check_comparison(
     let rhs = check_atom(&list[1], current_step, schema, true)?;
     if !types_compatible(op, lhs, rhs) {
         return Err(ExprError::new(
-            ExprProblem::TypeMismatch,
+            WorkflowExprProblem::TypeMismatch,
             format!("{key} cannot compare {lhs:?} with {rhs:?}"),
         ));
     }
@@ -486,7 +486,7 @@ mod tests {
         let huge_arr = Value::Array(vec![Value::Null; 1_000_000]);
         let mut peak = 0;
         let err = check_literal_tracked(&huge_arr, &mut peak).unwrap_err();
-        assert_eq!(err.problem, ExprProblem::Nodes);
+        assert_eq!(err.problem, WorkflowExprProblem::Nodes);
         assert_eq!(
             peak, 1,
             "1,000,000-element array must refuse before pushing any child"
@@ -498,7 +498,7 @@ mod tests {
         }
         let mut obj_peak = 0;
         let err = check_literal_tracked(&Value::Object(wide_obj), &mut obj_peak).unwrap_err();
-        assert_eq!(err.problem, ExprProblem::Nodes);
+        assert_eq!(err.problem, WorkflowExprProblem::Nodes);
         assert_eq!(
             obj_peak, 1,
             "1,000-key object must refuse before pushing any child"
