@@ -43,11 +43,29 @@ function named(arg) {
   return { start, climbs: later.some((part) => part.includes("..")) };
 }
 
+/** Whether `node` is a call of `createRequire`, which answers a `require` of its own. */
+const makesRequire = (node) => {
+  const at = unwrap(node);
+  return (at?.type === "CallExpression" || at?.type === "OptionalCallExpression") && calleeName(at) === "createRequire";
+};
+
+/** The names `ast` gives a `createRequire(…)` anywhere in the file, by declaration or by assignment. Scoping is by name, not by block. */
+function requireNames(ast) {
+  const names = new Set();
+  walk(ast, (node) => {
+    if (node.type === "VariableDeclarator" && node.id.type === "Identifier" && makesRequire(node.init)) names.add(node.id.name);
+    else if (node.type === "AssignmentExpression" && node.left.type === "Identifier" && makesRequire(node.right)) names.add(node.left.name);
+  });
+  return names;
+}
+
 /**
  * The modules `ast` names, in source order: `{ source, line, form, erased }`, or
  * `{ start, climbs, … }` for one named by an expression. `erased` is true for what TypeScript removes whole under
  * `verbatimModuleSyntax`: an `import type` or `export type` statement and an `import("x")` type.
  * `import { type X } from "x"` is not erased: the statement stays and loads `x`.
+ * A `require` made by `createRequire(…)` is a `require`: called at once, or through a name the
+ * file gives it (one imported from another file is not followed).
  * Two forms are a bundler's, not the language's, and load a file all the same:
  * `import.meta.glob(<pattern or patterns>)` (each pattern is a `source`, its wildcards kept; one
  * that begins with `!` only excludes and is not listed) and `new URL(<path>, import.meta.url)`
@@ -55,6 +73,8 @@ function named(arg) {
  */
 export function importsOf(ast) {
   const out = [];
+  const requires = requireNames(ast);
+  const isRequire = (callee) => makesRequire(callee) || (unwrap(callee)?.type === "Identifier" && requires.has(unwrap(callee).name));
   const add = (node, form, erased, what) => out.push({ ...what, line: node.loc.start.line, form, erased });
   walk(ast, (node) => {
     if (node.type === "ImportDeclaration") {
@@ -81,6 +101,7 @@ export function importsOf(ast) {
         }
       }
       else if (LOADERS.has(calleeName(node)) && node.arguments.length > 0) add(node, calleeName(node), false, named(node.arguments[0]));
+      else if (isRequire(node.callee) && node.arguments.length > 0) add(node, "require", false, named(node.arguments[0]));
     } else if (node.type === "NewExpression" && calleeName(node) === "URL" && node.arguments.length === 2 && isImportMeta(node.arguments[1], "url")) {
       add(node, "new URL", false, named(node.arguments[0]));
     }

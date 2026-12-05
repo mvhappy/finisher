@@ -7,7 +7,8 @@
 // Read: every source file under apps/client and packages/client-core, tests, specs and config
 // files included (a test that loads `effect` hides a dependency the page would then need).
 // Every way of naming a module is read (client-imports/imports.mjs): `import`, `import type`,
-// `export … from`, `import()`, `require`, a test double's `importActual`, and the bundler's own
+// `export … from`, `import()`, `require` (also one `createRequire` made, called at once or by a
+// name of the same file), a test double's `importActual`, and the bundler's own
 // two, `import.meta.glob` and `new URL(<path>, import.meta.url)`. A query after a name (`?worker`,
 // `?raw`) is not part of it. Each finding is `<path>:<line>: <RULE>: <what>`; after them, once
 // per rule, what to import instead.

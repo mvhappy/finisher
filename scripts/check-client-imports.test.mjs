@@ -84,6 +84,23 @@ test("every way of naming a module is read: a type import, a re-export, a dynami
   );
 });
 
+test("createRequire is read as a require: called at once, and through a name of the same file", () => {
+  assert.deepEqual(
+    inFile(
+      'import { createRequire } from "node:module";',
+      'const direct = createRequire(import.meta.url)("effect");',
+      "const req = createRequire(import.meta.url);",
+      'const early = () => late("@finisher/contracts");',
+      'const named = req("effect/Schema");',
+      "let late;",
+      "late = module.createRequire(import.meta.url);",
+      "const computed = (name) => req(name);",
+      'const other = notRequire("effect");',
+    ),
+    ['2: CLIENT_IMPORT_EFFECT: "effect" (require)', '4: CLIENT_IMPORT_CONTRACTS: "@finisher/contracts" (require)', '5: CLIENT_IMPORT_EFFECT: "effect/Schema" (require)', "8: CLIENT_IMPORT_COMPUTED: a module named by an expression (require)"],
+  );
+});
+
 test("a test double's real module is read too", () => {
   assert.deepEqual(inFile('const real = await vi.importActual("@finisher/contracts");'), ['1: CLIENT_IMPORT_CONTRACTS: "@finisher/contracts" (importActual)']);
 });
