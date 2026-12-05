@@ -25954,6 +25954,7 @@
       "properties": {
         "language": {
           "description": "A BCP 47 tag in canonical case (`en`, `pt-BR`); absent returns the project to unset.",
+          "maxLength": 64,
           "type": "string"
         }
       },

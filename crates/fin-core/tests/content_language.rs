@@ -168,6 +168,21 @@ fn a_content_language_over_64_bytes_is_too_long() {
     );
 }
 
+/// A refusal quotes at most the head of what it was sent: a megabyte of `language` does not
+/// come back in the error.
+#[test]
+fn a_refusal_does_not_echo_an_oversize_tag_whole() {
+    let p = project();
+    let long = format!("en-{}", "a".repeat(1 << 20));
+    let e = refusal(&p, &long);
+    assert_eq!(e.details["reason"], json!("tooLong"));
+    let text = serde_json::to_string(&e).unwrap();
+    assert!(text.len() < 1024, "{} bytes", text.len());
+    assert!(e.message.contains("en-aaaa"), "{}", e.message);
+    // A short one is quoted whole.
+    assert!(refusal(&p, "english_us").message.contains("\"english_us\""));
+}
+
 /// Unset is how a project says it has no language: `und` (BCP 47's undetermined, which the
 /// server reads as "none asked") is refused, and the fix says to leave `language` out.
 #[test]

@@ -7,7 +7,8 @@
 //! registry of languages is consulted. Anything else is `INVALID_OP {op, field: "language",
 //! reason}`: `language` (not a tag), `notCanonical` (a tag in another case, with `canonical`),
 //! `tooLong`, or `undetermined` for `und`: unset is how a project says it has no language,
-//! and the server reads `und` as "none asked".
+//! and the server reads `und` as "none asked". The message quotes at most the first
+//! [`MAX_CONTENT_LANGUAGE_BYTES`] bytes of what was sent.
 //!
 //! It writes the member `contentLanguage`, new in its step, and nothing else, so the step is
 //! additive. The member is an entity of its own, of kind `project` and named by its key: the
@@ -41,6 +42,7 @@ pub const MAX_CONTENT_LANGUAGE_BYTES: usize = 64;
 pub struct ProjectSetContentLanguage {
     /// A BCP 47 tag in canonical case (`en`, `pt-BR`); absent returns the project to unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 64))]
     pub language: Option<String>,
 }
 
@@ -53,22 +55,35 @@ impl From<ProjectSetContentLanguage> for Op {
 /// BCP 47's "undetermined": no language, which the model says by leaving the member unset.
 const UNDETERMINED: &str = "und";
 
+/// `tag` quoted for a message: whole, or its first [`MAX_CONTENT_LANGUAGE_BYTES`] bytes.
+fn quoted(tag: &str) -> String {
+    if tag.len() <= MAX_CONTENT_LANGUAGE_BYTES {
+        return format!("{tag:?}");
+    }
+    let end = (0..=MAX_CONTENT_LANGUAGE_BYTES)
+        .rev()
+        .find(|i| tag.is_char_boundary(*i))
+        .unwrap_or(0);
+    format!("{:?}… ({} bytes)", &tag[..end], tag.len())
+}
+
 fn invalid(tag: &str, reason: &str, canonical: Option<&str>) -> CoreError {
     let mut details = json!({ "op": NAME, "field": "language", "reason": reason });
+    let tag = quoted(tag);
     let (message, fix) = match canonical {
         Some(c) => {
             details["canonical"] = json!(c);
             (
-                format!("{tag:?} is not in canonical case"),
+                format!("{tag} is not in canonical case"),
                 format!("send `{c}`"),
             )
         }
         None if reason == "undetermined" => (
-            format!("{tag:?} names no language: an unset content language says that"),
+            format!("{tag} names no language: an unset content language says that"),
             "leave `language` out to unset it".to_string(),
         ),
         None => (
-            format!("{tag:?} is not a content language this model holds"),
+            format!("{tag} is not a content language this model holds"),
             format!(
                 "name a language as BCP 47 in at most {MAX_CONTENT_LANGUAGE_BYTES} bytes, e.g. \
                  en, de or pt-BR; leave `language` out to unset it"
