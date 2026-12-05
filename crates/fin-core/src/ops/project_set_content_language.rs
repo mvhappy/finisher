@@ -33,8 +33,9 @@ use crate::tx::{Diff, EntityKind};
 /// The member the op sets, as a footprint parameter of the project.
 const MEMBER: &str = "contentLanguage";
 
-/// The longest content language tag the model holds, in bytes (structural).
-pub const MAX_CONTENT_LANGUAGE_BYTES: usize = 64;
+/// The longest content language tag the model holds, in bytes (structural); the op's JSON
+/// schema says the same (`maxLength`).
+const MAX_CONTENT_LANGUAGE_BYTES: usize = 64;
 
 /// `project.setContentLanguage`: the project's content language is `language`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

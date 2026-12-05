@@ -133,7 +133,7 @@ pub use mask_remove::MaskRemove;
 pub use mask_set::MaskSet;
 pub use mask_update::MaskUpdate;
 pub use param_set::ParamSet;
-pub use project_set_content_language::{MAX_CONTENT_LANGUAGE_BYTES, ProjectSetContentLanguage};
+pub use project_set_content_language::ProjectSetContentLanguage;
 #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
 pub use skew_probe::SkewProbeOp;
 pub use style_set_safe_area::StyleSetSafeArea;

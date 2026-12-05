@@ -168,7 +168,7 @@ function assetOf(project: ProjectJson, req: AnalysisRunRequest, branch: string):
 }
 
 /** The content language of a project's model JSON (arch §17.1, sub-project 9 O19); none while it is unset. */
-export function contentLanguageOf(project: unknown): string | undefined {
+function contentLanguageOf(project: unknown): string | undefined {
   const language = isObj(project) ? project.contentLanguage : undefined;
   return typeof language === "string" ? language : undefined;
 }
