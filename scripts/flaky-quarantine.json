@@ -8,5 +8,10 @@
     "added": "2026-12-05",
     "id": "apps/finisherd/test/agent-path-worker.test.ts > the path worker (#288) a ready that arrives past the start bound is a stuck load: its queue is denied",
     "issue": 1117
+  },
+  {
+    "added": "2026-12-05",
+    "id": "apps/finisherd/test/library/threads.test.ts > reader_never_waits_for_writer",
+    "issue": 1245
   }
 ]
