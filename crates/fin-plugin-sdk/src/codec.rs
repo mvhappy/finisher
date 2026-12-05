@@ -19,8 +19,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use fin_core::CoreError;
@@ -222,36 +221,62 @@ fn reply_spec(grant: &FileGrant) -> Result<RingSpec, JobError> {
 
 /// Bumps the liveness slot until dropped.
 struct Alive {
-    stop: Arc<AtomicBool>,
+    stop: Arc<(Mutex<bool>, Condvar)>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Alive {
-    fn start(ring: Arc<Mutex<RingWriter>>) -> Alive {
-        let stop = Arc::new(AtomicBool::new(false));
-        let flag = Arc::clone(&stop);
+    fn start(ring: Arc<Mutex<RingWriter>>) -> Result<Alive, JobError> {
+        // Publish the first liveness tick synchronously before serving requests, so a helper
+        // that answers early calls and crashes before the heartbeat thread is scheduled has
+        // already left `start_grace`.
+        let mut n: u64 = 1;
+        ring.lock()
+            .map_err(|_| JobError::new(PLUGIN_PROTOCOL, "the reply ring's lock is poisoned"))?
+            .write_slot(ALIVE_SLOT, &n.to_le_bytes())
+            .map_err(job_error)?;
+        let stop = Arc::new((Mutex::new(false), Condvar::new()));
+        let signal = Arc::clone(&stop);
         let thread = std::thread::spawn(move || {
-            let mut n: u64 = 0;
-            while !flag.load(Ordering::Acquire) {
+            let (lock, cv) = &*signal;
+            let mut stopped = match lock.lock() {
+                Ok(g) => g,
+                Err(e) => e.into_inner(),
+            };
+            while !*stopped {
+                let (g, _) = match cv.wait_timeout(stopped, Duration::from_millis(ALIVE_MS)) {
+                    Ok(r) => r,
+                    Err(e) => e.into_inner(),
+                };
+                stopped = g;
+                if *stopped {
+                    return;
+                }
                 n += 1;
                 if let Ok(mut w) = ring.lock()
                     && w.write_slot(ALIVE_SLOT, &n.to_le_bytes()).is_err()
                 {
                     return;
                 }
-                std::thread::sleep(Duration::from_millis(ALIVE_MS));
             }
         });
-        Alive {
+        Ok(Alive {
             stop,
             thread: Some(thread),
-        }
+        })
     }
 }
 
 impl Drop for Alive {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
+        let (lock, cv) = &*self.stop;
+        let mut stopped = match lock.lock() {
+            Ok(g) => g,
+            Err(e) => e.into_inner(),
+        };
+        *stopped = true;
+        cv.notify_all();
+        drop(stopped);
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
@@ -277,7 +302,7 @@ impl<B: CodecBackend> Helper for CodecHelper<B> {
         let writer = RingWriter::open_sized(&reply.path, spec, spec.file_bytes().unwrap_or(0))
             .map_err(job_error)?;
         let writer = Arc::new(Mutex::new(writer));
-        let _alive = Alive::start(Arc::clone(&writer));
+        let _alive = Alive::start(Arc::clone(&writer))?;
         let mut server = Server {
             backend: &mut self.backend,
             sessions: BTreeMap::new(),
@@ -381,4 +406,34 @@ fn write_reply(
     w.write_slot_with(REPLY_SLOT, len, |out| encode_message(&json, &slices, out))
         .map_err(job_error)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alive_writes_first_tick_synchronously() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("reply.ring");
+        let spec = RingSpec {
+            slot_bytes: 64 * 1024,
+            slots: REPLY_SLOTS,
+        };
+        let cap = spec.file_bytes().unwrap();
+        std::fs::File::create(&path).unwrap().set_len(cap).unwrap();
+        let writer = RingWriter::open_sized(&path, spec, cap).unwrap();
+        let alive = Alive::start(Arc::new(Mutex::new(writer))).unwrap();
+        // Drop immediately so the background thread stops before its first tick; the slot must
+        // already hold the initial tick written synchronously in `Alive::start`.
+        drop(alive);
+        let mut reader = RingReader::open_untrusted(&path, cap).unwrap();
+        let mut buf = Vec::new();
+        let state = reader.read_slot(ALIVE_SLOT, &mut buf).unwrap();
+        assert!(
+            matches!(state, SlotState::Ready { len: 8, .. }),
+            "expected ALIVE_SLOT written before Alive::start returns, got {state:?}"
+        );
+        assert!(u64::from_le_bytes(buf.try_into().unwrap()) >= 1);
+    }
 }
