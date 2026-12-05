@@ -1,9 +1,28 @@
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { checkNativeSources } from "../../packages/fin-node/source-stamp.js";
 import { ROOT } from "./lib.mjs";
 
 /** The fin-node `test-hooks` build (fin-probe's fixture writers, generated test fonts). */
 export const TEST_NATIVE_DIR = join(ROOT, "packages", "fin-node", "test", "native");
+
+/**
+ * Why a test that loads the test-hooks build cannot run in this checkout, or null when it can: the
+ * build is missing, or fin-node would refuse it as built from other Rust sources (#1103). A land
+ * check that builds no Rust (a docs-only entry runs `gates` without `fin-node build:test`) finds
+ * whatever build an earlier entry left in the runner's checkout, so a gate test skips there
+ * instead of failing the entry.
+ */
+export function testHooksUnusable({ dir = TEST_NATIVE_DIR, repo = ROOT, env = process.env, check = checkNativeSources } = {}) {
+  if (!existsSync(dir)) return "no test-hooks build (pnpm --filter @finisher/fin-node build:test)";
+  try {
+    check({ dir: `${dir.replace(/[\\/]$/, "")}/`, repo, env, exists: existsSync, readFile: (p) => readFileSync(p, "utf8") });
+    return null;
+  } catch (e) {
+    return `the test-hooks build is stale: ${e.message}`;
+  }
+}
 
 /**
  * fin-node's `test-hooks` build, loaded into this process (fin-node reads `FIN_NODE_BINARY_DIR`
