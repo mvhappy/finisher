@@ -35,7 +35,8 @@ import { shippedI18n } from "@finisher/i18n";
 import { formatters } from "@finisher/i18n/core";
 
 const i18n = shippedI18n({ onProblem }); // once, where the app starts
-i18n.t("selection.count", { count: 3 }); // "3 items selected" for a key so declared; the key and its arguments are typed
+// With "clips.count": { "message": "{count, plural, one {# clip} other {# clips}}", ... } in messages/en/:
+i18n.t("clips.count", { count: 3 }); // "3 clips"; a key that is not declared, or other arguments, does not type-check
 await i18n.setLocale(navigator.languages); // first with a catalogue, else English; loads on demand
 i18n.subscribe(listener); // with getSnapshot(): the pair useSyncExternalStore takes
 const { locale, direction } = i18n.getSnapshot();
@@ -80,7 +81,34 @@ a key there that no product source names, and arguments that are not the message
 file under `messages/`: a translation is named after a language, each message parses, has a key of
 the source language and takes that message's arguments. An error code of
 `packages/contracts/errors.json` has its words, `error.<CODE>.message` and `error.<CODE>.fix`, or
-its line in `scripts/i18n-error-ledger.json`.
+its line in `scripts/i18n-error-ledger.json`; a reason's words are `error.<CODE>.reason.<reason>`.
+
+## Writing UI under the gates
+
+`scripts/check-i18n.mjs` and `scripts/check-logical-css.mjs` read every commit. No comment silences
+a finding; each code has its way out:
+
+- `I18N_LITERAL`: text a person reads is a message: add the key and show it with `t("<key>")`. A
+  number or a unit is an argument, formatted by `formatters(locale)`; a format or codec name comes
+  from data; a command goes in `<code>`. What is not text says so by its place: one token in a
+  component's prop that is not named for text (`variant="primary"`), `data-*`, a table of keys
+  under a name that is not text (`labelKey`). A product's own name passes alone.
+- `I18N_JOINED`: pass the value to the message as an argument; beside a node (`{icon}`), give
+  the message an element of its own, `<span>{t("<key>")}</span>`.
+- `I18N_KEY_MISSING`, `I18N_NO_DESCRIPTION`: add the entry, with its description, and `pnpm regen`.
+- `I18N_ARGUMENTS`: give the message exactly the arguments it names.
+- `I18N_KEY_UNUSED`: delete the key, or write it whole as a string in product source.
+- `I18N_BAD_LOCALE`, `I18N_BAD_MESSAGE`, `I18N_UNKNOWN_KEY`, `I18N_BAD_CATALOGUE`: fix the file
+  under `messages/` as the finding says.
+- `I18N_ERROR_UNWORDED`: add the new code to `scripts/i18n-error-ledger.json` at the line named,
+  or write its words. `I18N_ERROR_LEDGER`: delete the line named.
+- `I18N_ERROR_KEY`: an error's keys are `error.<CODE>.message` and `error.<CODE>.fix`, both, and
+  `error.<CODE>.reason.<reason>` for each reason the code gives. They are looked up by the code
+  while running, so no source names them, and `<CODE>` is a code of `packages/contracts/errors.json`.
+- `I18N_PARSE`: fix the syntax; the scanner's plugins are `parseSource` in `scripts/i18n/source.mjs`.
+- `LOGICAL_CSS`: write the logical form the finding names (`ms-2`, `inset-inline-start`). Where a
+  side is meant in both directions, say so: `ltr:left-0 rtl:left-0`, or a `[dir="rtl"]` or
+  `:dir(rtl)` rule in a stylesheet. A string that only looks like a class takes another name.
 
 ## Tests
 
