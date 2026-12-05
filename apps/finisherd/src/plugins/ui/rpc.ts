@@ -24,6 +24,7 @@ import type { HandlerCtx } from "../../handler-ctx.ts";
 import { type ClientUi, consoleUi, makeUiContributions, servedUiKinds, storedUi, type UiContributionsService } from "./contributions.ts";
 import { uiCallHandlers, type UiCallHandlerDeps } from "./calls-rpc.ts";
 import type { UiRenderEvent } from "./render.ts";
+import { makeUiEdits } from "./edit-record.ts";
 import { makeUiService, type UiService } from "./service.ts";
 
 export interface ContributionsHandlerDeps {
@@ -49,8 +50,9 @@ const asPerson = <A>(tag: string, d: Pick<ContributionsHandlerDeps, "principalOf
 export interface RenderHandlerDeps extends Pick<ContributionsHandlerDeps, "guard" | "principalOf"> {
   /** `undefined`: this server runs no plugins (`PLUGIN_RUNTIME_UNAVAILABLE`). */
   readonly service: UiService | undefined;
-  /** The open of a reveal (`calls-rpc.ts`). */
+  /** The open of a reveal and a person's own render, with their actions' references (`calls-rpc.ts`). */
   readonly openReveal: ReturnType<typeof uiCallHandlers>["openReveal"];
+  readonly renderOwn: ReturnType<typeof uiCallHandlers>["renderOwn"];
 }
 
 export function renderHandlers(d: RenderHandlerDeps) {
@@ -64,7 +66,7 @@ export function renderHandlers(d: RenderHandlerDeps) {
               ? Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not run plugins", {}))
               : (payload as PluginUiRenderRequest).reveal != null
                 ? d.openReveal(p, payload as PluginUiRenderRequest & { reveal: string }, options)
-                : d.service.render.render(p, payload as PluginUiRenderRequest),
+                : d.renderOwn(p, payload as PluginUiRenderRequest, options),
           ),
         ),
       ),
@@ -86,8 +88,8 @@ const services = new WeakMap<object, UiService>();
 /** The render, reveal and stream handlers over one UI service (`rpcHandlers`; tests). */
 export function uiHandlers(d: UiCallHandlerDeps) {
   const calls = uiCallHandlers(d);
-  const { openReveal, ...rpcs } = calls;
-  return { ...renderHandlers({ guard: d.guard, principalOf: d.principalOf, service: d.service, openReveal }), ...rpcs };
+  const { openReveal, renderOwn, ...rpcs } = calls;
+  return { ...renderHandlers({ guard: d.guard, principalOf: d.principalOf, service: d.service, openReveal, renderOwn }), ...rpcs };
 }
 
 export function contributionsHandlers(d: ContributionsHandlerDeps) {
@@ -106,6 +108,50 @@ export function contributionsHandlers(d: ContributionsHandlerDeps) {
   };
 }
 
+/**
+ * The server's one UI service (module docs), made on first ask for any of the UI handler modules
+ * (`rpcHandlers` here, `act-rpc.ts`): `undefined` when the server runs no plugins or has no data folder.
+ */
+export function uiServiceOf(ctx: HandlerCtx): UiService | undefined {
+  const serverData = ctx.admin.control.serverData;
+  const commands = ctx.pluginCommands;
+  if (commands === undefined || serverData === undefined) return undefined;
+  const had = services.get(commands);
+  if (had !== undefined) return had;
+  const tables = ctx.plugins.tables;
+  const e = ctx.customise?.enablement;
+  const journal = ctx.diagnostics.journal;
+  const host = commands.host;
+  const ui = makeUiService({
+    host,
+    engine: commands.engine,
+    // A project is known when it is open, or its folder is indexed (a reveal names no other).
+    projects: {
+      known: (id) => ctx.registry.isOpen(id) || ctx.registry.indexedDirOf(id) !== undefined,
+      resolveBranch: (id, branch) => ctx.registry.resolveBranch(id, branch),
+      snapshot: (id, branch) => ctx.registry.snapshot(id, branch),
+    },
+    installed: (id) => tables.installedFull(id),
+    grantRows: (id) => tables.grants(id),
+    reach: () => host.reach(),
+    sessionOf: (p) => ctx.agents.store.get(p.id),
+    readUi: storedUi(serverData),
+    documents: commands.host.uiDocuments,
+    log: (m) => void process.stderr.write(`finisherd: warning: ${m}\n`),
+    onRender: (ev) => journalUiRender(journal, ev),
+    // The open project's offer (its rule opened it), as a command run asks it.
+    ...(e === undefined ? {} : { offer: (projectId: string, pluginId: string) => e.check(projectId, pluginId, "open") }),
+    // An agent's job's reveal meets the command rules, as `plugin.ui.reveal` does.
+    rules: { check: ctx.commandPolicy, projects: ctx.projects },
+    // Surface writes (8K Task 10): the surfaces-edit records and the command registry.
+    writes: { edits: makeUiEdits(tables.store), resolve: (p, name) => commands.registry.resolve(p, name) },
+  });
+  services.set(commands, ui);
+  // The plugin host serves `ui.state.set`, `ui.notify` and `ui.reveal` through it.
+  host.ui = ui.hostCalls;
+  return ui;
+}
+
 /** This feature's `FinRpcs` handlers over the server's one context (listed in `generated/handlers-index.ts`). */
 export const rpcHandlers = (ctx: HandlerCtx) => {
   const serverData = ctx.admin.control.serverData;
@@ -119,37 +165,7 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
     served,
   });
   const e = ctx.customise?.enablement;
-  const commands = ctx.pluginCommands;
-  let ui = commands === undefined ? undefined : services.get(commands);
-  if (commands !== undefined && ui === undefined && serverData !== undefined) {
-    const journal = ctx.diagnostics.journal;
-    const host = commands.host;
-    ui = makeUiService({
-      host,
-      engine: commands.engine,
-      // A project is known when it is open, or its folder is indexed (a reveal names no other).
-      projects: {
-        known: (id) => ctx.registry.isOpen(id) || ctx.registry.indexedDirOf(id) !== undefined,
-        resolveBranch: (id, branch) => ctx.registry.resolveBranch(id, branch),
-        snapshot: (id, branch) => ctx.registry.snapshot(id, branch),
-      },
-      installed: (id) => tables.installedFull(id),
-      grantRows: (id) => tables.grants(id),
-      reach: () => host.reach(),
-      sessionOf: (p) => ctx.agents.store.get(p.id),
-      readUi: storedUi(serverData),
-      documents: commands.host.uiDocuments,
-      log: (m) => void process.stderr.write(`finisherd: warning: ${m}\n`),
-      onRender: (ev) => journalUiRender(journal, ev),
-      // The open project's offer (its rule opened it), as a command run asks it.
-      ...(e === undefined ? {} : { offer: (projectId: string, pluginId: string) => e.check(projectId, pluginId, "open") }),
-      // An agent's job's reveal meets the command rules, as `plugin.ui.reveal` does.
-      rules: { check: ctx.commandPolicy, projects: ctx.projects },
-    });
-    services.set(commands, ui);
-    // The plugin host serves `ui.state.set`, `ui.notify` and `ui.reveal` through it.
-    host.ui = ui.hostCalls;
-  }
+  const ui = uiServiceOf(ctx);
   const rendered = uiHandlers({ guard: ctx.guard, principalOf: (options) => chainOf(options)?.principal, service: ui, connections: ctx.connections });
   const contributions = contributionsHandlers({
     guard: ctx.guard,

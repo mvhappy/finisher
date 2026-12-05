@@ -21,6 +21,7 @@ import { plugins0011 } from "../control/migrations/plugins/0011.ts";
 import { plugins0012 } from "../control/migrations/plugins/0012.ts";
 import { plugins0013 } from "../control/migrations/plugins/0013.ts";
 import { plugins0014 } from "../control/migrations/plugins/0014.ts";
+import { plugins0015 } from "../control/migrations/plugins/0015.ts";
 
 // `minReaderVersion: 10`: a server before 0009 (8J Task 1) would run a project's or a library's
 // crash-looped plugin again (it never reads `plugin_crash_loops`); one before 0010 (8J Task 2)
@@ -36,9 +37,12 @@ import { plugins0014 } from "../control/migrations/plugins/0014.ts";
 // Task 4 review) adds `agentsEpoch` with the triggers that renew it, which fire on an older
 // reader's writes too. 0014 (8I Task 11a, `plugin_project`) only adds a table an older reader leaves
 // alone: it offers a plugin a person switched off for a project in that project (it narrows only
-// what is offered, never a guard).
+// what is offered, never a guard). 0015 (8K Task 10, `plugin_ui_edit`) only adds a table: an older
+// reader confirms every surface write (it never reads the record), the safe side, and leaves a
+// removed plugin's rows, which a reinstall then finds (the reader that cleared them on removal is
+// this one; `minReaderVersion` stays: an older server confirms more, never less).
 /** The plugins chain, in order; its `formatVersion` is the last migration's number (tests pin by it). */
-export const PLUGINS_MIGRATIONS = [plugins0001, plugins0002, plugins0003, plugins0004, plugins0005, plugins0006, plugins0007, plugins0008, plugins0009, plugins0010, plugins0011, plugins0012, plugins0013, plugins0014] as const;
+export const PLUGINS_MIGRATIONS = [plugins0001, plugins0002, plugins0003, plugins0004, plugins0005, plugins0006, plugins0007, plugins0008, plugins0009, plugins0010, plugins0011, plugins0012, plugins0013, plugins0014, plugins0015] as const;
 export const PLUGINS_FORMAT_VERSION = PLUGINS_MIGRATIONS.length;
 registerChain("plugins", PLUGINS_MIGRATIONS, { formatVersion: PLUGINS_FORMAT_VERSION, minReaderVersion: 10 });
 
@@ -259,6 +263,7 @@ export class PluginTables {
       deletePlugin: p("DELETE FROM plugins WHERE id = ?"),
       grants: p("SELECT permission FROM plugin_grants WHERE pluginId = ? ORDER BY rowid"),
       deleteGrants: p("DELETE FROM plugin_grants WHERE pluginId = ?"),
+      deleteUiEdit: p("DELETE FROM plugin_ui_edit WHERE plugin = ?"),
       addGrant: p("INSERT INTO plugin_grants (pluginId, version, permission, grantedBy, grantedAt) VALUES (?, ?, ?, ?, ?)"),
       plan: p("SELECT * FROM plugin_plans WHERE id = ?"),
       addPlan: p(
@@ -418,6 +423,8 @@ export class PluginTables {
   deletePlugin(id: string): void {
     this.#s.deletePlugin!.run(id);
     this.#s.deleteGrants!.run(id);
+    // Its surfaces-edit records go with it (8K Task 10): a reinstall asks again.
+    this.#s.deleteUiEdit!.run(id);
     changed(this.store);
   }
 

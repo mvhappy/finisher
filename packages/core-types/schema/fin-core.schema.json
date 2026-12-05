@@ -4658,6 +4658,79 @@
       ],
       "type": "object"
     },
+    "CommandClientContext": {
+      "description": "What a person's editor shows when a command runs (arch D50's `ClientContext`): ids only,\nnever names or paths; times are the model's rationals, in timeline time. Unknown fields are\ndropped (arch D39). The plugin reads it as context; it never names the command's target,\nwhich its arguments do.",
+      "properties": {
+        "branch": {
+          "description": "The branch id the ids were read on.",
+          "type": "string"
+        },
+        "playhead": {
+          "type": "string"
+        },
+        "rev": {
+          "description": "The revision the ids were read at.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "selection": {
+          "items": {
+            "$ref": "#/$defs/CommandClientSelected"
+          },
+          "type": "array"
+        },
+        "timeline": {
+          "type": "string"
+        },
+        "visible": {
+          "$ref": "#/$defs/CommandClientVisible"
+        }
+      },
+      "type": "object"
+    },
+    "CommandClientSelected": {
+      "description": "One selected entity.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/CommandClientSelectedKind"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "CommandClientSelectedKind": {
+      "enum": [
+        "item",
+        "track",
+        "asset",
+        "marker",
+        "transition"
+      ],
+      "type": "string"
+    },
+    "CommandClientVisible": {
+      "description": "The visible range of the timeline.",
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
     "CommandContribution": {
       "additionalProperties": false,
       "description": "A plugin command: runs as `plugin:<id>/<name>` through a `plugin.command` job, takes\narguments checked against its `args` schema, and may return a transaction.",
@@ -4836,9 +4909,25 @@
         "branch": {
           "type": "string"
         },
+        "clientContext": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/CommandClientContext"
+            }
+          ],
+          "description": "What the invoker's editor showed (arch D50): the caller's own for `plugin.command.run`,\nthe viewer's at render for a surface write (plan 8K Task 10). Context only."
+        },
         "command": {
           "description": "The command's name in the manifest (not the `plugin:<id>/` registry name).",
           "type": "string"
+        },
+        "generation": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/SeenGeneration"
+            }
+          ],
+          "description": "The history generation of the snapshot the host read at submit (host bookkeeping, never\ngiven to the plugin): a card on the run's result mints its actions at `rev` in it, and\nnone in another or without it (plan 8K Task 10)."
         },
         "project": {
           "type": "string"
@@ -23503,7 +23592,7 @@
     },
     "PluginCommandRunRequest": {
       "additionalProperties": false,
-      "description": "`plugin.command.run`'s request.",
+      "description": "`plugin.command.run`'s request: the ordinary path of the console, agents and `fin`. It never\ncarries an action reference, gesture inputs or a confirmation token (`deny_unknown_fields`\nrefuses them): a surface write is `plugin.ui.act` (plan 8K Task 10).",
       "properties": {
         "args": {
           "default": null
@@ -23511,6 +23600,14 @@
         "branch": {
           "description": "A branch name, id or `name#id`; `main` when absent.",
           "type": "string"
+        },
+        "clientContext": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/CommandClientContext"
+            }
+          ],
+          "description": "What the caller's editor shows (arch D50), handed to the plugin with the run\n([`CommandRun::client_context`](super::CommandRun)). Context only: it names no target, and\na surface write never sends one here (its record holds the viewer's, plan 8K Task 10)."
         },
         "dryRun": {
           "description": "Validate the returned transaction against the snapshot the plugin saw; commit nothing.",
@@ -24722,6 +24819,124 @@
       ],
       "type": "object"
     },
+    "PluginUiActRequest": {
+      "additionalProperties": false,
+      "description": "`plugin.ui.act {actionRef, inputs?}`: runs the action `actionRef` names, as the server's\nrecord of it says, with the gesture inputs it declares. No `via`, arguments, project, branch,\ninstance or card: they come from the record.",
+      "properties": {
+        "actionRef": {
+          "type": "string"
+        },
+        "inputs": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "required": [
+        "actionRef"
+      ],
+      "type": "object"
+    },
+    "PluginUiActions": {
+      "additionalProperties": false,
+      "description": "The references `plugin.ui.actions` minted.",
+      "properties": {
+        "actions": {
+          "items": {
+            "$ref": "#/$defs/UiActionRef"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "actions"
+      ],
+      "type": "object"
+    },
+    "PluginUiActionsRequest": {
+      "additionalProperties": false,
+      "description": "`plugin.ui.actions {projectId, branch?, plugin, clientContext?}`: references for the\nplugin's menu entries, tools' commits and keybindings on that branch, for this connection.",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "clientContext": {
+          "$ref": "#/$defs/CommandClientContext"
+        },
+        "plugin": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "plugin"
+      ],
+      "type": "object"
+    },
+    "PluginUiCard": {
+      "additionalProperties": false,
+      "description": "A conversation card: the plugin, its command, the result as JSON text and its buttons'\nreferences.",
+      "properties": {
+        "actions": {
+          "items": {
+            "$ref": "#/$defs/UiActionRef"
+          },
+          "type": "array"
+        },
+        "command": {
+          "type": "string"
+        },
+        "documentJson": {
+          "type": "string"
+        },
+        "plugin": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "plugin",
+        "command",
+        "documentJson",
+        "actions"
+      ],
+      "type": "object"
+    },
+    "PluginUiCardRequest": {
+      "additionalProperties": false,
+      "description": "`plugin.ui.card {projectId, branch?, job, clientContext?}`: the conversation card of a command\nrun (`job`, a `plugin.command` job whose command has a card), its result as the card's state\ndocument and references for its buttons, minted with the origin of whoever ran the command.",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "clientContext": {
+          "$ref": "#/$defs/CommandClientContext"
+        },
+        "job": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "job"
+      ],
+      "type": "object"
+    },
+    "PluginUiConfirmRequest": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/UiConfirmRef"
+        },
+        {
+          "$ref": "#/$defs/UiConfirmInstance"
+        }
+      ],
+      "description": "`plugin.ui.confirm {actionRef | instance, token}` (the shell's connection only): runs the\nwrite the token binds, once."
+    },
     "PluginUiContributions": {
       "additionalProperties": false,
       "description": "`plugin.ui.contributions {projectId}`'s answer.",
@@ -24749,6 +24964,56 @@
         "digest",
         "plugins",
         "skipped"
+      ],
+      "type": "object"
+    },
+    "PluginUiEditList": {
+      "additionalProperties": false,
+      "description": "The project's surfaces-edit records.",
+      "properties": {
+        "records": {
+          "items": {
+            "$ref": "#/$defs/UiEditRecord"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "records"
+      ],
+      "type": "object"
+    },
+    "PluginUiEditListRequest": {
+      "additionalProperties": false,
+      "description": "`plugin.ui.edit.list {projectId}` (a person's).",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId"
+      ],
+      "type": "object"
+    },
+    "PluginUiEditSetRequest": {
+      "additionalProperties": false,
+      "description": "`plugin.ui.edit.set {projectId, plugin, allow}` (a person's): \"let this plugin's surfaces\nedit this project\", set or cleared.",
+      "properties": {
+        "allow": {
+          "type": "boolean"
+        },
+        "plugin": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "plugin",
+        "allow"
       ],
       "type": "object"
     },
@@ -24798,6 +25063,14 @@
         "branch": {
           "type": "string"
         },
+        "clientContext": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/CommandClientContext"
+            }
+          ],
+          "description": "What the client's editor shows (arch D50): kept in the record of each action the render\nmints and handed to the command a write from it runs (plan 8K Task 10)."
+        },
         "context": {
           "additionalProperties": true,
           "type": "object"
@@ -24829,6 +25102,13 @@
       "additionalProperties": false,
       "description": "The answer: the state document as its JSON text (`documentJson`), absent for a surface that\ndeclares no `state` (its content is host context alone, and no plugin process runs for it).\nThe document is the plugin's own shape (its surface's `state` schema, an object, at most\n64 KiB), which the output conventions cannot type as a value, so it travels as text the\nclient parses.",
       "properties": {
+        "actions": {
+          "description": "A reference for each action of the surface's tree as rendered (plan 8K Task 10): a write\nfrom it is `plugin.ui.act` of its reference. Omitted when the tree has none.",
+          "items": {
+            "$ref": "#/$defs/UiActionRef"
+          },
+          "type": "array"
+        },
         "documentJson": {
           "type": "string"
         }
@@ -34636,6 +34916,42 @@
     "UiAction": {
       "type": "object"
     },
+    "UiActionRef": {
+      "additionalProperties": false,
+      "description": "One action of a rendered surface and its reference: `pointer` is the JSON pointer of the element\n(a button, drop, tool's commit, menu entry, keybinding or card button) in the plugin's\n`contributes.ui`, `items` the item index of each list it sits in, outermost first. `inputs`\nnames the gesture inputs a write from it may send (a field's pointer into the command's\narguments, a tool's geometry, a menu entry's or tool's context-bound argument, a drop's\n`drop`); nothing else is accepted.",
+      "properties": {
+        "actionRef": {
+          "type": "string"
+        },
+        "command": {
+          "description": "The plugin's command it runs, by its manifest name.",
+          "type": "string"
+        },
+        "inputs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "pointer": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "actionRef",
+        "pointer",
+        "command"
+      ],
+      "type": "object"
+    },
     "UiCard": {
       "additionalProperties": false,
       "description": "One conversation card (`ui.surfaces.cards`).",
@@ -34659,6 +34975,40 @@
         "for",
         "tree",
         "state"
+      ],
+      "type": "object"
+    },
+    "UiConfirmInstance": {
+      "additionalProperties": false,
+      "description": "A confirmation of a write from a panel instance (plan 8K Task 17's).",
+      "properties": {
+        "instance": {
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "instance",
+        "token"
+      ],
+      "type": "object"
+    },
+    "UiConfirmRef": {
+      "additionalProperties": false,
+      "description": "A confirmation of a write from an action reference.",
+      "properties": {
+        "actionRef": {
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "actionRef",
+        "token"
       ],
       "type": "object"
     },
@@ -34760,6 +35110,29 @@
           "type": "array"
         }
       },
+      "type": "object"
+    },
+    "UiEditRecord": {
+      "additionalProperties": false,
+      "description": "One plugin whose surfaces may edit the project unconfirmed: who allowed it, and when (ms).",
+      "properties": {
+        "plugin": {
+          "type": "string"
+        },
+        "setAt": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "setBy": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "plugin",
+        "setBy",
+        "setAt"
+      ],
       "type": "object"
     },
     "UiEditor": {
