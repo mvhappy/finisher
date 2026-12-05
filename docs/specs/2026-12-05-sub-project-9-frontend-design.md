@@ -645,7 +645,13 @@ checks that it appears in the language setting and renders, with no other change
 - **Choosing the language.** The interface language is a person's setting (Settings, Appearance), "follow the
   system" by default, resolved through a fallback chain (`pt-BR` to `pt` to `en`). The picker lists exactly the
   locales that have a catalogue, so it shows English alone at launch. A catalogue loads on demand; switching
-  needs no restart. It is separate from a project's content language (O19).
+  needs no restart. It is separate from a project's content language (O19). Catalogues are found by language,
+  script and region subtags, and the chain never crosses scripts: `zh-TW` reads `zh-Hant` and then English, never
+  a Simplified `zh`. CLDR's regional parents are not followed in v1, so `es-MX` does not read an `es-419`
+  catalogue.
+- **A missing or broken message.** A message that is missing from the shown language, or that cannot be
+  formatted, falls to the next language of the chain, for that key only. A raw key is never shown; where no
+  language has the message, nothing is shown. Each problem is reported once to diagnostics.
 - **Formatting.** Numbers, dates, durations, relative times, file sizes, lists and sorting go through `Intl`
   with the active locale. Timecode is locale-independent. No string is built by joining pieces.
 - **Layout.** Logical CSS properties everywhere and the document's direction set from the locale, so a
