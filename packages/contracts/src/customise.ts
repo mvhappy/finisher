@@ -142,6 +142,13 @@ export function inlineValueBytes(value: unknown): number {
  * version of the client. A write replaces the whole value (the last one wins, nothing merges), no
  * event announces it, and a server's managed settings may lock the key (`CUSTOMISE_LOCKED`).
  *
+ * Setting a personal key to the value the layer already holds (the same JSON text, key order
+ * included) writes nothing and is not audited. Every other write rewrites the server's settings
+ * file and is audited, and nothing limits its rate, so a client saves when an edit settles, not
+ * while it is under way. When that file stands in the way of a write, a caller without
+ * `settings.admin` gets the refusal's code (`SETTINGS_INVALID`, `SETTINGS_WRITE_FAILED`,
+ * `INVALID_REQUEST {reason: fileFull}`, `INTERNAL`) and never the file's path or what it holds.
+ *
  * `ui.arrangements` (a document): check it against the client's own schema before use, and bound
  * how many arrangements, tabs and splits are built from it. Never merge it with `Object.assign`
  * or a recursive merge: it may hold own `__proto__`, `constructor` and `prototype` keys. Never use
