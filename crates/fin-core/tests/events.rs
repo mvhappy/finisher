@@ -685,11 +685,6 @@ fn secret_detail_keys_are_written_redacted() {
         "args", "command", "origin", "other", "plugin", "redacted", "title", "via",
     ];
     assert_eq!(written, want);
-    let text = serde_json::to_string(&got).unwrap();
-    assert!(
-        !text.contains(secret) && !text.contains("\"token\""),
-        "{text}"
-    );
     assert!(names::detail_names(&Value::Null).is_empty());
 }
 

@@ -554,12 +554,15 @@ describe("other sources", () => {
     const all = JSON.stringify(await entries(j));
     expect(all).not.toContain(secret);
     expect(all).not.toContain('"token"');
-    // nor any file of the journal on disk
+    // nor any file of the journal on disk, once the entry itself is there (no vacuous pass)
     const files = (dir: string): string[] =>
       readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? files(join(dir, d.name)) : [join(dir, d.name)]));
-    const written = files(join(serverData, "events"));
-    expect(written.length).toBeGreaterThan(0);
-    for (const f of written) expect(readFileSync(f).includes(secret), f).toBe(false);
+    const onDisk = (f: string): boolean => {
+      const text = readFileSync(f, "utf8");
+      return text.includes('"error.internal"') && text.includes('"redacted"');
+    };
+    await waitFor(() => (files(join(serverData, "events")).some(onDisk) ? true : undefined), 5_000, "the error.internal line on disk");
+    for (const f of files(join(serverData, "events"))) expect(readFileSync(f).includes(secret), f).toBe(false);
   });
 
   test("read_only_transition_is_storage_state", async () => {
