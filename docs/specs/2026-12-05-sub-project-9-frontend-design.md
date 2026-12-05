@@ -30,8 +30,11 @@ so that Windows and Linux are added without a redesign.
 3. Packaging for macOS on Apple Silicon, and every item of the release checklist that does not need another OS:
    its packaging items and its contract gate for renames (#541), which the action registry of §6.2 shares.
 4. The feature UI of bundled plugins that fc assigns here: the `@finisher/ui-defaults` pack (theme, keymap,
-   layouts) and the rail items of the bundled plugins that own Templates, Captions, Text and Lottie, Effects,
-   Audio and Generate, all written in the public vocabulary.
+   layouts) and the rail items of the bundled plugins that own Templates, Captions, Effects and Generate, all
+   written in the public vocabulary. Text and Lottie, and Audio, get no rail entry in this sub-project (plan P8,
+   owner 2026-12-05): no bundled plugin owns them and the contract's four host-drawn browsers have no kind for
+   them. Text is added by a kernel action and audio files live in Media; their entries come with sub-project 11's
+   Lottie templates and presets.
 5. The server and core additions the client cannot work without (§12).
 6. The first-run privacy screen: the diagnostics notice and the training question (arch §21, §21.1).
 7. Everything multi-language support needs except translations (O18, §11.1), and the project's content language
@@ -329,7 +332,10 @@ which change blocked it.
 ### 5.8 Plugins, trust and generation
 
 - **Rail (fc §5.2):** Media and Plugins are kernel; every other entry is a bundled plugin's `ui.railItems`,
-  written here (§1 item 4). No bundled plugin's id appears in client code.
+  written here (§1 item 4). No bundled plugin's id appears in client code. A rail item opens one of the
+  contract's four host-drawn browsers (styles, templates, effects, presets), which the client draws. The entries
+  are Captions and Templates, then Effects when 8H's plugin lands and Generate with 8G (plan P8, owner
+  2026-12-05).
 - **Plugin manager:** installed plugins with their state, per-project enablement and the reason, updates with the
   permission diff, registries, and settings pages generated from each plugin's schema. After an app update that
   widens a bundled plugin's permissions, the one-time notice with the diff (fc, owner 2026-11-30).
