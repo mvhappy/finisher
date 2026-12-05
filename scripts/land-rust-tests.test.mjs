@@ -67,9 +67,9 @@ test("a failed build removes the previous landing's list, so `run` cannot run ol
   }
 });
 
-test("tmpfsWarning: only on Linux, with no temp dir chosen, when /dev/shm is a tmpfs short of the runner's floor", () => {
+test("tmpfsWarning: only on Linux, with no temp dir chosen, when /dev/shm is a tmpfs the runner cannot use (unwritable, or short of its floor)", () => {
   const shm = (freeMiB, type = 0x01021994) => () => ({ type, bavail: BigInt(freeMiB) * 256n, bsize: 4096n });
-  const at = (o) => tmpfsWarning({ env: {}, platform: "linux", statfs: shm(472), ...o });
+  const at = (o) => tmpfsWarning({ env: {}, platform: "linux", statfs: shm(472), writable: () => {}, ...o });
   assert.match(at({}), /\/dev\/shm has 472 MiB free, under .*512 MiB/);
   assert.equal(at({ statfs: shm(TMPFS_FLOOR_MIB) }), null);
   assert.equal(at({ statfs: shm(100, 0xef53) }), null, "not a tmpfs: the runner does nothing anyway");
@@ -77,4 +77,6 @@ test("tmpfsWarning: only on Linux, with no temp dir chosen, when /dev/shm is a t
   assert.equal(at({ env: { TMPDIR: "/tmp" } }), null, "a TMPDIR the runner keeps");
   assert.equal(at({ env: { FIN_TEST_TMPDIR: "/tmp" } }), null, "a chosen test temp dir");
   assert.equal(at({ platform: "darwin" }), null);
+  const readOnly = { writable: () => { throw new Error("EACCES"); } };
+  assert.match(at({ statfs: shm(4096), ...readOnly }), /\/dev\/shm is not writable/, "the runner skips an unwritable tmpfs whatever its room");
 });
