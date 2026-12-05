@@ -689,6 +689,32 @@ Approving this design approves these as work of this sub-project. Each wire chan
 The installer steps for Linux and Windows (the AppArmor profile, the network filter, the error-reporting
 exclusion; sp7 §25, sp5 §6.12) move with those desktop apps (O17).
 
+### 12.1 Personal keys
+
+The two user-layer values above, `ui.arrangements` (§6.1) and `ui.locale` (§11.1), are **personal keys**: rows
+the kernel key table marks `personal`. Only the table makes a key personal. No request, plugin, pack or project
+can declare one.
+
+- **Who writes one.** A person's own device, with the person present, writes a personal key at the `user` layer
+  through `customise.set` without `settings.admin`. Nobody else gains anything. The console writes one as it
+  writes any key: it holds `settings.admin` and confirms with its code. An agent session, an MCP client, a
+  plugin, `fin`, and a device's key used from a process an agent session started are refused, as they are for
+  every other key. Every other check of the call still runs: reach, the policy stage and the audit. Every other
+  key keeps `settings.admin`.
+- **Where it lives.** The `user` layer only. A personal key is never project-settable. The `server`, `local` and
+  `project` layers, a profile and a pack's suggestion never carry one, and one found there is ignored. The
+  server's managed settings may lock it. An agent never reads one.
+- **What it holds.** `ui.arrangements` is a JSON object of the client's own, at most 32 KiB and 16 levels deep.
+  Its size is the UTF-8 bytes of the value as JSON indented by two spaces, which is the form the layer's file
+  holds. One function in the contracts package measures it, and the server's check and the client both call it.
+  Over the cap the call is refused with `CUSTOMISE_VALUE_TOO_LARGE {key, max, size}` and nothing is written.
+  `ui.locale` is a well-formed language tag of at most 64 bytes; unset, the client follows the system. The
+  server reads nothing else into either value, so the client checks what it reads back: an arrangement against
+  its own schema, and a tag against the languages it ships, falling back when none matches.
+- **A known limit.** The `user` layer is one document a server, not one a person. Every paired device shares
+  these values: a device reads what another wrote, a write replaces the whole value, and the last write wins.
+  With one owner a server this is the intended behaviour. Storage per person is not built.
+
 ## 13. Packaging
 
 - **Target (D32, O17):** a DMG for macOS arm64. The Windows installer and the Linux packages follow later; the
@@ -779,6 +805,8 @@ Applied in this branch once the design is approved:
   with M1.
 - **fc §5.2:** the kernel UI list of §3.3.
 - **fc §5.7:** a person's arrangement is a client document seeded by a layout contribution (§6.1).
+- **fc §4.3, §4.8 and §9:** the `personal` key flag, the one exception to `settings.admin` on
+  `customise.set`, and `CUSTOMISE_VALUE_TOO_LARGE` (§12.1).
 - **fc §5.8 item 5 and 8K's host-filter table:** the app's origin is the window's front, not a custom scheme
   (§8.2).
 - **fc §5.8 "Served by the host" and 8K Task 17:** the panel listener may serve a remote route for web clients
