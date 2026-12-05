@@ -158,7 +158,9 @@ export function literalFindings(ast) {
         const left = unwrap(node.left);
         const name = left.type === "MemberExpression" ? nameOf(left.property, left.computed) : undefined;
         const mode = name === undefined ? undefined : nameMode(name);
-        if (mode !== undefined) literal(node.right, mode, `assigned to ${name}`);
+        // `process.title` names the process to the system.
+        const system = name === "title" && unwrap(left.object).type === "Identifier" && unwrap(left.object).name === "process";
+        if (mode !== undefined && !system) literal(node.right, mode, `assigned to ${name}`);
         break;
       }
       case "CallExpression":

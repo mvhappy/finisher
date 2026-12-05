@@ -251,6 +251,10 @@ test("the About panel's words and the app's name are read; another object's setN
   );
 });
 
+test("a process's title is a name for the system, not text assigned to the page", () => {
+  assert.deepEqual(inMain('process.title = "finisher-main";', 'win.title = "finisher main";'), ['2: I18N_LITERAL: "finisher main" assigned to title']);
+});
+
 test("only the source of the client, the desktop app and the design system is read for literals", () => {
   const page = 'export const A = () => <p title="Pair">Pair this device</p>;\n';
   assert.deepEqual(findings({ "apps/client/vite.config.ts": 'export default { title: "Dev server" };\n', "apps/finisherd/src/http/pair.tsx": page, "packages/preview/src/a.tsx": page, "packages/client-core/src/a.tsx": page, "packages/ui/src/components/A.tsx": page, "apps/desktop/src/a.tsx": page }), [
