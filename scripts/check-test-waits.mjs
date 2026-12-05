@@ -14,6 +14,10 @@
 // rejected for what landed meanwhile.
 // A wait that is the point of the test (a timer's own test, a stall the test provokes on purpose)
 // says so on its line or the line above: `// wall-clock: <why>`; it is not counted.
+// A component test (`.tsx`) also counts Testing Library's waits, which poll against a 1 s real-time
+// deadline: `waitFor`, `findBy*`, `findAllBy*`, `waitForElementToBeRemoved`
+// (docs/engineering/testing-client.md says what to write instead). Only there: a `.ts` test may
+// have a `waitFor` helper of its own that waits on an event.
 // Not covered: Rust `#[cfg(test)]` modules inside `src/` (their files are product code too).
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -38,6 +42,12 @@ export const PATTERNS = {
     /\b(?:Date|performance)\.now\(\)\s*-\s*[\w(]/g, // an elapsed time (a budget or a pace)
     /\bvi\.(?:waitFor|waitUntil)\(/g, // `vi.waitFor`'s 1 s default deadline
   ],
+  // What a `.tsx` test adds to `ts` (below): Testing Library's waits, 1 s of real time each by default.
+  tsx: [
+    /(?<!\bvi\.)\bwaitFor\(/g, // not `vi.waitFor`, which `ts` counts
+    /\bfind(?:All)?By(?:Role|LabelText|PlaceholderText|Text|DisplayValue|AltText|Title|TestId)\(/g,
+    /\bwaitForElementToBeRemoved\(/g,
+  ],
   rs: [
     /\bsleep\(/g, // `thread::sleep`, `tokio::time::sleep`
     /\bInstant::now\(\)\s*\+/g, // a wall-clock deadline
@@ -45,11 +55,13 @@ export const PATTERNS = {
   ],
 };
 
+PATTERNS.tsx.unshift(...PATTERNS.ts);
+
 /** The language of a test file at `path`, or undefined for any other file. */
 export function testLanguage(path) {
   if (EXEMPT.has(path)) return undefined;
   if (RS_TEST.test(path)) return "rs";
-  if (TS.test(path) && TS_TEST.test(path) && !path.includes("/generated/")) return "ts";
+  if (TS.test(path) && TS_TEST.test(path) && !path.includes("/generated/")) return path.endsWith(".tsx") ? "tsx" : "ts";
   return undefined;
 }
 
@@ -120,6 +132,9 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
       "check-test-waits: wait on a condition or an event instead (until, a rig's wait, expect.poll: test/support/hang-guard.ts), a latch the code opens, or a test clock;" +
         " or mark a wait that is the test's point `// wall-clock: <why>`",
     );
+    if (res.violations.some((v) => /^[^:]+\.tsx:/.test(v))) {
+      violations.push("check-test-waits: in a component test, flush with act and fake timers or await the promise the code returns, then query with getBy* or queryBy* (docs/engineering/testing-client.md)");
+    }
   }
   report(violations);
 }

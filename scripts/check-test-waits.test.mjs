@@ -122,8 +122,8 @@ test("waits added before the gate existed are not counted against a base older t
 });
 
 test("a .tsx test of the client and desktop packages is read; their product .tsx is not", () => {
-  assert.equal(testLanguage("apps/client/src/Editor.test.tsx"), "ts");
-  assert.equal(testLanguage("packages/client-core/test/support/clock.tsx"), "ts");
+  assert.equal(testLanguage("apps/client/src/Editor.test.tsx"), "tsx");
+  assert.equal(testLanguage("packages/client-core/test/support/clock.tsx"), "tsx");
   assert.equal(testLanguage("apps/desktop/src/main/window.tsx"), undefined);
   const r = repo({ "apps/desktop/src/window.test.tsx": "expect(1).toBe(1);\n" }, {
     "apps/desktop/src/window.test.tsx": "await new Promise((r) => setTimeout(r, 20));\n",
@@ -135,4 +135,37 @@ test("a .tsx test of the client and desktop packages is read; their product .tsx
   assert.match(g.out, /apps\/desktop\/src\/window\.test\.tsx: 1 wall-clock waits, 0 before this change/);
   assert.match(g.out, /apps\/client\/src\/Editor\.test\.tsx: 1 wall-clock waits, 0 before this change/);
   assert.doesNotMatch(g.out, /Session\.tsx/);
+});
+
+test("Testing Library's waitFor, findBy*, findAllBy* and waitForElementToBeRemoved count in a .tsx test; getBy* and queryBy* do not", () => {
+  const text = [
+    "await waitFor(() => expect(screen.getByRole('status')).toBeDefined());",
+    "const save = await screen.findByRole('button', { name: 'Save' });",
+    "const rows = await within(list).findAllByRole('row');",
+    "await waitForElementToBeRemoved(() => screen.queryByText('Loading'));",
+    "await vi.waitFor(() => expect(x).toBe(1));", // counted once, as vi's
+    "expect(screen.queryByRole('alert')).toBeNull();",
+    "const found = findByName(rows, 'a');", // the test's own helper, not one of Testing Library's queries
+    "await sleep(20);",
+  ].join("\n");
+  assert.equal(countWaits(text, "tsx"), 6);
+  // A `.ts` test's own `waitFor` helper is not Testing Library's.
+  assert.equal(countWaits(text, "ts"), 2);
+  assert.equal(countWaits("// wall-clock: the retry this test provokes\nawait screen.findByRole('alert');\n", "tsx"), 0);
+});
+
+test("a Testing Library wait added to a component test fails, and the hint names the client rule", () => {
+  const before = { "packages/ui/src/components/Menu.test.tsx": "expect(screen.getByRole('menu')).toBeDefined();\n" };
+  const g = gateAt(repo(before, {
+    "packages/ui/src/components/Menu.test.tsx": "expect(await screen.findByRole('menu')).toBeDefined();\n",
+    "apps/client/test/support/render.tsx": "await waitFor(() => screen.getByRole('main'));\n",
+    "apps/finisherd/test/session.test.ts": "await waitFor(w, 'exited');\n",
+  }));
+  assert.equal(g.code, 1);
+  assert.match(g.out, /packages\/ui\/src\/components\/Menu\.test\.tsx: 1 wall-clock waits, 0 before this change/);
+  assert.match(g.out, /apps\/client\/test\/support\/render\.tsx: 1 wall-clock waits, 0 before this change/);
+  assert.doesNotMatch(g.out, /session\.test\.ts/);
+  assert.match(g.out, /docs\/engineering\/testing-client\.md/);
+  // A change with no component test in it is not sent to the client rule.
+  assert.doesNotMatch(gateAt(repo(before, { "apps/a/test/x.test.ts": "await sleep(20);\n" })).out, /testing-client/);
 });
