@@ -757,6 +757,14 @@ Word addressing (`w:<n>`, arch §9.2) resolves against the transcript of the cli
 5. **A crash between 2 and 3** leaves `submitting` without a ref: the host never re-submits. It calls `provider.find {idemKey}` when implemented, else fails with `GEN_SUBMIT_UNKNOWN` naming the key, for a person to check the provider's dashboard.
 6. Outputs are probed, moved into `workspace/<session>/gen/` (or `workspace/shared/gen/` for a person) and registered by `asset.add` with **provenance** `{provider, model, paramsHash, prompt (content), costMicros, currency, outputLicence, externalRef (keyed hash), createdAt}`.
 
+**Owner decisions 2026-12-05 (plan 8G OD1–OD4, OD6)** amend the steps above:
+
+- **Provenance (OD4, step 6).** Outputs are placed into the project's `assets/`, not `workspace/` (an asset never points into `workspace/`, agent §11.1), and carry `Asset.provenance {provider, model, paramsHash, outputLicence, attributionRequired, costMicros, currency, externalRef (keyed hash), createdAt}` **without the prompt**; the prompt stays server-local in the call record. This reverses arch §14.3's 7G OD2 amendment for generated assets only.
+- **A person's confirmation (OD1, step 1).** A person's call still needs no approval card, but every `gen.run` carries `maxCostMicros`: the UI's button sends the estimate it showed, `fin gen run` needs `--max-cost` or an interactive yes, and an estimate above it is refused with `GEN_COST_UNCONFIRMED` before any job exists.
+- **Server cap (OD2).** One owner-set cap, the setting `gen.dailyMoneyMicros`, default 20 USD per UTC day, covers generation by every principal; it is reserved before submit and settled at charge, and a call over it is refused with `GEN_SPEND_CAP`. It is separate from the agents' model-call cap; an agent's call also counts against its session budget (agent §13).
+- **Agents (OD3).** A managed default rule `ask plugin:*/gen:*` makes every agent paid call a `plugin` card showing the estimate, and such cards are never rememberable. A rememberable rule with a per-call cost ceiling is to be revisited if cards become fatiguing.
+- **Who may spend (OD6).** `gen.run` needs the scope `gen.spend`, held by `console` and `local` principals and desktop pairings by default, given to phone and web pairings only when the owner ticks it, and to agents in modes `draft` and `auto`.
+
 ### 9.3 Brokered egress and credentials (`ModelGateway`, arch §5, §16, agent §10)
 
 - **Plugins have no network.** All provider traffic goes through `net.fetch`, executed by the host.
@@ -775,14 +783,20 @@ v1 ships two first-party providers, each a Node plugin installed as a bundled pl
 
 | Plugin | Provider | Origin | Modalities in v1 | Secret |
 |---|---|---|---|---|
-| `@finisher/openrouter` | OpenRouter | `https://openrouter.ai` | image (models whose output modality is image) | the OpenRouter key the user pasted: the `SecretStore` entry the built-in agent uses (agent §10; the project's own key where it has one), bound to this plugin and origin |
+| `@finisher/openrouter` | OpenRouter | `https://openrouter.ai` | image (models whose output modality is image) | the OpenRouter key the user pasted: the `SecretStore` entry the built-in agent uses (agent §10; the project's own key where it has one), bound to this plugin and origin; the first-party difference of fc §2.3's server-key row (owner 2026-12-05, plan 8G OD7) |
 | `@finisher/fal` | fal.ai | its queue API origin and the result-file hosts it returns, each declared (result fetches carry no credentials) | image, video, voice (TTS), music, SFX | a fal.ai key the user pastes |
 
 The modalities and origins are the design's target; each is confirmed against the providers' catalogues and API documentation at 8G start, and a modality neither covers becomes a v1 gap like those below.
 
+**Owner decisions 2026-12-05 (plan 8G OD5, OD7, OD8):**
+
+- **The shared OpenRouter key (OD7)** is resolved only in `provenance.ts`, for `@finisher/openrouter` with a verified bundled tree, and allow-listed by the private-door gate (fc §2.4); any other plugin that names a secret `openrouter` gets its own plugin secret, never the agent's key.
+- **Catalog sign-off (OD5).** The owner signs off each bundled catalog's models (model, price, commercial-use clause) before it merges, and again at each release that changes it.
+- **First run (OD8).** Both providers install disabled, as every bundled code plugin; a person enables them, and the model list shows them with "enable" and "set key" fixes.
+
 - **Catalogs are curated subsets.** Both services list far more models than v1 needs, and fal.ai's catalog changes weekly. Each bundled catalog (§9.1) lists only models whose terms and output licence were checked, with `outputLicence.commercialUse` true; a model whose output terms forbid commercial use or are unclear is left out. Catalogs change with app releases only (bundled plugins update with the app, §5.2), so a new upstream model waits for a release.
 - **Paid-call safety** (§9.2) maps onto fal.ai's queue API: the request id it returns is the `externalRef`, polled and fetched as usual. Whether either API takes an idempotency key is checked at 8G start; without one, a crash between submit and `externalRef` ends in `GEN_SUBMIT_UNKNOWN` (§9.2 step 5).
-- **Spend:** generation through OpenRouter draws on the same key, and therefore the same provider-side spend limit, as the built-in agent in that project; Finisher's own budgets (agent §13) count each call against its invoker.
+- **Spend:** generation through OpenRouter draws on the same key, and therefore the same provider-side spend limit, as the built-in agent in that project; Finisher's own budgets (agent §13) count each call against its invoker, and the server cap of §9.2 (OD2) counts every call.
 - **Known v1 gaps.** **Dubbing** (translation re-voiced to the original timing) and **voice cloning** have no first-party provider in v1 unless the curated catalogs cover them; their presence and terms on OpenRouter and fal.ai are to be confirmed against the providers' catalogues at 8G start. Voice cloning, if offered, also needs a consent design (whose voice) that v1 does not have, so it stays out of the v1 catalog either way. The `dubbing` modality stays in the contract (§9.1) for third-party providers.
 
 ### 9.5 Conformance (`provider` profile)

@@ -641,8 +641,8 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 - **Catalog as data:** models, parameter schemas, cost, terms, output licence.
 - **Calls:** submit, poll, cancel, fetch. The job ID is persisted before waiting, so a paid call is never re-submitted.
 - Credentials are passed per call via `ModelGateway`.
-- Outputs go to `workspace/` and are registered with provenance. *Amended 2026-11-17 (owner, plan 7G OD2): registered as assets with no provenance record; who made them is the commit's author and tool call.*
-- Budgets and approval rules apply.
+- Outputs go to `workspace/` and are registered with provenance. *Amended 2026-11-17 (owner, plan 7G OD2): registered as assets with no provenance record; who made them is the commit's author and tool call.* *Amended 2026-12-05 (owner, plan 8G OD4): for generated assets this reverses the 7G OD2 amendment in part. A generation provider's outputs are placed into the project's `assets/` (an asset never points into `workspace/`, agent §11.1) and carry `Asset.provenance {provider, model, paramsHash, outputLicence, attributionRequired, costMicros, currency, externalRef (keyed hash), createdAt}`, one additive model member, **without the prompt**, which stays server-local in the call record. The agent's other outputs keep no provenance record.*
+- Budgets and approval rules apply. *Amended 2026-12-05 (owner, plan 8G OD1–OD3, OD6): every generation call carries the caller's confirmed maximum cost; one owner-set server cap covers all generation (default 20 USD per UTC day); an agent's paid call asks a person and is never remembered; spending needs the scope `gen.spend` (pl §9.2).*
 
 ### 14.4 Data, permissions, lifecycle
 
