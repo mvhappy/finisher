@@ -752,7 +752,14 @@ fn a_cli_installed_in_its_denied_home_runs_as_one_file() {
                 "control {v:?}"
             );
             let got = run(&v);
-            assert!(got.denied(&o), "{env:?} {v:?} was not denied: {got:?}");
+            // With the namespace (where the host allows one), a path outside the grant is not
+            // there at all: `ENOENT` after the control saw it is the hidden-path denial (module
+            // docs, `NS_OFF`); where the namespace is unavailable the launcher runs Landlock alone.
+            let hidden = env.is_empty() && got == Outcome::Ran(Some(libc::ENOENT));
+            assert!(
+                got.denied(&o) || hidden,
+                "{env:?} {v:?} was not denied: {got:?}"
+            );
         }
     }
     // The launch must start the program the grant names: another copy is refused.
