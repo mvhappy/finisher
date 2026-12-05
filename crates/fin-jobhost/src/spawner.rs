@@ -114,8 +114,9 @@ pub struct JobLimits {
 }
 
 /// A Windows process-thread attribute (`UpdateProcThreadAttribute`): its id, value bytes and
-/// size (sub-project 7 is its only producer). `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` and
-/// `PROC_THREAD_ATTRIBUTE_PARENT_PROCESS` are the host's own and are refused.
+/// size (sub-project 7 is its only producer). `PROC_THREAD_ATTRIBUTE_PARENT_PROCESS` is the
+/// host's own (its spawn broker) and is refused, as is `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`
+/// (nothing is inherited).
 #[cfg(windows)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WinAttribute {

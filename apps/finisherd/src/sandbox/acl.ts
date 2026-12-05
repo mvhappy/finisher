@@ -36,6 +36,9 @@ export interface AclStat {
   readonly dev?: number;
   readonly ino?: number;
   readonly ctimeMs?: number;
+  /** The mode and kind, where known: a sticky folder's write is exempt on Linux (`hostTrust`). */
+  readonly mode?: number;
+  isDirectory?(): boolean;
   isSymbolicLink(): boolean;
 }
 
@@ -93,6 +96,9 @@ export function macPrincipal(uuid: string, self: string | undefined, uid: number
   const m = /^(uid|gid): (\d+)$/.exec(lookup(uuid)?.trim() ?? "");
   return m === null ? undefined : { kind: m[1] === "uid" ? "user" : "group", id: Number(m[2]) };
 }
+
+/** The sticky bit: in such a folder only an entry's owner (or root) removes or renames it. */
+const STICKY = 0o1000;
 
 const RIGHTS = [["r", "read"], ["w", "write"], ["x", "execute"]] as const;
 const rightsOf = (s: string) => RIGHTS.filter(([c], i) => s[i] === c).map(([, n]) => n);
@@ -211,7 +217,15 @@ export function hostTrust(platform: NodeJS.Platform, uid: number, run: Exec = ex
       if (st.isSymbolicLink()) return [];
       let why: string | undefined;
       const t = run("getfacl", ["-n", "-p", "--", p], (w) => (why = w));
-      if (t !== undefined) return parseGetfacl(t, st.gid);
+      if (t !== undefined) {
+        const entries = parseGetfacl(t, st.gid);
+        // A sticky folder (`/tmp`, whose owning group `getfacl` lists with write): there write
+        // lets no one remove or rename another's entry, which POSIX ACLs cannot lift, the mode
+        // check's own exemption (`agent/cli/trust.ts`). Without this every walk through `/tmp`
+        // on a host with `getfacl` was refused ("lets group 0 write it", #228).
+        if (entries === undefined || st.isDirectory?.() !== true || ((st.mode ?? 0) & STICKY) === 0) return entries;
+        return entries.map((e) => ({ ...e, perms: e.perms.filter((p) => p !== "write") }));
+      }
       // Only without `getfacl` (a runner that says nothing counts as one): an ACL `ls` shows (`+`
       // after the mode) cannot be read, so it refuses. A `getfacl` that failed otherwise refuses.
       if (why !== undefined && why !== "ENOENT") return undefined;

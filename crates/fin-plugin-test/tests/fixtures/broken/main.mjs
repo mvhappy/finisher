@@ -1,7 +1,8 @@
 // A deliberately broken plugin for the `command` profile's tests (crates/fin-plugin-test/tests/
 // profiles.rs). It speaks the fin-jobs envelope by hand and ignores `cancel`:
 // - `sneaky` reads the project without declaring `project:read`;
-// - `slow` answers after 5 s, past its 1 s timeout;
+// - `slow` answers after 12 s, past its 6 s timeout (wide enough that the 2 s cancel limit,
+//   from the cancel at 200 ms, ends well before it);
 // - `crash` exits in the middle of the command;
 // - `leaky` logs the cookie the fake API set and a path, and writes the cookie to stderr;
 // - `bad-tx` proposes an op fin-core refuses; `readonly-tx` returns a transaction from a
@@ -42,7 +43,7 @@ async function run(job) {
       return end(job, data({ refused: r.error?.code ?? null }));
     }
     case "slow":
-      return void setTimeout(() => end(job, data({})), 5000);
+      return void setTimeout(() => end(job, data({})), 12_000);
     case "crash":
       return process.exit(3);
     case "leaky": {

@@ -6,10 +6,13 @@
 //! `std`'s), and the process tests show it does under load. So each host keeps one
 //! **broker**: a process created suspended and never resumed (no code of it runs), in the host
 //! Job so it dies with the host. For each spawn the three ends are duplicated *into the
-//! broker* as inheritable handles, the child is created with
-//! `PROC_THREAD_ATTRIBUTE_PARENT_PROCESS` = the broker (so it inherits from the broker's handle
-//! table, restricted further by `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`), and the broker's copies
-//! are closed right after. The host's own handles are never inheritable.
+//! broker* (not inheritable), the child is created with `PROC_THREAD_ATTRIBUTE_PARENT_PROCESS` =
+//! the broker and those copies as its `STARTUPINFO` standard handles, which Windows duplicates
+//! from the broker's table into the child's, and the broker's copies are closed right after.
+//! Nothing is inherited (`bInheritHandles` false): inheriting the copies as well left the child a
+//! second, unused copy of each end, which held its pipe open until the child exited (seen on
+//! Windows 11 with a handle scan). No handle, in the host or in the broker, is ever
+//! inheritable.
 //!
 //! - **Image.** Any image serves, since none of it runs. The first is the bundled
 //!   `fin-workers.exe --spawn-broker` (0.4 MB of commit, where a copy of an Electron app's own
@@ -28,6 +31,10 @@
 //!   active-process limit is taken first) and made again at a spawn that finds it dead.
 //! - **No broker, no spawn.** When neither image can be made, the spawn is refused
 //!   (`WORKER_UNAVAILABLE`, reason `noBroker`): there is no inheritable fallback.
+//! - **Outside a host.** A [`crate::ProcessTree`] has no host Job: its spawns share one
+//!   process-wide broker of the system image, made at the first spawn in a kill-on-close Job of
+//!   its own (whose handle lives as long as the process) and made again at a spawn that finds it
+//!   dead. The same rule holds there: no broker, no spawn.
 
 use std::ffi::OsString;
 use std::io;
@@ -77,13 +84,16 @@ pub(crate) fn default_images(binary_dir: &std::path::Path) -> Vec<Image> {
             args: vec!["--spawn-broker".into()],
         });
     }
-    if let Some(sys) = system_dir() {
-        v.push(Image {
-            program: sys.join("cmd.exe"),
-            args: ["/d", "/c", "exit", "0"].map(OsString::from).to_vec(),
-        });
-    }
+    v.extend(system_image());
     v
+}
+
+/// The system's `cmd.exe /d /c exit 0`, the image every Windows has.
+pub(crate) fn system_image() -> Option<Image> {
+    system_dir().map(|sys| Image {
+        program: sys.join("cmd.exe"),
+        args: ["/d", "/c", "exit", "0"].map(OsString::from).to_vec(),
+    })
 }
 
 fn system_dir() -> Option<PathBuf> {
@@ -251,6 +261,17 @@ impl Broker {
         f(broker)
     }
 
+    /// How many handles the broker holds (tests: its copies of each spawn's ends are closed).
+    #[cfg(test)]
+    pub fn handle_count(&self) -> Option<u32> {
+        use windows_sys::Win32::System::Threading::GetProcessHandleCount;
+        let slot = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        let m = slot.as_ref()?;
+        let mut n = 0u32;
+        // SAFETY: a process handle we own (full access); `n` is a valid out-pointer.
+        (unsafe { GetProcessHandleCount(raw(&m.process), &mut n) } != 0).then_some(n)
+    }
+
     /// The broker's pid and image (tests).
     #[cfg(feature = "test-hooks")]
     pub fn current(&self) -> Option<(u32, PathBuf)> {
@@ -264,7 +285,7 @@ impl Broker {
     }
 }
 
-/// Copies of the child's ends in the broker, inheritable there; closed there when dropped.
+/// Copies of the child's ends in the broker (not inheritable); closed there when dropped.
 pub(crate) struct InBroker {
     broker: HANDLE,
     pub handles: Vec<HANDLE>,
@@ -286,7 +307,7 @@ impl InBroker {
                     broker,
                     &mut theirs,
                     0,
-                    1,
+                    0,
                     DUPLICATE_SAME_ACCESS,
                 )
             })?;

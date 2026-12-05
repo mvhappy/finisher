@@ -1623,6 +1623,7 @@ dependencies = [
  "blake3",
  "fin-core",
  "fin-fonts",
+ "fin-jobhost",
  "fin-jobs",
  "fin-media",
  "fin-plugin-api",
@@ -1635,6 +1636,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
