@@ -110,6 +110,53 @@ test("an object that is no style is not read: a box's numbers, a constant for dr
   assert.deepEqual(found(text), []);
 });
 
+test("escape: a position that is physical on purpose is written at a call to physicalStyle, and the object written there is not read", () => {
+  const text = [
+    'import { cn, physicalStyle } from "@finisher/ui";',
+    "export const A = ({ x, y }) => <i style={physicalStyle({ left: x, top: y })} />;",
+    "export const B = ({ on, x }) => <i style={on ? physicalStyle({ right: x } satisfies CSSProperties) : undefined} />;",
+    "const at: CSSProperties = physicalStyle({ left: rect.left, marginLeft: 1 });",
+    "Object.assign(el.style, physicalStyle({ left: x }));",
+  ].join("\n");
+  assert.deepEqual(found(text, "apps/client/src/overlay.tsx"), []);
+  const inside = ['import { physicalStyle } from "../lib/physicalStyle.ts";', "export const A = ({ x }) => <i style={physicalStyle({ left: x })} />;"].join("\n");
+  assert.deepEqual(found(inside), []);
+});
+
+test("physicalStyle exempts only the object written at its call: one built elsewhere, or behind a condition, is read", () => {
+  const text = [
+    'import { physicalStyle } from "@finisher/ui";',
+    "const at = { left: x };",
+    "export const A = () => <i style={physicalStyle(at)} />;",
+    "export const B = ({ on }) => <i style={physicalStyle(on ? { right: 0 } : {})} />;",
+    "export const C = () => <i style={{ left: x, ...physicalStyle({ right: 0 }) }} />;",
+  ].join("\n");
+  assert.deepEqual(found(text), ["2: left -> insetInlineStart", "4: right -> insetInlineEnd", "5: left -> insetInlineStart"]);
+});
+
+test("a call is physicalStyle only by that bare name, imported from the design system: any other call in a style is read", () => {
+  const other = [
+    'import { physicalStyle } from "@finisher/ui";',
+    "export const A = () => <i style={myPhysicalStyle({ left: 1 })} />;",
+    "export const B = () => <i style={styles.physicalStyle({ left: 2 })} />;",
+    "export const C = () => <i style={merge(base, on ? { right: 3 } : undefined)} />;",
+    "Object.assign(el.style, toStyle({ left: 4 }));",
+  ].join("\n");
+  assert.deepEqual(found(other), ["2: left -> insetInlineStart", "3: left -> insetInlineStart", "4: right -> insetInlineEnd", "5: left -> insetInlineStart"]);
+  const use = "export const A = () => <i style={physicalStyle({ left: 1 })} />;";
+  const refused = (...lines) => found([...lines, use].join("\n"), "apps/client/src/overlay.tsx");
+  assert.deepEqual(refused("const physicalStyle = (style) => style;"), ["2: left -> insetInlineStart"], "a function of the file");
+  assert.deepEqual(refused('import { physicalStyle } from "./physicalStyle.ts";'), ["2: left -> insetInlineStart"], "another file of that name");
+  assert.deepEqual(refused('import { physicalStyle } from "@acme/ui";'), ["2: left -> insetInlineStart"], "another package");
+  assert.deepEqual(refused('import { cn as physicalStyle } from "@finisher/ui";'), ["2: left -> insetInlineStart"], "another export under that name");
+  assert.deepEqual(refused('import { physicalStyle as p } from "@finisher/ui";', "export const B = () => <i style={p({ left: 0 })} />;"), ["2: left -> insetInlineStart", "3: left -> insetInlineStart"], "the helper under another name");
+});
+
+test("a name given to another call in a style is not followed: a box a function turns into a style is no style", () => {
+  const text = ["const box = { left: rect.left, right: rect.right };", "export const A = () => <i style={toStyle(box)} />;"].join("\n");
+  assert.deepEqual(found(text), []);
+});
+
 test("a stylesheet's physical properties and values are refused; custom properties, comments and logical ones pass", () => {
   const text = [
     ".a {",
@@ -209,6 +256,14 @@ test("tripwire: every named spacing value of the design system's tokens is one t
   assert.deepEqual(unknown, [], `teach the gate these spacing names: add them to VALUE in scripts/logical-css/utilities.mjs, with a row, so that "ml-<name>" is refused`);
 });
 
+const CLOSING = [
+  "LOGICAL_CSS: layout mirrors for right-to-left languages (sp9 spec §11.1), so write the logical form. Where one side is meant in both directions, say so:" +
+    ' an ltr: or rtl: variant on a utility (in @apply too: "@apply ltr:left-0 rtl:left-0"), or a [dir="rtl"] or :dir(rtl) selector in a stylesheet; to centre, "inset-x-0 mx-auto" names no side.',
+  'LOGICAL_CSS: every string of a source file is read as classes, so a string that only looks like one ("left-1" as an id) takes another name.' +
+    " A style has two ways out: for layout, the logical property the finding names; for a position measured in pixels of the viewport or of a video frame, which does not mirror," +
+    ' the object written at a call to physicalStyle of @finisher/ui: style={physicalStyle({ left: x, top: y })}.',
+];
+
 const CLEAN = { "packages/ui/src/components/A.tsx": 'export const A = () => <div className="ms-2 text-start" />;\n' };
 
 test("only the client and the design system are read, and never their tests", () => {
@@ -233,15 +288,17 @@ test("the gate fails with the file, the line, the rule and what to write instead
     bad.out,
     [
       'packages/ui/src/components/Dialog.tsx:2: LOGICAL_CSS: "left-1/2" is physical: write "start-1/2", or centre without a side (below)',
-      "LOGICAL_CSS: layout mirrors for right-to-left languages (sp9 spec §11.1), so write the logical form. Where one side is meant in both directions, say so:" +
-        ' an ltr: or rtl: variant on a utility (in @apply too: "@apply ltr:left-0 rtl:left-0"), or a [dir="rtl"] or :dir(rtl) selector in a stylesheet; to centre, "inset-x-0 mx-auto" names no side.',
-      'LOGICAL_CSS: every string of a source file is read as classes, so a string that only looks like one ("left-1" as an id) takes another name.' +
-        ' A position measured in pixels from the left goes in a custom property under both variants ("ltr:left-(--x) rtl:left-(--x)"), not in a style\'s left.',
+      ...CLOSING,
       "",
     ].join("\n"),
   );
   const good = runGate("./check-logical-css.mjs", ["--root", fixtureRoot(CLEAN)]);
   assert.deepEqual(good, { code: 0, out: "" });
+});
+
+test("a physical side in a style is refused, and the closing line names both ways out: a logical property for layout, physicalStyle for a measured position", () => {
+  const out = violations(fixtureRoot({ "apps/client/src/overlay.tsx": "export const A = ({ x }) => <i style={{ left: x }} />;\n" }));
+  assert.deepEqual(out, ['apps/client/src/overlay.tsx:1: LOGICAL_CSS: "left" is physical: write "insetInlineStart"', ...CLOSING]);
 });
 
 test("a file that does not parse fails the gate by its name and line, not with a stack, and is told where the scanner's syntax is listed", () => {

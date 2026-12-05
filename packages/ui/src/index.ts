@@ -12,6 +12,7 @@ export { readTokens, type TokenScope } from "./lib/tokens.ts";
 export { BRAND_NAMES, BRANDS, type Brand, type BrandName } from "./lib/brands.ts";
 export { BRANCH_HUES, hueForBranch, hueStyle, type Hue } from "./lib/hue.ts";
 export { ICON_NAMES, type IconName } from "./lib/icons.ts";
+export { physicalStyle } from "./lib/physicalStyle.ts";
 export {
   clipBox,
   framesToPx,

@@ -16,9 +16,10 @@
 //   attribute, a `CSSProperties` object, `Object.assign(x.style, ...)`, `x.style.<property>`,
 //   `setProperty` and `cssText`. An object that is none of these is not a style.
 //
-// The escapes say that a side is meant: a utility under an `ltr:` or `rtl:` variant, and a
-// stylesheet's rule under `[dir="rtl"]`, `[dir="ltr"]` or `:dir()`. There is no comment that
-// silences a finding. Every string is read as classes, so a string that only looks like one
+// The escapes say that a side is meant: a utility under an `ltr:` or `rtl:` variant, a
+// stylesheet's rule under `[dir="rtl"]`, `[dir="ltr"]` or `:dir()`, and, for a position measured
+// in pixels of the viewport or of a video frame, a style written at a call to `physicalStyle` of
+// `@finisher/ui` (logical-css/source.mjs). There is no comment that silences a finding. Every string is read as classes, so a string that only looks like one
 // ("left-1" as an id) takes another name: that is the cost of catching a table of classes.
 // Not covered: the block axis (`mt-`, `top-`: every language shipped is written in lines from the
 // top), and `translate-x-*`, `origin-*` and `clip-path`, which have no logical form (README of
@@ -39,7 +40,8 @@ const HINT = [
   "LOGICAL_CSS: layout mirrors for right-to-left languages (sp9 spec §11.1), so write the logical form. Where one side is meant in both directions, say so:" +
     ' an ltr: or rtl: variant on a utility (in @apply too: "@apply ltr:left-0 rtl:left-0"), or a [dir="rtl"] or :dir(rtl) selector in a stylesheet; to centre, "inset-x-0 mx-auto" names no side.',
   'LOGICAL_CSS: every string of a source file is read as classes, so a string that only looks like one ("left-1" as an id) takes another name.' +
-    ' A position measured in pixels from the left goes in a custom property under both variants ("ltr:left-(--x) rtl:left-(--x)"), not in a style\'s left.',
+    " A style has two ways out: for layout, the logical property the finding names; for a position measured in pixels of the viewport or of a video frame, which does not mirror," +
+    " the object written at a call to physicalStyle of @finisher/ui: style={physicalStyle({ left: x, top: y })}.",
 ];
 
 /** The gate's lines for the tree at `root`: one per finding, then what to do instead. */

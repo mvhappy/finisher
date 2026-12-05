@@ -3,6 +3,8 @@
 // Every string is read as classes. A style is read in these places and no other:
 // - the object of a `style` attribute, also through a condition, and `style={name}` followed to
 //   a `const` of the same file;
+// - in any of these places, an object written among the arguments of a call (`merge(base, { left: 0 })`:
+//   a name given to the call is not followed, since a function may turn a box into a style);
 // - an object annotated with, or that `satisfies`, `CSSProperties`;
 // - what follows the first argument of `Object.assign(<x>.style, ...)`;
 // - the first argument of `<x>.style.setProperty`, with its value;
@@ -11,6 +13,13 @@
 // four-value shorthand that names its sides, a transition of a physical property. An object that is none of these
 // is not a style: a box's own `left` and `right`, a constant for canvas drawing
 // (`{ paddingLeft: 12 }`), what is destructured from a computed style.
+//
+// The escape, for a position that is physical by nature (pixels of the viewport or of a video
+// frame): an object written directly as an argument of `physicalStyle(...)` is not read. The call
+// is that helper when it is made by the bare name `physicalStyle` in a file that imports that
+// name, not renamed, from `@finisher/ui` or from the helper's own file. An object built elsewhere
+// and given to it by name is read, so the escape stands where the sides are written.
+import { posix } from "node:path";
 import { nameOf, parseSource, unwrap, walk as visit } from "../i18n/source.mjs";
 import { logicalProperty, logicalShorthand, logicalTransition, logicalValue } from "./properties.mjs";
 import { cssFindings } from "./stylesheet.mjs";
@@ -27,6 +36,20 @@ function isStyleType(annotation) {
   return name.name === "CSSProperties";
 }
 
+const PHYSICAL = "physicalStyle";
+/** Where `physicalStyle` is imported from: the design system, or its own file there. */
+const PHYSICAL_PACKAGE = "@finisher/ui";
+const PHYSICAL_FILE = "packages/ui/src/lib/physicalStyle.ts";
+
+const isCall = (node) => node?.type === "CallExpression" || node?.type === "OptionalCallExpression";
+/** Whether a call is made by the bare name `physicalStyle`: not `styles.physicalStyle(...)`, not `myPhysicalStyle(...)`. */
+const isPhysicalCall = (node) => unwrap(node.callee).type === "Identifier" && unwrap(node.callee).name === PHYSICAL;
+
+/** Whether an import declaration of the file at `path` brings in the helper under its own name. */
+const importsPhysical = (node, path) =>
+  (node.source.value === PHYSICAL_PACKAGE || posix.join(posix.dirname(path), node.source.value) === PHYSICAL_FILE) &&
+  node.specifiers.some((s) => s.type === "ImportSpecifier" && nameOf(s.imported) === PHYSICAL && s.local.name === PHYSICAL);
+
 /** Whether `node` is `<x>.style`. */
 const isStyleOf = (node) => (node?.type === "MemberExpression" || node?.type === "OptionalMemberExpression") && nameOf(node.property, node.computed) === "style";
 
@@ -37,8 +60,13 @@ export function sourceFindings(text, path) {
   const ast = parseSource(text, path);
 
   const constants = new Map();
+  /** The objects written at a call by the bare name `physicalStyle`, and whether the file imports the helper. */
+  const physical = [];
+  let imported = false;
   visit(ast, (node, above) => {
     if (node.type === "VariableDeclarator" && node.id.type === "Identifier" && node.init !== null && above.at(-1).kind === "const") constants.set(node.id.name, [...(constants.get(node.id.name) ?? []), node.init]);
+    else if (node.type === "ImportDeclaration") imported ||= importsPhysical(node, path);
+    else if (isCall(node) && isPhysicalCall(node)) physical.push(...node.arguments.map(unwrap).filter((a) => a?.type === "ObjectExpression"));
   });
 
   /** What a value is written as: its text, with the source of a template's expressions in their places; undefined when it is not written. */
@@ -65,7 +93,8 @@ export function sourceFindings(text, path) {
     if (pairs !== null) add(node, found, pairs.map(([p, v]) => `${same(p)}: "${v}"`).join(", "));
   };
 
-  const read = new Set();
+  /** The objects that are not read again: those already read, and from the start those written at a call to the helper. */
+  const read = new Set(imported ? physical : []);
   /** Reads the style a value is: an object, either side of a condition, or the file's constant of that name. */
   const style = (value, followed = new Set()) => {
     const at = unwrap(value);
@@ -74,6 +103,11 @@ export function sourceFindings(text, path) {
     else if (at.type === "ConditionalExpression") [at.consequent, at.alternate].forEach((side) => style(side, followed));
     else if (at.type === "LogicalExpression") [at.left, at.right].forEach((side) => style(side, followed));
     else if (at.type === "Identifier" && !followed.has(at.name)) for (const init of constants.get(at.name) ?? []) style(init, new Set([...followed, at.name]));
+    // A call: what is written at it. Only the helper's own argument is followed by its name.
+    else if (isCall(at)) {
+      const follows = imported && isPhysicalCall(at);
+      for (const argument of at.arguments) if (follows || unwrap(argument)?.type !== "Identifier") style(argument, followed);
+    }
     else if (at.type === "ObjectExpression" && !read.has(at)) {
       read.add(at);
       for (const p of at.properties) {
@@ -89,7 +123,7 @@ export function sourceFindings(text, path) {
     else if (node.type === "JSXAttribute" && nameOf(node.name) === "style") style(node.value);
     else if (node.type === "VariableDeclarator" && isStyleType(node.id.typeAnnotation)) style(node.init);
     else if (node.type === "TSSatisfiesExpression" && isStyleType(node.typeAnnotation)) style(node.expression);
-    else if (node.type === "CallExpression" || node.type === "OptionalCallExpression") {
+    else if (isCall(node)) {
       const callee = unwrap(node.callee);
       const name = callee.type === "MemberExpression" || callee.type === "OptionalMemberExpression" ? nameOf(callee.property, callee.computed) : undefined;
       if (name === "assign" && unwrap(callee.object).type === "Identifier" && unwrap(callee.object).name === "Object" && isStyleOf(unwrap(node.arguments[0]))) node.arguments.slice(1).forEach((argument) => style(argument));

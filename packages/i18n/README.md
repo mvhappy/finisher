@@ -109,6 +109,8 @@ a finding; each code has its way out:
 - `LOGICAL_CSS`: write the logical form the finding names (`ms-2`, `inset-inline-start`). Where a
   side is meant in both directions, say so: `ltr:left-0 rtl:left-0`, or a `[dir="rtl"]` or
   `:dir(rtl)` rule in a stylesheet. A string that only looks like a class takes another name.
+  A position measured in pixels of the viewport or of a video frame does not mirror: write it at
+  the call, `style={physicalStyle({ left: x, top: y })}` (`@finisher/ui`); never for layout.
 
 ## Tests
 
