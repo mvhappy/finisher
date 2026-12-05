@@ -7,15 +7,17 @@
 //! report that leaves anything out fails here.
 #![cfg(not(target_arch = "wasm32"))]
 
+mod pending_support;
+
 use std::collections::BTreeMap;
 
-use fin_core::patch::{PatchKind, flatten};
+use fin_core::patch::{Flat, PatchKind, flatten, unflatten};
 use fin_core::{
-    AssetAdd, CommittedTx, DeleteMode, Edge, EntityKind, FontFormat, FontPin, FontPinOp,
-    FontSource, InsertMode, ItemBody, ItemDelete, ItemInsert, ItemTrim, MemIds, Op, Project,
-    Rational, SCHEMA_VERSION, TrimMode, Tx, VideoInfo, apply_tx, font_key, new_project,
+    Applied, AssetAdd, CommittedTx, CoreError, DeleteMode, Edge, EntityKind, FontFormat, FontPin,
+    FontPinOp, FontSource, InsertMode, ItemBody, ItemDelete, ItemInsert, ItemTrim, MemIds, Op,
+    Project, Rational, SCHEMA_VERSION, TrimMode, Tx, VideoInfo, apply_tx, font_key, new_project,
 };
-use fin_wasm::core::changes::{CHANGES_MAX, Changes, Entities, Ids, TrackShift};
+use fin_wasm::core::changes::{self, CHANGES_MAX, Changes, Entities, Ids, TrackShift};
 use fin_wasm::core::session::Session;
 use serde_json::{Value, json};
 
@@ -91,6 +93,11 @@ impl Server {
         let tx = tx(&format!("x{}", self.rev + 1), self.rev, ops);
         let applied = apply_tx(&self.project, &tx, &mut MemIds::after(&self.project))
             .unwrap_or_else(|e| panic!("{}: {e:?}", tx.tx_id));
+        self.record(tx, applied)
+    }
+
+    /// Takes `applied` (of `tx`, at the head) as the next revision and returns the record.
+    fn record(&mut self, tx: Tx, applied: Applied) -> CommittedTx {
         self.project = applied.project;
         self.rev += 1;
         CommittedTx {
@@ -212,14 +219,11 @@ impl Mirror {
                 .map(|(kind, id)| key(&json!({ "kind": kind, "id": id })))
                 .collect();
             for shift in &changes.shifts {
-                for (k, e) in &mut self.entities {
-                    let start: Rational =
-                        e["value"]["start"].as_str().unwrap_or("0").parse().unwrap();
-                    if k.0 == "item"
-                        && !read.contains(k)
-                        && e["track"] == shift.track.as_str()
-                        && start >= shift.from
-                    {
+                let held = self.entities.iter_mut();
+                let others = held.filter(|(k, _)| k.0 == "item" && !read.contains(k));
+                for (_, e) in others.filter(|(_, e)| e["track"] == shift.track.as_str()) {
+                    let start: Rational = e["value"]["start"].as_str().unwrap().parse().unwrap();
+                    if start >= shift.from {
                         e["value"]["start"] = json!(start.checked_add(shift.by).unwrap());
                     }
                 }
@@ -401,18 +405,14 @@ fn changes_cover_pending_propose_withdraw_and_rebase() {
     let rebased = m.follow(&mut s);
     assert_eq!(rebased.changed, ids(&[(PatchKind::Item, "c3")]));
 
-    // Withdrawn, everything it had changed is reported back: c1, the list, and each moved item.
+    // Withdrawn, what it had changed is reported back: c1, the list, and its shift undone.
     s.withdraw("p1").unwrap();
     let withdrawn = m.follow(&mut s);
     assert_eq!(
         withdrawn.changed,
-        ids(&[
-            (PatchKind::Track, "t1"),
-            (PatchKind::Item, "c1"),
-            (PatchKind::Item, "c2"),
-            (PatchKind::Item, "c3"),
-        ])
+        ids(&[(PatchKind::Track, "t1"), (PatchKind::Item, "c1")])
     );
+    assert_eq!(withdrawn.shifts, vec![shift("t1", 0, 4)]);
 }
 
 #[test]
@@ -427,11 +427,9 @@ fn take_changes_clears() {
 
 #[test]
 fn resync_reports_all() {
-    let mut server = Server::new();
-    let (mut s, _) = server.session();
-    let c = server.commit(vec![trim("c1", -1, TrimMode::Ripple)]);
-    apply(&mut s, &c);
-    // The client reads the branch again: the new session says nothing of what it holds is known.
+    // A resync is a new session of the snapshot read again: it knows nothing of what the client
+    // holds, so its first take says to read everything and names nothing.
+    let server = Server::new();
     let text = serde_json::to_string(&server.project).unwrap();
     let mut again = Session::from_snapshot(&text, server.rev, None).unwrap();
     let all = Changes {
@@ -443,27 +441,50 @@ fn resync_reports_all() {
 
 #[test]
 fn changes_past_the_cap_report_all() {
-    let server = Server::with_items(CHANGES_MAX + 2);
+    let mut server = Server::with_items(CHANGES_MAX + 1);
     let (mut s, mut m) = server.session();
-    s.propose(&proposal("p1", &[delete("c1", DeleteMode::Ripple)]))
-        .unwrap();
-    assert_eq!(m.follow(&mut s).shifts.len(), 1);
-    // Withdrawn, each of the other items moved back: more ids than a take holds.
-    s.withdraw("p1").unwrap();
+    // One record that trims every item: more ids than a take holds.
+    let every = (1..=CHANGES_MAX + 1).map(|i| trim(&format!("c{i}"), -1, TrimMode::Overwrite));
+    let c = server.commit(every.collect());
+    apply(&mut s, &c);
     assert!(m.follow(&mut s).all);
+    // One fewer is named id by id.
+    let most = (1..=CHANGES_MAX).map(|i| trim(&format!("c{i}"), -1, TrimMode::Overwrite));
+    let c = server.commit(most.collect());
+    apply(&mut s, &c);
+    let changes = m.follow(&mut s);
+    assert_eq!(
+        (changes.all, changes.changed.item.len()),
+        (false, CHANGES_MAX)
+    );
 }
 
 #[test]
 fn entities_json_matches_patch_flatten() {
     let server = Server::new();
     let (s, _) = server.session();
-    let flat = flatten(&server.project);
-    let want = json!({
-        "project": flat.project,
-        "entities": flat.entities.values().collect::<Vec<_>>(),
-    });
-    assert_eq!(serde_json::to_value(s.entities()).unwrap(), want);
-    assert_eq!(want["entities"].as_array().unwrap().len(), 7);
+    let read = s.entities();
+    // In a patch's order (kind, then id), and what a client rebuilds from it is the project.
+    let keys: Vec<_> = read.entities.iter().map(|e| (e.kind(), e.id())).collect();
+    use PatchKind as P;
+    let want = [
+        (P::Asset, "a1"),
+        (P::Timeline, "tl1"),
+        (P::Track, "t1"),
+        (P::Track, "t2"),
+        (P::Item, "c1"),
+        (P::Item, "c2"),
+        (P::Item, "c3"),
+    ];
+    assert_eq!(keys, want);
+    let entities = read.entities.iter().cloned();
+    let flat = Flat {
+        project: read.project.clone(),
+        entities: entities
+            .map(|e| ((e.kind(), e.id().to_string()), e))
+            .collect(),
+    };
+    assert_eq!(unflatten(&flat).unwrap(), server.project);
 }
 
 #[test]
@@ -514,7 +535,7 @@ fn non_ripple_trim_at_5000_items_reports_one_change() {
 }
 
 #[test]
-fn ripple_delete_at_5000_items_reports_one_change_and_one_shift() {
+fn ripple_delete_at_5000_items_reports_the_item_its_track_and_one_shift() {
     let mut server = Server::with_items(5000);
     let (mut s, mut m) = server.session();
     // c2 is [4, 8): the 4,998 items after it move, and none of them is reported.
@@ -527,4 +548,203 @@ fn ripple_delete_at_5000_items_reports_one_change_and_one_shift() {
         ids(&[(PatchKind::Track, "t1"), (PatchKind::Item, "c2")])
     );
     assert_eq!(changes.shifts, vec![shift("t1", 8, -4)]);
+}
+
+/// The ripple delete of `c2` of [`Server::with_items`], proposed as `p1` and followed.
+fn pending_ripple(s: &mut Session, m: &mut Mirror) {
+    s.propose(&proposal("p1", &[delete("c2", DeleteMode::Ripple)]))
+        .unwrap();
+    assert_eq!(m.follow(s).shifts, vec![shift("t1", 8, -4)]);
+}
+
+/// What taking a pending ripple delete of `c2` out again reports: the item, its track's list,
+/// and one shift back for the 4,998 items after it.
+fn ripple_undone() -> Changes {
+    Changes {
+        all: false,
+        project: false,
+        changed: ids(&[(PatchKind::Track, "t1"), (PatchKind::Item, "c2")]),
+        shifts: vec![shift("t1", 4, 4)],
+    }
+}
+
+#[test]
+fn withdrawn_ripple_at_5000_items_reports_one_shift_back() {
+    let server = Server::with_items(5000);
+    let (mut s, mut m) = server.session();
+    pending_ripple(&mut s, &mut m);
+    s.withdraw("p1").unwrap();
+    assert_eq!(m.follow(&mut s), ripple_undone());
+}
+
+#[test]
+fn rejected_ripple_at_5000_items_reports_one_shift_back() {
+    let server = Server::with_items(5000);
+    let (mut s, mut m) = server.session();
+    pending_ripple(&mut s, &mut m);
+    s.mark_sent("p1").unwrap();
+    let refusal = CoreError::new("CONFLICT", "refused by the server");
+    s.reject("p1", refusal).unwrap();
+    assert_eq!(m.follow(&mut s), ripple_undone());
+}
+
+#[test]
+fn foreign_ripple_over_a_pending_tx_at_5000_items_reports_one_shift() {
+    let mut server = Server::with_items(5000);
+    let (mut s, mut m) = server.session();
+    // A pending trim far down the track: it is drawn before and after the record.
+    s.propose(&proposal("p1", &[trim("c4000", -1, TrimMode::Overwrite)]))
+        .unwrap();
+    m.follow(&mut s);
+    let c = server.commit(vec![delete("c2", DeleteMode::Ripple)]);
+    apply(&mut s, &c);
+    assert_eq!(
+        m.follow(&mut s),
+        Changes {
+            all: false,
+            project: false,
+            changed: ids(&[(PatchKind::Track, "t1"), (PatchKind::Item, "c2")]),
+            shifts: vec![shift("t1", 8, -4)],
+        }
+    );
+}
+
+#[test]
+fn own_record_of_a_drawn_ripple_reports_nothing() {
+    let mut server = Server::with_items(5000);
+    let (mut s, mut m) = server.session();
+    pending_ripple(&mut s, &mut m);
+    let form = s.mark_sent("p1").unwrap();
+    // The server commits it as sent: the state the queue drew is the committed one now.
+    let applied = apply_tx(
+        &server.project,
+        &form.tx,
+        &mut MemIds::after(&server.project),
+    )
+    .unwrap();
+    let c = server.record(form.tx, applied);
+    apply(&mut s, &c);
+    assert_eq!(s.pending(), vec![]);
+    assert_eq!(m.follow(&mut s), Changes::default());
+}
+
+#[test]
+fn remeasured_queue_reports_what_it_dropped() {
+    use pending_support as ps;
+    let mut server = ps::server();
+    ps::with_captions(&mut server);
+    // A text size at which the caption below fits no line, once anything measures it.
+    server.foreign("x04", vec![ps::text_size(&server, ps::TOO_BIG)]);
+    let mut s = ps::session(&server);
+    let mut m = Mirror::default();
+    assert!(m.follow(&mut s).all);
+    let caption = ps::op(ps::caption(&server, "$k", 0, "abcdefghijkl"));
+    let k = s.propose(&ps::proposal("p1", &[caption])).unwrap().bindings["$k"].clone();
+    let t3 = server.id("t3");
+    let drawn = ids(&[
+        (PatchKind::Track, t3.as_str()),
+        (PatchKind::Item, k.as_str()),
+    ]);
+    assert_eq!(m.follow(&mut s).changed, drawn);
+    // Measured, the caption overflows: the tx is dropped and its caption is gone again.
+    s.set_measurer(Some(Box::new(ps::measurer())));
+    assert_eq!(s.pending(), vec![]);
+    assert_eq!(m.follow(&mut s).changed, drawn);
+}
+
+#[test]
+fn entities_by_ids_reads_the_state_now_not_the_one_last_taken() {
+    fn read(s: &Session, id: &str) -> Vec<String> {
+        let read = s.entities_by_ids(&ids(&[(PatchKind::Item, id)]));
+        let json = |e| serde_json::to_string(e).unwrap();
+        read.entities.iter().map(json).collect()
+    }
+    let mut server = Server::new();
+    let (mut s, mut m) = server.session();
+    let c = server.commit(vec![trim("c2", -1, TrimMode::Overwrite)]);
+    apply(&mut s, &c);
+    // The take names c2 where it is: the second item of t1.
+    assert_eq!(m.follow(&mut s).changed, ids(&[(PatchKind::Item, "c2")]));
+    // Not taken: c1 leaves, so the second item of t1 is c3 now.
+    let c = server.commit(vec![delete("c1", DeleteMode::Lift)]);
+    apply(&mut s, &c);
+    let c2 = r#"{"kind":"item","id":"c2","track":"t1","value":{"id":"c2","start":"4","duration":"3","kind":"clip","asset":"a1","sourceIn":"2"}}"#;
+    assert_eq!(read(&s, "c2"), [c2]);
+    // A pending delete takes c2 out, and the take names it gone.
+    s.propose(&proposal("p1", &[delete("c2", DeleteMode::Lift)]))
+        .unwrap();
+    m.follow(&mut s);
+    assert_eq!(read(&s, "c2"), [""; 0]);
+    // Withdrawn and not taken: c2 is read again, though the last take named it gone.
+    s.withdraw("p1").unwrap();
+    assert_eq!(read(&s, "c2"), [c2]);
+    m.follow(&mut s);
+}
+
+/// `n` lifted deletes of the items from `c{from}` on, as one transaction.
+fn lift(from: usize, n: usize) -> Vec<Op> {
+    let items = (from..from + n).map(|i| delete(&format!("c{i}"), DeleteMode::Lift));
+    items.collect()
+}
+
+#[test]
+fn a_long_run_of_deleted_items_names_only_them_and_their_track() {
+    let mut server = Server::with_items(200);
+    let (mut s, mut m) = server.session();
+    // 70 items in a row leave: the 121 after them are still where they were, and not named.
+    let c = server.commit(lift(10, 70));
+    apply(&mut s, &c);
+    let changes = m.follow(&mut s);
+    assert_eq!(changes.changed.track, ["t1"]);
+    assert_eq!(changes.changed.item.len(), 70, "{:?}", changes.changed);
+}
+
+#[test]
+fn an_item_moved_to_another_track_is_read_on_it() {
+    let mut server = Server::new();
+    server.commit(ops(json!([
+        { "op": "track.add", "id": "$t", "timeline": "tl1", "kind": "video" }
+    ])));
+    let (mut s, mut m) = server.session();
+    let c = server.commit(ops(json!([
+        { "op": "item.move", "item": "c2", "track": "t3", "at": "0", "mode": "overwrite" }
+    ])));
+    apply(&mut s, &c);
+    let changes = m.follow(&mut s);
+    let moved = [
+        (PatchKind::Track, "t1"),
+        (PatchKind::Track, "t3"),
+        (PatchKind::Item, "c2"),
+    ];
+    assert_eq!(changes.changed, ids(&moved));
+    let read = s.entities_by_ids(&ids(&[(PatchKind::Item, "c2")]));
+    assert_eq!(
+        serde_json::to_value(&read.entities).unwrap()[0]["track"],
+        "t3"
+    );
+}
+
+#[test]
+fn ids_decode_with_the_kinds_given() {
+    let some = changes::ids(r#"{"item":["c1","c2"],"track":["t1"]}"#).unwrap();
+    assert_eq!(
+        some,
+        ids(&[
+            (PatchKind::Track, "t1"),
+            (PatchKind::Item, "c1"),
+            (PatchKind::Item, "c2")
+        ])
+    );
+    // What a take gives decodes to itself.
+    let taken = serde_json::to_string(&some).unwrap();
+    assert_eq!(changes::ids(&taken).unwrap(), some);
+}
+
+#[test]
+fn ids_that_do_not_decode_are_invalid_format() {
+    for bad in [r#"{"clip":["c1"]}"#, r#"{"item":"c1"}"#, r#"["c1"]"#, "{"] {
+        let e = changes::ids(bad).unwrap_err();
+        assert_eq!(e.code, "INVALID_FORMAT", "{bad}: {e:?}");
+        assert_eq!(e.details["what"], "ids", "{bad}: {e:?}");
+    }
 }

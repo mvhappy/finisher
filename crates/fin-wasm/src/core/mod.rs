@@ -3,6 +3,8 @@
 
 /// Reads for a client store: the entities and what changed (sub-project 9 Task 6).
 pub mod changes;
+mod changes_compare;
+mod changes_trail;
 pub mod pending;
 mod pending_exact;
 mod pending_names;

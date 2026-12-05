@@ -238,7 +238,6 @@ impl Session {
     /// Takes `applied.project` as the state at `c.rev` and recomputes the pending txs over it;
     /// `applied.inverse` is what the seen-rev judgment (#599) reads of the record.
     fn advance(&mut self, c: &CommittedTx, applied: Applied) -> u64 {
-        let was = self.was();
         let before = std::mem::replace(&mut self.project, applied.project);
         self.rev = c.rev;
         let m = self.measurer.as_deref();
@@ -246,7 +245,7 @@ impl Session {
         self.pending
             .committed(c, &applied.inverse, &before, &self.project, self.rev, m);
         self.redraw_after_record(from);
-        self.recorded(was, &before, &applied.diff.shifts);
+        self.recorded(&before, &applied.diff.shifts);
         self.rev
     }
 
@@ -299,17 +298,17 @@ impl Session {
     /// return that one.
     pub fn propose(&mut self, tx_json: &str) -> Result<Proposed, CoreError> {
         self.writable()?;
-        let (was, m) = (self.was(), self.measurer.as_deref());
+        let m = self.measurer.as_deref();
         let out = self.pending.propose(tx_json, &self.project, self.rev, m)?;
-        self.redrawn(was);
+        self.redrawn();
         Ok(out)
     }
 
     /// Removes a queued tx (undone before it was sent) and recomputes the ones after it.
     pub fn withdraw(&mut self, tx_id: &str) -> Result<(), CoreError> {
-        let (was, m) = (self.was(), self.measurer.as_deref());
+        let m = self.measurer.as_deref();
         self.pending.withdraw(tx_id, &self.project, self.rev, m)?;
-        self.redrawn(was);
+        self.redrawn();
         Ok(())
     }
 
@@ -364,13 +363,13 @@ impl Session {
     /// Errors are [`Session::writable`]'s first: nothing is frozen then.
     pub fn mark_sent(&mut self, tx_id: &str) -> Result<SendForm, CoreError> {
         self.writable()?;
-        let (was, m) = (self.was(), self.measurer.as_deref());
+        let m = self.measurer.as_deref();
         let g = self.generation.as_ref();
         let floor = self.send_floor(SCHEMA_VERSION);
         let form = self
             .pending
             .mark_sent(tx_id, &self.project, self.rev, g, floor, m)?;
-        self.redrawn(was);
+        self.redraw();
         Ok(form)
     }
 
@@ -395,10 +394,10 @@ impl Session {
             .pending
             .sent_schema(tx_id)
             .and_then(|v| final_refusal(&error, v));
-        let (was, m) = (self.was(), self.measurer.as_deref());
+        let m = self.measurer.as_deref();
         self.pending
             .reject(tx_id, error, &self.project, self.rev, m)?;
-        self.redrawn(was);
+        self.redrawn();
         self.refused = self.refused.or(refused);
         Ok(())
     }
@@ -495,9 +494,9 @@ impl Session {
     /// txs are recomputed under it ([`Session::take_events`] says what changed).
     pub fn set_measurer(&mut self, m: Option<Box<dyn TextMeasurer>>) {
         self.measurer = m;
-        let (was, m) = (self.was(), self.measurer.as_deref());
+        let m = self.measurer.as_deref();
         self.pending.remeasure(&self.project, self.rev, m);
-        self.redrawn(was);
+        self.redrawn();
     }
 
     /// Captions are measured from now on by `fin_text::Measurer` over `fonts` (the pinned files

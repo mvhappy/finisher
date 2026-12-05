@@ -203,9 +203,8 @@ impl Pending {
         let applied =
             apply_in(&self.frame().project, &tx, ApplyEnv::measuring(m)).map_err(failed)?;
         self.distribute(&applied.bindings, None);
-        let own = |s: &&fin_core::Shift| s.op as usize >= off;
-        self.proposed = applied.diff.shifts.iter().filter(own).cloned().collect();
-        self.speculative = Some(applied.project);
+        self.draw(Some(applied.project), &applied.diff.shifts);
+        self.offer(n - 1, false);
         Ok(())
     }
 
@@ -248,7 +247,7 @@ impl Pending {
         self.predict_exact(committed, m);
         let held = loop {
             if self.entries.is_empty() {
-                self.speculative = None;
+                self.draw(None, &[]);
                 self.frame = None;
                 self.records.clear();
                 self.exact = None;
@@ -333,7 +332,7 @@ impl Pending {
             e.bindings = None;
         }
         self.entries[0].state = State::SentUnpredicted;
-        self.speculative = None;
+        self.draw(None, &[]);
     }
 
     /// The concat from the frame to the head: the state drawn and each entry's part. An error
@@ -357,7 +356,7 @@ impl Pending {
         match out {
             Ok((applied, ops)) => {
                 self.distribute(&applied.bindings, ops.as_deref());
-                self.speculative = Some(applied.project);
+                self.draw(Some(applied.project), &applied.diff.shifts);
                 Ok(())
             }
             Err(e) => {
@@ -371,6 +370,7 @@ impl Pending {
     /// that names an entity of a removed one, and rebases the rest as if they had never been.
     pub(crate) fn remove(&mut self, i: usize, why: Option<(CoreError, Option<String>)>) {
         let tx_id = self.entries[i].tx_id.clone();
+        self.offer(i, true);
         if let Some((error, because)) = why {
             self.events.push(Event::Dropped {
                 tx_id: tx_id.clone(),

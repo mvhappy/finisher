@@ -312,8 +312,9 @@ impl Session {
         json_of(&self.0.entities())
     }
 
-    /// `entitiesJson` of the entities `idsJson` names (ids by kind, as `takeChanges` gives
-    /// them) alone; an id nothing holds gives nothing. Throws `INVALID_FORMAT`.
+    /// `entitiesJson` of the entities `idsJson` names alone: ids by kind, as `takeChanges` gives
+    /// them in `changed`, a kind left out naming none. An id nothing holds gives nothing. Throws
+    /// `INVALID_FORMAT`.
     #[wasm_bindgen(js_name = entitiesJsonByIds)]
     pub fn entities_json_by_ids(&self, ids_json: &str) -> Result<String, JsValue> {
         let ids = crate::core::changes::ids(ids_json).map_err(|e| throw(&e))?;

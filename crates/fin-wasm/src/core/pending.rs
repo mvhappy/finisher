@@ -54,7 +54,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use fin_core::{CommittedTx, CoreError, Op, Project, Shift, TextMeasurer, Tx};
+use fin_core::{CommittedTx, CoreError, Op, Project, TextMeasurer, Tx};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -256,8 +256,8 @@ pub struct Pending {
     pub(super) window: usize,
     /// The seen-rev stamp and the records its judgment needs ([`crate::core::pending_seen`]).
     pub(super) seen: Seen,
-    /// The shifts of the tx just proposed, until [`crate::core::changes`] takes them.
-    pub(super) proposed: Vec<Shift>,
+    /// What each redraw leaves for [`crate::core::changes`] ([`crate::core::changes_trail`]).
+    pub(super) trail: crate::core::changes_trail::Trail,
 }
 
 impl Default for Pending {
@@ -273,7 +273,7 @@ impl Default for Pending {
             next_ord: 0,
             window: PREDICTION_WINDOW,
             seen: Seen::default(),
-            proposed: Vec::new(),
+            trail: Default::default(),
         }
     }
 }

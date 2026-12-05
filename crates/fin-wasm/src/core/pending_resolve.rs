@@ -98,6 +98,7 @@ impl Pending {
         if e.frozen.is_none() {
             return Err(wrong_state(tx_id, e.state, "a sent tx"));
         }
+        self.offer(i, true);
         let from = self.events.len();
         self.events.push(Event::Dropped {
             tx_id: tx_id.to_string(),

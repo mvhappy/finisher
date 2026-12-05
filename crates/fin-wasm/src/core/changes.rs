@@ -11,27 +11,29 @@
 //!   ([`Session::entities`]): the first take of a session, which is what a resync makes, or more
 //!   than [`CHANGES_MAX`] entries since the last take.
 //! - **Exact by comparison.** Each change of the state is the two states compared entity by
-//!   entity, so nothing depends on a diff naming every entity of this shape (a marker is inline
-//!   in its timeline, a transition in its track, an effect or a link in its item; a container
-//!   lists its children's ids). The diff gives the shifts only, and an item is left to them just
+//!   entity ([`crate::core::changes_compare`]), so nothing depends on a diff naming every entity
+//!   of this shape (a marker is inline in its timeline, a transition in its track, an effect or a
+//!   link in its item; a container lists its children's ids). An item is left to the shifts just
 //!   when they take its old value to its new one; any other item is named.
-//! - **Whose shifts.** A record with nothing pending before or after it gives its diff's; a
-//!   proposal gives its own ops'. Any other change of the queue (a rebase, a withdrawal, a
-//!   refusal, a new measurer) names each item it moved. A record that resolves its prediction
-//!   as drawn changes nothing and reports nothing.
+//! - **Whose shifts.** The comparison is offered the shifts that may explain the moves
+//!   ([`crate::core::changes_trail`]): a record's, a proposal's own, and those of a pending tx
+//!   that is withdrawn, refused or dropped, undone. It takes them only when they explain more
+//!   than they name.
 //! - **Cost.** Nothing is compared or kept until the first take, so a client that never takes
-//!   (the player alone) pays nothing. After it, a change costs one pass over both states here,
-//!   and a change of the queue one copy of the state drawn before it.
+//!   (the player alone) pays nothing. After it, a change of the state costs one walk of both
+//!   states that copies nothing of either but the ids it names, and a read by ids costs what it
+//!   returns: each change keeps where the entities it names are, and the read looks there.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, HashMap};
 
-use fin_core::patch::{self, PatchKind, PatchProject, PatchTimeline, PatchTrack, Upsert};
-use fin_core::{Asset, Bin, CaptionStyle, CoreError, Item, Project, Rational, Shift};
+use fin_core::patch::{self, PatchKind, PatchProject, Upsert};
+use fin_core::{CoreError, Item, Project, Rational, Timeline, Track};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::core::changes_compare::compare;
 use crate::core::session::Session;
 
 /// The most changed ids and shifts kept between two takes; past it the next take is `all`.
@@ -117,14 +119,29 @@ pub struct Entities {
     pub entities: Vec<Upsert>,
 }
 
+/// Where a state holds a timeline, a track or an item: the timeline's index in the project, the
+/// track's in it and the item's on that track (zero where the entity has none).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) struct Place {
+    pub(super) timeline: usize,
+    pub(super) track: usize,
+    pub(super) item: usize,
+}
+
+/// The entities named, each with where the state held it when it was named last (`None`: it
+/// held none; an asset, a bin or a style has no place, the project keeps them by id).
+type Named = BTreeMap<(PatchKind, String), Option<Place>>;
+
 /// What changed since the last take, as it is gathered.
 #[derive(Debug)]
 pub(super) struct Tracker {
     /// Nothing the client holds is known: nothing is gathered until it takes.
     all: bool,
     project: bool,
-    changed: BTreeSet<(PatchKind, String)>,
+    changed: Named,
     shifts: Vec<TrackShift>,
+    /// What the last take named: where [`Session::entities_by_ids`] looks for it.
+    taken: Named,
 }
 
 impl Default for Tracker {
@@ -132,34 +149,25 @@ impl Default for Tracker {
         Tracker {
             all: true,
             project: false,
-            changed: BTreeSet::new(),
+            changed: Named::new(),
             shifts: Vec::new(),
+            taken: Named::new(),
         }
     }
 }
 
 impl Tracker {
-    /// The state went from `old` to `new`, `shifts` being the ones that may explain its moves.
-    fn note(&mut self, old: &Project, new: &Project, shifts: &[Shift]) {
+    /// The state went from `old` to `new`, `offered` being the shifts that may explain its moves.
+    pub(super) fn note(&mut self, old: &Project, new: &Project, offered: &[TrackShift]) {
         if self.all || std::ptr::eq(old, new) {
             return;
         }
-        self.project |= patch::own_part(old) != patch::own_part(new);
-        let (a, b) = (index(old), index(new));
-        let mut name = |key: &Key<'_>| self.changed.insert((key.0, key.1.to_string()));
-        for (key, was) in &a {
-            if b.get(key).is_none_or(|is| !was.stands(is, shifts)) {
-                name(key);
-            }
-        }
-        b.keys().filter(|k| !a.contains_key(*k)).for_each(|k| {
-            name(k);
+        self.project |= !patch::same_own_part(old, new);
+        let changed = &mut self.changed;
+        let shifts = compare(old, new, offered, &mut |kind, id, at| {
+            changed.insert((kind, id.to_string()), at);
         });
-        self.shifts.extend(shifts.iter().map(|s| TrackShift {
-            track: s.track.clone(),
-            from: s.from,
-            by: s.by,
-        }));
+        self.shifts.extend(shifts);
         if self.changed.len() + self.shifts.len() > CHANGES_MAX {
             *self = Tracker::default();
         }
@@ -174,9 +182,10 @@ impl Tracker {
             },
         );
         let mut changed = Ids::default();
-        for (kind, id) in taken.changed {
-            changed.of(kind).push(id);
+        for (kind, id) in taken.changed.keys() {
+            changed.of(*kind).push(id.clone());
         }
+        self.taken = taken.changed;
         Changes {
             all: taken.all,
             project: taken.project,
@@ -184,155 +193,104 @@ impl Tracker {
             shifts: taken.shifts,
         }
     }
+
+    /// Where the entity was when a change named it last, if one did since the take before the
+    /// last: `Some(None)` when the state held none then.
+    fn place(&self, kind: PatchKind, id: &str) -> Option<Option<Place>> {
+        let key = (kind, id.to_string());
+        self.changed
+            .get(&key)
+            .or_else(|| self.taken.get(&key))
+            .copied()
+    }
 }
 
-/// `ids_json` as ids by kind; `INVALID_FORMAT` when it does not decode.
+/// `ids_json` as ids by kind, a kind it leaves out having none; `INVALID_FORMAT` when it does
+/// not decode.
 pub fn ids(ids_json: &str) -> Result<Ids, CoreError> {
-    serde_json::from_str(ids_json).map_err(|e| {
-        CoreError::new("INVALID_FORMAT", format!("the ids do not decode: {e}"))
-            .with_details(json!({ "what": "ids", "reason": e.to_string() }))
-            .with_fix("pass ids by kind, as takeChanges gives them in `changed`")
-    })
-}
-
-type Key<'a> = (PatchKind, &'a str);
-
-/// One entity of a project as its upsert holds it, borrowed where the project holds it so.
-#[derive(PartialEq)]
-enum Entity<'a> {
-    Asset(&'a Asset),
-    Bin(&'a Bin),
-    Style(&'a CaptionStyle),
-    Timeline(PatchTimeline, Vec<String>),
-    /// Its timeline first.
-    Track(&'a str, PatchTrack, Vec<String>),
-    /// Its track first.
-    Item(&'a str, &'a Item),
-}
-
-impl Entity<'_> {
-    /// Whether a store holding `self` holds `is` once it applied `shifts`: an item where the
-    /// shifts of its track take its start to the new one and nothing else differs, any other
-    /// entity when it is equal.
-    fn stands(&self, is: &Entity<'_>, shifts: &[Shift]) -> bool {
-        let (Entity::Item(track, was), Entity::Item(on, now)) = (self, is) else {
-            return self == is;
-        };
-        let moved = shifts
-            .iter()
-            .filter(|s| s.track == *track)
-            .try_fold(was.start, |at, s| {
-                if at >= s.from {
-                    at.checked_add(s.by).ok()
-                } else {
-                    Some(at)
-                }
-            });
-        let Item {
-            id,
-            start,
-            duration,
-            body,
-            common,
-        } = now;
-        track == on
-            && moved == Some(*start)
-            && (id, duration, body, common) == (&was.id, &was.duration, &was.body, &was.common)
+    let by_kind: BTreeMap<PatchKind, Vec<String>> =
+        serde_json::from_str(ids_json).map_err(|e| {
+            CoreError::new("INVALID_FORMAT", format!("the ids do not decode: {e}"))
+                .with_details(json!({ "what": "ids", "reason": e.to_string() }))
+                .with_fix("pass ids by kind, as takeChanges gives them in `changed`")
+        })?;
+    let mut ids = Ids::default();
+    for (kind, of_kind) in by_kind {
+        *ids.of(kind) = of_kind;
     }
+    Ok(ids)
+}
 
-    fn upsert(&self, id: &str) -> Upsert {
-        let id = id.to_string();
-        match self {
-            Entity::Asset(value) => Upsert::Asset {
-                id,
-                value: (*value).clone(),
-            },
-            Entity::Bin(value) => Upsert::Bin {
-                id,
-                value: (*value).clone(),
-            },
-            Entity::Style(value) => Upsert::Style {
-                id,
-                value: (*value).clone(),
-            },
-            Entity::Timeline(value, tracks) => Upsert::Timeline {
-                id,
-                value: value.clone(),
-                tracks: tracks.clone(),
-            },
-            Entity::Track(timeline, value, items) => Upsert::Track {
-                id,
-                timeline: (*timeline).to_string(),
-                value: value.clone(),
-                items: items.clone(),
-            },
-            Entity::Item(track, value) => Upsert::Item {
-                id,
-                track: (*track).to_string(),
-                value: (*value).clone(),
-            },
+fn timeline_upsert(timeline: &Timeline) -> Upsert {
+    let (value, tracks) = patch::split_timeline(timeline);
+    Upsert::Timeline {
+        id: timeline.id.clone(),
+        value,
+        tracks,
+    }
+}
+
+fn track_upsert(timeline: &Timeline, track: &Track) -> Upsert {
+    let (value, items) = patch::split_track(track);
+    Upsert::Track {
+        id: track.id.clone(),
+        timeline: timeline.id.clone(),
+        value,
+        items,
+    }
+}
+
+fn item_upsert(track: &Track, item: &Item) -> Upsert {
+    Upsert::Item {
+        id: item.id.clone(),
+        track: track.id.clone(),
+        value: item.clone(),
+    }
+}
+
+/// The timeline, track or item `id` when `project` holds it at `at`.
+fn held_at(project: &Project, kind: PatchKind, id: &str, at: Place) -> Option<Upsert> {
+    let timeline = project.timelines.get(at.timeline)?;
+    if kind == PatchKind::Timeline {
+        return (timeline.id == id).then(|| timeline_upsert(timeline));
+    }
+    let track = timeline.tracks.get(at.track)?;
+    if kind == PatchKind::Track {
+        return (track.id == id).then(|| track_upsert(timeline, track));
+    }
+    let item = track.items.get(at.item)?;
+    (item.id == id).then(|| item_upsert(track, item))
+}
+
+/// Fills `found` with the timelines, tracks and items `sought` names (each with its index in
+/// `found`), by one walk of `project`: of its items only when an item is sought.
+fn search(project: &Project, sought: &[(usize, PatchKind, &str)], found: &mut [Option<Upsert>]) {
+    let mut want: HashMap<(PatchKind, &str), Vec<usize>> = HashMap::new();
+    for (n, kind, id) in sought {
+        want.entry((*kind, *id)).or_default().push(*n);
+    }
+    let items = sought.iter().any(|(_, kind, _)| *kind == PatchKind::Item);
+    let mut put = |kind: PatchKind, id: &str, upsert: &dyn Fn() -> Upsert| {
+        for n in want.get(&(kind, id)).into_iter().flatten() {
+            found[*n] = Some(upsert());
         }
-    }
-}
-
-/// Every entity of `project` by kind and id: [`patch::flatten`]'s entities, without their copies.
-fn index(project: &Project) -> BTreeMap<Key<'_>, Entity<'_>> {
-    let mut all = BTreeMap::new();
-    for (id, value) in &project.assets {
-        all.insert((PatchKind::Asset, id.as_str()), Entity::Asset(value));
-    }
-    for (id, value) in &project.bins {
-        all.insert((PatchKind::Bin, id.as_str()), Entity::Bin(value));
-    }
-    for (id, value) in &project.styles {
-        all.insert((PatchKind::Style, id.as_str()), Entity::Style(value));
-    }
+    };
     for timeline in &project.timelines {
-        let (value, tracks) = patch::split_timeline(timeline);
-        let key = (PatchKind::Timeline, timeline.id.as_str());
-        all.insert(key, Entity::Timeline(value, tracks));
+        put(PatchKind::Timeline, &timeline.id, &|| {
+            timeline_upsert(timeline)
+        });
         for track in &timeline.tracks {
-            let (value, items) = patch::split_track(track);
-            let key = (PatchKind::Track, track.id.as_str());
-            all.insert(key, Entity::Track(&timeline.id, value, items));
-            for item in &track.items {
-                let key = (PatchKind::Item, item.id.as_str());
-                all.insert(key, Entity::Item(&track.id, item));
+            put(PatchKind::Track, &track.id, &|| {
+                track_upsert(timeline, track)
+            });
+            for item in track.items.iter().filter(|_| items) {
+                put(PatchKind::Item, &item.id, &|| item_upsert(track, item));
             }
         }
     }
-    all
 }
 
 impl Session {
-    /// The state the queue draws now, when a change of the queue is about to replace it and a
-    /// client follows the changes: what [`Session::redrawn`] and [`Session::recorded`] compare.
-    pub(super) fn was(&self) -> Option<Project> {
-        if self.reads.all {
-            return None;
-        }
-        self.pending.speculative().cloned()
-    }
-
-    /// [`Session::redraw`] after a change of the queue over the same committed state, `was`
-    /// drawn before it; a proposal's own shifts explain its moves.
-    pub(super) fn redrawn(&mut self, was: Option<Project>) {
-        self.redraw();
-        let shifts = std::mem::take(&mut self.pending.proposed);
-        let old = was.as_ref().unwrap_or(&self.project);
-        let new = self.pending.speculative().unwrap_or(&self.project);
-        self.reads.note(old, new, &shifts);
-    }
-
-    /// After a record whose diff has `shifts`: the committed state was `before`, and `was` was
-    /// drawn over it. The shifts explain the moves only while nothing is pending.
-    pub(super) fn recorded(&mut self, was: Option<Project>, before: &Project, shifts: &[Shift]) {
-        let plain = was.is_none() && self.pending.speculative().is_none();
-        let old = was.as_ref().unwrap_or(before);
-        let new = self.pending.speculative().unwrap_or(&self.project);
-        self.reads.note(old, new, if plain { shifts } else { &[] });
-    }
-
     /// What changed in the state the reads give since the last call (module docs).
     pub fn take_changes(&mut self) -> Changes {
         self.reads.take()
@@ -348,15 +306,48 @@ impl Session {
     }
 
     /// The project's own part and the entities `ids` names, in its order; an id nothing holds
-    /// gives nothing.
+    /// gives nothing. An entity a change named since the take before the last is read where
+    /// that change found it (or not at all, when it found it gone); any other timeline, track or
+    /// item, and one that moved since, by one walk of the project.
     pub fn entities_by_ids(&self, ids: &Ids) -> Entities {
-        let all = index(self.speculative());
+        let project = self.speculative();
+        let mut found = Vec::new();
+        let mut sought = Vec::new();
+        for (kind, id) in ids.iter() {
+            let id_of = || id.to_string();
+            let by_key = match kind {
+                PatchKind::Asset => project.assets.get(id).map(|v| Upsert::Asset {
+                    id: id_of(),
+                    value: v.clone(),
+                }),
+                PatchKind::Bin => project.bins.get(id).map(|v| Upsert::Bin {
+                    id: id_of(),
+                    value: v.clone(),
+                }),
+                PatchKind::Style => project.styles.get(id).map(|v| Upsert::Style {
+                    id: id_of(),
+                    value: v.clone(),
+                }),
+                PatchKind::Timeline | PatchKind::Track | PatchKind::Item => {
+                    let held = match self.reads.place(kind, id) {
+                        Some(None) => continue,
+                        Some(Some(at)) => held_at(project, kind, id, at),
+                        _ => None,
+                    };
+                    if held.is_none() {
+                        sought.push((found.len(), kind, id));
+                    }
+                    held
+                }
+            };
+            found.push(by_key);
+        }
+        if !sought.is_empty() {
+            search(project, &sought, &mut found);
+        }
         Entities {
-            project: patch::own_part(self.speculative()),
-            entities: ids
-                .iter()
-                .filter_map(|(kind, id)| Some(all.get(&(kind, id))?.upsert(id)))
-                .collect(),
+            project: patch::own_part(project),
+            entities: found.into_iter().flatten().collect(),
         }
     }
 }
