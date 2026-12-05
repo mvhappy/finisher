@@ -665,6 +665,34 @@ fn untyped_kernel_codes_keep_their_detail_keys() {
     assert!(lost.is_empty(), "journalled as `other`: {lost:?}");
 }
 
+/// A secret detail key (`UI_CONFIRMATION_REQUIRED.token`, #919) reaches `error.internal` as the
+/// marker, never by its name or its value.
+#[test]
+fn secret_detail_keys_are_written_redacted() {
+    assert!(names::DETAIL_KEYS.get(names::REDACTED_DETAIL).is_some());
+    for k in names::SECRET_DETAIL_KEYS {
+        assert!(
+            names::DETAIL_KEYS.get(k).is_none(),
+            "{k} is secret, and kept by name"
+        );
+    }
+    let secret = "tok-7f3a9c2e1b4d4e8fa0c6b5d2e9f1a3c7";
+    let details = json!({ "plugin": "p", "command": "c", "title": "t", "args": { "a": 1 },
+        "token": secret, "origin": "person", "via": "pane:x", "unheardOf": 1 });
+    let got = names::detail_names(&details);
+    let written: Vec<&str> = got.iter().map(|n| n.as_str()).collect();
+    let want = [
+        "args", "command", "origin", "other", "plugin", "redacted", "title", "via",
+    ];
+    assert_eq!(written, want);
+    let text = serde_json::to_string(&got).unwrap();
+    assert!(
+        !text.contains(secret) && !text.contains("\"token\""),
+        "{text}"
+    );
+    assert!(names::detail_names(&Value::Null).is_empty());
+}
+
 #[test]
 fn unknown_table_value_reads_as_other() {
     let spec = kind("cli.command", 1).unwrap();

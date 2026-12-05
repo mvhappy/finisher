@@ -123,6 +123,8 @@ export declare class Journal {
   pauseWriterForTest(): boolean;
   /** @internal Test builds only: lets a stalled writer go on. */
   resumeWriterForTest(): void;
+  /** @internal Test builds only: records `error.internal` for `error` (a `CoreError` JSON) as a failed call named `call` does. */
+  internalErrorForTest(call: string, error: string): void;
   /** @internal Test builds only: how often the previous panic hook ran. */
   previousHookCallsForTest(): number;
 }

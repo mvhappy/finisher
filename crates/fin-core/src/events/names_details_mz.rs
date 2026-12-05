@@ -133,6 +133,7 @@ pub(super) const M_Z: &[&str] = &[
     "recordTxId",
     "recorded",
     "records",
+    "redacted",
     "redoFailed",
     "redone",
     "ref",
@@ -266,9 +267,6 @@ pub(super) const M_Z: &[&str] = &[
     "title",
     "to",
     "toRun",
-    // The key only, as every entry: the journal keeps the names of an error's details, never their
-    // values (`error.internal.details`), so `UI_CONFIRMATION_REQUIRED`'s bearer token never reaches it.
-    "token",
     "tokens",
     "tool",
     "toolName",

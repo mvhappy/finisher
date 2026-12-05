@@ -2,7 +2,7 @@
 // classified from typed results and the store's write note; `storage.state`, `eval.stats`,
 // `fonts.fetch` and `error.internal`. Each test opens the server's journal first, then its
 // engines, which find it at open.
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Envelope, type ExportPage, SCHEMA_VERSION } from "@finisher/core-types";
@@ -536,6 +536,30 @@ describe("other sources", () => {
     // The call's name and the error's code and detail keys, never their values.
     expect(at(internal, 0).payload).toEqual({ call: "other", code: "INTERNAL", details: ["other"] });
     expect(at(internal, 0).ctx?.project).toBe(e.projectId);
+  });
+
+  test("a confirmation token never reaches the journal: its key is written `redacted`, its value never (#919)", async () => {
+    const j = open();
+    const secret = "tok-7f3a9c2e1b4d4e8fa0c6b5d2e9f1a3c7";
+    // UI_CONFIRMATION_REQUIRED's details, as plugin.ui.act refuses a guarded write with them
+    const details = { plugin: "com.example.p", command: "apply", title: "cmd.apply", args: { level: 3 }, token: secret, origin: "person", via: "pane:takes" };
+    j.internalErrorForTest("plugin.ui.act", JSON.stringify({ code: "UI_CONFIRMATION_REQUIRED", message: "m", details, fix: "f" }));
+    // the refusal is not internal: nothing is journaled
+    expect((await entries(j)).filter((x) => x.kind === "error.internal")).toEqual([]);
+    // an internal error carrying the same details: the secret key as the marker, no value
+    j.internalErrorForTest("plugin.ui.act", JSON.stringify({ code: "INTERNAL", message: "m", details, fix: "f" }));
+    const internal = (await entries(j)).filter((x) => x.kind === "error.internal");
+    expect(internal).toHaveLength(1);
+    expect(at(internal, 0).payload).toEqual({ call: "plugin.ui.act", code: "INTERNAL", details: ["args", "command", "origin", "plugin", "redacted", "title", "via"] });
+    const all = JSON.stringify(await entries(j));
+    expect(all).not.toContain(secret);
+    expect(all).not.toContain('"token"');
+    // nor any file of the journal on disk
+    const files = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? files(join(dir, d.name)) : [join(dir, d.name)]));
+    const written = files(join(serverData, "events"));
+    expect(written.length).toBeGreaterThan(0);
+    for (const f of written) expect(readFileSync(f).includes(secret), f).toBe(false);
   });
 
   test("read_only_transition_is_storage_state", async () => {
