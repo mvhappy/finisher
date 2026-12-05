@@ -432,7 +432,7 @@ describe("provenance comes from the server's record", () => {
     const row = r.tables.installedFull(ID)!;
     // A panel instance an agent's reveal opened (Task 17 mints these when it opens one).
     r.ui.refs.mint(
-      { conn: "socket:2", principal: { kind: "console", id: "console" }, origin: { kind: "agent", via: "reveal" }, plugin: { id: ID, version: row.version, treeHash: row.treeHash, grants: r.ui.grantsDigestOf(ID) }, source: { kind: "instance", instance: "i-1" }, projectId: r.projectId, branch: r.main, rev: snap.rev, generation: snap.generation },
+      { conn: "socket:2", principal: { kind: "console", id: "console" }, origin: { kind: "agent", via: "reveal" }, plugin: { id: ID, version: row.version, treeHash: row.treeHash, grants: r.ui.grantsDigestOf(ID) }, site: { kind: "instance", instance: "i-1" }, projectId: r.projectId, branch: r.main, rev: snap.rev, generation: snap.generation },
       [{ pointer: "/surfaces/panels/0", items: [], command: "write", args: { op: "command", out: r.doc(5).out }, inputs: [{ name: "/title", pointer: "/title", ids: false }] }],
     );
     const c = r.caller(2, CONSOLE);
@@ -448,7 +448,7 @@ describe("provenance comes from the server's record", () => {
     const snap = await Effect.runPromise(r.projects.snapshot(r.projectId, "main"));
     const row = r.tables.installedFull(ID)!;
     r.ui.refs.mint(
-      { conn: "socket:2", principal: { kind: "console", id: "console" }, origin: { kind: "person" }, plugin: { id: ID, version: row.version, treeHash: row.treeHash, grants: r.ui.grantsDigestOf(ID) }, source: { kind: "instance", instance: "i-1" }, projectId: r.projectId, branch: r.main, rev: snap.rev, generation: snap.generation },
+      { conn: "socket:2", principal: { kind: "console", id: "console" }, origin: { kind: "person" }, plugin: { id: ID, version: row.version, treeHash: row.treeHash, grants: r.ui.grantsDigestOf(ID) }, site: { kind: "instance", instance: "i-1" }, projectId: r.projectId, branch: r.main, rev: snap.rev, generation: snap.generation },
       [{ pointer: "/surfaces/panels/0", items: [], command: "write", args: { op: "command", out: r.doc(5).out }, inputs: [] }],
     );
     const c = r.caller(2, CONSOLE);

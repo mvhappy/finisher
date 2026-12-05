@@ -32,7 +32,7 @@ export const ENDED_KEPT = 4096;
 export type ActionOrigin = { readonly kind: "person" } | { readonly kind: "agent"; readonly via: "reveal" | "card" };
 
 /** Where the references were minted: a surface, the plugin's menus, tools and keybindings, a card, a panel instance (Task 17). */
-export type ActionSource =
+export type ActionSite =
   | { readonly kind: "pane" | "statusItem"; readonly id: string }
   | { readonly kind: "menus" }
   | { readonly kind: "card"; readonly job: string }
@@ -65,7 +65,7 @@ export interface MintBase {
   readonly principal: { readonly kind: string; readonly id: string };
   readonly origin: ActionOrigin;
   readonly plugin: { readonly id: string; readonly version: string; readonly treeHash: string; readonly grants: string };
-  readonly source: ActionSource;
+  readonly site: ActionSite;
   readonly projectId: string;
   /** The branch id. */
   readonly branch: string;
@@ -81,8 +81,8 @@ export interface ActionRecord extends MintBase, ActionSpec {
 /** A reference looked up: live, ended (and whose), or never minted / forgotten. */
 export type Lookup = { readonly live: ActionRecord } | { readonly ended: { readonly conn: string } } | undefined;
 
-const groupOf = (b: Pick<MintBase, "conn" | "plugin" | "source">): string => {
-  const s = b.source;
+const groupOf = (b: Pick<MintBase, "conn" | "plugin" | "site">): string => {
+  const s = b.site;
   const tail = s.kind === "menus" ? "" : s.kind === "card" ? s.job : s.kind === "instance" ? s.instance : s.id;
   return JSON.stringify([b.conn, b.plugin.id, s.kind, tail]);
 };
@@ -150,7 +150,7 @@ export function makeActionRefs(o: { readonly mintId?: () => string } = {}) {
     /** The live reference `conn`'s panel `instance` holds for `command` (or a `doc.edit` `target`): Task 17's `plugin.ui.call` resolves to it. */
     ofInstance(conn: string, instance: string, want: { readonly command: string } | { readonly target: string }): ActionRecord | undefined {
       for (const r of live.values()) {
-        if (r.conn !== conn || r.source.kind !== "instance" || r.source.instance !== instance) continue;
+        if (r.conn !== conn || r.site.kind !== "instance" || r.site.instance !== instance) continue;
         if ("command" in want ? r.target === undefined && r.command === want.command : r.target === want.target) return r;
       }
       return undefined;

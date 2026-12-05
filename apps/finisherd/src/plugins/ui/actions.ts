@@ -21,7 +21,7 @@
 //   made: the run's revision and history generation (`CommandRun.rev` and `generation`, the
 //   snapshot the host read at submit); a run that names no generation, or whose generation the
 //   branch has left (a rewind since), mints none: its buttons could only ever end.
-import type { FinError, Principal } from "@finisher/contracts";
+import { type FinError, type Principal, samePrincipal } from "@finisher/contracts";
 import type { CommandRun, Pane, PluginUiActions, PluginUiActionsRequest, PluginUiCard, PluginUiCardRequest, PluginUiRenderRequest, PluginUiRenderResult, StatusItem, UiContributions } from "@finisher/core-types";
 import { Effect } from "effect";
 import { canonicalJson } from "../../agent/approvals.ts";
@@ -30,7 +30,7 @@ import type { JobEngine } from "../../jobs/api.ts";
 import { COMMAND_KIND } from "../../jobs/kinds/plugin.command.ts";
 import type { InstalledFull } from "../tables.ts";
 import { type BindContext, menuActions, statusItemActions, treeActions } from "./action-bind.ts";
-import type { ActionOrigin, ActionRefs, ActionSource } from "./action-ref.ts";
+import type { ActionOrigin, ActionRefs, ActionSite } from "./action-ref.ts";
 import { originOf } from "./notices.ts";
 import type { Rendered } from "./render.ts";
 import type { StateAt } from "./state.ts";
@@ -108,8 +108,8 @@ export function makeActionMint(d: ActionMintDeps) {
         const doc: unknown = out.documentJson === undefined ? undefined : JSON.parse(out.documentJson);
         const ctx: BindContext = { projectId: req.projectId, branch: head.branch, client: (req.context ?? {}) as Record<string, unknown> };
         const specs = found.kind === "pane" ? treeActions(row.id, `/surfaces/panes/${found.index}/tree`, found.decl.tree, doc, ctx) : statusItemActions(row.id, found.index, found.decl as unknown as Record<string, unknown>, doc, ctx);
-        const source: ActionSource = { kind: found.kind, id: req.surface };
-        const actions = d.refs.mint({ conn: v.conn, principal: who(v.principal), origin, plugin: pluginOf(row), source, projectId: req.projectId, branch: head.branch, ...seen, ...(req.clientContext == null ? {} : { clientContext: req.clientContext }) }, specs);
+        const site: ActionSite = { kind: found.kind, id: req.surface };
+        const actions = d.refs.mint({ conn: v.conn, principal: who(v.principal), origin, plugin: pluginOf(row), site, projectId: req.projectId, branch: head.branch, ...seen, ...(req.clientContext == null ? {} : { clientContext: req.clientContext }) }, specs);
         return actions.length === 0 ? out : { ...out, actions };
       });
     },
@@ -123,7 +123,7 @@ export function makeActionMint(d: ActionMintDeps) {
         const ui = yield* d.uiOf(row);
         const head = yield* headOf(req.projectId, req.branch ?? "main");
         const specs = menuActions(row.id, ui as Record<string, unknown> | undefined, { projectId: req.projectId, branch: head.branch, client: {} });
-        const actions = d.refs.mint({ conn: v.conn, principal: who(v.principal), origin: { kind: "person" }, plugin: pluginOf(row), source: { kind: "menus" }, projectId: req.projectId, ...head, ...(req.clientContext == null ? {} : { clientContext: req.clientContext }) }, specs);
+        const actions = d.refs.mint({ conn: v.conn, principal: who(v.principal), origin: { kind: "person" }, plugin: pluginOf(row), site: { kind: "menus" }, projectId: req.projectId, ...head, ...(req.clientContext == null ? {} : { clientContext: req.clientContext }) }, specs);
         return { actions };
       });
     },
@@ -132,7 +132,7 @@ export function makeActionMint(d: ActionMintDeps) {
     card(v: Viewer, req: PluginUiCardRequest): Effect.Effect<PluginUiCard, FinError> {
       return Effect.gen(function* () {
         const job = yield* d.engine.get(req.job).pipe(Effect.catchIf((e) => e.code === "JOB_NOT_FOUND", () => Effect.fail(noCard(req.job))));
-        const mine = job.owner.kind === v.principal.kind && job.owner.id === v.principal.id;
+        const mine = samePrincipal(job.owner, v.principal);
         if (!mine && !v.principal.scopes.includes("jobs.read")) return yield* Effect.fail(noCard(req.job));
         const out = job.result as { readonly kind?: unknown; readonly value?: unknown } | undefined;
         if (job.kind !== COMMAND_KIND || job.state !== "succeeded" || job.project !== req.projectId || out?.kind !== "data") return yield* Effect.fail(noCard(req.job));
@@ -158,7 +158,7 @@ export function makeActionMint(d: ActionMintDeps) {
         // Made in a history the branch has left, or nothing says which: no references (module docs).
         if (params.generation == null || canonicalJson(params.generation) !== canonicalJson(head.generation ?? null)) return { plugin: row.id, command: params.command, documentJson, actions: [] };
         const specs = treeActions(row.id, `/surfaces/cards/${i}/tree`, card.tree, out.value, ctx);
-        const actions = d.refs.mint({ conn: v.conn, principal: who(v.principal), origin, plugin: pluginOf(row), source: { kind: "card", job: req.job }, projectId: req.projectId, branch: head.branch, rev: Math.min(params.rev, head.rev), generation: head.generation, ...(req.clientContext == null ? {} : { clientContext: req.clientContext }) }, specs);
+        const actions = d.refs.mint({ conn: v.conn, principal: who(v.principal), origin, plugin: pluginOf(row), site: { kind: "card", job: req.job }, projectId: req.projectId, branch: head.branch, rev: Math.min(params.rev, head.rev), generation: head.generation, ...(req.clientContext == null ? {} : { clientContext: req.clientContext }) }, specs);
         return { plugin: row.id, command: params.command, documentJson, actions };
       });
     },

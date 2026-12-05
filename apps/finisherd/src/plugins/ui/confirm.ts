@@ -41,7 +41,7 @@
 // expired one is forgotten `EXPIRED_KEPT_MS` after its life, once its run has ended. An input's
 // ids are looked up in the snapshot's own objects (`missingIds`), nothing serialized.
 import { randomBytes } from "node:crypto";
-import type { FinError, Principal } from "@finisher/contracts";
+import { type FinError, type Principal, samePrincipal } from "@finisher/contracts";
 import type { PluginCommandRunRequest, PluginCommandRunResult } from "@finisher/core-types";
 import { Effect, Exit, Fiber } from "effect";
 import type { PluginAuthorization } from "../../agent/egress-authorization.ts";
@@ -121,7 +121,7 @@ const stable = (v: unknown): string =>
   v === null || typeof v !== "object" ? JSON.stringify(v) ?? "null" : Array.isArray(v) ? `[${v.map(stable).join(",")}]` : `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable((v as Record<string, unknown>)[k])}`).join(",")}}`;
 /** Where the write was started, for display (`via`). */
 const viaOf = (r: ActionRecord): string =>
-  r.source.kind === "menus" ? `menus:${r.pointer}` : r.source.kind === "card" ? `card:${r.source.job}` : r.source.kind === "instance" ? `panel:${r.command}` : `${r.source.kind}:${r.source.id}`;
+  r.site.kind === "menus" ? `menus:${r.pointer}` : r.site.kind === "card" ? `card:${r.site.job}` : r.site.kind === "instance" ? `panel:${r.command}` : `${r.site.kind}:${r.site.id}`;
 const under = (path: string, pointer: string): boolean => path === pointer || path.startsWith(`${pointer}/`);
 
 export function makeUiGate(d: GateDeps) {
@@ -165,7 +165,7 @@ export function makeUiGate(d: GateDeps) {
       if (found === undefined) return yield* Effect.fail(refInvalid("unknown"));
       if ("ended" in found) return yield* Effect.fail(found.ended.conn === c.conn ? refInvalid("ended") : refInvalid("mismatch", "connection"));
       const r = found.live;
-      if (r.conn !== c.conn || r.principal.kind !== c.principal.kind || r.principal.id !== c.principal.id) return yield* Effect.fail(refInvalid("mismatch", "connection"));
+      if (r.conn !== c.conn || !samePrincipal(r.principal, c.principal)) return yield* Effect.fail(refInvalid("mismatch", "connection"));
       const ended = (): Effect.Effect<never, FinError> => (d.refs.end(ref), Effect.fail(refInvalid("ended")));
       const row = d.installed(r.plugin.id);
       if (row === undefined || !row.enabled || row.state !== "active" || row.version !== r.plugin.version || row.treeHash !== r.plugin.treeHash || d.grantsDigestOf(r.plugin.id) !== r.plugin.grants) return yield* ended();

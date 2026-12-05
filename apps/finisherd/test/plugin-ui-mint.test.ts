@@ -16,6 +16,7 @@ import { type ActionRecord, makeActionRefs } from "../src/plugins/ui/action-ref.
 import { makeActionMint, seenOf } from "../src/plugins/ui/actions.ts";
 import { type Caller, CONFIRM_TOKEN_TTL_MS, makeUiGate, RETRY_FLOOR_MS, TOKENS_PER_CONNECTION } from "../src/plugins/ui/confirm.ts";
 import { servable } from "../src/plugins/ui/render.ts";
+import { until } from "./support/jobs.ts";
 
 const ID = "@test/probe";
 const ROW = { id: ID, version: "1.0.0", treeHash: "t1", enabled: true, state: "active", kind: "code" } as unknown as InstalledFull;
@@ -231,7 +232,7 @@ describe("the gate's tokens", () => {
     let tokenN = 0;
     const refs = makeActionRefs();
     const base = { conn: "socket:2", principal: { kind: PERSON.kind, id: PERSON.id }, origin: { kind: "person" } as const, plugin: { id: ID, version: "1.0.0", treeHash: "t1", grants: "g" }, projectId: "p1", branch: "br-main", rev: 5, generation: GEN };
-    const ref = (i: number) => refs.mint({ ...base, source: { kind: "pane", id: `s${i}` } }, [{ pointer: "/x", items: [], command: "write", args: {}, inputs: [{ name: "/title", pointer: "/title", ids: false }] }])[0]!.actionRef;
+    const ref = (i: number) => refs.mint({ ...base, site: { kind: "pane", id: `s${i}` } }, [{ pointer: "/x", items: [], command: "write", args: {}, inputs: [{ name: "/title", pointer: "/title", ids: false }] }])[0]!.actionRef;
     const entry = { info: { name: `plugin:${ID}/write`, title: "cmd.write", writes: true, plugin: ID, command: "write" }, row: ROW, grants: [], args: { validate: () => ({ ok: true }) } } as unknown as CommandEntry;
     const runs: Array<() => void> = [];
     const caller: Caller = {
@@ -262,9 +263,7 @@ describe("the gate's tokens", () => {
     };
     const confirm = (r: string, token: string) => runExit(gate.confirm(caller, { actionRef: r, token }));
     /** Until `n` runs have reached the command (a confirmed run starts in its own fiber). */
-    const ran = async (n: number): Promise<void> => {
-      while (runs.length < n) await new Promise((r) => setTimeout(r, 1));
-    };
+    const ran = async (n: number): Promise<void> => void (await until(() => runs.length >= n));
     return { gate, ref, challenge, confirm, runs, ran, caller, advance: (ms: number) => void (now += ms) };
   }
 
