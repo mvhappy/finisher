@@ -49,7 +49,6 @@ import { checkProbed, type CliIdentity, type CliSearch, cliIdentity, identityKey
 import { binaryDeniedRefusal, codexInstallRead } from "./install.ts";
 import { CODEX_SPEC, codexNotInstalled, codexSearch, locateCodex } from "./locate.ts";
 import { checkCodeModeHost, checkCodeModeHostVersion, type CodexHost, codeModeHostRefusal } from "./host.ts";
-import { forgetChangeableAnswers } from "../../sandbox/kept-answers.ts";
 import { resolveLoginEnv, resolveLoginPath } from "../../sandbox/login-path.ts";
 import { codexRpc } from "./rpc.ts";
 import { SEMVER } from "./version.ts";
@@ -297,8 +296,6 @@ const flights = new Map<string, Promise<Exit.Exit<{ readonly answer: Answer; rea
 export function invalidateCodexDetection(): void {
   generation++;
   invalidateCliSearch();
-  // The trust check's membership answers too: a fresh detection sees a group or admin change at once.
-  forgetChangeableAnswers();
   invalidateSchemaCache();
   versions.clear();
   accounts.clear();

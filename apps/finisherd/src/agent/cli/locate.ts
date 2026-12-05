@@ -36,6 +36,7 @@ import { accessSync, constants, lstatSync, readlinkSync, realpathSync, statSync 
 import { homedir, userInfo } from "node:os";
 import { posix, win32 } from "node:path";
 import { finError } from "../../errors.ts";
+import { forgetChangeableAnswers } from "../../sandbox/kept-answers.ts";
 import { INTERACTIVE_TIMEOUT_MS, mergePath } from "../../sandbox/login-path.ts";
 import { readRegistryPath } from "../../sandbox/registry-path.ts";
 import { expandHome } from "../settings.ts";
@@ -355,8 +356,12 @@ const registryKept = new Map<() => Promise<string | undefined>, { generation: nu
 /** The login `PATH` resolvers the searches use, each told to read anew on `invalidateCliSearch`. */
 const refreshers = new Set<() => void>();
 
-/** Forgets the registry's `Path` and the login `PATH` (a person's `fresh: true`, a settings change). */
+/**
+ * Forgets the registry's `Path`, the login `PATH` and the trust check's kept membership answers
+ * (a person's `fresh: true`, a settings change): a group or admin change is seen at once.
+ */
 export function invalidateCliSearch(): void {
+  forgetChangeableAnswers();
   registryGeneration++;
   registryKept.clear();
   for (const r of refreshers) r();
