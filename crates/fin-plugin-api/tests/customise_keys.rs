@@ -6,9 +6,8 @@ use std::collections::BTreeSet;
 
 use fin_plugin_api::customise::{
     AliasKind, CAPABILITY_PATTERNS, Capability, INLINE_DOCUMENT_MAX_DEPTH, InlineKind, KERNEL_KEYS,
-    KEY_NAME_REGEX, KernelKey, KeyDefault, KeyParam, KeyValueType, Modality,
-    PERSONAL_VALUE_MAX_BYTES, PrecedenceClass, ValueProblem, alias_kind, check_alias, check_value,
-    checked, export, is_key_name, kernel_key,
+    KEY_NAME_REGEX, KernelKey, KeyDefault, KeyParam, KeyValueType, Modality, PrecedenceClass,
+    ValueProblem, alias_kind, check_alias, check_value, checked, export, is_key_name, kernel_key,
 };
 use serde_json::{Value, json};
 
@@ -505,26 +504,26 @@ fn nested(depth: usize) -> Value {
 }
 
 #[test]
-fn personal_key_holds_an_inline_value_within_the_size_cap() {
-    let personal: Vec<&KernelKey> = KERNEL_KEYS.iter().filter(|k| k.personal).collect();
-    let names: Vec<&str> = personal.iter().map(|k| k.name).collect();
+fn the_personal_keys_are_a_closed_list_of_two() {
+    let names: Vec<&str> = KERNEL_KEYS
+        .iter()
+        .filter(|k| k.personal)
+        .map(|k| k.name)
+        .collect();
     assert_eq!(names, ["ui.arrangements", "ui.locale"]);
-    assert_eq!(PERSONAL_VALUE_MAX_BYTES, 32 * 1024);
-    for k in &personal {
-        let KeyValueType::Inline { of, max_bytes, .. } = k.value_type else {
-            panic!("{} is personal, so its value is inline", k.name);
-        };
-        let max = match of {
-            InlineKind::Document => PERSONAL_VALUE_MAX_BYTES,
-            InlineKind::LanguageTag => 64,
-        };
-        assert_eq!(max_bytes, max, "{}", k.name);
-    }
-    // And the other way: an inline value is kept for a person only.
+}
+
+#[test]
+fn a_key_holds_an_inline_value_exactly_when_it_is_personal() {
     for k in KERNEL_KEYS {
         let inline = matches!(k.value_type, KeyValueType::Inline { .. });
         assert_eq!(inline, k.personal, "{}", k.name);
     }
+}
+
+#[test]
+fn the_arrangements_row_is_exported_with_its_cap_and_depth() {
+    // What the TypeScript mirror reads: the server's check and a client's take both bounds from it.
     assert_eq!(
         serde_json::to_value(kernel_key("ui.arrangements").unwrap()).unwrap(),
         json!({
@@ -538,10 +537,6 @@ fn personal_key_holds_an_inline_value_within_the_size_cap() {
             "default": null,
             "consumer": kernel_key("ui.arrangements").unwrap().consumer,
         })
-    );
-    assert_eq!(
-        serde_json::to_value(kernel_key("ui.locale").unwrap()).unwrap()["type"],
-        json!({"shape": "inline", "of": "languageTag", "maxBytes": 64, "maxDepth": 0})
     );
 }
 
@@ -563,7 +558,9 @@ fn the_table_refuses_a_personal_key_a_project_may_set() {
 }
 
 #[test]
-#[should_panic(expected = "an inline value is a personal key's, and a personal key's value is inline")]
+#[should_panic(
+    expected = "an inline value is a personal key's, and a personal key's value is inline"
+)]
 fn the_table_refuses_an_inline_value_on_a_key_that_is_not_personal() {
     let shared = KernelKey {
         personal: false,
@@ -579,9 +576,13 @@ fn an_inline_document_is_a_json_object_of_bounded_depth() {
     else {
         panic!("ui.arrangements is inline");
     };
-    assert_eq!((of, max_depth), (InlineKind::Document, INLINE_DOCUMENT_MAX_DEPTH));
+    assert_eq!(
+        (of, max_depth),
+        (InlineKind::Document, INLINE_DOCUMENT_MAX_DEPTH)
+    );
     // What is inside is the client's: any keys, any JSON.
-    let doc = json!({"Edit": {"zones": {"left": [{"tabs": ["@a/b:c", 1, null, true], "size": 0.3}]}}});
+    let doc =
+        json!({"Edit": {"zones": {"left": [{"tabs": ["@a/b:c", 1, null, true], "size": 0.3}]}}});
     assert_eq!(check_value("ui.arrangements", &doc), Ok(()));
     assert_eq!(check_value("ui.arrangements", &json!({})), Ok(()));
     for not_object in [json!([]), json!("x"), json!(1), json!(true)] {
@@ -606,13 +607,12 @@ fn an_inline_document_is_a_json_object_of_bounded_depth() {
 }
 
 #[test]
-fn the_locale_row_carries_its_own_small_bound() {
+fn the_locale_row_is_exported_with_its_own_small_bound() {
     // A language tag needs well under a hundred bytes; the document's cap is not its cap.
-    let KeyValueType::Inline { of, max_bytes, .. } = kernel_key("ui.locale").unwrap().value_type
-    else {
-        panic!("ui.locale is inline");
-    };
-    assert_eq!((of, max_bytes), (InlineKind::LanguageTag, 64));
+    assert_eq!(
+        serde_json::to_value(kernel_key("ui.locale").unwrap()).unwrap()["type"],
+        json!({"shape": "inline", "of": "languageTag", "maxBytes": 64, "maxDepth": 0})
+    );
 }
 
 #[test]
