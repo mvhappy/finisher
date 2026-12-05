@@ -87,6 +87,9 @@ type Observed = { argv: string[]; spawned?: { argv: string[] }[] }[];
 
 /** One turn of `Bash` calls (auto mode: the classifier allows each unless the call says otherwise), then its result. */
 const bashTurn = (...calls: Record<string, unknown>[]) => ({
+  // The fake's wait for finisherd's MCP handshake (1 s by default) when the turn's `user` line
+  // comes first, as it may on a loaded host (#1116): the turn starts as soon as the handshake ends.
+  mcpTimeoutMs: SLOW,
   steps: [...calls.map((c, i) => ({ ...(i === 0 ? { expect: "user" } : {}), ask: { tool: "Bash", bash: true, classifier: "allow", ...c } })), { cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }],
 });
 

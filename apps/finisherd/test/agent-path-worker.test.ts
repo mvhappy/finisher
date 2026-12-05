@@ -13,11 +13,12 @@ import { join } from "node:path";
 import type { Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { deadline } from "./support/hang-guard.ts";
 import { linkOrSkip } from "./support/link-or-skip.ts";
 import { resolveCliHome } from "../src/agent/cli-home-core.ts";
 import { type CliHomeRule, cliHomeRule, ruleFor } from "../src/agent/cli-home-rule.ts";
 import { hostEnv } from "../src/agent/cli-paths.ts";
-import { guardJob, type PathJob } from "../src/agent/path-job.ts";
+import { guardJob, LATE, type PathJob } from "../src/agent/path-job.ts";
 import { GUARD_DEADLINE_MS, PathWorker, POOL_MAX, QUEUE_MS, STUCK_MAX } from "../src/agent/path-worker.ts";
 import { type ProviderRequest, providerPermissions } from "../src/agent/permissions.ts";
 import type { RuleSource } from "../src/agent/rules.ts";
@@ -49,8 +50,9 @@ beforeEach(() => {
 });
 afterEach(async () => {
   // Every stuck worker is let go (its FIFO gets a writer) and waited for, so none outlives the test.
-  const deadline = Date.now() + 10_000;
-  while (clients.some((c) => c.stuck > 0) && Date.now() < deadline) {
+  // Under load a worker's exit may take long: the floor is the hook's own timeout (`hang-guard.ts`).
+  const end = deadline(10_000);
+  while (clients.some((c) => c.stuck > 0) && Date.now() < end) {
     for (const f of fifos) release(f);
     await new Promise((r) => setTimeout(r, 20));
   }
@@ -261,7 +263,8 @@ describe.skipIf(HOST === "win32")("the path worker (#288)", () => {
     const answer = paths.run(job);
     skew = 10 * startMs;
     expect(await warm).toBe(false);
-    expect(await answer).toEqual({ verdict: "unresolvable", inside: false });
+    // `LATE` by identity: a load that crashed would answer the deep-equal `DENIED`.
+    expect(await answer).toBe(LATE);
   });
 
   test("a replacement's start never revives a queued job already past its deadline", async () => {
