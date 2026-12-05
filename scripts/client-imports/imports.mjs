@@ -1,0 +1,52 @@
+// Every module a source file names, read from its tree (scripts/i18n/source.mjs' parser): what
+// check-client-imports.mjs judges and what the page entry's import graph follows (graph.mjs).
+import { calleeName, textOf, unwrap, walk } from "../i18n/source.mjs";
+
+/** What loads a module through a call: `require`, and a test double's real module. */
+const LOADERS = new Set(["require", "importActual", "importMock", "importOriginal"]);
+
+/** The fixed start of a module named by an expression: a template's first text, or the left end of a `+`; "" when there is none. */
+function fixedStart(node) {
+  const at = unwrap(node);
+  if (at?.type === "TemplateLiteral") return at.quasis[0].value.cooked ?? "";
+  if (at?.type === "BinaryExpression" && at.operator === "+") return textOf(unwrap(at.left)) ?? fixedStart(at.left);
+  return "";
+}
+
+/** A module named by a call's first argument: its name, or `start` when it is an expression. */
+function named(arg) {
+  const source = textOf(unwrap(arg));
+  return source === undefined ? { start: fixedStart(arg) } : { source };
+}
+
+/**
+ * The modules `ast` names, in source order: `{ source, line, form, erased }`, or `{ start, … }`
+ * for one named by an expression. `erased` is true for what TypeScript removes whole under
+ * `verbatimModuleSyntax`: an `import type` or `export type` statement and an `import("x")` type.
+ * `import { type X } from "x"` is not erased: the statement stays and loads `x`.
+ */
+export function importsOf(ast) {
+  const out = [];
+  const add = (node, form, erased, what) => out.push({ ...what, line: node.loc.start.line, form, erased });
+  walk(ast, (node) => {
+    if (node.type === "ImportDeclaration") {
+      const erased = node.importKind === "type";
+      add(node, erased ? "import type" : "import", erased, { source: node.source.value });
+    } else if ((node.type === "ExportNamedDeclaration" || node.type === "ExportAllDeclaration") && node.source) {
+      const erased = node.exportKind === "type";
+      add(node, erased ? "export type from" : "export from", erased, { source: node.source.value });
+    } else if (node.type === "TSImportType") {
+      // The parser's major versions hold the name under `argument` or `source`, bare or as a literal type.
+      const name = node.argument ?? node.source;
+      add(node, "import type", true, { source: (name.literal ?? name).value });
+    } else if (node.type === "TSImportEqualsDeclaration" && node.moduleReference.type === "TSExternalModuleReference") {
+      add(node, "require", node.importKind === "type", { source: node.moduleReference.expression.value });
+    } else if (node.type === "ImportExpression") {
+      add(node, "import()", false, named(node.source));
+    } else if (node.type === "CallExpression" || node.type === "OptionalCallExpression") {
+      if (node.callee.type === "Import") add(node, "import()", false, named(node.arguments[0]));
+      else if (LOADERS.has(calleeName(node)) && node.arguments.length > 0) add(node, calleeName(node), false, named(node.arguments[0]));
+    }
+  });
+  return out;
+}

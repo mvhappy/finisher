@@ -88,6 +88,8 @@ export const steps = [
   ro("scripts/check-i18n.mjs"),
   // Layout mirrors for right-to-left languages: no physical CSS in the client and the design system (sp9 spec §11.1).
   ro("scripts/check-logical-css.mjs"),
+  // The page loads no effect: the client imports the contracts' page-safe exports only (sp9 spec X1, plan Task 5).
+  ro("scripts/check-client-imports.mjs"),
   // One function decides which encoder a purpose may use; encoders open only through
   // fin_codecs::open_encoder (6B-1 plan Decision 2).
   ro("scripts/check-encoder-call-sites.mjs"),
