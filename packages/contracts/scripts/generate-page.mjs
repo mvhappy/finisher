@@ -1,0 +1,189 @@
+// Regenerates the contracts' page-safe files, src/page/generated/*.ts (sp9 plan Task 5): what the
+// client needs of the contracts as plain data and types, so that the page loads no `effect`.
+//   rpc.ts            each RPC's payload and answer as the wire carries them, by tag
+//   rules.ts          the scope vocabulary, who a rule admits, each RPC's rule as the page's
+//                     `mayCall` reads it (src/page/may-call.ts), and the stream tags
+//   kinds.ts          the node and approval kinds
+//   client-context.ts `ClientContext` and its limits
+//   error-details.ts  each error code's details
+// Types come from the schemas' encoded side (page/emit-type.mjs); a rule's functions and the
+// facts they read come from their source text (page/rule-source.mjs). A construct that cannot be
+// written faithfully stops the run by name: nothing is approximated.
+// `--out <dir>` writes under <dir> instead of the package, for the drift gate
+// (scripts/check-generated-types.mjs). Deterministic; needs no network and no build.
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { RpcSchema } from "effect/rpc";
+import { CORE_TYPES, typeOf } from "./page/emit-type.mjs";
+import { RULE_FUNCTIONS, sliceDeclarations, sliceRules } from "./page/rule-source.mjs";
+
+const HEADER = `// Generated from the contracts' schemas and rules by packages/contracts/scripts/generate-page.mjs.
+// Do not edit by hand: change the contract and run \`pnpm regen\`.
+`;
+const DIR = "src/page/generated";
+/** A file's header, with the model types' import when a type in `body` names one (`T.<Name>`). */
+const head = (body) => `${HEADER}${/\bT\.[A-Z]/.test(body) ? CORE_TYPES : ""}${body}`;
+
+const text = (value) => JSON.stringify(value);
+const list = (values) => `[${values.map(text).join(", ")}]`;
+const nest = (type) => type.replaceAll("\n", "\n  ");
+/** An interface's members, one a key. */
+const members = (entries) => entries.map(([key, type]) => `  ${/^[A-Za-z_$][\w$]*$/.test(key) ? key : text(key)}: ${nest(type)};\n`).join("");
+
+/** What one element of an RPC's answer is: a stream's success, else the success itself. */
+const answerOf = (rpc) => (RpcSchema.isStreamSchema(rpc.successSchema) ? rpc.successSchema.success : rpc.successSchema);
+
+/** rpc.ts: `rpcs` are the contract's RPCs, in its order; `options` are `typeOf`'s. */
+export function rpcFile(rpcs, options) {
+  return head(`
+/** Each RPC's payload as the page sends it: the wire (encoded) side of its schema. */
+export interface RpcPayloads {
+${members(rpcs.map((rpc) => [rpc._tag, typeOf(rpc.payloadSchema, `${rpc._tag} payload`, options)]))}}
+
+/** Each RPC's answer as the page receives it; for a stream, one element. */
+export interface RpcSuccesses {
+${members(rpcs.map((rpc) => [rpc._tag, typeOf(answerOf(rpc), `${rpc._tag} success`, options)]))}}
+
+export type RpcTag = keyof RpcPayloads;
+`);
+}
+
+/**
+ * rules.ts. `rules` is every RPC's rule by tag, as the server holds it; `sliced` its functions'
+ * source (`sliceRules`); `facts` the declarations a rule function's `facts` are typed by. A rule
+ * function the source does not show, or one the server does not hold, is refused: the page would
+ * answer without it.
+ */
+export function rulesFile({ scopes, humanOnly, principalKinds, who, rules, streams, sliced, facts }) {
+  const entries = Object.entries(rules).map(([tag, rule]) => {
+    const parts = [`scopes: ${list(rule.scopes)}`];
+    if (rule.only !== undefined) parts.push(`only: ${text(rule.only)}`);
+    for (const name of RULE_FUNCTIONS) {
+      const source = sliced.rules.get(tag)?.[name];
+      if ((typeof rule[name] === "function") !== (source !== undefined)) throw new Error(`PAGE_RULE_SOURCE_MISMATCH ${text(tag)}.${name}: the rule and its source disagree on whether it has one`);
+      if (source !== undefined) parts.push(`${name}: ${source}`);
+    }
+    return `  ${text(tag)}: { ${parts.join(", ")} },\n`;
+  });
+  const unknown = [...sliced.rules.keys()].filter((tag) => !Object.hasOwn(rules, tag));
+  if (unknown.length > 0) throw new Error(`PAGE_RULE_SOURCE_MISMATCH ${unknown.map(text).join(", ")}: in the source, not among the rules`);
+  return `${HEADER}import type { RpcPayloads, RpcTag } from "./rpc.ts";
+
+/** The closed scope vocabulary (src/scope-names.ts). */
+export const SCOPES = ${list(scopes)} as const;
+export type Scope = (typeof SCOPES)[number];
+
+/** Scopes only a person holds. */
+export const HUMAN_ONLY: ReadonlySet<Scope> = new Set<Scope>(${list(humanOnly)});
+
+export const PRINCIPAL_KINDS = ${list(principalKinds)} as const;
+export type PrincipalKind = (typeof PRINCIPAL_KINDS)[number];
+
+/** Who a rule admits whatever scopes they hold (\`only\`), by name: the kinds (src/principal-is.ts \`RULE_WHO\`). */
+export const RULE_WHO = {
+${Object.entries(who).map(([name, kinds]) => `  ${name}: ${list(kinds)},\n`).join("")}} as const satisfies Record<string, ReadonlyArray<PrincipalKind>>;
+export type RuleWho = keyof typeof RULE_WHO;
+
+${facts.join("\n\n")}
+
+/** What the page's \`mayCall\` reads of RPC \`T\`'s rule; its functions are the server's own text, over the wire payload. */
+export interface PageRule<T extends RpcTag> {
+  readonly scopes: ReadonlyArray<Scope>;
+  readonly only?: RuleWho;
+  readonly escalate?: (payload: RpcPayloads[T], facts: RuleFacts) => ReadonlyArray<Scope>;
+  readonly deviceOnly?: (payload: RpcPayloads[T]) => boolean;
+}
+
+${[...sliced.helpers.values()].map((helper) => `${helper}\n\n`).join("")}/** Every RPC's rule, by tag. */
+export const RPC_RULES: { readonly [T in RpcTag]: PageRule<T> } = {
+${entries.join("")}};
+
+/** The RPCs whose answer is a stream. */
+export const STREAM_TAGS: ReadonlyArray<RpcTag> = ${list(streams)};
+`;
+}
+
+export function kindsFile({ nodeKinds, approvalKinds }) {
+  return `${HEADER}
+/** The node kinds this build knows; an answer may carry a newer one (arch D39). */
+export const NODE_KINDS = ${list(nodeKinds)} as const;
+export type KnownNodeKind = (typeof NODE_KINDS)[number];
+export type NodeKind = KnownNodeKind | (string & {});
+
+/** The approval kinds this build knows; an answer may carry a newer one. */
+export const APPROVAL_KINDS = ${list(approvalKinds)} as const;
+export type KnownApprovalKind = (typeof APPROVAL_KINDS)[number];
+export type ApprovalKind = KnownApprovalKind | (string & {});
+`;
+}
+
+export function clientContextFile({ schema, selectionMax, idMax }) {
+  return `${HEADER}
+/** What the person's editor shows when they send a prompt (src/client-context.ts): ids only. */
+export type ClientContext = ${typeOf(schema, "ClientContext")};
+
+/** The most entries a selection carries, and the longest id. */
+export const CLIENT_SELECTION_MAX = ${text(selectionMax)};
+export const CLIENT_ID_MAX = ${text(idMax)};
+`;
+}
+
+/** error-details.ts: `codes` are every code; `schemas` the typed codes' details. An untyped code's details are any object. */
+export function errorDetailsFile({ codes, schemas }) {
+  const untyped = "{\n  readonly [key: string]: unknown;\n}";
+  return head(`
+/** Each code's details, by code, as the wire carries them (an untyped code's are any object). */
+export interface ErrorDetails {
+${members(codes.map((code) => [code, Object.hasOwn(schemas, code) ? typeOf(schemas[code], `${code} details`) : untyped]))}}
+`);
+}
+
+/** The generated files, by path in the package, from the contract as it stands in `pkg`. */
+export async function generate(pkg) {
+  const src = (path) => import(join(pkg, "src", path));
+  const read = (path) => readFileSync(join(pkg, "src", path), "utf8");
+  const index = await src("generated/rpc-index.ts");
+  const features = [...read("generated/rpc-index.ts").matchAll(/ from "\.\.\/(rpc\/[^"]+)"/g)].map(([, path]) => path);
+  const { SCOPES, HUMAN_ONLY } = await src("scope-names.ts");
+  const { RULE_WHO } = await src("principal-is.ts");
+  const { PrincipalKind } = await src("auth.ts");
+  const { KnownNodeKind } = await src("agent-events.ts");
+  const { ApprovalKindSchema } = await src("generated/schemas.ts");
+  const context = await src("client-context.ts");
+  const errors = await src("generated/errors.ts");
+  // The model types a stored record may be typed by: what @finisher/core-types exports.
+  const model = readFileSync(join(pkg, "../core-types/src/generated/index.ts"), "utf8");
+  const modelTypes = new Set([...model.matchAll(/^export (?:type|interface) (\w+)/gm)].map(([, name]) => name));
+  return {
+    [`${DIR}/rpc.ts`]: rpcFile(index.FEATURE_RPCS, { modelTypes }),
+    [`${DIR}/rules.ts`]: rulesFile({
+      scopes: SCOPES,
+      humanOnly: SCOPES.filter((scope) => HUMAN_ONLY.has(scope)),
+      principalKinds: PrincipalKind.literals,
+      who: Object.fromEntries(Object.entries(RULE_WHO).map(([name, { kinds }]) => [name, kinds])),
+      rules: index.FEATURE_RULES,
+      streams: index.FEATURE_STREAMS,
+      sliced: sliceRules(read, features),
+      facts: sliceDeclarations(read("rpc/rule.ts"), "rpc/rule.ts", ["BranchField", "RuleFacts"]),
+    }),
+    [`${DIR}/kinds.ts`]: kindsFile({ nodeKinds: KnownNodeKind.literals, approvalKinds: ApprovalKindSchema.literals }),
+    [`${DIR}/client-context.ts`]: clientContextFile({ schema: context.ClientContext, selectionMax: context.CLIENT_SELECTION_MAX, idMax: context.CLIENT_ID_MAX }),
+    [`${DIR}/error-details.ts`]: errorDetailsFile({ codes: Object.keys(errors.ERROR_CLASS), schemas: errors.ERROR_DETAILS_SCHEMA }),
+  };
+}
+
+if (import.meta.main) {
+  const pkg = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const i = process.argv.indexOf("--out");
+  const out = i === -1 ? pkg : resolve(process.argv[i + 1]);
+  try {
+    for (const [path, content] of Object.entries(await generate(pkg))) {
+      mkdirSync(dirname(join(out, path)), { recursive: true });
+      writeFileSync(join(out, path), content);
+    }
+  } catch (e) {
+    console.error(e.message);
+    process.exit(1);
+  }
+}
