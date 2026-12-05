@@ -4,14 +4,14 @@
 Sub-project 9, Task 46 (#1169): a person's own device writes the keys the kernel key table marks personal (`ui.arrangements`, `ui.locale`) at the `user` layer without `settings.admin`; nobody else gains anything.
 
 ## Status
-- Built; fix rounds 1 and 2 done; `sp4c-edit-breadth` merged in without conflict; the security seat re-reads fix round 2.
+- Built and reviewed (task and security seats, two fix rounds, both clean); `sp4c-edit-breadth` merged in without conflict; waiting to land.
 - Open, when the gates branch lands: the i18n error ledger needs a line for `CUSTOMISE_VALUE_TOO_LARGE`.
 - Open, when the page-contracts branch lands: the page entry exports `inlineValueBytes` (`inline-value.ts`) and `isPersonsOwnDevice` (`principal-is.ts`); the page's `mayCall` asks the predicate and its rule for `customise.set` carries `personal`.
 - Open, #1247: `customise.get` answers a layer file that does not read, with its path, to a caller without `settings.admin` (not this branch's change).
-- Open, for the security seat to rule: on a disk with no room the stored value sent again is answered success while another value fails (`patchSection` asks that the folder takes a file, not that the disk has room).
+- Known limit, stated in the spec (§12) and the contract: a settings file that fails only as it is written answers the stored value as unchanged and refuses any other.
 
 ## Next step
-- Address what the re-read of fix round 2 finds, then land the branch.
+- Land the branch; then the two "when … lands" items above, in whichever branch lands second.
 
 ## Blockers/questions
 - None.
