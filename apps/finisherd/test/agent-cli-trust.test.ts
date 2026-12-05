@@ -265,6 +265,25 @@ describe("the host's runs (retryingExec)", () => {
     expect(writes(facl.acl!("/srv/f", file))).toBe(2);
   });
 
+  test("Linux: a CLI staged under a sticky /tmp walks through getfacl's group write; a stranger's folder there still refuses (#228)", () => {
+    // Run 47472138143's failure end to end: every folder's getfacl lists its owning group, `/tmp`'s with write.
+    const getfacl = (_cmd: string, args: readonly string[]) => (args.at(-1) === "/tmp" ? "user::rwx\ngroup::rwx\nother::rwx\n" : "user::rwx\ngroup::r-x\nother::r-x\n");
+    const tree = (stage: number): Record<string, Entry> => ({
+      "/": [0, 0, 0o755, "d"],
+      "/tmp": [0, 0, 0o1777, "d"],
+      "/tmp/stage": [stage, stage, 0o755, "d"],
+      "/tmp/stage/claude": [UID, UID, 0o755, "f"],
+    });
+    const linux = (entries: Record<string, Entry>): TrustFs => ({ ...fsOf(entries), acl: hostTrust("linux", UID, getfacl).acl! });
+    expect(checkedTarget("/tmp/stage/claude", linux(tree(UID)))).toMatchObject({ real: "/tmp/stage/claude" });
+    expect(checkedTarget("/tmp/stage/claude", linux(tree(STRANGER)))).toEqual({ problem: `/tmp/stage is owned by another user (uid ${STRANGER})` });
+    // Not sticky, the same group write refuses.
+    expect(checkedTarget("/tmp/stage/claude", linux({ ...tree(UID), "/tmp": [0, 0, 0o777, "d"] }))).toMatchObject({ problem: expect.stringContaining("/tmp") });
+    // Without a mode or a kind the write stays (fail closed).
+    const bare = hostTrust("linux", UID, getfacl).acl!("/tmp", { gid: 0, isSymbolicLink: () => false });
+    expect(bare!.some((e) => e.perms.includes("write"))).toBe(true);
+  });
+
   test("Linux: a getfacl that failed but exists refuses; only a missing one falls back to ls", () => {
     const st: TrustStat = { uid: 1000, gid: 0, mode: 0o1777, dev: 1, ino: 2, ctimeMs: 3, isDirectory: () => true, isSymbolicLink: () => false };
     const ran: string[] = [];
