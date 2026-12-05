@@ -11,17 +11,14 @@ Land #870 (Windows media worker in the AppContainer cannot open its job's files;
   AlreadyExists).
 - PR #2 (GitHub, orch's) windows-2025 on d4990bcc1: every #870 test green (orch 22082). Other
   red rows there are not #870's (orch routes them to b under #228).
-- Land: try 2 (l3-land-870b, c3d49f58c) died 15:00 CET in rust tests: host OOM on t3code
-  (kernel killed fin-probe worker_memory + a claude process; land-check SIGTERM), not #870.
-  Try 3 refused at disk (removed l3-870 target dir). Try 4 OOM-killed like try 2: cause is
-  fin-probe worker_memory tests running side by side under nextest (SERIAL mutex is in-process);
-  fixed by a nextest test-group in .config/nextest.toml. Try 5 refused at disk; try 6
-  timed out at 150m in vitest (rust tests green incl. worker_memory). Try 7 with
-  LAND_CHECK_TIMEOUT=4h: unit l3-land-870g (log ~/.cache/l3-land-870g.log).
+- Land: try 7 presubmit green (6h50m, mostly heavy-slot wait) but the queue rejected it for
+  conflicts; merged origin/sp4c-edit-breadth (nextest.toml: took f's groups; fin-shm
+  open/windows.rs: import union). Also fixed the server-ready eval flake (orch OK, no issue).
+  Try 8: unit l3-land-870h (log ~/.cache/l3-land-870h.log), LAND_CHECK_TIMEOUT=4h.
 - Child threads: none running (the Codex review child finished). Filed #1111 (gc flake).
 
 ## Next step
-1. Wait for l3-land-870g to end (`systemctl --user is-active l3-land-870g`); don't move the branch
+1. Wait for l3-land-870h to end (`systemctl --user is-active l3-land-870h`); don't move the branch
    meanwhile. If red on a test
    outside this diff that passes alone: merge origin/sp4c-edit-breadth, resubmit
    (`land submit --lane l3 --task 870`, in a detached unit: it outlives a 30-min tool limit).
@@ -35,9 +32,9 @@ Land #870 (Windows media worker in the AppContainer cannot open its job's files;
 - None. #1111 fix (signals instead of sleeps in the test) waits as a patch for its own branch.
 
 ## Last verification
-- Merged head (pre-c3d49f58c integration merge, 7badd350c): `pnpm gates` 66/66 incl cargo deny;
-  windows-gnu clippy fin-shm+fin-library --all-targets -D warnings clean; fin-errors raised 4/4.
-- Land check of 00a85fa47: only red was agent-codex-probe real_binary... (fixed on integration
-  by f, 7be6e0dbb; merged in c3d49f58c) + #1111 flaky (passed alone 5/5).
-- p3b Windows 11 @d08b298ce/77e992991: anchor_windows 14/14, media_sandbox_windows 3/3,
-  open_contained_windows 9/9 (case test skipped there).
+- Merge 3804c5799: windows-gnu clippy -D warnings fin-shm + fin-library --all-targets clean;
+  linux clippy fin-shm clean; fin-shm lib 14/14. fin-workers windows-gnu clippy can't run on
+  t3code (no mingw gcc); its merged test diff is comment-only.
+- server-ready.test.ts: 10/10; with a 400 ms fake poll old fails, fixed passes.
+- Try 7 land-check green at f1f2185b2 (pre-merge).
+- Cleanup also: rm -rf ~/.cache/fin-targets/lane-l3.
