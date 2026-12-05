@@ -92,7 +92,11 @@ pub(super) fn run_renders(
         }
     }
     runner.shut_warm();
-    findings.extend(runner.scan_logs());
+    // The runtime's findings name no path, as the other code profiles' (the manifest's are
+    // checked before any process and carry JSON pointers, which look like paths).
+    let mut ran = runner.scan_logs();
+    crate::scrub_findings(&mut ran, &plugin);
+    findings.extend(ran);
     Ok(std::mem::take(&mut runner.host.records))
 }
 

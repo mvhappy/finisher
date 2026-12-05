@@ -201,7 +201,13 @@ pub fn run(opts: &Options) -> Result<Report, HarnessError> {
         Profile::File => profiles::file::run(&plugin, &snapshot),
         Profile::Content | Profile::Ui => unreachable!(),
     }?;
-    // No finding names a path (an error's text may carry one: a spawn error its program's).
+    scrub_findings(&mut report.findings, &plugin);
+    Ok(report)
+}
+
+/// No finding names a path (an error's text may carry one: a spawn error its program's): the
+/// plugin's folder, its program and the temp folder become `<path>`, as does any other path.
+pub(crate) fn scrub_findings(findings: &mut [Finding], plugin: &plugin::Plugin) {
     let mut roots = vec![plugin.dir.display().to_string()];
     match &plugin.program {
         plugin::Program::Native { exe } => roots.push(exe.display().to_string()),
@@ -213,11 +219,10 @@ pub fn run(opts: &Options) -> Result<Report, HarnessError> {
     roots.push(std::env::temp_dir().display().to_string());
     // Longest first, so a root inside another is not left half replaced.
     roots.sort_by_key(|r| std::cmp::Reverse(r.len()));
-    for f in &mut report.findings {
+    for f in findings {
         f.message = scan::scrub(&f.message, &roots);
         scrub_value(&mut f.details, &roots);
     }
-    Ok(report)
 }
 
 /// Every string in `v` scrubbed ([`scan::scrub`]).

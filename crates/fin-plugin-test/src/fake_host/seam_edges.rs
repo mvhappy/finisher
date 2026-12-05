@@ -362,3 +362,31 @@ fn a_held_event_comes_before_later_ones_when_the_window_widens() {
     assert_eq!(p.next_by(at(t0, 1000)), Step::Event(b, at(t0, 310)));
     assert!(matches!(p.next_by(at(t0, 1000)), Step::Cutoff { .. }));
 }
+
+// -- A job that never starts ends its per-job state -------------------------------------------
+
+/// The deadline passed before the start: the job ends without a `start`, and the per-job state a
+/// caller set for it (`no_egress`, `media`) does not reach the next job.
+#[test]
+fn a_job_that_never_starts_ends_its_per_job_state() {
+    use super::tests::{native_ui_plugin, ui_job};
+    let t0 = Instant::now();
+    let d = t0 + T;
+    let pkg = tempfile::TempDir::new().unwrap();
+    let exe = native_ui_plugin(pkg.path(), "exit 0\n", "@exit /b 0\r\n");
+    let plugin = crate::plugin::load(pkg.path(), Some(&exe), None).unwrap();
+    let work = tempfile::TempDir::new().unwrap();
+    let dirs = RunDirs {
+        tmp: work.path().to_path_buf(),
+        data: None,
+        job: None,
+    };
+    let snap = crate::fixtures::Snapshot::builtin();
+    let mut host = FakeHost::new(&plugin, dirs, Calls::new(Vec::new(), snap.clone(), None));
+    host.calls.no_egress = true;
+    let (mut p, log) = Script::new(past(d)).process(true);
+    let run = host.run(&mut p, &ui_job(&snap, Some(t0), T, false));
+    assert!(log.lock().unwrap().sent.is_empty(), "no start: {run:?}");
+    assert!(!host.calls.no_egress, "{run:?}");
+    assert!(!host.calls.surface_job, "{run:?}");
+}

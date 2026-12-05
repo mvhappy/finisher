@@ -1109,3 +1109,40 @@ for (let id = 1; id <= 24; id++) send("call", { id, method: "project.snapshot", 
         "shutdown did not expire at its limit: {took:?}"
     );
 }
+
+/// A runtime finding names no path, as the other code profiles' (a spawn error carries its
+/// program's): the node probe passes, then the program is gone when the render starts it.
+#[cfg(unix)]
+#[test]
+fn a_runtime_finding_names_no_path() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let pkg = write_runtime_plugin(one_pane(), "", json!([]));
+    let tools = TempDir::new().unwrap();
+    let fake = tools.path().join("node");
+    fs::write(&fake, "#!/bin/sh\necho v24.22.0\nrm -f \"$0\"\n").unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    let opts = Options {
+        profile: Profile::Ui,
+        node: Some(fake),
+        ..Options::new(pkg.path())
+    };
+    let r = fin_plugin_test::run(&opts).unwrap_or_else(|e| panic!("{e}: {}", json!(e.details)));
+    let shown = serde_json::to_string(&r).unwrap();
+    assert!(!r.ok, "{shown}");
+    assert!(
+        r.findings
+            .iter()
+            .any(|f| f.code == "PLUGIN_RUNTIME_UNAVAILABLE"),
+        "{shown}"
+    );
+    for root in [pkg.path(), tools.path()] {
+        assert!(!shown.contains(root.to_str().unwrap()), "{shown}");
+    }
+    assert!(
+        r.findings
+            .iter()
+            .all(|f| !fin_plugin_test::scan::has_path(&f.message)
+                && !fin_plugin_test::scan::has_path(&f.details.to_string())),
+        "{shown}"
+    );
+}

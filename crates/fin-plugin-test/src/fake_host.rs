@@ -418,9 +418,11 @@ impl<'a> FakeHost<'a> {
         if let JobBody::Command { schema, args } = &job.body
             && let Err(e) = Self::check_args(schema, args)
         {
+            self.calls.end_job();
             return done(Ended::Error(e), p.now(), None);
         }
         if p.now() > deadline {
+            self.calls.end_job();
             return done(Self::expired(p, deadline), deadline, None);
         }
         self.calls.start_job(job.command, job.phase);
