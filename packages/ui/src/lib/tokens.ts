@@ -1,12 +1,15 @@
 /**
  * Reads the custom properties of the tokens stylesheet, so figures such as a
- * contrast ratio are computed from the tokens themselves.
+ * contrast ratio or a control's height are computed from the tokens themselves.
  */
 
-/** Which variant of the tokens to read; none is the default dark theme at the default density. */
+/** Which variant of the tokens to read; none is the default dark theme at the default density under a fine pointer. */
 export type TokenScope = {
   contrast?: "high" | undefined;
   density?: "compact" | undefined;
+  pointer?: "coarse" | undefined;
+  /** A language tag (`ja`, `zh-Hant-TW`), as in a `lang` attribute. */
+  lang?: string | undefined;
 };
 
 type Block = { prelude: string; body: string };
@@ -66,29 +69,101 @@ function declarations(body: string): [string, string][] {
   return found;
 }
 
-function applies(prelude: string, scope: TokenScope): boolean {
-  if (prelude === "@theme" || prelude === ":root") return true;
-  if (prelude === ':root[data-contrast="high"]') return scope.contrast === "high";
-  if (prelude === '[data-density="compact"]') return scope.density === "compact";
-  return false;
+/** Where a selector's declarations land: on the root element, or on an element inside it that carries the variant. */
+type Level = "root" | "element";
+
+const COMPOUND = /^(:root|:host)?((?:\[[^\]]*\]|:lang\([^)]*\))*)$/;
+const PART = /\[([a-z-]+)(?:=([^\]]*))?\]|:lang\(([^)]*)\)/g;
+
+function speaks(lang: string | undefined, range: string): boolean {
+  if (lang === undefined) return false;
+  const tag = lang.toLowerCase();
+  const wanted = range.toLowerCase();
+  return tag === wanted || tag.startsWith(`${wanted}-`);
 }
 
 /**
- * The custom properties of a tokens stylesheet, keyed by name (`--color-ink`):
- * those of `@theme` and `:root`, then those of the variants `scope` names. A
- * later declaration wins, and a token that points at another
- * (`var(--color-x)`) takes that token's value in the same scope.
+ * The level one selector applies at in `scope`, or undefined when it does not
+ * apply or is not a selector tokens are read from. Spaces and the kind of
+ * quote do not matter.
+ */
+function levelOf(selector: string, scope: TokenScope): Level | undefined {
+  const compound = COMPOUND.exec(selector.replace(/\s+/g, "").replace(/'/g, '"'));
+  if (compound === null) return undefined;
+  const [, root = "", parts = ""] = compound;
+  if (root === "" && parts === "") return undefined;
+  for (const [, attribute, quoted, range] of parts.matchAll(PART)) {
+    if (range !== undefined) {
+      if (!speaks(scope.lang, range)) return undefined;
+      continue;
+    }
+    const value = quoted?.replace(/"/g, "");
+    const set = attribute === "data-contrast" ? scope.contrast : attribute === "data-density" ? scope.density : undefined;
+    if (set === undefined || (value !== undefined && value !== set)) return undefined;
+  }
+  return root === "" ? "element" : "root";
+}
+
+/** A selector list split at its top-level commas. */
+function selectors(prelude: string): string[] {
+  const list: string[] = [];
+  let depth = 0;
+  let mark = 0;
+  for (let at = 0; at < prelude.length; at += 1) {
+    const char = prelude[at];
+    if (char === "(" || char === "[") depth += 1;
+    else if (char === ")" || char === "]") depth -= 1;
+    else if (char === "," && depth === 0) {
+      list.push(prelude.slice(mark, at));
+      mark = at + 1;
+    }
+  }
+  list.push(prelude.slice(mark));
+  return list;
+}
+
+/** The declarations that apply in `scope`, in source order, by the level they land at. */
+function collect(css: string, scope: TokenScope, into: Record<Level, Record<string, string>>): void {
+  for (const { prelude, body } of topLevelBlocks(css)) {
+    if (prelude.startsWith("@")) {
+      if (/^@theme\b/.test(prelude)) Object.assign(into.root, Object.fromEntries(declarations(body)));
+      else if (scope.pointer === "coarse" && /^@media\s*\(\s*pointer\s*:\s*coarse\s*\)$/.test(prelude)) collect(body, scope, into);
+      continue;
+    }
+    const levels = new Set(selectors(prelude).map((selector) => levelOf(selector, scope)));
+    for (const level of ["root", "element"] as const) {
+      if (levels.has(level)) Object.assign(into[level], Object.fromEntries(declarations(body)));
+    }
+  }
+}
+
+/** Fills in every `var(--x)` of the raw values, looking each name up where the value was declared. */
+function resolved(raw: Record<string, string>, inherited: Record<string, string>): Record<string, string> {
+  const fill = (value: string, depth: number): string =>
+    value.replace(/var\(\s*(--[a-z0-9-]+)\s*\)/g, (whole, name: string) => {
+      const own = raw[name];
+      if (own !== undefined) return depth > 8 ? whole : fill(own, depth + 1);
+      return inherited[name] ?? whole;
+    });
+  return Object.fromEntries(Object.entries(raw).map(([name, value]) => [name, fill(value, 0)]));
+}
+
+/**
+ * The custom properties of a tokens stylesheet, keyed by name (`--color-ink`),
+ * in the variant `scope` names. Read are `@theme` and `:root` (or `:host`),
+ * each with the attributes `data-contrast` and `data-density` and with
+ * `:lang()`, alone or in a selector list, and the same inside
+ * `@media (pointer: coarse)`; any other rule is skipped. A later declaration
+ * wins, and a `var(--x)` takes that token's value.
+ *
+ * A variant without `:root` in its selector (a density, a language) is read as
+ * set on an element inside the root, as a browser computes it: a token
+ * declared on the root keeps the value it has there, and only a token declared
+ * again on that element sees the element's values.
  */
 export function readTokens(css: string, scope: TokenScope = {}): Record<string, string> {
-  const raw: Record<string, string> = {};
-  for (const { prelude, body } of topLevelBlocks(css)) {
-    if (!applies(prelude, scope)) continue;
-    for (const [name, value] of declarations(body)) raw[name] = value;
-  }
-  const resolve = (value: string, depth: number): string => {
-    const ref = /^var\((--[a-z0-9-]+)\)$/.exec(value);
-    const target = ref?.[1] === undefined ? undefined : raw[ref[1]];
-    return target === undefined || depth > 8 ? value : resolve(target, depth + 1);
-  };
-  return Object.fromEntries(Object.entries(raw).map(([name, value]) => [name, resolve(value, 0)]));
+  const raw: Record<Level, Record<string, string>> = { root: {}, element: {} };
+  collect(css, scope, raw);
+  const root = resolved(raw.root, {});
+  return { ...root, ...resolved(raw.element, root) };
 }
