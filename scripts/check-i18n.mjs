@@ -37,7 +37,9 @@ const AREA = "packages/i18n/messages/en/<area>.json";
 /** What to do instead, by rule, in the order the closing lines are printed. A function is given whether the tree has a ledger. */
 const INSTEAD = {
   I18N_LITERAL: `a person reads this, so it is a message: add a key with a description to ${AREA}, run \`pnpm regen\`, and show it with t("<key>").`,
-  I18N_JOINED: "word order differs between languages: write one message with {arguments} (ICU has plural and select) instead of joining pieces, and a list with formatters(locale).list.",
+  I18N_JOINED:
+    "word order differs between languages: pass the value to the message as an {argument} (ICU has plural and select; a list is formatters(locale).list)," +
+    ' or, when the neighbour is a node such as an icon, give the message an element of its own: <span>{t("<key>")}</span>.',
   I18N_KEY_MISSING: `add the key, with its message and a description, to ${AREA} and run \`pnpm regen\`.`,
   I18N_ARGUMENTS: "a message is given exactly the arguments it names; a translation names its source message's, each of the same kind or plain text.",
   I18N_KEY_UNUSED: `delete the key and run \`pnpm regen\`, or use it: a key is used when product source under ${USES.map((root) => root.slice(0, -1)).join(", ")} writes it whole as a string.`,

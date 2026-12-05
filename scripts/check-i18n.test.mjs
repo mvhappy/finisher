@@ -23,7 +23,7 @@ test("text in JSX is refused, on the line it is written", () => {
 });
 
 test("a string a JSX expression renders is refused, in either branch of a condition and in a template", () => {
-  assert.deepEqual(inComponent('export const A = ({ open, n, t }) => <p>{open ? "Close" : t("export.title")}{open && "3 clips"}{`${n} left`}</p>;'), [
+  assert.deepEqual(inComponent('export const A = ({ open, n, t }) => <><p>{open ? "Close" : t("export.title")}</p><p>{open && "3 clips"}{`${n} left`}</p></>;'), [
     '1: I18N_LITERAL: "Close" in a JSX expression',
     '1: I18N_LITERAL: "3 clips" in a JSX expression',
     '1: I18N_LITERAL: "${…} left" in a JSX expression',
@@ -191,9 +191,49 @@ test("messages side by side in one element, or a message beside text, are a join
     inComponent(
       'export const A = ({ t }) => <p>{t("export.title")} {t("clips.count", { count: 1 })}</p>;',
       'export const B = ({ t }) => <label>{t("export.title")}:</label>;',
-      'export const C = ({ t, icon }) => <button>{icon}{t("export.title")}<kbd>{t("export.title")}</kbd></button>;',
+      'export const C = ({ t }) => <button><Icon />{t("export.title")}<kbd>{t("export.title")}</kbd></button>;',
     ),
     ["1: I18N_JOINED: messages side by side in one element", "2: I18N_JOINED: a message beside text in one element"],
+  );
+});
+
+test("a message beside a value in one element is a joined sentence: with nothing, white space or a written string between them", () => {
+  assert.deepEqual(
+    inComponent(
+      'export const A = ({ t, n }) => <p>{n} {t("clips.count", { count: n })}</p>;',
+      'export const B = ({ t, n }) => <p>{t("export.title")} {n}</p>;',
+      'export const C = ({ t, n }) => <p>{t("export.title")}{": "}{n}</p>;',
+      'export const D = ({ t, n }) => <p>{t("export.title")}{n}</p>;',
+      'export const E = ({ t, icon }) => <button>{icon} {t("export.title")}</button>;',
+      "export const F = ({ t, n }) => (",
+      "  <p>",
+      '    {t("export.title")}',
+      '    {" "}',
+      "    {n.toFixed(1)}",
+      "  </p>",
+      ");",
+    ),
+    [
+      "1: I18N_JOINED: a message beside a value in one element",
+      "2: I18N_JOINED: a message beside a value in one element",
+      "3: I18N_JOINED: a message beside text in one element",
+      "4: I18N_JOINED: a message beside a value in one element",
+      "5: I18N_JOINED: a message beside a value in one element",
+      "8: I18N_JOINED: a message beside a value in one element",
+    ],
+  );
+});
+
+test("a message beside an element passes, also one that is shown on a condition, and so does a message in an element of its own", () => {
+  assert.deepEqual(
+    inComponent(
+      'export const A = ({ t }) => <button><Icon /> {t("export.title")}</button>;',
+      'export const B = ({ t }) => <button>{t("export.title")}{" "}<Icon /></button>;',
+      'export const C = ({ t, busy }) => <button>{busy && <Spinner />}{t("export.title")}{busy ? <Dots /> : null}</button>;',
+      'export const D = ({ t, icon, n }) => <button>{icon}<span>{t("export.title")}</span>{n}</button>;',
+      'export const E = ({ t }) => <button>{/* the name */}{t("export.title")}</button>;',
+    ),
+    [],
   );
 });
 
@@ -260,6 +300,15 @@ test("a failing gate names the file, the line and the rule, then says once what 
       "",
     ].join("\n"),
   );
+});
+
+test("the closing line of a joined message names both ways out: an argument, or an element of its own", () => {
+  const out = violations(tree({ [A]: 'export const A = ({ t, icon }) => <button>{icon} {t("export.title")}</button>;\n' }));
+  assert.deepEqual(out, [
+    "apps/client/src/a.tsx:1: I18N_JOINED: a message beside a value in one element",
+    "I18N_JOINED: word order differs between languages: pass the value to the message as an {argument} (ICU has plural and select; a list is formatters(locale).list)," +
+      ' or, when the neighbour is a node such as an icon, give the message an element of its own: <span>{t("<key>")}</span>.',
+  ]);
 });
 
 test("a passing gate says nothing", () => {

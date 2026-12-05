@@ -2,7 +2,7 @@
 // differs between languages, so a sentence is one message with arguments, never a message put
 // beside something else: with `+`, inside a template, in a list that is joined, or as neighbours
 // in one JSX element.
-import { calleeName, unwrap, walk, yieldsMessage } from "./source.mjs";
+import { calleeName, textOf, unwrap, walk, yieldsMessage } from "./source.mjs";
 
 /** The operands of a chain of `+`. */
 function operands(node) {
@@ -10,12 +10,44 @@ function operands(node) {
   return at.type === "BinaryExpression" && at.operator === "+" ? [...operands(at.left), ...operands(at.right)] : [at];
 }
 
+/** Whether `node` can only be an element or nothing: `<Icon />`, `busy && <Spinner />`, `open ? <A /> : null`. */
+function yieldsNode(node) {
+  const at = unwrap(node);
+  if (at === null || at === undefined) return false;
+  if (at.type === "JSXElement" || at.type === "JSXFragment" || at.type === "NullLiteral" || at.type === "BooleanLiteral") return true;
+  if (at.type === "Identifier") return at.name === "undefined";
+  if (at.type === "ConditionalExpression") return yieldsNode(at.consequent) && yieldsNode(at.alternate);
+  if (at.type === "LogicalExpression") return at.operator === "&&" ? yieldsNode(at.right) : yieldsNode(at.left) && yieldsNode(at.right);
+  return false;
+}
+
+/** What a child of an element is to the message beside it: "space" (nothing is shown), "text", "value", or "node". */
+function kindOf(child) {
+  if (child.type === "JSXText") return child.value.trim() === "" ? "space" : "text";
+  if (child.type !== "JSXExpressionContainer") return "node";
+  if (child.expression.type === "JSXEmptyExpression") return "space";
+  const written = textOf(unwrap(child.expression));
+  if (written !== undefined) return written.trim() === "" ? "space" : "text";
+  return yieldsNode(child.expression) ? "node" : "value";
+}
+
 /** Why the children of one element are a joined sentence, or undefined. */
 function joinedChildren(element) {
-  const messages = element.children.filter((child) => child.type === "JSXExpressionContainer" && yieldsMessage(child.expression));
+  const { children } = element;
+  const messages = children.filter((child) => child.type === "JSXExpressionContainer" && yieldsMessage(child.expression));
   if (messages.length === 0) return undefined;
   if (messages.length > 1) return { node: messages[0], what: "messages side by side in one element" };
-  return element.children.some((child) => child.type === "JSXText" && child.value.trim() !== "") ? { node: messages[0], what: "a message beside text in one element" } : undefined;
+  const [message] = messages;
+  if (children.some((child) => child.type === "JSXText" && child.value.trim() !== "")) return { node: message, what: "a message beside text in one element" };
+  // Its neighbour on each side, past what shows nothing. An element there is laid out, not read on.
+  const at = children.indexOf(message);
+  for (const step of [-1, 1]) {
+    let i = at + step;
+    while (children[i] !== undefined && kindOf(children[i]) === "space") i += step;
+    const kind = children[i] === undefined ? "node" : kindOf(children[i]);
+    if (kind !== "node") return { node: message, what: `a message beside ${kind === "text" ? "text" : "a value"} in one element` };
+  }
+  return undefined;
 }
 
 /** The joined messages of a file's tree, `{ at, line, rule, what }`. */
