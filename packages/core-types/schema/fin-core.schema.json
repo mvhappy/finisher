@@ -4927,7 +4927,7 @@
               "$ref": "#/$defs/SeenGeneration"
             }
           ],
-          "description": "The history generation of the snapshot the host read at submit (host bookkeeping): a\ncard on the run's result mints its actions at `rev` in it, and none in another or\nwithout it (plan 8K Task 10)."
+          "description": "The history generation of the snapshot the host read at submit (host bookkeeping, never\ngiven to the plugin): a card on the run's result mints its actions at `rev` in it, and\nnone in another or without it (plan 8K Task 10)."
         },
         "project": {
           "type": "string"

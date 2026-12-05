@@ -9155,9 +9155,9 @@ export interface CommandRun {
    */
   command: string;
   /**
-   * The history generation of the snapshot the host read at submit (host bookkeeping): a
-   * card on the run's result mints its actions at `rev` in it, and none in another or
-   * without it (plan 8K Task 10).
+   * The history generation of the snapshot the host read at submit (host bookkeeping, never
+   * given to the plugin): a card on the run's result mints its actions at `rev` in it, and
+   * none in another or without it (plan 8K Task 10).
    */
   generation?: SeenGeneration;
   project: string;
