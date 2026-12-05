@@ -33,10 +33,13 @@ use crate::fixtures::Snapshot;
 pub use media::Media;
 
 /// Answered `featureMissing`: this harness serves `media.pcm` (the `analyzer` profile, 8C Task
-/// 26) but no analysis store and no job queue.
+/// 26) but no analysis store and no job queue, and no UI host calls yet (8K Task 13's `ui`
+/// profile serves them).
 #[rustfmt::skip]
-const HARNESS_PENDING: &[HostMethod] =
-    &[HostMethod::AnalysisGet, HostMethod::AnalysisFind, HostMethod::JobSubmit];
+const HARNESS_PENDING: &[HostMethod] = &[
+    HostMethod::AnalysisGet, HostMethod::AnalysisFind, HostMethod::JobSubmit,
+    HostMethod::UiStateSet, HostMethod::UiNotify, HostMethod::UiReveal,
+];
 
 /// The feature ids the fake host announces: the host's one availability set (arch D39), less
 /// the methods this harness does not serve yet ([`HARNESS_PENDING`]).
@@ -232,7 +235,12 @@ impl Calls {
             HostMethod::NetFetch | HostMethod::NetRead => Some("net"),
             HostMethod::Log => None,
             HostMethod::MediaPcm => Some("media:read"),
-            HostMethod::AnalysisGet | HostMethod::AnalysisFind | HostMethod::JobSubmit => {
+            HostMethod::AnalysisGet
+            | HostMethod::AnalysisFind
+            | HostMethod::JobSubmit
+            | HostMethod::UiStateSet
+            | HostMethod::UiNotify
+            | HostMethod::UiReveal => {
                 unreachable!("answered above")
             }
         };
@@ -288,7 +296,12 @@ impl Calls {
                 let p: MediaPcm = serde_json::from_value(params).expect("decoded");
                 self.pcm(&p)
             }
-            HostMethod::AnalysisGet | HostMethod::AnalysisFind | HostMethod::JobSubmit => {
+            HostMethod::AnalysisGet
+            | HostMethod::AnalysisFind
+            | HostMethod::JobSubmit
+            | HostMethod::UiStateSet
+            | HostMethod::UiNotify
+            | HostMethod::UiReveal => {
                 unreachable!("answered above")
             }
         }

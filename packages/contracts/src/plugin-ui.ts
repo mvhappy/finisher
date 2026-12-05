@@ -6,8 +6,9 @@
 import { Schema } from "effect";
 import * as G from "./generated/schemas.ts";
 import { kept } from "./kept.ts";
+import { EmptySuccess } from "./rpc-results.ts";
 
-export type { PluginUi, PluginUiContributions, PluginUiRenderRequest, PluginUiRenderResult, UiSkipped, UiSkipReason } from "@finisher/core-types";
+export type { PluginUi, PluginUiContributions, PluginUiRenderRequest, PluginUiRenderResult, PluginUiRevealRequest, PluginUiStreamItem, PluginUiSubscribeRequest, UiSkipped, UiSkipReason } from "@finisher/core-types";
 
 /**
  * `plugin.ui.contributions` (`project.read`): `projectId`'s offer. No `branch` yet: nothing in the
@@ -31,5 +32,34 @@ export const PluginUiRenderPayload = Schema.Struct({
   plugin: Schema.String,
   surface: Schema.String,
   context: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  /** The reveal this render opens (8K Task 9): its ids reach the render once checked again. */
+  reveal: Schema.optional(Schema.String),
 });
 export const PluginUiRenderSuccess = kept(G.PluginUiRenderResultSchema);
+
+/** A reveal's arguments: name → an id or a list of ids (the server checks their shape and that they resolve). */
+const RevealArgs = Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Array(Schema.String)]));
+
+/**
+ * `plugin.ui.reveal` (`project.read`, 8K Task 9, fc §5.15): `plugin`'s revealable `surface`
+ * shown to the people viewing `projectId`'s `branch`, within the caller's reach there. A
+ * person's opens it; anyone else's is a suggestion that never takes focus. Answers `{}`.
+ */
+export const PluginUiRevealPayload = Schema.Struct({
+  projectId: Schema.String,
+  branch: Schema.String,
+  plugin: Schema.String,
+  surface: Schema.String,
+  args: Schema.optional(RevealArgs),
+});
+export const PluginUiRevealSuccess = EmptySuccess;
+
+/**
+ * `plugin.ui.subscribe` (a person's client, `project.read`): the plugin UI events of `projectId`
+ * while the client views `branch`: toasts, reveals and state changes (`PluginUiStreamItem`).
+ * `plugin.ui.subscribe.update` moves the connection's subscription on the project to another
+ * branch, on the same stream.
+ */
+export const PluginUiSubscribePayload = Schema.Struct({ projectId: Schema.String, branch: Schema.String });
+export const PluginUiStreamItemSuccess = kept(G.PluginUiStreamItemSchema);
+export const PluginUiSubscribeUpdateSuccess = EmptySuccess;

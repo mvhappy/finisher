@@ -7,10 +7,13 @@
 // arch D53: the chain answers anyone else `SCOPE_DENIED {reason: principalKind}`), and the handler
 // checks it again with the same answer, so a path around the chain is refused too.
 // `plugin.ui.render` (8K Task 8, `render.ts`) is people-only the same way: a surface's state
-// document under the viewer's own authority, each render job journaled as `plugin.ui`.
+// document under the viewer's own authority, each render job journaled as `plugin.ui`; with
+// `reveal` it opens a reveal, checked again first (8K Task 9, `notices.ts`). The reveal and the
+// UI stream are `calls-rpc.ts`'. One UI service per server (`service.ts`), whose host calls the
+// plugin host serves (`PluginHost.ui`).
 import { type ClientUi as ClientUiWire, type FinError, type Principal, RULE_WHO } from "@finisher/contracts";
 import { UI_TABLES } from "@finisher/contracts/ui-tables";
-import type { Permission, PluginUiContributions, PluginUiRenderRequest, PluginUiRenderResult } from "@finisher/core-types";
+import type { PluginUiContributions, PluginUiRenderRequest, PluginUiRenderResult } from "@finisher/core-types";
 import { pluginHostFeatures } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { chainOf } from "../../chain/chain.ts";
@@ -19,7 +22,9 @@ import { finError } from "../../errors.ts";
 import { ANONYMOUS } from "../../principal.ts";
 import type { HandlerCtx } from "../../handler-ctx.ts";
 import { type ClientUi, consoleUi, makeUiContributions, servedUiKinds, storedUi, type UiContributionsService } from "./contributions.ts";
-import { makeUiRender, type UiRenderEvent, type UiRenderService } from "./render.ts";
+import { uiCallHandlers, type UiCallHandlerDeps } from "./calls-rpc.ts";
+import type { UiRenderEvent } from "./render.ts";
+import { makeUiService, type UiService } from "./service.ts";
 
 export interface ContributionsHandlerDeps {
   readonly guard: <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
@@ -43,7 +48,9 @@ const asPerson = <A>(tag: string, d: Pick<ContributionsHandlerDeps, "principalOf
 
 export interface RenderHandlerDeps extends Pick<ContributionsHandlerDeps, "guard" | "principalOf"> {
   /** `undefined`: this server runs no plugins (`PLUGIN_RUNTIME_UNAVAILABLE`). */
-  readonly render: UiRenderService | undefined;
+  readonly service: UiService | undefined;
+  /** The open of a reveal (`calls-rpc.ts`). */
+  readonly openReveal: ReturnType<typeof uiCallHandlers>["openReveal"];
 }
 
 export function renderHandlers(d: RenderHandlerDeps) {
@@ -53,7 +60,11 @@ export function renderHandlers(d: RenderHandlerDeps) {
         "plugin.ui.render",
         Effect.suspend(() =>
           asPerson("plugin.ui.render", d, options, (p) =>
-            d.render === undefined ? Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not run plugins", {})) : d.render.render(p, payload as PluginUiRenderRequest),
+            d.service === undefined
+              ? Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not run plugins", {}))
+              : (payload as PluginUiRenderRequest).reveal != null
+                ? d.openReveal(p, payload as PluginUiRenderRequest & { reveal: string }, options)
+                : d.service.render.render(p, payload as PluginUiRenderRequest),
           ),
         ),
       ),
@@ -69,8 +80,15 @@ export function journalUiRender(journal: { recordPlugin(kind: "plugin.ui", kv: n
   }
 }
 
-/** One render service per server (its states, its pace), however many transports serve it. */
-const renders = new WeakMap<object, UiRenderService>();
+/** One UI service per server (its states, its pace, its subscribers), however many transports serve it. */
+const services = new WeakMap<object, UiService>();
+
+/** The render, reveal and stream handlers over one UI service (`rpcHandlers`; tests). */
+export function uiHandlers(d: UiCallHandlerDeps) {
+  const calls = uiCallHandlers(d);
+  const { openReveal, ...rpcs } = calls;
+  return { ...renderHandlers({ guard: d.guard, principalOf: d.principalOf, service: d.service, openReveal }), ...rpcs };
+}
 
 export function contributionsHandlers(d: ContributionsHandlerDeps) {
   return {
@@ -102,25 +120,37 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
   });
   const e = ctx.customise?.enablement;
   const commands = ctx.pluginCommands;
-  let render = commands === undefined ? undefined : renders.get(commands);
-  if (commands !== undefined && render === undefined && serverData !== undefined) {
+  let ui = commands === undefined ? undefined : services.get(commands);
+  if (commands !== undefined && ui === undefined && serverData !== undefined) {
     const journal = ctx.diagnostics.journal;
-    render = makeUiRender({
-      host: commands.host,
+    const host = commands.host;
+    ui = makeUiService({
+      host,
       engine: commands.engine,
-      projects: ctx.registry,
+      // A project is known when it is open, or its folder is indexed (a reveal names no other).
+      projects: {
+        known: (id) => ctx.registry.isOpen(id) || ctx.registry.indexedDirOf(id) !== undefined,
+        resolveBranch: (id, branch) => ctx.registry.resolveBranch(id, branch),
+        snapshot: (id, branch) => ctx.registry.snapshot(id, branch),
+      },
       installed: (id) => tables.installedFull(id),
-      grants: (id) => tables.grants(id).map((g) => JSON.parse(g) as Permission),
+      grantRows: (id) => tables.grants(id),
+      reach: () => host.reach(),
+      sessionOf: (p) => ctx.agents.store.get(p.id),
       readUi: storedUi(serverData),
       documents: commands.host.uiDocuments,
       log: (m) => void process.stderr.write(`finisherd: warning: ${m}\n`),
       onRender: (ev) => journalUiRender(journal, ev),
       // The open project's offer (its rule opened it), as a command run asks it.
       ...(e === undefined ? {} : { offer: (projectId: string, pluginId: string) => e.check(projectId, pluginId, "open") }),
+      // An agent's job's reveal meets the command rules, as `plugin.ui.reveal` does.
+      rules: { check: ctx.commandPolicy, projects: ctx.projects },
     });
-    renders.set(commands, render);
+    services.set(commands, ui);
+    // The plugin host serves `ui.state.set`, `ui.notify` and `ui.reveal` through it.
+    host.ui = ui.hostCalls;
   }
-  const rendered = renderHandlers({ guard: ctx.guard, principalOf: (options) => chainOf(options)?.principal, render });
+  const rendered = uiHandlers({ guard: ctx.guard, principalOf: (options) => chainOf(options)?.principal, service: ui, connections: ctx.connections });
   const contributions = contributionsHandlers({
     guard: ctx.guard,
     service,
