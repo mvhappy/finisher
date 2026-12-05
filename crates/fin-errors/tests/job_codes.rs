@@ -36,7 +36,27 @@ fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The crates `name` links by path (`[dependencies]` and target dependencies, not dev or build).
+/// `rel` (a `path` of a manifest in `crates/<from>`) as a directory under `crates/`, resolved
+/// lexically: a crate below another (a fixture, `fin-plugin-test/fixtures/codec-echo`) names
+/// its dependencies relative to its own directory.
+fn resolve(from: &str, rel: &str) -> String {
+    let mut parts: Vec<&str> = from.split('/').collect();
+    for part in rel.split('/') {
+        match part {
+            ".." => {
+                parts
+                    .pop()
+                    .unwrap_or_else(|| panic!("{from}: {rel} leaves the repository"));
+            }
+            "." | "" => {}
+            p => parts.push(p),
+        }
+    }
+    parts.join("/")
+}
+
+/// The crates the crate in `crates/<name>` links by path (`[dependencies]` and target
+/// dependencies, not dev or build), as directories under `crates/`.
 fn path_deps(name: &str) -> Vec<String> {
     let toml = std::fs::read_to_string(repo().join("crates").join(name).join("Cargo.toml"))
         .unwrap_or_else(|e| panic!("{name}/Cargo.toml: {e}"));
@@ -48,9 +68,9 @@ fn path_deps(name: &str) -> Vec<String> {
                 || (line.starts_with("[target.") && line.ends_with(".dependencies]"));
             continue;
         }
-        if let (true, Some(at)) = (linked, line.find("path = \"../")) {
-            let rest = &line[at + "path = \"../".len()..];
-            out.push(rest[..rest.find('"').unwrap()].to_string());
+        if let (true, Some(at)) = (linked, line.find("path = \"")) {
+            let rest = &line[at + "path = \"".len()..];
+            out.push(resolve(name, &rest[..rest.find('"').unwrap()]));
         }
     }
     out
@@ -66,6 +86,65 @@ fn worker_crates() -> BTreeSet<String> {
         }
     }
     seen
+}
+
+#[test]
+fn path_dependencies_resolve_from_each_crate() {
+    assert_eq!(resolve("fin-workers", "../fin-jobs"), "fin-jobs");
+    assert_eq!(
+        resolve(
+            "fin-plugin-test/fixtures/codec-echo",
+            "../../../fin-plugin-sdk"
+        ),
+        "fin-plugin-sdk"
+    );
+    let crates = worker_crates();
+    for c in [
+        "fin-plugin-api",
+        "fin-plugin-test/fixtures/codec-echo",
+        "fin-plugin-sdk",
+    ] {
+        assert!(crates.contains(c), "{c}: {crates:?}");
+    }
+}
+
+/// Crates the worker links for one module only, scanned in that module alone. The worker uses
+/// `fin-plugin-api` for the codec protocol (`media/codec_plugin`, plan 8H Task 28): its
+/// manifest, UI and command validators never run in a worker, and a codec helper's own error
+/// code reaches a job only inside `HELPER_FAILED {helper, code}`.
+/// [`the_worker_uses_only_the_scanned_part_of_a_partial_crate`] keeps that true.
+const PARTIAL: [(&str, &[&str]); 1] = [("fin-plugin-api", &["src/protocol/codec.rs"])];
+
+/// What the worker may name of a [`PARTIAL`] crate: the scanned module, and plain types whose
+/// sources hold no code (`PluginError`, the reply's error shape; `CodecSession`, re-exported
+/// from the codec module).
+const PARTIAL_USES: [&str; 3] = [
+    "fin_plugin_api::protocol::codec",
+    "fin_plugin_api::protocol::PluginError",
+    "fin_plugin_api::protocol::CodecSession",
+];
+
+#[test]
+fn the_worker_uses_only_the_scanned_part_of_a_partial_crate() {
+    let mut files = Vec::new();
+    sources(&repo().join("crates/fin-workers/src"), &mut files);
+    let mut seen = 0;
+    for f in files {
+        let text = std::fs::read_to_string(&f).unwrap();
+        for (at, _) in text.match_indices("fin_plugin_api::") {
+            let line = text[at..].lines().next().unwrap_or("");
+            assert!(
+                PARTIAL_USES.iter().any(|u| line.starts_with(u)),
+                "{}: `{line}` uses more of fin-plugin-api than job_codes scans (PARTIAL)",
+                f.display()
+            );
+            seen += 1;
+        }
+    }
+    assert!(
+        seen > 0,
+        "the worker no longer uses fin-plugin-api: drop it from PARTIAL"
+    );
 }
 
 fn is_test(path: &Path) -> bool {
@@ -127,7 +206,13 @@ fn job_codes() -> BTreeMap<String, String> {
     let root = repo();
     let mut dirs: Vec<PathBuf> = worker_crates()
         .iter()
-        .map(|c| root.join("crates").join(c).join("src"))
+        .flat_map(|c| match PARTIAL.iter().find(|(name, _)| name == c) {
+            Some((_, parts)) => parts
+                .iter()
+                .map(|p| root.join("crates").join(c).join(p))
+                .collect(),
+            None => vec![root.join("crates").join(c).join("src")],
+        })
         .collect();
     dirs.extend(HOST.iter().map(|d| root.join(d)));
     let mut files = Vec::new();
