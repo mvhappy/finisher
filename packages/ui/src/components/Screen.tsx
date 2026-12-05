@@ -49,6 +49,8 @@ export function Screen({
 }: ScreenProps) {
   const frame: CSSProperties = { aspectRatio: RATIO[aspect], ...style };
   const empty = src === undefined && poster === undefined;
+  // A slate is a picture by its name; with none it is decoration.
+  const name = label ?? slate;
   return (
     <div
       className={cn("relative isolate overflow-hidden rounded-screen bg-screen text-ink", className)}
@@ -70,7 +72,7 @@ export function Screen({
       ) : poster !== undefined ? (
         <img className="absolute inset-0 size-full object-cover" src={poster} alt={label ?? ""} loading="lazy" decoding="async" />
       ) : (
-        <div className="absolute inset-0 grid place-items-center" role="img" aria-label={label ?? slate ?? "Video placeholder"}>
+        <div className="absolute inset-0 grid place-items-center" role={name === undefined ? "presentation" : "img"} aria-label={name}>
           <div
             aria-hidden="true"
             className="absolute inset-0"
