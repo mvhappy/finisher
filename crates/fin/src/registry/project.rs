@@ -193,8 +193,8 @@ pub const COMMANDS: &[Command] = &[
         105,
         "project.set",
         "project",
-        "<contentLanguage> (<value>|--reset)",
-        "set a project setting: contentLanguage, the language of its speech and captions (BCP 47)",
+        "<path> (<value>|--reset)",
+        "set a project setting by its path: contentLanguage, the language of its speech and captions (BCP 47)",
         || {
             one_of(
                 schema_of::<project_set::SetArgs>("project.set"),

@@ -449,3 +449,17 @@ fn project_set_sets_and_resets_the_content_language() {
     );
     refused(&["project", "set", "contentLanguage"], 2, "USAGE", "");
 }
+
+/// The synopsis names the argument as the other setters' do (`<path>`): `<contentLanguage>`
+/// read as the place of the language itself.
+#[test]
+fn project_set_synopsis_names_the_path_argument() {
+    let help = run(&["help", "project"]);
+    assert_eq!(help.code, 0, "{}", help.stdout);
+    let commands = help.json["commands"].as_array().unwrap();
+    let set = commands
+        .iter()
+        .find(|c| c["name"] == "project.set")
+        .expect("project.set is listed");
+    assert_eq!(set["synopsis"], "fin project set <path> (<value>|--reset)");
+}
