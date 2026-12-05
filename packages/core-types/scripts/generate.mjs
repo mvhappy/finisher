@@ -109,6 +109,10 @@ const ROOTS = [
   "PluginUiRenderResult",
   // 8K Task 9: `plugin.ui.subscribe`'s items (`contracts/plugin-ui.ts`; fin-plugin-api).
   "PluginUiStreamItem",
+  // 8K Task 10: `plugin.ui.actions`', `plugin.ui.card`'s and `plugin.ui.edit.list`'s answers.
+  "PluginUiActions",
+  "PluginUiCard",
+  "PluginUiEditList",
 ];
 // Stored types (the output conventions' `STORED_DEFS`, #740): passed through, never re-typed.
 // `UiContributions` (8K Task 7, `plugin.ui.contributions`' `ui`): a manifest's `contributes.ui`

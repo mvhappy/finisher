@@ -6,9 +6,14 @@ use std::thread;
 
 use super::*;
 
+/// The VM check is waited for a fixed 8 s (twice the gate encoder's own 4 s deadline), not the
+/// encoder's scaled deadline: neither the QoS scale nor `FIN_TEST_HANG_SCALE` stretches it
+/// (`tests/hang_scale.rs` checks that with a scale registered).
 #[test]
-fn the_check_is_bounded_by_the_proxy_hang_deadline() {
+fn the_check_is_bounded_by_a_fixed_deadline() {
     assert_eq!(check_config().hang_deadline(), Duration::from_secs(4));
+    assert_eq!(vm_check_deadline(), Duration::from_secs(8));
+    assert_eq!(vm_check_deadline(), check_config().hang_deadline() * 2);
 }
 
 /// Asks `gate` with a check that answers `answer`: the ask's answer and whether it checked.
