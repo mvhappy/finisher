@@ -7,11 +7,11 @@
 - Trace (#1107 comments 22461/22472, raw lines re-read): 188110 sends one single-pid SIGKILL (kill(pid) path) to node 188400 (not in the group), then ~8 ms later a pgrp walk of group 3589160 (vitest main, the leader). So a kill(0, 9) or kill(-<vitest main pid>, 9) from a node process in the group.
 - Ruled out by reading: the JS group kills (launch.ts, fin-tool killTree, login-path; all on detached children), provider-pid sweep (live session rows only), marked-sweep (pid > 1, single kills), jobhost kill_pgid (pgid > 1), vitest (no group kill), Effect spawner (kills -child.pid only).
 - The 5 dead land runs all had test/jobs/* files running at death (jobs/kill.test.ts SIGKILLs a non-detached node engine child: fits the first event).
-- Detectors (local archive/p3b-1107: LD_PRELOAD killshim.c + kill-guard.mjs via NODE_OPTIONS --import) refuse and log kill(0|-1|-own pgrp). 3 full vitest runs under them run on pc-worker (orch: not t3code) via a Sonnet child, worktree p3b-1107-runs, target ~/.cache/fin-targets/p3b-1107-runs there.
+- Detectors (git-ignored archive/p3b-1107: LD_PRELOAD killshim.c + kill-guard.mjs via NODE_OPTIONS --import) refuse and log kill(0|-1|-own pgrp). 3 full vitest runs under them run on the second build host via a Sonnet child (worktree p3b-1107-runs and its own target dir).
 
 ## Next step
 1. Read the child's kill.log; write a test reproducing the culprit; fix; Opus review (sandbox kill paths); land --task 1107.
-2. Remove the pc-worker worktree p3b-1107-runs and its target dir afterwards.
+2. Remove the p3b-1107-runs worktree and its target dir afterwards.
 
 ## Blockers / questions
 - None.
