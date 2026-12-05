@@ -1,7 +1,7 @@
 // The customise handlers over real layer files (sub-project 9 Task 46): a server-data folder, two
 // indexed projects, the real layer sources and the real layer writer, with the path worker's own
-// read and write called in this thread. No pack is installed. A test file that uses it mocks
-// `@finisher/fin-node` first (`settings-write.ts` reaches the native module through `config.ts`).
+// read and write called in this thread. No pack is installed. The native module is the real one:
+// a language tag is checked by fin-core's grammar through it (`customise/inline.ts`).
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

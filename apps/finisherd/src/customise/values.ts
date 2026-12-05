@@ -6,7 +6,8 @@
 //   and for a `managed` lock: refs by its grammar (`refs.ts`, ASCII only, so no lone surrogate),
 //   ref lists each once, a provider's qualified contribution id, or exactly `{provider, model}`
 //   for generation with a non-empty model that holds no lone surrogate; an inline value (a
-//   personal key's, sub-project 9 Task 46) by its kind and depth (`inline.ts`).
+//   personal key's, sub-project 9 Task 46) by its kind and depth (`inline.ts`, which asks
+//   fin-core's language grammar through the native module).
 // - **A plugin's own setting** is checked against its declaration at every layer, as fin-plugin-api
 //   checks its default (`validate/customise.rs` `default_ok`, which has no binding here): `bool`;
 //   `int` a safe integer, `number` a finite one, each within `min`/`max`; `string` at most

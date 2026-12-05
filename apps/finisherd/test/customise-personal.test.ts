@@ -8,15 +8,11 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync
 import { join } from "node:path";
 import { type FinError, inlineValueBytes, type Principal, ruleOf, SCOPES } from "@finisher/contracts";
 import { Effect } from "effect";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { PolicyRule } from "../src/chain/policy.ts";
 import type { Audit, AuditInput } from "../src/control/audit.ts";
 import type { ControlStore } from "../src/control/db.ts";
 import type { CustomiseRig } from "./support/customise-rig.ts";
-
-// `settings-write.ts` reaches the native module through `config.ts`; nothing here calls into it.
-// `kindNames` is read when `diagnostics.ts` loads.
-vi.mock("@finisher/fin-node", () => ({ kindNames: () => [] }));
 
 const { DeviceStore } = await import("../src/auth/devices.ts");
 const { authorize } = await import("../src/chain/authorize.ts");
