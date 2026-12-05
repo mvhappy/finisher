@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { defaultScopes } from "./auth.ts";
 import { CUSTOMISE_GET_KEYS_MAX, CustomiseGetPayload, CustomiseNamesPayload, CustomiseSetPayload, CustomiseSetSuccess } from "./customise.ts";
 import { FinRpcs } from "./rpc.ts";
-import { needsConfirmation, requiredScopes, ruleOf, WRITE_RPCS } from "./scope-checks.ts";
+import { mayCall, needsConfirmation, requiredScopes, ruleOf, WRITE_RPCS } from "./scope-checks.ts";
 import { HUMAN_ONLY } from "./scopes.ts";
 
 const ok = (s: Schema.Top, v: unknown) => Schema.decodeUnknownExit(s as Schema.Codec<unknown>)(v)._tag === "Success";
@@ -29,6 +29,36 @@ describe("customise rules", () => {
     for (const tag of ["customise.get", "customise.names", "customise.set"] as const) expect(WRITE_RPCS.has(tag), tag).toBe(false);
     const rpc = FinRpcs.requests.get("customise.set") as unknown as { payloadSchema: { fields?: Record<string, unknown> } };
     expect(Object.keys(rpc.payloadSchema.fields ?? {})).toContain("challenge");
+  });
+});
+
+// Personal keys (sub-project 9 Task 46, plan decision P6).
+describe("customise.set: the personal payload", () => {
+  const personal = (p: Record<string, unknown>) => ruleOf("customise.set").personal?.(p as never) === true;
+
+  it("is a key the kernel table marks personal, at the user layer, and nothing else", () => {
+    expect(personal({ layer: "user", key: "ui.arrangements", value: {} })).toBe(true);
+    expect(personal({ layer: "user", key: "ui.locale", value: null })).toBe(true);
+    for (const layer of ["server", "local", "project", "folder"]) expect(personal({ layer, projectId: "p", key: "ui.locale", value: "de" }), layer).toBe(false);
+    for (const key of ["ui.theme", "ui.keymap", "profiles.active", "defaults.provider.matte", "ui.locale.x", "ui.localeX", "@acme/brand:ui.locale", "names.theme.locale", "__proto__", "toString"]) {
+      expect(personal({ layer: "user", key, value: null }), key).toBe(false);
+    }
+  });
+
+  it("names the same scopes as every other set: the rule waives them, the payload asks for no fewer", () => {
+    expect(requiredScopes("customise.set", { layer: "user", key: "ui.locale", value: "de" })).toEqual(["settings.admin"]);
+  });
+
+  it("mayCall says a person's device may send it without settings.admin, and no one else", () => {
+    const scopes = ["project.read", "server.read"] as const;
+    const device = { kind: "device", human: true, subject: "owner", scopes } as const;
+    const payload = { layer: "user", key: "ui.locale", value: "de" };
+    expect(mayCall(device, "customise.set", payload)).toBe(true);
+    expect(mayCall(device, "customise.set", { ...payload, key: "ui.theme" })).toBe(false);
+    expect(mayCall(device, "customise.set", { ...payload, layer: "server" })).toBe(false);
+    expect(mayCall({ kind: "device", human: true, scopes }, "customise.set", payload)).toBe(false);
+    expect(mayCall({ kind: "console", human: true, subject: "owner", scopes }, "customise.set", payload)).toBe(false);
+    for (const kind of ["agent", "mcp", "plugin", "local"] as const) expect(mayCall({ kind, human: false, scopes: defaultScopes("console") }, "customise.set", payload), kind).toBe(false);
   });
 });
 

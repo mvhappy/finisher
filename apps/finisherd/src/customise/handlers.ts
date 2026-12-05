@@ -18,7 +18,11 @@
 //   which mirrors the built-ins beside them (a `pnpm regen` emitter, as `customise-keys.mjs`).
 // - **Writes are a person's.** The chain refuses `settings.admin` to anyone else (human-only); the
 //   handler refuses a caller with no person present again (`SCOPE_DENIED {reason: humanOnly}`)
-//   before it reads anything. Each write is audited `customise.set {layer, key, projectId?}`, with the value only
+//   before it reads anything. One narrower rule (sub-project 9 plan decision P6): the chain waives
+//   `settings.admin` for a personal key at the `user` layer sent by a person's own device
+//   (`chain/authorize.ts` `waivedScopes`, `principal.ts` `personsOwnDevice`); the handler's own
+//   check stands for it too, and `set-check.ts` keeps a personal key in the `user` layer and under
+//   its cap. Each write is audited `customise.set {layer, key, projectId?}`, with the value only
 //   for an unguarded key whose value is a boolean, a number or a ref, never a free string.
 // - **Pins** (Task 13): a write of `profiles.active` or `ui.keymap` calls `pinned`, the hook
 //   point where the profiles' and keymap's content hashes will be recorded.

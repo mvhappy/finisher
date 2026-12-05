@@ -32,6 +32,12 @@ export const isLocalCli = (p: Kinded): boolean => p.kind === "local";
 export const isConsole = (p: Kinded): boolean => p.kind === "console";
 /** A paired device (the app). */
 export const isDevice = (p: Kinded): boolean => p.kind === "device";
+/**
+ * A person's own device (sub-project 9 plan decision P6): a paired device whose principal is a
+ * person's (it carries a subject). The server also asks that the person is present
+ * (`apps/finisherd/src/principal.ts` `personsOwnDevice`).
+ */
+export const isPersonsDevice = (p: Kinded & Subjected): boolean => isDevice(p) && isPerson(p);
 /** An agent session's own credential. */
 export const isAgentSession = (p: Kinded): boolean => p.kind === "agent";
 /** Acts for an agent: a session's credential, or an MCP client's (confined to its project). */
