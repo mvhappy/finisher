@@ -17,6 +17,9 @@ describe("processGone", () => {
     expect(processGoneWith(LIVE, () => stat("R"), "linux")).toBe(false);
     // The entry vanished between the two calls, but `kill` still finds the process.
     expect(processGoneWith(LIVE, readError("ENOENT"), "linux")).toBe(false);
+    // The read found no task behind the open entry (ESRCH, a process released meanwhile): again
+    // `kill` decides. Thrown, it ended kill.test.ts's wait at once ("still alive 0 ms after the kill").
+    expect(processGoneWith(LIVE, readError("ESRCH"), "linux")).toBe(false);
   });
 
   test("an unreadable stat is never read as gone: it throws", () => {
