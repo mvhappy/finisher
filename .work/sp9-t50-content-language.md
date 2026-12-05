@@ -7,7 +7,7 @@ A project's content language: model field, `project.setContentLanguage`, `fin pr
 In review (fix round 1 done; the lead lands it).
 
 ## Next step: at merge, one of three cases
-`P` in the patterns is `crates/fin-core/src/model crates/fin-core/src/upgrade crates/fin-core/src/ops crates/fin-core/tests crates/fin-plugin-api crates/fin-plugin-sdk apps/finisherd/src/analysis packages/preview/harness docs/specs`, and `X` (fixtures left out) is `-g '!**/fixtures/**' -g '!**/eval_corpus/**' -g '!**/upgrade_golden/**' -g '!harness/specs/**'`: paste both in.
+`P` in the patterns is `crates/fin-core/src/model crates/fin-core/src/upgrade crates/fin-core/src/ops crates/fin-core/tests crates/fin-plugin-api crates/fin-plugin-sdk apps/finisherd/src/analysis packages/preview/harness docs/specs`, and `X` (fixtures left out) is `-g '!**/fixtures/**' -g '!**/eval_corpus/**' -g '!**/upgrade_golden/**' -g '!**/harness/specs/**'`: paste both in.
 1. Integration advanced, still at schema 14: set `third_party/skew-client.json` `commit` to the last schema-14 commit on integration's first-parent chain; run `FIN_SKEW_PIN_MAINLINE=1 node scripts/check-skew-pin.mjs`.
 2. Another lane took 15: this step becomes 16 (`from` 15).
    - The number, in code and prose (15, and the synthetic step's 16): `rg -nw '15|16' P X | rg -i 'schema|version|→|real|step|floor|Some\(|json!|\b1[56]"?: |\bat 1[456]\b'`. Hits that mean something else (a decision, a task, a duration) stay.
@@ -21,6 +21,7 @@ In review (fix round 1 done; the lead lands it).
 - After any case: `node scripts/check-golden-schema.mjs --base <integration>`, `check-generated-types`, `check-skew-pin`, `check-skew-features`, `check-registry`, `check-registries`, `check-handbook`, and the Playwright skew rows.
 
 ## Blockers/questions
+- For a consumer of change reports (anything that switches on `EntityKind`): kind `project` needs its arm or key; its `id` is a member's key (`contentLanguage`), never an entity id to look up (it means: re-read the project's own part); the change is always `updated` with `path` equal to `id` and no `track`, also from or to unset; key on `(kind, id)`, since a later project setting reuses the kind; a pending local op gives the same entry; a client one schema behind never receives it.
 - The op refuses `und` in any case; `und-Latn` and the like are held as written (the server reads only the exact `und` as "none asked"). Owner's call whether they are refused too.
 
 ## Last verification
