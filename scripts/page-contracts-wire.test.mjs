@@ -22,7 +22,7 @@ import { strictStruct } from "../packages/contracts/src/strict.ts";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 // effect is the contracts' dependency, not the root's: the same module the generator and the server load.
 const contracts = createRequire(join(ROOT, "packages/contracts/package.json"));
-const { Effect, Exit, Schema: S } = contracts("effect");
+const { Exit, Schema: S } = contracts("effect");
 const { Rpc, RpcSerialization } = contracts("effect/rpc");
 
 /** The transport's codec for `schema`. */
@@ -81,7 +81,6 @@ const RECEIVED = [
   { name: "a required member that may be undefined", schema: S.Struct({ a: S.UndefinedOr(S.String) }), value: { a: undefined }, carries: '{"a":null}' },
   { name: "a member that may be null or undefined", schema: S.Struct({ a: S.NullishOr(S.String) }), value: { a: undefined }, carries: '{"a":null}' },
   { name: "an optional member that may be null", schema: S.Struct({ a: S.optional(S.NullOr(S.String)) }), value: { a: undefined }, carries: '{"a":null}' },
-  { name: "an optional member with a decoding default", schema: S.Struct({ a: S.String.pipe(S.withDecodingDefault(Effect.succeed("d"))) }), value: { a: "x" }, carries: '{"a":"x"}' },
   { name: "a union with undefined in it", schema: S.Union([S.String, S.Undefined, S.Number.check(S.isInt())]), value: undefined, carries: "null" },
   { name: "an optional tuple element set to undefined", schema: S.Tuple([S.String, S.optional(S.Number.check(S.isInt()))]), value: ["a", undefined], carries: '["a",null]' },
   { name: "a tuple of nothing", schema: S.Struct({ none: S.Tuple([]) }), value: { none: [] }, carries: '{"none":[]}' },
@@ -109,8 +108,9 @@ for (const [i, row] of RECEIVED.entries()) {
   });
 }
 
-test("the compiler is really asked: Effect's Encoded type of an optional member does not admit the null the codec sends", () => {
-  const [errors] = compile([{ type: "{ readonly a?: string | undefined }", value: sent(S.Struct({ a: S.optional(S.String) }), { a: undefined }) }]);
+test("the type of what the page sends does not admit the line the codec sends for the same schema: an optional member's null", () => {
+  const schema = S.Struct({ a: S.optional(S.String) });
+  const [errors] = compile([{ type: typeOf(schema, "fixture.rpc payload", { sent: true }), value: sent(schema, { a: undefined }) }]);
   assert.deepEqual(errors, ["TS2322: Type 'null' is not assignable to type 'string | undefined'."]);
 });
 
@@ -125,6 +125,7 @@ const SENT = [
   { name: "a list element that may be undefined is sent as null", schema: S.Array(S.UndefinedOr(S.String)), value: [null, "x"], line: '[null,"x"]', read: [undefined, "x"] },
   // A struct that refuses other keys reads any value unchanged: no codec rule runs inside it, and JSON leaves the undefined member out.
   { name: "a strict struct's optional member the page sets to undefined", schema: strictStruct({ a: S.optional(S.String), b: S.String }), value: { a: undefined, b: "x" }, line: '{"b":"x"}', read: { b: "x" } },
+  { name: "a required member that takes anything is sent as any JSON, null too", schema: S.Struct({ a: S.Unknown, b: S.Unknown }), value: { a: null, b: { c: [1] } }, line: '{"a":null,"b":{"c":[1]}}', read: { a: null, b: { c: [1] } } },
   { name: "a bigint is sent as its digits", schema: S.Struct({ n: S.BigInt }), value: { n: "12" }, line: '{"n":"12"}', read: { n: 12n } },
 ].map((row) => typed(row, "fixture.rpc payload", { sent: true }));
 
@@ -141,5 +142,12 @@ for (const [i, row] of SENT.entries()) {
 test("a payload's required member is not typed as undefined: the server refuses the key JSON leaves out", () => {
   const schema = S.Struct({ a: S.UndefinedOr(S.String) });
   assert.equal(typeOf(schema, "fixture.rpc payload", { sent: true }), "{\n  readonly a: string | null;\n}");
+  assert.throws(() => read(schema, { a: undefined }), /Missing key/);
+});
+
+test("a payload's required member that takes anything is not typed as undefined either: the server refuses the key JSON leaves out", () => {
+  const schema = S.Struct({ a: S.Unknown });
+  const [errors] = compile([{ type: typeOf(schema, "fixture.rpc payload", { sent: true }), value: "{ a: undefined }" }]);
+  assert.deepEqual(errors, ["TS2322: Type 'undefined' is not assignable to type '{} | null'."]);
   assert.throws(() => read(schema, { a: undefined }), /Missing key/);
 });

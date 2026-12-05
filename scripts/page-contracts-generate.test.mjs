@@ -16,7 +16,7 @@ import { strictStruct } from "../packages/contracts/src/strict.ts";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 // effect is the contracts' dependency, not the root's: the same module the generator loads.
 const contracts = createRequire(join(ROOT, "packages/contracts/package.json"));
-const { Schema, SchemaTransformation } = contracts("effect");
+const { Effect, Schema, SchemaTransformation } = contracts("effect");
 const { RpcSchema } = contracts("effect/rpc");
 
 const S = Schema;
@@ -59,6 +59,14 @@ test("what the page sends keeps undefined where JSON leaves the key out: an opti
   assert.equal(typeOf(S.Record(S.String, S.UndefinedOr(S.Number)), "x", sent), lines("{", "  readonly [key: string]: number | undefined;", "}"));
   // Under the optional member, a list's element and a required member are null again.
   assert.equal(typeOf(S.Struct({ o: S.optional(S.Struct({ r: S.UndefinedOr(S.String), l: S.Array(S.UndefinedOr(S.String)) })) }), "x", sent), lines("{", "  readonly o?: | {", "      readonly r: string | null;", "      readonly l: ReadonlyArray<string | null>;", "    }", "  | undefined;", "}"));
+});
+
+test("a payload's required member that takes anything is anything but undefined, which JSON would leave out; elsewhere it stays unknown", () => {
+  const schema = S.Struct({ v: S.Unknown, o: S.optionalKey(S.Unknown), l: S.Array(S.Unknown), r: S.Record(S.String, S.Unknown), u: S.Union([S.String, S.Unknown]) });
+  const sent = lines("{", "  readonly v: {} | null;", "  readonly o?: unknown;", "  readonly l: ReadonlyArray<unknown>;", "  readonly r: {", "    readonly [key: string]: unknown;", "  };", "  readonly u: string | {} | null;", "}");
+  assert.equal(typeOf(schema, "fixture.rpc payload", { sent: true }), sent);
+  assert.equal(typeOf(S.Struct({ v: S.Unknown })), lines("{", "  readonly v: unknown;", "}"));
+  assert.equal(typeOf(strictStruct({ v: S.Unknown }), "fixture.rpc payload", { sent: true }), lines("{", "  readonly v: {} | null;", "}"));
 });
 
 test("a struct that refuses other keys (strictStruct) is sent as its struct, alone and as a union's member", () => {
@@ -216,6 +224,16 @@ test("inside a struct that refuses other keys, an undefined that JSON cannot lea
   const where = "undefined where JSON cannot leave it out, in a struct that refuses other keys at x";
   assert.throws(() => typeOf(strictStruct({ a: S.UndefinedOr(S.String) }), "x", { sent: true }), { message: `PAGE_TYPE_UNSUPPORTED ${where}.a|1` });
   assert.throws(() => typeOf(strictStruct({ l: S.Array(S.UndefinedOr(S.String)) }), "x", { sent: true }), { message: `PAGE_TYPE_UNSUPPORTED ${where}.l[]|1` });
+});
+
+test("a member with a decoding default is refused: its type would say a null no value sent holds", () => {
+  const schema = S.Struct({ a: S.String.pipe(S.withDecodingDefault(Effect.succeed("d"))) });
+  refused(schema, "a member with a decoding default at fixture.rpc payload.a");
+  assert.throws(() => typeOf(schema, "fixture.rpc payload", { sent: true }), { message: "PAGE_TYPE_UNSUPPORTED a member with a decoding default at fixture.rpc payload.a" });
+});
+
+test("a redacted value is refused: a secret gets no page type", () => {
+  refused(S.Struct({ token: S.Redacted(S.String) }), "a redacted value (Redacted) at fixture.rpc payload.token");
 });
 
 test("a recursive schema is refused, not followed for ever", () => {

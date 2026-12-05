@@ -12,6 +12,8 @@
 // `undefined`, also in an optional member, whose key may be absent as well. What the page sends
 // (a payload, `sent`) keeps `undefined` where JSON leaves the key out and the server accepts it
 // absent: an optional member and a record's value. Anywhere else a payload says `null` too.
+// A payload's required member that takes anything (`Schema.Unknown`) is written `{} | null`,
+// anything but `undefined`: JSON would leave the key out and the server refuses it missing.
 //
 // A number is written `number`. The codec sends a number no check holds finite as
 // `"NaN" | "Infinity" | "-Infinity"` when it is not; that is the server contract's to close (#1246).
@@ -34,7 +36,9 @@
 // cannot leave out has no text the server reads, and is refused.
 //
 // What has no JSON form, or no finite text, is refused by name and place and never approximated:
-// PAGE_TYPE_UNSUPPORTED <what> at <where>.
+// PAGE_TYPE_UNSUPPORTED <what> at <where>. Two things that have a form are refused too: a member
+// with a decoding default, whose encoded side says a `null` no value sent holds (the contract has
+// none), and a redacted value, since a secret gets no page type by default.
 import { Schema, SchemaTransformation } from "effect";
 import { KEPT_TYPED } from "../../src/kept.ts";
 
@@ -51,6 +55,8 @@ const nest = (text) => text.replaceAll("\n", "\n  ");
 const NUMBER_TO_JSON = Schema.toCodecJson(Schema.Number).ast.encoding.at(-1).transformation;
 /** The link that changes no value: what `strictStruct` reads any value through. */
 const UNCHANGED = SchemaTransformation.passthrough();
+/** How a redacted value's declaration names itself. */
+const REDACTED = "effect/schema/Redacted";
 /** Whether `ast` is the codec's "any JSON value", where it sends what it is given. */
 const isJson = (ast) => ast._tag === "Declaration" && ast.annotations?.representation?.id === "effect/schema/Json";
 
@@ -97,7 +103,10 @@ function objects(ast, where, options) {
     if (typeof name === "symbol") refuse("a member named by a symbol", where);
     const key = IDENTIFIER.test(String(name)) ? String(name) : JSON.stringify(String(name));
     const leftOut = optional(type, options);
-    return `  readonly ${key}${leftOut ? "?" : ""}: ${nest(emit(type, `${where}.${String(name)}`, options, options.kept || (options.sent && leftOut)))};`;
+    // Required as decoded and optional on the wire: only a default fills it in.
+    if (!options.kept && leftOut && type.context?.isOptional !== true) refuse("a member with a decoding default", `${where}.${String(name)}`);
+    const required = options.sent && !options.kept && !leftOut;
+    return `  readonly ${key}${leftOut ? "?" : ""}: ${nest(emit(type, `${where}.${String(name)}`, options, options.kept || (options.sent && leftOut), false, required))};`;
   });
   const parts = members.length > 0 ? [`{\n${members.join("\n")}\n}`] : [];
   for (const { parameter, type } of ast.indexSignatures) {
@@ -116,8 +125,8 @@ function arrays(ast, where, options) {
   return `readonly [${elements.join(", ")}]`;
 }
 
-function union(ast, where, options, absent, tight) {
-  const members = [...new Set(ast.types.map((t, i) => emit(t, `${where}|${i}`, options, absent, true)))];
+function union(ast, where, options, absent, tight, required) {
+  const members = [...new Set(ast.types.map((t, i) => emit(t, `${where}|${i}`, options, absent, true, required)))];
   if (members.length === 0) return "never";
   if (members.length === 1) return members[0];
   const text = members.some((m) => m.includes("\n")) ? members.map((m) => `| ${nest(m)}`).join("\n") : members.join(" | ");
@@ -129,15 +138,18 @@ function union(ast, where, options, absent, tight) {
  * out (the member of a payload or of a kept value that may be missing), so it stays `undefined`;
  * anywhere else the wire has `null` for it. `tight`: the place binds tighter than `|` (a tuple's
  * element, a union's member), so a union there is written in parentheses, whatever node it is
- * reached through.
+ * reached through. `required`: a payload's member whose key must be there, so "anything" is
+ * anything but `undefined`.
  */
-function emit(ast, where, options, absent = false, tight = false) {
+function emit(ast, where, options, absent = false, tight = false, required = false) {
+  const anything = required ? "{} | null" : "unknown";
   const link = options.kept ? undefined : ast.encoding?.at(-1);
   if (link !== undefined) {
     // The codec's own links, read on the node they hang on.
     if (ast._tag === "Undefined" && link.to._tag === "Null") return absent ? "undefined" : "null";
     if (ast._tag === "Number" && link.transformation === NUMBER_TO_JSON) return "number";
-    if (ast._tag === "Unknown" && isJson(link.to)) return "unknown";
+    if (ast._tag === "Unknown" && isJson(link.to)) return anything;
+    if (ast._tag === "Declaration" && ast.annotations?.representation?.id === REDACTED) refuse("a redacted value (Redacted)", where);
     if (ast._tag === "Declaration" && isJson(link.to)) refuse("a declared type with no encoding", where);
     if (ast._tag === "ObjectKeyword") refuse("ObjectKeyword", where);
     // A struct read unchanged from any value: the wire carries the struct itself, with no codec rule inside.
@@ -145,7 +157,7 @@ function emit(ast, where, options, absent = false, tight = false) {
       if (!options.sent) refuse("a struct that refuses other keys (strictStruct) in what the page receives", where);
       return objects(ast, where, { ...options, strict: true });
     }
-    return emit(link.to, where, options, absent, tight);
+    return emit(link.to, where, options, absent, tight, required);
   }
   // Under a kept value no encoding is followed, but a stored record is one by its encoding, and keeps its name.
   if (options.kept && ast.encoding !== undefined) {
@@ -167,7 +179,7 @@ function emit(ast, where, options, absent = false, tight = false) {
     case "Never":
       return "never";
     case "Unknown":
-      return "unknown";
+      return anything;
     case "Any": {
       const typed = keptTyped(ast);
       if (typed === undefined) return "unknown";
@@ -182,7 +194,7 @@ function emit(ast, where, options, absent = false, tight = false) {
     case "Arrays":
       return arrays(ast, where, options);
     case "Union":
-      return union(ast, where, options, absent, tight);
+      return union(ast, where, options, absent, tight, required);
     case "Declaration":
       return refuse("a declared type with no encoding", where);
     case "Suspend":

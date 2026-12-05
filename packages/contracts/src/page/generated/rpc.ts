@@ -369,7 +369,7 @@ export interface RpcPayloads {
     readonly layer: "server" | "user" | "local" | "project" | "folder";
     readonly projectId?: string;
     readonly key: string;
-    readonly value: unknown;
+    readonly value: {} | null;
     readonly challenge?: string | undefined;
   };
   "auth.pair.offer": {
@@ -416,7 +416,7 @@ export interface RpcPayloads {
   };
   "settings.write": {
     readonly path: "server.remote" | "server.projectRoots" | "server.origins" | "server.loopback" | "server.ingest";
-    readonly value: unknown;
+    readonly value: {} | null;
     readonly challenge?: string | undefined;
   };
   "diagnostics.status": Record<string, never>;
@@ -429,7 +429,7 @@ export interface RpcPayloads {
     readonly store?: ("diagnostics" | "journal" | "agentTraces") | undefined;
   };
   "diagnostics.purge": {
-    readonly selector: unknown;
+    readonly selector: {} | null;
     readonly challenge?: string | undefined;
   };
   "diagnostics.project": {
@@ -451,7 +451,7 @@ export interface RpcPayloads {
         readonly txId?: string | undefined;
       }
     | undefined;
-    readonly payload: unknown;
+    readonly payload: {} | null;
   };
   "branch.create": {
     readonly projectId: string;
@@ -582,7 +582,7 @@ export interface RpcPayloads {
   };
   "jobs.submit": {
     readonly kind: string;
-    readonly params: unknown;
+    readonly params: {} | null;
     readonly priority?: ("interactive" | "normal" | "background") | undefined;
     readonly idemKey?: string | undefined;
     readonly project?: string | undefined;
@@ -823,7 +823,7 @@ export interface RpcPayloads {
     readonly projectId: string;
     readonly asset: string;
     readonly branch?: string | undefined;
-    readonly sample: unknown;
+    readonly sample: {} | null;
     readonly maxSide?: number | undefined;
     readonly format?: ("rgb8" | "gray8") | undefined;
     readonly range?: | {
@@ -1283,7 +1283,7 @@ export interface RpcPayloads {
   };
   "tx.commit": {
     readonly projectId: string;
-    readonly tx: unknown;
+    readonly tx: {} | null;
     readonly generation: {
       readonly incarnation: string;
       readonly n: number;
