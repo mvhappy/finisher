@@ -294,7 +294,7 @@ pub(super) fn workflow_diff(
 }
 
 /// The installed version's workflows by name (canonical JSON). The installed manifest must pass
-/// every install check that depends on the manifest alone ([`fin_plugin_api::check_manifest`]:
+/// install's checks that run without the package's files ([`fin_plugin_api::check_manifest`]:
 /// the byte cap, UTF-8, the full [`Manifest`] type, `manifestVersion` 1, identity, kind,
 /// permissions, contributions, workflows, …), the same code install runs, and name the same
 /// plugin. Anything else is `Err` (unknown), never an empty set: a manifest install refuses,

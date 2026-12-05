@@ -27,8 +27,9 @@
 //!   source-dependent licence site.
 //!
 //! [`check_manifest`] runs the same stages without the package's files, the host or the source:
-//! each check that consults one of them is skipped, so what it refuses install refuses
-//! anywhere (the registry reads an installed manifest through it).
+//! each check that consults one of them is skipped (with the rest of a stage that needs the
+//! files), so what it refuses install refuses anywhere (the registry reads an installed
+//! manifest through it).
 //!
 //! The parse stops at the first structural error (serde), unless the manifest's own `hostApi`
 //! and `requires`, read leniently, say this host cannot use it (`PLUGIN_HOST_API`, #742); the
@@ -226,10 +227,12 @@ pub fn validate(
     run(manifest_json, Some(Host { files, ctx }))
 }
 
-/// Install's validation without the package's files, the running host or the source: every
-/// stage of [`validate`] that depends on the manifest alone, run by the same code (`run`).
-/// A check that consults the files, the host's API, features, platform, Node or font catalogs,
-/// or where the package comes from, is skipped; per-kind checks run for every kind (see
+/// Install's validation without the package's files, the running host or the source: the
+/// stages of [`validate`] that run without them, by the same code (`run`). A check that
+/// consults the files, the host's API, features, platform, Node or font catalogs, or where the
+/// package comes from, is skipped, and so is the rest of a stage that needs the files (its
+/// manifest-only parts too: package-path grammar, locale tags and messages, command argument
+/// names), so this refuses a subset of what install does; per-kind checks run for every kind (see
 /// [`eaten`]). What this refuses, install refuses on every host and from every source: the
 /// registry reads an installed manifest through it (plan 8L Task 12).
 pub fn check_manifest(manifest_json: &[u8]) -> Result<Manifest, Vec<Invalid>> {
