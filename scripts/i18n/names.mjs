@@ -26,8 +26,8 @@ const TEXT_NAME = new Set(["title", "alt", "placeholder", "label", "sublabel", "
 /** Text by its name as a component's prop and inside such a prop's object. Elsewhere these name log and wire payloads. */
 const COMPONENT_TEXT = new Set(["text", "message", "content", "heading", "caption", "hint", "summary"]);
 const TEXT_SUFFIX = /(Label|Title|Text|Placeholder|Description|Tooltip)$/;
-/** A component's props that only the browser or React reads, and that hold words. */
-const NOT_READ = new Set(["className", "class", "key", "rel", "preserveAspectRatio"]);
+/** A component's props that hold words no person reads: what only the browser or React reads, an id for tests, a font's name. */
+const NOT_READ = new Set(["className", "class", "key", "rel", "preserveAspectRatio", "testId", "fontFamily"]);
 
 /**
  * Names of products, the same in every language: Finisher, and the agents and services whose marks

@@ -46,11 +46,11 @@ const ATTRIBUTES = [
   ['easing="cubic-bezier(0.2, 0, 0, 1)"', "Motion", false],
   ['mask="url(#m)"', "rect", false],
   ['gridArea="1 / 2 / 3 / 4"', "Box", false],
-  // The review's "refused wrongly": each passes now, but for the three marked.
+  // The review's "refused wrongly": each passes now, but for the one marked.
   ['id="Main"', "div", false],
   ['htmlFor="Name"', "label", false],
-  // Two words of letters in a component's prop: the way out is data-testid, which is not read.
-  ['testId="Save button"', "Button", true],
+  // An id for tests, by its name: not read on a component.
+  ['testId="Save button"', "Button", false],
   ['name="ArrowLeft"', "Icon", false],
   ['code="KeyK"', "Shortcut", false],
   ['shortcut="Mod+K"', "MenuItem", false],
@@ -61,8 +61,8 @@ const ATTRIBUTES = [
   ['gradientTransform="rotate(45 10 10)"', "linearGradient", false],
   ['fontFamily="Archivo"', "Text", false],
   ['fontFamily="Archivo Narrow"', "text", false],
-  // Two words of letters in a component's prop cannot be told from text: a font is a token of the design system.
-  ['fontFamily="Archivo Narrow"', "Text", true],
+  // A font's name, by its name: not read on a component.
+  ['fontFamily="Archivo Narrow"', "Text", false],
   ['srcSet="a.png 1x, b.png 2x"', "img", false],
   ['sandbox="allow-scripts allow-same-origin"', "iframe", false],
   ['autoComplete="shipping street-address"', "input", false],
@@ -73,7 +73,7 @@ const ATTRIBUTES = [
   ['as="Fragment"', "Box", false],
   ['slot="Header"', "Card", false],
   ['tw="Card wide"', "div", false],
-  // As testId: classes go in className, which is not read.
+  // Two words of letters in a component's prop cannot be told from text, and the repository has no such prop: classes go in className.
   ['tw="Card wide"', "Box", true],
   ['transition="opacity 150ms ease"', "Motion", false],
   ['offset="0 8"', "Popover", false],
