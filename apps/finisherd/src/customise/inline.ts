@@ -34,7 +34,8 @@ const isX = (p: string | undefined) => p === "x" || p === "X";
 export const LANGUAGE_TAG_MAX_BYTES = 64;
 /** RFC 5646's legacy tags that begin with a language, lower-cased: fin-core takes them whole (its `IRREGULAR`, less the `i-` ones). */
 const LEGACY: ReadonlySet<string> = new Set(["en-gb-oed", "sgn-be-fr", "sgn-be-nl", "sgn-ch-de"]);
-const variant = (p: string | undefined) => alnum(p, 5, 8) || (alnum(p, 4, 4) && digits(p?.slice(0, 1), 1));
+/** A variant: 5 to 8 characters, or 4 starting with a digit. */
+const variant = (p: string | undefined): boolean => p !== undefined && /^(?:[A-Za-z0-9]{5,8}|[0-9][A-Za-z0-9]{3})$/.test(p);
 
 /**
  * A well-formed language tag that names a language (`pt-BR`, `sr-Latn-RS`), in any case: never
