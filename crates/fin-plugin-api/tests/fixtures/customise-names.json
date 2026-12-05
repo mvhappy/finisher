@@ -61,7 +61,7 @@
     ]
   },
   "languageTags": {
-    "comment": "ui.locale (sub-project 9 Task 46): a well-formed BCP 47 tag as fin-core's canonical_language reads it, in any case, that begins with a language: a variant or an extension singleton once, never a private-use-only tag or an `i-` legacy one. customise_keys.rs and finisherd's customise-refs.test.ts both run these.",
+    "comment": "ui.locale (sub-project 9 Task 46): a well-formed BCP 47 tag as fin-core's canonical_language reads it, in any case, that begins with a language: a variant or an extension singleton once, never a private-use-only tag or an `i-` legacy one, and at most 64 bytes (the last valid vector is 64 bytes, the last invalid one 65). customise_keys.rs and finisherd's customise-refs.test.ts both run these.",
     "valid": [
       "en",
       "ast",
@@ -80,7 +80,10 @@
       "en-a-bb-x-y",
       "en-x-private",
       "en-GB-oed",
-      "SGN-be-fr"
+      "SGN-be-fr",
+      "con",
+      "toString",
+      "en-x-aaaaaaaa-aaaaaaaa-aaaaaaaa-aaaaaaaa-aaaaaaaa-aaaaaaaa-aaaaa"
     ],
     "invalid": [
       "",
@@ -107,7 +110,8 @@
       "en-a-b",
       "de-1901-1901",
       "en-a-bb-a-cc",
-      "en-A-bb-a-cc"
+      "en-A-bb-a-cc",
+      "en-x-aaaaaaaa-aaaaaaaa-aaaaaaaa-aaaaaaaa-aaaaaaaa-aaaaaaaa-aaaaaa"
     ]
   }
 }

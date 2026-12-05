@@ -24,8 +24,8 @@ pub use keys::{
 };
 pub use names::{
     AliasKind, AliasKindRow, CAPABILITY_PATTERNS, Capability, CapabilityPattern, KEY_NAME_REGEX,
-    Modality, ValueProblem, alias_kind, check_alias_target, check_model_id, check_ref, is_key_name,
-    is_language_tag, is_short_name,
+    LANGUAGE_TAG_MAX_BYTES, Modality, ValueProblem, alias_kind, check_alias_target, check_model_id,
+    check_ref, is_key_name, is_language_tag, is_short_name,
 };
 
 /// The version of [`CustomiseExport`]'s shape; the mirror emitter refuses another.

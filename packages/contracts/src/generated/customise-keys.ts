@@ -32,7 +32,7 @@ export const KERNEL_KEYS: ReadonlyArray<KernelKey> = [
   {"agentVisible":false,"class":"V","consumer":"sub-project 9 (the client's named arrangements)","default":null,"guarded":false,"name":"ui.arrangements","personal":true,"projectSettable":false,"type":{"maxBytes":32768,"maxDepth":16,"of":"document","shape":"inline"}},
   {"agentVisible":false,"class":"V","consumer":"8K (pinned by 8I Task 13)","default":null,"guarded":true,"name":"ui.keymap","personal":false,"projectSettable":false,"type":{"of":"keymap","shape":"ref"}},
   {"agentVisible":false,"class":"V","consumer":"8K / sub-project 9","default":null,"guarded":false,"name":"ui.layout","personal":false,"projectSettable":true,"type":{"of":"layout","shape":"ref"}},
-  {"agentVisible":false,"class":"V","consumer":"sub-project 9 (the interface language; unset follows the system)","default":null,"guarded":false,"name":"ui.locale","personal":true,"projectSettable":false,"type":{"maxBytes":32768,"maxDepth":0,"of":"languageTag","shape":"inline"}},
+  {"agentVisible":false,"class":"V","consumer":"sub-project 9 (the interface language; unset follows the system)","default":null,"guarded":false,"name":"ui.locale","personal":true,"projectSettable":false,"type":{"maxBytes":64,"maxDepth":0,"of":"languageTag","shape":"inline"}},
   {"agentVisible":false,"class":"V","consumer":"8K / sub-project 9","default":null,"guarded":false,"name":"ui.theme","personal":false,"projectSettable":true,"type":{"of":"theme","shape":"ref"}},
 ];
 

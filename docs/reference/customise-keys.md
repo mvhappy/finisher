@@ -22,7 +22,7 @@ writes it without `settings.admin`, and no project, profile, plugin or agent set
 | `ui.arrangements` | inline document, at most 32768 bytes (UTF-8, as JSON indented by two spaces) and 16 levels | V | no | no | no | **yes** | unset | sub-project 9 (the client's named arrangements) |
 | `ui.keymap` | ref `keymap` | V | no | no | **yes** | no | unset | 8K (pinned by 8I Task 13) |
 | `ui.layout` | ref `layout` | V | yes | no | no | no | unset | 8K / sub-project 9 |
-| `ui.locale` | inline language tag, at most 32768 bytes | V | no | no | no | **yes** | unset | sub-project 9 (the interface language; unset follows the system) |
+| `ui.locale` | inline language tag, at most 64 bytes | V | no | no | no | **yes** | unset | sub-project 9 (the interface language; unset follows the system) |
 | `ui.theme` | ref `theme` | V | yes | no | no | no | unset | 8K / sub-project 9 |
 
 A `ref` value is a qualified id (`@publisher/pack:name`) or a kernel or bundled bare name, never a

@@ -17,8 +17,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::names::{
-    AliasKind, Capability, ValueProblem, check_alias_target, check_model_id, check_ref,
-    is_language_tag, is_short_name,
+    AliasKind, Capability, LANGUAGE_TAG_MAX_BYTES, ValueProblem, check_alias_target,
+    check_model_id, check_ref, is_language_tag, is_short_name,
 };
 
 /// The three kinds of precedence (§4.3). A kernel key is a value; named definitions and
@@ -44,9 +44,11 @@ pub enum KeyValueType {
     /// A provider for the key's capability: a ref of kind `provider`, or for `generate:<modality>`
     /// a `{provider, model}` pair, since a call names a model from the provider's catalogue (§4.5).
     Provider,
-    /// A personal key's value, kept inline in the layer: at most `max_bytes` as JSON indented by
-    /// two spaces, in UTF-8 (the form the layer's file holds it in; the layer's writer and
-    /// readers measure it), and nested at most `max_depth` deep (a scalar is 0, `{}` is 1).
+    /// A personal key's value, kept inline in the layer, at most `max_bytes` and nested at most
+    /// `max_depth` deep (a scalar is 0, `{}` is 1). A document's bytes are counted as JSON
+    /// indented by two spaces, in UTF-8 (the form the layer's file holds it in; the layer's
+    /// writer and readers measure it). A language tag's are the tag's own
+    /// ([`LANGUAGE_TAG_MAX_BYTES`], which [`is_language_tag`] asks).
     Inline {
         of: InlineKind,
         #[serde(rename = "maxBytes")]
@@ -62,18 +64,19 @@ pub enum KeyValueType {
 pub enum InlineKind {
     /// A JSON object of the client's own (a person's named arrangements, sp9 §6.1).
     Document,
-    /// A well-formed language tag ([`is_language_tag`]), such as `pt-BR`.
+    /// A well-formed language tag ([`is_language_tag`]), such as `pt-BR`, stored as sent: not
+    /// canonical in case, and not known to name a language anyone ships.
     LanguageTag,
 }
 
-/// The most a personal value holds, as JSON indented by two spaces, in UTF-8: 32 KiB. A
+/// The most a personal document holds, as JSON indented by two spaces, in UTF-8: 32 KiB. A
 /// person's named arrangements (sp9 §6.1) are the largest such value: one arrangement is six
 /// zones of tab groups, about 2 KiB in that form and about 3.5 KiB with every zone split and
 /// thirty surfaces open, so this holds some fifteen ordinary ones or nine of the largest. The
 /// measure is the stored form because the `user` layer shares one file of at most 256 KiB with
 /// the server's other settings: there a document takes its measured size plus six spaces a
-/// line, at most 2.5 times it, and a language tag its own size, so the two personal keys
-/// together stay under half that file. It is also under what `customise.get` carries for one
+/// line, at most 2.5 times it, and a language tag at most [`LANGUAGE_TAG_MAX_BYTES`], so the
+/// two personal keys together stay under a third of that file. It is also under what `customise.get` carries for one
 /// value (64 KiB of JSON text), so a value that was accepted always reads back.
 pub const PERSONAL_VALUE_MAX_BYTES: u32 = 32 * 1024;
 
@@ -165,16 +168,16 @@ const fn key(
 /// A personal key (sp9 P6): inline, unset by default, never project-settable, not agent-visible
 /// (a person's interface is not an agent's to read) and not guarded (nothing pins it).
 const fn personal(name: &'static str, of: InlineKind, consumer: &'static str) -> KernelKey {
-    let max_depth = match of {
-        InlineKind::Document => INLINE_DOCUMENT_MAX_DEPTH,
-        InlineKind::LanguageTag => 0,
+    let (max_bytes, max_depth) = match of {
+        InlineKind::Document => (PERSONAL_VALUE_MAX_BYTES, INLINE_DOCUMENT_MAX_DEPTH),
+        InlineKind::LanguageTag => (LANGUAGE_TAG_MAX_BYTES as u32, 0),
     };
     KernelKey {
         name,
         param: None,
         value_type: KeyValueType::Inline {
             of,
-            max_bytes: PERSONAL_VALUE_MAX_BYTES,
+            max_bytes,
             max_depth,
         },
         class: PrecedenceClass::V,

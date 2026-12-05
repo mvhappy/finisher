@@ -13,9 +13,10 @@
 // - A personal key (sub-project 9 plan decision P6: a row the kernel table marks `personal`) is
 //   set at `user` only: `CUSTOMISE_NOT_PROJECT_SETTABLE` at `project`, `INVALID_REQUEST {field:
 //   layer, reason: outsideScope}` at `server` and `local`, as the readers ignore it there. Its
-//   value is inline: checked for its kind and depth (`inline.ts`), then for its size (contracts'
-//   `inlineValueBytes`, the one measure a client calls too) against the row's cap,
-//   `CUSTOMISE_VALUE_TOO_LARGE {key, max, size}`, before anything is written.
+//   value is inline: checked for its kind and depth (`inline.ts`; a language tag's length is part
+//   of its kind), then a document for its size (contracts' `inlineValueBytes`, the one measure a
+//   client calls too) against the row's cap, `CUSTOMISE_VALUE_TOO_LARGE {key, max, size}`, before
+//   anything is written.
 // - A value whose JSON is longer than an answer carries (`CUSTOMISE_VALUE_JSON_MAX`) is
 //   `INVALID_REQUEST {field: value, reason: tooLarge}`: `customise.get` must be able to return it.
 // - A key `managed` locks is `CUSTOMISE_LOCKED`; removing it is allowed (it changes nothing that applies).
@@ -28,14 +29,14 @@
 //   reason: invalidValue | pathValue}`); `profiles.active` names only profiles in reach
 //   (`PROFILE_UNKNOWN`). `null` removes the key.
 
-import { CUSTOMISE_VALUE_JSON_MAX, type FinError, inlineValueBytes } from "@finisher/contracts";
+import { CUSTOMISE_VALUE_JSON_MAX, type FinError } from "@finisher/contracts";
 import { ALIAS_KINDS, CAPABILITY_PATTERN } from "@finisher/contracts/customise-keys";
 import type { AliasKind, KernelKey } from "@finisher/core-types";
 import { finError } from "../errors.ts";
 import { findProfile, splitId } from "./packs.ts";
 import { aliasOk, isContentName, refLooksLikePath } from "./refs.ts";
 import type { Snapshot, SnapshotPack } from "./types.ts";
-import { kernelValueProblem, settingProjectProblem, settingValueOk, valueTooLarge } from "./values.ts";
+import { cappedBytes, kernelValueProblem, settingProjectProblem, settingValueOk, valueTooLarge } from "./values.ts";
 
 /** The layers `customise.set` names. */
 export type SetLayer = "server" | "user" | "local" | "project" | "folder";
@@ -140,10 +141,8 @@ function checkShape(s: Snapshot, ask: SetAsk, declared: ReadonlyArray<Pick<Snaps
   if (!removing) {
     const problem = kernelValueProblem(row, key, value);
     if (problem !== undefined) throw invalid("value", problem, key);
-    if (row.type.shape === "inline") {
-      const size = inlineValueBytes(value);
-      if (size > row.type.maxBytes) throw personalTooLarge(key, row.type.maxBytes, size);
-    }
+    const capped = cappedBytes(row, value);
+    if (capped !== undefined && capped.size > capped.max) throw personalTooLarge(key, capped.max, capped.size);
   }
   if (key === PROFILES_ACTIVE) {
     if (layer === "server") throw invalid("layer", "outsideScope", key);

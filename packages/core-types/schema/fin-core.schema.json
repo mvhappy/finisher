@@ -12507,7 +12507,7 @@
         },
         {
           "const": "languageTag",
-          "description": "A well-formed language tag ([`is_language_tag`]), such as `pt-BR`.",
+          "description": "A well-formed language tag ([`is_language_tag`]), such as `pt-BR`, stored as sent: not\ncanonical in case, and not known to name a language anyone ships.",
           "type": "string"
         }
       ]
@@ -15226,7 +15226,7 @@
           "type": "object"
         },
         {
-          "description": "A personal key's value, kept inline in the layer: at most `max_bytes` as JSON indented by\ntwo spaces, in UTF-8 (the form the layer's file holds it in; the layer's writer and\nreaders measure it), and nested at most `max_depth` deep (a scalar is 0, `{}` is 1).",
+          "description": "A personal key's value, kept inline in the layer, at most `max_bytes` and nested at most\n`max_depth` deep (a scalar is 0, `{}` is 1). A document's bytes are counted as JSON\nindented by two spaces, in UTF-8 (the form the layer's file holds it in; the layer's\nwriter and readers measure it). A language tag's are the tag's own\n([`LANGUAGE_TAG_MAX_BYTES`], which [`is_language_tag`] asks).",
           "properties": {
             "maxBytes": {
               "format": "uint32",
@@ -37368,7 +37368,7 @@
         "personal": true,
         "projectSettable": false,
         "type": {
-          "maxBytes": 32768,
+          "maxBytes": 64,
           "maxDepth": 0,
           "of": "languageTag",
           "shape": "inline"

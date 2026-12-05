@@ -511,10 +511,14 @@ fn personal_key_holds_an_inline_value_within_the_size_cap() {
     assert_eq!(names, ["ui.arrangements", "ui.locale"]);
     assert_eq!(PERSONAL_VALUE_MAX_BYTES, 32 * 1024);
     for k in &personal {
-        let KeyValueType::Inline { max_bytes, .. } = k.value_type else {
+        let KeyValueType::Inline { of, max_bytes, .. } = k.value_type else {
             panic!("{} is personal, so its value is inline", k.name);
         };
-        assert_eq!(max_bytes, PERSONAL_VALUE_MAX_BYTES, "{}", k.name);
+        let max = match of {
+            InlineKind::Document => PERSONAL_VALUE_MAX_BYTES,
+            InlineKind::LanguageTag => 64,
+        };
+        assert_eq!(max_bytes, max, "{}", k.name);
     }
     // And the other way: an inline value is kept for a person only.
     for k in KERNEL_KEYS {
@@ -537,7 +541,7 @@ fn personal_key_holds_an_inline_value_within_the_size_cap() {
     );
     assert_eq!(
         serde_json::to_value(kernel_key("ui.locale").unwrap()).unwrap()["type"],
-        json!({"shape": "inline", "of": "languageTag", "maxBytes": 32768, "maxDepth": 0})
+        json!({"shape": "inline", "of": "languageTag", "maxBytes": 64, "maxDepth": 0})
     );
 }
 
@@ -599,6 +603,16 @@ fn an_inline_document_is_a_json_object_of_bounded_depth() {
         check_value("ui.arrangements", &json!({ "a": arrays })),
         Err(ValueProblem::TooDeep)
     );
+}
+
+#[test]
+fn the_locale_row_carries_its_own_small_bound() {
+    // A language tag needs well under a hundred bytes; the document's cap is not its cap.
+    let KeyValueType::Inline { of, max_bytes, .. } = kernel_key("ui.locale").unwrap().value_type
+    else {
+        panic!("ui.locale is inline");
+    };
+    assert_eq!((of, max_bytes), (InlineKind::LanguageTag, 64));
 }
 
 #[test]

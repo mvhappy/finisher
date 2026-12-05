@@ -1374,6 +1374,22 @@ describe("customise.set: personal keys", () => {
     expect(userValues() ?? {}).toEqual({});
   });
 
+  test("locale_is_at_most_64_bytes", async () => {
+    const c = chained(device());
+    // 64 bytes, well formed: stored. Its bound is the tag's own length, not its JSON's.
+    const longest = `en-x-${"aaaaaaaa-".repeat(6)}aaaaa`;
+    expect(longest).toHaveLength(64);
+    await c.set({ layer: "user", key: "ui.locale", value: longest });
+    expect(userValues()).toEqual({ "ui.locale": longest });
+    // One more, as well formed: refused as no language tag, and the stored one stays.
+    const e = await c.refused({ layer: "user", key: "ui.locale", value: `${longest}a` });
+    expect([e.code, e.details]).toEqual(["INVALID_REQUEST", { field: "value", reason: "invalidValue", key: "ui.locale" }]);
+    expect(userValues()).toEqual({ "ui.locale": longest });
+    // The security review's request: a well-formed tag of 36 KiB (3999 variants, each once).
+    const huge = `en-${Array.from({ length: 3999 }, (_, i) => `abcde${String(i).padStart(3, "0")}`).join("-")}`;
+    expect((await c.refused({ layer: "user", key: "ui.locale", value: huge })).details).toEqual({ field: "value", reason: "invalidValue", key: "ui.locale" });
+  });
+
   test("a_personal_write_is_audited_with_who_and_which_key_and_never_the_value", async () => {
     const c = chained(device());
     await c.set({ layer: "user", key: "ui.locale", value: "pt-BR" });

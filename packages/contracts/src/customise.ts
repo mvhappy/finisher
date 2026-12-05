@@ -127,11 +127,14 @@ export function inlineValueBytes(value: unknown): number {
  * **A personal key** (a row of `KERNEL_KEYS` with `personal`, whose `type` is `inline`) is set at
  * the `user` layer only, and a person's own device sets it without `settings.admin`. Its value is
  * kept as sent, within the row's bounds:
- * - its size, `inlineValueBytes(value)`, is at most the row's `type.maxBytes`; over it the answer
- *   is `CUSTOMISE_VALUE_TOO_LARGE {key, max, size}`, with `size` by that same measure;
  * - a `document` is a JSON object at the top, nested at most `type.maxDepth` levels (a scalar is
  *   0, `{}` is 1, arrays count), holding finite numbers and no lone surrogate; anything else is
- *   `INVALID_REQUEST {field: value, reason: invalidValue}`.
+ *   `INVALID_REQUEST {field: value, reason: invalidValue}`. Its size, `inlineValueBytes(value)`,
+ *   is at most the row's `type.maxBytes`; over it the answer is `CUSTOMISE_VALUE_TOO_LARGE {key,
+ *   max, size}`, with `size` by that same measure;
+ * - a `languageTag` is a well-formed BCP 47 tag that begins with a language (`pt-BR`,
+ *   `sr-Latn-RS`), at most `type.maxBytes` bytes itself (64); anything else, an over-long tag
+ *   included, is `INVALID_REQUEST {field: value, reason: invalidValue}`.
  *
  * The server reads nothing else into the value, so **a client treats what it reads back as
  * untrusted**. The `user` layer is one document a server: every paired device writes these keys
@@ -145,6 +148,14 @@ export function inlineValueBytes(value: unknown): number {
  * one of its strings as HTML, a URL, a path or a surface id without checking it against what is
  * installed. A client that hosts plugin panels never sends `customise.set` on a panel's behalf:
  * the server cannot tell such a call from the client's own.
+ *
+ * `ui.locale` (a language tag): a stored tag is well formed, not known and not canonical. It need
+ * not name a language the client ships, nor one `Intl` takes (`zh-cmn-Hans-CN` is well formed and
+ * `Intl.Locale` refuses it), and it is stored in the case it was sent in (`EN-us`). Resolve it
+ * against the shipped languages without regard to case, and fall back when none matches. Never
+ * build a file name, a URL or a header from it (`con`, `nul`, `aux` and `prn` are well-formed
+ * tags), and look a catalogue up in a `Map` or with `Object.hasOwn` (so are `toString` and
+ * `valueOf`).
  */
 export const CustomiseSetPayload = Schema.Struct({
   layer: CustomiseSetLayer,

@@ -40,11 +40,21 @@ export function valueTooLarge(v: unknown): boolean {
 }
 
 /**
+ * The bytes of kernel key `row`'s value as its row's cap counts them, with the cap, when the row
+ * has one counted this way: an inline document's (contracts' `inlineValueBytes`). A language
+ * tag's bound is its own length, which its shape check asks (`isLanguageTag`).
+ */
+export function cappedBytes(row: KernelKey, v: unknown): { readonly size: number; readonly max: number } | undefined {
+  return row.type.shape === "inline" && row.type.of === "document" ? { size: inlineValueBytes(v), max: row.type.maxBytes } : undefined;
+}
+
+/**
  * Whether kernel key `row`'s value is over what the key holds: longer than an answer carries
- * (`valueTooLarge`), or, for an inline value, more bytes than its row's cap. Asked after the shape.
+ * (`valueTooLarge`), or, for an inline document, more bytes than its row's cap. Asked after the shape.
  */
 export function kernelValueTooLarge(row: KernelKey, v: unknown): boolean {
-  return valueTooLarge(v) || (row.type.shape === "inline" && inlineValueBytes(v) > row.type.maxBytes);
+  const capped = cappedBytes(row, v);
+  return valueTooLarge(v) || (capped !== undefined && capped.size > capped.max);
 }
 
 /** Why a value does not apply. */
