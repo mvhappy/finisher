@@ -127,6 +127,42 @@ test("a file: URL is a path; a scheme that names no file of the repository is no
   ]);
 });
 
+test("a bundler's query after a name does not hide the module it names", () => {
+  assert.deepEqual(inFile('import Worker from "effect?worker";', 'import text from "@finisher/contracts?raw";', 'import url from "@finisher/contracts/page?url";', 'import W from "./w.ts?worker";', 'import far from "../../../packages/contracts/src/index.ts?raw";'), [
+    '1: CLIENT_IMPORT_EFFECT: "effect?worker" (import)',
+    '2: CLIENT_IMPORT_CONTRACTS: "@finisher/contracts?raw" (import)',
+    '5: CLIENT_IMPORT_ESCAPES: "../../../packages/contracts/src/index.ts?raw" (import)',
+  ]);
+});
+
+test("a bundler's glob is read as the modules it loads: each pattern, but not one that only excludes", () => {
+  assert.deepEqual(
+    inFile(
+      'const far = import.meta.glob("../../../packages/contracts/src/*.ts");',
+      'const some = import.meta.glob(["./messages/*.json", "!./messages/draft.json", "/src/**/*.ts"], { eager: true });',
+      "const any = (pattern) => import.meta.glob(pattern);",
+    ),
+    [
+      '1: CLIENT_IMPORT_ESCAPES: "../../../packages/contracts/src/*.ts" (import.meta.glob)',
+      '2: CLIENT_IMPORT_ESCAPES: "/src/**/*.ts" (import.meta.glob)',
+      "3: CLIENT_IMPORT_COMPUTED: a module named by an expression (import.meta.glob)",
+    ],
+  );
+});
+
+test("a URL made from the module's own is read as the file a bundler loads there; any other URL is not", () => {
+  assert.deepEqual(
+    inFile(
+      'const far = new Worker(new URL("../../../packages/contracts/src/index.ts", import.meta.url));',
+      'const near = new Worker(new URL("./worker.ts", import.meta.url));',
+      "const icon = (name) => new URL(`./icons/${name}.svg`, import.meta.url);",
+      'const site = new URL("../../../docs", "https://example.com/a/b/c/");',
+      "const page = new URL(location.href);",
+    ),
+    ['1: CLIENT_IMPORT_ESCAPES: "../../../packages/contracts/src/index.ts" (new URL)'],
+  );
+});
+
 test("a module named by a computed text is refused unless its fixed start keeps it inside the package", () => {
   assert.deepEqual(
     inFile(

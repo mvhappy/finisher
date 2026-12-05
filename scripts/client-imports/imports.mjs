@@ -1,6 +1,6 @@
 // Every module a source file names, read from its tree (scripts/i18n/source.mjs' parser): what
 // check-client-imports.mjs judges and what the page entry's import graph follows (graph.mjs).
-import { calleeName, textOf, unwrap, walk } from "../i18n/source.mjs";
+import { calleeName, nameOf, textOf, unwrap, walk } from "../i18n/source.mjs";
 
 /** What loads a module through a call: `require`, and a test double's real module. */
 const LOADERS = new Set(["require", "importActual", "importMock", "importOriginal"]);
@@ -11,6 +11,12 @@ function fixedStart(node) {
   if (at?.type === "TemplateLiteral") return at.quasis[0].value.cooked ?? "";
   if (at?.type === "BinaryExpression" && at.operator === "+") return textOf(unwrap(at.left)) ?? fixedStart(at.left);
   return "";
+}
+
+/** Whether `node` is `import.meta.<name>`. */
+function isImportMeta(node, name) {
+  const at = unwrap(node);
+  return (at?.type === "MemberExpression" || at?.type === "OptionalMemberExpression") && at.object.type === "MetaProperty" && at.object.meta.name === "import" && nameOf(at.property, at.computed) === name;
 }
 
 /** A module named by a call's first argument: its name, or `start` when it is an expression. */
@@ -24,6 +30,10 @@ function named(arg) {
  * for one named by an expression. `erased` is true for what TypeScript removes whole under
  * `verbatimModuleSyntax`: an `import type` or `export type` statement and an `import("x")` type.
  * `import { type X } from "x"` is not erased: the statement stays and loads `x`.
+ * Two forms are a bundler's, not the language's, and load a file all the same:
+ * `import.meta.glob(<pattern or patterns>)` (each pattern is a `source`, its wildcards kept; one
+ * that begins with `!` only excludes and is not listed) and `new URL(<path>, import.meta.url)`
+ * (a worker, a worklet or an asset the bundler emits).
  */
 export function importsOf(ast) {
   const out = [];
@@ -45,7 +55,16 @@ export function importsOf(ast) {
       add(node, "import()", false, named(node.source));
     } else if (node.type === "CallExpression" || node.type === "OptionalCallExpression") {
       if (node.callee.type === "Import") add(node, "import()", false, named(node.arguments[0]));
+      else if (isImportMeta(node.callee, "glob") && node.arguments.length > 0) {
+        const patterns = unwrap(node.arguments[0]);
+        for (const pattern of patterns.type === "ArrayExpression" ? patterns.elements : [patterns]) {
+          const what = named(pattern);
+          if (what.source?.startsWith("!") !== true) add(node, "import.meta.glob", false, what);
+        }
+      }
       else if (LOADERS.has(calleeName(node)) && node.arguments.length > 0) add(node, calleeName(node), false, named(node.arguments[0]));
+    } else if (node.type === "NewExpression" && calleeName(node) === "URL" && node.arguments.length === 2 && isImportMeta(node.arguments[1], "url")) {
+      add(node, "new URL", false, named(node.arguments[0]));
     }
   });
   return out;

@@ -7,18 +7,22 @@
 // Read: every source file under apps/client and packages/client-core, tests, specs and config
 // files included (a test that loads `effect` hides a dependency the page would then need).
 // Every way of naming a module is read (client-imports/imports.mjs): `import`, `import type`,
-// `export … from`, `import()`, `require`, a test double's `importActual`. Each finding is
-// `<path>:<line>: <RULE>: <what>`; after them, once per rule, what to import instead.
+// `export … from`, `import()`, `require`, a test double's `importActual`, and the bundler's own
+// two, `import.meta.glob` and `new URL(<path>, import.meta.url)`. A query after a name (`?worker`,
+// `?raw`) is not part of it. Each finding is `<path>:<line>: <RULE>: <what>`; after them, once
+// per rule, what to import instead.
 // - CLIENT_IMPORT_EFFECT: `effect`, `effect/<path>` or an `@effect/<package>`.
 // - CLIENT_IMPORT_CONTRACTS: `@finisher/contracts` or a path of it that is not a page export.
 //   The page exports are the keys `./page` and `./page/<name>` of the contracts' package.json.
 // - CLIENT_IMPORT_ESCAPES: a relative or absolute path that leaves the file's own package, which
-//   would reach another package's files around its exports.
+//   would reach another package's files around its exports. A glob from the bundler's root
+//   (`/src/**`) is one: write it relative to the file.
 // - CLIENT_IMPORT_COMPUTED: a module named by an expression, unless its fixed start is a relative
 //   path that stays inside the package (a catalogue loaded by locale).
 // There is no comment that silences a finding.
-// Limits: what a bundler alias or a tsconfig `paths` entry maps a name to is not read, and what
-// another package imports is its own (the built page's module list is the client's own test).
+// Limits: what a bundler alias, a package.json `imports` entry or a tsconfig `paths` entry maps a
+// name to is not read, and what another package imports is its own (the built page's module list
+// is the client's own test).
 import { readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { importsOf } from "./client-imports/imports.mjs";
@@ -51,8 +55,10 @@ const isPath = (source) => source.startsWith(".") || source.startsWith("/") || s
 const inside = (home, path, to) => to.startsWith(".") && `${posix.normalize(posix.join(posix.dirname(path), to))}/`.startsWith(home);
 
 /** The rule a named module breaks in the file `path` of the package `home`, if any. */
-function ruleOf(home, path, { source, start }, allowed) {
-  if (source === undefined) return inside(home, path, start) ? undefined : "CLIENT_IMPORT_COMPUTED";
+function ruleOf(home, path, { source: written, start }, allowed) {
+  if (written === undefined) return inside(home, path, start) ? undefined : "CLIENT_IMPORT_COMPUTED";
+  // A bundler's query (`?worker`, `?raw`, `?url`) says how to load the module, not which one.
+  const source = written.replace(/[?#].*$/s, "");
   if (isEffect(source)) return "CLIENT_IMPORT_EFFECT";
   if (source === CONTRACTS || source.startsWith(`${CONTRACTS}/`)) return allowed.has(source) ? undefined : "CLIENT_IMPORT_CONTRACTS";
   if (isPath(source)) return inside(home, path, source) ? undefined : "CLIENT_IMPORT_ESCAPES";
