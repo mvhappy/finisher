@@ -40,18 +40,20 @@ fn repo() -> PathBuf {
 /// lexically: a crate below another (a fixture, `fin-plugin-test/fixtures/codec-echo`) names
 /// its dependencies relative to its own directory.
 fn resolve(from: &str, rel: &str) -> String {
+    assert!(!rel.starts_with('/'), "{from}: {rel} is not relative");
     let mut parts: Vec<&str> = from.split('/').collect();
     for part in rel.split('/') {
         match part {
             ".." => {
                 parts
                     .pop()
-                    .unwrap_or_else(|| panic!("{from}: {rel} leaves the repository"));
+                    .unwrap_or_else(|| panic!("{from}: {rel} leaves crates/"));
             }
             "." | "" => {}
             p => parts.push(p),
         }
     }
+    assert!(!parts.is_empty(), "{from}: {rel} leaves crates/");
     parts.join("/")
 }
 
@@ -63,6 +65,9 @@ fn path_deps(name: &str) -> Vec<String> {
     let mut linked = false;
     let mut out = Vec::new();
     for line in toml.lines().map(str::trim) {
+        if line.starts_with('#') {
+            continue;
+        }
         if line.starts_with('[') {
             linked = line == "[dependencies]"
                 || (line.starts_with("[target.") && line.ends_with(".dependencies]"));
@@ -115,26 +120,63 @@ fn path_dependencies_resolve_from_each_crate() {
 /// [`the_worker_uses_only_the_scanned_part_of_a_partial_crate`] keeps that true.
 const PARTIAL: [(&str, &[&str]); 1] = [("fin-plugin-api", &["src/protocol/codec.rs"])];
 
-/// What the worker may name of a [`PARTIAL`] crate: the scanned module, and plain types whose
-/// sources hold no code (`PluginError`, the reply's error shape; `CodecSession`, re-exported
-/// from the codec module).
+/// What the worker may name of a [`PARTIAL`] crate: the scanned module, `CodecSession`
+/// (re-exported from it), and `PluginError`, which the worker only carries as a reply's error
+/// shape, wrapped in `HELPER_FAILED` before a job ends with it.
 const PARTIAL_USES: [&str; 3] = [
     "fin_plugin_api::protocol::codec",
     "fin_plugin_api::protocol::PluginError",
     "fin_plugin_api::protocol::CodecSession",
 ];
 
+fn is_ident(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+/// Where `name` stands in `text` as a whole identifier.
+fn ident_at<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = usize> + 'a {
+    text.match_indices(name)
+        .map(|(at, _)| at)
+        .filter(move |&at| {
+            let before = text[..at].bytes().next_back();
+            let after = text[at + name.len()..].bytes().next();
+            !before.is_some_and(is_ident) && !after.is_some_and(is_ident)
+        })
+}
+
+/// `line` (from a `fin_plugin_api` on) starts with a whole [`PARTIAL_USES`] path.
+fn allowed(line: &str) -> bool {
+    PARTIAL_USES.iter().any(|u| {
+        line.strip_prefix(u)
+            .is_some_and(|rest| !rest.bytes().next().is_some_and(is_ident))
+    })
+}
+
+/// A worker crate linking `fin-plugin-api` names only [`PARTIAL_USES`] of it, and none but the
+/// codec-echo fixture links `fin-plugin-sdk` (itself a plugin's side, never the worker's code).
 #[test]
 fn the_worker_uses_only_the_scanned_part_of_a_partial_crate() {
+    let crates = worker_crates();
     let mut files = Vec::new();
-    sources(&repo().join("crates/fin-workers/src"), &mut files);
+    for c in &crates {
+        let deps = path_deps(c);
+        if c != "fin-plugin-test/fixtures/codec-echo" {
+            assert!(
+                !deps.iter().any(|d| d == "fin-plugin-sdk"),
+                "{c} links fin-plugin-sdk: job_codes scans it in full only behind the fixture"
+            );
+        }
+        if c != "fin-plugin-sdk" && deps.iter().any(|d| d == "fin-plugin-api") {
+            sources(&repo().join("crates").join(c).join("src"), &mut files);
+        }
+    }
     let mut seen = 0;
     for f in files {
         let text = std::fs::read_to_string(&f).unwrap();
-        for (at, _) in text.match_indices("fin_plugin_api::") {
+        for at in ident_at(&text, "fin_plugin_api") {
             let line = text[at..].lines().next().unwrap_or("");
             assert!(
-                PARTIAL_USES.iter().any(|u| line.starts_with(u)),
+                allowed(line),
                 "{}: `{line}` uses more of fin-plugin-api than job_codes scans (PARTIAL)",
                 f.display()
             );
@@ -145,6 +187,17 @@ fn the_worker_uses_only_the_scanned_part_of_a_partial_crate() {
         seen > 0,
         "the worker no longer uses fin-plugin-api: drop it from PARTIAL"
     );
+}
+
+#[test]
+fn a_partial_use_matches_whole_identifiers_only() {
+    let text = "use fin_plugin_api as api; my_fin_plugin_api::x; fin_plugin_api::protocol::codec";
+    assert_eq!(ident_at(text, "fin_plugin_api").count(), 2);
+    assert!(allowed("fin_plugin_api::protocol::codec::{"));
+    assert!(allowed("fin_plugin_api::protocol::PluginError;"));
+    assert!(!allowed("fin_plugin_api::protocol::codec_extra::X"));
+    assert!(!allowed("fin_plugin_api::protocol::PluginErrorExt"));
+    assert!(!allowed("fin_plugin_api as api;"));
 }
 
 fn is_test(path: &Path) -> bool {
