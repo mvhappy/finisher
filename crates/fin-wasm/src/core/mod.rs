@@ -10,12 +10,14 @@ mod pending_exact;
 mod pending_names;
 mod pending_rebase;
 mod pending_refs;
+mod pending_report;
 mod pending_resolve;
 mod pending_seen;
 mod pending_send;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod pending_tests;
 pub mod session;
+mod session_writable;
 mod tolerant;
 pub mod transient;
 

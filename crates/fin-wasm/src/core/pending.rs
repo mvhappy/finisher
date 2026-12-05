@@ -55,11 +55,10 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use fin_core::{CommittedTx, CoreError, Op, Project, TextMeasurer, Tx};
-#[cfg(feature = "schema")]
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::core::changes_trail::Trail;
 use crate::core::pending_exact::Exact;
 use crate::core::pending_names::{localize, strip_ops};
 use crate::core::pending_rebase::Frame;
@@ -76,95 +75,8 @@ pub const PENDING_MAX_BYTES: usize = 1 << 20;
 /// The most records the sent tx is predicted over (since its `baseRev`).
 pub const PREDICTION_WINDOW: usize = 4096;
 
-/// Where a pending transaction is.
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(rename = "PendingState"))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum State {
-    Queued,
-    Sent,
-    SentUnpredicted,
-}
-
-impl State {
-    /// The name `details` and the rows carry.
-    fn name(self) -> &'static str {
-        match self {
-            State::Queued => "queued",
-            State::Sent => "sent",
-            State::SentUnpredicted => "sentUnpredicted",
-        }
-    }
-}
-
-/// One row of [`Pending::rows`], in queue order.
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(rename = "PendingRow"))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Row {
-    pub tx_id: String,
-    pub state: State,
-    pub args_hash: String,
-    /// The committed rev when it was proposed.
-    pub proposed_rev: u64,
-}
-
-/// What `propose` answers: the tx's id and its speculative bindings (placeholder to bare id;
-/// none for a retried one not drawn now).
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(rename = "PendingProposed"))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Proposed {
-    pub tx_id: String,
-    pub bindings: BTreeMap<String, String>,
-}
-
+pub use crate::core::pending_report::{Event, Proposed, Row, SentPrediction, State};
 pub use crate::core::pending_send::SendForm;
-
-/// The sent tx as the server's own rebase predicts it at the head: the state and its bindings
-/// (the tx's own placeholders to the client's ids).
-#[derive(Debug, Clone, Copy)]
-pub struct SentPrediction<'a> {
-    pub tx_id: &'a str,
-    pub project: &'a Project,
-    pub bindings: &'a BTreeMap<String, String>,
-}
-
-/// What happened since the last drain; an open union for its readers (arch D39).
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(rename = "PendingEvent"))]
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum Event {
-    /// The tx's own record arrived at `rev`; `bindings` are its real ids.
-    Resolved {
-        tx_id: String,
-        rev: u64,
-        bindings: BTreeMap<String, String>,
-    },
-    /// The committed state under the tx changed; it was recomputed (see `pending()`).
-    Rebased { tx_id: String },
-    /// The tx was removed: `error` is why. `because`, when present, is the tx the drop follows
-    /// from: an earlier one dropped, withdrawn or refused (whose entities it names, or past
-    /// whose removal it conflicts), or the answered sent one when the conflict (its first, the
-    /// one the message names) names it (`againstTx`) or its entities, or, refused, is with the
-    /// state with no record to blame; when its record binds no placeholder the tx names, or it
-    /// holds the queue past the record window. Absent for a conflict with another author's
-    /// record, or with the state at a committed head, and for the seen-rev judgment (#599).
-    Dropped {
-        tx_id: String,
-        error: CoreError,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        because: Option<String>,
-    },
-}
 
 /// What the client proposes: the core adds `baseRev` and `argsHash`.
 #[derive(Deserialize)]
@@ -257,7 +169,7 @@ pub struct Pending {
     /// The seen-rev stamp and the records its judgment needs ([`crate::core::pending_seen`]).
     pub(super) seen: Seen,
     /// What each redraw leaves for [`crate::core::changes`] ([`crate::core::changes_trail`]).
-    pub(super) trail: crate::core::changes_trail::Trail,
+    pub(super) trail: Trail,
 }
 
 impl Default for Pending {
@@ -273,7 +185,7 @@ impl Default for Pending {
             next_ord: 0,
             window: PREDICTION_WINDOW,
             seen: Seen::default(),
-            trail: Default::default(),
+            trail: Trail::default(),
         }
     }
 }
