@@ -113,8 +113,20 @@ test("one token in a component's other prop passes whatever its case, and so doe
   assert.deepEqual(inComponent('export const A = ({ n }) => <Viewer play="Play" side="Left" codec="H.264" sandbox="allow-scripts allow-same-origin" sizes="a.png 1x" grid={`span ${n}px wide`} of={`${n} of`} />;'), []);
 });
 
-test("a value without a letter is not words in any attribute", () => {
-  assert.deepEqual(inComponent('export const A = () => <Meter title="100%" label="42" aria-label="→" summary="1 / 2" offset="0 8" />;'), []);
+test("where a name says text a digit is text too, on any element: a number a person reads is formatted, not written", () => {
+  assert.deepEqual(inComponent('export const A = () => <Meter title="100%" label="42" summary="1 / 2"><img alt="2" aria-valuetext="50" /></Meter>;', 'const item = { label: "42" };', "export const B = () => <p>42</p>;"), [
+    '1: I18N_LITERAL: "100%" in the attribute title',
+    '1: I18N_LITERAL: "42" in the attribute label',
+    '1: I18N_LITERAL: "1 / 2" in the attribute summary',
+    '1: I18N_LITERAL: "2" in the attribute alt',
+    '1: I18N_LITERAL: "50" in the attribute aria-valuetext',
+    '2: I18N_LITERAL: "42" in the property label',
+    '3: I18N_LITERAL: "42" in JSX text',
+  ]);
+});
+
+test("punctuation alone is not text under any name, and a number is not words where the gate only guesses", () => {
+  assert.deepEqual(inComponent('export const A = () => <Meter title="→" label="·" aria-label="—" offset="0 8" ratio="16 / 9" countLabel="42" rangeLabel="1 / 2"><img alt="…" /></Meter>;'), []);
 });
 
 test("a literal that names a thing to the program passes: a variant, a type, an address, an icon", () => {

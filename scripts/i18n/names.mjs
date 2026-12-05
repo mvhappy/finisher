@@ -7,13 +7,16 @@
 // 1. An HTML or SVG element (a lower-case tag): only the names the browser shows, DOM_TEXT and
 //    ARIA's text attributes. Nothing else there is text. The same names are read when they are
 //    given to `setAttribute`.
-// 2. A component's prop that is text by its name: an exact name (TEXT_NAME, COMPONENT_TEXT) with
-//    any letter is refused; a name that only ends in a text word (`showTitle`, `alignText`) is
-//    refused unless its value is one lower-case token, which is an option's name.
+// 2. A component's prop that is text by its name: an exact name (TEXT_NAME, COMPONENT_TEXT) is
+//    refused; a name that only ends in a text word (`showTitle`, `alignText`) is refused unless
+//    its value is one lower-case token, which is an option's name.
 // 3. A component's other props: refused only when the value is two or more words of letters
 //    (`emptyState="nothing here"`). One token passes whatever its case (`side="Left"`).
-// A value without a letter is never words in an attribute. Not read at all: `data-*`, ARIA's
-// states and references, and NOT_READ.
+// Where the name is exact (1, and 2's exact names) the value is shown as it is written, so a
+// digit is text like a letter (`label="42"`: a number a person reads is formatted by `Intl`), as
+// it is in JSX text and in an object's text property. Where the gate guesses (a name that only
+// ends in a text word, and 3) a value without a letter is not words. Punctuation alone is never
+// text. Not read at all: `data-*`, ARIA's states and references, and NOT_READ.
 
 const TEXT_ARIA = new Set(["aria-label", "aria-description", "aria-placeholder", "aria-roledescription", "aria-valuetext", "aria-braillelabel", "aria-brailleroledescription"]);
 /** The attributes of an HTML or SVG element that a person reads. */
@@ -57,12 +60,12 @@ export function nameMode(name, inProp = false) {
   return TEXT_SUFFIX.test(name) ? "option" : undefined;
 }
 
-/** How the literal of the attribute `name` is read: "strict", "option", "words", or undefined when it is not read. */
+/** How the literal of the attribute `name` is read: "text", "option", "words", or undefined when it is not read. */
 export function attributeMode(name, intrinsic) {
   if (name === undefined || name.startsWith("data-")) return undefined;
-  if (intrinsic) return isDomText(name) ? "strict" : undefined;
+  if (intrinsic) return isDomText(name) ? "text" : undefined;
   const mode = nameMode(name, true);
-  if (mode !== undefined) return mode === "text" ? "strict" : mode;
+  if (mode !== undefined) return mode;
   return name.startsWith("aria-") || NOT_READ.has(name) ? undefined : "words";
 }
 
@@ -74,14 +77,13 @@ function isWords(parts) {
 
 /**
  * Whether `text`, written between a template's `parts`, is a literal under `mode`: "text" (any
- * letter or digit: what is shown as it is written), "strict" (any letter), "option" (a letter,
- * unless it is one lower-case token) or "words". `alone`: the text is the whole value of its
- * position, where a product's name passes.
+ * letter or digit: what is shown as it is written), "option" (a letter, unless it is one
+ * lower-case token) or "words" (two or more, of letters). `alone`: the text is the whole value
+ * of its position, where a product's name passes.
  */
 export function reads(mode, text, parts = [text], alone = true) {
   if (alone && NAMES.has(text.trim())) return false;
   if (mode === "text") return parts.some((part) => LETTER_OR_DIGIT.test(part));
   if (!parts.some((part) => LETTER.test(part))) return false;
-  if (mode === "strict") return true;
   return mode === "option" ? !TOKEN.test(parts.join("").trim()) : isWords(parts);
 }
