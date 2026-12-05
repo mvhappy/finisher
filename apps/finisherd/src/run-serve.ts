@@ -9,6 +9,15 @@ import { devRefusedAtStart } from "./console/dev-plugin.ts";
 /** Logs to stderr only (stdout is reserved). */
 export const StderrLogger = Logger.layer([Logger.withConsoleError(Logger.formatSimple)]);
 
+/** A start that failed: its code, message and fix on stderr, and exit code 1. */
+export function reportStartFailure(e: unknown): void {
+  const error = startFailure(e);
+  const details = Object.keys(error.details).length > 0 ? ` ${JSON.stringify(error.details)}` : "";
+  process.stderr.write(`finisherd: ${error.code}: ${error.message}${details}\n`);
+  if (error.fix !== undefined) process.stderr.write(`finisherd: fix: ${error.fix}\n`);
+  process.exitCode = 1;
+}
+
 export function start(server: Effect.Effect<void, unknown>): void {
   const program = server.pipe(
     Effect.catchCause((cause) =>
@@ -16,11 +25,7 @@ export function start(server: Effect.Effect<void, unknown>): void {
         if (Cause.hasInterruptsOnly(cause)) return;
         const refused = devRefusedAtStart(Cause.squash(cause)); // developer mode's activation refusal, as the console reports it (#437)
         if (refused !== undefined) return void (process.exitCode = refused);
-        const error = startFailure(Cause.squash(cause));
-        const details = Object.keys(error.details).length > 0 ? ` ${JSON.stringify(error.details)}` : "";
-        process.stderr.write(`finisherd: ${error.code}: ${error.message}${details}\n`);
-        if (error.fix !== undefined) process.stderr.write(`finisherd: fix: ${error.fix}\n`);
-        process.exitCode = 1;
+        reportStartFailure(Cause.squash(cause));
       }),
     ),
     Effect.provide(StderrLogger),

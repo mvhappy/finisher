@@ -81,7 +81,7 @@ describe("finisherd's entry", () => {
     const load = vi.fn(() => Promise.reject(new Error("Cannot find module './gone.ts'")));
     const r = await captured(() => main(["serve", "--server-data", tmp], load));
     expect(load).toHaveBeenCalledTimes(1);
-    expect(r.err).toBe("finisherd: Cannot find module './gone.ts'\n");
+    expect(r.err).toBe(`finisherd: SERVER_START_FAILED: Cannot find module './gone.ts' {"cause":"Error"}\n`);
     expect(r.out).toBe("");
     expect(process.exitCode).toBe(1);
   });
