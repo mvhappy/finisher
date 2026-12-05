@@ -176,6 +176,7 @@ export const ROWS = [
       "packages/contracts/src/page/generated/kinds.ts",
       "packages/contracts/src/page/generated/client-context.ts",
       "packages/contracts/src/page/generated/error-details.ts",
+      "packages/contracts/src/page/generated/kept-answers.ts",
     ],
     code: ["packages/contracts/scripts/", "scripts/i18n/source.mjs"],
   },

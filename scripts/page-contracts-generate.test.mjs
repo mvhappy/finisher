@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { errorDetailsFile, sharedError } from "../packages/contracts/scripts/generate-page.mjs";
+import { answerTypes, errorDetailsFile, keptAnswersFile, sharedError } from "../packages/contracts/scripts/generate-page.mjs";
 import { typeOf } from "../packages/contracts/scripts/page/emit-type.mjs";
 import { sliceDeclarations, sliceRules } from "../packages/contracts/scripts/page/rule-source.mjs";
 import { stored } from "../packages/contracts/src/generated/schemas.ts";
@@ -14,7 +14,9 @@ import { EmptyObject, kept } from "../packages/contracts/src/kept.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 // effect is the contracts' dependency, not the root's: the same module the generator loads.
-const { Schema, SchemaTransformation } = createRequire(join(ROOT, "packages/contracts/package.json"))("effect");
+const contracts = createRequire(join(ROOT, "packages/contracts/package.json"));
+const { Schema, SchemaTransformation } = contracts("effect");
+const { RpcSchema } = contracts("effect/rpc");
 
 const S = Schema;
 const lines = (...l) => l.join("\n");
@@ -206,6 +208,17 @@ test("the RPCs' one error is the schema each that can fail names; one that names
   const rpc = (tag, errorSchema) => ({ _tag: tag, errorSchema });
   assert.equal(sharedError([rpc("a.never", S.Never), rpc("a.get", Failed), rpc("a.set", Failed)]), Failed);
   assert.throws(() => sharedError([rpc("a.get", Failed), rpc("a.odd", Other)]), { message: 'PAGE_ERROR_NOT_SHARED "a.odd" fails with another error than the RPCs before it: the page has one error type' });
+});
+
+// --- which answers the compile-time check cannot compare both ways
+
+test("the answers that hold a kept value or a stored record are listed by tag, a stream's by its element, and no other is", () => {
+  const rpc = (tag, successSchema) => ({ _tag: tag, successSchema });
+  const typed = answerTypes([rpc("a.plain", S.Struct({ id: S.optional(S.String) })), rpc("a.kept", S.Struct({ node: kept(S.Struct({ a: S.Number })) })), rpc("a.stored", S.Array(stored("Op"))), rpc("a.empty", EmptyObject), rpc("a.watch", RpcSchema.Stream(S.Struct({ tx: stored("Op") }), S.Never))], { modelTypes: new Set(["Op"]) });
+  assert.deepEqual(typed.map(({ tag, type }) => [tag, type]).slice(0, 1), [["a.plain", lines("{", "  readonly id?: string | null;", "}")]]);
+  const file = keptAnswersFile(typed);
+  assert.ok(file.endsWith(lines("export type KeptAnswerTag =", '  | "a.kept"', '  | "a.stored"', '  | "a.empty"', '  | "a.watch";', "")), file);
+  assert.ok(keptAnswersFile(typed.slice(0, 1)).endsWith("export type KeptAnswerTag = never;\n"));
 });
 
 // --- a rule's functions, from their source

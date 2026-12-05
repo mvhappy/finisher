@@ -7,21 +7,24 @@
 // `Json`), so the codec's one rule that types can say is written here as `Sent`: `null` where the
 // `Encoded` type has `undefined`. That the codec really does so is held on fixtures, through the
 // codec itself (scripts/page-contracts-wire.test.mjs).
+// "Exactly" below is `Same`: each type assignable to the other, and the same members at every depth.
 // - Every RPC has its two types, and no other tag has any.
 // - The error is exactly `Sent` of the encoded type of the schema the RPCs fail with.
 // - A payload is exactly its schema's encoded type: the page's `undefined` is only ever an
 //   optional member, which JSON leaves out. A payload that admits `undefined` anywhere else is
 //   written `null` there by the generator, and shows here as a difference to decide on.
-// - An answer is assignable to `Sent` of its schema's encoded type: no member has a type the
-//   schema does not give it. The other direction is not asked, so a member the schema lacks is
-//   not found here: a value kept as stored is any object to Effect and typed here by the schema
-//   it is checked against, so that direction fails by design. The generator's rules are held on
+// - An answer is exactly `Sent` of its schema's encoded type, unless it holds a value kept as
+//   stored or a stored record (`KeptAnswerTag`, which the generator writes where it types one).
+//   Such an answer is only assignable to it: no member has a type the schema does not give it,
+//   but a member the schema lacks is not found, for a kept value is any object to Effect and is
+//   typed here by the schema it is checked against. What the generator writes there is held on
 //   fixtures (scripts/page-contracts-generate.test.mjs).
 import type { Schema } from "effect";
 import type { Rpc, RpcGroup } from "effect/rpc";
 import type { FinError } from "../errors.ts";
 import type { FinRpcs } from "../rpc.ts";
 import type { WireError } from "./generated/error-details.ts";
+import type { KeptAnswerTag } from "./generated/kept-answers.ts";
 import type { RpcPayloads, RpcSuccesses, RpcTag } from "./generated/rpc.ts";
 
 type Rpcs = RpcGroup.Rpcs<typeof FinRpcs>;
@@ -30,25 +33,40 @@ type PayloadWire<T extends string> = Of<T> extends Rpc.Rpc<infer _Tag, infer P, 
 /** One element of the answer: a stream's success, else the success. */
 type SuccessWire<T extends string> =
   Of<T> extends Rpc.Rpc<infer _Tag, infer _P, infer S, infer _E, infer _M> ? (S extends { readonly success: infer A extends Schema.Top } ? A["Encoded"] : S["Encoded"]) : never;
-/** `A` as the codec sends it: `null` where `A` has `undefined`, every array and member read-only (the page's always are). */
-type Sent<A> = A extends undefined ? null : A extends ReadonlyArray<infer E> ? (number extends A["length"] ? ReadonlyArray<Sent<E>> : { readonly [K in keyof A]: Sent<A[K]> }) : A extends object ? { readonly [K in keyof A]: Sent<A[K]> } : A;
-
 /**
- * Answers whose schema's own type is wider than what it checks: `kept` types every kept value as
- * an object, and `plugin.search` keeps a list.
+ * `A` as the codec sends it: `null` where `A` has `undefined`, every array and member read-only
+ * (the page's always are). A member is read through `Required`, which leaves an `undefined` the
+ * schema wrote and drops the one that only says the key may be missing. A scalar is itself,
+ * asked first: an open literal union's `string & {}` would else be read as an object.
  */
+type Sent<A> = A extends undefined ? null : A extends string | number | boolean | null ? A : A extends ReadonlyArray<infer E> ? (number extends A["length"] ? ReadonlyArray<Sent<E>> : { readonly [K in keyof A]: Sent<Required<A>[K]> }) : A extends object ? { readonly [K in keyof A]: Sent<Required<A>[K]> } : A;
+/**
+ * `A` with every member required and every leaf the same: two types of one `Members` have the
+ * same members at every depth. Each assignable to the other is not enough to call two types the
+ * same, for an optional member only one of them has passes that both ways.
+ */
+type Members<A> = A extends string | number | boolean | null | undefined ? 0 : A extends ReadonlyArray<infer E> ? (number extends A["length"] ? ReadonlyArray<Members<E>> : { readonly [K in keyof A]-?: Members<A[K]> }) : A extends object ? { readonly [K in keyof A]-?: Members<A[K]> } : 0;
+/** Whether `A` and `B` are one type: each assignable to the other, and with the same members. */
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? ([Members<A>] extends [Members<B>] ? ([Members<B>] extends [Members<A>] ? true : false) : false) : false) : false;
+
+/** The one kept answer that is not even assignable: `kept` types every kept value as an object, and `plugin.search` keeps a list. */
 type KeptList = "plugin.search";
 
 type TagsDiffer = Exclude<Rpcs["_tag"], RpcTag> | Exclude<RpcTag, Rpcs["_tag"]>;
-type PayloadsDiffer = { [T in RpcTag]: [RpcPayloads[T]] extends [PayloadWire<T>] ? ([PayloadWire<T>] extends [RpcPayloads[T]] ? never : T) : T }[RpcTag];
-type SuccessesDiffer = { [T in Exclude<RpcTag, KeptList>]: [RpcSuccesses[T]] extends [Sent<SuccessWire<T>>] ? never : T }[Exclude<RpcTag, KeptList>];
+type PayloadsDiffer = { [T in RpcTag]: Same<RpcPayloads[T], PayloadWire<T>> extends true ? never : T }[RpcTag];
+type SuccessesDiffer = { [T in Exclude<RpcTag, KeptAnswerTag>]: Same<RpcSuccesses[T], Sent<SuccessWire<T>>> extends true ? never : T }[Exclude<RpcTag, KeptAnswerTag>];
+type KeptSuccessesDiffer = { [T in Exclude<KeptAnswerTag, KeptList>]: [RpcSuccesses[T]] extends [Sent<SuccessWire<T>>] ? never : T }[Exclude<KeptAnswerTag, KeptList>];
+/** A tag in the generated list that is no RPC would exempt nothing and say so nowhere. */
+type KeptUnknown = Exclude<KeptAnswerTag | KeptList, RpcTag> | Exclude<KeptList, KeptAnswerTag>;
 /** `true` when no tag differs; else the tags, which `true` is not. */
 type None<Tags> = [Tags] extends [never] ? true : Tags;
 
 type ErrorWire = Sent<(typeof FinError)["Encoded"]>;
-type ErrorDiffers = [WireError] extends [ErrorWire] ? ([ErrorWire] extends [WireError] ? never : "WireError") : "WireError";
+type ErrorDiffers = Same<WireError, ErrorWire> extends true ? never : "WireError";
 
 export const everyRpcIsTyped: None<TagsDiffer> = true;
 export const errorIsTheSchema: None<ErrorDiffers> = true;
 export const payloadsAreTheSchemas: None<PayloadsDiffer> = true;
-export const successesFitTheSchemas: None<SuccessesDiffer> = true;
+export const successesAreTheSchemas: None<SuccessesDiffer> = true;
+export const keptSuccessesFitTheSchemas: None<KeptSuccessesDiffer> = true;
+export const keptAnswersAreRpcs: None<KeptUnknown> = true;

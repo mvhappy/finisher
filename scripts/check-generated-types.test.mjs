@@ -47,15 +47,15 @@ mkdirSync(join(out, "src/generated"), { recursive: true });
 writeFileSync(join(out, "src/generated/keys.ts"), "export interface Messages {}\\n");
 writeFileSync(join(out, "src/generated/source.ts"), "export const SOURCE_MESSAGES = {};\\n");
 `;
-// The contracts' page-safe files (sp9 Task 5): five files under packages/contracts/src/page/generated.
-const PAGE = ["rpc", "rules", "kinds", "client-context", "error-details"].map((name) => `packages/contracts/src/page/generated/${name}.ts`);
+// The contracts' page-safe files (sp9 Task 5): six files under packages/contracts/src/page/generated.
+const PAGE = ["rpc", "rules", "kinds", "client-context", "error-details", "kept-answers"].map((name) => `packages/contracts/src/page/generated/${name}.ts`);
 const PAGE_TS = "export const PAGE = 1;\n";
 const pageGenerator = `
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const out = process.argv[process.argv.indexOf("--out") + 1];
 mkdirSync(join(out, "src/page/generated"), { recursive: true });
-for (const name of ["rpc", "rules", "kinds", "client-context", "error-details"]) writeFileSync(join(out, "src/page/generated", name + ".ts"), "export const PAGE = 1;\\n");
+for (const name of ["rpc", "rules", "kinds", "client-context", "error-details", "kept-answers"]) writeFileSync(join(out, "src/page/generated", name + ".ts"), "export const PAGE = 1;\\n");
 `;
 const ERRORS_JSON = '{"version":1}\n';
 const ERRORS_TS = 'export type ErrorCode = "CONFLICT";\n';

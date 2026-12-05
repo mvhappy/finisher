@@ -6,6 +6,8 @@
 //   kinds.ts          the node and approval kinds
 //   client-context.ts `ClientContext` and its limits
 //   error-details.ts  the error an RPC fails with, and each error code's details
+//   kept-answers.ts   which answers hold a value kept as stored or a stored record: types only,
+//                     outside the entry, read by the compile-time check (src/page/wire-check.ts)
 // Types say what the wire carries, read from the codec the transport encodes with
 // (page/emit-type.mjs): what the page receives has `null` where the server's value is
 // `undefined`; what it sends keeps `undefined` where JSON leaves the key out. A rule's functions
@@ -36,8 +38,20 @@ const members = (entries) => entries.map(([key, type]) => `  ${/^[A-Za-z_$][\w$]
 /** What one element of an RPC's answer is: a stream's success, else the success itself. */
 const answerOf = (rpc) => (RpcSchema.isStreamSchema(rpc.successSchema) ? rpc.successSchema.success : rpc.successSchema);
 
-/** rpc.ts: `rpcs` are the contract's RPCs, in its order; `options` are `typeOf`'s. */
-export function rpcFile(rpcs, options) {
+/**
+ * Each RPC's answer as the page receives it, in the contract's order: its tag, its type, and
+ * whether the type holds a value kept as stored or a stored record. `options` are `typeOf`'s.
+ */
+export function answerTypes(rpcs, options) {
+  return rpcs.map((rpc) => {
+    const found = new Set();
+    const type = typeOf(answerOf(rpc), `${rpc._tag} success`, { ...options, found });
+    return { tag: rpc._tag, type, held: found.size > 0 };
+  });
+}
+
+/** rpc.ts: `rpcs` are the contract's RPCs, in its order; `answers` their `answerTypes`; `options` are `typeOf`'s. */
+export function rpcFile(rpcs, answers, options) {
   return head(`
 /** Each RPC's payload as the page sends it. An optional member may be \`undefined\`: JSON leaves the key out. */
 export interface RpcPayloads {
@@ -48,10 +62,24 @@ ${members(rpcs.map((rpc) => [rpc._tag, typeOf(rpc.payloadSchema, `${rpc._tag} pa
  * may be \`undefined\` the wire carries \`null\`, so an optional member is absent, null or its value.
  */
 export interface RpcSuccesses {
-${members(rpcs.map((rpc) => [rpc._tag, typeOf(answerOf(rpc), `${rpc._tag} success`, options)]))}}
+${members(answers.map(({ tag, type }) => [tag, type]))}}
 
 export type RpcTag = keyof RpcPayloads;
 `);
+}
+
+/** kept-answers.ts: `answers` are the RPCs' `answerTypes`. */
+export function keptAnswersFile(answers) {
+  const held = answers.filter((answer) => answer.held).map(({ tag }) => `\n  | ${text(tag)}`);
+  return `${HEADER}
+/**
+ * The RPCs whose answer holds a value kept as stored or a stored record. Effect types a kept
+ * value as any object, and the page types it by the schema it is checked against, so the
+ * compile-time comparison (../wire-check.ts) asks these answers one way and every other answer
+ * both ways. Types only, and no part of the entry.
+ */
+export type KeptAnswerTag =${held.length === 0 ? " never" : held.join("")};
+`;
 }
 
 /**
@@ -184,8 +212,10 @@ export async function generate(pkg) {
   // The model types a stored record may be typed by: what @finisher/core-types exports.
   const model = readFileSync(join(pkg, "../core-types/src/generated/index.ts"), "utf8");
   const modelTypes = new Set([...model.matchAll(/^export (?:type|interface) (\w+)/gm)].map(([, name]) => name));
+  const answers = answerTypes(index.FEATURE_RPCS, { modelTypes });
   return {
-    [`${DIR}/rpc.ts`]: rpcFile(index.FEATURE_RPCS, { modelTypes }),
+    [`${DIR}/rpc.ts`]: rpcFile(index.FEATURE_RPCS, answers, { modelTypes }),
+    [`${DIR}/kept-answers.ts`]: keptAnswersFile(answers),
     [`${DIR}/rules.ts`]: rulesFile({
       scopes: SCOPES,
       humanOnly: SCOPES.filter((scope) => HUMAN_ONLY.has(scope)),

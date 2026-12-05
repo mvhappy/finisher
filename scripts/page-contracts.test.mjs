@@ -4,7 +4,7 @@
 // scripts/page-contracts-generate.test.mjs, the page's `mayCall` scripts/page-may-call.test.mjs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { exportedFiles, importGraph } from "./client-imports/graph.mjs";
@@ -91,6 +91,9 @@ test("every page export is a file of the page entry, and the drift gate and rege
     generated.filter((path) => !row.outputs.includes(path)),
     [],
   );
+  // Nor is any file beside them: one only the compile-time check reads is an output too.
+  const dir = "packages/contracts/src/page/generated";
+  assert.deepEqual(readdirSync(join(ROOT, dir)).map((name) => `${dir}/${name}`).sort(), [...row.outputs].sort());
   const gate = readFileSync(join(ROOT, "scripts/check-generated-types.mjs"), "utf8");
   for (const path of row.outputs) assert.ok(gate.includes(`"${path}"`), `check-generated-types.mjs holds ${path}`);
 });

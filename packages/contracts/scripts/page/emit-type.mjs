@@ -85,6 +85,7 @@ function objects(ast, where, options) {
   const stored = isAnyObject(ast) ? storedName(ast) : undefined;
   if (stored !== undefined) {
     if (!options.modelTypes.has(stored)) refuse(`a stored record named ${stored}, which is no model type`, where);
+    options.found?.add("stored");
     return `T.${stored}`;
   }
   const members = ast.propertySignatures.map(({ name, type }) => {
@@ -155,7 +156,9 @@ function emit(ast, where, options, absent = false) {
       return "unknown";
     case "Any": {
       const typed = keptTyped(ast);
-      return typed === undefined ? "unknown" : emit(typed.ast, where, { ...options, kept: true }, absent);
+      if (typed === undefined) return "unknown";
+      options.found?.add("kept");
+      return emit(typed.ast, where, { ...options, kept: true }, absent);
     }
     case "Literal":
       if (typeof ast.literal === "bigint") refuse("a bigint literal", where);
@@ -190,8 +193,10 @@ function codecOf(schema, where) {
 /**
  * The TypeScript type of what the wire carries for `schema`: what the page receives, or with
  * `sent` what it sends. `where` names it in a refusal (`<tag> payload`); `modelTypes` are the
- * names `@finisher/core-types` exports, which a stored record may be typed by.
+ * names `@finisher/core-types` exports, which a stored record may be typed by. `found`, a set,
+ * gains `"kept"` and `"stored"` when the type holds a value kept as stored or a stored record:
+ * the two places where the text is not Effect's own type of the schema.
  */
-export function typeOf(schema, where = "the schema", { modelTypes = new Set(), sent = false } = {}) {
-  return emit(codecOf(schema, where).ast, where, { modelTypes, sent, kept: false });
+export function typeOf(schema, where = "the schema", { modelTypes = new Set(), sent = false, found } = {}) {
+  return emit(codecOf(schema, where).ast, where, { modelTypes, sent, found, kept: false });
 }
