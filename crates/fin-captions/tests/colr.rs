@@ -1,7 +1,8 @@
 //! Vector colour emoji in the caption raster (#203, spec 6 §11.4): a `COLR` glyph (version 1's
 //! paint graph, or version 0's layers) is painted, not outlined. `TestColr` (`fin-testfonts`,
 //! generated) has one of each. Hashes: `golden/colr.json`, T0 on every architecture and on
-//! wasm32 (plan Decision 25); `FIN_CAPTIONS_BLESS=1` rewrites it (native only).
+//! wasm32 (plan Decision 25); `FIN_CAPTIONS_BLESS=1` rewrites it (native only;
+//! under cargo-nextest, bless with `-j 1`: the entries are merged into one file).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

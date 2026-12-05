@@ -64,6 +64,8 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOC: Counting = Counting;
 
+/// One test at a time under `cargo test` (one process). Under cargo-nextest each test is its own
+/// process, so `.config/nextest.toml`'s `worker-memory` group runs them one at a time.
 static SERIAL: Mutex<()> = Mutex::new(());
 
 const MIB: u64 = 1 << 20;
