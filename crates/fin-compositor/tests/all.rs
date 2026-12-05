@@ -26,6 +26,10 @@ mod mask_list;
 mod memory;
 #[path = "metal_archive.rs"]
 mod metal_archive;
+// The software-adapter oracle harness and its own tests (`--features oracle`, a lavapipe or WARP
+// runner); tests/oracle/{mod,adapter,compare}.rs.
+#[cfg(feature = "oracle")]
+mod oracle;
 #[path = "pack_transition_skips.rs"]
 mod pack_transition_skips;
 #[path = "perf.rs"]
