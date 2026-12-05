@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { UI_TABLES } from "@finisher/contracts/ui-tables";
 import { parseOklch } from "../lib/color.ts";
-import { readTokens } from "../lib/tokens.ts";
 import { BASE_CSS, TOKENS_CSS } from "../../test/support/stylesheet.ts";
+import { readTokens } from "../../test/support/tokens.ts";
 import { FC_TOKEN_MAP, type FcTokenTarget } from "./fc-token-map.ts";
 
 const sorted = (names: string[]): string[] => [...names].sort();

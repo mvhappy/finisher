@@ -105,7 +105,8 @@ theme: the surfaces stay, and text, lines and hues move away from them. Reading
 text (`ink`, `ink-muted`) reaches 7:1 and every other text role 4.5:1 on every
 room surface; a control's border reaches 3:1; the focus ring is leader white,
 and so is the edge of a focused field, number or composer.
-`readColorTokens(css, { contrast: "high" })` reads it.
+The tests read it with `readColorTokens(css, { contrast: "high" })`
+(`test/support/tokens.ts`; the readers are the tests' own, not the package's).
 
 ## Density
 

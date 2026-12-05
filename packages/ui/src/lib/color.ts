@@ -1,5 +1,3 @@
-import { readTokens, type TokenScope } from "./tokens.ts";
-
 /** A colour in OKLCH: lightness 0..1, chroma, hue in degrees, alpha 0..1. */
 export type Oklch = { l: number; c: number; h: number; alpha: number };
 
@@ -87,18 +85,4 @@ export function contrastRatio(a: string, b: string): number | undefined {
   if (first === undefined || second === undefined) return undefined;
   const [hi, lo] = [luminance(first), luminance(second)].sort((x, y) => y - x) as [number, number];
   return (hi + 0.05) / (lo + 0.05);
-}
-
-/**
- * The `--color-*` tokens of a stylesheet, keyed by name without the prefix, in
- * the default theme or in the variant `scope` names. A token that points at
- * another (`var(--color-x)`) takes that token's value.
- */
-export function readColorTokens(css: string, scope: TokenScope = {}): Record<string, string> {
-  const prefix = "--color-";
-  return Object.fromEntries(
-    Object.entries(readTokens(css, scope))
-      .filter(([name]) => name.startsWith(prefix))
-      .map(([name, value]) => [name.slice(prefix.length), value]),
-  );
 }

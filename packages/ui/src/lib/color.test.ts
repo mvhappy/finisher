@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { contrastRatio, oklchToSrgb, parseOklch, readColorTokens, toHex } from "./color.ts";
+import { readColorTokens } from "../../test/support/tokens.ts";
+import { contrastRatio, oklchToSrgb, parseOklch, toHex } from "./color.ts";
 
 describe("parseOklch", () => {
   it("reads lightness, chroma, hue and alpha", () => {

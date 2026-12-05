@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
-import { contrastRatio, readColorTokens } from "../../src/lib/color.ts";
-import { readTokens, type TokenScope } from "../../src/lib/tokens.ts";
+import { contrastRatio } from "../../src/lib/color.ts";
+import { readColorTokens, readTokens, type TokenScope } from "./tokens.ts";
 
 /** The tokens stylesheet and the base stylesheet as shipped. */
 export const TOKENS_CSS = readFileSync(new URL("../../src/styles/tokens.css", import.meta.url), "utf8");

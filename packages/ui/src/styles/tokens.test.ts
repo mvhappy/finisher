@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseOklch } from "../lib/color.ts";
-import type { TokenScope } from "../lib/tokens.ts";
 import { colors, families, px, ratio, ROOMS, token } from "../../test/support/stylesheet.ts";
+import type { TokenScope } from "../../test/support/tokens.ts";
 
 /** WCAG 2.2: 1.4.3 text (AA), 1.4.6 text (AAA), 1.4.11 marks that show a state, 2.5.8 target size in CSS px. */
 const AA_TEXT = 4.5;

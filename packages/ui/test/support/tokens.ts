@@ -167,3 +167,17 @@ export function readTokens(css: string, scope: TokenScope = {}): Record<string, 
   const root = resolved(raw.root, {});
   return { ...root, ...resolved(raw.element, root) };
 }
+
+/**
+ * The `--color-*` tokens of a stylesheet, keyed by name without the prefix, in
+ * the default theme or in the variant `scope` names. A token that points at
+ * another (`var(--color-x)`) takes that token's value.
+ */
+export function readColorTokens(css: string, scope: TokenScope = {}): Record<string, string> {
+  const prefix = "--color-";
+  return Object.fromEntries(
+    Object.entries(readTokens(css, scope))
+      .filter(([name]) => name.startsWith(prefix))
+      .map(([name, value]) => [name.slice(prefix.length), value]),
+  );
+}
