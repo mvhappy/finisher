@@ -3,7 +3,7 @@
 // answer), the closed-model-targets counsel gate, and crash recovery before the first request.
 // Sessions run on the scripted `fake` harness, which exists only in a test-hooks build run with
 // `FIN_TEST_HOOKS=1`.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -14,6 +14,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { sandboxStatus } from "@finisher/fin-node";
 import { agentEnforced, sandboxEnv, unconfinedHost } from "./support/sandbox-env.ts";
 import type { FakeScript } from "../src/agent/fake.ts";
+import { removeTree } from "./support/remove-tree.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
 import { addAsset, commit, confirmed, type Exit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
@@ -43,8 +44,8 @@ beforeEach(() => {
 
 afterEach(async () => {
   await server.stop();
-  // On Windows a just-stopped server's closing handles can hold `tmp` briefly (#710).
-  rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  // On Windows a just-stopped server's closing handles can hold `tmp` briefly (#710, #228).
+  await removeTree(tmp);
 });
 
 async function project(local: NdjsonClient, name = "P"): Promise<string> {
