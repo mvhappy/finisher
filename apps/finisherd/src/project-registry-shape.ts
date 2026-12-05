@@ -1,5 +1,5 @@
 // The project registry's service shape and its options (`projects.ts` makes it): the calls the
-// handlers, the chain and the media wiring make on open projects, and what `main.ts` wires in.
+// handlers, the chain and the media wiring make on open projects, and what `server.ts` wires in.
 import type { AudioPlan, BranchView, CommitAnswer, CommittedTx, CompactReport, FontsPlan, FramePlan, ProjectStatusView, RebuildReport, VerifyReport } from "@finisher/core-types";
 import type { FinError, Generation, HistoryLogResult, ProjectEvent, TxGetResult } from "@finisher/contracts";
 import type { Engine } from "@finisher/fin-node";

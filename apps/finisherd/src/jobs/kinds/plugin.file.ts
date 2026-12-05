@@ -51,7 +51,7 @@ import { type Invoker, type SessionReach, systemInvoker } from "../../plugins/ho
 import type { PluginTables } from "../../plugins/tables.ts";
 import type { SubmitSpec } from "../api.ts";
 import type { KindSpec } from "../kinds.ts";
-import { setPlantedReader } from "../planted.ts";
+import { setPlantedReader, setPlantedRollback } from "../planted.ts";
 import { installedManifest } from "./analyze.ts";
 
 export const FILE_KIND = "plugin.file";
@@ -92,6 +92,12 @@ export interface FileOutputCtx {
    * answered, never made twice), or refuse.
    */
   readonly rerun: boolean;
+  /**
+   * The job fails with this before its answer is handled (5C's refusal of its folder,
+   * `plantedRollback`): the handler only undoes what an earlier run of it did (an export's
+   * placement, #942 review round 3), then fails with it.
+   */
+  readonly undo?: FinError;
 }
 
 export type FileDirectionHandler = (ctx: FileOutputCtx) => Effect.Effect<unknown, FinError>;
@@ -183,6 +189,16 @@ export function plantedOutput(e: FinError, job: JobView, result: unknown): FinEr
 /** `plugin.file` v1. */
 export function fileKind(d: FileKindDeps): KindSpec<FileRun, unknown> {
   setPlantedReader(FILE_KIND, plantedOutput);
+  // 5C's refusal comes before the handler (a re-run's `out/` changed since an earlier run placed
+  // files): the export still undoes what it placed (#942 review round 3).
+  setPlantedRollback(FILE_KIND, (undo, at) => {
+    const job = at.job as JobView & { params: FileRun };
+    const handler = d.directions?.export;
+    if (job.params?.direction !== "export" || handler === undefined) return Effect.void;
+    const command = commandOf(d, job, job.params.command) ?? ({ name: job.params.command, direction: "export" } as FileCommandContribution);
+    const result = { direction: "export", files: [] } as unknown as FileResult;
+    return handler({ job, result, sent: at.result, outDir: join(at.dir, "out"), command, rerun: at.rerun, undo, ...(at.host === undefined ? {} : { host: at.host }) }).pipe(Effect.ignore);
+  });
   const jobsRoot = d.jobsRoot ?? join(d.serverData, "jobs");
   return coldPluginKind<FileRun, unknown>({
     kind: FILE_KIND,

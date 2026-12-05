@@ -39,12 +39,16 @@ export class Registry {
     return call(this.#native.revocations(id, installedJson));
   }
 
-  removePlugin(id, version, purgeData) {
-    return call(this.#native.removePlugin(id, version, purgeData === true));
+  removeTree(id, version, treeHash, dir, purgeData) {
+    return call(this.#native.removeTree(id, version, treeHash, dir, purgeData === true));
   }
 
   sweep() {
     return call(this.#native.sweep());
+  }
+
+  pluginDataExists(id) {
+    return call(this.#native.pluginDataExists(id));
   }
 
   installedDirs() {

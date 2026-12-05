@@ -28,7 +28,7 @@ import type { AuditInput } from "../src/control/audit.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { toFinError } from "../src/errors.ts";
 import { RPC_TAGS } from "../src/handlers.ts";
-import { serve, StderrLogger } from "../src/main.ts";
+import { serve, StderrLogger } from "../src/server.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
 import { type JudgedVerdict, judge, policyGuard, storedVerdicts, tryAutoMerge, type VerdictSource } from "../src/reviews/auto-merge.ts";
 import { mergeReview } from "../src/reviews/merge.ts";

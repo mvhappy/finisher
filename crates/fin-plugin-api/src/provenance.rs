@@ -70,6 +70,15 @@ pub fn strict_licences(source: SourceClass) -> bool {
     source == SourceClass::Bundled
 }
 
+/// §2.3 "Licence refusals": whether a codec backend whose licence is held to the copyleft rules
+/// (`licence::codec_needs_copyleft_rules`) may come from `source` (pl §10.1, plan 8H Task 27):
+/// only from a registry, where the plan asks for the copyleft acknowledgement and refuses a
+/// registry the owner did not add (`fin-registry`); never bundled (no one to acknowledge it),
+/// developer mode or local.
+pub fn copyleft_codec_admitted(source: SourceClass) -> bool {
+    source == SourceClass::Registry
+}
+
 /// §2.3 "`thirdPartyCode` warning": whether installing code from `source` warns.
 pub fn third_party_code(source: SourceClass) -> bool {
     source == SourceClass::Registry

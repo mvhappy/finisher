@@ -1,4 +1,4 @@
-// The "subagents" scenario's finisherd: `serve` from `apps/finisherd/src/main.ts` with one test
+// The "subagents" scenario's finisherd: `serve` from `apps/finisherd/src/server.ts` with one test
 // option `main` never passes, the `auto` merge trigger's `observe` (plan 7B Task 12): each
 // outcome is appended as a JSON line to the file `FIN_E2E_AUTO_MERGE_LOG` names. Availability and
 // the verdict source stay the server's own (`AUTO_MERGE_AVAILABLE`, `review_verdicts`), so what
@@ -17,7 +17,7 @@ if (serverData === undefined || log === undefined) {
   process.exit(2);
 }
 const src = (p) => pathToFileURL(join(ROOT, "apps", "finisherd", "src", p)).href;
-const { serve } = await import(src("main.ts"));
+const { serve } = await import(src("server.ts"));
 // `run-serve.ts` holds the process start since #690.
 const { start } = await import(src("run-serve.ts"));
 const observe = (ev, outcome) => appendFileSync(log, `${JSON.stringify({ event: ev, outcome })}\n`);

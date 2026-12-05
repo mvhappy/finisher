@@ -10,7 +10,7 @@ import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { b64u, canonicalEndpoint, proveMac } from "../src/auth/crypto.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
-import { serve, StderrLogger } from "../src/main.ts";
+import { serve, StderrLogger } from "../src/server.ts";
 import { LOCAL } from "../src/principal.ts";
 
 /** `LOCAL` without the owner's subject: the base of a non-person principal in these fixtures (arch D53). */

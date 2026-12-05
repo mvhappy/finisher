@@ -1,4 +1,4 @@
-// 5B's pieces of a starting server, wired in one place so `main.ts` stays a list of call
+// 5B's pieces of a starting server, wired in one place so `server.ts` stays a list of call
 // sites: the routes and the environment (Task 5), pairing (Task 8), DPoP (Task 7), device
 // tokens and the one device revoke path (Task 9), and their HTTP routes on the front.
 import type { RouteKind } from "@finisher/contracts";

@@ -1,6 +1,6 @@
-// The plugin host's wiring in the server (sp8b Tasks 4, 5, 7, 9; out of `main.ts`, 8C Task 15):
+// The plugin host's wiring in the server (sp8b Tasks 4, 5, 7, 9; out of `server.ts`, 8C Task 15):
 // the plugin tables, developer mode's `@dev` row, the host with its roots, the plugin commands,
-// the kinds the host registers with the engine (8C's `plugin.analyze` and 8L's `plugin.file` among them), and what the transports serve. `main.ts` calls
+// the kinds the host registers with the engine (8C's `plugin.analyze` and 8L's `plugin.file` among them), and what the transports serve. `server.ts` calls
 // these in its own order: `pluginWiring` before the job engine, `register` with the engine's
 // kinds, `bind` once it started, `watch` and `serve` once credentials, devices and sessions exist,
 // `served` with the handlers' layers.

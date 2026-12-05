@@ -9,7 +9,7 @@ import type { Principal } from "@finisher/contracts";
 import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { type ChainProjects, rootsOf } from "../src/chain/resolve.ts";
-import { serve, StderrLogger } from "../src/main.ts";
+import { serve, StderrLogger } from "../src/server.ts";
 import { defaultProjectRoots, readServerSettings } from "../src/net/server-settings.ts";
 import { pairDevice, type TestDevice } from "./support/device.ts";
 import { connectProved, type NdjsonClient, ok, type ServerInfo } from "./support/ndjson-client.ts";

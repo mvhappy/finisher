@@ -128,6 +128,7 @@ fn installed(fx: &Fx, version: &str, manifest: &Value, files: &Files) -> Install
         target_sha256: None,
         dir,
         commands: Vec::new(),
+        created: false,
     }
 }
 

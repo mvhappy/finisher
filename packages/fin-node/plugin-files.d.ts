@@ -31,10 +31,17 @@ export declare function pluginFileOutputs(outDir: string, files: ReadonlyArray<F
 /**
  * Whether `path` (absolute, canonical) is, by fin-shm's rule 1 (no link at any component, a
  * regular file with one link), a file of exactly `bytes` bytes with BLAKE3 `blake3`: an export's
- * staged copy held to the output that was checked (8L Task 6 review). Missing or breaking the rule:
- * `false`. Rejects `IO_ERROR`.
+ * staged copy held to the output that was checked (8L Task 6 review); with `held`, also of
+ * identity `held.id` and, with `held.birth`, of that birth time, all read from the one handle
+ * hashed (#942 review round 5). Missing or breaking the rule: `false`. Rejects `IO_ERROR`.
  */
-export declare function pluginFileMatches(path: string, bytes: number, blake3: string): Promise<boolean>;
+export declare function pluginFileMatches(path: string, bytes: number, blake3: string, held?: { readonly id: string; readonly birth?: string }): Promise<boolean>;
+
+/** What `pluginFileMove` placed: the identity (`"<dev>:<ino>"`) and birth time (nanoseconds since the epoch, decimal, where the file system keeps one) of the file now at its destination. */
+export interface FileLanded {
+  readonly id: string;
+  readonly birth?: string;
+}
 
 /** How `pluginFileMove` moves: confined to `root` (identity `rootId`, `"<dev>:<ino>"`), never over a file. */
 export interface PluginFileMoveOptions {
@@ -51,24 +58,48 @@ export interface PluginFileMoveOptions {
   expectSize?: number | null;
   /** Test-hooks builds only: the no-replace rename takes the link fallback (a final move that copies). */
   linkFallback?: boolean | null;
+  /**
+   * A copy's temporary beside `to` is named with this nonce (decimal digits, a `u64`), made
+   * exclusively: `.<name>.fin-shm-<pid>-<tempNonce>.tmp`.
+   */
+  tempNonce?: string | null;
+  /**
+   * With `tempNonce`: right after the temporary is made, before anything is written to it, its
+   * identity is written to this file (synced): `<dev>:<ino>`, then `:<birth>` (nanoseconds since
+   * the epoch) where the file system keeps one. A start-up sweep removes the temporary only while
+   * it is that file (`pluginFileRemove`).
+   */
+  tempRecord?: string | null;
 }
 
 /**
  * Moves `from` (absolute; no link at any component) to `to` (absolute, below `options.root`) by
  * fin-shm's confined, no-replace commit (8L Task 6 review): `to`'s folder reached from the root's
  * handle one component at a time without following a link (missing folders made there), the
- * move relative to the folder walked. Resolves the identity (`"<dev>:<ino>"`) of the file now at
- * `to`, from the handle moved or written, never from `to`'s path. Rejects `SHM_REFUSED {reason}`:
+ * move relative to the folder walked. Resolves what landed (`FileLanded`): the identity of the
+ * file now at `to` and its birth time, both from the handle moved or written, read after the move
+ * (a rename can change a creation time: NTFS tunnelling, #942 review round 5), never from `to`'s
+ * path. Rejects `SHM_REFUSED {reason}`:
  * `exists`, `escapes`, `changed`, `noSpace`, `cancelled`, …
  */
-export declare function pluginFileMove(from: string, to: string, cap: number, options: PluginFileMoveOptions, cancel?: CommitCancel | null): Promise<string>;
+export declare function pluginFileMove(from: string, to: string, cap: number, options: PluginFileMoveOptions, cancel?: CommitCancel | null): Promise<FileLanded>;
 
 /**
  * Removes `path` (absolute, below `root` of identity `rootId`) if it is still the file of
- * identity `id`: its folder reached from the root's handle without following a link or making
- * anything, the name unlinked relative to it. Resolves whether it was removed.
+ * identity `id` and, with `evidence`, still exactly `evidence.bytes` long with BLAKE3
+ * `evidence.blake3` (an identity can be reused once its file is gone): its folder reached from
+ * the root's handle without following a link or making anything, the name opened and checked
+ * there, then unlinked relative to it. Resolves `removed`, `gone` (nothing there) or `other`
+ * (another file, left as it is); rejects on an I/O error, nothing removed.
  */
-export declare function pluginFileRemove(root: string, rootId: string, path: string, id: string): Promise<boolean>;
+export declare function pluginFileRemove(root: string, rootId: string, path: string, id: string, evidence?: RemovalEvidence): Promise<"removed" | "gone" | "other">;
+
+/** What `pluginFileRemove` holds a file to beyond its identity: its size and BLAKE3 (together), its birth time (nanoseconds since the epoch, decimal). */
+export interface RemovalEvidence {
+  readonly bytes?: number;
+  readonly blake3?: string;
+  readonly birth?: string;
+}
 
 /**
  * A `plugin.file` job's answer as fin-plugin-api's `FileResult::decode_checked` reads it against

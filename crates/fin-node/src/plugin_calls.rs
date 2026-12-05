@@ -253,3 +253,16 @@ pub fn plugin_ui_render_context(
         || {},
     )
 }
+
+/// `pluginUiMissingIds` (8K Task 9, `plugin_ui.rs`): the ids of `idsJson` that `projectJson` (a
+/// branch's project, as the registry's snapshot holds it) does not hold, in order.
+#[napi(catch_unwind)]
+pub fn plugin_ui_missing_ids(project_json: String, ids_json: String) -> Result<Vec<String>> {
+    guarded(
+        || {
+            crate::plugin_ui::missing_ids(&project_json, &ids_json)
+                .map_err(|m| reject(CoreError::new("INVALID_REQUEST", m)))
+        },
+        || {},
+    )
+}

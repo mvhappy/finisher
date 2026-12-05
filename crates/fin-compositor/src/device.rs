@@ -259,6 +259,10 @@ pub(crate) fn summary_of(
     }
 }
 
+// The software-adapter oracle's constructor (test-only), in its own file for the size limit.
+#[cfg(feature = "oracle")]
+mod oracle;
+
 impl Gpu {
     /// Opens the adapter `choice` names, without a pin ([`open::choose`]).
     pub fn new(choice: AdapterChoice) -> Result<Gpu, CoreError> {

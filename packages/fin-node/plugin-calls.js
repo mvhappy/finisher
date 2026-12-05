@@ -56,3 +56,8 @@ export function pluginUiState(schema, state) {
 export function pluginUiRenderContext(dependsOn, context, project, branch) {
   return JSON.parse(sync(() => native.pluginUiRenderContext(JSON.stringify(dependsOn ?? []), JSON.stringify(context ?? {}), project, branch)));
 }
+
+/** The ids of `ids` that are not on the project (8K Task 9: a reveal's ids, resolved on its branch). */
+export function pluginUiMissingIds(projectJson, ids) {
+  return sync(() => native.pluginUiMissingIds(projectJson, JSON.stringify(ids)));
+}

@@ -1,5 +1,5 @@
 // What the automatic refresh (6E Task 27, `refresh.ts`) asks of the rest of the server, built in
-// `main.ts` once the agent sessions and the reviews exist and bound into the media wiring
+// `server.ts` once the agent sessions and the reviews exist and bound into the media wiring
 // (`bindRefresh`); until then nothing refreshes on its own.
 // - **Where an agent can write** (condition 2): every known project's `workspace/` (each
 //   session's and `shared/`), the server's session folders (`<server-data>/agents`, their `tmp/`
@@ -21,7 +21,7 @@ import { canonicalKnown } from "../chain/canonical.ts";
 import type { ChainProjects } from "../chain/resolve.ts";
 import type { AutoRefreshDeps } from "./refresh.ts";
 
-/** The server's side of the automatic refresh, bound by `main.ts`. */
+/** The server's side of the automatic refresh, bound by `server.ts`. */
 export interface RefreshPolicy extends Pick<AutoRefreshDeps, "protectedBranches" | "inSession" | "writeRoots"> {
   /** For the probe's library reach (`probeFor`). */
   readonly projects: ChainProjects;

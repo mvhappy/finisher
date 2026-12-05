@@ -10,7 +10,7 @@ import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { runConsole } from "../src/console/main.ts";
 import type { Prompt } from "../src/console/prompt.ts";
-import { serve, StderrLogger } from "../src/main.ts";
+import { serve, StderrLogger } from "../src/server.ts";
 import { pairDevice, redeemLink } from "./support/device.ts";
 import { confirmed, connectProved, ok, type ServerInfo } from "./support/ndjson-client.ts";
 import { type Person, person } from "./support/person.ts";

@@ -239,7 +239,8 @@ fn reserved_methods_moved() {
         assert_eq!(HostMethod::from_name(name), Some(m));
         assert_eq!(m.name(), name);
     }
-    assert_eq!(calls::HostMethod::ALL.len(), 9);
+    // 8K Task 9 added `ui.state.set`, `ui.notify` and `ui.reveal`.
+    assert_eq!(calls::HostMethod::ALL.len(), 12);
 }
 
 /// `v` with `pointer` set to `value` (the parent must exist).

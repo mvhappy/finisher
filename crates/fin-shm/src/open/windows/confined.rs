@@ -41,7 +41,7 @@ use super::confined_nt::{
     DIR_ALL_SHARE, DIR_HOLD_SHARE, DIR_OPTS, DIR_TRAVERSE, below, child_of, delete_now, escapes,
     is_missing, nt_create_rel, same_path, shown, walk_facts, walk_root,
 };
-use super::{Opened, Plan, copy_exact, final_path, info, temp_name};
+use super::{Landed, Opened, Plan, copy_exact, final_path, info, record_temp, temp_name};
 use crate::checks::{Fail, Kind, Reason, check_file};
 
 mod sweep;
@@ -332,7 +332,7 @@ pub(super) fn commit(
     to: &Path,
     cap: u64,
     plan: &Plan,
-) -> Result<(u64, u64), Fail> {
+) -> Result<Landed, Fail> {
     let held = hold(root, plan.confine_id, to)?;
     crate::hooks::run_after_confined_walk();
     // A refused commit also removes the (empty) folders its walk made, so a refusal that says
@@ -348,7 +348,7 @@ fn commit_held(
     to: &Path,
     cap: u64,
     plan: &Plan,
-) -> Result<(u64, u64), Fail> {
+) -> Result<Landed, Fail> {
     let dir = held
         .folders
         .last()
@@ -361,6 +361,7 @@ fn commit_held(
     if !plan.copy {
         // The test hooks' link fallback stands for a volume that cannot take the move: a copy
         // across, as on another volume.
+        let before = super::super::birth_of(&src.file);
         let moved = if crate::hooks::link_fallback_forced() {
             Err(io::Error::from_raw_os_error(ERROR_NOT_SAME_DEVICE as i32))
         } else {
@@ -369,11 +370,12 @@ fn commit_held(
         match moved {
             Ok(()) => {
                 backstop(&src.file, &held.root_path, to)?;
+                super::keep_birth(&src.file, before);
                 let verdict = info(&src.file).and_then(|now| check_file(&now, cap));
                 if verdict.is_err() {
                     let _ = delete_now(&src.file);
                 }
-                return verdict.map(|()| src.facts.id);
+                return verdict.map(|()| Landed::of(src.facts.id, &src.file));
             }
             Err(e) if e.raw_os_error() == Some(ERROR_NOT_SAME_DEVICE as i32) => {}
             Err(e) => return Err(step("moving the file into place", move_refusal(e, plan))),
@@ -382,7 +384,7 @@ fn commit_held(
     plan.check_cancel()?;
     // Create the temporary strictly relative to the held folder's handle (`OBJ_DONT_REPARSE`,
     // `FILE_OPEN_REPARSE_POINT`, sharing nothing), never by path.
-    let tmp_name: Vec<u16> = temp_name(to.file_name().unwrap_or_default())
+    let tmp_name: Vec<u16> = temp_name(to.file_name().unwrap_or_default(), plan.temp_nonce)
         .encode_wide()
         .collect();
     let mut out = File::from(
@@ -414,6 +416,17 @@ fn commit_held(
             ));
         }
     }
+    // Its creation time, which its rename may change (tunnelling): set back after it.
+    let temp_birth = super::super::birth_of(&out);
+    // Its identity recorded before anything is written (`TempName::record`).
+    if let Err(f) = info(&out).and_then(|f| record_temp(plan, f.id, &out).map_err(Fail::io)) {
+        return Err(with_removal(
+            step("recording the temporary", f),
+            &out,
+            "the copy's temporary",
+            &shown(&expected_tmp),
+        ));
+    }
     let mut id = (0, 0);
     let done = copy_exact(&src.file, src.facts.size, &mut out, plan)
         .map_err(|f| step("copying into the temporary", f))
@@ -430,6 +443,10 @@ fn commit_held(
                 .map_err(|e| step("moving the temporary into place", move_refusal(e, plan)))
         });
     if let Err(f) = done {
+        // Test hooks: a cancelled copy stopped as a killed process stops, its temporary left.
+        if f.reason == Reason::Cancelled && crate::hooks::abandons_cancelled() {
+            return Err(f);
+        }
         return Err(with_removal(
             f,
             &out,
@@ -438,6 +455,9 @@ fn commit_held(
         ));
     }
     backstop(&out, &held.root_path, to)?;
+    super::keep_birth(&out, temp_birth);
+    // Its birth from the handle written, after its move (#942 review round 5: tunnelling).
+    let landed = Landed::of(id, &out);
     drop(out);
     // The source was opened with `DELETE` for this (`Mode::CopyOut`). A failure leaves the job's
     // output beside a committed export, which the caller's rerun removes (Decision 16): not an
@@ -445,5 +465,5 @@ fn commit_held(
     if !plan.keep_source {
         let _ = delete_now(&src.file);
     }
-    Ok(id)
+    Ok(landed)
 }

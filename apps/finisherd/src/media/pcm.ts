@@ -1,6 +1,6 @@
 // PCM feeds of audio (6C plan Task 18, Decisions 7, 8 and 20; sub-project 6 spec §7.2): the
 // `media.pcm` RPC, the background `pcm48` of an asset's first use on an audio track of an open
-// project, and the `pcm16m` library stage. `projects.ts` and `main.ts` stay call-site only: the
+// project, and the `pcm16m` library stage. `projects.ts` and `server.ts` stay call-site only: the
 // hooks are bound in `wiring.ts`.
 // - **The key** (Decision 7) is planned before anything is submitted: the asset's channel count
 //   (the snapshot's `audio.channels`), its audio codec (fin-node's `probe` of the file, kept per

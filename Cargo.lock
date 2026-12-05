@@ -1556,8 +1556,12 @@ name = "fin-plugin-api"
 version = "0.0.0"
 dependencies = [
  "blake3",
+ "crc32fast",
  "fin-core",
  "fin-schema-subset",
+ "miniz_oxide 0.8.9",
+ "naga",
+ "png",
  "schemars",
  "semver",
  "serde",
@@ -1615,6 +1619,7 @@ dependencies = [
  "fin-jobs",
  "fin-media",
  "fin-plugin-api",
+ "fin-shm",
  "rcgen",
  "regex-automata",
  "rustls",
@@ -1622,6 +1627,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "url",
 ]
 
 [[package]]

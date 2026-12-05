@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { type AgentListener, agentConnections, agentEndpoint, makeAgentListener, rateLimited } from "../src/agent/listener.ts";
 import { b64u, canonicalEndpoint, helloProof, proveMac, sameMac } from "../src/auth/crypto.ts";
 import type { Link } from "../src/connections.ts";
-import { serve, StderrLogger } from "../src/main.ts";
+import { serve, StderrLogger } from "../src/server.ts";
 import { ANONYMOUS, LOCAL } from "../src/principal.ts";
 
 /** `LOCAL` without the owner's subject: the base of a non-person principal in these fixtures (arch D53). */

@@ -107,7 +107,7 @@ async function start(): Promise<void> {
     return;
   }
   const s = new AgentServer(serverData);
-  s.quietStdout = true;
+  s.likeSpawned = true;
   server = s;
   await s.start();
 }

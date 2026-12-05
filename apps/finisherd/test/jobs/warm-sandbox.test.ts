@@ -65,7 +65,7 @@ describe("a real warm worker under the worker profile", () => {
     const t = await testEngine({
       serverData,
       jobHost: recordingHost(reqs),
-      // Windows: each spawn's grants through the broker, as `main.ts` wires it.
+      // Windows: each spawn's grants through the broker, as `server.ts` wires it.
       ...(WIN && sandboxed ? { acl: aclBroker(serverData) } : {}),
       // Two slots: both projects' workers stay up at once.
       testKinds: { families: { test: { warmReads: (job) => [join(projects, job.project ?? "none", "sources")], warm: { slots: 2 } } } },

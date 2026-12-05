@@ -6,30 +6,50 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { AgentServer } from "./support/agent-server.ts";
 import { connectProved, ok, type RunningServer, startServer } from "./support/ndjson-client.ts";
 import { connectWs, mintTicket, openWs } from "./support/ws-client.ts";
 
 const WIN = process.platform === "win32";
 let tmp: string;
-let server: RunningServer | undefined;
+let server: RunningServer | AgentServer | undefined;
+
+/** The server's own switches: a test server never takes them from the environment the tests run in. */
+const SERVER_SWITCHES = ["DO_NOT_TRACK", "FIN_DIAGNOSTICS", "FIN_TRAINING", "FIN_SERVER_DATA"] as const;
 
 beforeEach(() => {
+  for (const k of SERVER_SWITCHES) vi.stubEnv(k, undefined);
   tmp = mkdtempSync(join(tmpdir(), "finisherd-ws-"));
 });
 
 afterEach(async () => {
   if (server) {
-    const code = await server.stop();
-    if (!WIN) expect(code).toBe(0);
+    const s = server;
+    const code = await s.stop();
+    if (!WIN && !(s instanceof AgentServer)) expect(code).toBe(0);
   }
   server = undefined;
+  vi.unstubAllEnvs();
   rmSync(tmp, { recursive: true, force: true });
 });
 
-async function start(): Promise<RunningServer> {
-  server = await startServer(join(tmp, "server-data"));
-  return server;
+/**
+ * A fresh server in this process: these tests check the WebSocket against a server, not the
+ * server's process, and a spawned one costs ~1 CPU-s to load the server graph per test. On
+ * Windows it is spawned: a server there takes native state the process keeps after its stop (the
+ * ACL broker's handles, the token's and threads' DACLs).
+ */
+async function start(): Promise<RunningServer | AgentServer> {
+  if (WIN) {
+    server = await startServer(join(tmp, "server-data"));
+    return server;
+  }
+  const s = new AgentServer(join(tmp, "server-data"));
+  s.likeSpawned = true;
+  server = s;
+  await s.start();
+  return s;
 }
 
 /** The raw HTTP answer to an upgrade request: status and body. */
@@ -143,7 +163,7 @@ describe("the ticketed WebSocket", () => {
     const self = await c.call("auth.revokeSelf", { id: "01otherotherotherotherothe" });
     expect(!self.ok && self.error.code).toBe("INVALID_REQUEST");
     const minted = ok<{ ticket: string; expiresAt: number }>(await c.call("auth.ticket", { ttlS: 600 }));
-    // The server's `Date.now()` is another process's: on Windows V8 extrapolates it from the
+    // On Windows the server's `Date.now()` is another process's: V8 extrapolates it from the
     // performance counter, and two processes can differ by about one 15.6 ms timer tick.
     expect(minted.expiresAt - Date.now()).toBeLessThanOrEqual(60_000 + (process.platform === "win32" ? 50 : 0));
     await c.close();

@@ -2,6 +2,8 @@
 //! ITU-T H.273 (CICP) code points as `colr` `nclx` and codec headers carry them.
 
 pub mod convert;
+pub mod f16;
+pub mod lut_cube;
 pub mod softclip;
 pub mod tonemap;
 

@@ -9,7 +9,7 @@ import type { WireReviewItem, WireReviewView } from "./support/review-wire.ts";
 import type { BranchView } from "@finisher/core-types";
 import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { serve, StderrLogger } from "../src/main.ts";
+import { serve, StderrLogger } from "../src/server.ts";
 import { addAsset, commit, connectProved, credentialClient, type Exit, minted, type NdjsonClient, ok, type ServerInfo, tx } from "./support/ndjson-client.ts";
 import { fakeFp2 } from "./support/media.ts";
 

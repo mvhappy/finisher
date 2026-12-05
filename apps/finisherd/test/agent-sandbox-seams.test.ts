@@ -125,8 +125,8 @@ describe("a process's own environment (SpawnOptions.env)", () => {
     // Git Bash on Windows (AM-14) but no `FIN_CALL` (no process of Finisher's runs its calls);
     // nothing else. Plan 7D Task 19: telemetry, auto memory, `CLAUDE.md` and Bash's timeout are gone.
     expect(harnessExtra("claudeCode")).toEqual(["CLAUDE_CODE_TMPDIR", "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "CLAUDE_CODE_GIT_BASH_PATH"]);
-    // Codex: `NO_COLOR` too (plan 7E Decision 5, `agent-codex-seams.test.ts`).
-    expect(harnessExtra("codex")).toEqual(["NO_COLOR", "FIN_CALL"]);
+    // Codex: `NO_COLOR` too (plan 7E Decision 5, `agent-codex-seams.test.ts`) and Remote Control off (#831).
+    expect(harnessExtra("codex")).toEqual(["NO_COLOR", "FIN_CALL", "CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED"]);
     expect(harnessExtra("fake")).toEqual(["FIN_CALL"]);
     for (const h of ["claudeCode", "codex", "fake"] as const) {
       for (const k of harnessExtra(h)) {
@@ -673,7 +673,7 @@ describe("the host sandbox (detection and the probe)", () => {
     }
     // The server sweeps after the ACL broker's sweep and before anything listens (no host
     // sandbox is alive then).
-    const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+    const main = readFileSync(new URL("../src/server.ts", import.meta.url), "utf8");
     const at = main.indexOf("sweepHostSandboxes(serverData");
     expect(at).toBeGreaterThan(main.indexOf("sweepAtStart(acl)"));
     expect(at).toBeLessThan(main.indexOf("new RemoteListener("));

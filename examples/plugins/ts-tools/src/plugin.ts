@@ -1,9 +1,12 @@
 // `@example/ts-tools`: an example Node plugin built with `@finisher/plugin-sdk` (plan 8B
 // Task 13). `trim-silence` reads the snapshot and proposes a transaction (`writes: true`);
 // `fetch-title` fetches a page through the host's HTTPS broker and returns data. `build.mjs`
-// bundles this file and the SDK into `dist/plugin.mjs`, the manifest's `runtime.main`.
+// bundles this file and the SDK into `dist/plugin.mjs`, the manifest's `runtime.main`. Its file
+// commands (plan 8L Task 9) are `import-srt` (an SRT file becomes caption items) and `export-vtt`
+// (the captions become a WebVTT file in the exports folder); `subtitles.ts` holds their formats.
 import type { DeleteMode, Op, Project } from "@finisher/core-types";
 import { definePlugin, PluginError } from "@finisher/plugin-sdk";
+import { captionOps, cuesOf, parseSrt, renderVtt, SubtitleError } from "./subtitles.ts";
 
 interface TrimSilenceArgs {
   readonly thresholdDb?: number;
@@ -12,6 +15,24 @@ interface TrimSilenceArgs {
 
 interface FetchTitleArgs {
   readonly url: string;
+}
+
+interface ImportSrtArgs {
+  readonly style?: string;
+}
+
+interface ExportVttArgs {
+  readonly name?: string;
+}
+
+/** `f()`, a `SubtitleError` answered as the plugin's error (its code and details). */
+function asPluginError<T>(f: () => T): T {
+  try {
+    return f();
+  } catch (e) {
+    if (e instanceof SubtitleError) throw new PluginError(e.code, e.message, { ...e.details });
+    throw e;
+  }
 }
 
 /** Items of the main timeline's audio tracks whose gain is at or below `thresholdDb`: as good as silent. */
@@ -36,6 +57,22 @@ export function titleOf(html: string): string | null {
 }
 
 definePlugin({
+  fileCommands: {
+    "import-srt": async (call, host) => {
+      const args = call.args as ImportSrtArgs;
+      const cues = asPluginError(() => parseSrt(new TextDecoder().decode(call.readInput(host))));
+      const project = await host.snapshot();
+      host.log("info", `import-srt: ${cues.length} cues`);
+      return { direction: "import", tx: { ops: cues.length === 0 ? [] : asPluginError(() => captionOps(project, cues, args.style ?? "preset:clean")) } };
+    },
+    "export-vtt": async (call, host) => {
+      const args = call.args as ExportVttArgs;
+      const project = await host.snapshot();
+      const cues = cuesOf(project);
+      host.log("info", `export-vtt: ${cues.length} cues`);
+      return { direction: "export", files: [call.writeOutput(host, `${args.name ?? "captions"}.vtt`, "text/vtt", renderVtt(cues))] };
+    },
+  },
   commands: {
     "trim-silence": async (args: TrimSilenceArgs, host) => {
       const project = await host.snapshot();

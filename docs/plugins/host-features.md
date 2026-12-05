@@ -543,6 +543,38 @@ Params:
 - `kind` (required)
 - `params` (required)
 
+### `call:ui.state.set`
+
+`ui.state.set` → `{}`: the state document of one of the calling plugin's surfaces (a status item or pane that declares `state`), as JSON text, checked against the surface's schema and 64 KiB (`UI_STATE_INVALID`). It is kept under the calling job's authority: what a command an agent ran sets is never a person's (fc §5.4). Exchange: `UiStateSet` → `{}`: a surface's state document (8K Task 9).
+
+To rely on it, add `"requires": ["call:ui.state.set"]` to the manifest.
+
+Params:
+
+- `documentJson` (required): The state document, as JSON text.
+- `surface` (required)
+
+### `call:ui.notify`
+
+`ui.notify` → `{}`: one of the calling plugin's toasts (`ui.surfaces.toasts`, by `id`), shown to the people watching the job's project, labelled with the plugin; never into an agent's session (fc §5.9). Exchange: `UiNotify` → `{}`: a toast for the people watching (8K Task 9).
+
+To rely on it, add `"requires": ["call:ui.notify"]` to the manifest.
+
+Params:
+
+- `toast` (required)
+
+### `call:ui.reveal`
+
+`ui.reveal` → `{}`: asks the clients of the people viewing the job's project and branch to show one of the calling plugin's revealable surfaces (fc §5.15). Nothing about the surface comes back. Exchange: `UiReveal` → `{}`: a revealable surface shown to the people viewing the branch (8K Task 9).
+
+To rely on it, add `"requires": ["call:ui.reveal"]` to the manifest.
+
+Params:
+
+- `args` (optional)
+- `surface` (required)
+
 ## Model
 
 Project-model ops and members a command's `tx` result may use.
@@ -664,5 +696,7 @@ To rely on it, add `"requires": ["wire:tx.minSchemaVersion"]` to the manifest.
 Typed but not served yet: a manifest requiring one is refused with `PLUGIN_HOST_API`, and a call answers `featureMissing`.
 
 - `kind:slots`: reserved for batch 8H Task 13 (once served: `"requires": ["kind:slots"]`). One slot a plugin declares: its own typed value on a project, timeline, track, item or asset, written only by the plugin (`slot.set`) and read by anyone who can read the project.
+
+- `kind:codecBackends`: reserved for batch 8H Task 31 (once served: `"requires": ["kind:codecBackends"]`). A codec backend: what it decodes, encodes and demuxes, how it ranks among backends that can do the same, and its own licence. Templates ask for capabilities, never backends (media §9.2).
 
 - `kind:ui.panels`: reserved for batch 8K Task 17 (once served: `"requires": ["kind:ui.panels"]`). One panel.

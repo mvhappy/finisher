@@ -343,8 +343,10 @@ describe("the session sandbox on Windows", () => {
     // Plan 7D Task 19 (owner question O10): on Windows the CLI's home is never granted, so the
     // broker never walks or rewrites it, not even for the CLI process itself (`cliHome`).
     const b = fakeBroker();
-    const home = join(tmp, "fake-home");
-    mkdirSync(home, { recursive: true });
+    // The home must be fully qualified on Windows (a relative one is refused), so off Windows,
+    // where this simulates win32, it is a drive path that need not exist.
+    const home = process.platform === "win32" ? join(tmp, "fake-home") : "C:\\fin-fake-home";
+    if (process.platform === "win32") mkdirSync(home, { recursive: true });
     const { box, close } = await openBox(b, { parent: { Path: process.env.Path ?? process.env.PATH ?? "", SystemRoot: "C:\\Windows", USERPROFILE: join(tmp, "u"), FIN_FAKE_HOME: home } });
     expect(box.mode).toBe("launcher");
     await Effect.runPromise(Effect.exit(box.spawn(["x"], { cwd: box.workspace, stdio: "pipe", cliHome: true })));
