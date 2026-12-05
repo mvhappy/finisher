@@ -73,6 +73,7 @@ pub fn worker_on(os: Os, i: &WorkerInput) -> Result<SandboxPolicy, PolicyError> 
     let mut read: Vec<PathBuf> = i.caches.clone();
     let mut write = vec![i.tmp.clone()];
     let mut files = Vec::new();
+    let mut one_link = Vec::new();
     match &i.scope {
         WorkerScope::Cold { job_dir, sources } => {
             path("scope.jobDir", job_dir)?;
@@ -151,11 +152,29 @@ pub fn worker_on(os: Os, i: &WorkerInput) -> Result<SandboxPolicy, PolicyError> 
                     .filter(|f| field != "scope.read" || ring.as_ref() != Some(*f))
                     .try_for_each(|f| inside(field, f, &dir))?;
             }
+            // No request ring is ever a helper's to write (one writer: the worker).
+            let out = job_dir.join("out");
+            if let Some(f) = files_write.iter().find(|f| {
+                f.strip_prefix(&out)
+                    .ok()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| {
+                        fin_jobs::HelperKind::worker_ring_owner(&format!("out/{n}")).is_some()
+                    })
+            }) {
+                return Err(PolicyError::input(
+                    "scope.write",
+                    format!("{} is a codec request ring (the worker's)", f.display()),
+                ));
+            }
             read.extend(files_read.iter().cloned());
             write.extend(files_write.iter().cloned());
             // One regular file per rule, never a directory beneath (Landlock's file rule,
             // Seatbelt's `literal`).
             files.extend(files_read.iter().chain(files_write).cloned());
+            // Its files in `out/` (the rings among them) have one link each: a written file
+            // that is another name of the request ring would let it write that ring.
+            one_link.extend(files.iter().filter(|f| f.starts_with(&out)).cloned());
         }
     }
 
@@ -164,7 +183,7 @@ pub fn worker_on(os: Os, i: &WorkerInput) -> Result<SandboxPolicy, PolicyError> 
         write,
         read: ReadPolicy::Only(read),
         files,
-        one_link: vec![],
+        one_link,
         protect: vec![],
         deny_read: deny,
         unix_sockets: vec![],

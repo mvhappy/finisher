@@ -391,11 +391,29 @@ pub fn item_header_bytes(info: &impl Serialize) -> u64 {
 
 /// The longest message a [`bounded_error`] keeps, in bytes.
 pub const MAX_ERROR_MESSAGE: usize = 4096;
+/// The deepest `details` a [`bounded_error`] keeps (the object itself is level 1), far below
+/// `serde_json`'s recursion limit, so the reply always decodes.
+pub const MAX_ERROR_DEPTH: usize = 32;
+
+/// Whether every value in `details` is at most `max` levels deep, checked without recursion.
+fn shallow(details: &Map<String, Value>, max: usize) -> bool {
+    let mut stack: Vec<(&Value, usize)> = details.values().map(|v| (v, 2)).collect();
+    while let Some((v, depth)) = stack.pop() {
+        match v {
+            Value::Array(a) if depth < max => stack.extend(a.iter().map(|x| (x, depth + 1))),
+            Value::Object(o) if depth < max => stack.extend(o.values().map(|x| (x, depth + 1))),
+            Value::Array(a) if !a.is_empty() => return false,
+            Value::Object(o) if !o.is_empty() => return false,
+            _ => {}
+        }
+    }
+    true
+}
 
 /// `e` in a form whose reply always fits a header: its code, its message cut to
 /// [`MAX_ERROR_MESSAGE`] bytes, its fix cut alike, and its details only when they are small
-/// (else `{truncated: true}`). A helper sends it in place of an error whose reply would not
-/// encode, so an ordinary backend error never ends the helper.
+/// and at most [`MAX_ERROR_DEPTH`] deep (else `{truncated: true}`). A helper sends every error
+/// through it, so an ordinary backend error never ends the helper nor breaks the client's link.
 pub fn bounded_error(e: PluginError) -> PluginError {
     fn cut(s: String, max: usize) -> String {
         if s.len() <= max {
@@ -407,7 +425,8 @@ pub fn bounded_error(e: PluginError) -> PluginError {
         }
         format!("{}…", &s[..end])
     }
-    let small = serde_json::to_vec(&e.details).is_ok_and(|v| v.len() <= MAX_ERROR_MESSAGE);
+    let small = shallow(&e.details, MAX_ERROR_DEPTH)
+        && serde_json::to_vec(&e.details).is_ok_and(|v| v.len() <= MAX_ERROR_MESSAGE);
     let mut details = if small { e.details } else { Map::new() };
     if !small {
         details.insert("truncated".into(), Value::Bool(true));
@@ -539,8 +558,28 @@ mod tests {
             ..reply
         };
         assert!(encode_header(&reply).is_ok());
-        // Small details are kept.
+        // Small details are kept; deep ones (small in bytes) are not, so the reply decodes.
         let small = PluginError::new("X", "m").with("file", "in/a");
         assert_eq!(bounded_error(small.clone()), small);
+        let mut deep = Value::Null;
+        for _ in 0..200 {
+            deep = Value::Array(vec![deep]);
+        }
+        let b = bounded_error(PluginError::new("X", "m").with("deep", deep.clone()));
+        assert_eq!(b.details["truncated"], true);
+        let reply = ReplyHeader {
+            epoch: 1,
+            id: 2,
+            result: None,
+            error: Some(b),
+        };
+        let json = encode_header(&reply).unwrap();
+        assert!(serde_json::from_slice::<ReplyHeader>(&json).is_ok());
+        let mut at_limit = Value::Null;
+        for _ in 0..MAX_ERROR_DEPTH - 2 {
+            at_limit = Value::Array(vec![at_limit]);
+        }
+        let kept = PluginError::new("X", "m").with("d", at_limit);
+        assert_eq!(bounded_error(kept.clone()), kept);
     }
 }

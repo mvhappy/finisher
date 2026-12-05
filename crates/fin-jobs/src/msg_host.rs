@@ -164,6 +164,15 @@ impl HelperKind {
             HelperKind::Plugin => None,
         }
     }
+
+    /// The codec helper whose request ring the job file `name` is (`out/codec-<id>.requests`):
+    /// such names are reserved for the worker to write and that one helper to read, whatever
+    /// helper asks for them.
+    pub fn worker_ring_owner(name: &str) -> Option<&str> {
+        name.strip_prefix("out/codec-")?
+            .strip_suffix(".requests")
+            .filter(|id| !id.is_empty() && !id.contains('/'))
+    }
 }
 
 /// A helper started beside the worker: its id, kind and the names of the files it sees.

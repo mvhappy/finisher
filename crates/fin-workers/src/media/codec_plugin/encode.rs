@@ -6,13 +6,14 @@ use fin_plugin_api::protocol::codec::{
 };
 use serde_json::{Map, Value};
 
-use super::{CodecPlugin, Frame, Packet, helper_failed, split, unexpected};
+use super::{CodecPlugin, Ended, Frame, Packet, helper_failed, split, unexpected};
 
 /// An open encoder of the helper's; closed by [`PluginEncoder::close`] or its drop.
 pub struct PluginEncoder {
     plugin: CodecPlugin,
     session: u32,
     caps: CodecCaps,
+    ended: Ended,
     closed: bool,
 }
 
@@ -30,6 +31,7 @@ impl CodecPlugin {
             plugin: self.clone(),
             session,
             caps,
+            ended: Ended::default(),
             closed: false,
         })
     }
@@ -42,16 +44,22 @@ impl PluginEncoder {
 
     /// `codec.frames`: sends `frames`, in as many requests as the slot needs.
     pub fn send(&mut self, frames: &[Frame]) -> Result<(), JobError> {
-        let mut rest = frames;
+        self.ended.check()?;
         let sized = |f: &Frame| {
             let mut info = f.info;
             info.bytes = f.data.len() as u32;
             info
         };
-        for n in self
+        let batches = self
             .plugin
-            .batches(frames, |f| f.data.len() as u64, sized)?
-        {
+            .batches(frames, |f| f.data.len() as u64, sized)?;
+        let sent = self.send_batches(frames, batches);
+        self.ended.keep(sent)
+    }
+
+    fn send_batches(&mut self, frames: &[Frame], batches: Vec<usize>) -> Result<(), JobError> {
+        let mut rest = frames;
+        for n in batches {
             let (batch, tail) = rest.split_at(n);
             rest = tail;
             let infos = batch
@@ -79,18 +87,23 @@ impl PluginEncoder {
     /// `codec.packets {max}` (0: as many as one reply holds): the packets ready now, and
     /// whether the stream ended (only after [`PluginEncoder::flush`]).
     pub fn receive(&mut self, max: u32) -> Result<(Vec<Packet>, bool), JobError> {
+        self.ended.check()?;
         let request = CodecRequest::Packets(CodecPackets {
             session: self.session,
             packets: Vec::new(),
             max,
         });
-        let (out, payload) = self.plugin.call(request, &[])?;
-        packets_of(&self.plugin, "codec.packets", out, &payload, max)
+        let got = self.plugin.call(request, &[]).and_then(|(out, payload)| {
+            packets_of(&self.plugin, "codec.packets", out, &payload, max)
+        });
+        self.ended.keep(got)
     }
 
     /// `codec.flush`: the packets it holds come out of the next reads, then `eos`.
     pub fn flush(&mut self) -> Result<(), JobError> {
-        self.plugin.finish(self.session, false)
+        self.ended.check()?;
+        let flushed = self.plugin.finish(self.session, false);
+        self.ended.keep(flushed)
     }
 
     /// `codec.close`.

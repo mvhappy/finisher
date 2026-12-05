@@ -117,6 +117,28 @@ fn helper_failed(helper: &str, code: &str, message: impl std::fmt::Display) -> J
     .with_details(serde_json::json!({ "helper": helper, "code": code }))
 }
 
+/// A session's end: the first error a call on it answered. The helper ends a session on its
+/// backend's error (the SDK's `server`), and a reply the client refuses has lost its items, so
+/// every later call on the session, `send(&[])` included, answers that error until `close`.
+#[derive(Default)]
+struct Ended(Option<JobError>);
+
+impl Ended {
+    fn check(&self) -> Result<(), JobError> {
+        match &self.0 {
+            Some(e) => Err(e.clone()),
+            None => Ok(()),
+        }
+    }
+
+    fn keep<T>(&mut self, r: Result<T, JobError>) -> Result<T, JobError> {
+        if let Err(e) = &r {
+            self.0.get_or_insert_with(|| e.clone());
+        }
+        r
+    }
+}
+
 /// A reply: the helper's result and payload, or its error (which leaves the link usable).
 type Answer = Result<(CodecOutput, Vec<u8>), JobError>;
 

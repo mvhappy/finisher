@@ -13,8 +13,9 @@
 //! write `codec-echo: stalled` to stderr and wait for the cancel (a decoder that never
 //! answers); `failSendAt: n` fails the send of packet `n` (counted from 0); `failNextAfter: n`
 //! fails the frame read after `n` frames came out; `hugeError: true` fails every send with an
-//! error far over a header. A source file that starts with [`DEN0`], [`DUP`] or [`STRAY`]
-//! demuxes with a `x/0` time base, stream 0 listed twice, or packets of stream 7.
+//! error far over a header; `deepError: true` with an error whose details nest 200 deep. A
+//! source file that starts with [`DEN0`], [`DUP`], [`STRAY`] or [`HUGE`] demuxes with a `x/0`
+//! time base, stream 0 listed twice, packets of stream 7, or a container name over a header.
 
 use std::collections::VecDeque;
 use std::fs::File;
@@ -39,6 +40,8 @@ pub const DEN0: &[u8] = b"ECHO:den0";
 pub const DUP: &[u8] = b"ECHO:dup";
 /// A source that starts so demuxes into packets of stream 7, which it does not list.
 pub const STRAY: &[u8] = b"ECHO:stray";
+/// A source that starts so names a container of 300 KiB (a `demux.open` reply over a header).
+pub const HUGE: &[u8] = b"ECHO:huge";
 
 /// Runs the echo backend as the codec helper [`HELPER_ID`] and exits.
 pub fn run() -> ! {
@@ -55,6 +58,7 @@ struct Faults {
     fail_send_at: Option<u64>,
     fail_next_after: Option<u64>,
     huge_error: bool,
+    deep_error: bool,
 }
 
 impl Faults {
@@ -67,6 +71,7 @@ impl Faults {
             fail_send_at: n("failSendAt"),
             fail_next_after: n("failNextAfter"),
             huge_error: on("hugeError"),
+            deep_error: on("deepError"),
         }
     }
 }
@@ -135,13 +140,18 @@ impl CodecBackend for Echo {
             vec![stream(1000)]
         };
         let packet_stream = if head.starts_with(STRAY) { 7 } else { 0 };
+        let container = if head.starts_with(HUGE) {
+            "e".repeat(300 << 10)
+        } else {
+            "echo".into()
+        };
         Ok(Demuxed {
             demuxer: Box::new(EchoDemuxer {
                 source,
                 index: 0,
                 stream: packet_stream,
             }),
-            container: "echo".into(),
+            container,
             streams,
         })
     }
@@ -179,6 +189,13 @@ impl Decoder for EchoDecoder {
                 "codec-echo: crashing after {} packets, as configured",
                 self.seen
             );
+        }
+        if self.faults.deep_error {
+            let mut deep = fin_plugin_sdk::serde_json::Value::Null;
+            for _ in 0..200 {
+                deep = fin_plugin_sdk::serde_json::Value::Array(vec![deep]);
+            }
+            return Err(failed("codec-echo: a deep error".into()).with("deep", deep));
         }
         if self.faults.huge_error {
             return Err(failed("x".repeat(400_000)).with("blob", "y".repeat(400_000)));

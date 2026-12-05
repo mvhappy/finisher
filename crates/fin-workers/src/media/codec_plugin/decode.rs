@@ -7,7 +7,7 @@ use fin_plugin_api::protocol::codec::{
 };
 use serde_json::{Map, Value};
 
-use super::{CodecPlugin, Frame, Packet, helper_failed, split, unexpected};
+use super::{CodecPlugin, Ended, Frame, Packet, helper_failed, split, unexpected};
 
 /// An open decoder of the helper's; closed by [`PluginDecoder::close`] or its drop.
 pub struct PluginDecoder {
@@ -16,6 +16,7 @@ pub struct PluginDecoder {
     caps: CodecCaps,
     /// Every frame's size in bytes (the stream's format at its size).
     frame_bytes: u64,
+    ended: Ended,
     closed: bool,
 }
 
@@ -45,6 +46,7 @@ impl CodecPlugin {
             session,
             caps,
             frame_bytes,
+            ended: Ended::default(),
             closed: false,
         })
     }
@@ -92,16 +94,22 @@ impl PluginDecoder {
 
     /// `codec.packets`: sends `packets`, in as many requests as the slot needs.
     pub fn send(&mut self, packets: &[Packet]) -> Result<(), JobError> {
-        let mut rest = packets;
+        self.ended.check()?;
         let sized = |p: &Packet| {
             let mut info = p.info;
             info.bytes = p.data.len() as u32;
             info
         };
-        for n in self
+        let batches = self
             .plugin
-            .batches(packets, |p| p.data.len() as u64, sized)?
-        {
+            .batches(packets, |p| p.data.len() as u64, sized)?;
+        let sent = self.send_batches(packets, batches);
+        self.ended.keep(sent)
+    }
+
+    fn send_batches(&mut self, packets: &[Packet], batches: Vec<usize>) -> Result<(), JobError> {
+        let mut rest = packets;
+        for n in batches {
             let (batch, tail) = rest.split_at(n);
             rest = tail;
             let infos = batch
@@ -129,6 +137,12 @@ impl PluginDecoder {
     /// `codec.frames {max}` (0: as many as one reply holds): the frames ready now, and whether
     /// the stream ended (only after [`PluginDecoder::flush`]).
     pub fn receive(&mut self, max: u32) -> Result<(Vec<Frame>, bool), JobError> {
+        self.ended.check()?;
+        let got = self.receive_once(max);
+        self.ended.keep(got)
+    }
+
+    fn receive_once(&mut self, max: u32) -> Result<(Vec<Frame>, bool), JobError> {
         let request = CodecRequest::Frames(CodecFrames {
             session: self.session,
             frames: Vec::new(),
@@ -164,7 +178,9 @@ impl PluginDecoder {
 
     /// `codec.flush`: the frames it holds come out of the next reads, then `eos`.
     pub fn flush(&mut self) -> Result<(), JobError> {
-        self.plugin.finish(self.session, false)
+        self.ended.check()?;
+        let flushed = self.plugin.finish(self.session, false);
+        self.ended.keep(flushed)
     }
 
     /// `codec.close`.

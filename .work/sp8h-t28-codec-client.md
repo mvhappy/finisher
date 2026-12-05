@@ -11,10 +11,11 @@ the SDK's codec module, the `codec-echo` fixture, tests `crates/fin-workers/test
   error, demux metadata checks and broken-link-first.
 
 ## Next step
-- Review round 2, then land (not by this lane).
+- Verify round-2 fixes (verify script: codec_plugin, fin-sandbox lib/profiles/escape_worker_linux,
+  SDK/api/echo/jobs, fin-node check, clippy, fmt, regen x2, tsc, helpers.test.ts, gates), then review round 3.
 
 ## Blockers/questions
 - None.
 
 ## Last verification
-- See the round-2 commit message; rerun `codec_plugin`, fin-sandbox lib/profiles, helpers.test.ts.
+- Round 1 (1b8ed4ff2): all green. Round 2 fixes: NOT verified (heavy run killed after 2 h in queue).

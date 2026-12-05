@@ -320,7 +320,7 @@ impl<B: CodecBackend> Helper for CodecHelper<B> {
             last = Some((header.epoch, header.id));
             let (result, error, parts) = match server.handle(header.request, payload) {
                 Ok((out, parts)) => (Some(out), None, parts),
-                Err(e) => (None, Some(e), Vec::new()),
+                Err(e) => (None, Some(bounded_error(e)), Vec::new()),
             };
             let reply = ReplyHeader {
                 epoch: header.epoch,

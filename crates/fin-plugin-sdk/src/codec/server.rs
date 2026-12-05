@@ -12,8 +12,8 @@ use std::fs::File;
 use fin_jobs::FileGrant;
 use fin_plugin_api::protocol::PluginError;
 use fin_plugin_api::protocol::codec::{
-    CodecFrames, CodecPackets, CodecRequest, HEADER_BASE_BYTES, MAX_HEADER_BYTES,
-    item_header_bytes, payload_matches,
+    CodecFrames, CodecPackets, CodecRequest, HEADER_BASE_BYTES, MAX_HEADER_BYTES, ReplyHeader,
+    encode_header, item_header_bytes, message_bytes, payload_matches,
 };
 use fin_plugin_api::protocol::errors::codes::{
     PLUGIN_COMMAND_FAILED, PLUGIN_OUTPUT_INVALID, PLUGIN_PERMISSION_DENIED,
@@ -106,13 +106,11 @@ impl<B: CodecBackend> Server<'_, B> {
                     }
                 };
                 let id = self.insert(session.0);
-                Ok((
-                    CodecOutput::Opened {
-                        session: id,
-                        caps: session.1,
-                    },
-                    Vec::new(),
-                ))
+                let out = CodecOutput::Opened {
+                    session: id,
+                    caps: session.1,
+                };
+                self.kept(id, out)
             }
             CodecRequest::DemuxOpen(open) => {
                 self.room()?;
@@ -122,14 +120,12 @@ impl<B: CodecBackend> Server<'_, B> {
                     demuxer: d.demuxer,
                     held: None,
                 });
-                Ok((
-                    CodecOutput::DemuxOpened {
-                        session: id,
-                        container: d.container,
-                        streams: d.streams,
-                    },
-                    Vec::new(),
-                ))
+                let out = CodecOutput::DemuxOpened {
+                    session: id,
+                    container: d.container,
+                    streams: d.streams,
+                };
+                self.kept(id, out)
             }
             CodecRequest::Packets(p) => self.packets(p, payload),
             CodecRequest::Frames(f) => self.frames(f, payload),
@@ -211,6 +207,28 @@ impl<B: CodecBackend> Server<'_, B> {
             }
             Session::Demux { .. } => Err(protocol("codec.frames of a demux session")),
         }
+    }
+
+    /// The reply of a new session `id`, which is kept only when that reply fits a header and
+    /// the slot: one that does not cannot reach the client, which could never close it.
+    fn kept(&mut self, id: u32, out: CodecOutput) -> Result<Handled, PluginError> {
+        let reply = ReplyHeader {
+            epoch: u64::MAX,
+            id: u64::MAX,
+            result: Some(out),
+            error: None,
+        };
+        let fits = encode_header(&reply).is_ok_and(|json| message_bytes(&json, 0) <= self.budget);
+        if !fits {
+            self.sessions.remove(&id);
+            return Err(PluginError::new(
+                PLUGIN_OUTPUT_INVALID,
+                "the new session's reply is over a header or the ring's slot",
+            )
+            .with("reason", "size"));
+        }
+        let out = reply.result.unwrap_or(CodecOutput::Done {});
+        Ok((out, Vec::new()))
     }
 
     fn room(&self) -> Result<(), PluginError> {

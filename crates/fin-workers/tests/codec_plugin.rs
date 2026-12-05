@@ -571,6 +571,9 @@ fn a_backend_error_ends_its_session_only() {
     }
     let e = dec.receive(0).expect_err("the session ended");
     assert!(e.message.contains("packet 1 refused"), "{}", e.message);
+    // Nothing to send still answers the session's end.
+    let e = dec.send(&[]).expect_err("the session ended");
+    assert!(e.message.contains("packet 1 refused"), "{}", e.message);
     dec.close().unwrap();
     // A read that fails after a frame came out: that frame is not silently skipped.
     let mut dec = link
@@ -651,4 +654,42 @@ fn the_sandbox_knows_the_request_ring_by_name() {
         Some(request_ring_name(HELPER))
     );
     assert_eq!(fin_jobs::HelperKind::Plugin.worker_ring(HELPER), None);
+}
+
+#[test]
+fn an_open_reply_over_a_header_keeps_no_session() {
+    let mut source = fin_codec_echo::HUGE.to_vec();
+    source.extend(pattern(3, 100));
+    let job = job_with(&[("in/source.bin", source)], &["in/source.bin"], |_| {});
+    let cancel = CancelToken::new();
+    let link = connect(&job, &cancel);
+    // Three refusals over two sessions at most: none was kept.
+    for _ in 0..3 {
+        let e = link.demuxer("in/source.bin").err().expect("refused");
+        helper_failed(&e, "PLUGIN_OUTPUT_INVALID");
+    }
+    let mut a = link.decoder(&stream(), &[], config(json!({}))).unwrap();
+    let _b = link.encoder(&stream(), &[], config(json!({}))).unwrap();
+    a.send(&[packet(0)]).unwrap();
+    a.flush().unwrap();
+    assert_eq!(a.receive(0).unwrap().0.len(), 1);
+}
+
+#[test]
+fn a_deep_error_answers_its_call_and_the_link_goes_on() {
+    let job = job();
+    let cancel = CancelToken::new();
+    let link = connect(&job, &cancel);
+    let mut other = link.decoder(&stream(), &[], config(json!({}))).unwrap();
+    other.send(&[packet(0)]).unwrap();
+    let mut deep = link
+        .decoder(&stream(), &[], config(json!({ "deepError": true })))
+        .unwrap();
+    let e = deep.send(&[packet(0)]).expect_err("refused");
+    helper_failed(&e, "PLUGIN_COMMAND_FAILED");
+    assert!(e.message.contains("a deep error"), "{}", e.message);
+    // The other session on the same helper still works.
+    other.send(&[packet(1)]).unwrap();
+    other.flush().unwrap();
+    assert_eq!(other.receive(0).unwrap().0.len(), 2);
 }

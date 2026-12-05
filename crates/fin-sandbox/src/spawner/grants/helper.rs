@@ -48,7 +48,9 @@ pub(crate) enum JobFile {
 /// `in/`, write and read-write under `out/`), never `in/`, `out/` or anything under
 /// `helpers/`; and one exception, [`HelperKind::worker_ring`]: a codec helper reads its own
 /// request ring in `out/`, which the worker alone writes, so it is granted read and nothing
-/// more (one writer per ring; the helper's reply ring is its own to write).
+/// more (one writer per ring; the helper's reply ring is its own to write). Every request
+/// ring's name is reserved ([`HelperKind::worker_ring_owner`]): no helper of any kind is
+/// granted another's, nor a write of any.
 pub(crate) fn job_file(
     job_dir: &Path,
     kind: HelperKind,
@@ -68,15 +70,17 @@ pub(crate) fn job_file(
     if g.path == job_dir.join("in") || g.path == job_dir.join("out") {
         return Err(refuse(g, "in/ or out/ wholesale (a helper gets its files)"));
     }
-    let ring = kind
-        .worker_ring(id)
-        .map(|n| n.split('/').fold(job_dir.to_path_buf(), |p, s| p.join(s)));
-    if ring.as_ref() == Some(&g.path) {
+    let name = g.path.strip_prefix(job_dir).ok().and_then(|rest| {
+        let parts: Vec<&str> = rest.iter().filter_map(|c| c.to_str()).collect();
+        (parts.len() == rest.iter().count()).then(|| parts.join("/"))
+    });
+    if let Some(owner) = name.as_deref().and_then(HelperKind::worker_ring_owner) {
         return match g.mode {
-            FileMode::Read => Ok(JobFile::Read),
+            FileMode::Read if kind == HelperKind::Codec && owner == id => Ok(JobFile::Read),
+            FileMode::Read => Err(refuse(g, "another codec helper's request ring")),
             _ => Err(refuse(
                 g,
-                "the worker's request ring is read-only to its helper (one writer)",
+                "a codec request ring is written by the worker alone (one writer)",
             )),
         };
     }
@@ -89,6 +93,31 @@ pub(crate) fn job_file(
     Ok(match g.mode {
         FileMode::Read => JobFile::Read,
         FileMode::Write | FileMode::ReadWrite => JobFile::Write,
+    })
+}
+
+/// Why `req` must not run unconfined: a helper granted a codec ring (`out/codec-<id>.requests`
+/// or `.replies`). Where its profile passes (not ready on this OS, or Landlock off), nothing
+/// would keep a ring's one writer, so the spawner refuses it rather than start it as before 7C.
+pub fn needs_confinement(req: &SpawnRequest) -> Option<String> {
+    if !matches!(req.role, Role::Helper { .. }) {
+        return None;
+    }
+    let ring = |p: &Path| {
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let id = name
+            .strip_suffix(".requests")
+            .or_else(|| name.strip_suffix(".replies"));
+        p.parent().is_some_and(|d| d.ends_with("out"))
+            && id.is_some_and(|id| {
+                HelperKind::worker_ring_owner(&format!("out/{id}.requests")).is_some()
+            })
+    };
+    req.grants.iter().find(|g| ring(&g.path)).map(|g| {
+        format!(
+            "a helper granted the codec ring {} runs confined only",
+            g.path.display()
+        )
     })
 }
 
@@ -300,13 +329,66 @@ mod tests {
             let e = worker_input(&req(job, "h1", vec![bad]), sd).unwrap_err();
             assert!(e.contains("grant"), "{why}: {e}");
         }
-        // A plugin helper has no request ring to read.
-        let mut r = req(job, "h1", vec![g(&requests, FileMode::Read)]);
-        r.role = Role::Helper {
-            kind: HelperKind::Plugin,
-            id: "h1".into(),
-        };
-        assert!(worker_input(&r, sd).unwrap_err().contains("in/"));
+        // Its files in `out/` have one link each (a reply ring that is another name of the
+        // request ring would make it writable); its source may be hard-linked.
+        assert_eq!(
+            p.one_link,
+            [PathBuf::from(&requests), PathBuf::from(&replies)]
+        );
+        // Request ring names are reserved for every helper: a plugin helper and a second codec
+        // helper neither read nor write `h1`'s, and none writes its own.
+        for (kind, id, mode) in [
+            (HelperKind::Plugin, "h1", FileMode::Read),
+            (HelperKind::Plugin, "h1", FileMode::ReadWrite),
+            (HelperKind::Plugin, "h1", FileMode::Write),
+            (HelperKind::Codec, "h2", FileMode::Read),
+            (HelperKind::Codec, "h2", FileMode::ReadWrite),
+            (HelperKind::Codec, "h1", FileMode::Write),
+        ] {
+            let mut r = req(job, id, vec![g(&requests, mode)]);
+            r.role = Role::Helper {
+                kind,
+                id: id.into(),
+            };
+            let e = worker_input(&r, sd).unwrap_err();
+            assert!(e.contains("request ring"), "{kind:?} {id} {mode:?}: {e}");
+        }
+        // The profile refuses a write of any request ring, whatever the mapper did.
+        let mut forged = i.clone();
+        if let WorkerScope::Helper { write, .. } = &mut forged.scope {
+            write.push(format!("{job}/out/codec-h2.requests").into());
+        }
+        let e = crate::profile::for_os::worker(crate::policy::Os::Linux, &forged).unwrap_err();
+        assert!(e.to_string().contains("request ring"), "{e}");
+    }
+
+    #[test]
+    fn a_codec_helper_never_runs_unconfined() {
+        use crate::spawner::{Decision, SandboxSpawner};
+        let job = "/srv/fin/jobs/j1";
+        let rings = vec![
+            g(&format!("{job}/out/codec-h1.requests"), FileMode::Read),
+            g(&format!("{job}/out/codec-h1.replies"), FileMode::ReadWrite),
+        ];
+        // Where the profile passes (Windows' worker, Landlock off), a helper with a codec ring
+        // is refused; one without (the test helper's `out/helper.bin`) runs as before 7C.
+        let s = SandboxSpawner::with(Some(SD.into()), None, Decision::Pass, Decision::Pass);
+        for files in [rings.clone(), rings[1..].to_vec()] {
+            let e = s
+                .acl_grants(&req(job, "h1", files), Path::new("/x"))
+                .unwrap_err();
+            assert!(e.0.contains("confined only"), "{e:?}");
+        }
+        let plain = req(
+            job,
+            "h1",
+            vec![g(&format!("{job}/out/helper.bin"), FileMode::ReadWrite)],
+        );
+        assert!(s.acl_grants(&plain, Path::new("/x")).unwrap().is_empty());
+        // A worker granted a file of that name is no helper: the rule is the helpers'.
+        let mut worker = req(job, "h1", rings);
+        worker.role = Role::Worker;
+        assert!(needs_confinement(&worker).is_none());
     }
 
     #[test]

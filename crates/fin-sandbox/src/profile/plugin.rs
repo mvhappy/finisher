@@ -62,6 +62,15 @@ pub fn plugin_on(os: Os, i: &PluginInput) -> Result<SandboxPolicy, PolicyError> 
         }
         for p in &i.job_write {
             inside("jobWrite", p, &jobs)?;
+            let ring = p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                fin_jobs::HelperKind::worker_ring_owner(&format!("out/{n}")).is_some()
+            });
+            if ring && p.parent().is_some_and(|d| d.ends_with("out")) {
+                return Err(PolicyError::input(
+                    "jobWrite",
+                    format!("{} is a codec request ring (the worker's)", p.display()),
+                ));
+            }
         }
     }
     paths("pluginData.dir", i.plugin_data.iter().map(|d| &d.dir))?;
@@ -155,9 +164,17 @@ pub fn plugin_on(os: Os, i: &PluginInput) -> Result<SandboxPolicy, PolicyError> 
         profile: Profile::Plugin,
         write,
         read: ReadPolicy::Only(read),
-        // A helper's job files: one regular file per rule, never a directory beneath.
+        // A helper's job files: one regular file per rule, never a directory beneath; those in
+        // `out/` (its rings) with one link each, so no written file is another name of the
+        // request ring.
         files: i.job_read.iter().chain(&i.job_write).cloned().collect(),
-        one_link: vec![],
+        one_link: i
+            .job_read
+            .iter()
+            .chain(&i.job_write)
+            .filter(|f| f.parent().is_some_and(|d| d.ends_with("out")))
+            .cloned()
+            .collect(),
         protect: vec![store],
         deny_read: deny,
         unix_sockets: vec![],

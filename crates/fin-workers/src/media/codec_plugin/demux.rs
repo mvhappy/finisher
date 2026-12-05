@@ -8,7 +8,7 @@ use fin_plugin_api::protocol::codec::{
 };
 
 use super::encode::packets_of;
-use super::{CodecPlugin, Packet, helper_failed, unexpected};
+use super::{CodecPlugin, Ended, Packet, helper_failed, unexpected};
 
 /// An open demuxer of the helper's; closed by [`PluginDemuxer::close`] or its drop.
 pub struct PluginDemuxer {
@@ -16,6 +16,7 @@ pub struct PluginDemuxer {
     session: u32,
     container: String,
     streams: Vec<DemuxStream>,
+    ended: Ended,
     closed: bool,
 }
 
@@ -40,6 +41,7 @@ impl CodecPlugin {
                     session,
                     container,
                     streams,
+                    ended: Ended::default(),
                     closed: false,
                 };
                 // A refused demuxer closes its session on drop.
@@ -82,6 +84,12 @@ impl PluginDemuxer {
     /// `demux.read {max}` (0: as many as one reply holds): the next packets, and whether the
     /// file ended. A packet of a stream `demux.open` did not list is `PLUGIN_OUTPUT_INVALID`.
     pub fn read(&mut self, max: u32) -> Result<(Vec<Packet>, bool), JobError> {
+        self.ended.check()?;
+        let got = self.read_once(max);
+        self.ended.keep(got)
+    }
+
+    fn read_once(&mut self, max: u32) -> Result<(Vec<Packet>, bool), JobError> {
         let request = CodecRequest::DemuxRead(DemuxRead {
             session: self.session,
             max,
