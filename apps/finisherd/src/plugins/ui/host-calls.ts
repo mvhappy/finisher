@@ -12,7 +12,9 @@
 //   schema and 64 KiB (`UI_STATE_INVALID`, each problem's place and reason, never the value). It
 //   is kept as the surface's state under the job's own authority (`state.ts`: an agent's job's
 //   is the agent's, never a person's; a render job's is its viewer's) on the job's project and
-//   branch, and sent as JSON text to the subscribers there whose authority it is.
+//   branch, with where the job reads (`at`: its pinned or held snapshot, from `host/calls.ts`;
+//   none, so its buttons mint nothing: 8K Task 10), and sent as JSON text to the subscribers
+//   there whose authority it is.
 // - `ui.notify {toast}` and `ui.reveal {surface, args}`: `notices.ts`, with the job's narrowed
 //   rights and its owner (a person's job opens, anyone else's suggests). A surface's render job
 //   (`plugin.ui`) may do neither: it answers its viewer alone (`INVALID_REQUEST {reason:
@@ -35,15 +37,15 @@ import type { UiJobHost } from "./documents.ts";
 import type { InstalledFull } from "../tables.ts";
 import type { UiBudgets } from "./budget.ts";
 import { rateLimited, type UiNotices } from "./notices.ts";
-import { surfaceDigest, type UiStates, viewerKey } from "./state.ts";
+import { type StateAt, surfaceDigest, type UiStates, viewerKey } from "./state.ts";
 import type { UiHub } from "./subscribe.ts";
 
 /** The UI host methods. */
 export type UiMethod = "ui.state.set" | "ui.notify" | "ui.reveal";
 
 export interface UiHostCalls {
-  /** `method` for the job of `ctx` (`narrowed`: its rights narrowed by the live invoker; `branch`: its checked branch). */
-  act(ctx: CallCtx, narrowed: JobRights, method: UiMethod, params: Record<string, unknown>, branch: string | undefined): Effect.Effect<unknown, FinError>;
+  /** `method` for the job of `ctx` (`narrowed`: its rights narrowed by the live invoker; `branch`: its checked branch; `at`: where it reads, if anywhere). */
+  act(ctx: CallCtx, narrowed: JobRights, method: UiMethod, params: Record<string, unknown>, branch: string | undefined, at?: StateAt): Effect.Effect<unknown, FinError>;
 }
 
 export interface UiHostCallsDeps {
@@ -92,7 +94,7 @@ export function makeUiHostCalls(d: UiHostCallsDeps): UiHostCalls {
       return { row, surface: s };
     });
 
-  const stateSet = (ctx: CallCtx, plugin: JobPlugin, project: string, branch: string, p: UiStateSet): Effect.Effect<Record<string, never>, FinError> =>
+  const stateSet = (ctx: CallCtx, plugin: JobPlugin, project: string, branch: string, p: UiStateSet, at: StateAt | undefined): Effect.Effect<Record<string, never>, FinError> =>
     Effect.gen(function* () {
       // A render job sets the state of the surface it renders, never another's.
       const rendering = ctx.job.kind === UI_KIND ? (ctx.host as Partial<UiJobHost> | undefined)?.ui?.surface : undefined;
@@ -113,19 +115,19 @@ export function makeUiHostCalls(d: UiHostCallsDeps): UiHostCalls {
       const rights = ctx.rights!;
       const authority = authorityKey(rights.class, rights.rightsHash, rights.generation);
       const branchId = yield* d.projects.resolveBranch(project, branch);
-      d.states.put(viewerKey({ plugin: row.id, version: row.version, surface: surface.id, schema: surfaceDigest(surface), authority, project, branch: branchId }), state);
+      d.states.put(viewerKey({ plugin: row.id, version: row.version, surface: surface.id, schema: surfaceDigest(surface), authority, project, branch: branchId }), state, at);
       d.hub.state(project, branchId, (viewer) => d.authorityOf(viewer, row.id) === authority, { kind: "stateChanged", plugin: row.id, surface: surface.id, projectId: project, branch: branchId, documentJson: JSON.stringify(state) });
       return {};
     });
 
   return {
-    act: (ctx, narrowed, method, params, branch) =>
+    act: (ctx, narrowed, method, params, branch, at) =>
       Effect.gen(function* () {
         const plugin = pluginOf(ctx.via?.plugin);
         const project = projectOfJob(ctx.job);
         if (plugin === undefined || ctx.rights === undefined) return yield* Effect.fail(finError("PLUGIN_PROTOCOL", "host calls come from a plugin job's worker", { method, reason: "notPluginJob" }));
         if (project === undefined || branch === undefined) return yield* Effect.fail(finError("INVALID_REQUEST", `${method} needs a job of a project and branch`, { method, reason: "noProject" }));
-        if (method === "ui.state.set") return yield* stateSet(ctx, plugin, project, branch, params as unknown as UiStateSet);
+        if (method === "ui.state.set") return yield* stateSet(ctx, plugin, project, branch, params as unknown as UiStateSet, at);
         // A render answers its viewer alone.
         if (ctx.job.kind === UI_KIND) return yield* Effect.fail(finError("INVALID_REQUEST", `a surface's render may not call ${method}`, { method, reason: "surfaceJob" }));
         yield* current(plugin);

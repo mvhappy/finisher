@@ -30,7 +30,11 @@
 //    one is handed here and never enters a job view); the answer is the document as JSON text
 //    (`{documentJson}`: the plugin's own shape, which the output conventions cannot type);
 // 6. each render job's outcome reaches `onRender` (the journal's `plugin.ui` row: the surface,
-//    hashed by the journal, never the context or the state).
+//    hashed by the journal, never the context or the state);
+// 7. a state is kept with where it was made (`StateAt`, plan 8K Task 10): the head its ask was
+//    given (`at`, read before the ask, so at or before every read of the job; the replaced asks
+//    get the latest's), and `renderAt` answers it with the state, a kept one's too, so its
+//    actions are minted there (`actions.ts`), never at a head read after it.
 // The kind never reaches the network: no `net.fetch` (`EGRESS_DENIED {reason: surfaceJob}`,
 // `host/egress.ts`), no `job.submit` (`host/job-submit.ts`), and its end fires no `JobDone`.
 import { type FinError, type JobView, type Principal, TERMINAL_JOB_STATES } from "@finisher/contracts";
@@ -48,7 +52,7 @@ import { whatItIs } from "../provenance.ts";
 import type { InstalledFull } from "../tables.ts";
 import type { ReadUi } from "./contributions.ts";
 import type { UiDocuments, UiJobHost } from "./documents.ts";
-import { makeUiStates, stateKey, surfaceDigest, type UiStateKeyParts, type UiStates, viewerKey } from "./state.ts";
+import { makeUiStates, type StateAt, stateKey, surfaceDigest, type UiStateKeyParts, type UiStates, viewerKey } from "./state.ts";
 
 /** A reveal's arguments: name → an id or ids (`fin_plugin_api` `RevealArgs`). */
 type RevealArgs = Readonly<Record<string, RevealArg>>;
@@ -110,7 +114,13 @@ export interface UiRenderDeps {
 /** A surface with a state document: a status item or a pane. */
 type Surface = Pick<Pane | StatusItem, "id" | "state" | "dependsOn">;
 
-type Result = { readonly ok: true; readonly state: unknown } | { readonly ok: false; readonly error: FinError };
+type Result = { readonly ok: true; readonly state: unknown; readonly at?: StateAt | undefined } | { readonly ok: false; readonly error: FinError };
+
+/** A render's answer and where its state was made (absent: unknown). */
+export interface Rendered {
+  readonly out: PluginUiRenderResult;
+  readonly at?: StateAt | undefined;
+}
 
 /** One render to run. */
 interface Ask {
@@ -125,6 +135,8 @@ interface Ask {
   readonly key: string;
   /** When it was asked (`UiStates.supersede`): a state the plugin set after it is newer than its answer. */
   readonly asked: number;
+  /** The head read before it was asked: where its job's state is made at the earliest. */
+  readonly at?: StateAt | undefined;
 }
 
 /** A viewer's renders: whether one runs, when the last started, its timers, and the next (the latest ask and every waiter it holds). */
@@ -266,9 +278,9 @@ export function makeUiRender(d: UiRenderDeps) {
         return { ok: false, error: finError("INTERNAL", "the render's document is gone", { job: done.id }) };
       }
       // Kept only while its context is still the one its viewer asked last.
-      states.set(a.key, doc.state, a.asked);
+      states.set(a.key, doc.state, a.asked, a.at);
       report(a, "ok", started);
-      return { ok: true, state: doc.state };
+      return { ok: true, state: doc.state, at: a.at };
     }
     const error =
       done.error?.code === "UI_STATE_INVALID" && doc !== undefined && !doc.ok
@@ -348,9 +360,10 @@ export function makeUiRender(d: UiRenderDeps) {
       for (const w of waiters) w(r);
     };
     // Answered meanwhile (an earlier render of the same context): no job.
-    if (states.has(ask.key)) {
+    const had = states.has(ask.key) ? states.kept(ask.key) : undefined;
+    if (had !== undefined) {
       slot.next = undefined;
-      answer({ ok: true, state: states.get(ask.key) });
+      answer({ ok: true, state: had.state, at: had.at });
       return idle(vk, slot);
     }
     const wait = slot.lastStart + gapMs - clock();
@@ -396,11 +409,12 @@ export function makeUiRender(d: UiRenderDeps) {
   };
 
   /**
-   * `plugin.ui.render` for `principal` (who views the surface). For an opened reveal (8K Task 9):
-   * `args`, its checked ids, and `checked`, the plugin version and tree its checks read: any
-   * other installed now is refused (`CONFLICT {reason: pluginChanged}`), never rendered.
+   * `plugin.ui.render` for `principal` (who views the surface), with where its state was made. For
+   * an opened reveal (8K Task 9): `args`, its checked ids, and `checked`, the plugin version and
+   * tree its checks read: any other installed now is refused (`CONFLICT {reason:
+   * pluginChanged}`), never rendered. `at`: the head read before this ask (point 7).
    */
-  const render = (principal: Principal, req: PluginUiRenderRequest, opts: { readonly args?: RevealArgs; readonly checked?: Pick<InstalledFull, "version" | "treeHash"> } = {}): Effect.Effect<PluginUiRenderResult, FinError> =>
+  const renderAt = (principal: Principal, req: PluginUiRenderRequest, opts: { readonly args?: RevealArgs; readonly checked?: Pick<InstalledFull, "version" | "treeHash">; readonly at?: StateAt } = {}): Effect.Effect<Rendered, FinError> =>
     Effect.gen(function* () {
       const row = d.installed(req.plugin);
       if (row === undefined || !row.enabled || row.state !== "active") return yield* Effect.fail(notFound(req.plugin));
@@ -408,21 +422,25 @@ export function makeUiRender(d: UiRenderDeps) {
       if (d.offer !== undefined) yield* d.offer(req.projectId, row.id);
       const { surface } = yield* found(req.plugin, req.surface);
       // Host context alone: nothing to render.
-      if (surface.state == null || row.kind !== "code") return {};
+      if (surface.state == null || row.kind !== "code") return { out: {} };
       const branch = yield* d.projects.resolveBranch(req.projectId, req.branch ?? "main");
       const context = yield* Effect.try({ try: () => pluginUiRenderContext(surface.dependsOn, req.context ?? {}, req.projectId, branch), catch: toFinError });
       const rights = d.host.rightsOf(invokerOf(principal), d.grants(row.id));
       const parts = partsOf(row, surface, rights, req.projectId, branch);
       // A reveal's ids are part of what it renders: kept apart from the same context without them.
       const key = stateKey(parts, opts.args === undefined ? context : { ...context, "#reveal": opts.args });
-      if (states.has(key)) return { documentJson: JSON.stringify(states.get(key)) };
+      const had = states.has(key) ? states.kept(key) : undefined;
+      if (had !== undefined) return { out: { documentJson: JSON.stringify(had.state) }, at: had.at };
       // Only the latest context's state is served (fc §5.4): another context's goes.
       const asked = states.supersede(key);
-      const r = yield* Effect.promise(() => schedule({ principal, row, surface, rights, parts, context, args: opts.args, key, asked }));
-      return r.ok ? { documentJson: JSON.stringify(r.state) } : yield* Effect.fail(r.error);
+      const r = yield* Effect.promise(() => schedule({ principal, row, surface, rights, parts, context, args: opts.args, key, asked, at: opts.at }));
+      return r.ok ? { out: { documentJson: JSON.stringify(r.state) }, at: r.at } : yield* Effect.fail(r.error);
     });
 
-  return { render, keyOf, states, uiOf, partsOf };
+  /** `renderAt`'s answer alone. */
+  const render = (principal: Principal, req: PluginUiRenderRequest, opts: Parameters<typeof renderAt>[2] = {}): Effect.Effect<PluginUiRenderResult, FinError> => Effect.map(renderAt(principal, req, opts), (r) => r.out);
+
+  return { render, renderAt, keyOf, states, uiOf, partsOf };
 }
 
 export type UiRenderService = ReturnType<typeof makeUiRender>;

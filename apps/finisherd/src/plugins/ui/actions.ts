@@ -1,12 +1,14 @@
 // Minting action references where the server renders actions to a connection (plan 8K Task 10;
 // first-class spec §5.4, §5.15), each through `action-bind.ts` and into `action-ref.ts`:
 // - **a pane's or status item's render** (`plugin.ui.render`): its answer gains `actions`, bound
-//   from the document it answers and the context it was asked with. The branch's revision and
-//   generation are read before the render is asked (the safe side: a commit landing meanwhile
-//   is one the write is judged against), and only for a surface whose declaration names a
-//   command. The origin is the person's, or the reveal's when it opens one (`reveal`): an
-//   agent's reveal, or any reveal that supplied ids (the plugin's code passed them; they carry
-//   no provenance), mints references of agent origin;
+//   from the document it answers and the context it was asked with. The branch's head is read
+//   before the render is asked, only for a surface whose declaration names a command, and given
+//   to the render as where a new state is made (`render.ts` point 7). The references are minted
+//   where the answered state was made, never later (`seenOf`): a kept state, or one the plugin
+//   put, may be older than the head; a state made where nothing says (a put by a job that read
+//   no snapshot) mints none. The origin is the person's, or the reveal's when it opens one
+//   (`reveal`): an agent's reveal, or any reveal that supplied ids (the plugin's code passed
+//   them; they carry no provenance), mints references of agent origin;
 // - **the plugin's menu entries, tools' commits and keybindings** (`plugin.ui.actions`): their
 //   contributions are cached per digest with no branch, so the client asks for references on the
 //   branch it shows, with its context;
@@ -15,10 +17,15 @@
 //   other is `NOT_FOUND`, as for an unknown job), on the branch it ran on, with the plugin's
 //   version that ran it; its result is the card's state, checked against the card's schema
 //   (`UI_STATE_INVALID`), and the references' origin is whoever ran the command: a person, or an
-//   agent through the card (fc §5.15: always confirmed).
+//   agent through the card (fc §5.15: always confirmed). They are minted at the run's revision
+//   (`CommandRun.rev`, the snapshot its result was made from) in the head's generation; a head
+//   below that revision was rewound past the run, and mints none. (A job does not record its
+//   generation: a rewind after the run whose new history reached the run's revision again is
+//   judged in the new history.)
 import type { FinError, Principal } from "@finisher/contracts";
 import type { CommandRun, Pane, PluginUiActions, PluginUiActionsRequest, PluginUiCard, PluginUiCardRequest, PluginUiRenderRequest, PluginUiRenderResult, StatusItem, UiContributions } from "@finisher/core-types";
 import { Effect } from "effect";
+import { canonicalJson } from "../../agent/approvals.ts";
 import { finError } from "../../errors.ts";
 import type { JobEngine } from "../../jobs/api.ts";
 import { COMMAND_KIND } from "../../jobs/kinds/plugin.command.ts";
@@ -26,6 +33,8 @@ import type { InstalledFull } from "../tables.ts";
 import { type BindContext, menuActions, statusItemActions, treeActions } from "./action-bind.ts";
 import type { ActionOrigin, ActionRefs, ActionSource } from "./action-ref.ts";
 import { originOf } from "./notices.ts";
+import type { Rendered } from "./render.ts";
+import type { StateAt } from "./state.ts";
 
 type Problem = { readonly path: string; readonly reason: string; readonly message: string };
 
@@ -54,6 +63,13 @@ const usable = (row: InstalledFull | undefined): row is InstalledFull => row !==
 
 type Located = { readonly kind: "pane"; readonly index: number; readonly decl: Pane } | { readonly kind: "statusItem"; readonly index: number; readonly decl: StatusItem };
 
+/**
+ * Where the actions of a state made at `at` are minted: there, never after `head` (read now); in
+ * another history generation, that generation's (the gate ends it). Unknown: none (fail closed).
+ */
+export const seenOf = (head: StateAt, at: StateAt | undefined): StateAt | undefined =>
+  at === undefined ? undefined : canonicalJson(head.generation ?? null) === canonicalJson(at.generation ?? null) ? { rev: Math.min(head.rev, at.rev), generation: head.generation } : at;
+
 const locate = (ui: UiContributions | undefined, id: string): Located | undefined => {
   const panes = ui?.surfaces?.panes ?? [];
   const p = panes.findIndex((s) => s.id === id);
@@ -74,21 +90,27 @@ export function makeActionMint(d: ActionMintDeps) {
   const who = (p: Principal) => ({ kind: p.kind, id: p.id });
 
   return {
-    /** A surface's render (`rendered`) with its actions' references (module docs). */
-    surface(v: Viewer, req: PluginUiRenderRequest, origin: ActionOrigin, rendered: Effect.Effect<PluginUiRenderResult, FinError>): Effect.Effect<PluginUiRenderResult, FinError> {
+    /**
+     * A surface's render (`rendered`, given the head read before it) with its actions' references
+     * (module docs); a viewer with no connection (`undefined`) gets none, though its render is
+     * given the head all the same, so its kept state says where it was made.
+     */
+    surface(v: Viewer | undefined, req: PluginUiRenderRequest, origin: ActionOrigin, rendered: (at: StateAt | undefined) => Effect.Effect<Rendered, FinError>): Effect.Effect<PluginUiRenderResult, FinError> {
       return Effect.gen(function* () {
         const row = d.installed(req.plugin);
         const ui = usable(row) ? yield* Effect.orElseSucceed(d.uiOf(row), () => undefined) : undefined;
         const found = locate(ui, req.surface);
         // Read before the render is asked; only a surface that can run a command needs it.
         const head = row !== undefined && found !== undefined && JSON.stringify(found.decl).includes('"command"') ? yield* headOf(req.projectId, req.branch ?? "main") : undefined;
-        const out = yield* rendered;
-        if (head === undefined || row === undefined || found === undefined) return out;
+        const { out, at } = yield* rendered(head === undefined ? undefined : { rev: head.rev, generation: head.generation });
+        if (v === undefined || head === undefined || row === undefined || found === undefined) return out;
+        const seen = seenOf(head, at);
+        if (seen === undefined) return out;
         const doc: unknown = out.documentJson === undefined ? undefined : JSON.parse(out.documentJson);
         const ctx: BindContext = { projectId: req.projectId, branch: head.branch, client: (req.context ?? {}) as Record<string, unknown> };
         const specs = found.kind === "pane" ? treeActions(row.id, `/surfaces/panes/${found.index}/tree`, found.decl.tree, doc, ctx) : statusItemActions(row.id, found.index, found.decl as unknown as Record<string, unknown>, doc, ctx);
         const source: ActionSource = { kind: found.kind, id: req.surface };
-        const actions = d.refs.mint({ conn: v.conn, principal: who(v.principal), origin, plugin: pluginOf(row), source, projectId: req.projectId, ...head, ...(req.clientContext == null ? {} : { clientContext: req.clientContext }) }, specs);
+        const actions = d.refs.mint({ conn: v.conn, principal: who(v.principal), origin, plugin: pluginOf(row), source, projectId: req.projectId, branch: head.branch, ...seen, ...(req.clientContext == null ? {} : { clientContext: req.clientContext }) }, specs);
         return actions.length === 0 ? out : { ...out, actions };
       });
     },
@@ -133,9 +155,12 @@ export function makeActionMint(d: ActionMintDeps) {
         if (problems.length > 0) return yield* Effect.fail(finError("UI_STATE_INVALID", `${row.id}'s result does not fit its card`, { plugin: row.id, surface: `card:${params.command}`, problems: [...problems] }));
         const origin: ActionOrigin = originOf(job.owner) === "person" ? { kind: "person" } : { kind: "agent", via: "card" };
         const ctx: BindContext = { projectId: req.projectId, branch: head.branch, client: {} };
+        const documentJson = JSON.stringify(out.value ?? null);
+        // Rewound past the run: its result's arguments are of a history that is gone (module docs).
+        if (head.rev < params.rev) return { plugin: row.id, command: params.command, documentJson, actions: [] };
         const specs = treeActions(row.id, `/surfaces/cards/${i}/tree`, card.tree, out.value, ctx);
-        const actions = d.refs.mint({ conn: v.conn, principal: who(v.principal), origin, plugin: pluginOf(row), source: { kind: "card", job: req.job }, projectId: req.projectId, ...head, ...(req.clientContext == null ? {} : { clientContext: req.clientContext }) }, specs);
-        return { plugin: row.id, command: params.command, documentJson: JSON.stringify(out.value ?? null), actions };
+        const actions = d.refs.mint({ conn: v.conn, principal: who(v.principal), origin, plugin: pluginOf(row), source: { kind: "card", job: req.job }, projectId: req.projectId, branch: head.branch, rev: params.rev, generation: head.generation, ...(req.clientContext == null ? {} : { clientContext: req.clientContext }) }, specs);
+        return { plugin: row.id, command: params.command, documentJson, actions };
       });
     },
   };

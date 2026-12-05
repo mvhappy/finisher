@@ -20,7 +20,9 @@
 //    `UI_CONFIRMATION_REQUIRED {plugin, command, title, args, token, origin, via}`: a new
 //    one-use 128-bit token, `CONFIRM_TOKEN_TTL_MS`, bound to the reference (or instance), the
 //    plugin, command and the digest of the resolved arguments, the record's revision and
-//    generation, the principal and the connection. A second `act` is challenged again;
+//    generation, the principal and the connection. A second `act` is challenged again, and its
+//    token ends the earlier unconfirmed one of the same write (reference or instance, and
+//    arguments' digest): one open token per write;
 // 4. **the run**: `plugin.command.run`'s own (`command-run.ts`), as the principal on its
 //    connection, at the record's revision (`seenRev`) and generation, held to the plugin version
 //    and grants the record names (`pinned`: another is `ended`), with the record's
@@ -33,18 +35,20 @@
 // commits once). Otherwise the token is reserved synchronously, before anything is awaited, and
 // its run (the reference check again, then step 4) is the one every later confirm of it joins.
 // A connection's close drops its tokens and interrupts their runs. Tokens are bounded:
-// `TOKENS_PER_CONNECTION` (oldest first out), and an expired one is forgotten
-// `EXPIRED_KEPT_MS` after its life.
+// `TOKENS_PER_CONNECTION`, the oldest unconfirmed going first for a new one; a confirmed token
+// whose run is going, or whose answer a retry still joins (its life), never goes: with no other
+// to drop, the challenge is refused `UI_RATE_LIMITED {retryAfterMs}`, nothing reserved. An
+// expired one is forgotten `EXPIRED_KEPT_MS` after its life, once its run has ended. An input's
+// ids are looked up in the snapshot's own objects (`missingIds`), nothing serialized.
 import { createHash, randomBytes } from "node:crypto";
 import type { FinError, Principal } from "@finisher/contracts";
 import type { PluginCommandRunRequest, PluginCommandRunResult } from "@finisher/core-types";
-import { pluginUiMissingIds } from "@finisher/fin-node";
 import { Effect, Exit, Fiber } from "effect";
 import type { PluginAuthorization } from "../../agent/egress-authorization.ts";
-import { finError, toFinError } from "../../errors.ts";
+import { finError } from "../../errors.ts";
 import type { CommandEntry } from "../host/commands.ts";
 import type { InstalledFull } from "../tables.ts";
-import { withPointer } from "./action-bind.ts";
+import { missingIds, withPointer } from "./action-bind.ts";
 import type { ActionRecord, ActionRefs } from "./action-ref.ts";
 import type { UiEdits } from "./edit-record.ts";
 
@@ -94,6 +98,8 @@ interface Token {
   /** Its run, once confirmed: every later confirm joins it. */
   answer?: Promise<Exit.Exit<Result, FinError>>;
   fiber?: Fiber.Fiber<Result, FinError>;
+  /** Its run ended (`answer` settled). */
+  settled?: boolean;
 }
 
 const refInvalid = (reason: "missing" | "unknown" | "ended" | "mismatch", field?: "connection" | "command" | "target"): FinError =>
@@ -134,9 +140,20 @@ export function makeUiGate(d: GateDeps) {
     if (list !== undefined && i >= 0) list.splice(i, 1);
     if (list?.length === 0) byConn.delete(k.conn);
   };
+  /** A confirmed token's run is going, or a retry still joins its answer. */
+  const holding = (k: Token, now: number): boolean => k.answer !== undefined && (k.settled !== true || now < k.expiresAt);
   const prune = (): void => {
     const now = clock();
-    for (const [t, k] of tokens) if (now >= k.expiresAt + EXPIRED_KEPT_MS) forget(t);
+    for (const [t, k] of tokens) if (now >= k.expiresAt + EXPIRED_KEPT_MS && !holding(k, now)) forget(t);
+  };
+  /** Room for one more of `conn`'s tokens: the oldest unconfirmed goes, else the oldest not holding; how long until one may (none: there is room). */
+  const room = (conn: string): number | undefined => {
+    const list = byConn.get(conn) ?? [];
+    if (list.length < TOKENS_PER_CONNECTION) return undefined;
+    const now = clock();
+    const drop = list.find((t) => tokens.get(t)?.answer === undefined) ?? list.find((t) => !holding(tokens.get(t)!, now));
+    if (drop !== undefined) return (forget(drop), undefined);
+    return Math.max(1, Math.min(...list.map((t) => tokens.get(t)!.expiresAt - now)));
   };
 
   /** Step 1 (module docs): the live record `ref` names for `c`, still valid now, or why not. */
@@ -169,7 +186,7 @@ export function makeUiGate(d: GateDeps) {
         if (decl.ids) {
           const ids = typeof value === "string" ? [value] : Array.isArray(value) && value.every((v) => typeof v === "string") ? (value as string[]) : undefined;
           if (ids === undefined) return yield* Effect.fail(inputInvalid(name, [{ path: decl.pointer, reason: "type", message: "an id or a list of ids" }]));
-          const missing = ids.length === 0 ? [] : yield* Effect.try({ try: () => pluginUiMissingIds(JSON.stringify(project), ids), catch: toFinError });
+          const missing = ids.length === 0 ? [] : missingIds(project, ids);
           if (missing.length > 0) return yield* Effect.fail(inputInvalid(name, [{ path: decl.pointer, reason: "notFound", message: `${missing.length} of its ids are not on the branch` }]));
         }
         const set = withPointer(args, decl.pointer, structuredClone(value));
@@ -207,15 +224,22 @@ export function makeUiGate(d: GateDeps) {
         ),
       );
 
-  /** Step 3: a new token for `r`'s write of `args` on `c`. */
+  /** Step 3: a new token for `r`'s write of `args` on `c` (the earlier unconfirmed one of the same write ends), or why not. */
   const challenge = (c: Caller, r: ActionRecord, entry: CommandEntry, args: Record<string, unknown>, instance: string | undefined): FinError => {
     prune();
+    const who = whoOf(c.principal);
+    const digest = digestOf(args);
+    for (const t of [...(byConn.get(c.conn) ?? [])]) {
+      const k = tokens.get(t)!;
+      if (k.answer === undefined && k.who === who && k.ref === r.ref && k.instance === instance && k.digest === digest) forget(t);
+    }
+    const wait = room(c.conn);
+    if (wait !== undefined) return finError("UI_RATE_LIMITED", `this connection has ${TOKENS_PER_CONNECTION} confirmed writes still answering; try again in ${Math.ceil(wait / 1000)} s`, { plugin: r.plugin.id, method: "plugin.ui.act", retryAfterMs: wait });
     const token = mintToken();
-    tokens.set(token, { conn: c.conn, who: whoOf(c.principal), ref: r.ref, ...(instance === undefined ? {} : { instance }), plugin: r.plugin.id, command: r.command, digest: digestOf(args), args, rev: r.rev, generation: stable(r.generation ?? null), expiresAt: clock() + CONFIRM_TOKEN_TTL_MS });
+    tokens.set(token, { conn: c.conn, who, ref: r.ref, ...(instance === undefined ? {} : { instance }), plugin: r.plugin.id, command: r.command, digest, args, rev: r.rev, generation: stable(r.generation ?? null), expiresAt: clock() + CONFIRM_TOKEN_TTL_MS });
     const list = byConn.get(c.conn) ?? [];
     byConn.set(c.conn, list);
     list.push(token);
-    while (list.length > TOKENS_PER_CONNECTION) forget(list[0]!);
     const origin = r.origin.kind === "person" ? "person" : "agent";
     return finError(
       "UI_CONFIRMATION_REQUIRED",
@@ -239,7 +263,7 @@ export function makeUiGate(d: GateDeps) {
     Effect.gen(function* () {
       const { r } = yield* check(c, k.ref);
       // The record a token was issued on is the one it runs (bound: its revision and generation).
-      if (r.rev !== k.rev || stable(r.generation ?? null) !== k.generation || r.plugin.id !== k.plugin || r.command !== k.command || digestOf(k.args) !== k.digest) return yield* Effect.fail(confirmInvalid("mismatch"));
+      if (r.rev !== k.rev || stable(r.generation ?? null) !== k.generation || r.plugin.id !== k.plugin || r.command !== k.command) return yield* Effect.fail(confirmInvalid("mismatch"));
       return yield* runOf(c, r, k.args);
     });
 
@@ -256,6 +280,7 @@ export function makeUiGate(d: GateDeps) {
         const fiber = Effect.runFork(confirmed(c, k));
         k.fiber = fiber;
         k.answer = Effect.runPromise(Fiber.await(fiber));
+        void k.answer.then(() => void (k.settled = true));
       }
       const answer = k.answer;
       return Effect.flatMap(Effect.promise(() => answer), (exit) => exit);

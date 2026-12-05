@@ -142,10 +142,6 @@ export function makeActionRefs(o: { readonly mintId?: () => string } = {}) {
     },
     /** Ends `ref` (the gate found it stale). */
     end: endRef,
-    /** Ends every reference of `conn`'s `source` group for `plugin` (a surface withdrawn, an instance closed). */
-    withdraw(conn: string, plugin: string, source: ActionSource): void {
-      dropGroup(conn, groupOf({ conn, plugin: { id: plugin, version: "", treeHash: "", grants: "" }, source }));
-    },
     /** The connection closed: all of its references end. */
     closeConnection(conn: string): void {
       for (const g of [...(conns.get(conn) ?? [])]) dropGroup(conn, g);

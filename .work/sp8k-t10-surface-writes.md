@@ -4,15 +4,14 @@
 Surface writes through action references: `plugin.ui.act`, the shell's `plugin.ui.confirm`, `plugin.ui.actions`, `plugin.ui.card`, `plugin.ui.edit.set|list`; `clientContext` on `plugin.command.run`.
 
 ## Status
-- Implemented (code, migration 0015, error codes, spec fc §5.4 and §9, plan As-built note); stacked on sp8k-t9-ui-calls (#918), merged up to its head.
-- tsc errors of the first build fixed (protocol `UiAction` renamed `UiActionRef`: fin-core's reserved event payload has that name); generated files not yet regenerated for the rename.
-- New tests (`plugin-ui-confirm.test.ts`, `plugin-ui-confirm-server.test.ts`) not yet run: the addon's source stamp refused the one run.
+- Implemented, merged up to sp4c-edit-breadth (#918 landed); first test run's failures fixed (1f1817af8).
+- Opus review of 1f1817af8: items 1-7 and the nits fixed in one commit (state revisions, token bound and one token per write, held concurrent test, card refusal tests, shared bound copy, direct id lookup, fin-errors docs and `UiActionOrigin`).
 
 ## Next step
-`pnpm regen`; build the addon; tsc; vitest the two new files, plugin-ui-*, plugins-command*, console-plugin and the RPC walkers (chain, protocol, plugins-scopes, protected, plugins-lifecycle); contracts vitest; fix until green; then clippy, fmt, registry/types/ledger checks, `pnpm gates`.
+Verify the review fixes: regen (fin-errors `UiActionOrigin`), addon, tsc, the new `plugin-ui-mint.test.ts`, `plugin-ui-confirm*`, plugin-ui-*, plugins-command*, contracts vitest, fin-errors tests, clippy, fmt, `pnpm gates`; commit the regenerated files.
 
 ## Blockers/questions
-Heavy queue on this host: two runs reached the 2 h background limit while waiting for a slot.
+Heavy queue on this host is long; runs go through detached `systemd-run` units.
 
 ## Last verification
-Under heavy: regen ok; addon build ok; cargo test fin-plugin-api, fin-errors (lib) ok; tsc contracts ok; tsc finisherd failed (fixed since, unverified).
+1f1817af8 phase 1: new tests and neighbours green after fixes; review fixes not yet run.

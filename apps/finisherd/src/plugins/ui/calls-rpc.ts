@@ -146,8 +146,7 @@ export function uiCallHandlers(d: UiCallHandlerDeps) {
     renderOwn: (p: Principal, req: PluginUiRenderRequest, options: object): Effect.Effect<PluginUiRenderResult, FinError> => {
       if (s === undefined) return Effect.fail(unavailable());
       const conn = connOf(options);
-      const rendered = s.render.render(p, req);
-      return conn === undefined ? rendered : s.mint.surface({ conn, principal: p }, req, { kind: "person" }, rendered);
+      return s.mint.surface(conn === undefined ? undefined : { conn, principal: p }, req, { kind: "person" }, (at) => s.render.renderAt(p, req, at === undefined ? {} : { at }));
     },
     /**
      * `plugin.ui.render` of a reveal (`rpc.ts`): the open checked again, then the render with its
@@ -161,7 +160,7 @@ export function uiCallHandlers(d: UiCallHandlerDeps) {
       return Effect.flatMap(s.notices.open(conn, p, req.reveal, { projectId: req.projectId, branch: req.branch ?? "main", plugin: req.plugin, surface: req.surface }), ({ args, checked }) => {
         const supplied = Object.keys(args).length > 0;
         const origin: ActionOrigin = s.notices.record(req.reveal)?.origin === "person" && !supplied ? { kind: "person" } : { kind: "agent", via: "reveal" };
-        return s.mint.surface({ conn, principal: p }, req, origin, s.render.render(p, req, supplied ? { args, checked } : { checked }));
+        return s.mint.surface({ conn, principal: p }, req, origin, (at) => s.render.renderAt(p, req, { ...(supplied ? { args, checked } : { checked }), ...(at === undefined ? {} : { at }) }));
       });
     },
   };

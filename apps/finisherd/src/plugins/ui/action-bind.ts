@@ -13,7 +13,9 @@
 //   on the record's branch. A tool's geometry is the input named after it (`point`, `pick`,
 //   `path`, `rect`, `range`). A **keybinding** runs its command with no argument.
 // A shell action (`action`) and another plugin's command are not the plugin's writes: no
-// reference. A live source is never bound (fc §5.13).
+// reference. A live source is never bound (fc §5.13). A render's bound values all point into
+// one frozen copy of its state and context (`shared`): a list of 256 rows each binding the whole
+// state keeps one copy, not 256 (the gate copies a record's arguments before it sets inputs).
 import type { ActionInput, ActionSpec } from "./action-ref.ts";
 
 type Json = Readonly<Record<string, unknown>>;
@@ -43,9 +45,13 @@ export function atPointer(doc: unknown, pointer: string): unknown {
   return at;
 }
 
-/** A copy of `doc` with `value` at `pointer` (objects created on the way; `undefined` when an array index is not one). */
+/**
+ * A copy of `doc` with `value` at `pointer` (objects created on the way; `undefined` when an
+ * array index is not one, or a key is `__proto__`: only own properties are followed or set).
+ */
 export function withPointer(doc: Json, pointer: string, value: unknown): Record<string, unknown> | undefined {
   const keys = pointer.slice(1).split("/").map((k) => k.replaceAll("~1", "/").replaceAll("~0", "~"));
+  if (keys.includes("__proto__")) return undefined;
   const root: Record<string, unknown> = structuredClone(doc) as Record<string, unknown>;
   let at: Record<string, unknown> | unknown[] = root;
   for (const [i, key] of keys.entries()) {
@@ -56,11 +62,62 @@ export function withPointer(doc: Json, pointer: string, value: unknown): Record<
       else at = (at[Number(key)] ??= {}) as Record<string, unknown>;
     } else if (last) at[key] = value;
     else {
-      const next = at[key];
+      const next = Object.hasOwn(at, key) ? at[key] : undefined;
       at = (next !== null && typeof next === "object" ? next : (at[key] = {})) as Record<string, unknown>;
     }
   }
   return root;
+}
+
+/** `v` with everything in it frozen. */
+function frozen<T>(v: T): T {
+  if (v !== null && typeof v === "object" && !Object.isFrozen(v)) {
+    for (const x of Object.values(v)) frozen(x);
+    Object.freeze(v);
+  }
+  return v;
+}
+
+/** One frozen copy of a render's state and context, which every action's bound values point into. */
+function shared(doc: unknown, ctx: BindContext): { readonly doc: unknown; readonly ctx: BindContext } {
+  return { doc: frozen(structuredClone(doc)), ctx: { ...ctx, client: frozen(structuredClone(ctx.client)) } };
+}
+
+/**
+ * The ids of `ids` that `project` (a branch's project as its snapshot reads) does not hold, in
+ * order: its entities' ids as `fin_core` `Project::entity_ids` lists them, looked up in the
+ * snapshot's own objects (nothing serialized).
+ */
+export function missingIds(project: unknown, ids: ReadonlyArray<string>): string[] {
+  const want = new Set(ids);
+  const field = (o: unknown, k: string): unknown => (o !== null && typeof o === "object" && Object.hasOwn(o, k) ? (o as Json)[k] : undefined);
+  const list = (o: unknown, k: string): ReadonlyArray<unknown> => {
+    const v = field(o, k);
+    return Array.isArray(v) ? v : [];
+  };
+  const has = (v: unknown): void => void (typeof v === "string" && want.delete(v));
+  const each = (o: unknown, k: string): void => list(o, k).forEach((x) => has(field(x, "id")));
+  for (const tl of list(project, "timelines")) {
+    has(field(tl, "id"));
+    each(tl, "markers");
+    for (const tr of list(tl, "tracks")) {
+      has(field(tr, "id"));
+      each(tr, "transitions");
+      for (const it of list(tr, "items")) {
+        has(field(it, "id"));
+        each(it, "effects");
+        each(it, "masks");
+        has(field(it, "link"));
+        const kf = field(it, "keyframes");
+        if (kf !== null && typeof kf === "object") for (const l of Object.values(kf)) if (Array.isArray(l)) for (const k of l) has(field(k, "id"));
+      }
+    }
+  }
+  for (const k of ["bins", "assets", "styles"]) {
+    const m = field(project, k);
+    if (m !== null && typeof m === "object" && !Array.isArray(m)) for (const key of Object.keys(m)) want.delete(key);
+  }
+  return ids.filter((i) => want.has(i));
 }
 
 /** The plugin's own command a call names (`name` or `plugin:<id>/<name>`); `undefined` for another plugin's. */
@@ -80,11 +137,12 @@ function bound(b: Bind, doc: unknown, item: unknown, ctx: BindContext): unknown 
   return undefined;
 }
 
+/** A call's bound arguments: values of the render's shared copy (`shared`), never copied again. */
 function bindArgs(args: Readonly<Record<string, Bind>> | undefined, doc: unknown, item: unknown, ctx: BindContext): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, b] of Object.entries(args ?? {})) {
     const v = bound(b, doc, item, ctx);
-    if (v !== undefined) out[k] = structuredClone(v);
+    if (v !== undefined) out[k] = v;
   }
   return out;
 }
@@ -113,7 +171,8 @@ function fieldInputs(tree: ReadonlyArray<unknown>): Map<string, ActionInput[]> {
  * The actions of a declarative tree (a pane's, a card's) at `base` (its pointer in
  * `contributes.ui`), its `{state}` bindings read from `doc`.
  */
-export function treeActions(plugin: string, base: string, tree: ReadonlyArray<unknown>, doc: unknown, ctx: BindContext): ActionSpec[] {
+export function treeActions(plugin: string, base: string, tree: ReadonlyArray<unknown>, state: unknown, context: BindContext): ActionSpec[] {
+  const { doc, ctx } = shared(state, context);
   const fields = fieldInputs(tree);
   const out: ActionSpec[] = [];
   const walk = (e: unknown, at: string, item: unknown, items: number[]): void => {
@@ -139,10 +198,12 @@ export function treeActions(plugin: string, base: string, tree: ReadonlyArray<un
 }
 
 /** A status item's command (`contributes.ui/surfaces/statusItems/<index>/command`). */
-export function statusItemActions(plugin: string, index: number, item: Json, doc: unknown, ctx: BindContext): ActionSpec[] {
+export function statusItemActions(plugin: string, index: number, item: Json, state: unknown, context: BindContext): ActionSpec[] {
   const call = item["command"] as { name?: string; args?: Record<string, Bind> } | undefined;
   const command = ownCommand(plugin, call?.name);
-  return call === undefined || command === undefined ? [] : [{ pointer: `/surfaces/statusItems/${index}/command`, items: [], command, args: bindArgs(call.args, doc, undefined, ctx), inputs: [] }];
+  if (call === undefined || command === undefined) return [];
+  const { doc, ctx } = shared(state, context);
+  return [{ pointer: `/surfaces/statusItems/${index}/command`, items: [], command, args: bindArgs(call.args, doc, undefined, ctx), inputs: [] }];
 }
 
 /** A menu entry's or tool's arguments: `project.id` and `branch.id` bound, every other context path an input (ids re-resolved). */
