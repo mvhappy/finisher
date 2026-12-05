@@ -48,8 +48,9 @@ export const FRAME_TOKEN_TTL_MS = 10_000;
 /**
  * `project.list` hands out one URL per project with a poster (#1148), every time the home screen
  * lists: from the 64 they would push out the media URLs the caller holds. A poster's token is an
- * ordinary one (reusable, `CAP_TTL_MS`) in a budget of its own; the list gives no more posters
- * than it holds (`posterPool`), so every URL it answers is live.
+ * ordinary one (reusable, `CAP_TTL_MS`) in a budget of its own; one list gives no more posters
+ * than half of it (`postersAList`), so every URL it answers is live and none it answered before
+ * is pushed out while it still works.
  */
 export const MAX_POSTER_TOKENS_PER_PRINCIPAL = 256;
 /** The recipe of server-rendered preview frames (`fin-media` `jobs::preview_frames::PREVIEW`; a test holds them equal). */
@@ -268,9 +269,14 @@ export class CapTokens {
     return this.#live.size;
   }
 
-  /** How many poster tokens one principal holds at once: the posters one `project.list` answers. */
-  get posterPool(): number {
-    return this.#maxPosters;
+  /**
+   * How many posters one `project.list` answers: half the poster tokens a principal holds at
+   * once. A URL is answered again while more than half its life is left and minted anew after
+   * (`urlFor`), so a list's URLs and those of the list before it are live together, and the
+   * ones before those have expired: listing again never pushes out a URL that still works.
+   */
+  get postersAList(): number {
+    return Math.floor(this.#maxPosters / 2);
   }
 }
 

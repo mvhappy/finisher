@@ -3,8 +3,9 @@
 // `app.db` index (`project-index.ts`). The duration is the extent of the project's first
 // timeline on `main`, in rational seconds. The poster is that timeline's first frame, drawn
 // through a `media.previewFrames` service: a `preview` cache entry, which the list turns into a
-// capability URL (`posterUrl`). An empty timeline has no poster. A frame that cannot be drawn
-// (no GPU adapter, a job that failed) leaves the poster recorded before.
+// capability URL (`posterUrl`). An empty timeline has no poster. A host without a GPU adapter is
+// asked for no frame (the capability answer says so before any job is submitted); a frame that
+// could not be drawn is logged. Both leave the poster recorded before.
 //
 // Cost: a project is recorded once `main` has been quiet for `POSTER_QUIET_MS`, not per commit.
 // Its open and each record on `main` start the period again, so a stream of agent commits
@@ -15,7 +16,7 @@
 // `previewFrames` service it is given, whose jobs are prepared `WHILE_OPEN`), which refuses a
 // project that is not open; the run then gives up, and the project is recorded when it next
 // opens. So a period still pending when its project closes needs no cancelling.
-import type { JobOwner, Principal } from "@finisher/contracts";
+import type { FinError, JobOwner, Principal } from "@finisher/contracts";
 import type { CommittedTx } from "@finisher/core-types";
 import type { MediaCache } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -40,10 +41,14 @@ export interface PosterDeps {
   readonly registry: Pick<ProjectRegistryShape, "listing" | "whileOpen">;
   /** Draws the frame; over `whileOpen` too, so that it opens no project either. */
   readonly previewFrames: Pick<PreviewFramesService, "request">;
+  /** The host's capability answer (kept for the run once given): without a `gpu` no frame is asked for. */
+  readonly capabilities: (owner: JobOwner) => Effect.Effect<{ readonly gpu?: unknown }, FinError>;
   /** Whose the frame's job is: the server's own. */
   readonly owner: JobOwner;
   /** The quiet periods' timers: the system's, or the clock a test moves. */
   readonly timers: Timers;
+  /** The server's log, for a poster that was not drawn. */
+  readonly log: (message: string) => void;
 }
 
 export interface Posters {
@@ -57,7 +62,13 @@ export interface Posters {
 
 type Snapshot = { readonly timelines?: ReadonlyArray<TimelineJson> } | null;
 
-export function makePosters({ registry, previewFrames, owner, timers }: PosterDeps): Posters {
+/** What a failed run is logged as: a catalogue error's code and message. */
+const told = (e: unknown): string => {
+  const { code, message } = (e ?? {}) as { readonly code?: unknown; readonly message?: unknown };
+  return typeof code === "string" ? `${code}: ${String(message)}` : String(e);
+};
+
+export function makePosters({ registry, previewFrames, capabilities, owner, timers, log }: PosterDeps): Posters {
   /** Each project's pending quiet period: what cancels its timer. */
   const pending = new Map<string, () => void>();
   let stopped = false;
@@ -76,14 +87,25 @@ export function makePosters({ registry, previewFrames, owner, timers }: PosterDe
       const end = extent(tl);
       indexOf(projectId)?.setDuration(projectId, show(end));
       if (end.n === 0n) return void indexOf(projectId)?.setPoster(projectId, undefined);
+      // No GPU adapter: a frame's job could only fail, once a quiet period, in the project's job list.
+      if ((yield* capabilities(owner)).gpu == null) return;
       const frame = { projectId, branch: MAIN, timeline: tl.id, at: [POSTER_AT], maxSide: POSTER_MAX_SIDE };
       const drawn = (yield* previewFrames.request(owner, frame)).frames[0];
       if (drawn !== undefined) indexOf(projectId)?.setPoster(projectId, { key: drawn.key, file: drawn.file });
     });
-  /** One run; a project a long call still has (`ENGINE_BUSY` after the brief retries) waits a period more. */
+  /**
+   * One run. A project a long call still has (`ENGINE_BUSY` after the brief retries) waits a
+   * period more. One closed meanwhile (`ENGINE_CLOSED`, from the read or from the frame's job) is
+   * left as recorded, and is recorded when it next opens. Any other failure (the frame's job
+   * failed or outlasted the wait for it, the capability answer or the cache failed) is logged and
+   * keeps what was recorded before: it is tried again at the project's next open or record on
+   * `main`, not before.
+   */
   const run = (projectId: string): Promise<void> =>
     Effect.runPromise(record(projectId)).catch((e: unknown) => {
-      if (isBusy(e)) wait(projectId);
+      if (isBusy(e)) return wait(projectId);
+      if ((e as { readonly code?: unknown } | null)?.code === "ENGINE_CLOSED") return;
+      log(`project.list: the poster of project ${projectId} was not drawn (${told(e)})`);
     });
 
   const wait = (projectId: string): void => {

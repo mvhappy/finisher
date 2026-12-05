@@ -8,15 +8,14 @@
 // read. Nothing is opened, nothing removed. The duration and the poster (#1148) are the ones
 // recorded while the project was open (`project-poster.ts`); the list only hands the caller the
 // poster's capability URL, when the cache still holds the frame. The URLs come from the tokens'
-// poster budget, so the newest `posterPool` projects with a poster get one and every URL
-// answered is live; a longer list's older cards show the project's name.
+// poster budget: the newest `postersAList` projects with a poster get one, so every URL answered
+// is live and stays so when the caller lists again; a longer list's older cards show the name.
 import type { FinError, Principal, ProjectListEntry } from "@finisher/contracts";
 import { Effect } from "effect";
-import { chainOf } from "./chain/chain.ts";
 import { projectFileIn } from "./chain/resolve.ts";
 import { projectIdMoved, projectIdUnknown } from "./chain/fixes.ts";
 import { requireAbsolute } from "./paths.ts";
-import type { IndexedPoster, ProjectIndex } from "./project-index.ts";
+import type { ProjectIndex } from "./project-index.ts";
 import { posterUrl, type PosterUrlDeps } from "./project-poster.ts";
 export { createProject } from "./project-place.ts";
 
@@ -28,31 +27,31 @@ const READS_AT_ONCE = 8;
 export interface ProjectListDeps {
   readonly guard: Guard;
   readonly registry: { readonly listing: () => { index: ProjectIndex; live: (id: string) => boolean } | undefined };
-  /** The posters' capability URLs, and the principal they are minted for. */
+  /** The posters' capability URLs. */
   readonly posters: PosterUrlDeps;
+  /** The caller: the list is its reach, and the URLs are minted for it. */
   readonly principalOf: (options: object) => Principal;
 }
 
 export function projectListHandlers({ guard, registry, posters, principalOf }: ProjectListDeps) {
   return {
-    "project.list": (_req: object, options: object) =>
-      guard("project.list", listProjects(registry, chainOf(options)?.principal, posters.tokens.posterPool, (poster) => posterUrl(posters, principalOf(options), poster))),
+    "project.list": (_req: object, options: object) => guard("project.list", listProjects(registry, principalOf(options), posters)),
   };
 }
 
 function listProjects(
   registry: ProjectListDeps["registry"],
-  principal: Principal | undefined,
-  posterPool: number,
-  urlOf: (poster: IndexedPoster) => Promise<string | undefined>,
+  principal: Principal,
+  posters: PosterUrlDeps,
 ): Effect.Effect<{ projects: ProjectListEntry[] }, FinError> {
   return Effect.gen(function* () {
     const listing = registry.listing();
     if (listing === undefined) return { projects: [] };
     const { index, live } = listing;
-    const reach = principal?.projects ?? "*";
+    const reach = principal.projects;
     const rows = index.list().filter((r) => reach === "*" || reach.includes(r.id));
-    const withPoster = new Set(rows.filter((r) => r.poster !== undefined).slice(0, posterPool).map((r) => r.id));
+    const drawn = rows.filter((r) => r.poster !== undefined).slice(0, posters.tokens.postersAList);
+    const withPoster = new Set(drawn.map((r) => r.id));
     const projects = yield* Effect.forEach(
       rows,
       (r) =>
@@ -63,9 +62,9 @@ function listProjects(
           const available = open || file?.id === r.id;
           const name = file?.id === r.id && file.name !== undefined ? file.name : r.name;
           if (name !== undefined && name !== r.name) index.setName(r.id, name);
-          const poster = r.poster === undefined || !withPoster.has(r.id) ? undefined : await urlOf(r.poster);
-          const card = { ...(poster === undefined ? {} : { poster }), ...(r.duration === undefined ? {} : { duration: r.duration }) };
-          return { projectId: r.id, ...(name === undefined ? {} : { name }), open, available, lastOpenedAt: r.lastOpened, dir: r.dir, ...card };
+          const poster = r.poster === undefined || !withPoster.has(r.id) ? undefined : await posterUrl(posters, principal, r.poster);
+          const entry = { projectId: r.id, ...(name === undefined ? {} : { name }), open, available, lastOpenedAt: r.lastOpened, dir: r.dir };
+          return { ...entry, ...(poster === undefined ? {} : { poster }), ...(r.duration === undefined ? {} : { duration: r.duration }) };
         }),
       { concurrency: READS_AT_ONCE },
     );

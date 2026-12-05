@@ -29,6 +29,8 @@ export const systemTimers: Timers = {
 export interface PosterWiringOptions {
   /** The quiet periods' timers (`ServeOptions.timers`; default the system's). */
   readonly timers?: Timers | undefined;
+  /** The server's log. */
+  readonly log: (message: string) => void;
 }
 
 /** What `start` needs: made once the job engine and the media services run. */
@@ -44,7 +46,7 @@ export interface PosterWiring extends Pick<Posters, "opened" | "committed" | "st
   readonly start: (parts: PosterWiringParts) => void;
 }
 
-export function posterWiring({ timers = systemTimers }: PosterWiringOptions = {}): PosterWiring {
+export function posterWiring({ timers = systemTimers, log }: PosterWiringOptions): PosterWiring {
   let posters: Posters | undefined;
   /** Projects opened before `start`. */
   const early = new Set<string>();
@@ -62,7 +64,7 @@ export function posterWiring({ timers = systemTimers }: PosterWiringOptions = {}
         cache,
         ...(retry === undefined ? {} : { retry }),
       });
-      posters = makePosters({ registry: projects, previewFrames, owner: MEDIA_SYSTEM_OWNER, timers });
+      posters = makePosters({ registry: projects, previewFrames, capabilities, owner: MEDIA_SYSTEM_OWNER, timers, log });
       for (const projectId of early) posters.opened(projectId);
       early.clear();
     },

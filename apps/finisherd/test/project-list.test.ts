@@ -6,7 +6,7 @@ import type { JobView, ProjectListEntry } from "@finisher/contracts";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { b64u, canonicalEndpoint, helloProof, proveMac, sameMac } from "../src/auth/crypto.ts";
 import { runConsole } from "../src/console/main.ts";
-import { addAsset, commit, commitAtHead, confirmed, connectProved, hello, insert, NdjsonClient, ok, type RunningServer, startServer, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, confirmed, connectProved, hello, insert, NdjsonClient, ok, type RunningServer, startServer, tx } from "./support/ndjson-client.ts";
 import { Effect, Exit } from "effect";
 import type { FinError } from "@finisher/contracts";
 import { finError, finErrorRaw } from "../src/errors.ts";
@@ -176,12 +176,13 @@ describe("project.list", () => {
 // #1148: the home screen's cards. While a project is open the server records its duration and,
 // once `main` has been quiet for `POSTER_QUIET_MS`, its poster (the first frame of its first
 // timeline, a `preview` cache entry; none for an empty timeline); the list reads what was
-// recorded and hands out the poster's capability URL. The server's clock is the test's, so the
-// quiet period ends when the test says (a spawned server, on Windows, ends it by itself).
+// recorded and hands out the poster's capability URL. The server's timers are the test clock's,
+// so the quiet period ends when the test says (a spawned server, on Windows, ends it by itself).
 // The rows that need a drawn frame run on the software adapter on Linux (`FIN_GPU=software`:
 // lavapipe) and on the platform's own elsewhere (a Mac has no software one), as
-// `preview-frames.test.ts`; they stop on a host without an adapter (`FIN_REQUIRE_GPU=1` fails
-// instead). The duration rows need none.
+// `preview-frames.test.ts`; on a host without an adapter the server draws none, and they stop
+// after their duration assertions (`FIN_REQUIRE_GPU=1` fails instead). The recorder's own rules
+// (which branch, which order, a host without an adapter) are `project-poster.test.ts`'s.
 const GPU_REQUIRED = process.env.FIN_REQUIRE_GPU === "1";
 
 describe("posters and durations in project.list", () => {
@@ -204,18 +205,18 @@ describe("posters and durations in project.list", () => {
   const frameJobs = async (c: NdjsonClient, projectId: string) => ok<{ jobs: JobView[] }>(await c.call("jobs.list", { project: projectId, kind: "media.previewFrames" })).jobs;
   /**
    * The project's entry once the server has recorded a poster for it (`than`: another than this
-   * one); `undefined` (the test stops) on a host without a GPU adapter.
+   * one); `undefined` (the test stops) on a host without a GPU adapter, where it draws none.
    */
   async function withPoster(c: NdjsonClient, projectId: string, than?: string): Promise<ProjectListEntry | undefined> {
-    const got = await until(async () => {
+    if (ok<{ gpu?: unknown }>(await c.call("media.capabilities", {})).gpu == null) {
+      if (GPU_REQUIRED) throw new Error("FIN_REQUIRE_GPU=1 but the worker has no GPU adapter");
+      console.warn("project.list posters: no GPU adapter here; set FIN_REQUIRE_GPU=1 to fail instead");
+      return undefined;
+    }
+    return until(async () => {
       const e = await entryOf(c, projectId);
-      if (e.poster !== undefined && e.poster !== than) return e;
-      return (await frameJobs(c, projectId)).some((j) => j.error?.code === "GPU_UNAVAILABLE") && "noGpu";
+      return e.poster !== undefined && e.poster !== than && e;
     });
-    if (got !== "noGpu") return got;
-    if (GPU_REQUIRED) throw new Error("FIN_REQUIRE_GPU=1 but the worker has no GPU adapter");
-    console.warn("project.list posters: no GPU adapter here; set FIN_REQUIRE_GPU=1 to fail instead");
-    return undefined;
   }
   /** The project's entry once its recorded duration is `duration`. */
   const withDuration = (c: NdjsonClient, projectId: string, duration: string) =>
@@ -249,10 +250,10 @@ describe("posters and durations in project.list", () => {
 
     ok(await c.call("project.open", { projectId: a.id }));
     quiet();
+    expect((await withDuration(c, a.id, "2")).duration).toBe("2");
     const after = await withPoster(c, a.id);
     if (after === undefined) return;
     expect(after.poster).toMatch(/^\/media\/cap\/[A-Za-z0-9_-]{43}\/[^/]+\.webp$/);
-    expect(after.duration).toBe("2");
   });
 
   test("poster_and_duration_update_on_commit_to_main", async () => {
@@ -283,17 +284,21 @@ describe("posters and durations in project.list", () => {
     await cut(c, a.id);
     await cut(c, b.id);
     quiet();
-    if ((await withPoster(c, a.id)) === undefined) return;
-    await withPoster(c, b.id);
+    await withDuration(c, a.id, "2");
+    await withDuration(c, b.id, "2");
+    const drawn = (await withPoster(c, a.id)) !== undefined && (await withPoster(c, b.id)) !== undefined;
     await start();
     const d = await as();
-    // The posters and durations are the recorded ones: no engine runs after either list.
+    // The durations and posters are the recorded ones: no engine runs after either list.
     const first = await list(d);
-    expect(first.map((p) => [p.projectId, p.open, p.poster !== undefined, p.duration])).toEqual([
-      [b.id, false, true, "2"],
-      [a.id, false, true, "2"],
+    expect(first.map((p) => [p.projectId, p.open, p.duration])).toEqual([
+      [b.id, false, "2"],
+      [a.id, false, "2"],
     ]);
-    expect((await list(d)).map((p) => p.open)).toEqual([false, false]);
+    expect((await list(d)).map((p) => [p.open, p.poster !== undefined])).toEqual([
+      [false, drawn],
+      [false, drawn],
+    ]);
   });
 
   test("poster_is_drawn_once_after_main_goes_quiet", async () => {
@@ -338,24 +343,6 @@ describe("posters and durations in project.list", () => {
       return job !== undefined && job.state !== "queued" && job.state !== "running" && job;
     });
     expect([ended.state, ended.error?.code, (await entryOf(c, a.id)).open]).toEqual(["failed", "ENGINE_CLOSED", false]);
-  });
-
-  test("a_commit_on_another_branch_changes_neither", async () => {
-    const s = await startClocked();
-    const c = await as();
-    const a = await create(c, "Alpha");
-    const asset = await cut(c, a.id);
-    s.time.advance(POSTER_QUIET_MS);
-    await withDuration(c, a.id, "2");
-    const side = ok<{ branchInfo: { id: string } }>(await c.call("branch.create", { projectId: a.id, txId: txId(9), author: "test", name: "side", from: "main" })).branchInfo.id;
-    // `main` grows to 3 s; 1.5 s into its quiet period the other branch grows to 5 s.
-    ok(await commit(c, a.id, tx(txId(2), 1, [insert(0, 1, asset)])));
-    s.time.advance(1500);
-    ok(await commitAtHead(c, a.id, { ...tx(txId(3), 0, [insert(0, 3, asset)]), branch: side }));
-    // The rest of `main`'s quiet period: the other branch's commit did not begin it again, and
-    // the card shows `main`. (The clock stays here, so a period begun again would never end.)
-    s.time.advance(POSTER_QUIET_MS - 1500);
-    expect((await withDuration(c, a.id, "3")).duration).toBe("3");
   });
 });
 

@@ -206,7 +206,7 @@ export const serve = ({
       const pluginRootsChanged = rootsSignal(); // the plugin host's server roots are read again after it (#697)
       const media = mediaWiring(mediaCache, tickets, (m) => logSink("warning", m), realPathNative(serverData), controlStore.db, previewHarness, Context.get(control, AuditTag), () => analyses.cache); // proxies, media URLs (6B-1 Tasks 14, 17), vetted originals (6E Task 25)
       media.onPendingFolders(pluginRootsChanged.bump); // a folder pending in the probe ledger is a root at once (#761)
-      const posters = posterWiring({ timers }); // `project.list`'s posters and durations (#1148), recorded once the media services run
+      const posters = posterWiring({ timers, log: (m) => logSink("warning", m) }); // `project.list`'s posters and durations (#1148), recorded once the media services run
       const hooks = registryHooks({ media, posters, mediaCache, onRootsChanged: pluginRootsChanged.bump });
       const registryContext = yield* Layer.build(layerProjectRegistry(serverData, { ...registry, ...hooks.options }));
       const projects = Context.get(registryContext, ProjectRegistry);

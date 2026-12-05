@@ -34,7 +34,7 @@ export function testClock(start = Date.now()) {
     timers.push(timer);
     return () => void (timers = timers.filter((t) => t !== timer));
   };
-  return { now: () => now, advance, after };
+  return { now: () => now, advance, after, /** The timers set and not yet fired or cancelled. */ pending: () => timers.length };
 }
 
 /** A fetch that reaches loopback only: a test server never asks the network for anything. */
