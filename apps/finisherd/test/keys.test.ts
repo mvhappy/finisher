@@ -3,27 +3,51 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { checkPrivateDir, checkServerDataLocal, lockExclusive, makePrivateDir } from "@finisher/fin-node";
 import * as fs from "node:fs";
 import { authDir, KEY_FILES, type KeyFs, readKeyFile, rotateKeys, runDir, writeKeyFile, writePrivateFile } from "../src/auth/keys.ts";
 import { ensureServerData, socketPath } from "../src/config.ts";
 import { lockPath } from "../src/lock.ts";
-import { NdjsonClient, ok, startServer } from "./support/ndjson-client.ts";
+import { AgentServer } from "./support/agent-server.ts";
+import { NdjsonClient, ok, type RunningServer, startServer } from "./support/ndjson-client.ts";
 
 const WIN = process.platform === "win32";
 let tmp: string;
 let serverData: string;
+let server: AgentServer | undefined;
+
+/** The server's own switches: a test server never takes them from the environment the tests run in. */
+const SERVER_SWITCHES = ["DO_NOT_TRACK", "FIN_DIAGNOSTICS", "FIN_TRAINING", "FIN_SERVER_DATA"] as const;
 
 beforeEach(() => {
+  for (const k of SERVER_SWITCHES) vi.stubEnv(k, undefined);
   tmp = mkdtempSync(join(tmpdir(), "keys-"));
   serverData = join(tmp, "sd");
   mkdirSync(serverData, { mode: 0o700 });
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await server?.stop();
+  server = undefined;
+  vi.unstubAllEnvs();
   rmSync(tmp, { recursive: true, force: true });
 });
+
+/**
+ * A server in this process on `serverData`: what these tests check is the start order and the
+ * files a server leaves, not its process, and a spawned one costs ~1 CPU-s to load the server
+ * graph per start. On Windows it is spawned: a server there takes native state the process keeps
+ * after its stop (the ACL broker's handles, the token's and threads' DACLs).
+ */
+async function start(): Promise<RunningServer | AgentServer> {
+  if (WIN) return startServer(serverData);
+  const s = new AgentServer(serverData);
+  s.quietStdout = true;
+  server = s;
+  await s.start();
+  return s;
+}
 
 const keyFile = (name: keyof typeof KEY_FILES) => join(authDir(serverData), KEY_FILES[name]);
 
@@ -124,7 +148,8 @@ describe("key files", () => {
 describe("start order", () => {
   test("keys_rotate_before_listen", { timeout: 30_000 }, async () => {
     // lock → store → keys → socket: an unwritable auth/ fails the start after the store
-    // opened and before the socket exists.
+    // opened and before the socket exists. Spawned: the failure's code is what the process
+    // prints (a start in this process answers only the error's message).
     writeFileSync(authDir(serverData), "not a directory");
     await expect(startServer(serverData, 15_000)).rejects.toThrow(/SERVER_DATA_UNSAFE/);
     expect(existsSync(join(serverData, "control.db"))).toBe(true);
@@ -144,25 +169,25 @@ describe("start order", () => {
   });
 
   test("run_dir_holds_only_the_socket", { timeout: 30_000 }, async () => {
-    const server = await startServer(serverData);
+    const first = await start();
     try {
       if (!WIN) expect(readdirSync(runDir(serverData))).toEqual(["fin.sock"]);
       // Windows: a named pipe, and the ACL broker's lock and log (plan 7C Task 10) beside it.
       else expect(readdirSync(runDir(serverData)).sort()).toEqual(["acl-broker.lock", "acl-broker.wal"]);
-      expect(server.info.socket).toBe(socketPath(serverData));
-      expect(server.info.envId).toMatch(/^[0-9a-z]{26}$/);
+      expect(first.info.socket).toBe(socketPath(serverData));
+      expect(first.info.envId).toMatch(/^[0-9a-z]{26}$/);
       // The keys on disk are the ones this server holds: both rotated before it listened.
       const before = readFileSync(keyFile("local"), "utf8");
-      const c = await NdjsonClient.connect(server.info.socket);
+      const c = await NdjsonClient.connect(first.info.socket);
       ok(await c.call("server.hello", {}));
       await c.close();
       expect(readFileSync(keyFile("local"), "utf8")).toBe(before);
     } finally {
-      await server.stop();
+      await first.stop();
     }
     // A restart rotates them.
     const old = readFileSync(keyFile("local"), "utf8");
-    const again = await startServer(serverData);
+    const again = await start();
     try {
       expect(readFileSync(keyFile("local"), "utf8")).not.toBe(old);
     } finally {
