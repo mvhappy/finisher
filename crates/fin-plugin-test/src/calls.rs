@@ -33,8 +33,9 @@ use crate::fixtures::Snapshot;
 pub use media::Media;
 
 /// Answered `featureMissing`: this harness serves `media.pcm` (the `analyzer` profile, 8C Task
-/// 26) but no analysis store and no job queue, and no UI host calls yet (8K Task 13's `ui`
-/// profile serves them).
+/// 26) but no analysis store, no job queue and no UI host calls: the `ui` profile (8K Task 13)
+/// checks surfaces and render jobs only, and finisherd serves `ui.*` (8K Task 9, exercised by the
+/// e2e `ui` scenario, Task 14).
 #[rustfmt::skip]
 const HARNESS_PENDING: &[HostMethod] = &[
     HostMethod::AnalysisGet, HostMethod::AnalysisFind, HostMethod::JobSubmit,
