@@ -2,13 +2,17 @@ import { render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { Screen } from "./Screen.tsx";
 
-it("is a picture named by its label, else by its slate, and decoration when it has neither", () => {
-  const { rerender } = render(<Screen slate="Reel 2" label="The second reel" />);
-  expect(screen.getByRole("img").getAttribute("aria-label")).toBe("The second reel");
+it("is a picture named by its label", () => {
+  render(<Screen slate="Reel 2" label="The second reel" />);
+  expect(screen.getAllByRole("img", { name: "The second reel" })).toHaveLength(1);
+});
 
-  rerender(<Screen slate="Reel 2" />);
-  expect(screen.getByRole("img").getAttribute("aria-label")).toBe("Reel 2");
+it("is a picture named by its slate when it has no label", () => {
+  render(<Screen slate="Reel 2" />);
+  expect(screen.getAllByRole("img", { name: "Reel 2" })).toHaveLength(1);
+});
 
-  rerender(<Screen />);
+it("is decoration, not a picture, when it has neither", () => {
+  render(<Screen />);
   expect(screen.queryByRole("img")).toBeNull();
 });
