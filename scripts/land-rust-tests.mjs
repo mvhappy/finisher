@@ -17,7 +17,7 @@
 // the same binaries, each test in its own process, many at once: 2-3x faster on crate suites);
 // LAND_RUST_RUNNER=cargo keeps the binary runner above. A missing nextest falls back to it.
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, statfsSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, relative, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hasNextest, nextestRerun, nextestRun, recordFailed, reusePaths, runnerChoice, writeReuseMetadata } from "./land-nextest.mjs";
@@ -63,6 +63,30 @@ export function builtExamples(lines, names = REQUIRED_EXAMPLES) {
     if (m.reason === "compiler-artifact" && m.executable && m.target?.kind?.includes("example") && names.includes(m.target.name)) built.set(m.target.name, m.executable);
   }
   return built;
+}
+
+/** scripts/tmpfs-test-runner.sh's floor: with less free in /dev/shm, the tests' temp dirs stay on the disk. */
+export const TMPFS_FLOOR_MIB = 512;
+const TMPFS_MAGIC = 0x01021994;
+
+/**
+ * A warning when this check's Rust tests will keep their temp dirs on the disk although the
+ * tmpfs runner would have moved them (Linux, no TMPDIR or FIN_TEST_TMPDIR chosen, and /dev/shm
+ * a tmpfs short of the runner's floor), else null. On a disk the store tests' fsyncs can make
+ * the step several times slower, so the log says why (a full /dev/shm once stalled a host).
+ */
+export function tmpfsWarning({ env = process.env, platform = process.platform, statfs = statfsSync } = {}) {
+  if (platform !== "linux" || env.FIN_TEST_TMPDIR || env.TMPDIR) return null;
+  let st;
+  try {
+    st = statfs("/dev/shm");
+  } catch {
+    return null;
+  }
+  if (st.type !== TMPFS_MAGIC) return null;
+  const free = Math.floor((Number(st.bavail) * Number(st.bsize)) / 1048576);
+  if (free >= TMPFS_FLOOR_MIB) return null;
+  return `land-rust-tests: WARNING: /dev/shm has ${free} MiB free, under scripts/tmpfs-test-runner.sh's ${TMPFS_FLOOR_MIB} MiB: the tests' temp dirs go to the disk, where their fsyncs can make this step several times slower (stale .tmp* dirs in /dev/shm are the usual cause)`;
 }
 
 /** The runner .cargo/config.toml gives this OS (`[target.'cfg(target_os = "…")'] runner = "…"`), or null. */
@@ -191,6 +215,8 @@ async function run(crates, jobs) {
   if (missing.length) console.log(`land-rust-tests: no test binaries for ${missing.join(", ")} (none built in the default members)`);
   const choice = runnerChoice(process.env, () => hasNextest());
   if (choice.note) console.log(choice.note);
+  const tmpfs = tmpfsWarning();
+  if (tmpfs) console.log(tmpfs);
   if (choice.runner === "none") return 2;
   if (choice.runner === "nextest") {
     const has = crates.filter((c) => !missing.includes(c));
