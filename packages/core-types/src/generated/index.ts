@@ -15864,6 +15864,15 @@ export interface PluginInput {
   gpu?: DeviceRule[];
   home: string;
   /**
+   * A helper's files of its job read, one rule per file (a codec helper's source and its
+   * request ring; `spawner/grants/helper.rs`). Linux only, as the worker profile's helper.
+   */
+  jobRead?: string[];
+  /**
+   * A helper's files of its job written (a codec helper's reply ring).
+   */
+  jobWrite?: string[];
+  /**
    * The manifest's declared memory need (default 2 GiB, at most 16 GiB; sp8 §3.3).
    */
   memoryBytes?: number;

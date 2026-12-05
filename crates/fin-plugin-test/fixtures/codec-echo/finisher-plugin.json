@@ -1,0 +1,34 @@
+{
+  "manifestVersion": 1,
+  "id": "@example/codec-echo",
+  "version": "0.1.0",
+  "kind": "code",
+  "hostApi": "^1.6",
+  "requires": ["kind:codecBackends"],
+  "license": "MIT",
+  "publisher": { "name": "Finisher tests" },
+  "platforms": ["darwin-arm64", "linux-x64", "linux-arm64", "win32-x64"],
+  "runtime": {
+    "type": "native",
+    "exec": {
+      "darwin-arm64": "bin/darwin-arm64/codec-echo",
+      "linux-x64": "bin/linux-x64/codec-echo",
+      "linux-arm64": "bin/linux-arm64/codec-echo",
+      "win32-x64": "bin/win32-x64/codec-echo.exe"
+    }
+  },
+  "permissions": [{ "perm": "media:file" }],
+  "contributes": {
+    "codecBackends": [
+      {
+        "id": "echo",
+        "decode": [{ "codec": "hevc", "profiles": ["main"], "bitDepths": [8], "chroma": ["yuv420"] }],
+        "encode": [{ "codec": "hevc", "profiles": ["main"], "bitDepths": [8], "chroma": ["yuv420"] }],
+        "demux": ["echo"],
+        "bitExact": true,
+        "seekCost": "frame",
+        "licence": "MIT"
+      }
+    ]
+  }
+}

@@ -34,6 +34,9 @@ pub fn run_helper(spec: &str) -> Option<Infallible> {
     match name {
         #[cfg(feature = "test-hooks")]
         "test" => fin_jobs::helper::run(crate::test_family::helper::TestHelper::parse(variant)?),
+        // The echo codec backend (8H Task 28); its faults come from each session's config.
+        #[cfg(feature = "test-hooks")]
+        "codec-echo" if variant == "ok" => fin_codec_echo::run(),
         _ => None,
     }
 }

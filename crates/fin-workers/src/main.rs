@@ -9,7 +9,8 @@
 //!                                       (`media/replay.rs`): originals from anywhere, the
 //!                                       directory's check files granted, the CPU reference
 //!                                       drawing a look (test-hooks builds)
-//! fin-workers --helper <name>:<variant> run a helper (test builds: test:ok|exitEarly|hang|spawn|call)
+//! fin-workers --helper <name>:<variant> run a helper (test builds: test:ok|exitEarly|hang|spawn|call,
+//!                                       codec-echo:ok)
 //! fin-workers watchdog <host pid>       the Unix host watchdog (`watchdog.rs`)
 //! fin-workers --spawn-broker            the Windows host's spawn broker image: created
 //!                                       suspended and never resumed; exits 0 at once if it is
