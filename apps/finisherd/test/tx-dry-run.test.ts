@@ -11,7 +11,7 @@ import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { b64u, canonicalEndpoint, proveMac } from "../src/auth/crypto.ts";
 import { CAPABILITIES, RPC_TAGS } from "../src/handlers.ts";
-import { serve, StderrLogger } from "../src/main.ts";
+import { serve, StderrLogger } from "../src/server.ts";
 import { addAsset, confirmed, connectProved, type Exit, generationOf, hello, NdjsonClient, ok, type ServerInfo, tx } from "./support/ndjson-client.ts";
 
 let tmp: string;

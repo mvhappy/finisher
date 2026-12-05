@@ -23,7 +23,7 @@ test("launchSites: spawns of finisherd's entry, in-process serve; not other spaw
   assert.deepEqual(launchSites(two).map((s) => pinned(two, s)), [true, false], "each launch needs its own pin");
   assert.equal(launchSites('import { join } from "node:path";\nconst p = "apps/finisherd/src/main.ts";').length, 0, "a path and an import start nothing");
   assert.equal(launchSites('let frame = json!({ "location": "apps/finisherd/src/main.ts:12" }); Command::new("x").spawn();').length, 0);
-  assert.equal(launchSites('const { serve } = await import(src("main.ts"));').length, 1);
+  assert.equal(launchSites('const { serve } = await import(src("server.ts"));').length, 1);
   assert.equal(launchSites('let c = Command::new("node").arg(&self.script).arg("--server-data").env("FIN_SECRETS", "file").spawn();').length, 1);
 });
 
@@ -75,7 +75,7 @@ test("check: helpers' callers, started-by entries and every vitest config", () =
     put("vitest.config.ts", 'export default { test: { env: { FIN_SECRETS: "file" } } };');
     put("apps/finisherd/test/x.vitest.config.ts", "export default { test: { include: [] } };");
     put("scripts/e2e/lib.mjs", 'export function serverEnv(env = {}) {\n  return { ...process.env, ...env, FIN_SECRETS: "file" };\n}\nexport function startServer(sd, env) {\n  const [cmd, args] = serverCommand(sd);\n  return spawn(cmd, args, { env: serverEnv(env) });\n}');
-    put("scripts/e2e/subagents-server.mjs", 'const { serve } = await import(src("main.ts"));');
+    put("scripts/e2e/subagents-server.mjs", 'const { serve } = await import(src("server.ts"));');
     put("apps/finisherd/test/support/ndjson-client.ts", 'const MAIN = join(here, "..", "..", "src", "main.ts");\nexport function startServer(sd, env = process.env) {\n  return spawn(process.execPath, [MAIN, "--server-data", sd], { env });\n}');
     put("apps/finisherd/scripts/capture.ts", 'import { startServer } from "../test/support/ndjson-client.ts";\nawait startServer(sd);');
     put("apps/finisherd/scripts/pinned.ts", 'import { startServer } from "../test/support/ndjson-client.ts";\nprocess.env.FIN_SECRETS = "file";\nawait startServer(sd);');
@@ -168,7 +168,7 @@ test("in a vitest file, the rest of process.env without some keys is pinned, unl
 
 test("a listed helper that stops pinning fails its started-by entries and its callers", () => {
   const lib = (v) => `export function serverEnv(env = {}) {\n  return { ...process.env, ...env, FIN_SECRETS: "${v}" };\n}\nexport function startServer(sd, env = {}) {\n  const [cmd, args] = serverCommand(sd);\n  return spawn(cmd, args, { env: serverEnv(env) });\n}`;
-  const files = (v) => ({ "scripts/e2e/lib.mjs": lib(v), "scripts/e2e/subagents-server.mjs": 'const { serve } = await import(src("main.ts"));', "scripts/e2e/basic.mjs": 'import { startServer } from "./lib.mjs";\nawait startServer(sd);' });
+  const files = (v) => ({ "scripts/e2e/lib.mjs": lib(v), "scripts/e2e/subagents-server.mjs": 'const { serve } = await import(src("server.ts"));', "scripts/e2e/basic.mjs": 'import { startServer } from "./lib.mjs";\nawait startServer(sd);' });
   assert.deepEqual(run(files("file")), []);
   const out = run(files("auto"));
   assert.ok(out.some((l) => l.startsWith("TEST_SECRETS scripts/e2e/subagents-server.mjs:")), out.join("\n"));

@@ -1,5 +1,5 @@
 // The customise feature's handler module (8I Task 10): `customise.get`, `customise.names` and
-// `customise.set` (`handlers.ts`) over the customisation service `main.ts` provides
+// `customise.set` (`handlers.ts`) over the customisation service `server.ts` provides
 // (`CustomiseTag`, `wiring.ts`). A server that does not wire it (a test server) answers each call
 // `INTERNAL {reason: customiseNotWired}`.
 import { Effect } from "effect";

@@ -16,7 +16,7 @@ import { Connections } from "../src/connections.ts";
 import type { Audit, AuditInput } from "../src/control/audit.ts";
 import { openControlStore } from "../src/control/db.ts";
 import { envMoved } from "../src/env/descriptor.ts";
-import { serve, StderrLogger } from "../src/main.ts";
+import { serve, StderrLogger } from "../src/server.ts";
 import { IDENTITY_SPKI_META, openVault, recoverStaged, STAGED_DEK, STAGED_IDENTITY } from "../src/secrets/vault.ts";
 import { confirmed, connectProved, hello, NdjsonClient, ok, type Exit as RpcExit, type ServerInfo } from "./support/ndjson-client.ts";
 

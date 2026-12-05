@@ -23,7 +23,7 @@ import { person } from "./support/person.ts";
 import { Audit } from "../src/control/audit.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import type { CallMeta } from "../src/diagnostics.ts";
-import { serve, StderrLogger } from "../src/main.ts";
+import { serve, StderrLogger } from "../src/server.ts";
 import { CONSOLE } from "../src/principal.ts";
 import { makeProjectRegistry, type ProjectRegistryShape } from "../src/projects.ts";
 import { confirmed, connectProved, type Exit as Answer, hello, NdjsonClient, ok, type ServerInfo } from "./support/ndjson-client.ts";

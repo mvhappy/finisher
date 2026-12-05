@@ -1,5 +1,5 @@
 // The agent runtime's shared pieces (sub-project 7A-2): one session store, one credential
-// service and one branch-lineage cache per server, built once in `main.ts` and shared by both
+// service and one branch-lineage cache per server, built once in `server.ts` and shared by both
 // transports' handlers (whose chains check branch and path reach with them) and the runtime.
 import { Context } from "effect";
 import type { Clock, Ids } from "./clock.ts";

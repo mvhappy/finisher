@@ -119,7 +119,7 @@ export type EnsureOutcome =
   | { readonly kind: "notStarted" };
 
 export interface SvgChecks {
-  /** Gives the checks the job engine once it runs (`main.ts`). */
+  /** Gives the checks the job engine once it runs (`server.ts`). */
   bind(engine: CheckEngine): void;
   /** A fresh path for a probe to stage an SVG's bytes at (`probe(path, stage)`), or none without server data; `discard` removes it. */
   stagePath(): string | undefined;

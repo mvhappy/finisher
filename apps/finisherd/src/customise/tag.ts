@@ -1,5 +1,5 @@
 // The customisation service as the handlers see it (8I Task 8): what `wiring.ts` builds, provided by
-// `main.ts` as `CustomiseTag`. Its own module, so `handler-ctx.ts` reads the tag without importing
+// `server.ts` as `CustomiseTag`. Its own module, so `handler-ctx.ts` reads the tag without importing
 // the wiring (which registers the `customise` chain and loads the native module).
 
 import { Context, type Effect } from "effect";
@@ -34,7 +34,7 @@ export interface Customise {
     /** Stops a plugin's processes that served a project. */
     stop(id: string, projectId: string): Effect.Effect<void>;
   };
-  /** Uninstalls what the wiring installed process-wide (the analyzer offer); `main.ts` calls it after the engine closes. */
+  /** Uninstalls what the wiring installed process-wide (the analyzer offer); `server.ts` calls it after the engine closes. */
   readonly close?: () => void;
 }
 

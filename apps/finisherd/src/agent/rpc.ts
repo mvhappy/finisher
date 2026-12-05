@@ -1,5 +1,5 @@
 // The agent RPCs' handlers (sub-project 7 §3.5; plan 7A Tasks 2, 7 and 12) over the runtime
-// `main.ts` builds (`wiring.ts`). The chain has checked scopes, kinds (`agent.session.*` driving
+// `server.ts` builds (`wiring.ts`). The chain has checked scopes, kinds (`agent.session.*` driving
 // calls are a person's in 7A) and the human-only challenge code before any of these runs.
 //
 // - **Reach:** a payload that names a session or an approval names no project, so every session

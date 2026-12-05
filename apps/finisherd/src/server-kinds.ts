@@ -1,4 +1,4 @@
-// The job kinds the server registers, in their order (out of `main.ts`): the code plugins'
+// The job kinds the server registers, in their order (out of `server.ts`): the code plugins'
 // family and kinds (sp8b Tasks 4, 5, 9; `plugins/host/wiring.ts`), the `media` family and its kinds
 // (`registerMediaKinds`, with the media wiring's state), a test build's own, the `library`
 // family, and arch D40's `media.hash`, which runs on the `library` family and so follows it.

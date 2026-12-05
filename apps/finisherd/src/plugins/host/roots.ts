@@ -14,7 +14,7 @@
 import type { RootDirs } from "../../media/roots.ts";
 import { bothForms, hostRoots } from "./log.ts";
 
-/** Where the plugin host learns the server's roots (`main.ts`: the project registry and the media wiring). */
+/** Where the plugin host learns the server's roots (`server.ts`: the project registry and the media wiring). */
 export interface PluginRootSource {
   /** A project's folder; `undefined` while it is not known (`ProjectRegistry.dirOf`). */
   readonly dirOf: (projectId: string) => string | undefined;

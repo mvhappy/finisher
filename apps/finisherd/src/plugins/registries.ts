@@ -119,9 +119,9 @@ export interface MakePluginsOptions {
   readonly fonts?: FontSink;
   /** Test builds only: plans for these ids are marked agent-facing (Decision 23). */
   readonly testAgentFacing?: (id: string) => boolean;
-  /** The code plugins' processes (sp8b Task 5; `main.ts` passes the server's). */
+  /** The code plugins' processes (sp8b Task 5; `server.ts` passes the server's). */
   readonly host?: PluginHostHooks;
-  /** Suggestions as review items (5E Decision 11; `main.ts` passes the server's, which publishes to the hub). */
+  /** Suggestions as review items (5E Decision 11; `server.ts` passes the server's, which publishes to the hub). */
   readonly suggestions?: PluginSuggestions;
   /** Tests only: the enable and approval check (default `makeManifestCheck(serverData)`; #300). */
   readonly manifestCheck?: ManifestCheck;

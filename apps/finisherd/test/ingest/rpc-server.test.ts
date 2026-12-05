@@ -1,12 +1,12 @@
 // Remote ingest, Task 5 over a running server: `ingest.*` is wired (`ingest/wiring.ts` from
-// `main.ts`, `IngestTag` in the handlers' context), a paired device begins and inspects a session
+// `server.ts`, `IngestTag` in the handlers' context), a paired device begins and inspects a session
 // over its WebSocket, `server.hello` lists the RPCs (Task 8), and `local` is refused (Decision 5).
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { serve, StderrLogger } from "../../src/main.ts";
+import { serve, StderrLogger } from "../../src/server.ts";
 import { pairDevice } from "../support/device.ts";
 import { connectProved, type ServerInfo } from "../support/ndjson-client.ts";
 import type { WsClient } from "../support/ws-client.ts";
@@ -49,7 +49,7 @@ const valueOf = (e: Exit) => {
 const begin = (projectId: string) => ({ projectId, name: "clip.mp4", bytes: 4096, contentHash: `blake3:${"1".repeat(64)}` });
 
 describe("ingest.* over a server", () => {
-  test("begin_by_device_answers_token (wired through main.ts)", async () => {
+  test("begin_by_device_answers_token (wired through server.ts)", async () => {
     const { device } = await pairDevice(server);
     const ws = await device.ws();
     clients.push(ws);

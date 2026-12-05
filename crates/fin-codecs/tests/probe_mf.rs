@@ -15,6 +15,9 @@ use fin_codecs::probe;
 use fin_media::VideoCodec::{self, Av1, H264, Hevc, Vp9};
 use fin_media::jobs::{CapLevel, CodecCaps, Direction, ExclusionReason, GuidanceCode};
 
+/// The process-wide hooks, one test at a time. It also keeps the hardware encoder sessions one at
+/// a time (session limits, cancel and encode times): across processes (cargo-nextest) that is
+/// `.config/nextest.toml`'s `win-media-foundation` group.
 static HOOKS: Mutex<()> = Mutex::new(());
 
 fn hooks() -> std::sync::MutexGuard<'static, ()> {

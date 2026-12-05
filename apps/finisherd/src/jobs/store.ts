@@ -1,5 +1,5 @@
 // The job store (5C-1 plan Decisions 25–27, 30): the only module that touches the `jobs`
-// chain's tables. Importing it registers the chain (`main.ts` imports it before it opens the
+// chain's tables. Importing it registers the chain (`server.ts` imports it before it opens the
 // control store). Every statement is prepared once; a transition is one `UPDATE`; bulk
 // deletes go through `deleteInBatches`.
 import type { StatementSync } from "node:sqlite";

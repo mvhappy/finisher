@@ -662,7 +662,7 @@ describe("a signed disable is applied whatever interrupts its refresh", () => {
   test("a_queued_job_of_a_plugin_revoked_while_down_is_refused_at_start", async () => {
     // Review (codex): the engine recovers and dispatches queued jobs at start; the advisories a
     // previous process left unapplied are applied before it (`applyAdvisoriesAtStart`, run by
-    // `pluginWiring`, which `main.ts` builds before the job engine).
+    // `pluginWiring`, which `server.ts` builds before the job engine).
     const s = await f.setup({ packages: [code("@acme/tool", "1.0.0")] });
     const plan = (await run(s.life.plan({ id: "@acme/tool" }, CONSOLE))).plan;
     await run(s.life.install({ planId: plan.planId, digest: plan.digest, accept: { thirdPartyCode: true } }, CONSOLE));

@@ -864,10 +864,10 @@ describe("7F hooks at the merge point (Task 8, Decision 13)", () => {
 
 describe("no_rpc_reaches_the_trigger", () => {
   test("only the server wiring builds the trigger, and only the trigger imports 5E's path", () => {
-    // `startAgentReviews` (`agent/wiring.ts`, called by `main.ts`) builds it.
+    // `startAgentReviews` (`agent/wiring.ts`, called by `server.ts`) builds it.
     expect(importers(/(?:\bfrom\s*|\bimport\s*\(?\s*)["'`][^"'`\n]*agent\/auto-merge(?:\.[cm]?[jt]s)?["'`]|from\s*["'`]\.\/auto-merge(?:\.ts)?["'`]/)).toEqual(["agent/wiring.ts"]);
     expect(importers(/\bautoMergeTrigger\(/)).toEqual(["agent/auto-merge.ts", "agent/wiring.ts"]);
-    expect(importers(/\bstartAgentReviews\(/)).toEqual(["agent/wiring.ts", "main.ts"]);
+    expect(importers(/\bstartAgentReviews\(/)).toEqual(["agent/wiring.ts", "server.ts"]);
     expect(importers(/(?:\bfrom\s*|\bimport\s*\(?\s*)["'`][^"'`\n]*reviews\/auto-merge(?:\.[cm]?[jt]s)?["'`]/)).toEqual(["agent/auto-merge.ts"]);
   });
 

@@ -5,7 +5,7 @@
 // snapshot itself, merges as the `policy` actor and audits. Any refusal leaves the item open for
 // a person.
 //
-// - **Never from an RPC.** `main.ts` builds the one trigger and subscribes it to `branchReady`,
+// - **Never from an RPC.** `server.ts` builds the one trigger and subscribes it to `branchReady`,
 //   which only a session's `review.request` (the chain's after stage) and a session's end emit;
 //   no handler imports this module. It runs after the call that caused it has answered: what it
 //   fails with is the link's to report, never the caller's.

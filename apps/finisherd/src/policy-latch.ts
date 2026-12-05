@@ -1,6 +1,6 @@
 // A policy the server installs late (8I Task 11b/11c review): the analyzer offer and the hook
 // stops come from the customise wiring, after the job engine has started recovering queued work.
-// The server announces each one before the engine starts (`main.ts`); until it is installed, a
+// The server announces each one before the engine starts (`server.ts`); until it is installed, a
 // check that needs it waits (`wait`) or refuses, never allows. A start that fails or a server that
 // closes aborts it: waiters fail `SERVER_SHUTTING_DOWN`, so nothing waits for a later server.
 import type { FinError } from "@finisher/contracts";

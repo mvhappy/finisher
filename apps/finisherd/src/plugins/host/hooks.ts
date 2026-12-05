@@ -142,7 +142,7 @@ export interface PluginHooks extends PluginHookSource {
   /** Stops a plugin's handlers from now on as `stop` says (`customise/wiring.ts`). */
   useStops(stop: HookStop): void;
   /**
-   * The stops are installed later (`main.ts`, before the job engine starts): until `useStops`, a
+   * The stops are installed later (`server.ts`, before the job engine starts): until `useStops`, a
    * hook job's prepare waits and its spawn is refused (`refusedNow`). The answer aborts the wait.
    */
   awaitStops(): () => void;

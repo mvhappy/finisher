@@ -7,16 +7,21 @@ import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import type { BranchCreated, CommittedTx, HistoryResult } from "@finisher/core-types";
 import { Effect, Exit, Scope } from "effect";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { makeProjectRegistry } from "../src/projects.ts";
+import { AgentServer } from "./support/agent-server.ts";
 import { addAsset, commit, connectProved, insert, type NdjsonClient, ok, type RunningServer, startServer, tx } from "./support/ndjson-client.ts";
 
 let tmp: string;
-const servers: RunningServer[] = [];
+const servers: Array<RunningServer | AgentServer> = [];
 const clients: NdjsonClient[] = [];
 let scope: Scope.Closeable | undefined;
 
+/** The server's own switches: a test server never takes them from the environment the tests run in. */
+const SERVER_SWITCHES = ["DO_NOT_TRACK", "FIN_DIAGNOSTICS", "FIN_TRAINING", "FIN_SERVER_DATA"] as const;
+
 beforeEach(() => {
+  for (const k of SERVER_SWITCHES) vi.stubEnv(k, undefined);
   tmp = mkdtempSync(join(tmpdir(), "finisherd-tx-via-"));
 });
 
@@ -25,16 +30,35 @@ afterEach(async () => {
   for (const s of servers.splice(0)) await s.stop();
   if (scope) await Effect.runPromise(Scope.close(scope, Exit.void));
   scope = undefined;
+  vi.unstubAllEnvs();
   rmSync(tmp, { recursive: true, force: true });
 });
+
+/**
+ * A fresh server in this process: the test checks `tx.commit` against a server, not the server's
+ * process, and a spawned one costs ~1 CPU-s to load the server graph. On Windows it is spawned: a
+ * server there takes native state the process keeps after its stop (the ACL broker's handles, the
+ * token's and threads' DACLs).
+ */
+async function start(serverData: string): Promise<RunningServer | AgentServer> {
+  if (process.platform === "win32") {
+    const s = await startServer(serverData);
+    servers.push(s);
+    return s;
+  }
+  const s = new AgentServer(serverData);
+  s.likeSpawned = true;
+  servers.push(s);
+  await s.start();
+  return s;
+}
 
 const via = { plugin: "@acme/tools@1.2.0", command: "trim-silence" };
 const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
 
 describe("Tx.via", () => {
   test("client_via_is_stripped", async () => {
-    const s = await startServer(join(tmp, "sd"));
-    servers.push(s);
+    const s = await start(join(tmp, "sd"));
     const c = await connectProved(s);
     clients.push(c);
     const { projectId } = ok<{ projectId: string }>(await c.call("project.create", { dir: join(tmp, "p"), name: "Demo", rate: "30" }));

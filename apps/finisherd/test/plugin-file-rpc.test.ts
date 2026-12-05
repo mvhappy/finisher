@@ -1,5 +1,5 @@
 // File commands over RPC (8L Task 7, Decisions 1 and 4): `plugin.file.list` and `plugin.file.run`
-// through a whole server in this process (`main.ts`'s `serve`: the real `HandlersLive`, plugin
+// through a whole server in this process (`server.ts`'s `serve`: the real `HandlersLive`, plugin
 // host, job engine, chain and project registry), the test-only probe (`fixtures/plugins/probe`)
 // installed and enabled by writing its rows into the running server's `control.db`, now through
 // real manifest validation (`fileCommands` is consumable). Then the handlers alone, with a

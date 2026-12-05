@@ -76,7 +76,7 @@ afterEach(async () => {
 async function serverHere(): Promise<RunningServer | AgentServer> {
   if (process.platform === "win32") return (server = await startServer(serverData));
   const s = new AgentServer(serverData);
-  s.quietStdout = true;
+  s.likeSpawned = true;
   server = s;
   await s.start();
   return s;
@@ -964,7 +964,7 @@ describe("on a running server", () => {
     await c.close();
   });
 
-  test("revoking a credential through the RPC drops its tokens (main.ts wires the tickets to them)", { timeout: 120_000 }, async () => {
+  test("revoking a credential through the RPC drops its tokens (server.ts wires the tickets to them)", { timeout: 120_000 }, async () => {
     server = await serverHere();
     const local = await connectProved(server);
     const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
