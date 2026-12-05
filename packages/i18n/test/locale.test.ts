@@ -42,6 +42,16 @@ test("a language of a macrolanguage falls to it: Bokmål and Nynorsk read the No
   expect(fallbackChain("nn", "en")).toEqual(["nn", "nn-Latn", "no", "en"]);
 });
 
+test("a macrolanguage's catalogue is in its likely script: Bokmål written in Cyrillic does not read the Norwegian one", () => {
+  expect(fallbackChain("nb-Cyrl", "en")).toEqual(["nb-Cyrl", "en"]);
+  expect(resolveLocale(["nb-Cyrl"], ["en", "no", "nb"], "en")).toBe("en");
+});
+
+test("a system set to Norwegian reads the Bokmål catalogue", () => {
+  expect(fallbackChain("no", "en")).toEqual(["no", "no-Latn", "nb", "en"]);
+  expect(resolveLocale(["no"], ["en", "nb"], "en")).toBe("no");
+});
+
 test("extensions and private use are not part of a catalogue's name", () => {
   expect(fallbackChain("de-DE-u-co-phonebk", "en")).toEqual(["de-DE", "de-Latn-DE", "de-Latn", "de", "en"]);
   expect(fallbackChain("pt-x-studio", "en")).toEqual(["pt", "pt-Latn", "en"]);
