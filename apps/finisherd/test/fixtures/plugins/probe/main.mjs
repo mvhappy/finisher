@@ -248,7 +248,7 @@ const AFTER = Symbol("after");
  * A `plugin.ui` job (`ui.render {surface, context}`): waits `sleepMs`, then answers the surface's
  * `fail` (a `JobError`), or `{state}`: its `state`, or with `echo` `{text}` of what the render was
  * given (`{surface, context, project, branch}`), or with `calls` `{text}` of each host call's answer
- * (`{value: "ok"}` or `{error: code, reason}`).
+ * (`{value: "ok"}` or `{error: code, reason}`), or its `state` after the calls if it has one.
  */
 async function ui(job) {
   const cfg = JSON.parse(readFileSync(new URL("./ui.json", import.meta.url), "utf8"));
@@ -262,7 +262,7 @@ async function ui(job) {
       const r = await call(c.method, c.params ?? {});
       out.push(r.error === undefined ? { value: "ok" } : { error: r.error.code, reason: r.error.details?.reason ?? null });
     }
-    return { state: { text: JSON.stringify(out) } };
+    return { state: s.state !== undefined ? s.state : { text: JSON.stringify(out) } };
   }
   return { state: s.state ?? null };
 }

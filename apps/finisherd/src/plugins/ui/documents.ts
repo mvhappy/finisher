@@ -15,13 +15,17 @@ import type { JobError } from "@finisher/core-types";
 import type { JobView } from "@finisher/contracts";
 import { pluginUiState } from "@finisher/fin-node";
 import { UI_KIND } from "../../jobs/kinds/plugin.ui.ts";
+import type { StateAt } from "./state.ts";
 
 /** How many checked documents no render awaits are held (each ≤ 64 KiB) until their jobs end. */
 export const UI_DOCUMENTS_HELD = 64;
 
-/** What `render.ts` puts in a `plugin.ui` job's host-only state. */
+/**
+ * What `render.ts` puts in a `plugin.ui` job's host-only state: the surface and its schema, and
+ * `at`, the head read before the render was asked (where a state it puts before it reads is made).
+ */
 export interface UiJobHost {
-  readonly ui: { readonly plugin: string; readonly surface: string; readonly schema: unknown };
+  readonly ui: { readonly plugin: string; readonly surface: string; readonly schema: unknown; readonly at?: StateAt };
 }
 
 /** One problem of a refused document (fin-node `pluginUiState`). */

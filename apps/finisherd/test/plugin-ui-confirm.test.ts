@@ -107,6 +107,8 @@ interface Rig extends CommandRig {
   rowPatch: Partial<InstalledFull>;
   /** What the next renders of `takes` and `status` answer. */
   setState(doc: object): void;
+  /** The pane's render makes `calls` (host calls, in order) first, then answers `doc`. */
+  setCalls(calls: ReadonlyArray<object>, doc: object): void;
   /** A clip insert at `at` as the probe's `write` state. */
   doc(at: number, more?: object): { op: string; out: string; rows?: unknown[] };
   /** `plugin.ui.render` of `surface` on `client`, a new context each time unless given. */
@@ -184,6 +186,9 @@ async function rig(): Promise<Rig> {
       audits,
       setState(doc: object) {
         writeFileSync(join(full, "ui.json"), JSON.stringify({ surfaces: { takes: { state: doc }, status: { state: doc } } }));
+      },
+      setCalls(calls: ReadonlyArray<object>, doc: object) {
+        writeFileSync(join(full, "ui.json"), JSON.stringify({ surfaces: { takes: { calls, state: doc }, status: { state: doc } } }));
       },
       doc: (at: number, more: object = {}) => ({ op: "command", out: txOut([insert(at, 1, r.ids["$a"])]), ...more }),
       async render(client = 2, more: Record<string, unknown> = {}, surface = "takes") {
@@ -673,6 +678,24 @@ describe("the action reference check runs first", () => {
     expect(uiJobs(r)).toBe(jobs + 1);
     expect(value(await r.act(2, again.actionRef))).toMatchObject({ outcome: "accepted" });
     expect(await r.head()).toBe(read + 2);
+  });
+
+  test("same context: a render that sets its own state before it reads: the state is made at the ask's head, and answers the next ask with no job", async () => {
+    const r = await rig();
+    await r.allow();
+    const same = { context: { "selection.count": 1002 } };
+    const put = r.doc(5, { rows: [{ n: 7 }] });
+    r.setCalls([{ method: "ui.state.set", params: { surface: "takes", documentJson: JSON.stringify(put) } }], r.doc(5));
+    const read = await r.head();
+    // The render's own answer; the state it put, newer than its ask, is the one kept.
+    expect(JSON.parse((await r.render(2, same)).documentJson!)).toEqual(r.doc(5));
+    const jobs = uiJobs(r);
+    const again = await r.render(2, same);
+    expect(JSON.parse(again.documentJson!)).toEqual(put);
+    expect(uiJobs(r)).toBe(jobs);
+    expect(value(await r.act(2, at(again, ROW, [0]).actionRef))).toMatchObject({ outcome: "data", data: { args: { n: 7 } } });
+    expect(value(await r.act(2, at(again, BUTTON).actionRef))).toMatchObject({ outcome: "accepted" });
+    expect(await r.head()).toBe(read + 1);
   });
 
   test("same context: after a rewind the references end, and a render again runs", async () => {

@@ -97,7 +97,8 @@ export function makeUiHostCalls(d: UiHostCallsDeps): UiHostCalls {
   const stateSet = (ctx: CallCtx, plugin: JobPlugin, project: string, branch: string, p: UiStateSet, at: StateAt | undefined): Effect.Effect<Record<string, never>, FinError> =>
     Effect.gen(function* () {
       // A render job sets the state of the surface it renders, never another's.
-      const rendering = ctx.job.kind === UI_KIND ? (ctx.host as Partial<UiJobHost> | undefined)?.ui?.surface : undefined;
+      const job = ctx.job.kind === UI_KIND ? (ctx.host as Partial<UiJobHost> | undefined)?.ui : undefined;
+      const rendering = job?.surface;
       if (ctx.job.kind === UI_KIND && rendering !== p.surface) return yield* Effect.fail(finError("INVALID_REQUEST", "a surface's render may set its own surface's state only", { method: "ui.state.set", reason: "otherSurface" }));
       const { row, surface } = yield* stateSurface(plugin, p.surface);
       if (d.offer !== undefined) yield* d.offer(project, row.id);
@@ -115,7 +116,8 @@ export function makeUiHostCalls(d: UiHostCallsDeps): UiHostCalls {
       const rights = ctx.rights!;
       const authority = authorityKey(rights.class, rights.rightsHash, rights.generation);
       const branchId = yield* d.projects.resolveBranch(project, branch);
-      d.states.put(viewerKey({ plugin: row.id, version: row.version, surface: surface.id, schema: surfaceDigest(surface), authority, project, branch: branchId }), state, at);
+      // A render's own state, put before it read: made at the head its ask was given (8K Task 10).
+      d.states.put(viewerKey({ plugin: row.id, version: row.version, surface: surface.id, schema: surfaceDigest(surface), authority, project, branch: branchId }), state, at ?? job?.at);
       d.hub.state(project, branchId, (viewer) => d.authorityOf(viewer, row.id) === authority, { kind: "stateChanged", plugin: row.id, surface: surface.id, projectId: project, branch: branchId, documentJson: JSON.stringify(state) });
       return {};
     });

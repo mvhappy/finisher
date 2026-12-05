@@ -5,8 +5,8 @@
 //   before the render is asked, only for a surface whose declaration names a command, and given
 //   to the render as where a new state is made (`render.ts` point 7). The references are minted
 //   where the answered state was made, never later (`seenOf`): a kept state, or one the plugin
-//   put, may be older than the head; a state made where nothing says (a put by a job that read
-//   no snapshot) mints none. The origin is the person's, or the reveal's when it opens one
+//   put, may be older than the head; a state made where nothing says (a command's put by a job
+//   that read no snapshot; a render's own put before it read is its ask's head's) mints none. The origin is the person's, or the reveal's when it opens one
 //   (`reveal`): an agent's reveal, or any reveal that supplied ids (the plugin's code passed
 //   them; they carry no provenance), mints references of agent origin;
 // - **the plugin's menu entries, tools' commits and keybindings** (`plugin.ui.actions`): their

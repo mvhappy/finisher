@@ -312,7 +312,7 @@ export function makeUiRender(d: UiRenderDeps) {
   const runJob = async (a: Ask, answer: (r: Result) => void): Promise<number> => {
     const started = clock();
     const params: UiRender = { surface: a.parts.surface, context: a.context, project: a.parts.project, branch: a.parts.branch, ...(a.args === undefined ? {} : { args: a.args }) };
-    const host: UiJobHost = { ui: { plugin: a.row.id, surface: a.parts.surface, schema: a.surface.state } };
+    const host: UiJobHost = { ui: { plugin: a.row.id, surface: a.parts.surface, schema: a.surface.state, ...(a.at === undefined ? {} : { at: a.at }) } };
     const submitted = await run(
       d.engine.submit(
         { kind: a.principal.kind as JobView["owner"]["kind"], id: a.principal.id },
