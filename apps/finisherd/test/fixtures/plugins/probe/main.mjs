@@ -274,7 +274,8 @@ async function run(job) {
   // `args.script` (a JSON string) is the probe for a file command installed through manifest validation, whose argument schema cannot hold an open object.
   if (job.kind === "plugin.file") return file(job, job.params?.args?.probe ?? (typeof job.params?.args?.script === "string" ? JSON.parse(job.params.args.script) : {}));
   if (job.params?.value?.op === "cold") return cold(job, job.params.value);
-  if (job.kind === "plugin.command" && job.params?.command === "ctx") return { kind: "data", value: { args: job.params.args ?? {}, clientContext: job.params.clientContext ?? null } };
+  // `ctx`: its arguments, `clientContext`, and the names of the params the plugin was given.
+  if (job.kind === "plugin.command" && job.params?.command === "ctx") return { kind: "data", value: { args: job.params.args ?? {}, clientContext: job.params.clientContext ?? null, params: Object.keys(job.params).sort() } };
   // `test.echo` carries the op in `value`, a `plugin.command` in its `args`.
   const v = job.params?.value ?? job.params?.args ?? {};
   switch (v.op) {

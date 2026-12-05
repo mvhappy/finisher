@@ -799,6 +799,15 @@ describe("inputs, every edge's references, clientContext", () => {
     expect(value(await r.call("plugin.command.run", { projectId: r.projectId, name: `plugin:${ID}/ctx`, args: {}, clientContext }, 2))).toMatchObject({ data: { clientContext } });
     expect(value(await r.call("plugin.command.run", { projectId: r.projectId, name: `plugin:${ID}/ctx`, args: {} }, 2))).toMatchObject({ data: { clientContext: null } });
   });
+
+  test("the run's generation is the host's bookkeeping: the job keeps it, the plugin is never given it", async () => {
+    const r = await rig();
+    const got = value(await r.call<PluginCommandRunResult>("plugin.command.run", { projectId: r.projectId, name: `plugin:${ID}/ctx`, args: {} }, 2)) as unknown as { data: { params: string[] } };
+    expect(got.data.params).toEqual(expect.arrayContaining(["branch", "command", "project", "rev", "snapshot"]));
+    expect(got.data.params).not.toContain("generation");
+    const job = r.jobs().find((j) => (j.params as { command?: string }).command === "ctx")!;
+    expect((job.params as { generation?: unknown }).generation).toMatchObject({ incarnation: expect.any(String) });
+  });
 });
 
 describe("the ordinary path and the shell's confirm", () => {
