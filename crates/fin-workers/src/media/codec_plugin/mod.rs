@@ -31,6 +31,9 @@ mod decode;
 mod demux;
 mod encode;
 
+// The decode session type, named by the `codec` conformance profile (`fin-plugin-test`, Task 29).
+pub use decode::PluginDecoder;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};

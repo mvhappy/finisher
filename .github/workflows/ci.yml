@@ -170,6 +170,14 @@ jobs:
           target/release/fin-plugin$exe test examples/plugins/rust-tools --profile command --exec target/release/rust-tools$exe
           target/release/fin-plugin$exe test examples/plugins/ts-tools --profile command
           target/release/fin-plugin$exe test examples/plugins/agent-content --profile content
+      - name: Codec conformance (the `codec` profile against every built-in decoder, media §13.5)
+        if: ${{ !cancelled() }}
+        # Every decoder `fin-codecs`' probe lists on this OS (dav1d everywhere, libvpx on Linux,
+        # VideoToolbox and Media Foundation where the runner has them) on the generated AV1
+        # fixtures and the committed VP9 vectors; the step above runs it too, this one by name
+        # with each backend's result in the log. A platform decoder's findings are a notice under
+        # FIN_REQUIRE_PLATFORM_CODECS=0 (the matrix above); a software decoder's fail the step.
+        run: cargo test --release -p fin-plugin-test --test codec_profile codec_profile_passes_builtin_decoders -- --nocapture
       - name: Codecs and platform codecs (the fixture writers behind the `testing` feature; needs cmake, nasm on x86_64, the submodules)
         if: ${{ !cancelled() }}
         # The OS backends' tests (VideoToolbox on macOS, Media Foundation on Windows) are compiled

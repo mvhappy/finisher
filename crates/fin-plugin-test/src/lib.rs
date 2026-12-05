@@ -11,7 +11,8 @@
 //!
 //! A conformance profile ([`profiles`]) runs a plugin through it and reports findings: the
 //! `command` profile in 8B, the `hook` profile in 7F, the `analyzer` profile in 8C, the `file`
-//! profile in 8L; `provider`, `codec` and `matte` arrive with their batches (8G, 8H).
+//! profile in 8L, the `codec` profile's decoder checks in 8H; `provider` and `matte` arrive with
+//! their batches (8G, 8H).
 //! `fin-plugin test` is its command line.
 
 pub mod calls;
@@ -56,6 +57,11 @@ pub enum Profile {
     /// names an existing command, themes pass token and contrast checks, keybindings avoid
     /// reserved chords, and U7 agent parity and label lints hold.
     Ui,
+    /// Codec backends (8H Task 29, media §13.5): every declared decoder decodes the generated
+    /// fixtures to the right frame ids (T3 where it claims bit-exactness), seeks within its
+    /// declared cost, reports its capabilities truthfully, survives truncated and corrupt
+    /// input with typed errors, answers a cancel within 2 s and keeps `fin-shm`'s ring rules.
+    Codec,
 }
 
 impl Profile {
@@ -67,11 +73,12 @@ impl Profile {
             Profile::File => "file",
             Profile::Content => "content",
             Profile::Ui => "ui",
+            Profile::Codec => "codec",
         }
     }
 
-    /// `command`, `hook`, `analyzer`, `file`, `content` or `ui`; a later batch's profile is
-    /// refused with the batch it arrives in.
+    /// `command`, `hook`, `analyzer`, `file`, `content`, `ui` or `codec`; a later batch's
+    /// profile is refused with the batch it arrives in.
     pub fn parse(name: &str) -> Result<Profile, HarnessError> {
         let later = match name {
             "command" => return Ok(Profile::Command),
@@ -80,13 +87,14 @@ impl Profile {
             "file" => return Ok(Profile::File),
             "content" => return Ok(Profile::Content),
             "ui" => return Ok(Profile::Ui),
+            "codec" => return Ok(Profile::Codec),
             "provider" => "8G",
-            "codec" | "matte" => "8H",
+            "matte" => "8H",
             _ => {
                 return Err(HarnessError::new(
                     "USAGE",
                     format!(
-                        "unknown profile {name:?}; the profiles are: command, hook, analyzer, file, content, ui"
+                        "unknown profile {name:?}; the profiles are: command, hook, analyzer, file, content, ui, codec"
                     ),
                 ));
             }
@@ -94,7 +102,7 @@ impl Profile {
         Err(HarnessError::new(
             "USAGE",
             format!(
-                "the {name} profile arrives with sub-project {later}; this harness has: command, hook, analyzer, file, content, ui"
+                "the {name} profile arrives with sub-project {later}; this harness has: command, hook, analyzer, file, content, ui, codec"
             ),
         )
         .with("profile", name)
@@ -193,13 +201,24 @@ pub fn run(opts: &Options) -> Result<Report, HarnessError> {
     if opts.profile == Profile::Ui {
         return profiles::ui::run(opts, &snapshot);
     }
+    if opts.profile == Profile::Codec {
+        // The profile tests what the host consumes from Task 31 on: it loads the manifest as a
+        // host that advertises `kind:codecBackends` would.
+        let plugin = plugin::load_with(
+            &opts.dir,
+            opts.exec.as_deref(),
+            opts.node.as_deref(),
+            &["kind:codecBackends"],
+        )?;
+        return profiles::codec::run(&plugin);
+    }
     let plugin = plugin::load(&opts.dir, opts.exec.as_deref(), opts.node.as_deref())?;
     let mut report = match opts.profile {
         Profile::Command => profiles::command::run(&plugin, &snapshot),
         Profile::Hook => profiles::hook::run(&plugin, &snapshot),
         Profile::Analyzer => profiles::analyzer::run(&plugin, &snapshot),
         Profile::File => profiles::file::run(&plugin, &snapshot),
-        Profile::Content | Profile::Ui => unreachable!(),
+        Profile::Content | Profile::Ui | Profile::Codec => unreachable!(),
     }?;
     scrub_findings(&mut report.findings, &plugin);
     Ok(report)
