@@ -18,11 +18,15 @@
 // names it with the tests that had failed, and $LAND_FLAKY_FILE gets one line per test (also when
 // another file failed again). Vitest's file filters match by substring, so the rerun may run a
 // few more files than failed; the verdict reads only the failed ones.
+// Both give the tests their own TMPDIR on /dev/shm when it has room (vitestTmpdir), removed when
+// vitest ends: finisherd's tests run servers whose SQLite journals fsync, and on a disk that
+// serialises the host.
 import { spawn } from "node:child_process";
-import { appendFileSync, createWriteStream, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, createWriteStream, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { constants } from "node:os";
-import { relative } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { diskWarning, SHM, shmRoom } from "./land-tmpfs.mjs";
 
 /** vitest 5's markers of an error it does not pin on a test file (seen on 5.0.5). */
 export const UNPINNED = [
@@ -133,14 +137,74 @@ export function diedLine(signal, ms, progress, isAlive = alive) {
   return `vitest was killed by ${signal} after ${Math.round(ms / 1000)}s (${where}${main})`;
 }
 
+/** The room /dev/shm needs before this step puts its tests' temp dirs there (a run peaks well under it). */
+export const VITEST_SHM_FLOOR_MIB = 2048;
+
+/**
+ * Where this step's tests keep their temp dirs: `{ dir, made, note }`. FIN_TEST_TMPDIR when set (as
+ * for the Rust tests); the caller's TMPDIR when set (dir null: the env's stays); else, on Linux with
+ * /dev/shm a writable tmpfs with VITEST_SHM_FLOOR_MIB free, a new dir there that this run removes
+ * (made). It is named as Rust's tempfile names its dirs (.tmpXXXXXX), so a run killed before its
+ * cleanup leaves one the disk reaper sweeps. note: the line the log gets, a warning on the disk.
+ */
+export function vitestTmpdir({ env = process.env, mkdtemp = mkdtempSync, ...probe } = {}) {
+  const keep = { dir: null, made: false, note: null };
+  if (env.FIN_TEST_TMPDIR) return { ...keep, dir: env.FIN_TEST_TMPDIR, note: `land-vitest: the tests' temp dirs are in FIN_TEST_TMPDIR (${env.FIN_TEST_TMPDIR})` };
+  if (env.TMPDIR) return keep;
+  const room = shmRoom(probe);
+  if (room === null) return keep;
+  if (!room.writable || room.freeMiB < VITEST_SHM_FLOOR_MIB) return { ...keep, note: diskWarning("land-vitest", room, VITEST_SHM_FLOOR_MIB, "the vitest step") };
+  try {
+    const dir = mkdtemp(`${SHM}/.tmp`);
+    return { dir, made: true, note: `land-vitest: the tests' temp dirs are in ${dir} (tmpfs, ${room.freeMiB} MiB free), removed when vitest ends` };
+  } catch (e) {
+    return { ...keep, note: `land-vitest: WARNING: cannot make a temp dir in ${SHM} (${e.code ?? e.message}): the tests' temp dirs go to the disk` };
+  }
+}
+
+/**
+ * Removes a temp dir the tests used, read-only subdirs too (a test's fixtures): their owner gets
+ * rwx back first. Symlinks are not followed. Resolves to null, or why it could not.
+ */
+export function removeTree(dir) {
+  try {
+    rmSync(dir, { recursive: true, force: true });
+    return null;
+  } catch {}
+  const open = (d) => {
+    try {
+      chmodSync(d, 0o700);
+      for (const e of readdirSync(d, { withFileTypes: true })) if (e.isDirectory()) open(join(d, e.name));
+    } catch {}
+  };
+  open(dir);
+  try {
+    rmSync(dir, { recursive: true, force: true });
+    return null;
+  } catch (e) {
+    return e.message;
+  }
+}
+
 /** Runs vitest with the JSON report, echoing and keeping its output; resolves its exit status. */
 function vitest(report, args) {
-  return new Promise((done) => {
+  return new Promise((resolve) => {
     for (const f of [report, `${report}.log`, `${report}.exit`, `${report}.progress`, `${report}.died`]) rmSync(f, { force: true });
     const [cmd, ...pre] = (process.env.LAND_VITEST_CMD ?? "pnpm exec vitest").split(" ");
     const log = createWriteStream(`${report}.log`);
     const started = Date.now();
-    const env = { ...process.env, LAND_VITEST_PROGRESS: `${report}.progress` };
+    const tmp = vitestTmpdir();
+    const say = (line) => (console.log(line), log.write(`${line}\n`));
+    if (tmp.note) say(tmp.note);
+    let finished = false;
+    const done = (status) => {
+      if (finished) return;
+      finished = true;
+      const why = tmp.made ? removeTree(tmp.dir) : null;
+      if (why) console.log(`land-vitest: WARNING: the tests' temp dir ${tmp.dir} stays: ${why}`);
+      resolve(status);
+    };
+    const env = { ...process.env, LAND_VITEST_PROGRESS: `${report}.progress`, ...(tmp.dir ? { TMPDIR: tmp.dir } : {}) };
     const child = spawn(cmd, [...pre, "run", "--reporter=default", `--reporter=${PROGRESS}`, "--reporter=json", `--outputFile.json=${report}`, ...args], { stdio: ["ignore", "pipe", "pipe"], env });
     child.stdout.on("data", (d) => (process.stdout.write(d), log.write(d)));
     child.stderr.on("data", (d) => (process.stderr.write(d), log.write(d)));

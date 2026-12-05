@@ -17,7 +17,8 @@
 // the same binaries, each test in its own process, many at once: 2-3x faster on crate suites);
 // LAND_RUST_RUNNER=cargo keeps the binary runner above. A missing nextest falls back to it.
 import { spawn, spawnSync } from "node:child_process";
-import { accessSync, appendFileSync, constants, existsSync, readFileSync, rmSync, statfsSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { diskWarning, shmRoom } from "./land-tmpfs.mjs";
 import { dirname, join, posix, relative, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hasNextest, nextestRerun, nextestRun, recordFailed, reusePaths, runnerChoice, writeReuseMetadata } from "./land-nextest.mjs";
@@ -67,38 +68,20 @@ export function builtExamples(lines, names = REQUIRED_EXAMPLES) {
 
 /** scripts/tmpfs-test-runner.sh's floor: with less free in /dev/shm, the tests' temp dirs stay on the disk. */
 export const TMPFS_FLOOR_MIB = 512;
-const TMPFS_MAGIC = 0x01021994;
 
 /**
  * A warning when this check's Rust tests will keep their temp dirs on the disk although the
  * tmpfs runner would have moved them (Linux, no TMPDIR or FIN_TEST_TMPDIR chosen, and /dev/shm
  * a tmpfs that is not writable or is short of the runner's floor), else null. It is read once, at
- * the start: the runner checks again for each binary, so a /dev/shm that fills mid-run goes unreported. On a disk the store tests' fsyncs can make
- * the step several times slower, so the log says why (a full /dev/shm once stalled a host).
+ * the start: the runner checks again for each binary, so a /dev/shm that fills mid-run goes
+ * unreported. On a disk the store tests' fsyncs can make the step several times slower, so the log
+ * says why (a full /dev/shm once stalled a host).
  */
-export function tmpfsWarning({
-  env = process.env,
-  platform = process.platform,
-  statfs = statfsSync,
-  writable = (p) => accessSync(p, constants.W_OK),
-} = {}) {
-  if (platform !== "linux" || env.FIN_TEST_TMPDIR || env.TMPDIR) return null;
-  let st;
-  try {
-    st = statfs("/dev/shm");
-  } catch {
-    return null;
-  }
-  if (st.type !== TMPFS_MAGIC) return null;
-  const slower = "the tests' temp dirs go to the disk, where their fsyncs can make this step several times slower";
-  try {
-    writable("/dev/shm");
-  } catch {
-    return `land-rust-tests: WARNING: /dev/shm is not writable: ${slower}`;
-  }
-  const free = Math.floor((Number(st.bavail) * Number(st.bsize)) / 1048576);
-  if (free >= TMPFS_FLOOR_MIB) return null;
-  return `land-rust-tests: WARNING: /dev/shm has ${free} MiB free, under scripts/tmpfs-test-runner.sh's ${TMPFS_FLOOR_MIB} MiB: ${slower} (stale .tmp* dirs in /dev/shm are the usual cause)`;
+export function tmpfsWarning({ env = process.env, ...probe } = {}) {
+  if (env.FIN_TEST_TMPDIR || env.TMPDIR) return null;
+  const room = shmRoom(probe);
+  if (room === null || (room.writable && room.freeMiB >= TMPFS_FLOOR_MIB)) return null;
+  return diskWarning("land-rust-tests", room, TMPFS_FLOOR_MIB, "scripts/tmpfs-test-runner.sh");
 }
 
 /** The runner .cargo/config.toml gives this OS (`[target.'cfg(target_os = "…")'] runner = "…"`), or null. */
