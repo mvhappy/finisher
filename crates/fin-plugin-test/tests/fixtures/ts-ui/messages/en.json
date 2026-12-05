@@ -1,0 +1,18 @@
+{
+  "cmd.inspect": "Inspect selection",
+  "cmd.crop": "Crop selection",
+  "status.selection": "Selection status",
+  "pane.takes": "Takes",
+  "pane.overview": "Overview",
+  "pane.text": "Current selection",
+  "btn.inspect": "Inspect",
+  "btn.crop": "Crop",
+  "card.text": "Inspect summary",
+  "handle.pos": "Position handle",
+  "tool.crop": "Crop tool",
+  "tool.crop.label": "Crop tool",
+  "theme.dark": "Studio Dark",
+  "keymap.studio": "Studio Keys",
+  "layout.studio": "Studio Layout",
+  "rail.takes": "Takes rail"
+}

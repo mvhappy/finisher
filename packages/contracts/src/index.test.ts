@@ -5,7 +5,7 @@ import { RpcSchema } from "effect/rpc";
 import { expect, test } from "vitest";
 import { ERROR_CLASS, ERROR_DETAILS_SCHEMA } from "./generated/errors.ts";
 import { FEATURE_RPCS } from "./generated/rpc-index.ts";
-import { checkDetails, type DetailsArgs, detailsOf, type ErrorCode, type ErrorDetails, FinError, FinRpcs, MERGE_INCLUDE_MAX, PLUGIN_COMMAND_SEEN_GENERATION_CAPABILITY, PluginCommandRunPayload, PROTOCOL_VERSION, ruleOf, SEEN_IDS_MAX, SEEN_NOTICES_MAX, SERVER_FEATURES, STREAM_RPCS, TX_COMMIT_DEDUPED_CAPABILITY, TX_COMMIT_DRY_RUN_CAPABILITY, TX_SEEN_REV_CAPABILITY, TxCommitSuccess } from "./index.ts";
+import { checkDetails, type DetailsArgs, detailsOf, type ErrorCode, type ErrorDetails, FinError, FinRpcs, MERGE_INCLUDE_MAX, PLUGIN_COMMAND_SEEN_GENERATION_CAPABILITY, PluginCommandRunPayload, PluginCommandRunSuccess, PROTOCOL_VERSION, ruleOf, SEEN_IDS_MAX, SEEN_NOTICES_MAX, SERVER_FEATURES, STREAM_RPCS, TX_COMMIT_DEDUPED_CAPABILITY, TX_COMMIT_DRY_RUN_CAPABILITY, TX_SEEN_REV_CAPABILITY, TxCommitSuccess } from "./index.ts";
 
 test("protocol version is 2 (5A: the handshake, tickets, asset.probe {projectId})", () => {
   expect(PROTOCOL_VERSION).toBe(2);
@@ -272,4 +272,10 @@ test("finError's details are optional only where the code's schema admits {} (a 
   typed("NO_SUCH_CODE_EVER", "m");
   const code: FinError["code"] = "ANY_STRING_STILL_FITS";
   expect(code).toBe("ANY_STRING_STILL_FITS");
+});
+
+test("a surface write answers plugin.command.run's very result: one schema for the three, no copy (ruling 2026-12-05, #919)", () => {
+  const run = FinRpcs.requests.get("plugin.command.run")!.successSchema;
+  expect(run).toBe(PluginCommandRunSuccess);
+  for (const tag of ["plugin.ui.act", "plugin.ui.confirm"]) expect(FinRpcs.requests.get(tag)!.successSchema).toBe(run);
 });

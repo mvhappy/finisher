@@ -120,3 +120,42 @@ fn content_profile_passes_agent_content_example() {
     assert_eq!(r["findings"], serde_json::json!([]));
     assert_eq!(r["content"].as_array().unwrap().len(), 3);
 }
+
+fn ts_ui() -> String {
+    static BUILT: OnceLock<String> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let dir = path("crates/fin-plugin-test/tests/fixtures/ts-ui");
+            let node = std::env::var_os("FIN_PLUGIN_TEST_NODE").unwrap_or_else(|| "node".into());
+            let status = Command::new(node)
+                .arg(Path::new(&dir).join("build.mjs"))
+                .status()
+                .unwrap();
+            assert!(status.success(), "build the ts-ui bundle");
+            dir
+        })
+        .clone()
+}
+
+#[test]
+fn ui_profile_passes_and_reports_plugin_test_failed() {
+    let dir = ts_ui();
+    let (code, out, err) = test(&[&dir, "--profile", "ui"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(err.is_empty(), "{err}");
+    let r: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(r["ok"], true);
+    assert_eq!(r["profile"], "ui");
+    assert_eq!(r["plugin"], "@example/ts-ui@0.1.0");
+    assert_eq!(r["findings"], serde_json::json!([]));
+
+    // A plugin with no ui.* contributions fails with exit 3 and PLUGIN_TEST_FAILED (not a vacuous pass).
+    let no_ui = path("examples/plugins/agent-content");
+    let (code, out, err) = test(&[&no_ui, "--profile", "ui"]);
+    assert_eq!(code, 3, "{err}");
+    assert!(out.is_empty());
+    let e: Value = serde_json::from_str(&err).unwrap();
+    assert_eq!(e["code"], "PLUGIN_TEST_FAILED");
+    assert_eq!(e["details"]["findings"][0]["code"], "UI_NO_CONTRIBUTIONS");
+    assert_eq!(e["details"]["report"]["ok"], false);
+}

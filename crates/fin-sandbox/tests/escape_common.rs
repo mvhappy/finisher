@@ -359,6 +359,8 @@ mod unix {
             onnx_runtime: None,
             models: vec![],
             call_dir: t.p("data/jobs/p1"),
+            job_read: vec![],
+            job_write: vec![],
             tmp: t.p("data/jobs/p1/tmp"),
             plugin_data: None,
             gpu: vec![],

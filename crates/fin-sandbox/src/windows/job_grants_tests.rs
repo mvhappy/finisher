@@ -213,6 +213,8 @@ fn a_plugin_gets_its_call_its_program_and_package_and_the_toolchain_only_its_run
         onnx_runtime: None,
         models: vec![data.join("plugins").join("models").join("m1")],
         call_dir: call.clone(),
+        job_read: vec![],
+        job_write: vec![],
         tmp: call.join("tmp"),
         plugin_data: Some(PluginData {
             dir: r.join("pdata").join("acme"),
@@ -299,6 +301,8 @@ fn node_plugin(r: &Path) -> PluginInput {
         onnx_runtime: None,
         models: vec![],
         call_dir: call.clone(),
+        job_read: vec![],
+        job_write: vec![],
         tmp: call.join("tmp"),
         plugin_data: None,
         gpu: vec![],

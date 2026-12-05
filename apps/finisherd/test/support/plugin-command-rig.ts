@@ -19,6 +19,7 @@ import type { JobEngine } from "../../src/jobs/engine.ts";
 import { JobEventSinkTag, memorySink } from "../../src/jobs/events.ts";
 import { pluginCommandKind } from "../../src/jobs/kinds/plugin.command.ts";
 import { buildJobEngine } from "../../src/jobs/layer.ts";
+import { chainJobs } from "../../src/jobs/rpc.ts";
 import type { ReadCursors } from "../../src/agent/read-cursors.ts";
 import { seedFirstWrite } from "../../src/branch-seen.ts";
 import { commandHandlers, type PluginCommandsService } from "../../src/plugins/host/command-rpc.ts";
@@ -64,6 +65,25 @@ export interface CommandRigOptions {
   /** The plugin's install source and "agents may call this plugin unasked" record (default registry, unset). */
   readonly source?: "registry" | "dev" | "bundled";
   readonly agentsUnasked?: boolean;
+  /** More connections by client id, each with its principal (8K Task 10: people on several connections); 1 is the rig's own. */
+  readonly clients?: Readonly<Record<number, Principal>>;
+  /** More handlers behind the same chain (8K Task 10's UI writes), given the rig's parts. */
+  readonly extra?: (x: RigParts) => Record<string, Handler>;
+}
+
+/** What `extra` builds its handlers from. */
+export interface RigParts {
+  /** The command run of a call's connection, as `plugin.command.run` runs it. */
+  readonly runner: ReturnType<typeof commandHandlers>["runner"];
+  readonly connections: Connections;
+  readonly registry: ReturnType<typeof makeCommandRegistry>;
+  readonly host: PluginHost;
+  readonly engine: JobEngine;
+  readonly tables: PluginTables;
+  readonly projects: ProjectRegistryShape;
+  readonly control: ControlStore;
+  readonly serverData: string;
+  readonly projectId: string;
 }
 
 export interface CommandRig {
@@ -81,7 +101,9 @@ export interface CommandRig {
   readonly commits: Array<{ readonly payload: { readonly tx: Record<string, unknown> }; readonly options: Record<string, unknown> }>;
   /** Binds `p` to the rig's connection (the live invoker the chain reads). */
   as(p: Principal): void;
-  call<A>(tag: string, payload: unknown): Promise<Exit.Exit<A, FinError>>;
+  /** `tag` through the chain on connection `client` (default 1). */
+  call<A>(tag: string, payload: unknown, client?: number): Promise<Exit.Exit<A, FinError>>;
+  readonly connections: Connections;
   /** `call`, as a fiber the test can interrupt (the caller going away). */
   fork(tag: string, payload: unknown): Fiber.Fiber<unknown, FinError>;
   /** `plugin.command.run` of the plugin's `command` with `args`. */
@@ -139,12 +161,19 @@ export async function commandRig(opts: CommandRigOptions): Promise<CommandRig> {
   const connections = new Connections("socket", () => "/sd/run/fin.sock");
   connections.attach(1, { close() {}, closeAfterReply() {}, terminate() {} });
   connections.get(1)!.principal = LOCAL;
+  for (const [id, p] of Object.entries(opts.clients ?? {})) {
+    connections.attach(Number(id), { close() {}, closeAfterReply() {}, terminate() {} });
+    connections.get(Number(id))!.principal = p;
+  }
   let origin: AgentOrigin | undefined;
   connections.get(1)!.peer = { pid: 4242 };
   connections.useLineage({ match: () => (origin === undefined ? undefined : "session" in origin ? { session: origin.session, pid: 4242, start: "s" } : origin), lives: () => false });
   let liveInvoker: Principal | undefined = LOCAL;
   host.serve({
-    live: (o) => (liveInvoker !== undefined && o.kind === liveInvoker.kind && o.id === liveInvoker.id ? liveInvoker : undefined),
+    live: (o) =>
+      liveInvoker !== undefined && o.kind === liveInvoker.kind && o.id === liveInvoker.id
+        ? liveInvoker
+        : Object.values(opts.clients ?? {}).find((p) => p.kind === o.kind && p.id === o.id),
     reach: { subtree: (_p, _root, _project, branch) => Effect.succeed(branch) },
     snapshot: (id, branch) => projects.snapshot(id, branch),
   });
@@ -179,10 +208,11 @@ export async function commandRig(opts: CommandRigOptions): Promise<CommandRig> {
     },
     "plugin.commands": commands["plugin.commands"] as Handler,
     "plugin.command.run": commands["plugin.command.run"] as Handler,
+    ...opts.extra?.({ runner: commands.runner, connections, registry, host, engine, tables, projects, control, serverData, projectId }),
   };
   const seen = cursors === undefined ? {} : { seen: { cursorOf: (a: string, p: string, b: string) => cursors.get(a, p, b), resolveBranch: projects.resolveBranch } };
-  chained = withChain(handlers, { connections, projects: chainProjects, pluginCommands: { writes: registry.writes }, reviews: { item: () => undefined, protectedBranches: () => opts.protectedBranches ?? [] }, ...seen, ...(opts.policies === undefined ? {} : { policies: opts.policies(control) }) }) as unknown as Record<string, Handler>;
-  const call = <A>(tag: string, payload: unknown) => Effect.runPromiseExit(chained[tag]!(payload, { client: { id: 1 }, headers: {} }) as Effect.Effect<A, FinError>);
+  chained = withChain(handlers, { connections, jobs: chainJobs(engine), projects: chainProjects, pluginCommands: { writes: registry.writes }, reviews: { item: () => undefined, protectedBranches: () => opts.protectedBranches ?? [] }, ...seen, ...(opts.policies === undefined ? {} : { policies: opts.policies(control) }) }) as unknown as Record<string, Handler>;
+  const call = <A>(tag: string, payload: unknown, client = 1) => Effect.runPromiseExit(chained[tag]!(payload, { client: { id: client }, headers: {} }) as Effect.Effect<A, FinError>);
   return {
     serverData,
     control,
@@ -194,6 +224,7 @@ export async function commandRig(opts: CommandRigOptions): Promise<CommandRig> {
     ids,
     runs,
     commits,
+    connections,
     as(p) {
       liveInvoker = p;
       connections.get(1)!.principal = p;

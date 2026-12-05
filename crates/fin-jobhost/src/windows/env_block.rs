@@ -1,20 +1,26 @@
 //! The two UTF-16 blocks `CreateProcessW` takes.
 //!
 //! - **Environment** (`CREATE_UNICODE_ENVIRONMENT`): exactly the request's variables, nothing
-//!   of the host's. Names keep their case (`Path` stays `Path`); a later name equal to an
-//!   earlier one ignoring ASCII case replaces it; the block is sorted by upper-cased name, as
-//!   Windows keeps its own. A name that is empty, holds `=` after its first character or a
-//!   NUL, or a value with a NUL, is refused.
+//!   of the host's. Names keep their case (`Path` stays `Path`). Names are compared as std and
+//!   Windows compare them, ordinally ignoring case (`CompareStringOrdinal` with `bIgnoreCase`,
+//!   which folds non-ASCII letters too): a later name equal to an earlier one replaces it, name
+//!   and value, and the block is sorted in that order. A name that is empty, holds `=` after its
+//!   first character or a NUL, or a value with a NUL, is refused.
 //! - **Command line**: the program, always quoted (a path cannot hold `"`), then each argument
 //!   quoted by the documented `CommandLineToArgvW` rules (which the MSVC runtime and Rust's
 //!   `std::env::args` share): an argument with no space, tab, newline, vertical tab or `"`,
 //!   and not empty, goes as is; otherwise it is quoted, `"` becomes `\"`, and backslashes are
 //!   doubled where a quote follows them.
 
+use std::cmp::Ordering;
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
+
+use windows_sys::Win32::Globalization::{
+    CSTR_EQUAL, CSTR_GREATER_THAN, CSTR_LESS_THAN, CompareStringOrdinal,
+};
 
 fn invalid(what: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, what)
@@ -30,21 +36,23 @@ pub(super) fn wide(s: &OsStr) -> io::Result<Vec<u16>> {
     Ok(w)
 }
 
-fn upper(c: u16) -> u16 {
-    if (u16::from(b'a')..=u16::from(b'z')).contains(&c) {
-        c - 32
-    } else {
-        c
+/// `a` against `b`, ordinally ignoring case (`CompareStringOrdinal`, as std orders its
+/// environment keys); a failed call falls back to comparing the code units.
+fn cmp_names(a: &[u16], b: &[u16]) -> Ordering {
+    // SAFETY: both slices are valid for their lengths (environment names fit an i32).
+    let r =
+        unsafe { CompareStringOrdinal(a.as_ptr(), a.len() as i32, b.as_ptr(), b.len() as i32, 1) };
+    match r {
+        CSTR_LESS_THAN => Ordering::Less,
+        CSTR_EQUAL => Ordering::Equal,
+        CSTR_GREATER_THAN => Ordering::Greater,
+        _ => a.cmp(b),
     }
-}
-
-fn key_of(name: &[u16]) -> Vec<u16> {
-    name.iter().map(|&c| upper(c)).collect()
 }
 
 /// The environment block: `NAME=value\0…\0`, or `\0\0` when empty.
 pub(super) fn env_block(env: &[(OsString, OsString)]) -> io::Result<Vec<u16>> {
-    let mut vars: Vec<(Vec<u16>, Vec<u16>, Vec<u16>)> = Vec::with_capacity(env.len());
+    let mut vars: Vec<(Vec<u16>, Vec<u16>)> = Vec::with_capacity(env.len());
     for (k, v) in env {
         let name: Vec<u16> = k.encode_wide().collect();
         let value: Vec<u16> = v.encode_wide().collect();
@@ -54,15 +62,17 @@ pub(super) fn env_block(env: &[(OsString, OsString)]) -> io::Result<Vec<u16>> {
         if value.contains(&0) {
             return Err(invalid(format!("the value of {k:?} holds a NUL")));
         }
-        let key = key_of(&name);
-        match vars.iter_mut().find(|(k, _, _)| *k == key) {
-            Some(slot) => *slot = (key, name, value),
-            None => vars.push((key, name, value)),
+        match vars
+            .iter_mut()
+            .find(|(n, _)| cmp_names(n, &name) == Ordering::Equal)
+        {
+            Some(slot) => *slot = (name, value),
+            None => vars.push((name, value)),
         }
     }
-    vars.sort_by(|a, b| a.0.cmp(&b.0));
+    vars.sort_by(|a, b| cmp_names(&a.0, &b.0));
     let mut block = Vec::new();
-    for (_, name, value) in vars {
+    for (name, value) in vars {
         block.extend_from_slice(&name);
         block.push(u16::from(b'='));
         block.extend_from_slice(&value);
@@ -248,6 +258,16 @@ mod tests {
             "Path=2\0\0"
         );
         assert_eq!(block_of(&[("=C:", "C:\\")]).unwrap(), "=C:=C:\\\0\0");
+        // Non-ASCII letters fold too (ordinal, ignoring case): one entry, the later one's.
+        assert_eq!(
+            block_of(&[("ÉCHO", "first"), ("écho", "second")]).unwrap(),
+            "écho=second\0\0"
+        );
+        // Sorted ignoring case: `é` folds to `É` (U+00C9), after ASCII `Z`.
+        assert_eq!(
+            block_of(&[("écho", "1"), ("zeta", "2"), ("Alpha", "3")]).unwrap(),
+            "Alpha=3\0zeta=2\0écho=1\0\0"
+        );
         for bad in [("", "v"), ("a=b", "v"), ("a\0", "v"), ("a", "v\0")] {
             assert!(block_of(&[bad]).is_err(), "{bad:?}");
         }

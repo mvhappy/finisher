@@ -440,7 +440,7 @@ export function makePluginHost(d: PluginHostDeps) {
         },
         onCall: calls.onCall,
         onStderr,
-        workerResult: uiWorkerResult(uiDocuments),
+        workerResult: uiWorkerResult(uiDocuments, calls.pinAt),
       });
       r.registerKind(pluginHookKind({ contextOf: (job, o) => host.contextOf(job, o), source: pluginHooks }));
       // 8K Task 8: a surface's render (`plugins/ui/render.ts`).

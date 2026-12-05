@@ -456,6 +456,7 @@ pub fn run(plugin: &Plugin, snapshot: &Snapshot) -> Result<Report, HarnessError>
         analyzers: Vec::new(),
         file_commands: reports,
         content: Vec::new(),
+        ui: None,
         calls: std::mem::take(&mut runner.host.records),
         findings,
     })

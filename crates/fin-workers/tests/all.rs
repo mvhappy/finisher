@@ -3,6 +3,8 @@
 //! own in Cargo.toml (scripts/check-test-binaries.mjs). Mod lines only.
 #[path = "apple_aac_probe.rs"]
 mod apple_aac_probe;
+#[path = "codec_plugin.rs"]
+mod codec_plugin;
 #[path = "family_test.rs"]
 mod family_test;
 #[path = "hang_scale_hook.rs"]

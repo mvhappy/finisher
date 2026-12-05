@@ -1888,6 +1888,11 @@ export type CommandAliasState = "live" | "retired";
  */
 export type CommandAudience = "agent" | "ui";
 /**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommandClientSelectedKind".
+ */
+export type CommandClientSelectedKind = "item" | "track" | "asset" | "marker" | "transition";
+/**
  * What selection context a client may bind into a command's arguments by name (fc §3.8).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -3933,6 +3938,14 @@ export type PluginHold = "net" | "secrets";
  * via the `definition` "Severity".
  */
 export type Severity = "low" | "medium" | "high" | "critical";
+/**
+ * `plugin.ui.confirm {actionRef | instance, token}` (the shell's connection only): runs the
+ * write the token binds, once.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginUiConfirmRequest".
+ */
+export type PluginUiConfirmRequest = UiConfirmRef | UiConfirmInstance;
 /**
  * Why a surface was left out of the answer.
  *
@@ -9068,6 +9081,49 @@ export interface CommandCall {
   name: string;
 }
 /**
+ * What a person's editor shows when a command runs (arch D50's `ClientContext`): ids only,
+ * never names or paths; times are the model's rationals, in timeline time. Unknown fields are
+ * dropped (arch D39). The plugin reads it as context; it never names the command's target,
+ * which its arguments do.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommandClientContext".
+ */
+export interface CommandClientContext {
+  /**
+   * The branch id the ids were read on.
+   */
+  branch?: string;
+  playhead?: string;
+  /**
+   * The revision the ids were read at.
+   */
+  rev?: number;
+  selection?: CommandClientSelected[];
+  timeline?: string;
+  visible?: CommandClientVisible;
+}
+/**
+ * One selected entity.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommandClientSelected".
+ */
+export interface CommandClientSelected {
+  id: string;
+  kind: CommandClientSelectedKind;
+}
+/**
+ * The visible range of the timeline.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommandClientVisible".
+ */
+export interface CommandClientVisible {
+  from: string;
+  to: string;
+}
+/**
  * A plugin command: runs as `plugin:<id>/<name>` through a `plugin.command` job, takes
  * arguments checked against its `args` schema, and may return a transaction.
  *
@@ -9172,9 +9228,20 @@ export interface CommandRun {
   args: unknown;
   branch: string;
   /**
+   * What the invoker's editor showed (arch D50): the caller's own for `plugin.command.run`,
+   * the viewer's at render for a surface write (plan 8K Task 10). Context only.
+   */
+  clientContext?: CommandClientContext;
+  /**
    * The command's name in the manifest (not the `plugin:<id>/` registry name).
    */
   command: string;
+  /**
+   * The history generation of the snapshot the host read at submit (host bookkeeping, never
+   * given to the plugin): a card on the run's result mints its actions at `rev` in it, and
+   * none in another or without it (plan 8K Task 10).
+   */
+  generation?: SeenGeneration;
   project: string;
   rev: number;
   /**
@@ -9183,6 +9250,18 @@ export interface CommandRun {
    * rebuild that reaches `rev` again in a newer history is never served from an older one.
    */
   snapshot?: string;
+}
+/**
+ * A branch generation as `plugin.command.run`'s `seenGeneration` carries it: the database's
+ * incarnation and the branch's rewind count in it (fin-store's `Generation`, read alike: a
+ * key it does not know is left out).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SeenGeneration".
+ */
+export interface SeenGeneration {
+  incarnation: string;
+  n: number;
 }
 /**
  * `tx.commit`'s answer as fin-node serves it: the [`CommittedTx`], and on a plan (`dryRun:
@@ -15528,7 +15607,9 @@ export interface PluginCommandList {
   digest: string;
 }
 /**
- * `plugin.command.run`'s request.
+ * `plugin.command.run`'s request: the ordinary path of the console, agents and `fin`. It never
+ * carries an action reference, gesture inputs or a confirmation token (`deny_unknown_fields`
+ * refuses them): a surface write is `plugin.ui.act` (plan 8K Task 10).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "PluginCommandRunRequest".
@@ -15539,6 +15620,12 @@ export interface PluginCommandRunRequest {
    * A branch name, id or `name#id`; `main` when absent.
    */
   branch?: string;
+  /**
+   * What the caller's editor shows (arch D50), handed to the plugin with the run
+   * ([`CommandRun::client_context`](super::CommandRun)). Context only: it names no target, and
+   * a surface write never sends one here (its record holds the viewer's, plan 8K Task 10).
+   */
+  clientContext?: CommandClientContext;
   /**
    * Validate the returned transaction against the snapshot the plugin saw; commit nothing.
    */
@@ -15559,18 +15646,6 @@ export interface PluginCommandRunRequest {
    * for an `agent` or `mcp` invoker the server uses the cursor it keeps and ignores this.
    */
   seenRev?: number;
-}
-/**
- * A branch generation as `plugin.command.run`'s `seenGeneration` carries it: the database's
- * incarnation and the branch's rewind count in it (fin-store's `Generation`, read alike: a
- * key it does not know is left out).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "SeenGeneration".
- */
-export interface SeenGeneration {
-  incarnation: string;
-  n: number;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -15975,6 +16050,15 @@ export interface PluginInput {
   gpu?: DeviceRule[];
   home: string;
   /**
+   * A helper's files of its job read, one rule per file (a codec helper's source and its
+   * request ring; `spawner/grants/helper.rs`). Linux only, as the worker profile's helper.
+   */
+  jobRead?: string[];
+  /**
+   * A helper's files of its job written (a codec helper's reply ring).
+   */
+  jobWrite?: string[];
+  /**
    * The manifest's declared memory need (default 2 GiB, at most 16 GiB; sp8 §3.3).
    */
   memoryBytes?: number;
@@ -16105,6 +16189,110 @@ export interface UiContributions1 {
   tools?: Tool[];
 }
 /**
+ * `plugin.ui.act {actionRef, inputs?}`: runs the action `actionRef` names, as the server's
+ * record of it says, with the gesture inputs it declares. No `via`, arguments, project, branch,
+ * instance or card: they come from the record.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginUiActRequest".
+ */
+export interface PluginUiActRequest {
+  actionRef: string;
+  inputs?: {
+    [k: string]: unknown;
+  };
+}
+/**
+ * The references `plugin.ui.actions` minted.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginUiActions".
+ */
+export interface PluginUiActions {
+  actions: UiActionRef[];
+}
+/**
+ * One action of a rendered surface and its reference: `pointer` is the JSON pointer of the element
+ * (a button, drop, tool's commit, menu entry, keybinding or card button) in the plugin's
+ * `contributes.ui`, `items` the item index of each list it sits in, outermost first. `inputs`
+ * names the gesture inputs a write from it may send (a field's pointer into the command's
+ * arguments, a tool's geometry, a menu entry's or tool's context-bound argument, a drop's
+ * `drop`); nothing else is accepted.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiActionRef".
+ */
+export interface UiActionRef {
+  actionRef: string;
+  /**
+   * The plugin's command it runs, by its manifest name.
+   */
+  command: string;
+  inputs?: string[];
+  items?: number[];
+  pointer: string;
+}
+/**
+ * `plugin.ui.actions {projectId, branch?, plugin, clientContext?}`: references for the
+ * plugin's menu entries, tools' commits and keybindings on that branch, for this connection.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginUiActionsRequest".
+ */
+export interface PluginUiActionsRequest {
+  branch?: string;
+  clientContext?: CommandClientContext;
+  plugin: string;
+  projectId: string;
+}
+/**
+ * A conversation card: the plugin, its command, the result as JSON text and its buttons'
+ * references.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginUiCard".
+ */
+export interface PluginUiCard {
+  actions: UiActionRef[];
+  command: string;
+  documentJson: string;
+  plugin: string;
+}
+/**
+ * `plugin.ui.card {projectId, branch?, job, clientContext?}`: the conversation card of a command
+ * run (`job`, a `plugin.command` job whose command has a card), its result as the card's state
+ * document and references for its buttons, minted with the origin of whoever ran the command.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginUiCardRequest".
+ */
+export interface PluginUiCardRequest {
+  branch?: string;
+  clientContext?: CommandClientContext;
+  job: string;
+  projectId: string;
+}
+/**
+ * A confirmation of a write from an action reference.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiConfirmRef".
+ */
+export interface UiConfirmRef {
+  actionRef: string;
+  token: string;
+}
+/**
+ * A confirmation of a write from a panel instance (plan 8K Task 17's).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiConfirmInstance".
+ */
+export interface UiConfirmInstance {
+  instance: string;
+  token: string;
+}
+/**
  * `plugin.ui.contributions {projectId}`'s answer.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -16148,6 +16336,47 @@ export interface UiSkipped {
   tool?: string;
 }
 /**
+ * The project's surfaces-edit records.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginUiEditList".
+ */
+export interface PluginUiEditList {
+  records: UiEditRecord[];
+}
+/**
+ * One plugin whose surfaces may edit the project unconfirmed: who allowed it, and when (ms).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiEditRecord".
+ */
+export interface UiEditRecord {
+  plugin: string;
+  setAt: number;
+  setBy: string;
+}
+/**
+ * `plugin.ui.edit.list {projectId}` (a person's).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginUiEditListRequest".
+ */
+export interface PluginUiEditListRequest {
+  projectId: string;
+}
+/**
+ * `plugin.ui.edit.set {projectId, plugin, allow}` (a person's): "let this plugin's surfaces
+ * edit this project", set or cleared.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginUiEditSetRequest".
+ */
+export interface PluginUiEditSetRequest {
+  allow: boolean;
+  plugin: string;
+  projectId: string;
+}
+/**
  * `plugin.ui.render` (a person's client, when a surface becomes visible or a declared
  * dependency changes): `plugin`'s `surface` on `projectId`'s `branch` (`main` when absent), with
  * the host context the client holds (`context`, path → value; the server keeps only what the
@@ -16158,6 +16387,11 @@ export interface UiSkipped {
  */
 export interface PluginUiRenderRequest {
   branch?: string;
+  /**
+   * What the client's editor shows (arch D50): kept in the record of each action the render
+   * mints and handed to the command a write from it runs (plan 8K Task 10).
+   */
+  clientContext?: CommandClientContext;
   context?: {
     [k: string]: unknown;
   };
@@ -16188,6 +16422,11 @@ export interface PluginUiRenderRequest {
  * via the `definition` "PluginUiRenderResult".
  */
 export interface PluginUiRenderResult {
+  /**
+   * A reference for each action of the surface's tree as rendered (plan 8K Task 10): a write
+   * from it is `plugin.ui.act` of its reference. Omitted when the tree has none.
+   */
+  actions?: UiActionRef[];
   documentJson?: string;
 }
 /**

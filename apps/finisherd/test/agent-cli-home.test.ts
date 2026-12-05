@@ -176,7 +176,7 @@ describe("which home, and how it is resolved (spec §8.6.1)", () => {
     const deps: SessionSandboxDeps = {
       serverData: data,
       projectDirOf: () => project,
-      finPath: "/bin/sh",
+      finPath: process.execPath,
       localEndpoint: "\\\\.\\pipe\\finisher-test",
       status: (): SandboxStatus => ({ ...sandboxStatus(), os: "windows", agent: { kind: "enforced", detail: "stub" } }),
       platform: "win32",

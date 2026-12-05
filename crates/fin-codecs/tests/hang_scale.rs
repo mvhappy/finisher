@@ -1,7 +1,8 @@
 //! `ENCODER_HUNG`'s deadline scales with the process's QoS class (spec 5 §6.2, Gitea #84): the
 //! process registers its scale ([`fin_codecs::set_hang_scale_source`]) and every check reads it,
-//! so a promotion to utility shortens the deadline of a session already running. Its own test
-//! binary: the source is process-wide and set once.
+//! so a promotion to utility shortens the deadline of a session already running; a VM gate
+//! check's deadline is the one it never scales. Its own test binary: the source is process-wide
+//! and set once.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -72,4 +73,12 @@ fn hang_deadline_follows_the_registered_scale() {
     let promoted = time_to_hung();
     promote.join().unwrap();
     assert!(promoted < BASE * 8, "{promoted:?}");
+
+    // A VM's gate session check (#228) is waited for a fixed 8 s at any scale: a test worker's
+    // `FIN_TEST_HANG_SCALE` (150 under vitest) times macOS background QoS (×20) included.
+    for s in [1, 20, 150, 150 * 20] {
+        SCALE.store(s, Ordering::SeqCst);
+        assert_eq!(fin_codecs::hang_scale(), s);
+        assert_eq!(fin_codecs::vm_gate_check_deadline(), Duration::from_secs(8));
+    }
 }

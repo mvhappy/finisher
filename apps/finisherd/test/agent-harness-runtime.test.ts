@@ -159,7 +159,8 @@ describe("the harness policy (AM-0 carriers)", () => {
       const { c, answers } = ctx(harness);
       await r.handle(c, req("Read", { file_path: "/data/x" }));
       expect(answers, harness).toEqual([]);
-      expect(subjects, harness).toEqual([expect.objectContaining({ command: `tool:Read(${cardPath(resolve("/data/x"))})`, rule: "harness.ask", layer: "local" })]);
+      // On the workspace's drive on Windows (#228), not the checkout's.
+      expect(subjects, harness).toEqual([expect.objectContaining({ command: `tool:Read(${cardPath(resolve(dir, "/data/x"))})`, rule: "harness.ask", layer: "local" })]);
       expect(r.waiting, harness).toBe(1);
     }
   });

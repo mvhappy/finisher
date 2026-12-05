@@ -346,7 +346,8 @@ describe("the schema reader (review of f8ae69812)", () => {
 
   test("a regular bundle in the folder it made is read; the folder is new, private and its own", () => {
     const m = made();
-    expect(statSync(m.dir).mode & 0o777).toBe(0o700);
+    // Windows has no POSIX mode (libuv mirrors the read-only attribute): private by its ACL there.
+    if (POSIX_HOST) expect(statSync(m.dir).mode & 0o777).toBe(0o700);
     expect(made().dir).not.toBe(m.dir);
     writeFileSync(join(m.dir, SCHEMA_BUNDLE), bundle);
     expect(readBundle(m.dir, m, BUNDLE_CAP, HOST)).toEqual(SMALL());
@@ -418,7 +419,7 @@ describe("the schema reader (review of f8ae69812)", () => {
     if (POSIX_HOST) expect(readBundle(m.dir, m, BUNDLE_CAP, HOST)).toBeUndefined();
     expect(readBundle(m.dir, m, BUNDLE_CAP, win)).toEqual(SMALL());
     // Still: the folder it made, a regular file, the cap, the path proven after the open.
-    expect(readBundle(m.dir, { dev: m.dev, ino: m.ino + 1 }, BUNDLE_CAP, win)).toBeUndefined();
+    expect(readBundle(m.dir, { dev: m.dev, ino: m.ino + 1n }, BUNDLE_CAP, win)).toBeUndefined();
     expect(readBundle(m.dir, m, bundle.length - 1, win)).toBeUndefined();
     const other = join(dir, "other-win");
     mkdirSync(other);

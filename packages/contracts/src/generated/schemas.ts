@@ -1251,6 +1251,25 @@ export const PluginUiSchema = Schema.Struct({
   version: Schema.String,
 });
 export const pluginUiMatches: Same<typeof PluginUiSchema.Type, T.PluginUi> = true;
+export const UiActionRefSchema = Schema.Struct({
+  actionRef: Schema.String,
+  command: Schema.String,
+  inputs: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+  items: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))))),
+  pointer: Schema.String,
+});
+export const uiActionRefMatches: Same<typeof UiActionRefSchema.Type, T.UiActionRef> = true;
+export const PluginUiActionsSchema = Schema.Struct({
+  actions: Schema.mutable(Schema.Array(UiActionRefSchema)),
+});
+export const pluginUiActionsMatches: Same<typeof PluginUiActionsSchema.Type, T.PluginUiActions> = true;
+export const PluginUiCardSchema = Schema.Struct({
+  actions: Schema.mutable(Schema.Array(UiActionRefSchema)),
+  command: Schema.String,
+  documentJson: Schema.String,
+  plugin: Schema.String,
+});
+export const pluginUiCardMatches: Same<typeof PluginUiCardSchema.Type, T.PluginUiCard> = true;
 export const UiSkipReasonSchema = Schema.Union([Schema.Literal("kindUnsupported"), Schema.Literal("UI_TOOL_GESTURE_UNSUPPORTED"), Schema.Literal("surfaceAbsent")], { mode: "oneOf" });
 export const uiSkipReasonMatches: Same<typeof UiSkipReasonSchema.Type, T.UiSkipReason> = true;
 export const UiSkippedSchema = Schema.Struct({
@@ -1269,7 +1288,18 @@ export const PluginUiContributionsSchema = Schema.Struct({
   skipped: Schema.mutable(Schema.Array(UiSkippedSchema)),
 });
 export const pluginUiContributionsMatches: Same<typeof PluginUiContributionsSchema.Type, T.PluginUiContributions> = true;
+export const UiEditRecordSchema = Schema.Struct({
+  plugin: Schema.String,
+  setAt: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  setBy: Schema.String,
+});
+export const uiEditRecordMatches: Same<typeof UiEditRecordSchema.Type, T.UiEditRecord> = true;
+export const PluginUiEditListSchema = Schema.Struct({
+  records: Schema.mutable(Schema.Array(UiEditRecordSchema)),
+});
+export const pluginUiEditListMatches: Same<typeof PluginUiEditListSchema.Type, T.PluginUiEditList> = true;
 export const PluginUiRenderResultSchema = Schema.Struct({
+  actions: Schema.optionalKey(Schema.mutable(Schema.Array(UiActionRefSchema))),
   documentJson: Schema.optionalKey(Schema.String),
 });
 export const pluginUiRenderResultMatches: Same<typeof PluginUiRenderResultSchema.Type, T.PluginUiRenderResult> = true;

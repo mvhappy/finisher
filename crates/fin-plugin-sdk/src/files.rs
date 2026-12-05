@@ -82,7 +82,7 @@ impl Host {
 /// is `size | link | notRegular | truncated` (other refusals keep `fin-shm`'s name), an I/O
 /// failure is `PLUGIN_COMMAND_FAILED {reason: io, file}`. The file is named by its grant, never
 /// by its path.
-fn error_from_shm(e: CoreError, name: &str, input: bool) -> PluginError {
+pub(crate) fn error_from_shm(e: CoreError, name: &str, input: bool) -> PluginError {
     let shm = e.details["reason"].as_str().unwrap_or("io");
     let reason = match shm {
         "overCap" | "sizeMismatch" => "size",

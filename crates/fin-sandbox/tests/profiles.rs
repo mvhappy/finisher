@@ -433,6 +433,8 @@ fn plugin_input() -> PluginInput {
             abs("data/models/shared.onnx"),
         ],
         call_dir: abs("data/jobs/j1"),
+        job_read: vec![],
+        job_write: vec![],
         tmp: abs("data/jobs/j1/tmp"),
         plugin_data: Some(PluginData {
             dir: abs("data/plugins/pdata/@acme/denoise/proj-1/session-a"),

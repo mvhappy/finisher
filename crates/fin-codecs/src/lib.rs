@@ -67,7 +67,9 @@ pub use config::{
     RateControl, StreamDesc,
 };
 pub use frame::{DecodedFrame, EncodedPacket, Plane, RawFrame};
-pub use hung::scale::{hang_scale, scaled_hang_deadline, set_hang_scale_source};
+pub use hung::scale::{
+    hang_scale, scaled_hang_deadline, set_hang_scale_source, vm_gate_check_deadline,
+};
 pub use hung::{EncoderSession, FallbackNote, FallbackReason, Fed, HUNG_FRAMES, Output};
 pub use quality_env::quality_env;
 pub use reader::FrameReader;
