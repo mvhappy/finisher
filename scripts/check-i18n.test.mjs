@@ -35,7 +35,7 @@ test("a literal in an attribute a person reads is refused, however short", () =>
     inComponent(
       "export const A = ({ busy }) => (",
       '  <img title="Poster" alt="poster" aria-label="Poster of the clip">',
-      '  <Field placeholder="search" label="Name" closeLabel="close" tooltip="undo" aria-roledescription={busy ? "busy" : "clip"} /></img>',
+      '  <Field placeholder="search" label="Name" tooltip="undo" aria-roledescription={busy ? "busy" : "clip"} /></img>',
       ");",
     ),
     [
@@ -44,7 +44,6 @@ test("a literal in an attribute a person reads is refused, however short", () =>
       '2: I18N_LITERAL: "Poster of the clip" in the attribute aria-label',
       '3: I18N_LITERAL: "search" in the attribute placeholder',
       '3: I18N_LITERAL: "Name" in the attribute label',
-      '3: I18N_LITERAL: "close" in the attribute closeLabel',
       '3: I18N_LITERAL: "undo" in the attribute tooltip',
       '3: I18N_LITERAL: "busy" in the attribute aria-roledescription',
       '3: I18N_LITERAL: "clip" in the attribute aria-roledescription',
@@ -52,12 +51,71 @@ test("a literal in an attribute a person reads is refused, however short", () =>
   );
 });
 
-test("any other attribute is refused when its literal reads as words: a capital then small letters, or a space between words", () => {
-  assert.deepEqual(inComponent('export const A = () => <Viewer play="Play" summary="3 changes made" muted={`sound off`} />;'), [
-    '1: I18N_LITERAL: "Play" in the attribute play',
-    '1: I18N_LITERAL: "3 changes made" in the attribute summary',
+test("on an HTML or SVG element only the text names are read: nothing else there is text", () => {
+  assert.deepEqual(
+    inComponent(
+      'export const A = () => <optgroup label="Recent"><input value="Untitled project" name="Save it" defaultValue="Nothing here" /></optgroup>;',
+      'export const B = () => <svg:text fontFamily="Archivo Narrow" summary="two words" text="save" />;',
+      'export const C = () => <my-card heading="Open" emptyState="nothing here" />;',
+    ),
+    ['1: I18N_LITERAL: "Recent" in the attribute label'],
+  );
+});
+
+test("a component's prop that is text by its name is refused, however short, also inside the prop's object", () => {
+  assert.deepEqual(
+    inComponent(
+      'export const A = () => <Toast text="save" message="saved" content="undo" heading="x" caption="c" hint="optional" summary="s" children="ok" />;',
+      'export const B = () => <Base.Menu options={{ heading: "Open" }} items={[{ caption: "open", name: "Open" }]} onPick={() => log({ message: "picked" })} />;',
+      'log({ message: "picked", text: "x" });',
+    ),
+    [
+      '1: I18N_LITERAL: "save" in the attribute text',
+      '1: I18N_LITERAL: "saved" in the attribute message',
+      '1: I18N_LITERAL: "undo" in the attribute content',
+      '1: I18N_LITERAL: "x" in the attribute heading',
+      '1: I18N_LITERAL: "c" in the attribute caption',
+      '1: I18N_LITERAL: "optional" in the attribute hint',
+      '1: I18N_LITERAL: "s" in the attribute summary',
+      '1: I18N_LITERAL: "ok" in the attribute children',
+      '2: I18N_LITERAL: "Open" in the property heading',
+      '2: I18N_LITERAL: "open" in the property caption',
+    ],
+  );
+});
+
+test("a name that only ends in a text word is refused unless its value is one lower-case token, an option's name", () => {
+  assert.deepEqual(
+    inComponent(
+      'export const A = () => <Field closeLabel="Close" doneTitle="all done" emptyText="noneYet" />;',
+      'export const B = () => <Chart showTitle="hover" alignText="center" wrapText="balance" closeLabel="close" axisLabel={`on-${side}`} />;',
+      'const options = { alignText: "center", closeLabel: "Close" };',
+    ),
+    [
+      '1: I18N_LITERAL: "Close" in the attribute closeLabel',
+      '1: I18N_LITERAL: "all done" in the attribute doneTitle',
+      '1: I18N_LITERAL: "noneYet" in the attribute emptyText',
+      '3: I18N_LITERAL: "Close" in the property closeLabel',
+    ],
+  );
+});
+
+test("any other prop of a component is refused only when its literal is two or more words of letters", () => {
+  assert.deepEqual(inComponent('export const A = ({ n }) => <Viewer play="Play it" muted={`sound off`} emptyState="Nothing here yet." toStart={`Go ${n} back`} quit="Don\'t save (yet)" />;'), [
+    '1: I18N_LITERAL: "Play it" in the attribute play',
     '1: I18N_LITERAL: "sound off" in the attribute muted',
+    '1: I18N_LITERAL: "Nothing here yet." in the attribute emptyState',
+    '1: I18N_LITERAL: "Go ${…} back" in the attribute toStart',
+    '1: I18N_LITERAL: "Don\'t save (yet)" in the attribute quit',
   ]);
+});
+
+test("one token in a component's other prop passes whatever its case, and so does a list of tokens that are not words", () => {
+  assert.deepEqual(inComponent('export const A = ({ n }) => <Viewer play="Play" side="Left" codec="H.264" sandbox="allow-scripts allow-same-origin" sizes="a.png 1x" grid={`span ${n}px wide`} of={`${n} of`} />;'), []);
+});
+
+test("a value without a letter is not words in any attribute", () => {
+  assert.deepEqual(inComponent('export const A = () => <Meter title="100%" label="42" aria-label="→" summary="1 / 2" offset="0 8" />;'), []);
 });
 
 test("a literal that names a thing to the program passes: a variant, a type, an address, an icon", () => {
@@ -99,7 +157,7 @@ test("the desktop app's menus, dialogs and notifications take no literal", () =>
   const main = [
     'const menu = Menu.buildFromTemplate([{ label: "Quit", role: "quit", accelerator: "CmdOrCtrl+Q" }, new MenuItem({ sublabel: "Recent" })]);',
     'await dialog.showMessageBox(win, { type: "warning", message: "Delete it?", detail: "It cannot be undone.", buttons: ["Delete", "Cancel"] });',
-    'await dialog.showOpenDialog({ buttonLabel: "Import", properties: ["openFile"], filters: [{ name: "Movies", extensions: ["mkv"] }] });',
+    'await dialog.showOpenDialog({ buttonLabel: "import", properties: ["openFile"], filters: [{ name: "Movies", extensions: ["mkv"] }] });',
     'dialog.showErrorBox("The server stopped", "Start it again.");',
     'new Notification({ title: "Export done", body: "clip.mp4", urgency: "low" }).show();',
     'tray.setToolTip("Editor");',
@@ -113,7 +171,7 @@ test("the desktop app's menus, dialogs and notifications take no literal", () =>
     '2: I18N_LITERAL: "It cannot be undone." in the property detail',
     '2: I18N_LITERAL: "Delete" in the property buttons',
     '2: I18N_LITERAL: "Cancel" in the property buttons',
-    '3: I18N_LITERAL: "Import" in the property buttonLabel',
+    '3: I18N_LITERAL: "import" in the property buttonLabel',
     '3: I18N_LITERAL: "Movies" in the property name',
     '4: I18N_LITERAL: "The server stopped" given to showErrorBox',
     '4: I18N_LITERAL: "Start it again." given to showErrorBox',
@@ -141,7 +199,7 @@ test("escape: a test file may hold any literal", () => {
 });
 
 test("escape: data-* attributes are for the program", () => {
-  assert.deepEqual(inComponent('export const A = () => <div data-testid="Save button" data-state="Open" />;'), []);
+  assert.deepEqual(inComponent('export const A = () => <Button data-testid="Save button" data-state="Open now" />;'), []);
 });
 
 test("escape: a key is not a literal where a message is asked for", () => {
@@ -149,15 +207,15 @@ test("escape: a key is not a literal where a message is asked for", () => {
 });
 
 test("escape: class names", () => {
-  assert.deepEqual(inComponent('export const A = () => <div className="Card flex gap-1" class="Card wide" />;'), []);
+  assert.deepEqual(inComponent('export const A = () => <Card className="Card wide" class="Card wide" />;'), []);
 });
 
 test("escape: ARIA states and references are tokens and ids", () => {
-  assert.deepEqual(inComponent('export const A = () => <div aria-hidden="true" aria-live="polite" aria-labelledby="Title heading" aria-current="Page" />;'), []);
+  assert.deepEqual(inComponent('export const A = () => <Tab aria-hidden="true" aria-live="polite" aria-labelledby="Title heading" aria-current="Page" />;'), []);
 });
 
-test("escape: what only the browser or React reads (key, rel, style, an SVG's geometry)", () => {
-  assert.deepEqual(inComponent('export const A = () => <a key="Home" rel="noopener noreferrer"><svg viewBox="0 0 20 20" preserveAspectRatio="xMidYMid meet"><path d="M3 4 L5 6" transform="rotate(45 10 10)" points="1 2" /></svg></a>;'), []);
+test("escape: what only the browser or React reads of a component's props (key, rel, how an SVG is fitted)", () => {
+  assert.deepEqual(inComponent('export const A = () => <Link key="Home page" rel="noopener noreferrer"><Svg preserveAspectRatio="xMidYMid meet" /></Link>;'), []);
 });
 
 test("escape: a product's own name is written the same in every language, alone", () => {

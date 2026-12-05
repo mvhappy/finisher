@@ -2,22 +2,18 @@
 // (I18N_LITERAL). What is refused is a message for people, not a string: a position is read only
 // when its value reaches a person.
 //
-// Read strictly (any letter or digit is a literal):
+// Read as it is shown (any letter or digit is a literal):
 // - JSX text and the strings a JSX expression renders;
-// - what is text by its name, as a JSX attribute, an object property or a parameter default
-//   (`{ label: "File" }`, `{ closeLabel = "Close" }`): `title`, `alt`, `placeholder`, `label`,
-//   `sublabel`, `tooltip`, `description`, a name ending in Label, Title, Text, Placeholder,
-//   Description or Tooltip, and ARIA's text attributes;
-// - text assigned to the page (`document.title = `, `x.textContent = `);
+// - what is text by its name (i18n/names.mjs) as an object property or a parameter default
+//   (`{ label: "File" }`, `{ closeLabel = "Close" }`), and text assigned to the page
+//   (`document.title = `, `x.textContent = `);
 // - the desktop app's menu, dialog and notification calls: the text options of Electron's
 //   `Menu.buildFromTemplate`, `new MenuItem`, `dialog.show*` and `new Notification`, and what is
 //   given to `showErrorBox`, `setToolTip` and `setTitle`.
-// Read as words (a capital and then small letters, or a space between two words): every other JSX
-// attribute, since the design system takes its text through props of any name (`play="Play"`).
-// Not read: `data-*`; class names; ARIA's states and references; `key`, `rel`, `style` and an
-// SVG's geometry; the arguments of a call, so a key given to `t` is never a literal; and a
-// product's own name standing alone (NAMES), which is written the same in every language.
-import { attributeMode, isTextName, reads } from "./names.mjs";
+// Read by its name and its element: a JSX attribute (the three tiers of i18n/names.mjs).
+// Not read: the arguments of a call, so a key given to `t` is never a literal; and a product's
+// own name standing alone, which is written the same in every language.
+import { attributeMode, isIntrinsic, nameMode, reads } from "./names.mjs";
 import { calleeName, nameOf, unwrap, walk } from "./source.mjs";
 
 /** Electron's calls that take text options, and the options that are text there and nowhere else. */
@@ -59,6 +55,16 @@ function* literalsIn(value, mode) {
   }
 }
 
+/** Whether the node under `above` is written in a component's prop, and not in a function there (a handler's payload is not the prop's). */
+function inComponentProp(above) {
+  for (let i = above.length - 1; i > 0; i--) {
+    const node = above[i];
+    if (node.type === "ArrowFunctionExpression" || node.type === "FunctionExpression") return false;
+    if (node.type === "JSXAttribute") return !isIntrinsic(above[i - 1].name);
+  }
+  return false;
+}
+
 const shown = (text) => JSON.stringify(text.trim().replace(/\s+/g, " "));
 const isElement = (node) => node?.type === "JSXElement" || node?.type === "JSXFragment";
 
@@ -78,36 +84,41 @@ export function literalFindings(ast) {
     const parent = above.at(-1);
     switch (node.type) {
       case "JSXText": {
-        if (!reads("strict", node.value)) break;
+        if (!reads("text", node.value)) break;
         const lead = node.value.slice(0, node.value.length - node.value.trimStart().length);
         out.push({ at: node.start + lead.length, line: node.loc.start.line + lead.split("\n").length - 1, rule: "I18N_LITERAL", what: `${shown(node.value)} in JSX text` });
         break;
       }
       case "JSXExpressionContainer":
-        if (isElement(parent)) literal(node.expression, "strict", "in a JSX expression");
+        if (isElement(parent)) literal(node.expression, "text", "in a JSX expression");
         break;
       case "JSXAttribute": {
         const name = nameOf(node.name);
-        const mode = attributeMode(name);
+        const mode = attributeMode(name, isIntrinsic(parent.name));
         if (mode !== undefined) literal(node.value, mode, `in the attribute ${name}`);
         break;
       }
       case "ObjectProperty": {
         const name = nameOf(node.key, node.computed);
-        if (name !== undefined && (isTextName(name) || (DESKTOP_TEXT.has(name) && above.some(isDesktopCall)))) literal(node.value, "strict", `in the property ${name}`);
+        if (name === undefined) break;
+        // In a desktop call every text name is shown as written: a button's label has no options.
+        const desktop = (DESKTOP_TEXT.has(name) || nameMode(name) !== undefined) && above.some(isDesktopCall);
+        const mode = desktop ? "text" : nameMode(name, inComponentProp(above));
+        if (mode !== undefined) literal(node.value, mode, `in the property ${name}`);
         break;
       }
       case "AssignmentExpression": {
         const left = unwrap(node.left);
         const name = left.type === "MemberExpression" ? nameOf(left.property, left.computed) : undefined;
-        if (name !== undefined && isTextName(name)) literal(node.right, "strict", `assigned to ${name}`);
+        const mode = name === undefined ? undefined : nameMode(name);
+        if (mode !== undefined) literal(node.right, mode, `assigned to ${name}`);
         break;
       }
       case "CallExpression":
       case "OptionalCallExpression":
       case "NewExpression": {
         const name = calleeName(node);
-        if (SHOWN_ARGUMENTS.has(name) || (node.type === "NewExpression" && name === "Notification")) for (const argument of node.arguments) literal(argument, "strict", `given to ${name}`);
+        if (SHOWN_ARGUMENTS.has(name) || (node.type === "NewExpression" && name === "Notification")) for (const argument of node.arguments) literal(argument, "text", `given to ${name}`);
         break;
       }
     }
