@@ -14,27 +14,19 @@
 use std::fs::File;
 use std::path::PathBuf;
 
-use fin_codecs::{FrameReader, ProbeResult};
+use fin_codecs::FrameReader;
 use fin_compositor::letterbox;
-use fin_container::Limits;
 use fin_media::export::fit::fit_inside;
 use fin_media::quality::{psnr_nv12, ssim_luma};
 use serde_json::json;
 
+use crate::decoders::Decoders;
 use crate::export::{grey, nv12_of};
 use crate::{fail, read_png};
 
 /// The export at `file`, opened for decoding (the software decoders, else this machine's).
 fn open_export(file: &str) -> FrameReader<File> {
-    let open = |caps: &ProbeResult| {
-        let f = File::open(file).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
-        FrameReader::open(f, &Limits::default(), caps)
-    };
-    match open(&ProbeResult::software_only()) {
-        Err(e) if e.code == "CODEC_UNAVAILABLE" => open(&fin_codecs::probe::backends()),
-        other => other,
-    }
-    .unwrap_or_else(|e| fail(&format!("{file}: {}", e.code)))
+    Decoders::Software.export(std::path::Path::new(file))
 }
 
 /// `--regions` (module docs).

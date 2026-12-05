@@ -14,6 +14,10 @@
 //! `media.render` job directory instead and compares every frame of the file it exported with
 //! the reference (T5; [`export`]).
 //!
+//! With a job directory, `--decoders platform` opens the originals and the export with this
+//! machine's decoders rather than the software ones (an iPhone's HEVC original, a platform AV1
+//! decoder; [`decoders`]).
+//!
 //! `reference_render --pairs <reference.png> <frame.png> […]` compares PNGs the reference drew
 //! elsewhere (`fin-workers media --replay <jobdir> --reference`, which draws every layer kind
 //! through the worker's own pictures; the e2e `layers` scenario, 6D Task 25) with frames:
@@ -29,22 +33,25 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
-use fin_codecs::{FrameReader, ProbeResult};
+use fin_codecs::FrameReader;
 use fin_compositor::{LayerIssue, SourceFrame, SourceProvider, compare, reference};
-use fin_container::Limits;
 use fin_core::eval::{Layer, eval_frame};
 use fin_media::jobs::{Bound, InputBinding, JobSnapshot, LookParams, RenderManifest};
 use fin_media::{Size, frame_at};
 use serde_json::{Value, json};
 
+mod decoders;
 mod export;
 mod pngs;
+
+use decoders::Decoders;
 
 /// Decoded pictures for the reference, read with the worker's `FrameReader` and `frame_at`.
 struct Decoded<'a> {
     manifest: &'a RenderManifest,
     /// The job directory's binding (`in/inputs.local.json`): where each input is here.
     binding: &'a InputBinding,
+    decoders: Decoders,
     readers: HashMap<String, FrameReader<File>>,
 }
 
@@ -74,7 +81,8 @@ impl SourceProvider for Decoded<'_> {
                     json!({ "asset": s.asset, "io": e.to_string() }),
                 )
             })?;
-            let reader = FrameReader::open(file, &Limits::default(), &ProbeResult::software_only())
+            let reader = (self.decoders)
+                .original(file, &format!("asset {}", s.asset))
                 .map_err(|e| issue(&e.code, json!({ "asset": s.asset })))?;
             self.readers.insert(s.asset.clone(), reader);
         }
@@ -88,14 +96,14 @@ impl SourceProvider for Decoded<'_> {
         let f = reader
             .frame(index)
             .map_err(|e| issue(&e.code, json!({ "asset": s.asset })))?;
+        let (colour, hdr) = decoders::colour_of(f, &video);
         Ok(SourceFrame {
             format: f.format,
             size: f.size,
             planes: [&f.planes[0].data, &f.planes[1].data, &f.planes[2].data],
             strides: [f.planes[0].stride, f.planes[1].stride, f.planes[2].stride],
-            // The container's tags (the fixtures' bitstream agrees with them), then spec §10.1's rule.
-            colour: video.colour.resolve_defaults(f.size.height),
-            hdr: video.hdr,
+            colour,
+            hdr,
             rotation: video.rotation,
             pixel_aspect: video.pixel_aspect,
             display: None,
@@ -106,7 +114,7 @@ impl SourceProvider for Decoded<'_> {
 pub(crate) fn fail(msg: &str) -> ! {
     eprintln!("reference_render: {msg}");
     eprintln!(
-        "usage: reference_render <jobdir> [--png <file>]… | <jobdir> --export <mp4> [--audio-out <file>] | --pairs <reference.png> <frame.png>… | --t5-pngs <mp4> <frame> <reference.png>… | --regions <mp4> <frame>:<x>,<y>,<w>,<h>…"
+        "usage: reference_render <jobdir> [--png <file>]… [--decoders software|platform] | <jobdir> --export <mp4> [--audio-out <file>] [--decoders software|platform] | --pairs <reference.png> <frame.png>… | --t5-pngs <mp4> <frame> <reference.png>… | --regions <mp4> <frame>:<x>,<y>,<w>,<h>…"
     );
     std::process::exit(2)
 }
@@ -190,6 +198,7 @@ fn main() {
     let mut dir = None;
     let mut pngs: Vec<PathBuf> = Vec::new();
     let (mut exported, mut audio_out): (Option<PathBuf>, Option<PathBuf>) = (None, None);
+    let mut decoders = Decoders::default();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -207,6 +216,7 @@ fn main() {
                         .into(),
                 )
             }
+            "--decoders" => decoders = Decoders::parse(args.next()),
             "--png" => pngs.push(
                 args.next()
                     .unwrap_or_else(|| fail("--png needs a file"))
@@ -221,7 +231,7 @@ fn main() {
         if !pngs.is_empty() {
             fail("--export and --png are two modes");
         }
-        return export::run(&dir, &file, audio_out.as_deref());
+        return export::run(&dir, &file, audio_out.as_deref(), decoders);
     }
     let params: LookParams = read_json(&dir.join("in/params.json"));
     let snapshot: JobSnapshot = read_json(&dir.join("in/snapshot.json"));
@@ -237,6 +247,7 @@ fn main() {
     let mut src = Decoded {
         manifest: &manifest,
         binding: &binding,
+        decoders,
         readers: HashMap::new(),
     };
     let mut frames = Vec::new();
