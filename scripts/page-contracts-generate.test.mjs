@@ -10,7 +10,7 @@ import { answerTypes, errorDetailsFile, keptAnswersFile, sharedError } from "../
 import { typeOf } from "../packages/contracts/scripts/page/emit-type.mjs";
 import { sliceDeclarations, sliceRules } from "../packages/contracts/scripts/page/rule-source.mjs";
 import { stored } from "../packages/contracts/src/generated/schemas.ts";
-import { EmptyObject, kept } from "../packages/contracts/src/kept.ts";
+import { EmptyObject, kept, KEPT_TYPED } from "../packages/contracts/src/kept.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 // effect is the contracts' dependency, not the root's: the same module the generator loads.
@@ -183,6 +183,22 @@ test("a type the codec gives a JSON form is written by that form", () => {
 test("a type with no wire form is refused where it stands", () => {
   refused(S.Struct({ at: S.Array(S.declare((u) => u instanceof URL)) }), "a declared type with no encoding at fixture.rpc payload.at[]");
   refused(S.Struct({ v: S.Json }), "a declared type with no encoding at fixture.rpc payload.v");
+});
+
+test("an enum, the object keyword and a member named by a symbol are refused", () => {
+  refused(S.Struct({ e: S.Enum({ A: "a" }) }), "Enum at fixture.rpc payload.e");
+  refused(S.Struct({ o: S.ObjectKeyword }), "ObjectKeyword at fixture.rpc payload.o");
+  // The codec itself refuses a symbol for a name, and its word is passed on.
+  refused(S.Struct({ [Symbol.for("k")]: S.String }), "a schema the JSON codec refuses (Objects property names must be strings) at fixture.rpc payload");
+});
+
+test("a bigint literal and a unique symbol are the text the codec sends, and refused in a kept value, which JSON would write itself", () => {
+  assert.equal(typeOf(S.Struct({ one: S.Literal(1n), mark: S.UniqueSymbol(Symbol.for("a")) })), lines("{", '  readonly one: "1";', '  readonly mark: "Symbol(a)";', "}"));
+  refused(S.Struct({ v: kept(S.Struct({ one: S.Literal(1n) })) }), "a bigint literal at fixture.rpc payload.v.one");
+  refused(S.Struct({ v: kept(S.Struct({ mark: S.UniqueSymbol(Symbol.for("a")) })) }), "UniqueSymbol at fixture.rpc payload.v.mark");
+  // `kept` refuses a symbol-named member itself; a check that carries the annotation by hand reaches the emitter's own refusal.
+  const byHand = S.Any.check(S.makeFilter(() => true, { [KEPT_TYPED]: S.Struct({ [Symbol.for("k")]: S.String }) }));
+  refused(S.Struct({ v: byHand }), "a member named by a symbol at fixture.rpc payload.v");
 });
 
 test("a recursive schema is refused, not followed for ever", () => {

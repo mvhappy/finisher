@@ -90,6 +90,7 @@ const RECEIVED = [
   { name: "a renamed optional key set to undefined", schema: S.Struct({ at: S.optional(S.String) }).pipe(S.encodeKeys({ at: "seenAt" })), value: { at: undefined }, carries: '{"seenAt":null}' },
   { name: "an answer of nothing (void)", schema: S.Void, value: undefined, carries: "null" },
   { name: "a bigint", schema: S.Struct({ n: S.BigInt }), value: { n: 12n }, carries: '{"n":"12"}' },
+  { name: "a bigint literal and a unique symbol", schema: S.Struct({ one: S.Literal(1n), mark: S.UniqueSymbol(Symbol.for("a")) }), value: { one: 1n, mark: Symbol.for("a") }, carries: '{"one":"1","mark":"Symbol(a)"}' },
   { name: "a date", schema: S.Struct({ at: S.Date }), value: { at: new Date(0) }, carries: '{"at":"1970-01-01T00:00:00.000Z"}' },
   { name: "any JSON (unknown)", schema: S.Struct({ v: S.Unknown }), value: { v: { a: [1, null] } }, carries: '{"v":{"a":[1,null]}}' },
   { name: "a stored record", schema: S.Struct({ r: stored("Op") }), value: { r: { type: "x" } }, carries: '{"r":{"type":"x"}}' },
