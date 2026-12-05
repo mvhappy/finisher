@@ -1,11 +1,12 @@
 // The TypeScript type of a schema's wire side, as text (sp9 plan Task 5): what the page sends and
 // receives is JSON, so a payload or an answer is typed by its schema's encoded side. A
 // transformation, renamed keys, a class and a brand all end in a plain encoded tree, and that tree
-// is what is written. A check narrows no type: the page gets types, never validators.
+// is what is written: the emitter reads the schema's own tree and follows each node's encoding to
+// its end (`wire`). A check narrows no type: the page gets types, never validators.
 //
 // One exception to "encoded": a value kept as stored (`kept`, src/kept.ts) is `Any` to the schema
 // and is typed by the schema its check holds, by that schema's own (type) side, for the value
-// passes through untouched and is checked against that side.
+// passes through untouched and is checked against that side. Under it no encoding is followed.
 //
 // A stored record (`stored("<Name>")`, src/generated/schemas.ts) says nothing of its shape either:
 // Rust validated it, and it is typed as the model type of that name, which its check's JSON
@@ -16,7 +17,6 @@
 //
 // What has no JSON form, or no finite text, is refused by name and place and never approximated:
 // PAGE_TYPE_UNSUPPORTED <what> at <where>.
-import { SchemaAST } from "effect";
 import { KEPT_TYPED } from "../../src/kept.ts";
 
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
@@ -29,6 +29,15 @@ function refuse(what, where) {
 const nest = (text) => text.replaceAll("\n", "\n  ");
 /** A union inside another type's position that binds tighter: in parentheses. */
 const grouped = (ast, text) => (ast._tag === "Union" && text.includes("|") ? `(${text})` : text);
+
+/** The node the wire carries for `ast`: the end of its encoding. Under a kept value (`options.kept`), `ast` itself. */
+function wire(ast, options) {
+  let end = ast;
+  if (!options.kept) while (end.encoding !== undefined) end = end.encoding.at(-1).to;
+  return end;
+}
+/** Whether the member or element `ast` types may be left out. */
+const optional = (ast, options) => wire(ast, options).context?.isOptional === true;
 
 /** The schema a kept value is checked against, when `ast` is one. */
 function keptTyped(ast) {
@@ -60,7 +69,7 @@ function objects(ast, where, options) {
   const members = ast.propertySignatures.map(({ name, type }) => {
     if (typeof name === "symbol") refuse("a member named by a symbol", where);
     const key = IDENTIFIER.test(String(name)) ? String(name) : JSON.stringify(String(name));
-    return `  readonly ${key}${type.context?.isOptional ? "?" : ""}: ${nest(emit(type, `${where}.${String(name)}`, options))};`;
+    return `  readonly ${key}${optional(type, options) ? "?" : ""}: ${nest(emit(type, `${where}.${String(name)}`, options))};`;
   });
   const parts = members.length > 0 ? [`{\n${members.join("\n")}\n}`] : [];
   for (const { parameter, type } of ast.indexSignatures) {
@@ -74,20 +83,22 @@ function arrays(ast, where, options) {
   if (ast.rest.length > 1) refuse("a tuple with elements after its rest", where);
   const rest = ast.rest.length === 1 ? emit(ast.rest[0], `${where}[]`, options) : undefined;
   if (ast.elements.length === 0) return `ReadonlyArray<${rest ?? "never"}>`;
-  const elements = ast.elements.map((e, i) => `${grouped(e, emit(e, `${where}[${i}]`, options))}${e.context?.isOptional ? "?" : ""}`);
+  const elements = ast.elements.map((e, i) => `${grouped(wire(e, options), emit(e, `${where}[${i}]`, options))}${optional(e, options) ? "?" : ""}`);
   if (rest !== undefined) elements.push(`...Array<${rest}>`);
   return `readonly [${elements.join(", ")}]`;
 }
 
 function union(ast, where, options) {
-  const members = [...new Set(ast.types.map((t, i) => grouped(t, emit(t, `${where}|${i}`, options))))];
+  const members = [...new Set(ast.types.map((t, i) => grouped(wire(t, options), emit(t, `${where}|${i}`, options))))];
   if (members.length === 0) return "never";
   if (members.length === 1) return members[0];
   return members.some((m) => m.includes("\n")) ? members.map((m) => `| ${nest(m)}`).join("\n") : members.join(" | ");
 }
 
-/** The type of an encoded tree. */
+/** The type of what the wire carries for `ast`. */
 function emit(ast, where, options) {
+  const end = wire(ast, options);
+  if (end !== ast) return emit(end, where, options);
   switch (ast._tag) {
     case "String":
       return "string";
@@ -105,7 +116,7 @@ function emit(ast, where, options) {
       return "unknown";
     case "Any": {
       const typed = keptTyped(ast);
-      return typed === undefined ? "unknown" : emit(SchemaAST.toType(typed.ast), where, options);
+      return typed === undefined ? "unknown" : emit(typed.ast, where, { ...options, kept: true });
     }
     case "Literal":
       if (typeof ast.literal === "bigint") refuse("a bigint literal", where);
@@ -133,5 +144,5 @@ export const CORE_TYPES = 'import type * as T from "@finisher/core-types";\n';
  * `modelTypes` are the names `@finisher/core-types` exports, which a stored record may be typed by.
  */
 export function typeOf(schema, where = "the schema", { modelTypes = new Set() } = {}) {
-  return emit(SchemaAST.toEncoded(schema.ast), where, { modelTypes });
+  return emit(schema.ast, where, { modelTypes, kept: false });
 }
