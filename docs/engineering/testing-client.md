@@ -18,8 +18,7 @@ and must fail when that behaviour is removed.
 
 ## Refused by the runner
 
-- a test without an assertion;
-- `.only`, on every machine;
+- a test without an assertion, and `.only` on every machine;
 - a console warning or error in a `.test.tsx`, React's `act` and key warnings included. A test
   whose point is the message expects it: `vi.spyOn(console, "error").mockImplementation(() => {})`;
 - a test that depends on what another left: a replaced method, a stubbed global and a stubbed
@@ -28,19 +27,20 @@ and must fail when that behaviour is removed.
 ## Refused in review
 
 - a test that only asserts a double received what the test gave it;
-- a snapshot of a rendered tree or a large object;
-- a test of a library or of the type system;
+- a snapshot of a rendered tree or a large object, or a test of a library or of the type system;
 - an assertion on class names, DOM structure or private state where a role or an output exists;
-- an assertion inside a condition;
-- a `.skip` without an issue;
+- an assertion inside a condition, or a `.skip` without an issue;
 - a method in shipped code that only tests call;
 - a double of the repository's own module where the real one is cheap.
 
 ## Doubles and data
 
 Doubles sit at the boundary only: the wire, the desktop bridge, the clock. Test data comes from
-builders in the package's `test/support`. No wall-clock waits (`scripts/check-test-waits.mjs`):
-use fake timers or an injected clock.
+builders in the package's `test/support`.
+No wall-clock waits (`scripts/check-test-waits.mjs`): use fake timers or an injected clock. In a
+`.tsx` file the gate also counts Testing Library's `waitFor`, `findBy*`, `findAllBy*` and
+`waitForElementToBeRemoved` (a real-time deadline). Render, then flush with `act` and fake
+timers, or await the promise the code under test returns; query with `getBy*` and `queryBy*`.
 
 ## Commands
 
