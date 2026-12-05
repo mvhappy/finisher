@@ -10,7 +10,7 @@
 - #1114 fixed in branch (merge 3628ca384): AudioToolbox AAC decode depends on caller stack phase; each decoder now runs on its own thread (toolbox_thread.rs); the earlier "UAF fix" reverted (wrong). Close #1114 after landing, citing the land merge.
 - mixDigest pinned for Linux x86_64, macOS arm64, Windows x64 (be5be01e9).
 - Running: t3code child "e child: #823 row 1 Linux" (unit e823-row1b, split per stage, nextest; queued in heavy since 00:56 CET; scratch branch e-823-row1-linux, delete after). One failure so far to triage: lease_store_branch::review_fixes::a_server_writing_only_a_side_branch_still_compacts_it. Post its table on #823.
-- Linux row 2 done (23085): iGPU 1.04x vs >= 1.5x, profiled (CPU/GPU serialized per frame), spec §14 note added; owner question 23086 (rec: hold v1, fix via Task 36 + render-thread pipelining, re-measure on the iGPU host). e-gpu-pci-row (narrow sandbox fix) lands first: gates running on pc-worker.
+- Linux row 2 done (23085): iGPU 1.04x vs >= 1.5x, profiled (CPU/GPU serialized per frame), spec §14 note added; owner question 23086 (rec: hold v1, fix via Task 36 + render-thread pipelining, re-measure on the iGPU host). e-gpu-pci-row (narrow sandbox fix) lands first: pc-worker child submits it to land from there (presubmit = full gates) and waits.
 - Linux row 6 done (23092): Mac and Windows av1-web decode on Linux, 0 below T5; H.264 n/a on Linux by design. Row 6 complete.
 
 ## Next step
