@@ -26,25 +26,33 @@ export function canonicalLocale(tag: string): string | null {
  */
 const LANGUAGE_PARENT: Readonly<Record<string, string>> = { nb: "no", nn: "no", no: "nb" };
 
+/** The script a tag is most likely written in (`zh` is `Hans`, `zh-TW` is `Hant`), where the platform knows one. */
+const likelyScript = (tag: string): string | undefined => new Intl.Locale(tag).maximize().script;
+
 /**
  * A canonical locale and the catalogues it can read, nearest first. Beside the shorter tags it
- * names the forms with the likely script, so `zh-TW` reads `zh-Hant` before `zh`:
- * `zh-TW`, `zh-Hant-TW`, `zh-Hant`, `zh`. Extensions (`-u-…`) and private use (`-x-…`) are not
+ * names the forms with the likely script, so `zh-TW` reads `zh-Hant`: `zh-TW`, `zh-Hant-TW`,
+ * `zh-Hant`. It never crosses scripts: a catalogue named by a language alone is in that
+ * language's likely script, so it is read only by a locale of that script (`zh-CN`, `zh-Hans-CN`,
+ * `zh-Hans`, `zh`), and a Traditional reader is not shown Simplified text. Regional parents
+ * (`es-419` for `es-MX`) are not followed. Extensions (`-u-…`) and private use (`-x-…`) are not
  * part of a catalogue's name.
  */
 function parents(locale: string): string[] {
   const { language, region, script, baseName } = new Intl.Locale(locale);
   const parts = baseName.split("-");
   const shorter = parts.map((_, i) => parts.slice(0, parts.length - i).join("-"));
-  const likely = script ?? new Intl.Locale(baseName).maximize().script;
+  const likely = script ?? likelyScript(baseName);
   const scripted = likely === undefined ? [] : [...(region === undefined ? [] : [`${language}-${likely}-${region}`]), `${language}-${likely}`];
-  const all = [baseName, ...scripted, ...shorter];
-  const regional = (tag: string): boolean => region !== undefined && tag.split("-").includes(region);
   const macro = LANGUAGE_PARENT[language];
-  return [...new Set([...all.filter(regional), ...all.filter((tag) => !regional(tag)), ...(macro === undefined ? [] : [macro])])];
+  const bare = [language, ...(macro === undefined ? [] : [macro])];
+  const sameScript = (tag: string): boolean => !bare.includes(tag) || likelyScript(tag) === likely;
+  const all = [baseName, ...scripted, ...shorter, ...bare].filter(sameScript);
+  const regional = (tag: string): boolean => region !== undefined && tag.split("-").includes(region);
+  return [...new Set([...all.filter(regional), ...all.filter((tag) => !regional(tag))])];
 }
 
-/** Where a message is looked for, in order: the locale, its parents, then the source language (`pt-BR`, …, `pt`, `en`). */
+/** Where a message is looked for, in order: the locale, its parents, then the source language (`pt-BR`, …, `pt`, `en`; `zh-TW`, …, `zh-Hant`, `en`). */
 export function fallbackChain(locale: string, source: string): string[] {
   return [...new Set([...parents(canonicalLocale(locale) ?? source), source])];
 }

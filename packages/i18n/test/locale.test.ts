@@ -5,7 +5,6 @@ import { fixtureI18n } from "./support/i18n.ts";
 test("fallback_chain_pt_br_to_pt_to_en", async () => {
   // The forms that name the likely script sit between the region and the bare language.
   expect(fallbackChain("pt-BR", "en")).toEqual(["pt-BR", "pt-Latn-BR", "pt-Latn", "pt", "en"]);
-  expect(fallbackChain("zh-Hant-TW", "en")).toEqual(["zh-Hant-TW", "zh-Hant", "zh", "en"]);
   expect(fallbackChain("en-GB", "en")).toEqual(["en-GB", "en-Latn-GB", "en-Latn", "en"]);
 
   // Each key comes from the nearest language that has it: pt-BR, then pt, then English.
@@ -16,11 +15,26 @@ test("fallback_chain_pt_br_to_pt_to_en", async () => {
   expect(i18n.t("clips.count", { count: 2 })).toBe("2 clips");
 });
 
-test("a region implies its script: Taiwan reads the Traditional catalogue before the bare one", () => {
-  expect(fallbackChain("zh-TW", "en")).toEqual(["zh-TW", "zh-Hant-TW", "zh-Hant", "zh", "en"]);
+test("a region implies its script: Taiwan reads the Traditional catalogue", () => {
   expect(resolveLocale(["zh-TW"], ["en", "zh-Hant"], "en")).toBe("zh-TW");
   expect(resolveLocale(["zh-CN"], ["en", "zh-Hans", "zh-Hant"], "en")).toBe("zh-CN");
   expect(fallbackChain("zh-CN", "en")).not.toContain("zh-Hant");
+});
+
+test("the chain never crosses scripts: a Traditional reader is not shown the Simplified catalogue", () => {
+  // `zh.json` is Simplified, the language's likely script; without a Traditional catalogue, English is shown.
+  expect(resolveLocale(["zh-TW"], ["en", "zh"], "en")).toBe("en");
+  expect(fallbackChain("zh-TW", "en")).toEqual(["zh-TW", "zh-Hant-TW", "zh-Hant", "en"]);
+  expect(fallbackChain("zh-Hant-HK", "en")).toEqual(["zh-Hant-HK", "zh-Hant", "en"]);
+  // The same for any language written in two scripts: Serbian is Cyrillic unless the tag says Latin.
+  expect(resolveLocale(["sr-Latn-RS"], ["en", "sr"], "en")).toBe("en");
+  expect(resolveLocale(["sr-Latn-RS"], ["en", "sr", "sr-Latn"], "en")).toBe("sr-Latn-RS");
+});
+
+test("the bare language is read where the script is its own: mainland Chinese reads zh.json", () => {
+  expect(fallbackChain("zh-CN", "en")).toEqual(["zh-CN", "zh-Hans-CN", "zh-Hans", "zh", "en"]);
+  expect(resolveLocale(["zh-CN"], ["en", "zh"], "en")).toBe("zh-CN");
+  expect(resolveLocale(["sr-RS"], ["en", "sr"], "en")).toBe("sr-RS");
 });
 
 test("a language of a macrolanguage falls to it: Bokmål and Nynorsk read the Norwegian catalogue", () => {

@@ -44,7 +44,14 @@ formatters(locale).timecode(frames, fps); // the same in every locale
 ```
 
 A message is looked for in the shown locale, the forms of it with its likely script, its shorter
-tags, then English (`zh-TW`, `zh-Hant-TW`, `zh-Hant`, `zh`, `en`). Plugin catalogues are set with
+tags, then English (`pt-BR`, `pt-Latn-BR`, `pt-Latn`, `pt`, `en`). The chain never crosses scripts:
+a file named by a language alone is in that language's likely script, so `zh.json` is Simplified
+and is read by `zh-CN` but not by `zh-TW`, whose chain is `zh-TW`, `zh-Hant-TW`, `zh-Hant`, `en`.
+
+Known limit: catalogues are found by language, script and region subtags; CLDR's regional parents
+are not followed, so `es-MX` does not read `es-419.json` and `en-AU` does not read `en-001.json`.
+
+Plugin catalogues are set with
 `setPluginCatalogues({ [namespace]: { sourceLocale, locales } })` (null takes one away) and read
 with `tPlugin`: the chain ends at the plugin's source language.
 
