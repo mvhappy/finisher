@@ -18,14 +18,19 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+mod parts;
+
+pub use parts::{own_part, split_timeline, split_track};
+
 use crate::error::CoreError;
 use crate::model::{
-    Asset, Bin, CaptionStyle, Fonts, Item, Marker, Project, Resolution, Timeline, Track, TrackKind,
-    Transition, is_false, is_zero,
+    Asset, Bin, CaptionStyle, Fonts, Item, Marker, Project, Resolution, TrackKind, Transition,
+    is_false, is_zero,
 };
 use crate::record::{Record, RecordKind};
 use crate::time::Rational;
 use crate::tx::CommittedTx;
+use parts::{join_timeline, join_track};
 
 /// The kinds of entity a patch upserts or removes, in the order a patch lists them.
 #[derive(
@@ -281,33 +286,6 @@ pub struct Flat {
     pub entities: BTreeMap<(PatchKind, String), Upsert>,
 }
 
-/// `project`'s own part: what [`flatten`] keeps of it beside the entities.
-pub fn own_part(project: &Project) -> PatchProject {
-    let Project {
-        id,
-        name,
-        schema_version,
-        rate,
-        timelines,
-        bins: _,
-        assets: _,
-        styles: _,
-        fonts,
-        #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
-        skew_probe,
-    } = project;
-    PatchProject {
-        id: id.clone(),
-        name: name.clone(),
-        schema_version: *schema_version,
-        rate: *rate,
-        timelines: timelines.iter().map(|t| t.id.clone()).collect(),
-        fonts: fonts.clone(),
-        #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
-        skew_probe: *skew_probe,
-    }
-}
-
 /// `project` in its flat form.
 pub fn flatten(project: &Project) -> Flat {
     // `own_part` names every field of the project, so a new one does not compile until it is placed.
@@ -505,95 +483,4 @@ fn invalid(kind: PatchKind, id: &str, reason: &str) -> CoreError {
     )
     .with_details(json!({ "kind": kind, "id": id, "reason": reason }))
     .with_fix("read `snapshot.get` and subscribe again from its rev")
-}
-
-// The splits and joins destructure every field, so a field added to the model does not compile
-// here until the patch carries it.
-
-/// `track` as its upsert holds it: its own fields, and its items by id.
-pub fn split_track(track: &Track) -> (PatchTrack, Vec<String>) {
-    let Track {
-        id,
-        kind,
-        name,
-        mute,
-        solo,
-        lock,
-        gain,
-        items,
-        transitions,
-    } = track;
-    let value = PatchTrack {
-        id: id.clone(),
-        kind: *kind,
-        name: name.clone(),
-        mute: *mute,
-        solo: *solo,
-        lock: *lock,
-        gain: *gain,
-        transitions: transitions.clone(),
-    };
-    (value, items.iter().map(|i| i.id.clone()).collect())
-}
-
-fn join_track(value: &PatchTrack, items: Vec<Item>) -> Track {
-    let PatchTrack {
-        id,
-        kind,
-        name,
-        mute,
-        solo,
-        lock,
-        gain,
-        transitions,
-    } = value;
-    Track {
-        id: id.clone(),
-        kind: *kind,
-        name: name.clone(),
-        mute: *mute,
-        solo: *solo,
-        lock: *lock,
-        gain: *gain,
-        items,
-        transitions: transitions.clone(),
-    }
-}
-
-/// `timeline` as its upsert holds it: its own fields, and its tracks by id.
-pub fn split_timeline(timeline: &Timeline) -> (PatchTimeline, Vec<String>) {
-    let Timeline {
-        id,
-        name,
-        rate,
-        resolution,
-        markers,
-        tracks,
-    } = timeline;
-    let value = PatchTimeline {
-        id: id.clone(),
-        name: name.clone(),
-        rate: *rate,
-        resolution: *resolution,
-        markers: markers.clone(),
-    };
-    (value, tracks.iter().map(|t| t.id.clone()).collect())
-}
-
-fn join_timeline(value: &PatchTimeline, tracks: Vec<Track>) -> Timeline {
-    let PatchTimeline {
-        id,
-        name,
-        rate,
-        resolution,
-        markers,
-    } = value;
-    Timeline {
-        id: id.clone(),
-        name: name.clone(),
-        rate: *rate,
-        resolution: *resolution,
-        markers: markers.clone(),
-        tracks,
-    }
 }
