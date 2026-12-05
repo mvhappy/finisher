@@ -12,6 +12,9 @@ import { auditDetailsValid, type FinError, type Principal, SCOPES } from "@finis
 import type { ProfileContribution, SettingContribution } from "@finisher/core-types";
 import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { PolicyRule } from "../src/chain/policy.ts";
+import type { Audit, AuditInput } from "../src/control/audit.ts";
+import type { ControlStore } from "../src/control/db.ts";
 
 // `settings-write.ts` reaches the native module through `config.ts`; nothing here calls into it.
 // `kindNames` is read when `diagnostics.ts` loads (the prompt reader and `remember` reach it).
@@ -28,6 +31,12 @@ const { LayerSources } = await import("../src/customise/sources.ts");
 const { CustomiseStore } = await import("../src/customise/store.ts");
 const { LayerWriter } = await import("../src/customise/write.ts");
 const { patchSection } = await import("../src/settings-write.ts");
+const { DeviceStore } = await import("../src/auth/devices.ts");
+const { chainOf } = await import("../src/chain/chain.ts");
+const { openControlStore } = await import("../src/control/db.ts");
+const { rpcHandlers } = await import("../src/customise/rpc.ts");
+const { finError } = await import("../src/errors.ts");
+const { chainHarness } = await import("./support/chain-harness.ts");
 
 const P = "01aaaaaaaaaaaaaaaaaaaaaaaa";
 const Q = "01bbbbbbbbbbbbbbbbbbbbbbbb";
@@ -1166,12 +1175,13 @@ describe("customise RPCs: fourth-review fixes", () => {
 
 // Personal keys (sub-project 9 Task 46, plan decision P6): a person's own device writes the keys
 // the kernel table marks personal without `settings.admin`, and nobody else gains anything. Each
-// call runs the chain's real resolution and authorization, then the wired handler.
+// call goes through the whole chain (`withChain`: resolution, authorization, the policy stage, the
+// denial audit) to the handler as the server wires it (`customise/rpc.ts`), over real layer files.
 describe("customise.set: personal keys", () => {
   /** Every scope there is but the one the rule waives. */
   const NO_ADMIN = SCOPES.filter((s) => s !== "settings.admin");
   const as = (kind: string, over: Record<string, unknown> = {}) => ({ kind, id: "x1", human: false, scopes: NO_ADMIN, projects: "*", branches: "*", ...over }) as unknown as Principal;
-  const device = (over: Record<string, unknown> = {}) => as("device", { human: true, subject: "owner", ...over });
+  const SESSION = { session: "01eeeeeeeeeeeeeeeeeeeeeeee" };
   const ARRANGEMENTS = { Edit: { zones: { left: [{ tabs: ["@finisher/ui-defaults:media", "@acme/brand:looks"], active: 0, size: 0.3 }] } } };
   const MAX = 32 * 1024;
   /** A document of exactly `bytes` bytes as the cap counts them: JSON indented by two spaces. */
@@ -1179,44 +1189,62 @@ describe("customise.set: personal keys", () => {
   const settings = () => join(sd, "settings.json");
   const userValues = () => (readJson(settings()).customise as { values?: Record<string, unknown> } | undefined)?.values;
 
-  /** `origin`: where the caller's peer process comes from (`Connections.agentOriginOf`); none for a person's own. */
-  async function chainedSet(h: ReturnType<typeof harness>, who: Principal, payload: SetArgs, origin?: { session: string }) {
-    const { ruleOf } = await import("@finisher/contracts");
-    const { resolve } = await import("../src/chain/resolve.ts");
-    const { authorize } = await import("../src/chain/authorize.ts");
-    const { rpcHandlers } = await import("../src/customise/rpc.ts");
-    const deps = { isOpen: () => false, dirOf: () => undefined, indexedDirOf: () => undefined, resolveBranch: () => Effect.succeed("b"), branches: () => Effect.succeed([]), allowedRoots: () => Effect.succeed([projects]) };
-    const handlers = rpcHandlers({ customise: { sources: h.sources, writer: h.writer }, guard: (_t: string, e: unknown) => e, principalOf: (o: object) => (o as { principal: Principal }).principal, audit: { append: (x: { kind: string; outcome: string; details?: unknown }) => void rows.push({ kind: x.kind, outcome: x.outcome, details: (x.details ?? {}) as Record<string, unknown> }) } } as never);
-    const peer = () => origin;
-    return Effect.gen(function* () {
-      const r = yield* resolve(ruleOf("customise.set"), payload, deps);
-      yield* authorize("customise.set", who, payload, r, deps, {}, peer);
-      return yield* (handlers["customise.set"] as (p: unknown, o: unknown) => Effect.Effect<unknown, FinError>)(payload, { guard: {}, principal: who, origin: peer, facts: r.facts });
-    });
+  let control: ControlStore;
+  /** A paired device as the server mints it (`DeviceStore.principalOf`: the principal a proved device's connection carries). */
+  let paired: Principal;
+  beforeEach(() => {
+    control = openControlStore(sd, { serverId: "sid-1", checkpoint: false });
+    paired = new DeviceStore(control, { append() {} } as unknown as Audit).principalOf({ id: "01dddddddddddddddddddddddd" });
+  });
+  afterEach(() => control.close());
+  /** The minted device with its scopes narrowed: no device lacks `settings.admin` today, so the test makes one. */
+  const device = (over: Partial<Principal> = {}): Principal => ({ ...paired, scopes: NO_ADMIN, ...over });
+
+  /** The chain in front of the wired handler; client 1 is `who`. `origin`: its peer process is an agent session's. */
+  function chained(who: Principal, over: { origin?: { session: string }; policies?: ReadonlyArray<PolicyRule> } = {}) {
+    const h = harness();
+    const deps = { isOpen: () => false, dirOf: () => undefined, indexedDirOf: (id: string) => (id === P || id === Q ? join(projects, id) : undefined), resolveBranch: () => Effect.succeed("b"), branches: () => Effect.succeed([]), allowedRoots: () => Effect.succeed([projects]) };
+    const c = chainHarness({ 1: who }, { projects: deps, ...(over.policies === undefined ? {} : { policies: over.policies }) }, ({ audit }) =>
+      rpcHandlers({ customise: { sources: h.sources, writer: h.writer }, guard: (_t: string, e: unknown) => e, principalOf: (o: object) => chainOf(o)!.principal, audit } as never),
+    );
+    if (over.origin !== undefined) {
+      const origin = over.origin;
+      c.connections.get(1)!.peer = { pid: 4242 };
+      c.connections.useLineage({ match: () => ({ ...origin, pid: 4242, start: null }) as never, lives: () => true });
+    }
+    const exit = (payload: SetArgs) => c.call(1, "customise.set", payload);
+    return {
+      h,
+      audited: c.audited,
+      /** The answer of a call that went through. */
+      set: async (payload: SetArgs) => Effect.runPromise(await exit(payload)),
+      /** The refusal of a call that did not. */
+      refused: async (payload: SetArgs) => Effect.runPromise(Effect.flip(await exit(payload))),
+    };
   }
+  const kinds = (c: { audited: ReadonlyArray<AuditInput> }) => c.audited.map((a) => a.kind);
 
   test("personal_key_is_written_by_a_persons_device_without_settings_admin", async () => {
-    const h = harness();
-    const got = await run(await chainedSet(h, device(), { layer: "user", key: "ui.arrangements", value: ARRANGEMENTS }));
-    expect(got).toEqual({ layer: "user", key: "ui.arrangements" });
+    const c = chained(device());
+    expect(await c.set({ layer: "user", key: "ui.arrangements", value: ARRANGEMENTS })).toEqual({ layer: "user", key: "ui.arrangements" });
     expect(userValues()).toEqual({ "ui.arrangements": ARRANGEMENTS });
   });
 
   describe("personal_key_is_never_project_settable_and_never_written_by_an_agent_or_plugin", () => {
     test.each([
-      ["an agent session", as("agent", { projects: [P] }), undefined, "HUMAN_ONLY"],
-      ["an MCP client", as("mcp", { projects: [P] }), undefined, "HUMAN_ONLY"],
-      ["a plugin", as("plugin"), undefined, "HUMAN_ONLY"],
-      ["the local CLI, which an agent can run", as("local", { subject: "owner" }), undefined, "HUMAN_ONLY"],
-      ["a device's key used from an agent's process", device(), { session: "01eeeeeeeeeeeeeeeeeeeeeeee" }, "HUMAN_ONLY"],
-      ["a console, which is no device", as("console", { human: true, subject: "owner" }), undefined, "SCOPE_DENIED"],
-      ["a device that is no person's", device({ subject: undefined }), undefined, "SCOPE_DENIED"],
+      ["an agent session", () => as("agent", { projects: [P] }), undefined, "HUMAN_ONLY"],
+      ["an MCP client", () => as("mcp", { projects: [P] }), undefined, "HUMAN_ONLY"],
+      ["a plugin", () => as("plugin"), undefined, "HUMAN_ONLY"],
+      ["the local CLI, which an agent can run", () => as("local", { subject: "owner" }), undefined, "HUMAN_ONLY"],
+      ["a device's key used from an agent's process", () => device(), SESSION, "HUMAN_ONLY"],
+      ["a console, which is no device", () => as("console", { human: true, subject: "owner" }), undefined, "SCOPE_DENIED"],
+      ["a device that is no person's", () => device({ subject: undefined }), undefined, "SCOPE_DENIED"],
     ] as const)("%s is refused, whatever else it holds", async (_name, who, origin, code) => {
-      const h = harness();
-      const e = await fail(await chainedSet(h, who, { layer: "user", key: "ui.locale", value: "de" }, origin));
+      const c = chained(who(), origin === undefined ? {} : { origin });
+      const e = await c.refused({ layer: "user", key: "ui.locale", value: "de" });
       expect(e.code).toBe(code);
       expect(existsSync(settings())).toBe(false);
-      expect(rows).toEqual([]);
+      expect(kinds(c)).toEqual(["auth.denied"]);
     });
 
     test("no project layer takes one, from a person with settings.admin either", async () => {
@@ -1234,83 +1262,107 @@ describe("customise.set: personal keys", () => {
   });
 
   test("non_personal_keys_keep_settings_admin", async () => {
-    const h = harness();
-    const e = await fail(await chainedSet(h, device(), { layer: "user", key: "ui.theme", value: "@acme/brand:night" }));
+    const c = chained(device());
+    const e = await c.refused({ layer: "user", key: "ui.theme", value: "@acme/brand:night" });
     expect([e.code, (e.details as { scopes?: string[] }).scopes]).toEqual(["SCOPE_DENIED", ["settings.admin"]]);
     expect(existsSync(settings())).toBe(false);
-    expect(rows).toEqual([]);
+    expect(kinds(c)).toEqual(["auth.denied"]);
   });
 
   test("a_personal_key_outside_the_user_layer_keeps_settings_admin", async () => {
-    const h = harness();
+    const c = chained(device());
     for (const layer of ["server", "local", "project"] as const) {
-      const e = await fail(await chainedSet(h, device(), { layer, ...(layer === "server" ? {} : { projectId: P }), key: "ui.locale", value: "de" }));
+      const e = await c.refused({ layer, ...(layer === "server" ? {} : { projectId: P }), key: "ui.locale", value: "de" });
       expect([e.code, (e.details as { scopes?: string[] }).scopes], layer).toEqual(["SCOPE_DENIED", ["settings.admin"]]);
     }
   });
 
+  test("a_waived_call_still_meets_the_policy_stage", async () => {
+    const asked: string[] = [];
+    const policy: PolicyRule = (input) => {
+      asked.push(`${input.tag} ${input.principal.kind}:${input.principal.id}`);
+      return Effect.succeed({ deny: finError("RULE_DENIED", "a rule of this server forbids it", { rule: "test" }) });
+    };
+    const c = chained(device(), { policies: [policy] });
+    const e = await c.refused({ layer: "user", key: "ui.locale", value: "de" });
+    expect(e.code).toBe("RULE_DENIED");
+    expect(asked).toEqual([`customise.set device:${paired.id}`]);
+    expect(existsSync(settings())).toBe(false);
+    // The chain's own denial row, as for any other refused call: who, the rule that refused, never the payload.
+    expect(c.audited).toEqual([{ kind: "auth.denied", principal: { kind: "device", id: paired.id }, outcome: "denied", code: "RULE_DENIED", details: { rpc: "customise.set", transport: "socket", rule: "commandRules" } }]);
+  });
+
+  test("a_waived_call_still_meets_reach", async () => {
+    // The waiver takes `settings.admin` off the list and nothing else: a project the device does not reach is still refused.
+    const payload = { layer: "user", projectId: P, key: "ui.locale", value: "de" } as const;
+    const c = chained(device({ projects: [Q] }));
+    const e = await c.refused(payload);
+    expect(e.code).toBe("PROJECT_NOT_FOUND");
+    expect(c.audited.map((a) => [a.kind, (a.details as { rule?: string }).rule])).toEqual([["auth.denied", "reach"]]);
+    // In reach, the same call gets as far as the handler, which refuses a project named for the `user` layer.
+    const inReach = await chained(device({ projects: [P] })).refused(payload);
+    expect([inReach.code, inReach.details]).toEqual(["INVALID_REQUEST", { field: "projectId", reason: "notForLayer" }]);
+    expect(existsSync(settings())).toBe(false);
+  });
+
   test("oversize_value_is_refused_with_its_code", async () => {
-    const h = harness();
-    const e = await fail(await chainedSet(h, device(), { layer: "user", key: "ui.arrangements", value: sized(MAX + 1) }));
+    const c = chained(device());
+    const e = await c.refused({ layer: "user", key: "ui.arrangements", value: sized(MAX + 1) });
     expect([e.code, e.details]).toEqual(["CUSTOMISE_VALUE_TOO_LARGE", { key: "ui.arrangements", max: MAX, size: MAX + 1 }]);
     expect(existsSync(settings())).toBe(false);
-    expect(rows).toEqual([]);
+    expect(c.audited).toEqual([]);
   });
 
   test("the_cap_counts_bytes_not_characters", async () => {
-    const h = harness();
     // Half the cap in characters, two bytes each.
-    const value = { pad: "\u00e9".repeat(MAX / 2) };
+    const value = { pad: "é".repeat(MAX / 2) };
     const text = JSON.stringify(value, null, 2);
     expect(text.length).toBeLessThan(MAX);
-    const e = await fail(await chainedSet(h, device(), { layer: "user", key: "ui.arrangements", value }));
+    const e = await chained(device()).refused({ layer: "user", key: "ui.arrangements", value });
     expect([e.code, (e.details as { size?: number }).size]).toEqual(["CUSTOMISE_VALUE_TOO_LARGE", Buffer.byteLength(text)]);
   });
 
   test("the_cap_counts_the_value_as_the_file_holds_it", async () => {
-    const h = harness();
     // Under the cap as compact JSON, over it once indented: what it would take of the shared file.
     const value = { list: Array.from({ length: 6000 }, () => 1) };
     expect(Buffer.byteLength(JSON.stringify(value))).toBeLessThan(MAX);
-    const e = await fail(await chainedSet(h, device(), { layer: "user", key: "ui.arrangements", value }));
+    const e = await chained(device()).refused({ layer: "user", key: "ui.arrangements", value });
     expect([e.code, e.details]).toEqual(["CUSTOMISE_VALUE_TOO_LARGE", { key: "ui.arrangements", max: MAX, size: Buffer.byteLength(JSON.stringify(value, null, 2)) }]);
     expect(existsSync(settings())).toBe(false);
   });
 
   test("personal_key_holds_an_inline_value_within_the_size_cap", async () => {
-    const h = harness();
+    const c = chained(device());
     const value = sized(MAX);
-    await run(await chainedSet(h, device(), { layer: "user", key: "ui.arrangements", value }));
+    await c.set({ layer: "user", key: "ui.arrangements", value });
     expect(userValues()).toEqual({ "ui.arrangements": value });
     // It reads back whole, as it was sent: the server keeps the document and reads nothing into it.
-    const got = await run(h.h["customise.get"]({ keys: ["ui.arrangements"] }, person));
+    const got = await run(c.h.h["customise.get"]({ keys: ["ui.arrangements"] }, person));
     expect(got.values).toEqual([{ key: "ui.arrangements", valueJson: JSON.stringify(value), layer: "user", overrides: [] }]);
   });
 
   test("locale_is_a_well_formed_tag_or_unset", async () => {
-    const h = harness();
-    await run(await chainedSet(h, device(), { layer: "user", key: "ui.locale", value: "pt-BR" }));
+    const c = chained(device());
+    await c.set({ layer: "user", key: "ui.locale", value: "pt-BR" });
     expect(userValues()).toEqual({ "ui.locale": "pt-BR" });
-    const e = await fail(await chainedSet(h, device(), { layer: "user", key: "ui.locale", value: "Portuguese (Brazil)" }));
+    const e = await c.refused({ layer: "user", key: "ui.locale", value: "Portuguese (Brazil)" });
     expect([e.code, e.details]).toEqual(["INVALID_REQUEST", { field: "value", reason: "invalidValue", key: "ui.locale" }]);
     // Unset: the client follows the system.
-    expect(await run(await chainedSet(h, device(), { layer: "user", key: "ui.locale", value: null }))).toEqual({ layer: "user", key: "ui.locale", removed: true });
+    expect(await c.set({ layer: "user", key: "ui.locale", value: null })).toEqual({ layer: "user", key: "ui.locale", removed: true });
     expect(userValues() ?? {}).toEqual({});
   });
 
-  test("a_personal_write_is_audited_without_its_value", async () => {
-    const h = harness();
-    const who = device();
-    await run(await chainedSet(h, who, { layer: "user", key: "ui.locale", value: "pt-BR" }));
-    expect(rows).toEqual([{ kind: "customise.set", outcome: "ok", details: { rpc: "customise.set", layer: "user", key: "ui.locale" } }]);
+  test("a_personal_write_is_audited_with_who_and_which_key_and_never_the_value", async () => {
+    const c = chained(device());
+    await c.set({ layer: "user", key: "ui.locale", value: "pt-BR" });
+    expect(c.audited).toEqual([{ kind: "customise.set", principal: { kind: "device", id: paired.id }, outcome: "ok", details: { rpc: "customise.set", layer: "user", key: "ui.locale" } }]);
   });
 
   test("a_personal_value_reads_back_to_a_person_and_never_to_an_agent", async () => {
-    const h = harness();
-    await run(await chainedSet(h, device(), { layer: "user", key: "ui.locale", value: "pt-BR" }));
-    const mine = await run(h.h["customise.get"]({ keys: ["ui.locale"] }, person));
+    const c = chained(device());
+    await c.set({ layer: "user", key: "ui.locale", value: "pt-BR" });
+    const mine = await run(c.h.h["customise.get"]({ keys: ["ui.locale"] }, person));
     expect(mine.values).toEqual([{ key: "ui.locale", valueJson: '"pt-BR"', layer: "user", overrides: [] }]);
-    expect((await run(h.h["customise.get"]({ projectId: P, keys: ["ui.locale"] }, agent))).values).toEqual([]);
+    expect((await run(c.h.h["customise.get"]({ projectId: P, keys: ["ui.locale"] }, agent))).values).toEqual([]);
   });
 });
-
