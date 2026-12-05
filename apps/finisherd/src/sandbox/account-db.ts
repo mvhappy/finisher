@@ -6,6 +6,7 @@
 // Whatever cannot be established is not exclusive: the check then refuses group write.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { keptAnswers, MEMBERSHIP_KEEP_MS } from "./kept-answers.ts";
 
 /** What the check reads of the account database (tests: a fake one). */
 export interface AccountDb {
@@ -62,13 +63,21 @@ export function readDsclList(text: string): Map<number, string[]> {
 
 type Run = (cmd: string, args: readonly string[]) => string | undefined;
 
-const run: Run = (cmd, args) => {
-  try {
-    return execFileSync(cmd, args, { encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 16 * 1024 * 1024 });
-  } catch {
-    return undefined;
-  }
-};
+/**
+ * The real runs. Each check builds a fresh `accountDb`, so their answers are kept across checks
+ * for `MEMBERSHIP_KEEP_MS` (`kept-answers.ts`: an account or group change is seen within that
+ * time); a run that failed is not kept, and the next check asks again.
+ */
+const run: Run = keptAnswers(
+  (cmd, args) => {
+    try {
+      return execFileSync(cmd, args, { encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 16 * 1024 * 1024 });
+    } catch {
+      return undefined;
+    }
+  },
+  () => MEMBERSHIP_KEEP_MS,
+);
 
 const file = (p: string): string | undefined => {
   try {

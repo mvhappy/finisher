@@ -2,7 +2,8 @@
 // decisions of 2026-11-30): a path's extended ACL entries and, on macOS, who is in the admin group
 // (gid 80, `dsmemberutil`). Answers are kept per path and status. See `trust.ts`'s module docs for
 // what each entry means to the check. Every reader fails closed (review of f8ae69812): an ACL that
-// cannot be read, or an entry that does not parse, is `undefined` (refused), never skipped.
+// cannot be read, or an entry that does not parse, is `undefined` (refused), never skipped. The
+// directory's answers are kept across checks (`kept-answers.ts`; a failure is never kept).
 // - **macOS**: fin-node's `pathAcl`, which opens the path's own node once and reads both its device
 //   and inode and its ACL from that descriptor (`acl_get_fd_np`): it tells a node with no ACL from
 //   one whose ACL cannot be read (`ls -le` prints nothing either way), and the node must be the one
@@ -16,6 +17,7 @@
 //   `getfacl`, a path `ls` marks with an ACL (`+`) is refused.
 import { execFileSync } from "node:child_process";
 import { pathAcl, type PathAclEntry, type PathAclRead } from "@finisher/fin-node";
+import { keptAnswers, MEMBERSHIP_KEEP_MS } from "./kept-answers.ts";
 
 /** macOS's admin group. */
 export const ADMIN_GID = 80;
@@ -163,7 +165,22 @@ export function retryingExec(sync: ExecSync = execFileSync, wait: (ms: number) =
     return undefined;
   };
 }
-const exec = retryingExec();
+
+/**
+ * How long `dsmemberutil`'s answer `out` is reused (`kept-answers.ts`): a uid's `GeneratedUID` and a
+ * UUID's `uid: N` or `gid: N` for the process's lifetime (a record's identity does not change), a
+ * membership answer for `MEMBERSHIP_KEEP_MS` (an admin can change it). Anything else, a malformed
+ * answer, and every other command (an ACL is kept per path and status below) is not kept.
+ */
+export function keepDirectoryAnswer(cmd: string, args: readonly string[], out: string): number {
+  if (cmd !== "dsmemberutil") return 0;
+  const t = out.trim();
+  if (args[0] === "getuuid") return UUID.test(t) ? Infinity : 0;
+  if (args[0] === "getid") return /^(uid|gid): \d+$/.test(t) ? Infinity : 0;
+  if (args[0] === "checkmembership") return /^user is (not )?a member of the group$/.test(t) ? MEMBERSHIP_KEEP_MS : 0;
+  return 0;
+}
+const exec = keptAnswers(retryingExec(), keepDirectoryAnswer);
 
 /** Answers kept per path and status (an ACL change moves `ctime`), at most `KEPT`. */
 const KEPT = 4096;
