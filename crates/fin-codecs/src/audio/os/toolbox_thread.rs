@@ -101,7 +101,7 @@ impl OnThread {
                     "DECODE_FAILED",
                     format!("could not start the {} decoder's thread", backend.0),
                 )
-                .with_details(json!({ "backend": backend.0, "io": e.to_string() }))
+                .with_details(json!({ "backend": backend.0, "detail": e.to_string() }))
             })?;
         let mut t = OnThread {
             backend,

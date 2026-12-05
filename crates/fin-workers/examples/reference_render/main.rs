@@ -114,7 +114,7 @@ impl SourceProvider for Decoded<'_> {
 pub(crate) fn fail(msg: &str) -> ! {
     eprintln!("reference_render: {msg}");
     eprintln!(
-        "usage: reference_render <jobdir> [--png <file>]… | <jobdir> --export <mp4> [--audio-out <file>] [--decoders software|platform] | --pairs <reference.png> <frame.png>… | --t5-pngs <mp4> <frame> <reference.png>… | --regions <mp4> <frame>:<x>,<y>,<w>,<h>…"
+        "usage: reference_render <jobdir> [--png <file>]… [--decoders software|platform] | <jobdir> --export <mp4> [--audio-out <file>] [--decoders software|platform] | --pairs <reference.png> <frame.png>… | --t5-pngs <mp4> <frame> <reference.png>… | --regions <mp4> <frame>:<x>,<y>,<w>,<h>…"
     );
     std::process::exit(2)
 }

@@ -121,7 +121,11 @@ fn toolbox_aac_decode_is_the_same_at_every_stack_depth() {
     ];
     for (n, f) in depths {
         let got = f(&packets, &config);
-        let differ = got.iter().zip(&want).filter(|(a, b)| a != b).count();
+        let differ = got
+            .iter()
+            .zip(&want)
+            .filter(|(a, b)| a.to_bits() != b.to_bits())
+            .count();
         assert!(
             got.len() == want.len() && differ == 0,
             "{n} bytes deeper: {differ} of {} samples differ",
