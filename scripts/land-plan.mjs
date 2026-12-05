@@ -380,7 +380,8 @@ export function steps(sel, { crates, packages, changed = [], typed = [] }, { sco
   // The client gates' finisherd loads it too (preview.yml's client-gates job builds both).
   if (picked.has(SERVER_CRATE) || sel.clientGates) add("fin-node build", "pnpm --filter @finisher/fin-node build");
   // The test-hooks addon: fin's font, plugin and registry tests and every vitest suite load it.
-  if (picked.has(SERVER_CRATE) || tsTests) add("fin-node build:test", "pnpm --filter @finisher/fin-node build:test");
+  const testHooks = picked.has(SERVER_CRATE) || tsTests;
+  if (testHooks) add("fin-node build:test", "pnpm --filter @finisher/fin-node build:test");
   // Warmed for the Rust tests and for vitest's real-font tests (FIN_REQUIRE_FONTS=1 below).
   if (defaultPicked.length > 0 || tsTests) add("font cache", "land_font_cache");
   // The default members as CI builds them; also the fin, fin-eval and agent-fake binaries vitest
@@ -389,7 +390,9 @@ export function steps(sel, { crates, packages, changed = [], typed = [] }, { sco
   if (sel.wasm) {
     add("wasm build", "land_wasm_bindgen && node scripts/build-wasm.mjs");
     add("wasm checks", "node crates/fin-wasm/tests/node/t0.mjs && FIN_REQUIRE_WASM=1 node --test scripts/build-wasm.test.mjs");
-    if (sel.gateTests) add("gate tests", "pnpm test:gates");
+    // After a test-hooks build this plan made, the gate tests that load it fail rather than skip
+    // (scripts/e2e/fixture.mjs); before or without one they skip a build an earlier landing left.
+    if (sel.gateTests) add("gate tests", `${testHooks ? "FIN_REQUIRE_TEST_HOOKS=1 " : ""}pnpm test:gates`);
   }
   // In the tests group, after the builds it reads (rust build: `fin`; wasm build; fin-node's two);
   // its own builds run inside it. The tools are land-check.sh's setup ("client-gates tools").
