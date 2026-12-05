@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { formatters } from "../src/index.ts";
+import { formatters } from "../src/core.ts";
 import { hostLocaleIs, intlLacks } from "./support/host.ts";
 
 // What these tests hold is that the locale and the options reach `Intl`, and this package's own

@@ -3,7 +3,7 @@
 // ahead; a message is parsed the first time it is shown and kept.
 import { parse, type MessageFormatElement } from "@formatjs/icu-messageformat-parser";
 import { IntlMessageFormat } from "intl-messageformat";
-import { localeNameOfFile, localeOfName, mergeAreas, PARSE, readPluginMessages, readTranslation, type Catalogue } from "./catalogue.ts";
+import { localeNameOfFile, localeOfName, PARSE, readPluginMessages, readTranslation, type Catalogue } from "./catalogue.ts";
 import { directionOf, type Direction } from "./direction.ts";
 import { canonicalLocale, fallbackChain, formattingLocales, isPseudoLocale, PSEUDO_LOCALES, resolveLocale, sameLanguage, SOURCE_LOCALE } from "./locale.ts";
 import { pseudoLocalize } from "./pseudo.ts";
@@ -11,11 +11,11 @@ import { pseudoLocalize } from "./pseudo.ts";
 /** What a message's argument can be given. */
 export type MessageValue = string | number | Date;
 
-/** The catalogue files as a bundler's glob import gives them, by path. */
+/** The catalogues an i18n is made over. */
 export interface CatalogueFiles {
-  /** The source language's area files (`messages/en/<area>.json`), loaded with the code. */
-  readonly source: Readonly<Record<string, unknown>>;
-  /** One file per translation (`messages/<locale>.json`), each loaded when its language is first shown. */
+  /** The source language's messages, loaded with the code. They are the build's own, so they are not checked here. */
+  readonly source: Catalogue;
+  /** One file per translation by path (`messages/<locale>.json`, as a bundler's glob import gives them), each loaded when its language is first shown. */
   readonly translations: Readonly<Record<string, () => Promise<unknown>>>;
 }
 
@@ -104,7 +104,7 @@ export function createI18n<M>(files: CatalogueFiles, { onProblem }: I18nOptions 
     onProblem(namespace, key, locale, reason);
   }
 
-  const firstParty: Namespace = { sourceLocale: SOURCE_LOCALE, locales: new Map([[SOURCE_LOCALE, mergeAreas(files.source)]]) };
+  const firstParty: Namespace = { sourceLocale: SOURCE_LOCALE, locales: new Map([[SOURCE_LOCALE, files.source]]) };
   // Which languages exist is which files exist. A file that is not a language's is left out and
   // reported: a stray file must not stop the app from loading.
   const loaders = new Map<string, () => Promise<unknown>>();

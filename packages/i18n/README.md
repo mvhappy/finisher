@@ -10,18 +10,31 @@ language is one file. The design is §11.1 and row X3 of
 - `messages/en/<area>.json` is the source language, one file per area of the product. An entry is
   `"key": { "message": "<ICU>", "description": "<for translators>" }`. Keys are semantic and
   unique across the areas; the description is required.
-- `messages/<locale>.json` is a translation (`pt-BR.json`): the same entries, descriptions optional.
-  Adding the file adds the language. Nothing lists the languages: the bundler reads the directory,
-  and each translation is a chunk of its own, loaded when its language is first shown.
-- After a change to `messages/en/`, run `pnpm regen`: it writes `src/generated/keys.ts`, the key
-  union and each key's arguments, and fails on a key in two areas, a missing description and a
-  message that is not ICU. `scripts/check-generated-types.mjs` holds the file.
+- `messages/<locale>.json` is a translation (`pt-BR.json`, `zh-Hant.json`): the same entries,
+  descriptions optional. Adding the file adds the language. Nothing lists the languages: the
+  bundler reads the directory, and each translation is a chunk of its own, loaded when its
+  language is first shown.
+- After a change to `messages/en/`, run `pnpm regen`. It writes `src/generated/keys.ts` (the key
+  union and each key's arguments) and `src/generated/source.ts` (the messages the bundle loads,
+  without the descriptions, which are for translators and never ship). It fails on a key in two
+  areas, a missing message or description and a message that is not ICU.
+  `scripts/check-generated-types.mjs` holds both files.
+
+## Entries
+
+- `@finisher/i18n` is the shipped catalogues: `shippedI18n(options)`, and the key types
+  `Messages` and `MessageKey`. It needs a bundler (it globs `messages/`).
+- `@finisher/i18n/core` is everything else and needs none, so plain Node imports it by name:
+  `createI18n`, `formatters`, `fallbackChain`, `resolveLocale`, `directionOf`, the pseudo-locale
+  names, `mergeAreas` and `argumentsOf`.
 
 ## Use
 
 ```ts
-import { formatters, i18n } from "@finisher/i18n";
+import { shippedI18n } from "@finisher/i18n";
+import { formatters } from "@finisher/i18n/core";
 
+const i18n = shippedI18n({ onProblem }); // once, where the app starts
 i18n.t("selection.count", { count: 3 }); // "3 items selected"; the key and its arguments are typed
 await i18n.setLocale(navigator.languages); // first with a catalogue, else English; loads on demand
 i18n.subscribe(listener); // with getSnapshot(): the pair useSyncExternalStore takes
@@ -30,18 +43,29 @@ formatters(locale).fileSize(1500); // "1.5 kB"; also number, date, duration, rel
 formatters(locale).timecode(frames, fps); // the same in every locale
 ```
 
-A message is looked for in the shown locale, its parents, then English (`pt-BR`, `pt`, `en`). A
-plugin's catalogue is added with `addPluginCatalogue(namespace, { sourceLocale, locales })` and read
-with `tPlugin`: the chain ends at the plugin's source language, and a key found nowhere renders
-empty, never as the key.
+A message is looked for in the shown locale, the forms of it with its likely script, its shorter
+tags, then English (`zh-TW`, `zh-Hant-TW`, `zh-Hant`, `zh`, `en`). Plugin catalogues are set with
+`setPluginCatalogues({ [namespace]: { sourceLocale, locales } })` (null takes one away) and read
+with `tPlugin`: the chain ends at the plugin's source language.
+
+## What a person sees when a message is wrong
+
+Never a key. A key missing from the shown language, a message that is not ICU, or one that cannot
+be formatted with the values given falls to the next language of the chain, for that key alone;
+when no language can show it, the text is empty. A translation file with a bad entry is still
+shown, and a file not named after a language is left out. Each such problem is reported once
+through `onProblem(namespace, key, locale, reason)` (`ProblemReason` lists the reasons); the
+namespace is null for first-party messages.
 
 ## Pseudo-locales
 
 `en-XA` (accented, 40 % longer, in brackets) and `ar-XB` (forced right to left) are made from
 English while running and are never stored. `setLocale("en-XA")` shows one;
-`availableLocales({ pseudo: true })` lists them for a developer's picker.
+`availableLocales({ pseudo: true })` lists them for a developer's picker. Their numbers and dates
+are English.
 
 ## Tests
 
-`pnpm test:client packages/i18n`. The fixture tree `test/fixtures/messages/` is a catalogue
-directory with translations, read the way the shipped one is (`test/support/i18n.ts`).
+`pnpm test:client packages/i18n`; the generator's are `node --test scripts/i18n-generate.test.mjs`.
+The fixture tree `test/fixtures/messages/` is a catalogue directory with translations, read the
+way the shipped one is (`test/support/i18n.ts`).

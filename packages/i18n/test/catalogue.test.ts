@@ -1,6 +1,6 @@
-import { readdirSync } from "node:fs";
 import { expect, test } from "vitest";
-import { argumentsOf, i18n, mergeAreas } from "../src/index.ts";
+import { argumentsOf, mergeAreas } from "../src/core.ts";
+import { shippedI18n } from "../src/index.ts";
 import { fixtureI18n } from "./support/i18n.ts";
 
 test("new_locale_is_one_file", async () => {
@@ -9,10 +9,12 @@ test("new_locale_is_one_file", async () => {
   expect(fixture.availableLocales()).toEqual(["en", "pt", "pt-BR", "xx"]);
   await fixture.setLocale("xx");
   expect(fixture.t("greeting", { name: "Ada" })).toBe("Xx Ada xx");
+});
 
-  // The shipped tree is read the same way: its languages are English and the files beside en/.
-  const files = readdirSync(new URL("../messages/", import.meta.url)).filter((name) => name.endsWith(".json"));
-  expect(i18n.availableLocales()).toEqual(["en", ...files.map((name) => name.slice(0, -".json".length)).sort()]);
+test("the shipped catalogue is English, shown without a language being asked for", () => {
+  const i18n = shippedI18n();
+  expect(i18n.getSnapshot().locale).toBe("en");
+  expect(i18n.t("selection.count", { count: 3 })).toBe("3 items selected");
 });
 
 test("area_files_merge_and_duplicate_keys_fail", () => {
@@ -30,10 +32,6 @@ test("the source language's areas are one catalogue: a key of either file render
   const fixture = fixtureI18n();
   expect(fixture.t("export.title")).toBe("Export clips");
   expect(fixture.t("clips.kind", { kind: "audio" })).toBe("Audio file");
-});
-
-test("an English entry without a description for translators is refused", () => {
-  expect(() => mergeAreas({ "messages/en/core.json": { "export.title": { message: "Export" } } })).toThrow('I18N_NO_DESCRIPTION "export.title": messages/en/core.json');
 });
 
 test("a message's arguments are found at every depth, and a name used twice takes its narrower use", () => {

@@ -2,8 +2,8 @@
 // schema, the generated TypeScript or the contracts' generated Effect schemas differ, and
 // regenerates the eval harness's `eval-types.ts` (`packages/eval`, sp7h Task 1) and the error
 // catalogue's `errors.json`, `generated/errors.ts` and `generated/error-class.ts`
-// (`packages/contracts`, arch D51, #323) the same way, and the message keys of `packages/i18n`
-// from its English catalogue (sp9 Task 3) (GENERATED_TYPES_DRIFT). Needs no network.
+// (`packages/contracts`, arch D51, #323) the same way, and the message keys and source messages of
+// `packages/i18n` from its English catalogue (sp9 Task 3) (GENERATED_TYPES_DRIFT). Needs no network.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,8 +29,8 @@ const GENERATORS = [
     files: ["packages/contracts/errors.json", "packages/contracts/src/generated/errors.ts", "packages/contracts/src/generated/error-class.ts", "packages/preview/src/generated/error-class.ts"],
     hint: "pnpm --filter @finisher/core-types generate:errors",
   },
-  // sp9 Task 3: the first-party message keys and their arguments, from messages/en/<area>.json.
-  { script: "packages/i18n/scripts/generate.mjs", out: "packages/i18n", files: ["packages/i18n/src/generated/keys.ts"], hint: "pnpm --filter @finisher/i18n generate" },
+  // sp9 Task 3: the first-party message keys with their arguments, and the source messages the bundle loads, from messages/en/<area>.json.
+  { script: "packages/i18n/scripts/generate.mjs", out: "packages/i18n", files: ["packages/i18n/src/generated/keys.ts", "packages/i18n/src/generated/source.ts"], hint: "pnpm --filter @finisher/i18n generate" },
 ];
 
 const root = rootArg();

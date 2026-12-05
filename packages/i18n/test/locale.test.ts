@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { directionOf, fallbackChain, resolveLocale } from "../src/index.ts";
+import { directionOf, fallbackChain, resolveLocale } from "../src/core.ts";
 import { fixtureI18n } from "./support/i18n.ts";
 
 test("fallback_chain_pt_br_to_pt_to_en", async () => {

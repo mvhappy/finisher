@@ -131,13 +131,26 @@ export const ROWS = [
     ],
   },
   {
-    // sp9 Task 3: the first-party message keys and their arguments, from messages/en/<area>.json.
+    // sp9 Task 3: the first-party message keys with their arguments, and the source messages the
+    // bundle loads, from messages/en/<area>.json. The generator imports `@finisher/i18n/core` by
+    // name, so its code is that entry and what it reaches (scripts/i18n-generate.test.mjs holds the list).
     stage: 2,
     name: "message keys",
     input: "packages/i18n/scripts/generate.mjs",
     run: ["node", "packages/i18n/scripts/generate.mjs"],
-    outputs: ["packages/i18n/src/generated/keys.ts"],
-    code: ["packages/i18n/scripts/generate.mjs", "packages/i18n/src/catalogue.ts", "packages/i18n/messages/en/"],
+    outputs: ["packages/i18n/src/generated/keys.ts", "packages/i18n/src/generated/source.ts"],
+    code: [
+      "packages/i18n/scripts/generate.mjs",
+      "packages/i18n/package.json",
+      "packages/i18n/src/catalogue.ts",
+      "packages/i18n/src/core.ts",
+      "packages/i18n/src/direction.ts",
+      "packages/i18n/src/format.ts",
+      "packages/i18n/src/intl.ts",
+      "packages/i18n/src/locale.ts",
+      "packages/i18n/src/pseudo.ts",
+      "packages/i18n/messages/en/",
+    ],
   },
   {
     stage: 3,

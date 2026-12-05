@@ -1,5 +1,6 @@
 // The shape of a catalogue file and what a message asks of its caller. Plain data in, plain data
 // out: the client reads catalogues through its bundler, the generator and the gates from disk.
+// An entry's `description` is for translators: nothing that runs in the app requires or reads it.
 import { parse, TYPE, type MessageFormatElement } from "@formatjs/icu-messageformat-parser";
 import { canonicalLocale } from "./locale.ts";
 
@@ -11,13 +12,12 @@ export const PARSE = { ignoreTag: true } as const;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** What an area file of the source language must be, entry by entry. Throws on the first that is not. */
-function readArea(file: unknown, name: string, { described = false } = {}): Catalogue {
+/** The messages of an area file of the source language, `{ key: { message, description } }`. Throws on an entry without one. */
+function readArea(file: unknown, name: string): Catalogue {
   if (!isRecord(file)) throw new Error(`I18N_BAD_CATALOGUE: ${name} is not an object of entries`);
   const out: Record<string, string> = {};
   for (const [key, entry] of Object.entries(file)) {
     if (!isRecord(entry) || typeof entry.message !== "string" || entry.message === "") throw new Error(`I18N_NO_MESSAGE "${key}": ${name}`);
-    if (described && (typeof entry.description !== "string" || entry.description.trim() === "")) throw new Error(`I18N_NO_DESCRIPTION "${key}": ${name}`);
     out[key] = entry.message;
   }
   return out;
@@ -49,12 +49,15 @@ export const readTranslation = (file: unknown, bad: (key: string) => void): Cata
 /** Reads one language of a plugin's catalogue, `{ key: message }`, by the same rule: it is data from outside. */
 export const readPluginMessages = (messages: unknown, bad: (key: string) => void): Catalogue => messagesOf(messages, (entry) => entry, bad);
 
-/** Merges the source language's area files (file name to content) into one catalogue. A key in two files fails. */
+/**
+ * Merges the source language's area files (file name to content) into one catalogue. A key in two
+ * files fails. For the generator and the gates: the running app loads the generated result.
+ */
 export function mergeAreas(areas: Readonly<Record<string, unknown>>): Catalogue {
   const out: Record<string, string> = {};
   const from = new Map<string, string>();
   for (const name of Object.keys(areas).sort()) {
-    for (const [key, message] of Object.entries(readArea(areas[name], name, { described: true }))) {
+    for (const [key, message] of Object.entries(readArea(areas[name], name))) {
       const first = from.get(key);
       if (first !== undefined) throw new Error(`I18N_DUPLICATE_KEY "${key}": ${first} and ${name}`);
       from.set(key, name);

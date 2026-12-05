@@ -1,4 +1,4 @@
-import { createI18n, type CatalogueFiles, type I18n, type I18nOptions, type ProblemReason } from "../../src/index.ts";
+import { createI18n, mergeAreas, type CatalogueFiles, type I18n, type I18nOptions, type ProblemReason } from "../../src/core.ts";
 
 /** The keys of `test/fixtures/messages/en/*.json` with their arguments. */
 export interface FixtureMessages {
@@ -10,10 +10,10 @@ export interface FixtureMessages {
   "clips.moved": { who: string | number; count: number; kind: string; track: string | number };
 }
 
-/** The fixture tree as a bundler gives it: `en/<area>.json` is the source language, every other `<locale>.json` a translation. */
-export function fixtureFiles(): CatalogueFiles {
+/** The fixture tree read as the shipped one is: `en/<area>.json` is the source language, every other `<locale>.json` a translation. */
+function fixtureFiles(): CatalogueFiles {
   return {
-    source: import.meta.glob("../fixtures/messages/en/*.json", { eager: true, import: "default" }),
+    source: mergeAreas(import.meta.glob("../fixtures/messages/en/*.json", { eager: true, import: "default" })),
     translations: import.meta.glob("../fixtures/messages/*.json", { import: "default" }),
   };
 }
