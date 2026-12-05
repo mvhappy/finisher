@@ -31,9 +31,13 @@ screen keeps them.
 
 One family, Archivo, with its width axis doing the expressive work, and Martian
 Mono for timecode, commands and code. Archivo is Latin only, so `--font-sans`
-names fallbacks by script after the system face: Chinese, Japanese and Korean,
-Arabic, Hebrew and Devanagari each get a macOS, a Windows and a Noto face.
-Use the role utilities, not raw sizes:
+names fallbacks by script after the system face: Simplified and Traditional
+Chinese, Japanese, Korean, Arabic, Hebrew and Devanagari each get a macOS, a
+Windows and a Noto face. Han is one script drawn differently by language, so
+the East Asian faces come in the order of the nearest `lang` (`ja`, `ko`,
+`zh`, and `zh-Hant`, `zh-TW`, `zh-HK`, `zh-MO` for Traditional); without one,
+Simplified Chinese leads. Set `lang` on the root element, and on any text in
+another language. Use the role utilities, not raw sizes:
 
 | Utility | Use |
 |---|---|
@@ -86,10 +90,11 @@ only `transform`, `opacity` and `clip-path`, and is switched off under
 Text needs 4.5:1. `ink` and `ink-muted` pass on every room surface; `ink-faint`
 passes only on `room-950` and `room-900`, so on a raised panel use `ink-muted`;
 `ink-ghost` is for marks and rules, never for text that must be read. A field's
-help is `hint` and a read-only field's text `ink-readonly`, which pass on every
-surface because a field can sit on any; its placeholder is `ink-faint` on the
-field's own `room-950`. A switched-off button's text is `ink-disabled`, which
-passes on `fill-disabled` and on the surfaces a button sits on.
+help and a read-only field's text are `ink-muted` because a field can sit on
+any surface; its placeholder is `ink-faint` on the field's own `room-950`. A
+switched-off button's text is `ink-disabled`, which passes on `fill-disabled`
+and on the surfaces a button sits on. The focus ring (`focus`) stands 3:1 off
+those surfaces.
 The master and the five branch hues pass as text on every room surface and on
 the screen. `src/lib/color.test.ts` and `src/styles/tokens.test.ts` check all
 of this against the tokens, and the figures on the website's `/design/colour`
@@ -97,24 +102,36 @@ are computed the same way.
 
 **High contrast.** `data-contrast="high"` on the root element is a second dark
 theme: the surfaces stay, and text, lines and hues move away from them. Reading
-text (`ink`, `ink-muted`, `hint`, `ink-readonly`) reaches 7:1 and every other
-text role 4.5:1 on every room surface; a control's border reaches 3:1; the
-focus ring is `ink`. `readColorTokens(css, { contrast: "high" })` reads it.
+text (`ink`, `ink-muted`) reaches 7:1 and every other text role 4.5:1 on every
+room surface; a control's border reaches 3:1; the focus ring is leader white,
+and so is the edge of a focused field, number or composer.
+`readColorTokens(css, { contrast: "high" })` reads it.
 
 ## Density
 
-Control heights (`--control-sm`, `-md`, `-lg`), the gap between controls
-(`--density-gap`) and a panel's padding (`--density-padding`) are tokens.
-`data-density="compact"` on any element tightens them for what is inside it.
-The small control stays at or above 24 px, the minimum target size, at every
-density.
+`--density-scale` sizes three things: the control heights (`--control-sm`,
+`-md`, `-lg`: 32, 40 and 48 px at scale 1), the gap between controls
+(`--control-gap`, from `--density-gap`) and a panel's padding
+(`--panel-padding`, from `--density-padding`). `data-density="compact"` on any
+element sets the scale to 0.8 for what is inside it. No control goes under
+`--control-floor` at any density: 24 px, the minimum target size, and 40 px
+under a coarse pointer. `Button` and `Input` take their heights from these,
+and the inspector its gap and padding.
 
 ## Plugin themes
 
 `src/theme/fc-token-map.ts` maps the plugin contract's closed theme-token table
-onto these tokens: a custom property each, and `data-motion="reduced"` for the
-one that is a state. Locked tokens (trust dialogs, attribution chrome,
-destructive actions, the focus ring) are marked; no theme sets them.
+onto these tokens: a custom property each, with the unit to write a bare
+number in, and `data-motion="reduced"` for the one that is a state. Import it
+from `@finisher/ui/fc-token-map`. No two tokens share a property, so a theme
+that sets one never moves another: a role with no colour of its own here
+(`heading`, `hover`, `playhead`, `clip-video`, `-audio`, `-caption`) has its
+own property that starts as another colour. Locked tokens (trust dialogs,
+attribution chrome, destructive actions, the focus ring) are marked; their
+properties (`trust-*`, `attribution-*`, `danger`, `danger-line`,
+`danger-wash`, `focus`, `--focus-offset`) are written out in `tokens.css` and
+point at nothing a theme sets. `heading`, `trust-*` and `attribution-*` are
+for the editor's shell; no component here draws with them yet.
 
 ## Components
 
@@ -130,15 +147,16 @@ property, the stylesheet's order decides, not the order you wrote them in.
 **States.** Hover lightens a surface or brightens an edge. Selection is amber.
 The focus ring is amber too, except on a control whose selection mark is an
 amber outline (a clip, a branch chip, the playhead), where it is white, so the
-two are never mistaken. A field's focused edge is the same `focus` colour. A
-disabled button keeps its shape and takes `ink-disabled`, giving up its amber
-or its red; other disabled controls are at 45% opacity.
+two are never mistaken. A field takes the same ring as any control and turns
+its edge to the `focus` colour; an invalid field keeps its red edge inside the
+ring. A disabled button keeps its shape and takes `ink-disabled`, giving up its
+amber or its red; other disabled controls are at 45% opacity.
 
-**Touch.** Under a coarse pointer every control is at least 40 px: small
-buttons, tabs, menu rows and icon buttons grow, and switches, checkboxes and
-close buttons keep their size but widen what can be pressed (`TOUCH_SIZE` and
-`TOUCH_AREA` in `src/lib/styles.ts`). On a phone a dialog sits at the bottom of
-the screen.
+**Touch.** Under a coarse pointer every control is at least 40 px: buttons
+and inputs (at every density), tabs, menu rows and icon buttons grow, and
+switches, checkboxes and close buttons keep their size but widen what can be
+pressed (`TOUCH_SIZE` and `TOUCH_AREA` in `src/lib/styles.ts`). On a phone a
+dialog sits at the bottom of the screen.
 
 **Right-to-left.** Layout uses logical properties (`ms-*`, `ps-*`, `start-*`),
 so it mirrors, the timeline included: frame 0 is at the right and the arrow
@@ -195,8 +213,10 @@ The maths lives in pure, tested functions under `src/lib/`: `timeline.ts`
 Time is counted in frames.
 
 ```sh
-pnpm exec vitest run --root packages/ui
+pnpm --filter @finisher/ui test
 ```
+
+That runs this package's tests under the repository's vitest config.
 
 The website's `/design` pages show every token and component in its states.
 
