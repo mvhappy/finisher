@@ -712,9 +712,12 @@ can declare one.
   server reads nothing else into either value, so the client checks what it reads back: an arrangement against
   its own schema, and a tag against the languages it ships, falling back when none matches.
 - **What a write costs.** A write of the value the layer already holds changes nothing: the file is not
-  rewritten and no audit row is added. The server decides this only after every check a write must pass (the
-  file reads, it is not full, its folder takes a file). When the file cannot take a write, the stored value is
-  refused exactly as any other value is, so a refusal never says whether a value is the stored one. Two
+  rewritten and no audit row is added. The server decides this only after the checks it can make without
+  writing (the file reads, it is not full, its folder takes a file); failing one of those, the stored value is
+  refused exactly as any other value is. A known limit: when the file fails only as it is written (no room on
+  the disk, a file that cannot be replaced), the stored value is answered as unchanged and any other value is
+  refused, so a refusal there says the value is not the stored one. A caller cannot bring that about, and the
+  value is one every paired device reads. Two
   documents with the same keys in another order are two values. Writes are not otherwise limited in rate, so
   the client saves when an edit settles, not while it is under way.
 - **What a refusal says.** The `user` layer is a key of the server's settings file. A holder of

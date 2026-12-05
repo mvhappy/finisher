@@ -76,8 +76,11 @@ export function mergeSettings(
  * after every check a write must pass: the file reads, `check` takes the section, the file as it
  * would be written fits `maxBytes`, and a file can be made beside it (the write's own temporary
  * file, made and removed empty). So a patch that changes nothing is refused where one that changes
- * something would be, with the same error, and a caller cannot tell the two apart from a file that
- * takes no write. Not asked: that the disk has room for the whole file. With `maxBytes`, a file
+ * something would be, with the same error, in those cases. Not asked: that the disk has room for
+ * the whole file, or that the file itself can be replaced (an immutable file, a sticky folder with
+ * another owner's file). There a patch that changes nothing succeeds and any other is refused
+ * `SETTINGS_WRITE_FAILED`; asking exactly would cost the write and rename this skip saves. With
+ * `maxBytes`, a file
  * that would come out larger (one its readers would not read back) is refused `INVALID_REQUEST
  * {field: value, reason: fileFull}` before anything is written.
  */

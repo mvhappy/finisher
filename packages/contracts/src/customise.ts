@@ -132,9 +132,11 @@ export { inlineValueBytes } from "./inline-value.ts";
  * event announces it, and a server's managed settings may lock the key (`CUSTOMISE_LOCKED`).
  *
  * Setting a personal key to the value the layer already holds (the same JSON text, key order
- * included) writes nothing and is not audited, once the server's settings file could take the
- * write: when it could not, the answer is the refusal any other value gets, so a refusal says
- * nothing of what is stored. Every other write rewrites the server's settings
+ * included) writes nothing and is not audited, once the server's settings file passed the checks
+ * made without writing (it reads, it is not full, its folder takes a file): failing one of those,
+ * the answer is the refusal any other value gets. A file that fails only when written (no room
+ * on the disk, a file that cannot be replaced) refuses every value but the stored one, so there a
+ * refusal does say a value is not the stored one. Every other write rewrites the server's settings
  * file and is audited, and nothing limits its rate, so a client saves when an edit settles, not
  * while it is under way. When that file stands in the way of a write, a caller without
  * `settings.admin` gets the refusal's code (`SETTINGS_INVALID`, `SETTINGS_WRITE_FAILED`,

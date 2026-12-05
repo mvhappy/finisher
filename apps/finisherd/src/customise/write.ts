@@ -319,9 +319,11 @@ export class LayerWriter {
    * and append an audit row, as often as it is repeated. Equal means the same JSON text, key order
    * included (a document's order is the client's). Asked inside the write's own read, so no other
    * write comes between the comparison and the decision. `patchSection` leaves the file only after
-   * every check a write must pass (it reads, it is not full, a file can be made beside it), so
-   * when the file takes no write the stored value is refused as any other value is: a failing file
-   * does not tell a caller whether its value is the stored one. Every other key is written as before.
+   * the checks it can make without writing (it reads, it is not full, a file can be made beside
+   * it), so in those cases the stored value is refused as any other value is. Not closed: a disk
+   * with no room, or a file that cannot be replaced while its folder takes a file; there the
+   * stored value succeeds and another is refused. A caller cannot bring either about, and the
+   * value is one any device that draws the interface reads. Every other key is written as before.
    */
   #user(c: Checked): Written {
     let unchanged = false;
