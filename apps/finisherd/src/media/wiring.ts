@@ -74,6 +74,7 @@ import { MEDIA_SYSTEM_OWNER, type ProxyService, makeProxyService } from "./proxy
 import { type FramesService, capabilityReprobe, makeFramesService } from "./frames.ts";
 import { type ThumbsService, makeThumbsService } from "./thumbs.ts";
 import { coalesced } from "./coalesce.ts";
+import { makePosters, type Posters } from "../project-poster.ts";
 import { type WaveService, makeWaveService } from "./wave.ts";
 import { proxy540Stage } from "./stages.ts";
 import { ShaderCache } from "./shader-cache.ts";
@@ -151,7 +152,7 @@ export interface MediaWiring {
   readonly start: (
     engine: JobEngine,
     library: Pick<LibraryService, "registerStage" | "registry">,
-    projects: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "rootsOf" | "rootsChanged" | "onBranch" | "commit" | "status" | "branches" | "locked"> & Partial<Pick<ProjectRegistryShape, "snapshotAt" | "assetLog" | "txGet">>,
+    projects: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "rootsOf" | "rootsChanged" | "onBranch" | "commit" | "status" | "branches" | "locked" | "listing"> & Partial<Pick<ProjectRegistryShape, "snapshotAt" | "assetLog" | "txGet">>,
   ) => { readonly hashFill: HashFill; readonly legacyRelink: LegacyRelink; readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly frames: FramesService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings; readonly fontUrls?: FontUrls; readonly assetUrls?: AssetUrls; readonly previewFrames: PreviewFramesService; readonly vetted?: VettedOriginals; readonly folders?: LinkedFolders; readonly rootDirs: () => RootDirs; readonly refresh: () => AutoRefresh | undefined; readonly bindRefresh: (policy: RefreshPolicy) => void; readonly declined?: DeclinedFiles; readonly refreshed: (projectId: string) => Refreshed[]; readonly settled: (projectId: string) => Promise<void> };
 }
 
@@ -233,6 +234,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
   const early = new Set<string>();
   /** Projects opened before `start`: their files are looked at once it runs. */
   const opened = new Set<string>();
+  let posters: Posters | undefined; // #1148: `project.list`'s poster and duration (bound by `start`)
   // 6E Task 27: the automatic refresh, made once `start` and `bindRefresh` have both run; the
   // projects opened before it are swept then. The open's sweep follows the open's file work.
   let autoRefresh: AutoRefresh | undefined;
@@ -308,6 +310,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
     },
     onOpened: (id) => {
       aftermath.opened(id);
+      posters?.opened(id);
       if (proxies === undefined) early.add(id);
       else void proxies.used(id);
       if (pcm !== undefined) void pcm.used(id);
@@ -324,6 +327,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       vetted?.recorded(id, committed);
       declined?.recorded(id, committed);
       aftermath.committed(id, committed);
+      posters?.committed(id, committed);
       const items = itemsOf(committed);
       if (items.length > 0) {
         if (pcm === undefined) early.add(id);
@@ -447,7 +451,8 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
         },
         log,
       });
-      for (const id of opened) void fileWorkOnce(id);
+      posters = makePosters({ registry: projects, previewFrames, owner: MEDIA_SYSTEM_OWNER });
+      for (const id of opened) (posters.opened(id), void fileWorkOnce(id));
       opened.clear();
       matteSweep = makeMatteSweep({ projects, log });
       for (const id of unswept) void matteSweep.atOpen(id);

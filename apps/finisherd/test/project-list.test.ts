@@ -6,12 +6,14 @@ import type { ProjectListEntry } from "@finisher/contracts";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { b64u, canonicalEndpoint, helloProof, proveMac, sameMac } from "../src/auth/crypto.ts";
 import { runConsole } from "../src/console/main.ts";
-import { confirmed, connectProved, hello, NdjsonClient, ok, type RunningServer, startServer } from "./support/ndjson-client.ts";
+import { addAsset, commit, confirmed, connectProved, hello, insert, NdjsonClient, ok, type RunningServer, startServer, tx } from "./support/ndjson-client.ts";
 import { Effect, Exit } from "effect";
 import type { FinError } from "@finisher/contracts";
 import { finError, finErrorRaw } from "../src/errors.ts";
+import { ProjectIndex } from "../src/project-index.ts";
 import { byIdAnswer } from "../src/project-list.ts";
 import { AgentServer } from "./support/agent-server.ts";
+import { until } from "./support/jobs.ts";
 import { DIR_LINK } from "./support/link-or-skip.ts";
 
 type Exit = Awaited<ReturnType<NdjsonClient["call"]>>;
@@ -167,6 +169,85 @@ describe("project.list", () => {
     expect((await list(limited)).map((r) => r.projectId)).toEqual([a.id]);
     const blind = await agentWith({ scopes: ["jobs.read"], projects: [a.id] });
     expect(codeOf(await blind.call("project.list", {}))).toBe("SCOPE_DENIED");
+  });
+});
+
+// #1148: the home screen's cards. While a project is open the server records its duration and
+// its poster (the first frame of its first timeline, a `preview` cache entry; none for an empty
+// timeline); the list reads what was recorded and mints the poster's capability URL. The frame
+// is drawn on the host's GPU adapter (lavapipe on Linux), as `media.previewFrames` draws one.
+describe("posters and durations in project.list", () => {
+  const entryOf = async (c: NdjsonClient, projectId: string) => (await list(c)).find((p) => p.projectId === projectId)!;
+  /** The project's entry once the server has recorded a poster for it (`than`: another than this one). */
+  const withPoster = (c: NdjsonClient, projectId: string, than?: string) =>
+    until(async () => {
+      const e = await entryOf(c, projectId);
+      return e.poster !== undefined && e.poster !== than && e;
+    });
+  /** A made-up asset and a one-second clip of it from 1 s, on `main`: the first frame stays empty. */
+  async function cut(c: NdjsonClient, projectId: string): Promise<string> {
+    return ok<{ bindings: Record<string, string> }>(await commit(c, projectId, tx("01T00000000000000000000001", 0, [addAsset(), insert(1, 1, "$a")]))).bindings["$a"]!;
+  }
+
+  test("entry_has_no_poster_until_the_project_was_opened", async () => {
+    await start();
+    const first = await as();
+    const a = await create(first, "Alpha");
+    await cut(first, a.id);
+    await server?.stop();
+    server = undefined;
+    // A server that knows the project from its index alone (a row an older server wrote).
+    serverData = join(tmp, "sd2");
+    const index = new ProjectIndex(serverData);
+    index.touch(a.id, a.dir, "Alpha");
+    index.close();
+    await start();
+    const c = await as();
+    const before = await entryOf(c, a.id);
+    expect(before).toMatchObject({ projectId: a.id, open: false, available: true });
+    expect("poster" in before || "duration" in before).toBe(false);
+
+    ok(await c.call("project.open", { projectId: a.id }));
+    const after = await withPoster(c, a.id);
+    expect(after.poster).toMatch(/^\/media\/cap\/[A-Za-z0-9_-]{43}\/[^/]+\.webp$/);
+    expect(after.duration).toBe("2");
+  });
+
+  test("poster_and_duration_update_on_commit_to_main", async () => {
+    await start();
+    const c = await as();
+    const a = await create(c, "Alpha");
+    const asset = await cut(c, a.id);
+    const before = await withPoster(c, a.id);
+    expect(before.duration).toBe("2");
+
+    // A clip inserted at the start (the first one moves a second on): another first frame, a longer timeline.
+    ok(await commit(c, a.id, tx("01T00000000000000000000002", 1, [insert(0, 1, asset)])));
+    const after = await withPoster(c, a.id, before.poster);
+    expect(after.duration).toBe("3");
+    const res = await fetch(`http://127.0.0.1:${server!.info.wsPort}${after.poster}`);
+    expect([res.status, res.headers.get("content-type")]).toEqual([200, "image/webp"]);
+    expect((await res.arrayBuffer()).byteLength).toBeGreaterThan(0);
+  });
+
+  test("list_still_opens_nothing", async () => {
+    await start();
+    const c = await as();
+    const a = await create(c, "Alpha");
+    const b = await create(c, "Beta");
+    await cut(c, a.id);
+    await cut(c, b.id);
+    await withPoster(c, a.id);
+    await withPoster(c, b.id);
+    await start();
+    const d = await as();
+    // The posters and durations are the recorded ones: no engine runs after either list.
+    const first = await list(d);
+    expect(first.map((p) => [p.projectId, p.open, p.poster !== undefined, p.duration])).toEqual([
+      [b.id, false, true, "2"],
+      [a.id, false, true, "2"],
+    ]);
+    expect((await list(d)).map((p) => p.open)).toEqual([false, false]);
   });
 });
 
