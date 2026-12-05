@@ -35,10 +35,13 @@
 //! state). 13 → 14 (`item.relink`, plan 6E Task 28, owner decision OD2d) is breaking by the rule:
 //! the op changes the asset of an item, a member a reader at 13 knows, so one that skipped it
 //! would show the old asset; its record and snapshot steps are the shared identity. 14 → 15 (the
-//! project's `contentLanguage` and `project.setContentLanguage`, which writes only that member;
-//! sub-project 9 O19) is additive: a reader at 14 ignores the unknown key and skips the op,
-//! touching nothing it knows. A writer says the floor in the data (`minSchemaVersion` on a
-//! record, `minModelSchemaVersion` on a snapshot), omitted when it equals the version.
+//! project's `contentLanguage`, `project.setContentLanguage`, which writes only that member, and
+//! the entity kind `project`, a new enum member by which a record's diff names the op's change;
+//! sub-project 9 O19) is additive: a reader at 14 ignores the unknown key, skips the op and
+//! leaves the diff entry of the kind it does not know out, keeping the rest of the diff
+//! ([`super::read_diff`]: a diff is derived data, never refused), touching nothing it knows. A
+//! writer says the floor in the data (`minSchemaVersion` on a record, `minModelSchemaVersion` on
+//! a snapshot), omitted when it equals the version.
 
 use serde_json::Value;
 

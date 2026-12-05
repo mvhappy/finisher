@@ -71,9 +71,10 @@ pub use transition_kind::{
 /// step: the ops write only the list and its keyframes). 13: a merged caption has no source,
 /// and `caption.merge`'s internal `keepSource` for merges stored before (#728; a breaking step:
 /// an existing op changes meaning). 14: the op `item.relink` (6E Task 28, OD2d; a breaking step:
-/// it changes the asset of an item older readers know). 15: the project's `contentLanguage`
-/// and the op `project.setContentLanguage` (sub-project 9 O19, arch §17.1; an additive step:
-/// the op writes only that member).
+/// it changes the asset of an item older readers know). 15: the project's `contentLanguage`,
+/// the op `project.setContentLanguage` and the entity kind `project` in a record's diff
+/// (sub-project 9 O19, arch §17.1; an additive step: the op writes only that member, and an
+/// older reader leaves a diff entry of the kind it does not know out).
 #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 pub const SCHEMA_VERSION: u32 = REAL_SCHEMA_VERSION;
 /// Version of the serialized model and op format: under the test-only skew features (#317),
