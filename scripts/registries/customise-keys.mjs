@@ -78,6 +78,8 @@ function typeOf(t) {
   if (t.shape === "ref") return `ref ${code(t.of)}`;
   if (t.shape === "refList") return `list of ref ${code(t.of)}`;
   if (t.shape === "provider") return "provider";
+  if (t.shape === "inline" && t.of === "document") return `inline document, at most ${t.maxBytes} bytes and ${t.maxDepth} levels`;
+  if (t.shape === "inline" && t.of === "languageTag") return `inline language tag, at most ${t.maxBytes} bytes`;
   throw new Error(`a key type of unknown shape ${json(t)}`);
 }
 
@@ -92,22 +94,25 @@ export function renderDoc(t) {
     "The closed table of kernel keys and alias kinds a customisation layer may set (first-class spec",
     "§4.3; [the spec](../specs/2026-11-15-plugins-first-class-design.md)). A key a layer sets that is not",
     "here is ignored on read and refused on write. A project file sets only project-settable keys and",
-    "aliases; guarded keys and aliases are watched for edits made outside `customise.set`.",
+    "aliases; guarded keys and aliases are watched for edits made outside `customise.set`. A personal",
+    "key is a person's own interface value: it lives in the `user` layer only, that person's device",
+    "writes it without `settings.admin`, and no project, profile, plugin or agent sets it.",
     "",
     "## Kernel keys",
     "",
-    "| Key | Type | Class | Project-settable | Agent-visible | Guarded | Default | Consumer |",
-    "|---|---|---|---|---|---|---|---|",
+    "| Key | Type | Class | Project-settable | Agent-visible | Guarded | Personal | Default | Consumer |",
+    "|---|---|---|---|---|---|---|---|---|",
     ...t.keys.map(
       (k) =>
-        `| ${code(k.name)} | ${typeOf(k.type)} | ${k.class} | ${yes(k.projectSettable)} | ${yes(k.agentVisible)} | ${flag(k.guarded)} | ${defaultOf(k.default)} | ${text(k.consumer)} |`,
+        `| ${code(k.name)} | ${typeOf(k.type)} | ${k.class} | ${yes(k.projectSettable)} | ${yes(k.agentVisible)} | ${flag(k.guarded)} | ${flag(k.personal === true)} | ${defaultOf(k.default)} | ${text(k.consumer)} |`,
     ),
     "",
     "A `ref` value is a qualified id (`@publisher/pack:name`) or a kernel or bundled bare name, never a",
     "path; a built-in caption style is spelled `preset:<name>`. An alias target is a qualified id (or",
     "`preset:<name>` for a caption style), never a bare name. For a `generate:<modality>` capability",
     "the provider value is `{provider, model}`, where `model` is the provider catalogue's opaque,",
-    "non-empty model id.",
+    "non-empty model id. An inline value is kept in the layer as it was sent: a document is a JSON",
+    "object the server does not read into, a language tag is a well-formed RFC 5646 tag (`pt-BR`).",
     "",
     "## Alias kinds",
     "",

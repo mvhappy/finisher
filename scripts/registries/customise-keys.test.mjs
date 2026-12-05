@@ -27,6 +27,8 @@ const TABLE = {
     { name: "defaults.export.template", type: { shape: "ref", of: "formatTemplate" }, class: "V", projectSettable: true, agentVisible: true, guarded: false, default: null, consumer: "8I (Task 16)" },
     { name: "defaults.provider.<capability>", param: "capability", type: { shape: "provider" }, class: "V", projectSettable: false, agentVisible: true, guarded: true, default: null, consumer: "8G for generate:<modality>" },
     { name: "profiles.active", type: { shape: "refList", of: "profile" }, class: "V", projectSettable: false, agentVisible: false, guarded: true, default: [], consumer: "8I (Task 13)" },
+    { name: "ui.arrangements", type: { shape: "inline", of: "document", maxBytes: 32768, maxDepth: 16 }, class: "V", projectSettable: false, agentVisible: false, guarded: false, personal: true, default: null, consumer: "sub-project 9" },
+    { name: "ui.locale", type: { shape: "inline", of: "languageTag", maxBytes: 32768, maxDepth: 0 }, class: "V", projectSettable: false, agentVisible: false, guarded: false, personal: true, default: null, consumer: "sub-project 9" },
   ],
   aliasKinds: [
     { kind: "captionStyle", projectSettable: true, agentVisible: true, guarded: false },
@@ -70,10 +72,13 @@ test("docs_table_generated", () => {
   const rows = doc.split("\n").filter((l) => l.startsWith("| `"));
   assert.deepEqual(
     rows.map((l) => l.split("|")[1].trim()).filter((c) => c.includes(".")),
-    ["`defaults.export.template`", "`defaults.provider.<capability>`", "`profiles.active`"],
+    ["`defaults.export.template`", "`defaults.provider.<capability>`", "`profiles.active`", "`ui.arrangements`", "`ui.locale`"],
   );
-  assert.match(doc, /\| `defaults\.provider\.<capability>` \| provider \| V \| no \| yes \| \*\*yes\*\* \| unset \| 8G for generate:&lt;modality&gt; \|/);
-  assert.match(doc, /\| `profiles\.active` \| list of ref `profile` \| V \| no \| no \| \*\*yes\*\* \| `\[\]` \| 8I \(Task 13\) \|/);
+  assert.match(doc, /\| `defaults\.provider\.<capability>` \| provider \| V \| no \| yes \| \*\*yes\*\* \| no \| unset \| 8G for generate:&lt;modality&gt; \|/);
+  assert.match(doc, /\| `profiles\.active` \| list of ref `profile` \| V \| no \| no \| \*\*yes\*\* \| no \| `\[\]` \| 8I \(Task 13\) \|/);
+  // A personal key says so, with what its inline value is and its bounds.
+  assert.match(doc, /\| `ui\.arrangements` \| inline document, at most 32768 bytes and 16 levels \| V \| no \| no \| no \| \*\*yes\*\* \| unset \| sub-project 9 \|/);
+  assert.match(doc, /\| `ui\.locale` \| inline language tag, at most 32768 bytes \| V \| no \| no \| no \| \*\*yes\*\* \| unset \| sub-project 9 \|/);
   assert.match(doc, /\| `captionStyle` \| `names\.captionStyle\.<short>` \| yes \| yes \| no \|/);
   assert.match(doc, /\| `generate:<modality>` \| `\^generate:\(image\\\|voice\)\$` \|/);
 });

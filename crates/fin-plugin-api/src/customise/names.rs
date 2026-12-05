@@ -295,6 +295,10 @@ pub enum ValueProblem {
     /// An alias target, or a provider default, that is a bare name, not a qualified id (8I plan
     /// Decision 4; a provider: 8I Task 8).
     NotQualified,
+    /// Not a well-formed language tag ([`is_language_tag`]).
+    LanguageTag,
+    /// An inline value nested deeper than its key allows.
+    TooDeep,
 }
 
 impl ValueProblem {
@@ -311,6 +315,8 @@ impl ValueProblem {
             ValueProblem::Duplicate => "duplicate",
             ValueProblem::Model => "model",
             ValueProblem::NotQualified => "notQualified",
+            ValueProblem::LanguageTag => "languageTag",
+            ValueProblem::TooDeep => "tooDeep",
         }
     }
 }
@@ -345,6 +351,68 @@ pub fn check_ref(kind: AliasKind, s: &str) -> Result<(), ValueProblem> {
     } else {
         Err(ValueProblem::NotRef)
     }
+}
+
+/// Whether `s` is a well-formed language tag: RFC 5646's `langtag` in any case (a language,
+/// then an optional script, region, variants, extensions and private use, as in `pt-BR` or
+/// `sr-Latn-RS`). Its form only, never a list of languages; a private-use-only tag (`x-...`)
+/// and the grandfathered ones name no interface language and are refused.
+pub fn is_language_tag(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('-').collect();
+    let alnum = |p: &str, min: usize, max: usize| {
+        (min..=max).contains(&p.len()) && p.bytes().all(|c| c.is_ascii_alphanumeric())
+    };
+    let alpha = |p: &str, min: usize, max: usize| {
+        (min..=max).contains(&p.len()) && p.bytes().all(|c| c.is_ascii_alphabetic())
+    };
+    let digits = |p: &str| p.bytes().all(|c| c.is_ascii_digit());
+    let at = |i: usize| parts.get(i).copied();
+    let mut i = 1;
+    // language: 2 or 3 letters with up to three extended subtags, or 4 to 8 letters.
+    match parts[0] {
+        p if alpha(p, 2, 3) => {
+            let extended = i + 3;
+            while i < extended && at(i).is_some_and(|p| alpha(p, 3, 3)) {
+                i += 1;
+            }
+        }
+        p if alpha(p, 4, 8) => {}
+        _ => return false,
+    }
+    // script, then region.
+    if at(i).is_some_and(|p| alpha(p, 4, 4)) {
+        i += 1;
+    }
+    if at(i).is_some_and(|p| alpha(p, 2, 2) || (p.len() == 3 && digits(p))) {
+        i += 1;
+    }
+    // variants: 5 to 8 characters, or 4 starting with a digit.
+    while at(i).is_some_and(|p| alnum(p, 5, 8) || (alnum(p, 4, 4) && digits(&p[..1]))) {
+        i += 1;
+    }
+    // extensions: a singleton other than `x`, then one or more subtags of 2 to 8.
+    while at(i).is_some_and(|p| alnum(p, 1, 1) && !p.eq_ignore_ascii_case("x")) {
+        i += 1;
+        let first = i;
+        while at(i).is_some_and(|p| alnum(p, 2, 8)) {
+            i += 1;
+        }
+        if i == first {
+            return false;
+        }
+    }
+    // private use: `x`, then one or more subtags of 1 to 8.
+    if at(i).is_some_and(|p| p.eq_ignore_ascii_case("x")) {
+        i += 1;
+        let first = i;
+        while at(i).is_some_and(|p| alnum(p, 1, 8)) {
+            i += 1;
+        }
+        if i == first {
+            return false;
+        }
+    }
+    i == parts.len()
 }
 
 /// A provider catalogue's model id (`openai/gpt-image-1`): any non-empty string. The catalogue

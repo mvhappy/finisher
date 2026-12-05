@@ -59,5 +59,50 @@
       "codec:av1",
       "translate:en"
     ]
+  },
+  "languageTags": {
+    "comment": "ui.locale (sub-project 9 Task 46): a well-formed RFC 5646 langtag, any case; never a private-use-only or grandfathered tag. customise_keys.rs and finisherd's customise-refs.test.ts both run these.",
+    "valid": [
+      "en",
+      "ast",
+      "abcde",
+      "pt-BR",
+      "EN-us",
+      "en-XA",
+      "es-419",
+      "sr-Latn-RS",
+      "zh-Hant-TW",
+      "zh-cmn-Hans-CN",
+      "de-CH-1901",
+      "sl-rozaj-biske",
+      "en-u-ca-gregory",
+      "de-DE-u-co-phonebk",
+      "en-a-bb-x-y",
+      "en-x-private"
+    ],
+    "invalid": [
+      "",
+      "e",
+      "en-",
+      "-en",
+      "en--US",
+      "en_US",
+      "pt BR",
+      "en-US\n",
+      "\u0440\u0443",
+      "123",
+      "en-12",
+      "en-U",
+      "en-usa1",
+      "en-US-US",
+      "en-Latn-Cyrl",
+      "en-abcdefghi",
+      "abcdefghi",
+      "en-u",
+      "en-x",
+      "x-private",
+      "i-klingon",
+      "en-a-b"
+    ]
   }
 }

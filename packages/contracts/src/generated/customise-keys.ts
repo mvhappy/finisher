@@ -23,15 +23,17 @@ export const MODALITIES: ReadonlyArray<Modality> = ["image","video","voice","mus
 
 /** The kernel keys, sorted by name; a `param` row stands for one key per capability. */
 export const KERNEL_KEYS: ReadonlyArray<KernelKey> = [
-  {"agentVisible":false,"class":"V","consumer":"8J","default":null,"guarded":true,"name":"defaults.agent.role","projectSettable":false,"type":{"of":"role","shape":"ref"}},
-  {"agentVisible":true,"class":"V","consumer":"8I (Task 16)","default":null,"guarded":false,"name":"defaults.captions.style","projectSettable":true,"type":{"of":"captionStyle","shape":"ref"}},
-  {"agentVisible":true,"class":"V","consumer":"8I (Task 16)","default":null,"guarded":false,"name":"defaults.export.template","projectSettable":true,"type":{"of":"formatTemplate","shape":"ref"}},
-  {"agentVisible":true,"class":"V","consumer":"8I for transcribe:<language> (Task 16); 8G for generate:<modality>","default":null,"guarded":true,"name":"defaults.provider.<capability>","param":"capability","projectSettable":false,"type":{"shape":"provider"}},
-  {"agentVisible":true,"class":"V","consumer":"sub-project 10","default":null,"guarded":true,"name":"defaults.qa.profile","projectSettable":false,"type":{"of":"qaProfile","shape":"ref"}},
-  {"agentVisible":false,"class":"V","consumer":"8I (Task 13)","default":[],"guarded":true,"name":"profiles.active","projectSettable":false,"type":{"of":"profile","shape":"refList"}},
-  {"agentVisible":false,"class":"V","consumer":"8K (pinned by 8I Task 13)","default":null,"guarded":true,"name":"ui.keymap","projectSettable":false,"type":{"of":"keymap","shape":"ref"}},
-  {"agentVisible":false,"class":"V","consumer":"8K / sub-project 9","default":null,"guarded":false,"name":"ui.layout","projectSettable":true,"type":{"of":"layout","shape":"ref"}},
-  {"agentVisible":false,"class":"V","consumer":"8K / sub-project 9","default":null,"guarded":false,"name":"ui.theme","projectSettable":true,"type":{"of":"theme","shape":"ref"}},
+  {"agentVisible":false,"class":"V","consumer":"8J","default":null,"guarded":true,"name":"defaults.agent.role","personal":false,"projectSettable":false,"type":{"of":"role","shape":"ref"}},
+  {"agentVisible":true,"class":"V","consumer":"8I (Task 16)","default":null,"guarded":false,"name":"defaults.captions.style","personal":false,"projectSettable":true,"type":{"of":"captionStyle","shape":"ref"}},
+  {"agentVisible":true,"class":"V","consumer":"8I (Task 16)","default":null,"guarded":false,"name":"defaults.export.template","personal":false,"projectSettable":true,"type":{"of":"formatTemplate","shape":"ref"}},
+  {"agentVisible":true,"class":"V","consumer":"8I for transcribe:<language> (Task 16); 8G for generate:<modality>","default":null,"guarded":true,"name":"defaults.provider.<capability>","param":"capability","personal":false,"projectSettable":false,"type":{"shape":"provider"}},
+  {"agentVisible":true,"class":"V","consumer":"sub-project 10","default":null,"guarded":true,"name":"defaults.qa.profile","personal":false,"projectSettable":false,"type":{"of":"qaProfile","shape":"ref"}},
+  {"agentVisible":false,"class":"V","consumer":"8I (Task 13)","default":[],"guarded":true,"name":"profiles.active","personal":false,"projectSettable":false,"type":{"of":"profile","shape":"refList"}},
+  {"agentVisible":false,"class":"V","consumer":"sub-project 9 (the client's named arrangements)","default":null,"guarded":false,"name":"ui.arrangements","personal":true,"projectSettable":false,"type":{"maxBytes":32768,"maxDepth":16,"of":"document","shape":"inline"}},
+  {"agentVisible":false,"class":"V","consumer":"8K (pinned by 8I Task 13)","default":null,"guarded":true,"name":"ui.keymap","personal":false,"projectSettable":false,"type":{"of":"keymap","shape":"ref"}},
+  {"agentVisible":false,"class":"V","consumer":"8K / sub-project 9","default":null,"guarded":false,"name":"ui.layout","personal":false,"projectSettable":true,"type":{"of":"layout","shape":"ref"}},
+  {"agentVisible":false,"class":"V","consumer":"sub-project 9 (the interface language; unset follows the system)","default":null,"guarded":false,"name":"ui.locale","personal":true,"projectSettable":false,"type":{"maxBytes":32768,"maxDepth":0,"of":"languageTag","shape":"inline"}},
+  {"agentVisible":false,"class":"V","consumer":"8K / sub-project 9","default":null,"guarded":false,"name":"ui.theme","personal":false,"projectSettable":true,"type":{"of":"theme","shape":"ref"}},
 ];
 
 /** The alias kinds (`names.<kind>.<short>`), each with the flags of its kind. */

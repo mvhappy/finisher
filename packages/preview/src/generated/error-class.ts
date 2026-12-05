@@ -97,6 +97,7 @@ export const ERROR_CLASS = {
   CUSTOMISE_KEY_UNKNOWN: "validation",
   CUSTOMISE_LOCKED: "denied",
   CUSTOMISE_NOT_PROJECT_SETTABLE: "validation",
+  CUSTOMISE_VALUE_TOO_LARGE: "validation",
   DB_CORRUPT: "validation",
   DB_ERROR: "internal",
   DB_IN_USE: "unavailable",

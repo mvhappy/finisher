@@ -3,6 +3,12 @@
 //! precedence class, whether a project file may set it, whether an agent may read it, whether it
 //! is guarded, its default and the batch that reads it. A key not in the table is listed
 //! `ignored` on read and refused on write (8I Decision 4).
+//!
+//! **Personal keys** (sub-project 9 Task 46, plan decision P6): a row marked `personal` is a
+//! person's own interface value. It is the only kind of key a person's device writes without
+//! `settings.admin`, and this table is the only place a key becomes one. Its value is inline
+//! ([`KeyValueType::Inline`]), bounded in bytes and depth, and no project may set it:
+//! [`checked`] refuses, when the table is built, a row that says otherwise.
 
 use std::collections::BTreeSet;
 
@@ -12,7 +18,7 @@ use serde_json::Value;
 
 use super::names::{
     AliasKind, Capability, ValueProblem, check_alias_target, check_model_id, check_ref,
-    is_short_name,
+    is_language_tag, is_short_name,
 };
 
 /// The three kinds of precedence (§4.3). A kernel key is a value; named definitions and
@@ -38,7 +44,40 @@ pub enum KeyValueType {
     /// A provider for the key's capability: a ref of kind `provider`, or for `generate:<modality>`
     /// a `{provider, model}` pair, since a call names a model from the provider's catalogue (§4.5).
     Provider,
+    /// A personal key's value, kept inline in the layer: at most `max_bytes` as compact JSON in
+    /// UTF-8 (the layer's writer and readers measure it) and nested at most `max_depth` deep
+    /// (a scalar is 0, `{}` is 1).
+    Inline {
+        of: InlineKind,
+        #[serde(rename = "maxBytes")]
+        max_bytes: u32,
+        #[serde(rename = "maxDepth")]
+        max_depth: u32,
+    },
 }
+
+/// What an inline value is. The server checks this much and reads nothing else into it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum InlineKind {
+    /// A JSON object of the client's own (a person's named arrangements, sp9 §6.1).
+    Document,
+    /// A well-formed language tag ([`is_language_tag`]), such as `pt-BR`.
+    LanguageTag,
+}
+
+/// The most a personal value holds, as compact JSON in UTF-8: 32 KiB. A person's named
+/// arrangements (sp9 §6.1) are the largest such value: one arrangement is six zones of tab
+/// groups, about 1 KiB as JSON and about 4 KiB with every zone split and thirty surfaces open,
+/// so this holds some thirty ordinary ones or eight of the largest. It is half of what
+/// `customise.get` carries for one value (64 KiB of JSON text), so a value that was accepted
+/// always reads back, and an eighth of the file the `user` layer shares with the server's
+/// other settings (256 KiB).
+pub const PERSONAL_VALUE_MAX_BYTES: u32 = 32 * 1024;
+
+/// How deep an inline document nests: an arrangement needs about eight levels (names, zones,
+/// groups, tabs, a tab's fields). A bound, so that no reader of the layer ever recurses far.
+pub const INLINE_DOCUMENT_MAX_DEPTH: u32 = 16;
 
 /// A parameter of a key name: the row stands for one key per value of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, JsonSchema)]
@@ -90,6 +129,9 @@ pub struct KernelKey {
     /// Whether it is guarded (§4.3): never project-settable, watched for edits outside
     /// `customise.set` (§4.2) and pinned where §4.7 says.
     pub guarded: bool,
+    /// Whether it is a person's own interface value (sp9 P6): set in the `user` layer only, by
+    /// that person's device without `settings.admin`. Never project-settable ([`checked`]).
+    pub personal: bool,
     pub default: KeyDefault,
     /// The batch that reads it.
     pub consumer: &'static str,
@@ -112,9 +154,55 @@ const fn key(
         project_settable,
         agent_visible,
         guarded,
+        personal: false,
         default,
         consumer,
     }
+}
+
+/// A personal key (sp9 P6): inline, unset by default, never project-settable, not agent-visible
+/// (a person's interface is not an agent's to read) and not guarded (nothing pins it).
+const fn personal(name: &'static str, of: InlineKind, consumer: &'static str) -> KernelKey {
+    let max_depth = match of {
+        InlineKind::Document => INLINE_DOCUMENT_MAX_DEPTH,
+        InlineKind::LanguageTag => 0,
+    };
+    KernelKey {
+        name,
+        param: None,
+        value_type: KeyValueType::Inline {
+            of,
+            max_bytes: PERSONAL_VALUE_MAX_BYTES,
+            max_depth,
+        },
+        class: PrecedenceClass::V,
+        project_settable: false,
+        agent_visible: false,
+        guarded: false,
+        personal: true,
+        default: KeyDefault::Unset,
+        consumer,
+    }
+}
+
+/// The rows, if the table may hold them: a personal key is never project-settable, and a key
+/// is personal exactly when its value is inline. [`KERNEL_KEYS`] is built through this, so a row
+/// that breaks either rule does not compile.
+pub const fn checked(rows: &'static [KernelKey]) -> &'static [KernelKey] {
+    let mut i = 0;
+    while i < rows.len() {
+        let row = &rows[i];
+        assert!(
+            !(row.personal && row.project_settable),
+            "a personal key is never project-settable"
+        );
+        assert!(
+            row.personal == matches!(row.value_type, KeyValueType::Inline { .. }),
+            "an inline value is a personal key's, and a personal key's value is inline"
+        );
+        i += 1;
+    }
+    rows
 }
 
 const fn of(kind: AliasKind) -> KeyValueType {
@@ -123,7 +211,9 @@ const fn of(kind: AliasKind) -> KeyValueType {
 
 /// The table, sorted by name (v1, 8I plan Task 1). Defaults are all `Unset` except
 /// `profiles.active`, which is the empty list.
-pub const KERNEL_KEYS: &[KernelKey] = &[
+pub const KERNEL_KEYS: &[KernelKey] = checked(ROWS);
+
+const ROWS: &[KernelKey] = &[
     key(
         "defaults.agent.role",
         of(AliasKind::Role),
@@ -183,6 +273,11 @@ pub const KERNEL_KEYS: &[KernelKey] = &[
         KeyDefault::List(&[]),
         "8I (Task 13)",
     ),
+    personal(
+        "ui.arrangements",
+        InlineKind::Document,
+        "sub-project 9 (the client's named arrangements)",
+    ),
     key(
         "ui.keymap",
         of(AliasKind::Keymap),
@@ -200,6 +295,11 @@ pub const KERNEL_KEYS: &[KernelKey] = &[
         false,
         KeyDefault::Unset,
         "8K / sub-project 9",
+    ),
+    personal(
+        "ui.locale",
+        InlineKind::LanguageTag,
+        "sub-project 9 (the interface language; unset follows the system)",
     ),
     key(
         "ui.theme",
@@ -243,8 +343,30 @@ fn as_str(v: &Value) -> Result<&str, ValueProblem> {
     v.as_str().ok_or(ValueProblem::NotString)
 }
 
+/// Whether nothing in `value` nests deeper than `max` (a scalar is 0, `{}` is 1). Level by level,
+/// never recursive.
+fn within_depth(value: &Value, max: u32) -> bool {
+    let mut level = vec![value];
+    let mut depth = 0;
+    while !level.is_empty() {
+        let mut next = Vec::new();
+        for v in level {
+            match v {
+                Value::Array(items) if depth < max => next.extend(items),
+                Value::Object(fields) if depth < max => next.extend(fields.values()),
+                Value::Array(_) | Value::Object(_) => return false,
+                _ => {}
+            }
+        }
+        level = next;
+        depth += 1;
+    }
+    true
+}
+
 /// Whether `value` is what kernel key `key` takes. Shape only: whether a ref resolves is the
-/// name resolver's question, and whether a layer may set the key is the layer's.
+/// name resolver's question, and whether a layer may set the key (and how many bytes an inline
+/// value may be there) is the layer's.
 pub fn check_value(key: &str, value: &Value) -> Result<(), ValueProblem> {
     let row = kernel_key(key).ok_or(ValueProblem::KeyUnknown)?;
     match row.value_type {
@@ -277,6 +399,24 @@ pub fn check_value(key: &str, value: &Value) -> Result<(), ValueProblem> {
             };
             check_alias_target(AliasKind::Provider, as_str(provider)?)?;
             check_model_id(as_str(model)?)
+        }
+        // Opaque beyond its kind: a document is an object, whatever it holds.
+        KeyValueType::Inline { of, max_depth, .. } => {
+            match of {
+                InlineKind::Document => {
+                    value.as_object().ok_or(ValueProblem::NotObject)?;
+                }
+                InlineKind::LanguageTag => {
+                    if !is_language_tag(as_str(value)?) {
+                        return Err(ValueProblem::LanguageTag);
+                    }
+                }
+            }
+            if within_depth(value, max_depth) {
+                Ok(())
+            } else {
+                Err(ValueProblem::TooDeep)
+            }
         }
     }
 }

@@ -4159,6 +4159,31 @@
       ],
       "type": "object"
     },
+    "CustomiseValueTooLarge": {
+      "additionalProperties": false,
+      "description": "`CUSTOMISE_VALUE_TOO_LARGE` (sub-project 9 Task 46): the value sent for the personal `key` is\n`size` bytes as JSON, more than the `max` its key holds; nothing was written.",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "max": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "size": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "key",
+        "max",
+        "size"
+      ],
+      "type": "object"
+    },
     "DbCorrupt": {
       "additionalProperties": false,
       "description": "`DB_CORRUPT`: the database at `path` is damaged (`problem`) and nothing rebuilds it.",
@@ -24530,6 +24555,14 @@
       "code": "CUSTOMISE_NOT_PROJECT_SETTABLE",
       "details": {
         "$ref": "#/$defs/CustomiseNotProjectSettable"
+      },
+      "feature": "customise"
+    },
+    {
+      "class": "validation",
+      "code": "CUSTOMISE_VALUE_TOO_LARGE",
+      "details": {
+        "$ref": "#/$defs/CustomiseValueTooLarge"
       },
       "feature": "customise"
     },

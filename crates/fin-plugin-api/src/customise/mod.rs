@@ -18,13 +18,14 @@ use serde::Serialize;
 
 pub use doc::{ActiveProfiles, CustomiseDoc, ProjectCustomise, ProjectPlugins};
 pub use keys::{
-    KERNEL_KEYS, KernelKey, KeyDefault, KeyParam, KeyValueType, PrecedenceClass, check_alias,
-    check_value, kernel_key, key_capability,
+    INLINE_DOCUMENT_MAX_DEPTH, InlineKind, KERNEL_KEYS, KernelKey, KeyDefault, KeyParam,
+    KeyValueType, PERSONAL_VALUE_MAX_BYTES, PrecedenceClass, check_alias, check_value, checked,
+    kernel_key, key_capability,
 };
 pub use names::{
     AliasKind, AliasKindRow, CAPABILITY_PATTERNS, Capability, CapabilityPattern, KEY_NAME_REGEX,
     Modality, ValueProblem, alias_kind, check_alias_target, check_model_id, check_ref, is_key_name,
-    is_short_name,
+    is_language_tag, is_short_name,
 };
 
 /// The version of [`CustomiseExport`]'s shape; the mirror emitter refuses another.

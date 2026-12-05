@@ -5,9 +5,10 @@
 use std::collections::BTreeSet;
 
 use fin_plugin_api::customise::{
-    AliasKind, CAPABILITY_PATTERNS, Capability, KERNEL_KEYS, KEY_NAME_REGEX, KeyDefault, KeyParam,
-    KeyValueType, Modality, PrecedenceClass, ValueProblem, alias_kind, check_alias, check_value,
-    export, is_key_name, kernel_key,
+    AliasKind, CAPABILITY_PATTERNS, Capability, INLINE_DOCUMENT_MAX_DEPTH, InlineKind, KERNEL_KEYS,
+    KEY_NAME_REGEX, KernelKey, KeyDefault, KeyParam, KeyValueType, Modality,
+    PERSONAL_VALUE_MAX_BYTES, PrecedenceClass, ValueProblem, alias_kind, check_alias, check_value,
+    checked, export, is_key_name, kernel_key,
 };
 use serde_json::{Value, json};
 
@@ -43,8 +44,10 @@ fn key_table_is_closed_and_sorted() {
             "defaults.provider.<capability>",
             "defaults.qa.profile",
             "profiles.active",
+            "ui.arrangements",
             "ui.keymap",
             "ui.layout",
+            "ui.locale",
             "ui.theme",
         ]
     );
@@ -462,6 +465,7 @@ fn the_export_carries_the_table() {
             "projectSettable": false,
             "agentVisible": true,
             "guarded": true,
+            "personal": false,
             "default": null,
             "consumer": kernel_key("defaults.provider.matte").unwrap().consumer,
         })
@@ -489,5 +493,128 @@ fn the_export_carries_the_table() {
     assert_eq!(
         doc["capabilities"][1],
         json!({"pattern": "matte", "regex": "^matte$"})
+    );
+}
+
+// Personal keys (sub-project 9 Task 46, plan decision P6): a person's own interface values, kept
+// inline in the `user` layer and written by that person's device without `settings.admin`.
+
+/// A JSON object nested `depth` levels (`{}` is 1).
+fn nested(depth: usize) -> Value {
+    (1..depth).fold(json!({}), |inner, _| json!({ "a": inner }))
+}
+
+#[test]
+fn personal_key_holds_an_inline_value_within_the_size_cap() {
+    let personal: Vec<&KernelKey> = KERNEL_KEYS.iter().filter(|k| k.personal).collect();
+    let names: Vec<&str> = personal.iter().map(|k| k.name).collect();
+    assert_eq!(names, ["ui.arrangements", "ui.locale"]);
+    assert_eq!(PERSONAL_VALUE_MAX_BYTES, 32 * 1024);
+    for k in &personal {
+        let KeyValueType::Inline { max_bytes, .. } = k.value_type else {
+            panic!("{} is personal, so its value is inline", k.name);
+        };
+        assert_eq!(max_bytes, PERSONAL_VALUE_MAX_BYTES, "{}", k.name);
+    }
+    // And the other way: an inline value is kept for a person only.
+    for k in KERNEL_KEYS {
+        let inline = matches!(k.value_type, KeyValueType::Inline { .. });
+        assert_eq!(inline, k.personal, "{}", k.name);
+    }
+    assert_eq!(
+        serde_json::to_value(kernel_key("ui.arrangements").unwrap()).unwrap(),
+        json!({
+            "name": "ui.arrangements",
+            "type": {"shape": "inline", "of": "document", "maxBytes": 32768, "maxDepth": 16},
+            "class": "V",
+            "projectSettable": false,
+            "agentVisible": false,
+            "guarded": false,
+            "personal": true,
+            "default": null,
+            "consumer": kernel_key("ui.arrangements").unwrap().consumer,
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(kernel_key("ui.locale").unwrap()).unwrap()["type"],
+        json!({"shape": "inline", "of": "languageTag", "maxBytes": 32768, "maxDepth": 0})
+    );
+}
+
+#[test]
+fn personal_key_is_never_project_settable() {
+    for k in KERNEL_KEYS.iter().filter(|k| k.personal) {
+        assert!(!k.project_settable, "{} is personal", k.name);
+    }
+}
+
+#[test]
+#[should_panic(expected = "a personal key is never project-settable")]
+fn the_table_refuses_a_personal_key_a_project_may_set() {
+    let both = KernelKey {
+        project_settable: true,
+        ..*kernel_key("ui.locale").unwrap()
+    };
+    checked(vec![both].leak());
+}
+
+#[test]
+#[should_panic(expected = "an inline value is a personal key's, and a personal key's value is inline")]
+fn the_table_refuses_an_inline_value_on_a_key_that_is_not_personal() {
+    let shared = KernelKey {
+        personal: false,
+        ..*kernel_key("ui.arrangements").unwrap()
+    };
+    checked(vec![shared].leak());
+}
+
+#[test]
+fn an_inline_document_is_a_json_object_of_bounded_depth() {
+    let KeyValueType::Inline { of, max_depth, .. } =
+        kernel_key("ui.arrangements").unwrap().value_type
+    else {
+        panic!("ui.arrangements is inline");
+    };
+    assert_eq!((of, max_depth), (InlineKind::Document, INLINE_DOCUMENT_MAX_DEPTH));
+    // What is inside is the client's: any keys, any JSON.
+    let doc = json!({"Edit": {"zones": {"left": [{"tabs": ["@a/b:c", 1, null, true], "size": 0.3}]}}});
+    assert_eq!(check_value("ui.arrangements", &doc), Ok(()));
+    assert_eq!(check_value("ui.arrangements", &json!({})), Ok(()));
+    for not_object in [json!([]), json!("x"), json!(1), json!(true)] {
+        assert_eq!(
+            check_value("ui.arrangements", &not_object),
+            Err(ValueProblem::NotObject),
+            "{not_object}"
+        );
+    }
+    let depth = INLINE_DOCUMENT_MAX_DEPTH as usize;
+    assert_eq!(check_value("ui.arrangements", &nested(depth)), Ok(()));
+    assert_eq!(
+        check_value("ui.arrangements", &nested(depth + 1)),
+        Err(ValueProblem::TooDeep)
+    );
+    // An array nests as an object does.
+    let arrays = (1..depth).fold(json!([]), |inner, _| json!([inner]));
+    assert_eq!(
+        check_value("ui.arrangements", &json!({ "a": arrays })),
+        Err(ValueProblem::TooDeep)
+    );
+}
+
+#[test]
+fn locale_is_a_well_formed_language_tag() {
+    for tag in vectors("languageTags", "valid") {
+        assert_eq!(check_value("ui.locale", &json!(tag)), Ok(()), "{tag}");
+    }
+    for tag in vectors("languageTags", "invalid") {
+        assert_eq!(
+            check_value("ui.locale", &json!(tag)),
+            Err(ValueProblem::LanguageTag),
+            "{tag:?}"
+        );
+    }
+    assert_eq!(
+        check_value("ui.locale", &json!(["en"])),
+        Err(ValueProblem::NotString)
     );
 }
