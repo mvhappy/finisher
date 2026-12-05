@@ -10,7 +10,7 @@
 - #1114 fixed in branch (merge 3628ca384): AudioToolbox AAC decode depends on caller stack phase; each decoder now runs on its own thread (toolbox_thread.rs); the earlier "UAF fix" reverted (wrong). Close #1114 after landing, citing the land merge.
 - mixDigest pinned for Linux x86_64, macOS arm64, Windows x64 (be5be01e9).
 - Running: t3code child "e child: #823 row 1 Linux" (unit e823-row1b, split per stage, nextest; queued in heavy since 00:56 CET; scratch branch e-823-row1-linux, delete after). One failure so far to triage: lease_store_branch::review_fixes::a_server_writing_only_a_side_branch_still_compacts_it. Post its table on #823.
-- Linux row 2 done (23085): iGPU 1.04x vs >= 1.5x, profiled (CPU/GPU serialized per frame), spec §14 note added; owner question 23086 (rec: hold v1, fix via Task 36 + render-thread pipelining, re-measure on the iGPU host). e-gpu-pci-row (narrow sandbox fix) lands first: pc-worker child submits it to land from there (presubmit = full gates) and waits.
+- Linux row 2 done (23085): iGPU 1.04x vs >= 1.5x, profiled (CPU/GPU serialized per frame), spec §14 note added; owner question 23086 (rec: hold v1, fix via Task 36 + render-thread pipelining, re-measure on the iGPU host). e-gpu-pci-row (narrow sandbox fix, c3e9657f9) lands first: NOT queued, the pc-worker child's land submit was denied by its permission classifier (orch 23119); worktree e-gpu-pci-gates on pc-worker left for the submit.
 - Linux row 6 done (23092): Mac and Windows av1-web decode on Linux, 0 below T5; H.264 n/a on Linux by design. Row 6 complete.
 
 ## Next step
@@ -18,6 +18,7 @@
 2. Land e-gpu-pci-row first (review findings fixed, full gates merged with integration), then e-823-macos (merge integration first: branch predates fu-831, no Windows build; Mac: full fin-codecs/fin-workers suites + clippy once on the merged head): full gates on branch+integration, review combined diff, `land submit --lane e --task 823`.
 
 ## Blockers/questions
+- Owner: allow a build-host child to run `land submit --lane e` for e-gpu-pci-row (denied by its classifier).
 - Owed, no host/owner: D31-minimum row; row 10 owner uploads + Safari; row 4 VFR/edit-listed owner fixtures; row 11 CI; Linux row 8 SMB.
 
 ## Last verification
