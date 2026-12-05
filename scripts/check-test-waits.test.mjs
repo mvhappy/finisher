@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { countWaits, testLanguage } from "./check-test-waits.mjs";
+import { CLIENT_ROOTS, countWaits, testLanguage } from "./check-test-waits.mjs";
 import { fixtureRoot, runGate } from "./gate-helpers.mjs";
 
 
@@ -152,6 +152,35 @@ test("Testing Library's waitFor, findBy*, findAllBy* and waitForElementToBeRemov
   // A `.ts` test's own `waitFor` helper is not Testing Library's.
   assert.equal(countWaits(text, "ts"), 2);
   assert.equal(countWaits("// wall-clock: the retry this test provokes\nawait screen.findByRole('alert');\n", "tsx"), 0);
+});
+
+test("every findBy* and findAllBy* query of Testing Library counts in a .tsx test; its getBy* and queryAllBy* twins do not", () => {
+  for (const by of ["Role", "LabelText", "PlaceholderText", "Text", "DisplayValue", "AltText", "Title", "TestId"]) {
+    assert.equal(countWaits(`const one = await screen.findBy${by}(x);`, "tsx"), 1, `findBy${by}`);
+    assert.equal(countWaits(`const all = await within(list).findAllBy${by}(x);`, "tsx"), 1, `findAllBy${by}`);
+    assert.equal(countWaits(`screen.getBy${by}(x); screen.queryAllBy${by}(x);`, "tsx"), 0, `getBy${by}`);
+  }
+});
+
+test("a .ts helper under a client package's test/support is read as a component test's: its Testing Library waits count", () => {
+  assert.equal(testLanguage("packages/ui/test/support/render.ts"), "tsx");
+  assert.equal(testLanguage("apps/client/test/support/pages/editor.ts"), "tsx");
+  // A server helper's own `waitFor` waits on an event, and a client `.ts` test has no page to query.
+  assert.equal(testLanguage("apps/finisherd/test/support/jobs.ts"), "ts");
+  assert.equal(testLanguage("packages/ui/src/lib/cn.test.ts"), "ts");
+  const g = gateAt(repo({ "README.md": "x\n" }, {
+    "packages/client-core/test/support/screen.ts": "export const ready = () => screen.findByRole('main');\nexport const settled = () => waitFor(() => screen.getByRole('main'));\n",
+    "apps/finisherd/test/support/wait.ts": "await waitFor(w, 'exited');\n",
+  }));
+  assert.equal(g.code, 1);
+  assert.match(g.out, /packages\/client-core\/test\/support\/screen\.ts: 2 wall-clock waits, 0 before this change/);
+  assert.doesNotMatch(g.out, /wait\.ts/);
+  assert.match(g.out, /docs\/engineering\/testing-client\.md/);
+});
+
+test("the client packages this gate knows are the client projects'", () => {
+  const config = readFileSync(new URL("../client.vitest.config.ts", import.meta.url), "utf8");
+  assert.deepEqual(CLIENT_ROOTS, JSON.parse(/export const CLIENT_ROOTS = (\[[^\]]*\]);/.exec(config)[1]));
 });
 
 test("a Testing Library wait added to a component test fails, and the hint names the client rule", () => {
