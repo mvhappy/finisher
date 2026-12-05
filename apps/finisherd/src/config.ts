@@ -1,11 +1,12 @@
 // Server-data location, local socket path and the `finisherd.json` discovery file.
 import { createHash } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { PROTOCOL_VERSION } from "@finisher/contracts";
 import { checkPrivateDir, checkServerDataLocal, makePrivateDir } from "@finisher/fin-node";
 import { harnessDirOf, type PreviewHarnessOptions } from "./http/harness.ts";
+import { renameOverSync } from "./fs-replace.ts";
 import { realPathNative } from "./real-path.ts";
 
 export const SERVER_VERSION = "0.0.0";
@@ -212,7 +213,13 @@ export function writeServerInfo(serverData: string, info: Omit<ServerInfo, "prot
   const tmp = `${file}.${process.pid}.tmp`;
   rmSync(tmp, { force: true });
   writeFileSync(tmp, `${JSON.stringify(full, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-  renameSync(tmp, file);
+  // Retried on Windows while a reader (`fin`, a client finding the server) holds the old one (#228).
+  try {
+    renameOverSync(tmp, file);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
   return full;
 }
 

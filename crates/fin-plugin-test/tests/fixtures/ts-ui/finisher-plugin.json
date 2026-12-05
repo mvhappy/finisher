@@ -1,0 +1,287 @@
+{
+  "manifestVersion": 1,
+  "id": "@example/ts-ui",
+  "version": "0.1.0",
+  "kind": "code",
+  "hostApi": "^1.6",
+  "requires": [
+    "kind:commands",
+    "kind:ui.surfaces",
+    "kind:ui.surfaces.cards",
+    "kind:ui.handles",
+    "kind:ui.tools",
+    "kind:ui.themes",
+    "kind:ui.keybindings",
+    "kind:ui.keymaps",
+    "kind:ui.layouts",
+    "kind:ui.railItems",
+    "kind:ui.menus",
+    "field:preview"
+  ],
+  "preview": [
+    "ui.surfaces",
+    "ui.surfaces.cards",
+    "ui.handles",
+    "ui.tools",
+    "ui.themes",
+    "ui.keybindings",
+    "ui.keymaps",
+    "ui.layouts",
+    "ui.railItems",
+    "ui.menus"
+  ],
+  "license": "MIT",
+  "publisher": {
+    "name": "Finisher tests"
+  },
+  "platforms": [
+    "darwin-arm64",
+    "linux-x64",
+    "linux-arm64",
+    "win32-x64"
+  ],
+  "runtime": {
+    "type": "node",
+    "main": "dist/plugin.mjs",
+    "node": ">=24.22"
+  },
+  "permissions": [
+    {
+      "perm": "project:read"
+    },
+    {
+      "perm": "project:write"
+    }
+  ],
+  "messages": "messages",
+  "locales": [
+    "en"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "name": "inspect",
+        "title": "cmd.inspect",
+        "writes": false,
+        "args": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {}
+        }
+      },
+      {
+        "name": "crop",
+        "title": "cmd.crop",
+        "writes": true,
+        "args": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rect": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "x": { "type": "number" },
+                "y": { "type": "number" },
+                "w": { "type": "number" },
+                "h": { "type": "number" }
+              }
+            },
+            "ids": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          }
+        }
+      }
+    ],
+    "ui": {
+      "surfaces": {
+        "statusItems": [
+          {
+            "id": "selection-status",
+            "label": "status.selection",
+            "text": { "content": { "state": "/summary" } },
+            "state": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["summary"],
+              "properties": {
+                "summary": { "type": "string", "maxLength": 80 }
+              }
+            },
+            "dependsOn": ["selection.count"]
+          }
+        ],
+        "panes": [
+          {
+            "id": "takes",
+            "title": "pane.takes",
+            "tree": [
+              {
+                "type": "section",
+                "children": [
+                  { "type": "text", "text": { "key": "pane.text" } },
+                  {
+                    "type": "button",
+                    "label": "btn.inspect",
+                    "command": { "name": "inspect" }
+                  }
+                ]
+              }
+            ],
+            "state": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["rows", "contextKeys"],
+              "properties": {
+                "rows": {
+                  "type": "array",
+                  "maxItems": 16,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["title"],
+                    "properties": {
+                      "title": { "type": "string", "maxLength": 120 }
+                    }
+                  }
+                },
+                "contextKeys": {
+                  "type": "array",
+                  "maxItems": 16,
+                  "items": { "type": "string", "maxLength": 64 }
+                }
+              }
+            },
+            "dependsOn": [
+              "selection.count",
+              "selection.ids",
+              "project.id",
+              "branch.id"
+            ]
+          },
+          {
+            "id": "overview",
+            "title": "pane.overview",
+            "tree": [
+              { "type": "text", "text": { "key": "pane.text" } },
+              {
+                "type": "button",
+                "label": "btn.crop",
+                "command": { "name": "crop" }
+              }
+            ]
+          }
+        ],
+        "cards": [
+          {
+            "for": "inspect",
+            "tree": [
+              { "type": "text", "text": { "key": "card.text" } },
+              {
+                "type": "button",
+                "label": "btn.crop",
+                "command": { "name": "crop" }
+              }
+            ],
+            "state": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["summary"],
+              "properties": {
+                "summary": { "type": "string", "maxLength": 120 }
+              }
+            }
+          }
+        ]
+      },
+      "handles": [
+        {
+          "id": "pos",
+          "on": "preview",
+          "for": "item:clip",
+          "shape": "point",
+          "space": "canvas",
+          "binds": { "at": "transform.position" },
+          "label": "handle.pos"
+        }
+      ],
+      "tools": [
+        {
+          "id": "crop-tool",
+          "title": "tool.crop",
+          "icon": "crop",
+          "on": "preview",
+          "gesture": "rect",
+          "space": "canvas",
+          "draft": { "shape": "box" },
+          "commit": {
+            "command": "crop",
+            "args": { "ids": { "context": "selection.ids" } }
+          },
+          "options": ["constrain", "fine"],
+          "cursor": "crosshair",
+          "label": "tool.crop.label",
+          "keybinding": "c"
+        }
+      ],
+      "themes": [
+        {
+          "name": "studio-dark",
+          "title": "theme.dark",
+          "base": "dark",
+          "tokens": {
+            "bg-canvas": "#101216",
+            "bg-surface": "#181c22",
+            "fg-primary": "#f5f7fa"
+          }
+        }
+      ],
+      "keybindings": [
+        {
+          "chord": "mod+shift+k",
+          "command": "inspect"
+        }
+      ],
+      "keymaps": [
+        {
+          "name": "studio-keys",
+          "title": "keymap.studio",
+          "bindings": [
+            {
+              "chord": "mod+shift+j",
+              "command": "crop"
+            }
+          ]
+        }
+      ],
+      "layouts": [
+        {
+          "name": "studio-layout",
+          "title": "layout.studio",
+          "docks": [
+            {
+              "zone": "right",
+              "surfaces": ["takes"]
+            }
+          ]
+        }
+      ],
+      "railItems": [
+        {
+          "id": "takes-rail",
+          "label": "rail.takes",
+          "icon": "layers",
+          "opens": { "pane": "takes" }
+        }
+      ],
+      "menus": [
+        {
+          "where": "palette",
+          "command": "inspect"
+        }
+      ]
+    }
+  }
+}

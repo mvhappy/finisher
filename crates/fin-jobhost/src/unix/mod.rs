@@ -20,6 +20,7 @@ mod linux_spawn;
 mod macos_spawn;
 pub(crate) mod memory;
 pub(crate) mod pgroup;
+pub(crate) mod tree;
 pub(crate) mod watchdog;
 
 /// The OS's part of a process (nothing on Unix: the pid is enough).

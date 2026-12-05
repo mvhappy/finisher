@@ -40,3 +40,11 @@ url = "2"
 # The M2 scanner's part characters are the host's `[\p{L}\p{N}\p{M}_.@~+-]` exactly (scan.rs); already
 # locked through fin-schema-subset, with the same features.
 regex-automata = { version = "0.4.18", default-features = false, features = ["std", "syntax", "unicode", "meta", "nfa-pikevm", "nfa-backtrack"] }
+
+# `ProcessTree`: a plugin process in its own process group (Unix) or kill-on-close Job Object
+# (Windows, assigned before it runs), so a hung or crashed plugin's descendants always end with it.
+fin-jobhost = { path = "../fin-jobhost" }
+
+# The Windows descendant test keeps the grandchild's process handle to see that very process end.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }

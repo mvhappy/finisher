@@ -46,6 +46,9 @@ interface Proc {
   onExit?: () => void;
 }
 
+/** A file's mode for helper `spec`: read where its spec says so, else as the job mapped it. */
+const helperMode = (spec: HelperSpec, f: MappedFile): MappedFile["mode"] => (spec.read?.includes(f.name) === true ? "read" : f.mode);
+
 const helperFailed = (spec: HelperSpec, code: string, message: string): FinError =>
   finError("HELPER_FAILED", `the ${spec.kind} helper ${spec.id} failed: ${message}`, { helper: spec.id, code });
 
@@ -109,6 +112,10 @@ export class Helpers {
       if (dir !== undefined) {
         throw finError("JOB_FAILED", `the ${spec.kind} helper ${spec.id} names the directory ${dir}; a helper is granted files only`, { helper: spec.id, file: dir }, "list the helper's files one by one");
       }
+      const stray = spec.read?.find((name) => !spec.files.includes(name));
+      if (stray !== undefined) {
+        throw finError("JOB_FAILED", `the ${spec.kind} helper ${spec.id} reads ${stray}, which is not one of its files`, { helper: spec.id, file: stray }, "name the file in its files too");
+      }
       const dirs = helperDirs(this.#dirs, spec.id);
       await mkdirSafe(this.#dirs.job, `helpers/${spec.id}/tmp`);
       const p: Proc = { spec, program, dirs, calls: undefined as unknown as CallRouter, attached: false, exited: false };
@@ -169,7 +176,7 @@ export class Helpers {
       // directory, which holds the other helpers' directories (9b review L4).
       grants: [
         { path: tmp, mode: "readWrite" },
-        ...mine.map((f) => ({ path: mappedPath(this.#dirs.job, f.name), mode: f.mode })),
+        ...mine.map((f) => ({ path: mappedPath(this.#dirs.job, f.name), mode: helperMode(p.spec, f) })),
       ],
       qos: this.#qos(),
       label: `${p.spec.kind}:${p.spec.id} ${this.#row.id}`,
@@ -226,7 +233,7 @@ export class Helpers {
     if (p.proc === undefined) return;
     const files: FileGrant[] = this.#files
       .filter((f) => p.spec.files.includes(f.name))
-      .map((f) => ({ name: f.name, path: mappedPath(this.#dirs.job, f.name), mode: f.mode, ...(f.bytes === undefined ? {} : { bytes: f.bytes }) }));
+      .map((f) => ({ name: f.name, path: mappedPath(this.#dirs.job, f.name), mode: helperMode(p.spec, f), ...(f.bytes === undefined ? {} : { bytes: f.bytes }) }));
     const attach: HostMsg = { t: "attach", job: this.#row.id, files, dirs: { job: this.#dirs.job, tmp: p.dirs.tmp } };
     this.#env.host.send(p.proc, attach);
     p.attached = true;

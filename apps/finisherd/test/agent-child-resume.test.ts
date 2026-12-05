@@ -2,7 +2,7 @@
 // owner decision 2026-11-13); `agent.session.resume {resendReturned}` (plan 7D Decision 13).
 // Against a real server whose sessions run on the scripted `fake` harness (a test-hooks build run
 // with `FIN_TEST_HOOKS=1`); each agent calls with its session's own credential.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ClientContext, CredentialFile, Run, Session } from "@finisher/contracts";
@@ -11,6 +11,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { clientContextBlock } from "../src/agent/client-context.ts";
 import { credentialPath } from "../src/agent/credentials.ts";
 import type { FakeAdapter, FakeScript } from "../src/agent/fake.ts";
+import { removeTree } from "./support/remove-tree.ts";
 import { AgentServer, code } from "./support/agent-server.ts";
 import { addAsset, commit, confirmed, type Exit as Answer, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
@@ -35,8 +36,8 @@ beforeEach(() => {
 afterEach(async () => {
   await server?.stop();
   server = undefined;
-  // On Windows a just-stopped server's closing handles can hold `tmp` briefly (#710).
-  rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  // On Windows a just-stopped server's closing handles can hold `tmp` briefly (#710, #228).
+  await removeTree(tmp);
 });
 
 let n = 0;

@@ -50,7 +50,7 @@
         "name": "slow",
         "title": "commands.slow",
         "writes": false,
-        "timeoutS": 1,
+        "timeoutS": 6,
         "args": {
           "type": "object",
           "properties": {},
