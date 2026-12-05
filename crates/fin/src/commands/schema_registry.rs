@@ -146,12 +146,9 @@ mod tests {
         // or for the person who asked over RPC (`item.relink`, plan 6E Task 28: the server
         // commits it with the asset its relink adds; no command sends it).
         const SERVER_AUTHORED: &[&str] = &["asset.hash", "item.relink"];
-        // Client ops no command sends yet: the desktop client's project settings send
-        // `project.setContentLanguage` (sub-project 9 O19); `fin` has no command for it.
-        const CLIENT_ONLY: &[&str] = &["project.setContentLanguage"];
         let named = named_ops();
         for op in fin_core::Op::NAMES {
-            if INTERNAL.contains(op) || SERVER_AUTHORED.contains(op) || CLIENT_ONLY.contains(op) {
+            if INTERNAL.contains(op) || SERVER_AUTHORED.contains(op) {
                 continue;
             }
             assert!(named.contains(op), "no row names the op {op}");

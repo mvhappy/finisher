@@ -59,6 +59,7 @@ pub mod plugin_cmd;
 pub mod plugin_file;
 pub mod plugin_plan;
 pub mod project;
+pub mod project_set;
 pub mod refusal;
 pub mod render;
 pub mod render_follow;

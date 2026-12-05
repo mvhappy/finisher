@@ -1,6 +1,6 @@
 //! Which parsed commands are writes ([`Write::from_cmd`]).
 
-use super::{Edit, Write, asset, bin, clip, effect, fonts, mask, style, track};
+use super::{Edit, Write, asset, bin, clip, effect, fonts, mask, project, style, track};
 
 impl Write {
     /// The write a parsed command holds, the same for a shell call and a `batch` or `apply`
@@ -24,6 +24,7 @@ impl Write {
             C::Transition(c) => Write::Edit(Edit::Transition(c)),
             C::Track(c) if !matches!(c, track::TrackCmd::Ls(_)) => Write::Edit(Edit::Track(c)),
             C::Timeline(c) => Write::Edit(Edit::Timeline(c)),
+            C::Project(project::ProjectCmd::Set(a)) => Write::Edit(Edit::Project(a)),
             C::Marker(c) => Write::Edit(Edit::Marker(c)),
             C::Bin(c) if !matches!(c, bin::BinCmd::Ls(_)) => Write::Edit(Edit::Bin(c)),
             C::Param(c) => Write::Edit(Edit::Param(c)),

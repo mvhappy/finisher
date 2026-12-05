@@ -407,3 +407,45 @@ fn eval_needs_a_server() {
         assert_eq!(e["details"]["mode"], "offline");
     }
 }
+
+/// `fin project set contentLanguage <tag>|--reset` (sub-project 9 O19): one
+/// `project.setContentLanguage`, whose change the diff names; the op's refusals come back with
+/// their fix, and a path the project does not have is a usage error naming the ones it has.
+#[test]
+fn project_set_sets_and_resets_the_content_language() {
+    let change = json!([{ "kind": "project", "id": "contentLanguage", "change": "updated",
+                          "op": 0, "path": "contentLanguage" }]);
+    let doc = dry(&["project", "set", "contentLanguage", "pt-BR"]);
+    assert_eq!(
+        doc["resolved"],
+        json!({ "path": "contentLanguage", "value": "pt-BR" })
+    );
+    assert_eq!(doc["diff"]["changes"], change);
+    let doc = dry(&["project", "set", "contentLanguage", "--reset"]);
+    assert_eq!(
+        doc["resolved"],
+        json!({ "path": "contentLanguage", "value": null })
+    );
+    assert_eq!(doc["diff"]["changes"], change);
+    let e = refused(
+        &["project", "set", "contentLanguage", "PT-br"],
+        3,
+        "INVALID_OP",
+        "pt-BR",
+    );
+    assert_eq!(e["details"]["reason"], "notCanonical");
+    let e = refused(
+        &["project", "set", "name", "Film"],
+        2,
+        "USAGE",
+        "contentLanguage",
+    );
+    assert_eq!(e["details"]["path"], "name");
+    refused(
+        &["project", "set", "contentLanguage", "uk", "--reset"],
+        2,
+        "USAGE",
+        "",
+    );
+    refused(&["project", "set", "contentLanguage"], 2, "USAGE", "");
+}

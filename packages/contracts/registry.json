@@ -194,6 +194,29 @@
     },
     {
       "argKinds": {},
+      "composable": true,
+      "group": "project",
+      "id": "project.set",
+      "identity": [
+        "projectId",
+        "tx.branch",
+        "tx.ops"
+      ],
+      "mutates": true,
+      "name": "project.set",
+      "rpcs": [
+        {
+          "match": {
+            "tx.ops.*.op": "project.setContentLanguage"
+          },
+          "method": "tx.commit"
+        }
+      ],
+      "toolName": "project_set",
+      "write": true
+    },
+    {
+      "argKinds": {},
       "composable": false,
       "group": "read",
       "id": "status",
