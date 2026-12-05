@@ -2,14 +2,7 @@
 // `en-XA` (accented, 40 % longer) shows literals and truncation, `ar-XB` (forced right to left)
 // shows physical layout. Only a message's words change; its arguments and their rules stay.
 import { TYPE, type MessageFormatElement } from "@formatjs/icu-messageformat-parser";
-
-/** Accented and expanded English. */
-export const PSEUDO_EXPANDED = "en-XA";
-/** English forced right to left. Its script is Arabic, so its direction is `rtl` like any such locale's. */
-export const PSEUDO_RTL = "ar-XB";
-export const PSEUDO_LOCALES: readonly string[] = [PSEUDO_EXPANDED, PSEUDO_RTL];
-
-export const isPseudoLocale = (locale: string): boolean => PSEUDO_LOCALES.includes(locale);
+import { PSEUDO_RTL } from "./locale.ts";
 
 /** How much longer `en-XA` makes the words: the room a layout must have for a real translation. */
 const EXPANSION = 0.4;

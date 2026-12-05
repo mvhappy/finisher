@@ -5,11 +5,8 @@ import { parse } from "@formatjs/icu-messageformat-parser";
 import { IntlMessageFormat } from "intl-messageformat";
 import { localeOfFile, mergeAreas, PARSE, readCatalogue, type Catalogue } from "./catalogue.ts";
 import { directionOf, type Direction } from "./direction.ts";
-import { canonicalLocale, fallbackChain, resolveLocale } from "./locale.ts";
-import { isPseudoLocale, PSEUDO_LOCALES, pseudoLocalize } from "./pseudo.ts";
-
-/** The language every first-party message is written in, and the last of every fallback chain. */
-export const SOURCE_LOCALE = "en";
+import { canonicalLocale, fallbackChain, isPseudoLocale, PSEUDO_LOCALES, resolveLocale, SOURCE_LOCALE } from "./locale.ts";
+import { pseudoLocalize } from "./pseudo.ts";
 
 /** What a message's argument can be given. */
 export type MessageValue = string | number | Date;
