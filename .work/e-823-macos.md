@@ -14,7 +14,7 @@
 - Linux row 6 done (23092): Mac and Windows av1-web decode on Linux, 0 below T5; H.264 n/a on Linux by design. Row 6 complete.
 
 ## Next step
-1. Owner answer on row 2 (23086): apply it to §14 (replace "provisional") and, if (a), add the Linux iGPU re-measure to plan Task 36's acceptance.
+1. Row 2 owner decision applied (spec §14 v1 >= 1.0x Linux iGPU; plan Task 37 pipelining). Post the record on #823.
 2. Land e-gpu-pci-row first (review findings fixed, full gates merged with integration), then e-823-macos (merge integration first: branch predates fu-831, no Windows build; Mac: full fin-codecs/fin-workers suites + clippy once on the merged head): full gates on branch+integration, review combined diff, `land submit --lane e --task 823`.
 
 ## Blockers/questions

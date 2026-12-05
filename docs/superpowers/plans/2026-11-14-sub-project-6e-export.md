@@ -775,6 +775,8 @@ Royalty-free codecs and the encoders the OS or the GPU driver provides only; **n
 
 Task 22 row 2 on the reference Mac (#823 comment 22661, Apple M4, at `f2010f5bf`): VideoToolbox `master-16x9-1080p` on the 60 s reel runs at 3.92–3.95× real time against §14's ≥ 4× (the same at `ca7a9f8e1`, so not a regression). `render.stats` puts about 6.2 of the 7.6 ms per frame in `composite`, which in v1 includes the CPU NV12 conversion and the letterbox pad after a synchronous readback (Decision 7, a deviation from spec §5.2's GPU NV12 conversion). **Owner decision (2026-12-04):** record the miss in §14 (v1 holds ≥ 3.9×) and plan the GPU conversion as the fix.
 
+Task 22 row 2 on the Linux iGPU host (#823 comment 23085, Intel i5-9500 + UHD 630, at `32e353a67`): SVT-AV1 `av1-web` on the same reel runs at 1.02–1.04× against §14's ≥ 1.5×. `composite` takes 29 of the ~32 ms per frame, yet neither side is saturated: the render thread is busy 46 % of the video phase and the GPU 45 % (clocked at ~500 of 1100 MHz), because each frame's CPU work (picture preparation, the v1 CPU NV12 conversion) and its GPU composite run one after the other. **Owner decision (2026-12-05):** record the miss in §14 (v1 holds ≥ 1.0× on this host class) and fix it with Task 36 plus render-thread pipelining (Task 37).
+
 ### Task 36: GPU NV12 conversion and pad for exports (spec §5.2) — tier: opus — K
 
 **Depends on:** Tasks 10, 11 (as built), Task 22 row 2 (the measurement).
@@ -785,9 +787,23 @@ Task 22 row 2 on the reference Mac (#823 comment 22661, Apple M4, at `f2010f5bf`
 
 **Files:** `crates/fin-compositor/src/{export_nv12.rs, letterbox.rs}` (or a new `export_gpu.rs`; none of 6D's ordered core files), `crates/fin-compositor/src/shaders/` (reuse `scale.wgsl`'s NV12 output, or a pad variant), `crates/fin-workers/src/media/render_video.rs`, tests beside each, spec 6 §5.2, §14 and §15.
 
-**Acceptance:** Task 22 row 2 re-run on the reference Mac: VideoToolbox `master-16x9-1080p` ≥ 4× on the same reel (3 runs, median), 2160p30 and SVT-AV1 rows not slower; §14's v1 note removed.
+**Acceptance:** Task 22 row 2 re-run on the reference Mac: VideoToolbox `master-16x9-1080p` ≥ 4× on the same reel (3 runs, median), 2160p30 and SVT-AV1 rows not slower; §14's VideoToolbox v1 note removed; the Linux iGPU host's SVT-AV1 row re-measured and recorded (its ≥ 1.5× is Task 37's acceptance).
 
 - [ ] Tests → FAIL; implement; → PASS (Linux; the macOS and Windows T5 rows on their hosts); row 2 re-measured. **Commit** `perf(media): convert and pad export frames to NV12 on the GPU`.
+
+### Task 37: Render-thread pipelining for exports — tier: opus — K
+
+**Depends on:** Task 36 (the GPU NV12 conversion and double-buffered readback).
+
+**Behaviour:** the export's render thread overlaps a frame's CPU work with the previous frame's GPU work: it submits frame n's composite and NV12 conversion, then prepares frame n+1 (evaluation, the plan-sample check, decodes by the nearest-frame rule, Lottie and caption rasters, uploads) before it waits for frame n's readback. At most two frames are in flight. `Compositor::render` is split into a submit and a finish (`crates/fin-compositor/src/gpu.rs`); the frame order, the planes handed to the encoder and therefore `renderDigest` are unchanged. A frame's skips, refusals and `SOURCE_OUT_OF_RANGE` warnings stay attributed to that frame (Decision 11); a cancel or a GPU error while two frames are in flight fails the job as today, after draining or dropping the second frame's buffers. `render.stats` keeps the per-phase rows readable: the time the render thread waits for the GPU is its own row (or `readback`'s), not `composite`'s.
+
+**Failing tests first:** `pipelined_export_digest_equals_serial` (the reel fixture and a letterboxed one: the same `renderDigest` and planes as with pipelining off); `pipelined_skip_attributed_to_its_frame` (a layer refused at frame k reports frame k, not k±1); `pipelined_cancel_with_two_in_flight` (no leaked buffer, `JOB_CANCELLED`); `pipelined_gpu_error_drops_device` (as `render_video.rs` does today for `GPU_*`); `in_flight_never_exceeds_two`; the T5 suites on lavapipe unchanged.
+
+**Files:** `crates/fin-compositor/src/gpu.rs` (submit/finish, or a new module beside it if `gpu.rs` would pass 600 lines), `crates/fin-workers/src/media/{render_video.rs, render_pipeline.rs}`, tests beside each, spec 6 §5.2, §14 and §15 (the wait row).
+
+**Acceptance:** Task 22 row 2 re-run on the Linux iGPU host: SVT-AV1 `av1-web` ≥ 1.5× on the same reel (3 runs, median); the reference Mac's rows not slower; §14's SVT-AV1 v1 note removed.
+
+- [ ] Tests → FAIL; implement; → PASS (Linux; the macOS and Windows T5 rows on their hosts); row 2 re-measured on the Linux iGPU host and the Mac. **Commit** `perf(media): overlap a frame's CPU work with the previous frame's GPU work in exports`.
 
 ## Needs macOS or Windows (recorded, not built blind)
 
