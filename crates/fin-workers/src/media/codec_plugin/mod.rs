@@ -347,7 +347,7 @@ impl Link {
         let now = Instant::now();
         self.sample_alive(now)?;
         let gone = if self.alive.seen {
-            now.duration_since(self.alive.since) > self.opts.stale
+            now.duration_since(self.alive.since.max(asked)) > self.opts.stale
         } else {
             now.duration_since(self.started) > self.opts.start_grace
         };

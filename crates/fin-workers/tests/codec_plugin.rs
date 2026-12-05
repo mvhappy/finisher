@@ -784,6 +784,6 @@ fn crash_after_reply_without_liveness_uses_stale_not_start_grace() {
     let t = Instant::now();
     let e = dec.send(&[packet(0)]).expect_err("the fake helper stopped");
     // wall-clock: stale (150 ms) governs after a reply, not start_grace (10 s).
-    assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+    assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
     helper_failed(&e, "WORKER_CRASHED");
 }

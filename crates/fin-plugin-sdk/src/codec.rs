@@ -415,7 +415,9 @@ mod tests {
     #[test]
     fn alive_writes_first_tick_synchronously() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("reply.ring");
+        let path = std::fs::canonicalize(dir.path())
+            .unwrap()
+            .join("reply.ring");
         let spec = RingSpec {
             slot_bytes: 64 * 1024,
             slots: REPLY_SLOTS,
