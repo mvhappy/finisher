@@ -6,7 +6,7 @@
 //     console.key          the console's key  — new at every start (as `local.key`)
 //     credential.master    derives agent/MCP credential keys — created once, kept until
 //                          `finisherd auth rotate-master` (which ends every credential)
-//     approval.key         keys agent approvals' `argsHash` (sub-project 7B, `agent/approvals.ts`)
+//     approval.key         keys agent approvals' `argsHash` (sub-project 7B, `agent/approvals/`)
 //                          — created once at the agent runtime's start, never rotated
 //   <server-data>/run/    (0700) only the Unix socket `fin.sock`
 //

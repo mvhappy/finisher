@@ -14,7 +14,7 @@ import type { Approval, FinError, Node, Principal, Rule, Session } from "@finish
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { RuntimeAnswer } from "../src/agent/adapter.ts";
-import { AgentApprovals, type Subject, subjectOf } from "../src/agent/approvals.ts";
+import { AgentApprovals, type Subject, subjectOf } from "../src/agent/approvals/index.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { FakeAdapter, type FakeScript } from "../src/agent/fake.ts";
 import { providerPermissions } from "../src/agent/permissions.ts";

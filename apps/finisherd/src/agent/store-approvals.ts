@@ -1,4 +1,4 @@
-// The open-approval reads `approvals.ts` needs beside `AgentStore`'s (sub-project 7B Task 4,
+// The open-approval reads `approvals/` needs beside `AgentStore`'s (sub-project 7B Task 4,
 // Decision 9), over the same `approvals` table: the open card an identical ask reuses and the
 // counts the quotas refuse past. Run inside the caller's `ControlStore.tx`, so a check and the
 // insert after it see one state.

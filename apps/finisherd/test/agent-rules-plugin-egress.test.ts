@@ -15,7 +15,7 @@ import type { AnalyzerContribution } from "@finisher/core-types";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { type AnalyzerRow, setAnalyzerSource } from "../src/analysis/choose.ts";
-import { rememberable, subjectOf } from "../src/agent/approvals.ts";
+import { rememberable, subjectOf } from "../src/agent/approvals/index.ts";
 import { commandRules } from "../src/agent/command-rules.ts";
 import { commandsOf } from "../src/agent/command-of.ts";
 import { DEFAULT_RULES, PLUGIN_RUNNING_CALLS } from "../src/agent/default-rules.ts";

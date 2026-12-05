@@ -27,7 +27,7 @@ import { ruledFrameReader } from "./builtin/frame-rules.ts";
 import { FileSecretStore, type SecretStore } from "../secrets/store.ts";
 import type { ProviderAdapter } from "./adapter.ts";
 import { AgentAdmin, listLocalModels } from "./admin.ts";
-import { AgentApprovals, approvalKey } from "./approvals.ts";
+import { AgentApprovals, approvalKey } from "./approvals/index.ts";
 import { type GrantPort, grantPort, type LiftPort } from "./grant-port.ts";
 import { liftPort } from "./lift-record.ts";
 import { type AutoMergeTriggerOptions, autoMergeTrigger, registryProjects } from "./auto-merge.ts";

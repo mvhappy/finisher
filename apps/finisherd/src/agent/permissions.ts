@@ -106,7 +106,7 @@ import { isAbsolute, relative, resolve } from "node:path";
 import type { FinError, Harness, Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
-import { canonicalJson } from "./approvals.ts";
+import { canonicalJson } from "./approvals/index.ts";
 import { type CliHomeRule, ruleFor } from "./cli-home-rule.ts";
 import { envOf, type PathEnv } from "./cli-kernel.ts";
 import { patchPaths } from "./cli-paths.ts";

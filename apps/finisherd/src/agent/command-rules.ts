@@ -1,7 +1,7 @@
 // The stage-5 command-rules policy (sub-project 7B Decisions 3–7; spec §7.2), appended in
 // `handlers.ts`: it reads a call's layers (`rules.ts` `RuleSource`), resolves what `where` needs
 // of it, decides it (`RuleSet`) and answers `deny`, the chain's `ask` (or a one-time grant's
-// `allow`, `approvals.ts`) or no opinion. `rules.ts`'s module docs give the rules themselves.
+// `allow`, `approvals/`) or no opinion. `rules.ts`'s module docs give the rules themselves.
 //
 // **The decision record of a lifted call** (#747, #758): a remembered allow that lifts an ask
 // records it once (`LiftPort`, `lift-record.ts`), for the call the agent made. Not for a dry run
@@ -27,7 +27,7 @@
 // first, then the egress one (an ordinary grant consumed meanwhile is given back while egress is
 // asked). The egress card names the rule, the layer `default`, the plugin and what it can reach
 // (`egressTokens`); a remembered allow of it is bound to the plugin's version, egress and tick
-// epoch, and its hash covers its rule, layer and the epoch (`approvals.ts` `cardOf`). A call let
+// epoch, and its hash covers its rule, layer and the epoch (`approvals/` `cardOf`). A call let
 // through carries the basis the egress rule let it through on (`EgressBasis`), which the plugin
 // host checks again at dispatch.
 import { actsForAgent, type FinError, isAgentSession, isPerson, type Rule, type Session } from "@finisher/contracts";
@@ -37,7 +37,7 @@ import { indexedProjectDir, type OpFile, opFilePath, opFiles, resolveWrites } fr
 import { finError } from "../errors.ts";
 import { projectRoots } from "../media/roots.ts";
 import { fingerprintedSize } from "./added-bytes.ts";
-import { isDryRun } from "./approvals.ts";
+import { isDryRun } from "./approvals/index.ts";
 import type { GrantPort, LiftPort } from "./grant-port.ts";
 import { type CommandCandidate, type CommandNaming, NAMING } from "./command-of.ts";
 import type { Measured } from "./render-minutes.ts";

@@ -23,7 +23,7 @@
 import type { FinError } from "@finisher/contracts";
 import { Effect, Exit } from "effect";
 import { finError } from "../../errors.ts";
-import { WAIT_POLL_MS, type WaitOutcome } from "../approvals.ts";
+import { WAIT_POLL_MS, type WaitOutcome } from "../approvals/index.ts";
 import type { ToolCall, ToolExecutor, ToolOutcome } from "../runtime-deps.ts";
 import { BUDGETS } from "@finisher/contracts/budgets";
 

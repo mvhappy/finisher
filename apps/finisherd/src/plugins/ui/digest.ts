@@ -5,7 +5,7 @@
 // a plugin offered in the project, or a client asking for other surfaces, changes it.
 import type { PluginUiContributions } from "@finisher/core-types";
 import { blake3Hex } from "@finisher/fin-node";
-import { canonicalJson } from "../../agent/approvals.ts";
+import { canonicalJson } from "../../agent/approvals/index.ts";
 
 /** The digest of an answer's body (everything but `digest`). */
 export function uiDigest(body: Omit<PluginUiContributions, "digest">): string {

@@ -1,4 +1,4 @@
-// The scopes a card offers to remember at (`approvals.ts` module docs, owner decisions 2026-11-24,
+// The scopes a card offers to remember at (`approvals/` module docs, owner decisions 2026-11-24,
 // #592 and #672): pure, so the store can fill them in on cards it serves (`store-rows.ts` `toApproval`).
 import { type Approval, type FinError, portableRootOf, type RememberScope } from "@finisher/contracts";
 import { finError } from "../errors.ts";

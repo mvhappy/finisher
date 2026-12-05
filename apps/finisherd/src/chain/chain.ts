@@ -136,7 +136,7 @@ export function keepApproval(approvals: Approvals, id: string, entry: { readonly
 }
 
 /**
- * Sub-project 7B's durable ask (Decision 8; `agent/approvals.ts`): the refusal an `ask` answers
+ * Sub-project 7B's durable ask (Decision 8; `agent/approvals/`): the refusal an `ask` answers
  * instead of 5A's (`APPROVAL_PENDING`), or `undefined` to keep 5A's in-memory ask; a failure
  * (`APPROVAL_LIMIT`) is the call's answer.
  */

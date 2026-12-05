@@ -18,7 +18,7 @@ import { type Approval, type FinError, SCOPES, type JobOwner, type Principal, ty
 import type { AnalyzerContribution } from "@finisher/core-types";
 import { Effect, Exit } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { AgentApprovals, agentAsk } from "../src/agent/approvals.ts";
+import { AgentApprovals, agentAsk } from "../src/agent/approvals/index.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { commandRules } from "../src/agent/command-rules.ts";
 import { DEFAULT_RULES } from "../src/agent/default-rules.ts";

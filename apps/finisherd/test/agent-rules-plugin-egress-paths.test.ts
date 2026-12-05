@@ -19,7 +19,7 @@ import { type Approval, type FinError, type JobView, type Principal, ruleOf } fr
 import type { AnalyzerContribution } from "@finisher/core-types";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { AgentApprovals, agentAsk, cardOf } from "../src/agent/approvals.ts";
+import { AgentApprovals, agentAsk, cardOf } from "../src/agent/approvals/index.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { commandRules } from "../src/agent/command-rules.ts";
 import { egressAdmission, egressTokens, type PluginAuthorization } from "../src/agent/egress-authorization.ts";
