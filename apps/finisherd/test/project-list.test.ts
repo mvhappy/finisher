@@ -202,7 +202,8 @@ describe("posters and durations in project.list", () => {
     return s;
   }
   /** The jobs that drew (or failed to draw) frames of the project, newest first. */
-  const frameJobs = async (c: NdjsonClient, projectId: string) => ok<{ jobs: JobView[] }>(await c.call("jobs.list", { project: projectId, kind: "media.previewFrames" })).jobs;
+  const frameJobs = async (c: NdjsonClient, projectId: string) =>
+    ok<{ jobs: JobView[] }>(await c.call("jobs.list", { project: projectId, kind: "media.previewFrames" })).jobs;
   /**
    * The project's entry once the server has recorded a poster for it (`than`: another than this
    * one); `undefined` (the test stops) on a host without a GPU adapter, where it draws none.
@@ -226,7 +227,8 @@ describe("posters and durations in project.list", () => {
     });
   /** A made-up asset and a one-second clip of it from 1 s, on `main`: the first frame stays empty. */
   async function cut(c: NdjsonClient, projectId: string): Promise<string> {
-    return ok<{ bindings: Record<string, string> }>(await commit(c, projectId, tx("01T00000000000000000000001", 0, [addAsset(), insert(1, 1, "$a")]))).bindings["$a"]!;
+    const first = tx(txId(1), 0, [addAsset(), insert(1, 1, "$a")]);
+    return ok<{ bindings: Record<string, string> }>(await commit(c, projectId, first)).bindings["$a"]!;
   }
   const txId = (n: number) => `01T${String(n).padStart(23, "0")}`;
 
