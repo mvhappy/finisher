@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseOklch } from "../lib/color.ts";
-import { colors, families, px, ratio, ROOMS, token } from "../../test/support/stylesheet.ts";
+import { colors, families, px, ratio, ROOMS, themedCss, token } from "../../test/support/stylesheet.ts";
 import type { TokenScope } from "../../test/support/tokens.ts";
 
 /** WCAG 2.2: 1.4.3 text (AA), 1.4.6 text (AAA), 1.4.11 marks that show a state, 2.5.8 target size in CSS px. */
@@ -182,5 +182,11 @@ describe("the interface font stack", () => {
     ] as const) {
       expect(facesOf(script), lang).toContain(first(lang));
     }
+  });
+
+  it("a_themes_font_leads_the_stack_under_a_language_and_the_languages_faces_follow_it", () => {
+    const stack = families("--font-sans", { lang: "ja" }, themedCss({ "font-ui": '"Theme Face"' }));
+    expect(stack[0]).toBe("Theme Face");
+    expect(stack.find((family) => HAN.includes(family))).toBe("Hiragino Sans");
   });
 });

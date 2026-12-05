@@ -53,7 +53,8 @@ export const FC_TOKEN_MAP = {
 
   // Typography. Each fc size lands on the step of this scale that plays its part; the steps' own sizes differ
   // from fc's defaults (11, 12, 14, 16 and 20 px against 11, 12, 14, 17 and 20 px) and stand until a theme sets them.
-  "font-ui": themed("--font-sans"),
+  // The first part of `--font-sans`, not the stack: a language declares the stack again, and the theme's face must still lead.
+  "font-ui": themed("--font-ui"),
   "font-mono": themed("--font-mono"),
   "font-size-xs": themed("--text-2xs", "px"),
   "font-size-sm": themed("--text-xs", "px"),

@@ -37,7 +37,9 @@ Windows and a Noto face. Han is one script drawn differently by language, so
 the East Asian faces come in the order of the nearest `lang` (`ja`, `ko`,
 `zh`, and `zh-Hant`, `zh-TW`, `zh-HK`, `zh-MO` for Traditional); without one,
 Simplified Chinese leads. Set `lang` on the root element, and on any text in
-another language. Use the role utilities, not raw sizes:
+another language. A theme's font (fc `font-ui`) is `--font-ui`, the first part
+of the stack, so it leads in every language and the fallbacks follow it. Use
+the role utilities, not raw sizes:
 
 | Utility | Use |
 |---|---|

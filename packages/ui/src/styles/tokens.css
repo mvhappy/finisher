@@ -103,9 +103,10 @@
    * Archivo is Latin only. After the system face come fallbacks by script (the
    * parts are in `:root` below): Chinese, Japanese and Korean in the order the
    * language asks for, then Arabic, Hebrew and Devanagari. Cyrillic and Greek
-   * are in the system face.
+   * are in the system face. A theme sets `--font-ui`, the first part, never
+   * this stack: a language declares the stack again for its own order.
    */
-  --font-sans: var(--font-latin), var(--font-cjk), var(--font-scripts), sans-serif;
+  --font-sans: var(--font-ui), var(--font-cjk), var(--font-scripts), sans-serif;
   --font-mono: "Martian Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
   --text-2xs: 0.6875rem;
@@ -239,12 +240,13 @@
   --header-h: 3.75rem;
 
   /*
-   * The fallback faces of `--font-sans`, a macOS, a Windows and a Noto face
-   * for each script. Han is one script drawn differently by language, so the
-   * order of the four East Asian groups follows `lang` (below); without one,
-   * Simplified Chinese leads.
+   * The parts of `--font-sans`. `--font-ui` leads in every language and is
+   * the part a theme sets (fc `font-ui`). After it, the fallback faces: a
+   * macOS, a Windows and a Noto face for each script. Han is one script drawn
+   * differently by language, so the order of the four East Asian groups
+   * follows `lang` (below); without one, Simplified Chinese leads.
    */
-  --font-latin: "Archivo Variable", "Archivo Fallback", ui-sans-serif, system-ui;
+  --font-ui: "Archivo Variable", "Archivo Fallback", ui-sans-serif, system-ui;
   --font-hans: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC";
   --font-hant: "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC";
   --font-ja: "Hiragino Sans", "Yu Gothic", "Noto Sans CJK JP";
@@ -311,12 +313,13 @@
 
 /*
  * Han by language. `--font-sans` is set again for the same reason as the
- * sizes above; base.css applies it to an element that carries `lang`.
+ * sizes above; base.css applies it to an element that carries `lang`. It is
+ * put together from the same parts, so a theme's `--font-ui` still leads.
  */
 :lang(zh),
 :lang(ja),
 :lang(ko) {
-  --font-sans: var(--font-latin), var(--font-cjk), var(--font-scripts), sans-serif;
+  --font-sans: var(--font-ui), var(--font-cjk), var(--font-scripts), sans-serif;
 }
 :lang(zh) {
   --font-cjk: var(--font-hans), var(--font-hant), var(--font-ja), var(--font-ko);

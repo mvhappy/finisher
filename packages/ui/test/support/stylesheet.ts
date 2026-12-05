@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { contrastRatio } from "../../src/lib/color.ts";
+import { FC_TOKEN_MAP, type FcTokenName } from "../../src/theme/fc-token-map.ts";
 import { readColorTokens, readTokens, type TokenScope } from "./tokens.ts";
 
 /** The tokens stylesheet and the base stylesheet as shipped. */
@@ -9,9 +10,22 @@ export const BASE_CSS = readFileSync(new URL("../../src/styles/base.css", import
 /** The room surfaces, darkest to lightest. */
 export const ROOMS = ["room-950", "room-900", "room-850", "room-800", "room-700", "room-600"] as const;
 
-/** One token's value in a scope. Throws when the stylesheet does not define it. */
-export function token(name: string, scope: TokenScope = {}): string {
-  const value = readTokens(TOKENS_CSS, scope)[name];
+/**
+ * The tokens stylesheet with a theme's values on the root element, where the theme engine sets
+ * them: each fc token's value on the custom property the map gives it.
+ */
+export function themedCss(theme: Partial<Record<FcTokenName, string>>): string {
+  const set = Object.entries(theme).map(([name, value]) => {
+    const target = FC_TOKEN_MAP[name as FcTokenName];
+    if (!("property" in target)) throw new Error(`${name} is an attribute, not a value`);
+    return `  ${target.property}: ${value};`;
+  });
+  return `${TOKENS_CSS}\n:root {\n${set.join("\n")}\n}\n`;
+}
+
+/** One token's value in a scope, in the shipped stylesheet or in `css`. Throws when the stylesheet does not define it. */
+export function token(name: string, scope: TokenScope = {}, css: string = TOKENS_CSS): string {
+  const value = readTokens(css, scope)[name];
   if (value === undefined) throw new Error(`tokens.css does not define ${name}`);
   return value;
 }
@@ -75,8 +89,8 @@ export function px(name: string, scope: TokenScope = {}): number {
 }
 
 /** The families of a font token in a scope, in order, without their quotes. */
-export function families(name: string, scope: TokenScope = {}): string[] {
-  return token(name, scope)
+export function families(name: string, scope: TokenScope = {}, css?: string): string[] {
+  return token(name, scope, css)
     .split(",")
     .map((family) => family.trim().replace(/^"|"$/g, ""));
 }
