@@ -94,7 +94,7 @@ export function InspectorNumber({ label, unit, hue, touchedLabel, className, id,
           <Icon name="adjust" className="size-4" />
         </Base.ScrubAreaCursor>
       </Base.ScrubArea>
-      <Base.Group className="flex h-8 min-w-0 items-center pointer-coarse:h-10 rounded-control border border-line bg-room-950 transition-colors duration-quick hover:border-line-strong focus-within:border-focus data-disabled:opacity-45">
+      <Base.Group className="flex h-(--control-sm) min-w-0 items-center rounded-control border border-line bg-room-950 transition-colors duration-quick hover:border-line-strong focus-within:border-focus data-disabled:opacity-45">
         <Base.Input className="type-code h-full w-full min-w-0 rounded-control bg-transparent px-2 text-ink outline-none" />
         {unit !== undefined ? <span className="type-code pe-2 text-[0.6875rem] text-ink-faint">{unit}</span> : null}
       </Base.Group>

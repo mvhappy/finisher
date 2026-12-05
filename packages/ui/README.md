@@ -118,8 +118,9 @@ The tests read it with `readColorTokens(css, { contrast: "high" })`
 (`--panel-padding`, from `--density-padding`). `data-density="compact"` on any
 element sets the scale to 0.8 for what is inside it. No control goes under
 `--control-floor` at any density: 24 px, the minimum target size, and 40 px
-under a coarse pointer. `Button` and `Input` take their heights from these,
-and the inspector its gap and padding.
+under a coarse pointer. `Button`, `Input`, `Select`, a `Tab` and the field of
+an `InspectorNumber` take their heights from these (a tab is a medium control,
+the inspector's fields small ones), and the inspector its gap and padding.
 
 ## Plugin themes
 
@@ -155,8 +156,8 @@ its edge to the `focus` colour; an invalid field keeps its red edge inside the
 ring. A disabled button keeps its shape and takes `ink-disabled`, giving up its
 amber or its red; other disabled controls are at 45% opacity.
 
-**Touch.** Under a coarse pointer every control is at least 40 px: buttons
-and inputs (at every density), tabs, menu rows and icon buttons grow, and
+**Touch.** Under a coarse pointer every control is at least 40 px: buttons,
+inputs, selects and tabs (at every density), menu rows and icon buttons grow, and
 switches, checkboxes and close buttons keep their size but widen what can be
 pressed (`TOUCH_SIZE` and `TOUCH_AREA` in `src/lib/styles.ts`). On a phone a
 dialog sits at the bottom of the screen.

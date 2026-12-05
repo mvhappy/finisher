@@ -52,7 +52,7 @@ export function Select({
         className={cn(
           "type-ui inline-flex w-full items-center justify-between gap-2 rounded-control border border-line bg-room-950 text-ink select-none",
           "transition-colors duration-quick ease-out hover:border-line-strong data-popup-open:border-master data-disabled:opacity-45",
-          size === "md" ? "h-10 px-3" : "h-8 px-2 text-xs pointer-coarse:h-10",
+          size === "md" ? "h-(--control-md) px-3" : "h-(--control-sm) px-2 text-xs",
           className,
         )}
         {...aria}

@@ -47,7 +47,7 @@ export function Tab({ className, ...rest }: TabProps) {
   return (
     <Base.Tab
       className={cn(
-        "type-ui inline-flex h-9 shrink-0 items-center gap-2 rounded-control px-3 whitespace-nowrap text-ink-muted select-none pointer-coarse:h-10",
+        "type-ui inline-flex h-(--control-md) shrink-0 items-center gap-2 rounded-control px-3 whitespace-nowrap text-ink-muted select-none",
         "transition-colors duration-quick ease-out hover:text-ink data-active:text-ink data-disabled:opacity-45",
         "focus-visible:-outline-offset-2",
         className,
