@@ -71,14 +71,15 @@ export function mergeSettings(
  * the merged section (throw) before anything is written. The agent settings (`agents.local`,
  * `training.closedModelTargets`; 7A Task 12) are written through it, by the owner only. `patch`
  * may be a function of the section as read (a copy), for a change that depends on it (8I Task 10:
- * one key of `customise.values`), so the read and the write are one call. With `maxBytes`, a file
+ * one key of `customise.values`), so the read and the write are one call; a function that answers
+ * `undefined` changes nothing, and the file is left as it is (not rewritten). With `maxBytes`, a file
  * that would come out larger (one its readers would not read back) is refused `INVALID_REQUEST
  * {field: value, reason: fileFull}` before anything is written.
  */
 export function patchSection(
   serverData: string,
   section: string,
-  patch: Readonly<Record<string, unknown>> | ((current: Readonly<Record<string, unknown>>) => Readonly<Record<string, unknown>>),
+  patch: Readonly<Record<string, unknown>> | ((current: Readonly<Record<string, unknown>>) => Readonly<Record<string, unknown>> | undefined),
   check: (merged: Record<string, unknown> | undefined, file: string) => void = () => {},
   maxBytes?: number,
 ): Record<string, unknown> | undefined {
@@ -105,6 +106,7 @@ export function patchSection(
   }
   const merged: Record<string, unknown> = { ...((current as Record<string, unknown> | undefined) ?? {}) };
   const changes = typeof patch === "function" ? patch(structuredClone(merged)) : patch;
+  if (changes === undefined) return current as Record<string, unknown> | undefined;
   for (const [key, value] of Object.entries(changes)) {
     if (value === null || value === undefined) delete merged[key];
     else merged[key] = value;

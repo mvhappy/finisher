@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { settingsPath } from "../src/config.ts";
-import { mergeSettings } from "../src/settings-write.ts";
+import { mergeSettings, patchSection } from "../src/settings-write.ts";
 
 const WIN = process.platform === "win32";
 let dir: string;
@@ -95,5 +95,15 @@ describe("mergeSettings", () => {
     expect(statSync(settingsPath(dir)).ino).not.toBe(before);
     expect(readdirSync(dir)).toEqual(["settings.json"]);
     if (!WIN) expect(statSync(settingsPath(dir)).mode & 0o777).toBe(0o600);
+  });
+});
+
+describe("patchSection", () => {
+  test("a_function_patch_that_answers_nothing_to_change_leaves_the_file_unwritten", () => {
+    // Compact, as no write of this server leaves it: a rewrite would indent it.
+    const text = '{"customise":{"values":{"a":1}}}';
+    writeFileSync(settingsPath(dir), text);
+    expect(patchSection(dir, "customise", () => undefined)).toEqual({ values: { a: 1 } });
+    expect(readFileSync(settingsPath(dir), "utf8")).toBe(text);
   });
 });
