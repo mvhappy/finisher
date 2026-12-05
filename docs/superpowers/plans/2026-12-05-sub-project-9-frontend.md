@@ -30,7 +30,7 @@ commit of a task carries `Task: #<issue>`.
   (#933) → Tasks 71, 75; Task 25 the drop shield (#965) → Task 72. Issue numbers above #925 are as the brief
   lists them; the lane checks each before it starts.
 - **8H** (`2026-12-03-sub-project-8h-media-interfaces.md`): before Task 56 (through 8K Task 15) and the Effects
-  entry of Task 61.
+  rail entry, Task 61a.
 - **8G** (its plan, on its own branch until it lands) before Task 62.
 - **8I**: its key table and `customise.*` calls are landed; Task 46 extends them.
 - **Nothing in M0, M1 or M2 waits on 8K, 8H or 8G.** Task 16 edits files 8K's lanes also edit (Shared files).
@@ -164,12 +164,12 @@ Drag on the timeline and preview is the plan's own gesture layer (Task 36); no d
   - Client and desktop logic tests run on Linux in the land queue: headless Chromium and the Linux Electron
     builds, as the client gates do. Budget rows run there with loose bounds on software rendering.
   - **Mac run.** A task marked so also has acceptance tests that need macOS. It lands through the queue on its
-    Linux tests; its issue closes only when `pnpm desktop:accept <task>` (added by Task 12) has passed on the Mac
-    of P7 and the run's log is attached to the issue. Desktop GUI runs take one lock, one run at a time. Strict
-    budget bounds run on that Mac too. Until P7 is answered, Mac-run issues stay open with that one line.
+    Linux tests; its issue closes only when `pnpm desktop:accept <task>` (added by Task 12a) has passed on the Mac
+    of P7 and the run's log is attached to the issue. Desktop GUI runs take one lock, one run at a time. A
+    task whose budget row has a strict bound is a Mac run for that row. Until P7 is answered, Mac-run issues stay open with that one line.
   - The Linux Electron run keeps the per-OS seams honest; it is not a supported product (O17).
-- **Security review:** a second Fable reviewer, briefed on the invariants, for Tasks 11 to 16, 18, 32, 46, 48,
-  55, 58, 62, 65, 69 to 75, 77 to 79 and 82 to 84.
+- **Security review:** a second Fable reviewer, briefed on the invariants, for Tasks 11 to 16, 18, 18a, 32, 46,
+  48, 53, 55, 58, 62, 65, 67, 69 to 75, 77 to 80 (79a included) and 82 to 84.
 - **Batching:** tasks of one milestone and one pane land together where the lane rules allow; nothing on the M1
   path waits for a batch.
 
@@ -180,8 +180,11 @@ Drag on the timeline and preview is the plan's own gesture layer (Task 36); no d
   ledger line in the same commit; the sp9 lead tells those lanes when Task 4 lands.
 - `packages/contracts/src/ui-keys/actions.ts` and `packages/contracts/actions.json`, from Task 35 on.
 - `packages/client-core/src/rendered.ts` (the surfaces and gestures the hello names; each renderer task appends).
-- `apps/desktop/src/bridge/{api,preload}.ts` (Tasks 12, 14, 18, 32, 48, 70, 79, 82) and
-  `apps/desktop/src/os/darwin.ts` (Tasks 12, 14, 73).
+- `apps/desktop/src/bridge/{api,preload}.ts` (every desktop task that adds a call, each also extending the
+  declared list of Task 12) and `apps/desktop/src/os/darwin.ts` (Tasks 12, 14, 73).
+- `apps/client/src/frame/panes.ts` (pane registration; a pane task adds one line),
+  `apps/client/e2e/visual/routes.ts`, `apps/client/e2e/budgets/rows.ts` and `scripts/check-client-imports.mjs`
+  (Tasks 5, 23, 36, 41 add rows).
 - `apps/finisherd/src/config.ts` and `serve-options.ts` (Tasks 11, 13, 74).
 - `crates/fin-plugin-api/src/panel/*`, its TS twins and `generated/panel-tables.ts` (Tasks 16 and 74, and 8K's
   Tasks 17, 22 and 25): the sp9 lead agrees the order with 8K's lanes before Task 16 starts.
@@ -200,21 +203,22 @@ These change tooling, process or scope, so approving the plan approves them.
 | P5 | T3's desktop | **Reference, not a fork** (arch D23); arch §17's wording is corrected in Task 87. |
 | P6 | Who may write a personal interface value (arrangements, interface language) | **Any person's device**, through a narrower rule than `settings.admin`, for keys marked personal in the key table (Task 46). |
 | P7 | Which Mac runs the Mac-run tests, strict budgets and packaging | The reference Mac is the place the brief names, and it is off. **The owner names the Mac** (outside tracked files) before Task 12's issue can close. |
-| P8 | Who owns the rail entries no bundled plugin owns today | **Templates → `@finisher/formats`; Captions → `@finisher/captions-basic`; Text and Lottie, and Audio → `@finisher/ui-defaults`** (browsers over kernel features); **Effects → the plugin 8H ships them in; Generate → 8G's.** No new feature plugin is made here. |
+| P8 | The rail entries of spec §5.8. The contract lets a rail item open a host-drawn browser of four kinds only (styles, templates, effects, presets); a content pack has no commands and no state, so it cannot draw its own. No bundled plugin owns Text and Lottie or Audio, and Lottie templates are sub-project 11's. | **Build the four host-drawn browsers in the client (Task 60). Ship the entries that have content today: Captions (`@finisher/captions-basic`, styles) and Templates (`@finisher/formats`, its format templates); Effects when 8H's plugin lands (Task 61a); Generate with 8G (Task 62). Text and Lottie, and Audio, get no rail entry in this sub-project:** text is added by a kernel action and edited in the preview and inspector (Task 40), audio files live in Media (Task 37). Their entries come with sub-project 11's Lottie templates and presets. This amends spec §1 item 4 and §5.8. The alternative is two new browser kinds, a contract change on fc and 8K's lane. |
 | P9 | What runs on the packaged app | **A smoke without agents** (first run, home, new project, import, preview, export, quit) plus the desktop acceptance tests. The scripted provider needs a test-hooks build, which is never packaged; the full M1 run stays on development builds. |
 | P10 | The rename gate (#541) before a release tag exists | **Build it now, switched by the tag:** with no tag the pre-release rule (`ALIAS_BEFORE_FIRST_RELEASE`) stays; from the first tag the comparison runs. Sub-project 11 cuts the tag. |
-| P11 | The interface language before a server is known | **A device-local choice** (the desktop app's per-device store, the browser's storage), with the person's synced `ui.locale` as the default on a device that has none. |
+| P11 | The interface language before a server is known | **A device-local choice** (the desktop app's per-device store, the browser's storage), with the person's synced `ui.locale` as the default on a device that has none, and the system language before either. |
+| P12 | fc §5.4's two open questions (spec §6.4, risk 6): do surfaces receive `ClientContext`, and do host context and `context.get` take its shape, the visible range included | **Yes to both.** fc already says the host attaches the viewer's `ClientContext` to a command run from a surface. The sp9 lead tells 8K's lane and records it in fc before Task 53 starts. |
 
 ## Milestones and lanes
 
 | Milestone | Tasks | Order |
 |---|---|---|
-| M0 Foundations | 1 to 22 | 1 to 5 in order. Then lanes: core 6 → 9, with 7 and 8 beside 6; client 10 → 11; desktop 12 → 13 → 14 → 15 → 16 → 17, 18; harness 19 → 20, 21 after 11 and 15; 22 after 8 |
-| M1 Watch agents cook | 23 to 34 | 23 first. Then 24, 25, 26, 27, 28, 30, 32 in parallel; 29 after 27; 31 after 30; 33 after 30 and 32; 34 closes it |
-| M2 Finish by hand | 35 to 50 | 35 and 36 first; 37 before 38; 46 before 47; 50 is independent and may start in M0 |
-| M3 Review, libraries, plugins | 51 to 68 | 59 before 51 and 60; 53 → 54 → 55; 57 → 58; 55, 56, 61 and 62 follow 8K, 8H and 8G |
+| M0 Foundations | 1 to 22a | 1 to 5 in order. Then lanes: core 6 → 9 → 22a, with 7 and 8 beside 6; client 10 → 11; desktop 12 → 12a → 13 → 14 → 15 → 16 → 17, 18 → 18a; harness 19 → 20, 21 after 11 and 15; 22 after 8 and 10 |
+| M1 Watch agents cook | 23 to 34 | 23 first. Then 24, 25, 26, 27, 28, 30, 32 in parallel; 29 after 27; 31 after 30; 33 after 30 and 32; 33a after 29 and 33; 34 closes it |
+| M2 Finish by hand | 35 to 50 | 35 and 36 first; 37 before 37a and 38; 41 before 40 and 43; 44 after 39; 46 before 47; 50 is independent and may start in M0 |
+| M3 Review, libraries, plugins | 51 to 68 | 59 before 51; 53 → 54 → 55; 54 → 60 → 61; 57 → 58; 55, 56, 61a and 62 follow 8K, 8H and 8G |
 | M4 Panels and reach | 69 to 81 | 69 to 75 follow 8K's Batch E; 76 to 81 do not |
-| M5 Package | 82 to 87 | 82 may start when Task 12 lands |
+| M5 Package | 82 to 87 | 82 may start when Task 16 lands |
 
 ---
 
@@ -367,7 +371,9 @@ the typed helpers and the skew seam stay), `packages/client-core/src/rpc/{call,s
 - [ ] Failing tests: `locked_tokens_win_over_a_theme`; `bundle_has_no_effect_module` (from the bundler's module
   list); `built_page_is_cross_origin_isolated_under_its_csp`;
   `wasm_worker_and_worklet_urls_resolve_in_the_bundle`; `document_lang_and_dir_follow_the_locale`;
-  `first_paint_uses_the_device_locale_before_any_server` (P11); `error_boundary_draws_code_and_fix`.
+  `first_paint_uses_the_device_locale_before_any_server` and
+  `with_no_device_choice_the_system_language_is_used_if_it_has_a_catalogue` (P11);
+  `error_boundary_draws_code_and_fix`.
 - [ ] Vite resolves `@finisher/preview` from source, with its wasm, worker, worklet and vendored player as
   emitted assets; Tailwind reads `@finisher/ui`'s tokens.
 - [ ] The theme engine applies Task 1's token map and sets the locked tokens last.
@@ -391,24 +397,34 @@ the route mount beside the harness's, `apps/finisherd/src/plugins/ui/panel/asset
 - [ ] `--client <dir>` (the packaged app passes it; a headless server may too); streams capped as the harness's.
 - [ ] **Done when** a browser on the loopback origin loads the built client and opens the socket same-origin.
 
-### Task 12: `apps/desktop` skeleton, seams, bridge and the device store — M0 — security review — Mac run
+### Task 12: `apps/desktop` skeleton, seams and bridge — M0 — security review — Mac run
 
 **Depends on:** 2, 4. **Files:** `apps/desktop/{package.json,tsconfig.json,vite.main.config.ts}`, `src/main.ts`,
-`src/bridge/{preload.ts,api.ts}`, `src/store/device.ts`, `src/os/{index,darwin,linux,win32}.ts`,
-`scripts/check-platform-seams.mjs` and its test, the `desktop:accept` script.
+`src/bridge/{preload.ts,api.ts}`, `src/os/{index,darwin,linux,win32}.ts`, `scripts/check-platform-seams.mjs`
+and its test.
 
 - [ ] Failing tests: `platform_is_tested_only_in_os_seam` (scanner rows);
   `bridge_exposes_exactly_the_declared_api` (against a declared list each later task extends);
   `window_is_sandboxed_context_isolated_no_node`; `seam_lists_every_capability_for_darwin`;
-  `linux_and_win32_seams_throw_named_unsupported_for_unbuilt_ones`;
-  `device_store_round_trips_and_is_per_device` (window bounds, last open project, interface language; the page
-  origin changes each launch, so this is the only per-device memory); `main_process_text_comes_from_keys`.
+  `linux_and_win32_seams_throw_named_unsupported_for_unbuilt_ones`; `main_process_text_comes_from_keys`.
 - [ ] The seam interface: key storage, memory metric, launch switches, parent-death signal, update trust root,
   installer steps. macOS is built through this plan; Linux has what the queue's run needs; Windows is typed and
   unbuilt.
 - [ ] The main process is erasable TypeScript bundled by Vite.
-- [ ] `pnpm desktop:accept <task>` runs the named task's Mac-run tests against a development build.
 - [ ] **Done when** the app opens one window on a placeholder page on macOS and in the Linux Electron test build.
+
+### Task 12a: The device store and the Mac acceptance command — M0 — Mac run
+
+**Depends on:** 12. **Files:** `apps/desktop/src/store/device.ts`, `src/bridge/device.ts`, the `desktop:accept`
+script and its lock, `docs/reference/` (how a Mac run is made and attached).
+
+- [ ] Failing tests: `device_store_round_trips_and_is_per_device` (window bounds, last open project, interface
+  language; the page origin changes each launch, so this is the only per-device memory);
+  `device_store_survives_a_corrupt_file`; `accept_runs_only_the_named_tasks_mac_tests`;
+  `two_accept_runs_do_not_overlap` (the lock).
+- [ ] `pnpm desktop:accept <task>` runs the named task's Mac-run tests against a development build and writes
+  the log a lane attaches to its issue.
+- [ ] **Done when** the tests pass and Task 12's own Mac run is made with the command.
 
 ### Task 13: Start, adopt and stop the server — M0 — security review — Mac run
 
@@ -476,18 +492,25 @@ a new `src/parent-watch.ts`, `src/config.ts`, tests on both sides.
 - [ ] **Done when** the row passes; if it fails, stop and raise spec risk 4 with the numbers, and do not tune
   around it.
 
-### Task 18: Windows and the application menu (O13) — M0 — security review — Mac run
+### Task 18: Windows (O13) — M0 — security review — Mac run
 
-**Depends on:** 15. **Files:** `apps/desktop/src/windows/{registry,project,home,open-handler}.ts`,
-`src/menu/{build,roles}.ts`, `src/bridge/{dialogs,window}.ts`, tests.
+**Depends on:** 12a, 15. **Files:** `apps/desktop/src/windows/{registry,project,home,open-handler}.ts`,
+`src/bridge/window.ts`, tests.
 
 - [ ] Failing tests: `a_window_is_home_or_one_project`; `opening_an_open_project_focuses_its_window`;
   `each_window_has_its_own_front_session_and_secret`; `bounds_restore_from_the_device_store`;
-  `window_open_is_denied_except_the_second_window_of_task_48`;
-  `menu_is_built_from_the_action_registry_and_the_resolved_keymap` (the seed registry today, Task 35's later);
-  `menu_relabels_on_language_switch_without_restart`; `file_dialogs_return_paths_only_to_the_asking_window`
-  (library add, export destination, reveal in the file manager).
+  `window_open_is_denied_except_the_second_window_of_task_48`; `closing_a_window_closes_its_front`.
 - [ ] **Done when** two project windows and a home window run side by side, each on its own front.
+
+### Task 18a: The application menu and file dialogs — M0 — security review — Mac run
+
+**Depends on:** 18. **Files:** `apps/desktop/src/menu/{build,roles}.ts`, `src/bridge/dialogs.ts`, tests.
+
+- [ ] Failing tests: `menu_is_built_from_the_action_registry_and_the_resolved_keymap` (the seed registry today,
+  Task 35's later); `menu_relabels_on_language_switch_without_restart`;
+  `menu_items_follow_the_focused_windows_state`; `file_dialogs_return_paths_only_to_the_asking_window` (library
+  add, export destination); `reveal_in_file_manager_takes_only_paths_the_server_named`.
+- [ ] **Done when** every menu item is a registry action or an OS role, in the active language.
 
 ### Task 19: End-to-end fixtures and the CI job — M0
 
@@ -537,22 +560,32 @@ generated types, tests.
   dispatcher), `preview.stats` (27).
 - [ ] **Done when** the tests pass.
 
+### Task 22a: `client-core` feature stores — M0
+
+**Depends on:** 8, 9. **Files:**
+`packages/client-core/src/store/{agents,approvals,reviews,presence,plugins,jobs,libraries}.ts`, tests.
+
+- [ ] Failing tests, one set a store, against the `ws-server` double: the store's snapshot after its list call;
+  its stream's recovery by the rule of Task 8 (`agent.watch` from the last node, jobs and reviews re-read,
+  presence skips, library progress re-read); `unknown_kinds_are_kept`;
+  `approval_answered_elsewhere_leaves_the_store`; `selectors_notify_only_on_their_own_slice`.
+- [ ] **Done when** each store has its tests and no React import.
+
 ---
 
 ## M1: Watch agents cook
 
-### Task 23: The project route, the Edit frame, the stores and key dispatch — M1
+### Task 23: The project route, the Edit frame and key dispatch — M1
 
-**Depends on:** 9, 10, 22. **Files:** `apps/client/src/routes/project/{route,workspace-switch}.tsx`,
-`src/frame/{edit-frame,pane-contract,title-bar,status}.tsx`, `src/keys/dispatch.ts`,
-`packages/client-core/src/store/{agents,approvals,reviews,presence,plugins}.ts`, tests.
+**Depends on:** 10, 18, 19, 22, 22a. **Files:** `apps/client/src/routes/project/{route,workspace-switch}.tsx`,
+`src/frame/{edit-frame,panes,pane-contract,title-bar,status}.tsx`, `src/keys/dispatch.ts`, tests.
 
 - [ ] Failing tests: `project_route_opens_one_branch_store`; `cook_and_edit_switch_keeps_the_connection`;
   `pane_contract_has_id_title_key_and_minimum_size`; `fixed_frame_places_panes_as_arch_17` (Task 47 replaces the
   frame with the dock, the contract stays); `title_bar_shows_connection_state_and_approvals_count`;
   `keys_dispatch_only_through_resolve_ui_keys` (the seed registry) with a scanner row refusing `keydown`
-  listeners elsewhere; `dispatcher_ignores_keys_during_ime_composition`; a store test for each of the five
-  stores against its stream's recovery rule; `ui_session_view_and_action_are_emitted`.
+  listeners elsewhere; `dispatcher_ignores_keys_during_ime_composition`;
+  `ui_session_view_and_action_are_emitted`.
 - [ ] **Done when** an empty project opens into the frame with placeholder panes, in the browser and the app.
 
 ### Task 24: Connect, first run, contract and read-only states — M1
@@ -605,7 +638,7 @@ a new options module if `player.ts` would pass 600 lines, `test/compositor-provi
 - [ ] **Done when** the scene row plays on the default with no `providers` passed, and the fallback row still
   runs in CI.
 
-### Task 28: The read-only timeline — M1
+### Task 28: The read-only timeline — M1 — Mac run
 
 **Depends on:** 23. **Files:** `apps/client/src/panes/timeline/{pane,tracks,items,ruler,playhead,strips,waves}.tsx`,
 tests, budget rows.
@@ -662,9 +695,9 @@ tests, budget rows.
   `notification_only_when_window_unfocused`. (The paid-call card is Task 62's.)
 - [ ] **Done when** the tray and the card agree after any order of answers from two clients.
 
-### Task 33: Cook (O3) — M1
+### Task 33: Cook: starting a cook (O3) — M1
 
-**Depends on:** 30, 32. **Files:** `apps/client/src/routes/project/cook/`,
+**Depends on:** 30, 32. **Files:** `apps/client/src/routes/project/cook/{route,composer,picks}.tsx`,
 `packages/contracts/src/saved-prompts.ts`, the saved-prompt run handler in `apps/finisherd/src/agent/`, tests.
 
 - [ ] Failing tests, server: `saved_prompt_run_accepts_context_and_delivers_it_as_client_context`;
@@ -672,14 +705,21 @@ tests, budget rows.
 - [ ] Failing tests, client: `composer_lists_saved_prompts_with_their_declared_params`;
   `count_is_bounded_by_the_prompt`; `library_picks_become_id_mentions`;
   `free_text_start_carries_role_mode_budget_and_client_context`; `default_format_is_9_16`;
-  `plan_first_starts_plan_then_cook_this_plan_starts_draft`; `gallery_groups_drafts_by_root_session`;
-  `card_states_follow_session_and_review`; `card_actions_open_compare_review_and_archive`;
-  `one_card_plays_at_a_time`; `empty_project_opens_in_cook_else_edit`; `drafts_bin_lists_workspace_files`.
-- [ ] **Done when** a cook from the bundled prompt yields draft cards that open in Edit.
+  `plan_first_starts_plan_then_cook_this_plan_starts_draft`; `empty_project_opens_in_cook_else_edit`.
+- [ ] **Done when** a cook from the bundled prompt starts its sessions with the picked libraries as context.
+
+### Task 33a: Cook: the gallery and the drafts bin — M1
+
+**Depends on:** 29, 33. **Files:** `apps/client/src/routes/project/cook/{gallery,draft-card,bin}.tsx`, tests.
+
+- [ ] Failing tests: `gallery_groups_drafts_by_root_session`; `card_states_follow_session_and_review`;
+  `card_actions_open_edit_compare_and_archive` (the card's review action opens the draft's branch in Edit; Task
+  51 turns that into the Review layout); `one_card_plays_at_a_time`; `drafts_bin_lists_workspace_files`.
+- [ ] **Done when** a finished cook shows draft cards that play and open in Edit.
 
 ### Task 34: Milestone 1 run — M1 — Mac run
 
-**Depends on:** 24 to 33. **Files:** `apps/client/e2e/m1-cook.spec.ts`, `docs/reference/` (the run's command).
+**Depends on:** 24 to 33a. **Files:** `apps/client/e2e/m1-cook.spec.ts`, `docs/reference/` (the run's command).
 
 - [ ] One spec, in the browser and in the desktop app: first run, home, new project, cook with the scripted
   provider, an approval answered, a draft compared with `main`, the conversation steered.
@@ -719,13 +759,23 @@ tests, budget rows.
 
 ### Task 37: The Media pane and the rail — M2
 
-**Depends on:** 36. **Files:** `apps/client/src/panes/media/`, `src/frame/rail.tsx`, tests.
+**Depends on:** 36. **Files:** `apps/client/src/panes/media/{pane,assets,bins,library}.tsx`,
+`src/frame/rail.tsx`, tests.
 
 - [ ] Failing tests: `rail_shows_media_and_plugins_as_kernel_entries`; `project_assets_and_bins_list`;
-  `library_media_lists_and_use_in_project_adds_an_asset`; `import_runs_ingest_and_shows_progress`;
-  `os_file_drop_imports`; `drag_from_media_to_timeline_goes_through_the_gesture_layer_as_one_transaction`;
+  `library_media_lists_and_use_in_project_adds_an_asset`;
+  `drag_from_media_to_timeline_goes_through_the_gesture_layer_as_one_transaction`;
   `asset_states_show_offline_proxy_pending_and_failed_with_reason`; `thumbnails_are_virtualised`.
-- [ ] **Done when** a file imported here can be placed on the timeline.
+- [ ] **Done when** a library file can be used in the project and placed on the timeline.
+
+### Task 37a: Importing media — M2
+
+**Depends on:** 37, 18a. **Files:** `apps/client/src/panes/media/{import,drop}.tsx`, tests.
+
+- [ ] Failing tests: `import_runs_ingest_and_shows_progress_from_the_jobs_store`;
+  `os_file_drop_imports_in_the_app_and_in_the_browser`; `file_dialog_import_in_the_app`;
+  `a_refused_file_shows_its_code_and_fix`; `import_into_a_read_only_branch_is_refused_with_its_reason`.
+- [ ] **Done when** a file dropped on the pane becomes an asset and can be placed on the timeline.
 
 ### Task 38: Timeline editing: move, trim, split, delete — M2
 
@@ -734,8 +784,7 @@ tests, budget rows.
 - [ ] Failing tests: `main_track_closes_up_on_delete_and_makes_room_on_insert`;
   `trim_snaps_and_respects_media_bounds`; `split_at_playhead`; `move_between_tracks`; `duplicate`;
   `drag_previews_through_transient_and_presence`; `drop_proposes_once`;
-  `dropped_pending_edit_reverts_with_notice`; `read_only_branch_refuses_with_its_reason`;
-  `undo_restores_each_operation`.
+  `dropped_pending_edit_reverts_with_notice`; `read_only_branch_refuses_with_its_reason`.
 - [ ] **Done when** each operation is one transaction.
 
 ### Task 39: Timeline editing: tracks, speed, audio, keyboard — M2
@@ -749,10 +798,11 @@ tests, budget rows.
 
 ### Task 40: Direct manipulation in the preview — M2
 
-**Depends on:** 27, 36. **Files:** `apps/client/src/panes/preview/{handles,crop,text-edit}.tsx`, tests.
+**Depends on:** 27, 36, 41. **Files:** `apps/client/src/panes/preview/{handles,crop,text-edit}.tsx`, tests.
 
-- [ ] Failing tests: move, scale, rotate and crop by handle with `constrain` and `fine`; text edited in place
-  with composition left alone; handles hidden during playback; transforms proposed once on release;
+- [ ] Failing tests: move, scale, rotate and crop by handle with `constrain` and `fine`;
+  `add_text_is_a_registry_action_that_places_a_text_item_at_the_playhead` (P8); text edited in place with
+  composition left alone; handles hidden during playback; transforms proposed once on release;
   `handle_values_equal_inspector_values_to_model_precision`.
 - [ ] **Done when** the tests pass.
 
@@ -782,7 +832,8 @@ scanner row.
 
 ### Task 43: The command palette (O12) — M2
 
-**Depends on:** 35, 41. **Files:** `apps/client/src/palette/`, tests.
+**Depends on:** 32, 35, 41. **Files:** `apps/client/src/palette/`, tests; a line in fc §5.4 naming the palette
+as a caller of `plugin.command.run`, beside the console, agents and `fin`.
 
 - [ ] Failing tests: `lists_registry_actions_and_plugin_commands` (`plugin.commands`); `shows_bound_chords`;
   `argument_form_from_schema`; `writing_plugin_command_shows_the_host_confirmation_then_runs`
@@ -792,16 +843,16 @@ scanner row.
 
 ### Task 44: Undo and redo (D44) and the client's actor — M2
 
-**Depends on:** 38. **Files:** `apps/client/src/history/`, tests.
+**Depends on:** 39. **Files:** `apps/client/src/history/`, tests.
 
-- [ ] Failing tests: `undo_acts_on_my_stack_for_this_branch`; `undo_spans_my_devices`;
+- [ ] Failing tests: `undo_restores_each_operation_of_tasks_38_and_39` (a table test);
+  `undo_acts_on_my_stack_for_this_branch`; `undo_spans_my_devices`;
   `agent_work_is_not_on_my_stack`; `stack_drops_at_merge`; `commits_from_the_client_carry_the_ui_as_actor`.
 - [ ] **Done when** undo after an agent's commit undoes the person's last edit, not the agent's.
 
 ### Task 45: Export and the Jobs pane — M2
 
-**Depends on:** 23, 18. **Files:** `apps/client/src/export/`, `src/panes/jobs/`,
-`packages/client-core/src/store/jobs.ts`, tests.
+**Depends on:** 23, 18a. **Files:** `apps/client/src/export/`, `src/panes/jobs/`, tests.
 
 - [ ] Failing tests: `unsupported_template_shows_reason_and_fix`;
   `dry_run_lists_refusals_and_warnings_before_start`; `phases_have_their_own_progress`;
@@ -891,17 +942,16 @@ scanner row.
 
 ### Task 52: Libraries — M3
 
-**Depends on:** 23, 18. **Files:** `apps/client/src/routes/libraries/`,
-`packages/client-core/src/store/libraries.ts`, tests.
+**Depends on:** 23, 18a. **Files:** `apps/client/src/routes/libraries/`, tests.
 
 - [ ] Failing tests: list, files with index state, text and semantic search across libraries; add, map and
   remove as person-only calls; `mapping_runs_the_fixed_order`; offline and online with the reason; progress
   from `library.watch`; `a_library_added_here_can_be_picked_in_cook`.
 - [ ] **Done when** the tests pass.
 
-### Task 53: Declarative surfaces: elements and expressions — M3
+### Task 53: Declarative surfaces: elements and expressions — M3 — security review
 
-**Depends on:** 23; settles fc §5.4's open questions first (see the end of this plan). **Files:**
+**Depends on:** 23; P12 recorded in fc. **Files:**
 `apps/client/src/surfaces/{elements/*,bindings}.tsx`, tests, visual QA rows.
 
 - [ ] Failing tests: a component test for each element of `generated/ui-tables.ts`;
@@ -931,7 +981,7 @@ scanner row.
   `stale_action_reference_is_refused_with_its_code`.
 - [ ] **Done when** a writing control in an example pack commits through the confirmation.
 
-### Task 56: Plugin tools, handles, overlays and marks — M3
+### Task 56: Plugin tools, handles, overlays and marks — M3 — Mac run
 
 **Depends on:** 36, 54, 8K Task 15 (#924, after 8H). **Files:**
 `apps/client/src/surfaces/{tools,handles,overlays,marks}.tsx`, a budget row, tests.
@@ -953,8 +1003,8 @@ scanner row.
 
 ### Task 58: Plugin trust dialogs — M3 — security review
 
-**Depends on:** 32, 57. **Files:** `apps/client/src/trust/{install-plan,permission,project-trust,surface-edit}.tsx`,
-tests.
+**Depends on:** 32, 57; the surface-edit grant's row also on 8K Task 10 (#919). **Files:**
+`apps/client/src/trust/{install-plan,permission,project-trust,surface-edit}.tsx`, tests.
 
 - [ ] Failing tests: `install_plan_puts_third_party_code_first`;
   `permission_diff_shows_added_widened_removed_risk_up`;
@@ -967,32 +1017,43 @@ tests.
 ### Task 59: The `@finisher/ui-defaults` pack — M3
 
 **Depends on:** 35, 47. **Files:** `resources/plugins/bundled/ui-defaults/` (theme, keymap, the Edit and Review
-layouts, messages), its conformance test.
+layouts, messages), its conformance test, the `BUNDLED_PLUGINS` row in
+`crates/fin-core/src/events/plugin_names.rs`.
 
 - [ ] Failing tests: `pack_validates_under_the_ui_profile`; `default_theme_passes_the_contrast_lint`;
   `default_keymap_binds_no_reserved_chord`; `edit_and_review_layouts_seed_arrangements`;
   `removing_the_pack_falls_back_to_the_kernel_frame`.
 - [ ] **Done when** the client's defaults come from the pack and no default lives in client code.
 
-### Task 60: Bundled rail entries: Templates and Captions (P8) — M3
+### Task 60: Host-drawn rail browsers (P8) — M3
 
-**Depends on:** 54, 59. **Files:** `resources/plugins/bundled/formats/` and `captions-basic/` (their
-`ui.railItems`, a declarative browser pane each, messages), conformance tests.
+**Depends on:** 36, 54. **Files:** `apps/client/src/panes/browsers/{styles,templates,effects,presets}.tsx`, tests.
 
-- [ ] Failing tests, each entry: `rail_item_opens_its_browser`; `browser_lists_from_live_data`;
-  `drag_or_apply_commits_one_transaction`; `entry_disappears_with_its_plugin`;
-  `no_bundled_plugin_id_in_client_code` (now scanning `.tsx`, Task 2).
-- [ ] **Done when** both browsers work in the three locales of visual QA.
+- [ ] The four browsers a rail item may open (`RailBrowser` in `manifest/ui/surfaces.rs`): each lists the
+  owning plugin's content of that kind and applies it through kernel calls; the plugin supplies data only.
+- [ ] Failing tests, each kind: `browser_lists_the_owning_plugins_content_only`;
+  `apply_or_drag_commits_one_transaction_through_the_gesture_layer`; `empty_and_loading_states`;
+  `content_names_come_from_the_plugins_catalogue_with_fallback`; `browser_items_are_virtualised`; each kind
+  appended to `rendered.ts`. A kind with no content in the tree yet (effects, presets) is tested on a fixture
+  pack.
+- [ ] **Done when** a fixture pack with a rail item of each kind opens its browser with no plugin id in client
+  code.
 
-### Task 61: Bundled rail entries: Text and Lottie, Audio, Effects (P8) — M3
+### Task 61: Bundled rail entries: Captions and Templates (P8) — M3
 
-**Depends on:** 60; the Effects entry also on 8H. **Files:** `resources/plugins/bundled/ui-defaults/` (Text and
-Lottie, Audio), the plugin 8H ships effects in (Effects), conformance tests.
+**Depends on:** 60. **Files:** `resources/plugins/bundled/captions-basic/` and `formats/` (a `ui.railItems`
+entry each with `opens: {browser}`, messages), their conformance tests.
 
-- [ ] Failing tests as Task 60's, each entry.
-- [ ] The Effects entry lands when 8H's owner plugin exists; until then this task's issue stays open with that
-  one line.
-- [ ] **Done when** every rail entry of §5.8 has an owner plugin and a browser.
+- [ ] Failing tests, each entry: `rail_item_opens_its_browser`; `entry_disappears_with_its_plugin`;
+  `manifest_stays_a_valid_content_pack`; `no_bundled_plugin_id_in_client_code` (now scanning `.tsx`, Task 2).
+- [ ] **Done when** both entries work in the three locales of visual QA.
+
+### Task 61a: The Effects rail entry — M3
+
+**Depends on:** 60, 8H's effects plugin landed. **Files:** that plugin's `ui.railItems`, its conformance test.
+
+- [ ] Failing tests as Task 61's.
+- [ ] **Done when** the entry opens the effects browser on 8H's content.
 
 ### Task 62: Generation in the client — M3 — security review
 
@@ -1031,7 +1092,8 @@ Lottie, Audio), the plugin 8H ships effects in (Effects), conformance tests.
 - [ ] Failing tests: `offer_shows_code_and_qr`; `pending_shows_safety_codes_on_both_sides`;
   `rename_revoke_and_audit`; `gen_spend_is_a_tick_box_for_phone_and_web_pairings`;
   `shows_which_store_holds_this_devices_key`; `approval_is_drawn_in_the_trust_frame`.
-- [ ] **Done when** a second browser is paired from this page in the e2e run.
+- [ ] **Done when** an offer made here is listed as pending and can be approved, renamed and revoked against the
+  server double; pairing a real second browser is Task 79's.
 
 ### Task 66: Settings: appearance and project — M3
 
@@ -1040,13 +1102,11 @@ Lottie, Audio), the plugin 8H ships effects in (Effects), conformance tests.
 - [ ] Failing tests: `theme_contrast_and_reduced_motion`;
   `language_picker_lists_only_locales_with_a_catalogue`;
   `choosing_a_language_writes_the_device_and_ui_locale` (P11);
-  `a_device_with_no_choice_takes_the_persons_ui_locale`; project page: trust with hook hashes, enabled plugins,
-  review policy, content language.
-- [ ] `every_human_only_operation_of_sp5_4_6_has_a_control` is a table test over the page-safe rule list, placed
-  here because this is the last settings task.
+  `a_device_with_no_choice_takes_the_persons_ui_locale`; `follow_the_system_is_an_option_and_the_default`;
+  project page: trust with hook hashes, enabled plugins, review policy, content language.
 - [ ] **Done when** the tests pass.
 
-### Task 67: Takeover and relocate — M3
+### Task 67: Takeover and relocate — M3 — security review
 
 **Depends on:** 24, 32. **Files:** `apps/client/src/trust/{takeover,relocate}.tsx`, tests.
 
@@ -1070,7 +1130,7 @@ Lottie, Audio), the plugin 8H ships effects in (Effects), conformance tests.
 
 ### Task 69: The desktop panel view — M4 — security review — Mac run
 
-**Depends on:** 16, 8K Tasks 17 and 22 (#926, #931). **Files:**
+**Depends on:** 16, 48, 8K Tasks 17 and 22 (#926, #931). **Files:**
 `apps/desktop/src/panels/{view,partition,frame-protocol,panel-protocol,stops,lifecycle}.ts`, tests, a budget row.
 
 - [ ] Failing tests: `panel_cors_loads_acceptance`; `partition_filter_admits_only_the_package`;
@@ -1079,8 +1139,9 @@ Lottie, Audio), the plugin 8H ships effects in (Effects), conformance tests.
   half of `resolver_rule_acceptance`); `longest_legal_id_origin_loads`;
   `hidden_panel_is_torn_down_after_five_minutes_unless_keep_alive`;
   `panel_moves_to_second_window_without_reload`.
-- [ ] Budget row: session and process memory under 200 open-and-close cycles returns to within the bound §10
-  gives; a breach raises spec risk 3 with the figures.
+- [ ] Budget row, added to §10's table: after 200 open-and-close cycles the main process and the window's
+  renderer are within 10% of their figures after the first ten cycles, and no partition is left on disk; a
+  breach raises spec risk 3 with the figures.
 - [ ] Every rule comes from 8K's shared tables; the main process adds none.
 - [ ] **Done when** the tests pass on macOS with real views.
 
@@ -1117,7 +1178,7 @@ real key events.
 
 ### Task 73: The memory watchdog — M4 — security review — Mac run
 
-**Depends on:** 69, 8K Task 17 (#926). **Files:** `apps/desktop/src/panels/watchdog.ts`,
+**Depends on:** 70, 8K Task 17 (#926). **Files:** `apps/desktop/src/panels/watchdog.ts`,
 `apps/desktop/src/os/darwin.ts`, tests.
 
 - [ ] The policy is 8K's `panel/{memory,watchdog}.ts`; the sampler is 8K's `processMemory(pids)`. This task
@@ -1151,7 +1212,7 @@ listener's mount, `src/config.ts`, `crates/fin-plugin-api/src/panel/headers.rs`,
 
 ### Task 76: The companion layout (O7) — M4
 
-**Depends on:** 31, 32, 33, 51. **Files:** `apps/client/src/companion/`, tests, visual QA at phone and tablet
+**Depends on:** 31, 32, 33a, 51. **Files:** `apps/client/src/companion/`, tests, visual QA at phone and tablet
 widths.
 
 - [ ] Failing tests: `under_1024_px_routes_render_companion`;
@@ -1180,24 +1241,36 @@ widths.
   `host_key_change_is_reported_not_accepted`.
 - [ ] **Done when** the tests pass on the build host.
 
-### Task 79: Pairing links, the pair page and the browser's device key — M4 — security review
+### Task 79: The pair page and the browser's device key — M4 — security review
 
 **Depends on:** 65, 11. **Files:** `apps/finisherd/src/http/pair-page.ts`, `apps/client/src/device/key.ts`,
-`apps/client/src/routes/pair.tsx`, `apps/desktop/src/pair/link.ts`, tests.
+`apps/client/src/routes/pair.tsx`, tests.
 
 - [ ] Failing tests: `pair_page_is_served_behind_browser_link_on_webpki_only`;
   `browser_key_is_non_extractable_and_proves_tickets`; `a_lost_key_means_pairing_again_and_says_so`;
-  `pair_link_shows_the_trust_dialog_before_redeeming`; `desktop_handles_a_pair_link_in_the_main_process`;
-  `the_code_never_enters_the_page_url_history`.
-- [ ] **Done when** a browser pairs from a link, reloads, and reconnects with its stored key.
+  `pair_page_shows_the_trust_dialog_before_redeeming`; `the_code_never_enters_the_page_url_history`.
+- [ ] **Done when** a second browser pairs from the Devices page's link in the e2e run, reloads, and reconnects
+  with its stored key.
 
-### Task 80: The Servers page and stopping a server — M4
+### Task 79a: Pairing links in the desktop app — M4 — security review — Mac run
 
-**Depends on:** 77, 78, 79. **Files:** `apps/client/src/routes/settings/servers.tsx`,
+**Depends on:** 77, 79. **Files:** `apps/desktop/src/pair/link.ts`, `src/os/darwin.ts` (the link's
+registration), tests.
+
+- [ ] Failing tests: `desktop_handles_a_pair_link_in_the_main_process`;
+  `link_shows_the_trust_dialog_with_the_servers_identity_before_redeeming`;
+  `a_link_for_a_known_server_focuses_its_window`; `a_malformed_link_is_refused_without_a_request`.
+- [ ] **Done when** a link opened on the Mac pairs the app with a second server after the dialog.
+
+### Task 80: The Servers page and stopping a server — M4 — security review
+
+**Depends on:** 67, 77, 78, 79a. **Files:** `apps/client/src/routes/settings/servers.tsx`,
 `src/trust/server-stop.tsx`, the home switcher, tests.
 
 - [ ] Failing tests: `lists_local_remote_and_ssh_environments_with_state`; `add_by_link_or_address`;
   `remote_server_stop_fetches_challenge_and_sends_code`; `switcher_opens_a_window_per_environment`.
+- [ ] `every_human_only_operation_of_sp5_4_6_has_a_control`: a table test over the page-safe rule list, placed
+  here because this is the last task that adds such a control.
 - [ ] **Done when** the tests pass.
 
 ### Task 81: Quitting (O14) — M4 — Mac run
@@ -1216,7 +1289,7 @@ tests.
 
 ### Task 82: The updater (X5) — M5 — security review — Mac run
 
-**Depends on:** 12. **Files:** `apps/desktop/src/update/{transport,feed,trust,state}.ts`, tests with a loopback
+**Depends on:** 16. **Files:** `apps/desktop/src/update/{transport,feed,trust,state}.ts`, tests with a loopback
 feed.
 
 - [ ] First, the spike (notes in `archive/`, conclusions in the spec's X5): does the updater's logic run over a
@@ -1242,7 +1315,7 @@ feed.
   without an identity); `entitlements_are_the_listed_minimum`; `media_job_runs_end_to_end_from_the_bundle`;
   `package_contains_no_test_hooks_build`.
 - [ ] The configuration is a section a target, so Windows and Linux add sections later (O17).
-- [ ] **Done when** the DMG installs on the Mac of P7 and Task 86's smoke passes on it.
+- [ ] **Done when** the DMG installs on the Mac of P7 and the installed app starts its bundled server.
 
 ### Task 84: The release checklist's packaging items — M5 — security review
 
@@ -1269,18 +1342,26 @@ the build layout, a notices check for the npm closure, tests.
   tag exists; the gate switches itself.
 - [ ] **Done when** the tests pass and the gate is in `pnpm gates`.
 
-### Task 86: The packaged smoke, the desktop suite, the translators' kit — M5 — Mac run
+### Task 86: The packaged smoke and the desktop suite — M5 — Mac run
 
-**Depends on:** 83, and every Mac-run task. **Files:** `apps/desktop/e2e/`, the build's artefact step,
-`docs/reference/` run notes for macOS.
+**Depends on:** 83, 84, and every Mac-run task. **Files:** `apps/desktop/e2e/`, `docs/reference/` run notes for
+macOS.
 
 - [ ] Failing test: `packaged_smoke` on the installed app (P9): first run, home, new project, import, preview,
   export, quit, with no process left.
-- [ ] The Mac-run acceptance tests of Tasks 12 to 18, 48, 69 to 73, 77, 81 and 82 run against the installed app;
-  the macOS permission-prompt row of pl §24.4 and the first-paint trace are run and recorded.
-- [ ] The kit: the catalogue with descriptions and a screenshot per key from visual QA, built as an artefact
-  (`kit_has_a_screenshot_or_a_named_gap_for_every_key`).
-- [ ] **Done when** the suite passes on the packaged app and the kit opens without the repository.
+- [ ] The Mac-run acceptance tests of Tasks 12 to 18a, 48, 69 to 73, 77, 79a, 81 and 82 run against the
+  installed app, with the strict budget rows of Tasks 17, 28, 48, 56 and 69; the macOS permission-prompt row of
+  pl §24.4 and the first-paint trace are run and recorded.
+- [ ] **Done when** the suite passes on the packaged app.
+
+### Task 86a: The translators' kit — M5
+
+**Depends on:** 20, 68. **Files:** the build's artefact step, `scripts/build-translators-kit.mjs` and its test.
+
+- [ ] Failing tests: `kit_has_a_screenshot_or_a_named_gap_for_every_key`;
+  `kit_carries_every_description_and_argument_list`; `kit_names_no_path_inside_the_repository`.
+- [ ] **Done when** the kit opens without the repository and a fixture locale made from it loads (Task 3's
+  one-file test).
 
 ### Task 87: As built — M5
 
@@ -1295,11 +1376,7 @@ the build layout, a notices check for the npm closure, tests.
 
 ## Open points and who settles them
 
-- **fc §5.4's questions** (spec §6.4, risk 6). The third is already answered: fc says the host attaches the
-  viewer's `ClientContext` to a command run from any surface. The other two (do surfaces receive
-  `ClientContext`; do host context and `context.get` take its shape, the visible range included) are settled by
-  the sp9 lead with 8K's lane when this plan is approved, and recorded in fc before Task 53 starts. This plan's
-  proposal: yes to both.
+- **fc §5.4's questions** (spec §6.4, risk 6): P12.
 - **The formatter** (X3): Task 3. **The docking library** (X4): Task 47's first step. **The updater's transport**
   (X5): Task 82's spike. **The front's cost** (risk 4): Task 17.
 - **Input synthesis on macOS** for key and drag tests: the first steps of Tasks 71 and 72.
@@ -1325,3 +1402,14 @@ this draft.
   surfaces (53 to 55), plugins (57, 58), the default pack and rail (59 to 61), settings (63 to 66), panels (69,
   70; 74, 75), other servers (77 to 80).
 - **Not taken:** none.
+
+A re-check of draft 2 by the same reviewer found one blocker and nine further items; all are answered in draft 3.
+
+- **Blocker:** P8's rail browsers could not be drawn by content packs, which have no commands and no state. The
+  browsers are host-drawn (Task 60), the packs only name them (Tasks 61, 61a), and P8 now asks the owner about
+  the two entries with no browser kind and no content.
+- **Order:** four Done-whens that needed a later task were moved (Tasks 38 → 44, 65 → 79, 66 → 80, 83 → 86);
+  missing dependencies added; the feature stores moved to M0 (Task 22a).
+- **Splits:** Tasks 12a, 18a, 33a, 37a, 61a, 79a, 86a.
+- **Rules:** fc §5.4's questions are an owner decision (P12); Tasks 28 and 56 are Mac runs for their strict
+  rows; Tasks 53, 67 and 80 joined the security list; the Shared files list is longer.
