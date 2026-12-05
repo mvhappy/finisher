@@ -381,7 +381,7 @@ mod tests {
             .filter_map(|e| std::fs::canonicalize(e.path().join("device")).ok())
             .filter(|p| {
                 p.strip_prefix(SYS_DEVICES)
-                    .is_ok_and(|r| r.starts_with("pci"))
+                    .is_ok_and(|r| r.to_string_lossy().starts_with("pci"))
             })
             .filter(|p| {
                 p.file_name()
