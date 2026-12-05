@@ -174,7 +174,7 @@ describe("a surface's references are minted where its state was made", () => {
   test("a render job's state is taken with its job's pin when it read one; none when it read nothing", () => {
     const docs = makeUiDocuments();
     const check = uiWorkerResult(docs, (job) => (job === "j1" ? { rev: 11, generation: GEN } : undefined));
-    const job = (id: string) => ({ id, kind: "plugin.ui", host: { ui: { plugin: ID, surface: "takes", schema: { type: "object" } } } }) as unknown as JobView;
+    const job = (id: string) => ({ id, kind: "plugin.ui", host: { ui: { plugin: ID, surface: "takes", schema: { type: "object", properties: { a: { type: "integer" } }, additionalProperties: false } } } }) as unknown as JobView;
     check({ state: { a: 1 } }, job("j1"));
     check({ state: { a: 2 } }, job("j2"));
     expect(docs.take("j1")).toEqual({ ok: true, state: { a: 1 }, at: { rev: 11, generation: GEN } });
