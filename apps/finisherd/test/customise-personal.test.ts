@@ -258,6 +258,19 @@ describe("customise.set: personal keys", () => {
     expect(got.values).toEqual([{ key: "ui.arrangements", valueJson: JSON.stringify(value), layer: "user", overrides: [] }]);
   });
 
+  test("a_proto_key_in_a_document_is_stored_as_an_own_property_and_reaches_no_prototype", async () => {
+    // As the wire delivers it: JSON's parser makes `__proto__` an own property, never the object's prototype.
+    const value = JSON.parse(`{"__proto__": {"polluted": true}, "constructor": {"prototype": {"polluted": true}}, "Edit": {}}`) as Record<string, unknown>;
+    await chained(device()).set({ layer: "user", key: "ui.arrangements", value });
+    const stored = userValues()?.["ui.arrangements"] as Record<string, unknown>;
+    expect(Object.keys(stored)).toEqual(["__proto__", "constructor", "Edit"]);
+    expect(Object.getOwnPropertyDescriptor(stored, "__proto__")?.value).toEqual({ polluted: true });
+    expect(({} as { polluted?: unknown }).polluted).toBeUndefined();
+    // And it reads back with the key, as it was sent.
+    const got = await run(rig.direct["customise.get"]({ keys: ["ui.arrangements"] }, person));
+    expect(got.values.map((v) => v.valueJson)).toEqual([JSON.stringify(value)]);
+  });
+
   test("locale_is_a_well_formed_tag_or_unset", async () => {
     const c = chained(device());
     await c.set({ layer: "user", key: "ui.locale", value: "pt-BR" });
