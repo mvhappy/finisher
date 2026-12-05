@@ -5,7 +5,8 @@
 //
 // An attribute is read by the element it is written on:
 // 1. An HTML or SVG element (a lower-case tag): only the names the browser shows, DOM_TEXT and
-//    ARIA's text attributes. Nothing else there is text.
+//    ARIA's text attributes. Nothing else there is text. The same names are read when they are
+//    given to `setAttribute`.
 // 2. A component's prop that is text by its name: an exact name (TEXT_NAME, COMPONENT_TEXT) with
 //    any letter is refused; a name that only ends in a text word (`showTitle`, `alignText`) is
 //    refused unless its value is one lower-case token, which is an option's name.
@@ -14,13 +15,13 @@
 // A value without a letter is never words in an attribute. Not read at all: `data-*`, ARIA's
 // states and references, and NOT_READ.
 
-export const TEXT_ARIA = new Set(["aria-label", "aria-description", "aria-placeholder", "aria-roledescription", "aria-valuetext", "aria-braillelabel", "aria-brailleroledescription"]);
+const TEXT_ARIA = new Set(["aria-label", "aria-description", "aria-placeholder", "aria-roledescription", "aria-valuetext", "aria-braillelabel", "aria-brailleroledescription"]);
 /** The attributes of an HTML or SVG element that a person reads. */
-const DOM_TEXT = new Set(["title", "alt", "placeholder", "label"]);
+const DOM_TEXT = new Set(["title", "alt", "placeholder", "label", "children"]);
 /** Text by its name wherever it is written: a component's prop, an object's property, a default, an assignment. */
-const TEXT_NAME = new Set(["title", "alt", "placeholder", "label", "sublabel", "tooltip", "toolTip", "description", "textContent", "ariaLabel", "ariaDescription", "ariaPlaceholder", "ariaRoleDescription", "ariaValueText"]);
+const TEXT_NAME = new Set(["title", "alt", "placeholder", "label", "sublabel", "tooltip", "toolTip", "description", "children", "textContent", "innerText", "innerHTML", "__html", "ariaLabel", "ariaDescription", "ariaPlaceholder", "ariaRoleDescription", "ariaValueText"]);
 /** Text by its name as a component's prop and inside such a prop's object. Elsewhere these name log and wire payloads. */
-const COMPONENT_TEXT = new Set(["text", "message", "content", "heading", "caption", "hint", "summary", "children"]);
+const COMPONENT_TEXT = new Set(["text", "message", "content", "heading", "caption", "hint", "summary"]);
 const TEXT_SUFFIX = /(Label|Title|Text|Placeholder|Description|Tooltip)$/;
 /** A component's props that only the browser or React reads, and that hold words. */
 const NOT_READ = new Set(["className", "class", "key", "rel", "preserveAspectRatio"]);
@@ -40,6 +41,9 @@ const WORD = /^[("“‘'¿¡]*[\p{L}\p{M}]+(?:['’][\p{L}\p{M}]+)*[.,;:!?…)"
 /** What stands for a template's expression among its words. */
 const HOLE = "\u0000";
 
+/** Whether `name` is an attribute of an HTML or SVG element that a person reads. */
+export const isDomText = (name) => DOM_TEXT.has(name) || TEXT_ARIA.has(name);
+
 /** Whether `tag`, the name node of a JSX element, is an HTML or SVG element: a lower-case tag. */
 export const isIntrinsic = (tag) => tag.type === "JSXNamespacedName" || (tag.type === "JSXIdentifier" && /^[a-z]/.test(tag.name));
 
@@ -55,7 +59,7 @@ export function nameMode(name, inProp = false) {
 /** How the literal of the attribute `name` is read: "strict", "option", "words", or undefined when it is not read. */
 export function attributeMode(name, intrinsic) {
   if (name === undefined || name.startsWith("data-")) return undefined;
-  if (intrinsic) return DOM_TEXT.has(name) || TEXT_ARIA.has(name) ? "strict" : undefined;
+  if (intrinsic) return isDomText(name) ? "strict" : undefined;
   const mode = nameMode(name, true);
   if (mode !== undefined) return mode === "text" ? "strict" : mode;
   return name.startsWith("aria-") || NOT_READ.has(name) ? undefined : "words";

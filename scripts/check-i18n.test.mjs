@@ -65,7 +65,7 @@ test("on an HTML or SVG element only the text names are read: nothing else there
 test("a component's prop that is text by its name is refused, however short, also inside the prop's object", () => {
   assert.deepEqual(
     inComponent(
-      'export const A = () => <Toast text="save" message="saved" content="undo" heading="x" caption="c" hint="optional" summary="s" children="ok" />;',
+      'export const A = () => <Toast text="save" message="saved" content="undo" heading="x" caption="c" hint="optional" summary="s" />;',
       'export const B = () => <Base.Menu options={{ heading: "Open" }} items={[{ caption: "open", name: "Open" }]} onPick={() => log({ message: "picked" })} />;',
       'log({ message: "picked", text: "x" });',
     ),
@@ -77,7 +77,6 @@ test("a component's prop that is text by its name is refused, however short, als
       '1: I18N_LITERAL: "c" in the attribute caption',
       '1: I18N_LITERAL: "optional" in the attribute hint',
       '1: I18N_LITERAL: "s" in the attribute summary',
-      '1: I18N_LITERAL: "ok" in the attribute children',
       '2: I18N_LITERAL: "Open" in the property heading',
       '2: I18N_LITERAL: "open" in the property caption',
     ],
@@ -150,6 +149,40 @@ test("text assigned to the page is refused", () => {
     '1: I18N_LITERAL: "Export" assigned to title',
     '2: I18N_LITERAL: "Done" assigned to textContent',
     '3: I18N_LITERAL: "Close" assigned to ariaLabel',
+  ]);
+});
+
+test("text put on the page as markup, as children or by setAttribute is refused", () => {
+  assert.deepEqual(
+    inComponent(
+      'export const A = () => <div dangerouslySetInnerHTML={{ __html: "<b>Save</b>" }}><p children="save" /></div>;',
+      'el.innerHTML = "<b>Save</b>";',
+      'el.innerText = "saved";',
+      'const props = { children: "Save" };',
+      'el.setAttribute("aria-label", "Close");',
+      'el.setAttribute("title", `Poster`);',
+      'el.setAttribute("role", "Dialog box");',
+      'el.setAttribute("data-state", "Open now");',
+      "el.setAttribute(name, value);",
+    ),
+    [
+      '1: I18N_LITERAL: "<b>Save</b>" in the property __html',
+      '1: I18N_LITERAL: "save" in the attribute children',
+      '2: I18N_LITERAL: "<b>Save</b>" assigned to innerHTML',
+      '3: I18N_LITERAL: "saved" assigned to innerText',
+      '4: I18N_LITERAL: "Save" in the property children',
+      '5: I18N_LITERAL: "Close" given to setAttribute',
+      '6: I18N_LITERAL: "Poster" given to setAttribute',
+    ],
+  );
+});
+
+test("what the browser's own alert, confirm and prompt are given is refused; a method of that name is not the browser's", () => {
+  assert.deepEqual(inComponent('alert("Saved");', 'if (window.confirm("Delete it?")) go();', 'const name = globalThis.prompt("Name", "Untitled");', 'agent.prompt("Cut the silence");', 'store.confirm("Delete");'), [
+    '1: I18N_LITERAL: "Saved" given to alert',
+    '2: I18N_LITERAL: "Delete it?" given to confirm',
+    '3: I18N_LITERAL: "Name" given to prompt',
+    '3: I18N_LITERAL: "Untitled" given to prompt',
   ]);
 });
 

@@ -9,12 +9,14 @@
 //   (`document.title = `, `x.textContent = `);
 // - the desktop app's menu, dialog and notification calls: the text options of Electron's
 //   `Menu.buildFromTemplate`, `new MenuItem`, `dialog.show*` and `new Notification`, and what is
-//   given to `showErrorBox`, `setToolTip` and `setTitle`.
+//   given to `showErrorBox`, `setToolTip` and `setTitle`;
+// - what the browser's own `alert`, `confirm` and `prompt` are given, and what `setAttribute`
+//   gives an attribute that is text.
 // Read by its name and its element: a JSX attribute (the three tiers of i18n/names.mjs).
 // Not read: the arguments of a call, so a key given to `t` is never a literal; and a product's
 // own name standing alone, which is written the same in every language.
-import { attributeMode, isIntrinsic, nameMode, reads } from "./names.mjs";
-import { calleeName, nameOf, unwrap, walk } from "./source.mjs";
+import { attributeMode, isDomText, isIntrinsic, nameMode, reads } from "./names.mjs";
+import { calleeName, nameOf, textOf, unwrap, walk } from "./source.mjs";
 
 /** Electron's calls that take text options, and the options that are text there and nowhere else. */
 const DESKTOP_METHODS = new Set(["buildFromTemplate", "showMessageBox", "showMessageBoxSync", "showOpenDialog", "showOpenDialogSync", "showSaveDialog", "showSaveDialogSync", "showCertificateTrustDialog"]);
@@ -22,6 +24,17 @@ const DESKTOP_CLASSES = new Set(["MenuItem", "Notification"]);
 const DESKTOP_TEXT = new Set(["message", "detail", "body", "subtitle", "buttons", "text", "name"]);
 /** Calls whose own arguments are shown as they are. */
 const SHOWN_ARGUMENTS = new Set(["showErrorBox", "setToolTip", "setTitle"]);
+/** The browser's own dialogs: shown as given when called bare or on the window, not as a method of anything else. */
+const BROWSER_DIALOGS = new Set(["alert", "confirm", "prompt"]);
+const WINDOW = new Set(["window", "globalThis", "self"]);
+
+/** Whether a call is to the browser's own `alert`, `confirm` or `prompt`. */
+function isBrowserDialog(node) {
+  const callee = unwrap(node.callee);
+  if (callee.type === "Identifier") return true;
+  const object = unwrap(callee.object);
+  return object?.type === "Identifier" && WINDOW.has(object.name);
+}
 
 const isDesktopCall = (node) => (node.type === "NewExpression" ? DESKTOP_CLASSES.has(calleeName(node)) : DESKTOP_METHODS.has(calleeName(node)));
 
@@ -118,7 +131,10 @@ export function literalFindings(ast) {
       case "OptionalCallExpression":
       case "NewExpression": {
         const name = calleeName(node);
-        if (SHOWN_ARGUMENTS.has(name) || (node.type === "NewExpression" && name === "Notification")) for (const argument of node.arguments) literal(argument, "text", `given to ${name}`);
+        const isNew = node.type === "NewExpression";
+        if (SHOWN_ARGUMENTS.has(name) || (isNew && name === "Notification") || (!isNew && BROWSER_DIALOGS.has(name) && isBrowserDialog(node))) {
+          for (const argument of node.arguments) literal(argument, "text", `given to ${name}`);
+        } else if (name === "setAttribute" && !isNew && isDomText(textOf(unwrap(node.arguments[0])))) literal(node.arguments[1], "text", "given to setAttribute");
         break;
       }
     }
