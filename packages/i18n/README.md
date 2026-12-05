@@ -70,7 +70,8 @@ namespace is null for first-party messages.
 `en-XA` (accented, 40 % longer, in brackets) and `ar-XB` (forced right to left) are made from
 English while running and are never stored. `setLocale("en-XA")` shows one;
 `availableLocales({ pseudo: true })` lists them for a developer's picker. Their numbers and dates
-are English.
+are English (`formatters`). A message keeps the plural rules of the catalogue it is made from:
+English for a first-party message, a plugin's source language for the plugin's own.
 
 ## The gate
 

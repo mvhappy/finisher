@@ -56,6 +56,14 @@ test("pseudo_rtl_wraps_and_keeps_arguments", async () => {
   expect(i18n.getSnapshot().direction).toBe("rtl");
 });
 
+test("a pseudo-locale chooses a plural by the rules of the catalogue it rewrites: a plugin's source language, not English", async () => {
+  const i18n = fixtureI18n();
+  // Russian has "few" and "many", which English lacks. The options hold no letters, so nothing is rewritten.
+  i18n.setPluginCatalogues({ "com.example.takes": { sourceLocale: "ru", locales: { ru: { count: "{count, plural, one {# (1)} few {# (2-4)} many {# (5+)} other {# (?)}}" } } } });
+  await i18n.setLocale("ar-XB");
+  expect([1, 3, 5, 21].map((count) => i18n.tPlugin("com.example.takes", "count", { count }))).toEqual(["1 (1)", "3 (2-4)", "5 (5+)", "21 (1)"]);
+});
+
 test("the pseudo-locales are made from English and offered only when asked for", () => {
   const i18n = fixtureI18n();
   expect(i18n.availableLocales()).not.toContain("en-XA");

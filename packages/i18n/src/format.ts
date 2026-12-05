@@ -145,8 +145,9 @@ export function createI18n<M>(files: CatalogueFiles, { onProblem }: I18nOptions 
         problem(id, key, locale, "syntax");
       }
       // A message taken from another language is written by that language's rules; one from a
-      // parent of the shown locale keeps the region's (`pt` shown as `pt-BR`).
-      const rules = isPseudoLocale(shown) || sameLanguage(locale, shown) ? shown : locale;
+      // parent of the shown locale keeps the region's (`pt` shown as `pt-BR`). A pseudo-locale
+      // rewrites the words of the catalogue it reads and keeps that catalogue's rules.
+      const rules = !isPseudoLocale(shown) && sameLanguage(locale, shown) ? shown : locale;
       format = parsed === null ? null : new IntlMessageFormat(isPseudoLocale(shown) ? pseudoLocalize(shown, parsed) : parsed, formattingLocales(rules));
       kept.set(cacheKey, format);
     }
