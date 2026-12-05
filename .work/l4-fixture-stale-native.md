@@ -8,15 +8,16 @@ A stale test-hooks build fails every entry. Make the test rebuild or skip (with 
 instead of failing on a stale binary; clear/rebuild the stale build in the runner's repo.
 
 ## Status
-Cause: a docs-only land plan runs `gates` without `fin-node build:test`; since #1103 a stale build
-throws. Fix committed: scripts/e2e/fixture.mjs testHooksUnusable (missing or refused -> skip).
+Cause: a land plan's `gate tests` step can run before or without `fin-node build:test`; since #1103
+a stale build throws. Fixed: skip then; FIN_REQUIRE_TEST_HOOKS=1 (CI, plans that build it) fails.
+Neon review: blocker (silent skip after a fresh build) and optionals fixed.
 
 ## Next step
-1. Review (Neon xhigh), fix findings, land.
+1. Land.
 2. Runner's stale packages/fin-node/test/native/: ask the land owner to clear it (or it self-heals on the next build:test).
 
 ## Blockers/questions
 None.
 
 ## Last verification
-Old test fails on a stale stamp, new one skips with the reason; scripts/e2e tests 116 pass 2 skip; gates --fast 36/36.
+Stale stamp: skips, fails under FIN_REQUIRE_TEST_HOOKS=1; land-* + check-ci tests 245/245; gates --fast 36/36.

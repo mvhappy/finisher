@@ -1,6 +1,8 @@
+import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { nativeFileNames } from "../../packages/fin-node/loader.js";
 import { checkNativeSources } from "../../packages/fin-node/source-stamp.js";
 import { ROOT } from "./lib.mjs";
 
@@ -8,20 +10,32 @@ import { ROOT } from "./lib.mjs";
 export const TEST_NATIVE_DIR = join(ROOT, "packages", "fin-node", "test", "native");
 
 /**
- * Why a test that loads the test-hooks build cannot run in this checkout, or null when it can: the
- * build is missing, or fin-node would refuse it as built from other Rust sources (#1103). A land
- * check that builds no Rust (a docs-only entry runs `gates` without `fin-node build:test`) finds
- * whatever build an earlier entry left in the runner's checkout, so a gate test skips there
- * instead of failing the entry.
+ * Why a test that loads the test-hooks build cannot run in this checkout, or null when it can: no
+ * binary for this platform, or one fin-node refuses as built from other Rust sources (#1103), as
+ * its loader decides. A land check whose gate tests run before or without `fin-node build:test`
+ * finds whatever build an earlier entry left in the runner's checkout: the gate test skips there,
+ * and fails where the build was just made (`FIN_REQUIRE_TEST_HOOKS=1`). Other errors propagate.
  */
-export function testHooksUnusable({ dir = TEST_NATIVE_DIR, repo = ROOT, env = process.env, check = checkNativeSources } = {}) {
-  if (!existsSync(dir)) return "no test-hooks build (pnpm --filter @finisher/fin-node build:test)";
+export function testHooksUnusable({ dir = TEST_NATIVE_DIR, repo = ROOT, env = process.env, check = checkNativeSources, platform = process.platform, arch = process.arch } = {}) {
+  const at = `${dir.replace(/[\\/]+$/, "")}/`;
+  const names = nativeFileNames(platform, arch);
+  if (!names.some((n) => existsSync(at + n))) return `no test-hooks build in ${at} (looked for ${names.join(", ")}; pnpm --filter @finisher/fin-node build:test)`;
   try {
-    check({ dir: `${dir.replace(/[\\/]$/, "")}/`, repo, env, exists: existsSync, readFile: (p) => readFileSync(p, "utf8") });
+    check({ dir: at, repo, env, exists: existsSync, readFile: (p) => readFileSync(p, "utf8") });
     return null;
   } catch (e) {
-    return `the test-hooks build is stale: ${e.message}`;
+    if (e instanceof Error && e.message.startsWith("@finisher/fin-node:")) return `the test-hooks build is stale: ${e.message}`;
+    throw e;
   }
+}
+
+/** Skips test `t` (returns true) when the test-hooks build is unusable; fails it instead under `FIN_REQUIRE_TEST_HOOKS=1`. */
+export function needsTestHooks(t, why = testHooksUnusable()) {
+  if (why === null) return false;
+  const msg = `${why} (FIN_REQUIRE_TEST_HOOKS=1 makes this a failure)`;
+  if (process.env.FIN_REQUIRE_TEST_HOOKS === "1") assert.fail(msg);
+  t.skip(msg);
+  return true;
 }
 
 /**

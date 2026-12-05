@@ -76,7 +76,9 @@ test("with a wasm build planned, the gate tests run after it, on it", () => {
   assert.equal(p.wasm, true);
   const n = names(p);
   assert.ok(n.indexOf("gate tests") > n.indexOf("wasm checks"), n.join(", "));
-  assert.equal(cmd(p, "gate tests"), "pnpm test:gates");
+  // And after the test-hooks build this plan makes: the gate tests that load it require it (fixture.mjs).
+  assert.ok(n.indexOf("fin-node build:test") !== -1 && n.indexOf("gate tests") > n.indexOf("fin-node build:test"), n.join(", "));
+  assert.equal(cmd(p, "gate tests"), "FIN_REQUIRE_TEST_HOOKS=1 pnpm test:gates");
 });
 
 test("a fin-core change selects its reverse dependencies over every edge kind, and the TS edges", () => {
