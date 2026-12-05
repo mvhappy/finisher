@@ -4630,6 +4630,10 @@ export interface ErrorDetails {
     readonly line?: number | null;
     readonly txId: string;
   };
+  UI_ACTION_REF_INVALID: {
+    readonly field?: ("connection" | "command" | "target") | null;
+    readonly reason: "missing" | "unknown" | "ended" | "mismatch";
+  };
   UI_AGENT_PARITY: {
     readonly command: string;
     readonly dir?: string | null;
@@ -4650,6 +4654,26 @@ export interface ErrorDetails {
       }>
     | null;
     readonly surface: string;
+  };
+  UI_CONFIRMATION_INVALID: {
+    readonly reason: "expired" | "unknown" | "mismatch";
+  };
+  UI_CONFIRMATION_REQUIRED: {
+    readonly args: unknown;
+    readonly command: string;
+    readonly origin: "person" | "agent";
+    readonly plugin: string;
+    readonly title: string;
+    readonly token: string;
+    readonly via: string;
+  };
+  UI_INPUT_INVALID: {
+    readonly name: string;
+    readonly problems: ReadonlyArray<{
+      readonly message: string;
+      readonly path: string;
+      readonly reason: string;
+    }>;
   };
   UI_LABEL_MISSING: {
     readonly dir?: string | null;

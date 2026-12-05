@@ -328,7 +328,7 @@ export interface RpcPayloads {
   "console.challenge": Record<string, never>;
   "auth.audit.list": {
     readonly since?: number | undefined;
-    readonly kind?: ("auth.fail" | "auth.denied" | "auth.legacy" | "auth.ticket" | "credential.mint" | "credential.revoke" | "credential.expire" | "credential.rotateMaster" | "pair.offer" | "pair.redeem" | "pair.approve" | "pair.reject" | "pair.expire" | "device.revoke" | "device.rename" | "consent.change" | "diagnostics.purge" | "settings.write" | "project.takeoverConfirmed" | "project.relocated" | "listener.start" | "listener.stop" | "env.moved" | "env.adopted" | "env.reset" | "identity.rotate" | "control.reset" | "library.add" | "library.remove" | "library.set" | "media.folder.map" | "history.drop" | "review.merge" | "review.policy" | "console.refused" | "audit.purge" | "grant" | "approval" | "hook.block" | "hook.modify" | "sandbox.violation" | "plugin.install" | "plugin.update" | "plugin.remove" | "plugin.enable" | "plugin.disable" | "plugin.revoke" | "plugin.grant" | "plugin.crashLoop" | "plugin.agents" | "plugin.project.disable" | "registry.add" | "registry.remove" | "registry.trust" | "registry.forget" | "registry.verifyFail" | "agent.rule.add" | "agent.rule.remove" | "agent.project.trust" | "customise.set" | "workspace.gc" | "ingest.begin" | "ingest.done" | "ingest.failed" | "ingest.expired" | "ingest.cancel") | undefined;
+    readonly kind?: ("auth.fail" | "auth.denied" | "auth.legacy" | "auth.ticket" | "credential.mint" | "credential.revoke" | "credential.expire" | "credential.rotateMaster" | "pair.offer" | "pair.redeem" | "pair.approve" | "pair.reject" | "pair.expire" | "device.revoke" | "device.rename" | "consent.change" | "diagnostics.purge" | "settings.write" | "project.takeoverConfirmed" | "project.relocated" | "listener.start" | "listener.stop" | "env.moved" | "env.adopted" | "env.reset" | "identity.rotate" | "control.reset" | "library.add" | "library.remove" | "library.set" | "media.folder.map" | "history.drop" | "review.merge" | "review.policy" | "console.refused" | "audit.purge" | "grant" | "approval" | "hook.block" | "hook.modify" | "sandbox.violation" | "plugin.install" | "plugin.update" | "plugin.remove" | "plugin.enable" | "plugin.disable" | "plugin.revoke" | "plugin.grant" | "plugin.crashLoop" | "plugin.agents" | "plugin.project.disable" | "plugin.uiEdit" | "registry.add" | "registry.remove" | "registry.trust" | "registry.forget" | "registry.verifyFail" | "agent.rule.add" | "agent.rule.remove" | "agent.project.trust" | "customise.set" | "workspace.gc" | "ingest.begin" | "ingest.done" | "ingest.failed" | "ingest.expired" | "ingest.cancel") | undefined;
     readonly cursor?: string | undefined;
     readonly limit?: number | undefined;
   };
@@ -997,6 +997,21 @@ export interface RpcPayloads {
       }
     | undefined;
     readonly reveal?: string | undefined;
+    readonly clientContext?: | {
+        readonly timeline?: string;
+        readonly selection?: ReadonlyArray<{
+          readonly kind: "item" | "track" | "asset" | "marker" | "transition";
+          readonly id: string;
+        }>;
+        readonly playhead?: string;
+        readonly visible?: {
+          readonly from: string;
+          readonly to: string;
+        };
+        readonly branch?: string;
+        readonly rev?: number;
+      }
+    | undefined;
   };
   "plugin.ui.reveal": {
     readonly projectId: string;
@@ -1016,6 +1031,12 @@ export interface RpcPayloads {
     readonly projectId: string;
     readonly branch: string;
   };
+  "plugin.ui.actions": unknown;
+  "plugin.ui.card": unknown;
+  "plugin.ui.act": unknown;
+  "plugin.ui.confirm": unknown;
+  "plugin.ui.edit.set": unknown;
+  "plugin.ui.edit.list": unknown;
   "registry.list": Record<string, never>;
   "registry.status": {
     readonly id: string;
@@ -1111,19 +1132,7 @@ export interface RpcPayloads {
   "plugin.commands": {
     readonly projectId?: string;
   };
-  "plugin.command.run": {
-    readonly projectId: string;
-    readonly branch?: string | undefined;
-    readonly name: string;
-    readonly args?: unknown | undefined;
-    readonly dryRun?: boolean | undefined;
-    readonly seenRev?: number | undefined;
-    readonly seenGeneration?: | {
-        readonly incarnation: string;
-        readonly n: number;
-      }
-    | undefined;
-  };
+  "plugin.command.run": unknown;
   "plugin.project.set": {
     readonly projectId: string;
     readonly id: string;
@@ -6666,6 +6675,13 @@ export interface RpcSuccesses {
     }>;
   };
   "plugin.ui.render": {
+    readonly actions?: ReadonlyArray<{
+      readonly actionRef: string;
+      readonly command: string;
+      readonly inputs?: ReadonlyArray<string>;
+      readonly items?: ReadonlyArray<number>;
+      readonly pointer: string;
+    }>;
     readonly documentJson?: string;
   };
   "plugin.ui.reveal": Record<string, never>;
@@ -6698,6 +6714,43 @@ export interface RpcSuccesses {
       readonly surface: string;
     };
   "plugin.ui.subscribe.update": Record<string, never>;
+  "plugin.ui.actions": {
+    readonly actions: ReadonlyArray<{
+      readonly actionRef: string;
+      readonly command: string;
+      readonly inputs?: ReadonlyArray<string>;
+      readonly items?: ReadonlyArray<number>;
+      readonly pointer: string;
+    }>;
+  };
+  "plugin.ui.card": {
+    readonly actions: ReadonlyArray<{
+      readonly actionRef: string;
+      readonly command: string;
+      readonly inputs?: ReadonlyArray<string>;
+      readonly items?: ReadonlyArray<number>;
+      readonly pointer: string;
+    }>;
+    readonly command: string;
+    readonly documentJson: string;
+    readonly plugin: string;
+  };
+  "plugin.ui.act": unknown;
+  "plugin.ui.confirm": unknown;
+  "plugin.ui.edit.set": {
+    readonly records: ReadonlyArray<{
+      readonly plugin: string;
+      readonly setAt: number;
+      readonly setBy: string;
+    }>;
+  };
+  "plugin.ui.edit.list": {
+    readonly records: ReadonlyArray<{
+      readonly plugin: string;
+      readonly setAt: number;
+      readonly setBy: string;
+    }>;
+  };
   "registry.list": {
     readonly registries: ReadonlyArray<{
       readonly advisoriesTotal: number;
