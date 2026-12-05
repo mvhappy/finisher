@@ -61,7 +61,7 @@
     ]
   },
   "languageTags": {
-    "comment": "ui.locale (sub-project 9 Task 46): a well-formed RFC 5646 langtag, any case; never a private-use-only or grandfathered tag. customise_keys.rs and finisherd's customise-refs.test.ts both run these.",
+    "comment": "ui.locale (sub-project 9 Task 46): a well-formed BCP 47 tag as fin-core's canonical_language reads it, in any case, that begins with a language: a variant or an extension singleton once, never a private-use-only tag or an `i-` legacy one. customise_keys.rs and finisherd's customise-refs.test.ts both run these.",
     "valid": [
       "en",
       "ast",
@@ -78,7 +78,9 @@
       "en-u-ca-gregory",
       "de-DE-u-co-phonebk",
       "en-a-bb-x-y",
-      "en-x-private"
+      "en-x-private",
+      "en-GB-oed",
+      "SGN-be-fr"
     ],
     "invalid": [
       "",
@@ -102,7 +104,10 @@
       "en-x",
       "x-private",
       "i-klingon",
-      "en-a-b"
+      "en-a-b",
+      "de-1901-1901",
+      "en-a-bb-a-cc",
+      "en-A-bb-a-cc"
     ]
   }
 }

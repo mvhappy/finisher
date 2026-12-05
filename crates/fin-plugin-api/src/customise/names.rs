@@ -4,6 +4,7 @@
 
 use std::fmt;
 
+use fin_core::analysis::canonical_language;
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -353,66 +354,19 @@ pub fn check_ref(kind: AliasKind, s: &str) -> Result<(), ValueProblem> {
     }
 }
 
-/// Whether `s` is a well-formed language tag: RFC 5646's `langtag` in any case (a language,
-/// then an optional script, region, variants, extensions and private use, as in `pt-BR` or
-/// `sr-Latn-RS`). Its form only, never a list of languages; a private-use-only tag (`x-...`)
-/// and the grandfathered ones name no interface language and are refused.
+/// Whether `s` is a well-formed language tag that names a language: BCP 47 (RFC 5646) as
+/// fin-core reads it ([`canonical_language`], the one grammar: a language, then an optional
+/// script, region, variants, extensions and private use, a variant or an extension singleton
+/// once), in any case, as in `pt-BR` or `sr-Latn-RS`. Its form only, never a list of languages:
+/// a well-formed tag need not name a language anyone ships. The first subtag is a language, so a
+/// private-use-only tag (`x-...`) and an `i-...` legacy tag are refused; the four legacy tags
+/// that begin with a language (`en-GB-oed`, `sgn-BE-FR`, `sgn-BE-NL`, `sgn-CH-DE`) are taken as
+/// fin-core takes them. The tag is taken as written: no surrounding space, and it is stored in
+/// the case it was sent in.
 pub fn is_language_tag(s: &str) -> bool {
-    let parts: Vec<&str> = s.split('-').collect();
-    let alnum = |p: &str, min: usize, max: usize| {
-        (min..=max).contains(&p.len()) && p.bytes().all(|c| c.is_ascii_alphanumeric())
-    };
-    let alpha = |p: &str, min: usize, max: usize| {
-        (min..=max).contains(&p.len()) && p.bytes().all(|c| c.is_ascii_alphabetic())
-    };
-    let digits = |p: &str| p.bytes().all(|c| c.is_ascii_digit());
-    let at = |i: usize| parts.get(i).copied();
-    let mut i = 1;
-    // language: 2 or 3 letters with up to three extended subtags, or 4 to 8 letters.
-    match parts[0] {
-        p if alpha(p, 2, 3) => {
-            let extended = i + 3;
-            while i < extended && at(i).is_some_and(|p| alpha(p, 3, 3)) {
-                i += 1;
-            }
-        }
-        p if alpha(p, 4, 8) => {}
-        _ => return false,
-    }
-    // script, then region.
-    if at(i).is_some_and(|p| alpha(p, 4, 4)) {
-        i += 1;
-    }
-    if at(i).is_some_and(|p| alpha(p, 2, 2) || (p.len() == 3 && digits(p))) {
-        i += 1;
-    }
-    // variants: 5 to 8 characters, or 4 starting with a digit.
-    while at(i).is_some_and(|p| alnum(p, 5, 8) || (alnum(p, 4, 4) && digits(&p[..1]))) {
-        i += 1;
-    }
-    // extensions: a singleton other than `x`, then one or more subtags of 2 to 8.
-    while at(i).is_some_and(|p| alnum(p, 1, 1) && !p.eq_ignore_ascii_case("x")) {
-        i += 1;
-        let first = i;
-        while at(i).is_some_and(|p| alnum(p, 2, 8)) {
-            i += 1;
-        }
-        if i == first {
-            return false;
-        }
-    }
-    // private use: `x`, then one or more subtags of 1 to 8.
-    if at(i).is_some_and(|p| p.eq_ignore_ascii_case("x")) {
-        i += 1;
-        let first = i;
-        while at(i).is_some_and(|p| alnum(p, 1, 8)) {
-            i += 1;
-        }
-        if i == first {
-            return false;
-        }
-    }
-    i == parts.len()
+    let language = s.split('-').next().is_some_and(|first| first.len() >= 2);
+    // `canonical_language` trims what it is given; a tag here is the whole value.
+    language && s.trim().len() == s.len() && canonical_language(s).is_ok()
 }
 
 /// A provider catalogue's model id (`openai/gpt-image-1`): any non-empty string. The catalogue

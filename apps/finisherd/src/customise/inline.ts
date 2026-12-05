@@ -5,9 +5,10 @@
 // - A `document` is a JSON object: only what JSON holds (no lone surrogate in a string or a key,
 //   which Rust refuses when it decodes the layer's file; finite numbers), nested at most
 //   `maxDepth` deep. Walked level by level, never recursively.
-// - A `languageTag` is a well-formed RFC 5646 `langtag`, ported from fin-plugin-api's
-//   `is_language_tag` (`customise/names.rs`) and pinned against its vectors
-//   (`customise-refs.test.ts`): its form only, never a list of languages.
+// - A `languageTag` is a well-formed BCP 47 tag that begins with a language, ported from
+//   fin-plugin-api's `is_language_tag` (`customise/names.rs`, which asks fin-core's one grammar;
+//   no binding reaches it from here) and pinned against its vectors (`customise-refs.test.ts`):
+//   its form only, never a list of languages.
 // - The size is the value's JSON indented by two spaces, in UTF-8, against the row's `maxBytes`:
 //   the form the `user` layer's file holds it in (`settings-write.ts` `patchSection`), so the cap
 //   bounds what a personal value takes of that shared file. Compact JSON would not: indentation
@@ -28,8 +29,17 @@ const alnum = (p: string | undefined, min: number, max: number) => sized(p, min,
 const digits = (p: string | undefined, n: number) => sized(p, n, n, /^[0-9]+$/);
 const isX = (p: string | undefined) => p === "x" || p === "X";
 
-/** A well-formed language tag (`pt-BR`, `sr-Latn-RS`), in any case; never private-use-only or grandfathered. */
+/** RFC 5646's legacy tags that begin with a language, lower-cased: fin-core takes them whole (its `IRREGULAR`, less the `i-` ones). */
+const LEGACY: ReadonlySet<string> = new Set(["en-gb-oed", "sgn-be-fr", "sgn-be-nl", "sgn-ch-de"]);
+const variant = (p: string | undefined) => alnum(p, 5, 8) || (alnum(p, 4, 4) && digits(p?.slice(0, 1), 1));
+
+/**
+ * A well-formed language tag that names a language (`pt-BR`, `sr-Latn-RS`), in any case: never
+ * private-use-only (`x-...`) or an `i-...` legacy tag, and a variant or an extension singleton once.
+ */
 export function isLanguageTag(s: string): boolean {
+  if (!/^[A-Za-z0-9-]+$/.test(s)) return false;
+  if (LEGACY.has(s.toLowerCase())) return true;
   const parts = s.split("-");
   let i = 1;
   // language: 2 or 3 letters with up to three extended subtags, or 4 to 8 letters.
@@ -40,10 +50,13 @@ export function isLanguageTag(s: string): boolean {
   // script, then region.
   if (alpha(parts[i], 4, 4)) i++;
   if (alpha(parts[i], 2, 2) || digits(parts[i], 3)) i++;
-  // variants: 5 to 8 characters, or 4 starting with a digit.
-  while (alnum(parts[i], 5, 8) || (alnum(parts[i], 4, 4) && digits(parts[i]?.slice(0, 1), 1))) i++;
-  // extensions: a singleton other than `x`, then one or more subtags of 2 to 8.
+  // variants, each once: 5 to 8 characters, or 4 starting with a digit.
+  const once = new Set<string>();
+  const repeated = (p: string) => once.size === once.add(p.toLowerCase()).size;
+  for (; variant(parts[i]); i++) if (repeated(`v:${parts[i]}`)) return false;
+  // extensions, each singleton once: one other than `x`, then one or more subtags of 2 to 8.
   while (alnum(parts[i], 1, 1) && !isX(parts[i])) {
+    if (repeated(`s:${parts[i]}`)) return false;
     const first = ++i;
     while (alnum(parts[i], 2, 8)) i++;
     if (i === first) return false;
