@@ -53,7 +53,9 @@ async function captured(run: () => Promise<void>): Promise<{ out: string; err: s
 describe("finisherd's entry", () => {
   test("a console command does not load the server graph", () => {
     // `status` with no server running: the console's dispatch, server-data resolution and connect.
-    const r = spawnSync(process.execPath, ["--import", RECORDER, MAIN, "status", "--server-data", tmp], { encoding: "utf8", env: process.env });
+    // Bounded: vitest's timeout cannot end a synchronous spawn, so the child has its own.
+    const r = spawnSync(process.execPath, ["--import", RECORDER, MAIN, "status", "--server-data", tmp], { encoding: "utf8", env: process.env, timeout: 50_000, killSignal: "SIGKILL" });
+    expect(r.error).toBeUndefined();
     expect(r.stderr).toContain("SERVER_UNAVAILABLE");
     expect(r.status).not.toBe(0);
     const line = r.stderr.split("\n").find((l) => l.startsWith("LOADED "));
