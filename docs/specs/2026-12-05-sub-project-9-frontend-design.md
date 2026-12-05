@@ -714,6 +714,9 @@ can declare one.
 - **What a write costs.** A write of the value the layer already holds changes nothing: the file is not
   rewritten and no audit row is added. Two documents with the same keys in another order are two values. Writes
   are not otherwise limited in rate, so the client saves when an edit settles, not while it is under way.
+- **What a refusal says.** The `user` layer is a key of the server's settings file. When that file stands in the
+  way of a write (it does not read, cannot be written, or is full), a holder of `settings.admin` is told its
+  path and why. A caller without the scope is told only that the write failed, with the same code.
 - **A known limit.** The `user` layer is one document a server, not one a person. Every paired device shares
   these values: a device reads what another wrote, a write replaces the whole value, and the last write wins.
   With one owner a server this is the intended behaviour. Storage per person is not built.

@@ -23,7 +23,14 @@
 //   (`chain/authorize.ts` `waivedScopes`, `principal.ts` `personsOwnDevice`); the handler's own
 //   check stands for it too, and `set-check.ts` keeps a personal key in the `user` layer and under
 //   its cap. Each write is audited `customise.set {layer, key, projectId?}`, with the value only
-//   for an unguarded key whose value is a boolean, a number or a ref, never a free string.
+//   for an unguarded key whose value is a boolean, a number or a ref, never a free string. A
+//   personal key set to the value its layer already holds writes nothing and is not audited
+//   (`write.ts` `unchanged`).
+// - **The settings file is its administrator's to see.** The `user` layer is a key of the server's
+//   `settings.json`. When that file stands in the way of a write (it does not parse, cannot be
+//   written, is full), a holder of `settings.admin` is told its path and why; a caller without
+//   the scope (only a personal write gets this far without it) is told that it failed and no more
+//   (`withoutSettingsFile`).
 // - **Pins** (Task 13): a write of `profiles.active` or `ui.keymap` calls `pinned`, the hook
 //   point where the profiles' and keymap's content hashes will be recorded.
 
@@ -57,6 +64,25 @@ export interface CustomiseHandlerDeps {
 }
 
 const PINNED_KEYS: ReadonlySet<string> = new Set(["profiles.active", "ui.keymap"]);
+
+/**
+ * `e` as a caller without `settings.admin` is told it. A refusal that comes from the server's
+ * settings file names the file's absolute path, and may quote the file (a parser's message does)
+ * or a Node error that names it: each is made again from fixed words, with its code kept. An
+ * `INTERNAL` is one of these, since its message is whatever was thrown. Every other refusal is
+ * made by this feature's own checks from the request alone, and passes as it is.
+ */
+function withoutSettingsFile(e: FinError): FinError {
+  const admin = "ask whoever administers this server";
+  if (e.code === "SETTINGS_INVALID") return finError("SETTINGS_INVALID", "the server's settings file cannot be updated as it stands", { reason: "unreadable" }, `${admin} to repair its settings file`);
+  if (e.code === "SETTINGS_WRITE_FAILED") return finError("SETTINGS_WRITE_FAILED", "the server's settings file could not be written", { file: "settings.json" }, `retry; if it fails again, ${admin}`);
+  if (e.code === "INTERNAL") return finError("INTERNAL", "customise.set failed inside the server", {}, `retry; if it fails again, ${admin}`);
+  const d = e.details as { readonly reason?: unknown; readonly section?: unknown; readonly max?: unknown } | null;
+  if (e.code === "INVALID_REQUEST" && d?.reason === "fileFull" && typeof d.section === "string" && typeof d.max === "number") {
+    return finError("INVALID_REQUEST", "the server's settings file is full: the value does not fit", { field: "value", reason: "fileFull", section: d.section, max: d.max }, `send a smaller value, or ${admin} to remove other settings`);
+  }
+  return e;
+}
 
 const json = (v: unknown): string => JSON.stringify(v === undefined ? null : v);
 
@@ -126,13 +152,15 @@ export function customiseHandlers(d: CustomiseHandlerDeps) {
           if (!d.presentOf(options)) {
             return yield* Effect.fail(finError("SCOPE_DENIED", "only a person changes customisation", { tag: "customise.set", scopes: ["settings.admin"], principal: p.kind, reason: "humanOnly" }, "ask a person to set it (`finisherd customise set`)"));
           }
+          // What the caller is told of a failure: all of it with `settings.admin`, else nothing of the settings file.
+          const told = (e: unknown): FinError => (p.scopes.includes("settings.admin") ? toFinError(e) : withoutSettingsFile(toFinError(e)));
           const forProject = ask.layer === "local" || ask.layer === "project";
           // The project's folder as the chain captured it: the snapshot and the queued write both use it.
           const dir = forProject && ask.projectId !== undefined ? d.authorizedDir?.(options, ask.projectId) : undefined;
-          const { snapshot } = yield* Effect.tryPromise({ try: () => d.sources.build(forProject ? ask.projectId : undefined, dir === undefined ? {} : { dir }), catch: toFinError });
+          const { snapshot } = yield* Effect.tryPromise({ try: () => d.sources.build(forProject ? ask.projectId : undefined, dir === undefined ? {} : { dir }), catch: told });
           // Declarations of every installed plugin, a switched-off one's too: its keys stay its own to edit or remove.
-          const declared = yield* Effect.tryPromise({ try: () => d.sources.declared(), catch: toFinError });
-          const checked = yield* Effect.try({ try: () => checkSet(snapshot, ask, declared), catch: toFinError });
+          const declared = yield* Effect.tryPromise({ try: () => d.sources.declared(), catch: told });
+          const checked = yield* Effect.try({ try: () => checkSet(snapshot, ask, declared), catch: told });
           const removed = checked.value === null;
           const details = (written: Written) => {
             const base = {
@@ -158,7 +186,7 @@ export function customiseHandlers(d: CustomiseHandlerDeps) {
             d.audit.append({ kind: "customise.set", principal, outcome: "ok", details: details(written) });
           };
           const unknown = () => d.audit.append({ kind: "customise.set", principal, outcome: "unknown", details: details({}) });
-          const written = yield* Effect.tryPromise({ try: (signal) => d.writer.write(checked, ask.projectId, snapshot.packs, p.id, { signal, commit, unknown, ...(dir === undefined ? {} : { dir }) }), catch: toFinError });
+          const written = yield* Effect.tryPromise({ try: (signal) => d.writer.write(checked, ask.projectId, snapshot.packs, p.id, { signal, commit, unknown, ...(dir === undefined ? {} : { dir }) }), catch: told });
           return {
             layer: checked.layer,
             key: ask.key,

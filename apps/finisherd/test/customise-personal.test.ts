@@ -4,7 +4,7 @@
 // denial audit) to the handler as the server wires it (`customise/rpc.ts`), over real layer files
 // (`support/customise-rig.ts`).
 
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type FinError, inlineValueBytes, type Principal, ruleOf, SCOPES } from "@finisher/contracts";
 import { Effect } from "effect";
@@ -326,6 +326,67 @@ describe("customise.set: personal keys", () => {
     await set();
     expect(statSync(settings()).ino).not.toBe(written);
     expect(rig.audited.map((a) => a.kind)).toEqual(["customise.set", "customise.set"]);
+  });
+
+  describe("the settings file in the way of a personal write", () => {
+    const payload = { layer: "user", key: "ui.arrangements", value: sized(MAX) } as const;
+    /** Each way the shared file refuses a write, and what a caller without `settings.admin` is told of it. */
+    const WAYS = [
+      [
+        "does not parse",
+        // The parser's message quotes what it met.
+        () => writeFileSync(settings(), `{"privacy": s3cret-in-the-file}`),
+        ["SETTINGS_INVALID", "the server's settings file cannot be updated as it stands", { reason: "unreadable" }, "ask whoever administers this server to repair its settings file"],
+      ],
+      [
+        "is full",
+        () => writeFileSync(settings(), JSON.stringify({ fonts: { pad: "x".repeat(250 * 1024) } })),
+        ["INVALID_REQUEST", "the server's settings file is full: the value does not fit", { field: "value", reason: "fileFull", section: "customise", max: 256 * 1024 }, "send a smaller value, or ask whoever administers this server to remove other settings"],
+      ],
+      [
+        "fails as no code names",
+        // A folder holds the name of the write's temporary file: Node's own error, which names it.
+        () => mkdirSync(join(`${settings()}.${process.pid}.tmp`, "held"), { recursive: true }),
+        ["INTERNAL", "customise.set failed inside the server", {}, "retry; if it fails again, ask whoever administers this server"],
+      ],
+    ] as const;
+
+    test.each(WAYS)("a_caller_without_settings_admin_is_not_told_the_file_or_what_it_holds: it %s", async (_how, arrange, told) => {
+      arrange();
+      const e = await chained(device()).refused(payload);
+      expect([e.code, e.message, e.details, e.fix]).toEqual(told);
+      const said = JSON.stringify([e.message, e.details, e.fix]);
+      expect(said).not.toContain(rig.sd);
+      expect(said).not.toContain("s3cret");
+    });
+
+    test.each(WAYS)("a_holder_of_settings_admin_is_told_the_file_as_before: it %s", async (_how, arrange, told) => {
+      arrange();
+      const e = await chained(paired).refused(payload);
+      expect(e.code).toBe(told[0]);
+      expect(e.message).toContain(settings());
+    });
+
+    /** The refusal of the write while the server-data folder takes no new file (not on Windows, not as root). */
+    const unwritable = async (who: Principal) => {
+      chmodSync(rig.sd, 0o500);
+      try {
+        return await chained(who).refused(payload);
+      } finally {
+        chmodSync(rig.sd, 0o700);
+      }
+    };
+    const CANNOT_CHMOD = process.platform === "win32" || process.getuid?.() === 0;
+
+    test.skipIf(CANNOT_CHMOD)("a_caller_without_settings_admin_is_not_told_the_file_that_could_not_be_written", async () => {
+      const e = await unwritable(device());
+      expect([e.code, e.message, e.details, e.fix]).toEqual(["SETTINGS_WRITE_FAILED", "the server's settings file could not be written", { file: "settings.json" }, "retry; if it fails again, ask whoever administers this server"]);
+    });
+
+    test.skipIf(CANNOT_CHMOD)("a_holder_of_settings_admin_is_told_the_file_that_could_not_be_written", async () => {
+      const e = await unwritable(paired);
+      expect([e.code, e.details]).toEqual(["SETTINGS_WRITE_FAILED", { file: settings(), cause: "EACCES" }]);
+    });
   });
 
   test("a_personal_value_reads_back_to_a_person_and_never_to_an_agent", async () => {
