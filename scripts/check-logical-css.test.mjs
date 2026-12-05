@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cssFindings, logicalUtility, sourceFindings, violations } from "./check-logical-css.mjs";
+import { readFileSync } from "node:fs";
 import { fixtureRoot, runGate } from "./gate-helpers.mjs";
 
 /** What the gate says of one component file: `line: found -> instead`. */
@@ -199,6 +200,13 @@ test("escape: a stylesheet's rule under [dir] or :dir() says a side is meant, so
 test("a rule that is not under [dir] or :dir() is read, also beside one that is and under another dir value", () => {
   const text = ['[dir="rtl"] .a { left: 0; } .b { left: 1px; }', ".c {", "  &:dir(rtl) { right: 0; }", "  right: 2px;", "}", '[dir="auto"] .d { margin-left: 0; }'].join("\n");
   assert.deepEqual(css(text), ["1: left -> inset-inline-start", "4: right -> inset-inline-end", "6: margin-left -> margin-inline-start"]);
+});
+
+test("tripwire: every named spacing value of the design system's tokens is one the gate reads after a physical utility", () => {
+  // A token `--spacing-gutter` makes `ml-gutter` a utility, and the gate reads only the values it knows.
+  const tokens = readFileSync(new URL("../packages/ui/src/styles/tokens.css", import.meta.url), "utf8");
+  const unknown = [...tokens.matchAll(/--spacing-([A-Za-z][\w-]*)\s*:/g)].map((m) => m[1]).filter((name) => logicalUtility(`ml-${name}`) === null);
+  assert.deepEqual(unknown, [], `teach the gate these spacing names: add them to VALUE in scripts/logical-css/utilities.mjs, with a row, so that "ml-<name>" is refused`);
 });
 
 const CLEAN = { "packages/ui/src/components/A.tsx": 'export const A = () => <div className="ms-2 text-start" />;\n' };
