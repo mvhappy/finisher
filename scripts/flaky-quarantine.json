@@ -1,12 +1,1 @@
-[
-  {
-    "added": "2026-12-05",
-    "id": "apps/finisherd/test/agent-claude-shell.test.ts > Claude Code's own Bash (Q1(b)) rc_export_reaches_bash: the login shell sources the user's rc in finisherd's HOME (Q-A, AM-15)",
-    "issue": 1116
-  },
-  {
-    "added": "2026-12-05",
-    "id": "apps/finisherd/test/agent-path-worker.test.ts > the path worker (#288) a ready that arrives past the start bound is a stuck load: its queue is denied",
-    "issue": 1117
-  }
-]
+[]
