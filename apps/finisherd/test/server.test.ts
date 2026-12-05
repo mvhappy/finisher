@@ -1,10 +1,11 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { lockExclusive, sandboxStatus } from "@finisher/fin-node";
 import { socketPath } from "../src/config.ts";
 import { childEnv } from "../src/env.ts";
+import { AgentServer } from "./support/agent-server.ts";
 import { until } from "./support/jobs.ts";
 import { commit, generationOf, addAsset, connectProved, insert, minted, NdjsonClient, ok, type RunningServer, startServer, tx } from "./support/ndjson-client.ts";
 
@@ -17,14 +18,18 @@ const WIN = process.platform === "win32";
 
 let tmp: string;
 let serverData: string;
-let server: RunningServer | undefined;
+let server: RunningServer | AgentServer | undefined;
 const clients: NdjsonClient[] = [];
 // Every start a test makes through `started`: the teardown waits for each (ready or failed) and
 // stops it before removing the dirs, even when the test ended before it was ready (#471).
 const starting: Promise<RunningServer>[] = [];
 const started = (p: Promise<RunningServer>): Promise<RunningServer> => (starting.push(p), p);
 
+/** The server's own switches: a test server never takes them from the environment the tests run in. */
+const SERVER_SWITCHES = ["DO_NOT_TRACK", "FIN_DIAGNOSTICS", "FIN_TRAINING", "FIN_SERVER_DATA"] as const;
+
 beforeEach(() => {
+  for (const k of SERVER_SWITCHES) vi.stubEnv(k, undefined);
   tmp = mkdtempSync(join(tmpdir(), "finisherd-"));
   serverData = join(tmp, "server-data");
 });
@@ -34,14 +39,36 @@ afterEach(async () => {
   const others = (await Promise.allSettled(starting.splice(0))).flatMap((r) => (r.status === "fulfilled" && r.value !== server ? [r.value] : []));
   await Promise.all(others.map((s) => s.stop()));
   if (server) {
-    const code = await server.stop();
-    if (!WIN) expect(code).toBe(0);
+    const s = server;
+    const code = await s.stop();
+    // A spawned server's graceful stop exits 0.
+    if (!WIN && !(s instanceof AgentServer)) expect(code).toBe(0);
   }
   server = undefined;
+  vi.unstubAllEnvs();
   rmSync(tmp, { recursive: true, force: true });
 });
 
-async function start(): Promise<RunningServer> {
+/**
+ * A fresh server in this process, for the tests of what a server answers and writes, not of its
+ * process: a spawned one costs ~1 CPU-s to load the server graph per test. On Windows it is
+ * spawned: a server there takes native state the process keeps after its stop (the ACL broker's
+ * handles, the token's and threads' DACLs).
+ */
+async function start(): Promise<RunningServer | AgentServer> {
+  if (WIN) return spawnedServer();
+  const s = new AgentServer(serverData);
+  s.quietStdout = true;
+  server = s;
+  await s.start();
+  return s;
+}
+
+/**
+ * `node src/main.ts` as a process, for the tests of the process itself: its stderr, its exit on
+ * SIGTERM, its pid in the lock file, a second process over the same server data.
+ */
+async function spawnedServer(): Promise<RunningServer> {
   server = await started(startServer(serverData));
   return server;
 }
@@ -62,7 +89,7 @@ async function createProject(c: NdjsonClient, name = "Demo"): Promise<string> {
 
 describe("finisherd", () => {
   test("server_starts_with_the_job_engine", async () => {
-    const { stderr } = await start();
+    const { stderr } = await spawnedServer();
     // One start line with the host's capabilities: the sandbox spawner, sandboxed when both of
     // its profiles (worker, plugin) are enforced here (plan 7C Tasks 7 and 16; on Linux where
     // Landlock and seccomp are, #424), as the host's status reports them.
@@ -194,7 +221,7 @@ describe("finisherd", () => {
   });
 
   test("restart keeps projects; SIGTERM removes fin.sock and finisherd.json and releases the lock", async () => {
-    await start();
+    await spawnedServer();
     let c = await client();
     const projectId = await createProject(c);
     ok(await commit(c, projectId, tx("tx-1", 0, [addAsset()])));
@@ -208,7 +235,7 @@ describe("finisherd", () => {
     // The lock file stays (never unlinked) but is released: this process can take it.
     lockExclusive(join(serverData, "finisherd.lock")).release();
 
-    await start();
+    await spawnedServer();
     c = await client();
     // By id, straight from the app.db index…
     const snap = ok<{ rev: number }>(await c.call("snapshot.get", { projectId, branch: "main" }));
@@ -218,7 +245,7 @@ describe("finisherd", () => {
   });
 
   test("a second server on the same server-data refuses to start; the first stays reachable", async () => {
-    await start();
+    await spawnedServer();
     await expect(startServer(serverData, 5_000)).rejects.toThrow(/SERVER_RUNNING/);
     const c = await client();
     expect(ok<{ protocolVersion: number }>(await c.call("server.hello", {})).protocolVersion).toBe(2);
@@ -226,7 +253,7 @@ describe("finisherd", () => {
 
   test("servers on two server-data dirs run side by side (distinct sockets/pipes)", async () => {
     // Started together: neither waits for the other (a cold start is the costly part under load, #471).
-    const [{ info }, other] = await Promise.all([start(), started(startServer(join(tmp, "other-server-data")))]);
+    const [{ info }, other] = await Promise.all([spawnedServer(), started(startServer(join(tmp, "other-server-data")))]);
     expect(other.info.socket).not.toBe(info.socket);
     for (const socket of [info.socket, other.info.socket]) {
       const c = await NdjsonClient.connect(socket);
@@ -252,7 +279,7 @@ describe("finisherd", () => {
   test("a lock file left by a crashed process (no lock held) does not block startup", async () => {
     mkdirSync(serverData, { recursive: true, mode: 0o700 });
     writeFileSync(join(serverData, "finisherd.lock"), ""); // nobody holds it: as after a crash
-    const { info } = await start();
+    const { info } = await spawnedServer();
     if (!WIN) expect(readFileSync(join(serverData, "finisherd.lock"), "utf8").trim()).toBe(String(info.pid));
   });
 
@@ -265,9 +292,9 @@ describe("finisherd", () => {
   test("an existing 0755 server-data becomes 0700; a symlinked one is refused", async () => {
     mkdirSync(serverData, { mode: 0o755 });
     chmodSync(serverData, 0o755);
-    await start();
+    const first = await spawnedServer();
     if (!WIN) expect(statSync(serverData).mode & 0o777).toBe(0o700);
-    expect(server!.child.exitCode).toBeNull();
+    expect(first.child.exitCode).toBeNull();
 
     const link = join(tmp, "link");
     // A junction needs no privilege on Windows and is a symlink to lstat.
