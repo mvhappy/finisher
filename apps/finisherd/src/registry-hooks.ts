@@ -4,6 +4,7 @@
 // bound once it runs (`late`), and a project opened before that is not told to it.
 import { type MediaCacheService, releaseAll } from "./media/cache.ts";
 import type { MediaWiring } from "./media/wiring.ts";
+import type { PosterWiring } from "./project-poster-wiring.ts";
 import type { RegistryOptions } from "./projects.ts";
 
 /** The hooks bound after the registry is built. */
@@ -19,7 +20,9 @@ export interface LateHooks {
 }
 
 export interface RegistryHookParts {
-  readonly media: Pick<MediaWiring, "onOpened" | "onRebuilt" | "onCommitted" | "onClosed" | "commitGate" | "reservedTxId" | "rootDirs">;
+  readonly media: Pick<MediaWiring, "onOpened" | "onRebuilt" | "onCommitted" | "commitGate" | "reservedTxId" | "rootDirs">;
+  /** `project.list`'s posters and durations (#1148): told of each open and each record. */
+  readonly posters: Pick<PosterWiring, "opened" | "committed">;
   readonly mediaCache: Pick<MediaCacheService, "holdProject">;
   /** The plugin host's server roots are read again after it (#697). */
   readonly onRootsChanged: () => void;
@@ -27,21 +30,21 @@ export interface RegistryHookParts {
 
 type Hooked = "libraryUse" | "onOpened" | "onRebuilt" | "onCommitted" | "commitGate" | "reservedTxId" | "rootDirs" | "onRootsChanged";
 
-export function registryHooks({ media, mediaCache, onRootsChanged }: RegistryHookParts): { readonly late: LateHooks; readonly options: Required<Pick<RegistryOptions, Hooked>> } {
+export interface RegistryHooks {
+  readonly late: LateHooks;
+  readonly options: Required<Pick<RegistryOptions, Hooked>>;
+}
+
+export function registryHooks({ media, posters, mediaCache, onRootsChanged }: RegistryHookParts): RegistryHooks {
   const late: LateHooks = {};
   return {
     late,
     options: {
       libraryUse: (ids, projectId) =>
-        releaseAll([
-          late.libraryHold?.(ids),
-          mediaCache.holdProject(projectId),
-          { release: () => late.retireWarm?.(projectId) },
-          { release: () => media.onClosed(projectId) },
-        ]),
-      onOpened: (id) => (late.onOpened?.(id), media.onOpened(id), late.ingestOpened?.(id)),
+        releaseAll([late.libraryHold?.(ids), mediaCache.holdProject(projectId), { release: () => late.retireWarm?.(projectId) }]),
+      onOpened: (id) => (late.onOpened?.(id), media.onOpened(id), posters.opened(id), late.ingestOpened?.(id)),
       onRebuilt: media.onRebuilt,
-      onCommitted: media.onCommitted,
+      onCommitted: (id, committed) => (media.onCommitted(id, committed), posters.committed(id, committed)),
       commitGate: media.commitGate,
       reservedTxId: media.reservedTxId,
       rootDirs: media.rootDirs,

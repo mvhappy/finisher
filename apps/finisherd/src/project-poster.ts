@@ -8,17 +8,19 @@
 //
 // Cost: a project is recorded once `main` has been quiet for `POSTER_QUIET_MS`, not per commit.
 // Its open and each record on `main` start the period again, so a stream of agent commits
-// draws one poster at its end; a close (`closed`) or the server's stop (`stop`) ends a period
-// with nothing drawn. Runs go one at a time, server-wide, in the order their periods ended.
+// draws one poster at its end; the server's stop (`stop`) ends every period with nothing drawn.
+// Runs go one at a time, server-wide, in the order their periods ended.
 //
 // A run never opens a project: it reads through the registry's `whileOpen` (and so must the
-// `previewFrames` service it is given), which refuses a project that is not open; the run then
-// gives up, and the project is recorded when it next opens.
+// `previewFrames` service it is given, whose jobs are prepared `WHILE_OPEN`), which refuses a
+// project that is not open; the run then gives up, and the project is recorded when it next
+// opens. So a period still pending when its project closes needs no cancelling.
 import type { JobOwner, Principal } from "@finisher/contracts";
 import type { CommittedTx } from "@finisher/core-types";
 import type { MediaCache } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { isBusy, retryBusy } from "./busy-retry.ts";
+import type { Timers } from "./jobs/timers.ts";
 import type { CapTokens } from "./media/cap-tokens.ts";
 import { extent, show, type TimelineJson } from "./media/look.ts";
 import type { PreviewFramesService } from "./media/preview-frames.ts";
@@ -31,8 +33,6 @@ export const POSTER_MAX_SIDE = 640;
 export const POSTER_AT = "0";
 /** How long `main` must have been quiet before a project's card is recorded. */
 export const POSTER_QUIET_MS = 2_000;
-/** A clock handed in (`now`) wakes no timer: a pending period is checked against it this often. */
-const CLOCK_POLL_MS = 20;
 /** The id of `main`, which no other branch has. */
 const MAIN = "main";
 
@@ -42,8 +42,8 @@ export interface PosterDeps {
   readonly previewFrames: Pick<PreviewFramesService, "request">;
   /** Whose the frame's job is: the server's own. */
   readonly owner: JobOwner;
-  /** The server's clock when it was handed one (tests); absent: the system's, with one timer per period. */
-  readonly now?: (() => number) | undefined;
+  /** The quiet periods' timers: the system's, or the clock a test moves. */
+  readonly timers: Timers;
 }
 
 export interface Posters {
@@ -51,17 +51,15 @@ export interface Posters {
   readonly opened: (projectId: string) => void;
   /** The registry's `onCommitted`: a record on `main` starts the project's quiet period again. */
   readonly committed: (projectId: string, committed: CommittedTx) => void;
-  /** The project's engine was let go (closed, evicted, moved): its pending period ends, nothing drawn. */
-  readonly closed: (projectId: string) => void;
   /** The server stops: every pending period ends, and none starts. */
   readonly stop: () => void;
 }
 
-export function makePosters({ registry, previewFrames, owner, now: clock }: PosterDeps): Posters {
-  const now = clock ?? Date.now;
-  /** When each project's quiet period ends, the earliest first (a restart moves it to the end). */
-  const due = new Map<string, number>();
-  let timer: ReturnType<typeof setTimeout> | undefined;
+type Snapshot = { readonly timelines?: ReadonlyArray<TimelineJson> } | null;
+
+export function makePosters({ registry, previewFrames, owner, timers }: PosterDeps): Posters {
+  /** Each project's pending quiet period: what cancels its timer. */
+  const pending = new Map<string, () => void>();
   let stopped = false;
   let runs: Promise<void> = Promise.resolve();
 
@@ -73,14 +71,14 @@ export function makePosters({ registry, previewFrames, owner, now: clock }: Post
   const record = (projectId: string): Effect.Effect<void, unknown> =>
     Effect.gen(function* () {
       const snap = yield* retryBusy(registry.whileOpen.snapshot(projectId, MAIN));
-      const tl = (snap.project as { readonly timelines?: ReadonlyArray<TimelineJson> } | null)?.timelines?.[0];
+      const tl = (snap.project as Snapshot)?.timelines?.[0];
       if (tl === undefined) return;
       const end = extent(tl);
       indexOf(projectId)?.setDuration(projectId, show(end));
       if (end.n === 0n) return void indexOf(projectId)?.setPoster(projectId, undefined);
-      const answer = yield* previewFrames.request(owner, { projectId, branch: MAIN, timeline: tl.id, at: [POSTER_AT], maxSide: POSTER_MAX_SIDE });
-      const frame = answer.frames[0];
-      if (frame !== undefined) indexOf(projectId)?.setPoster(projectId, { key: frame.key, file: frame.file });
+      const frame = { projectId, branch: MAIN, timeline: tl.id, at: [POSTER_AT], maxSide: POSTER_MAX_SIDE };
+      const drawn = (yield* previewFrames.request(owner, frame)).frames[0];
+      if (drawn !== undefined) indexOf(projectId)?.setPoster(projectId, { key: drawn.key, file: drawn.file });
     });
   /** One run; a project a long call still has (`ENGINE_BUSY` after the brief retries) waits a period more. */
   const run = (projectId: string): Promise<void> =>
@@ -88,40 +86,24 @@ export function makePosters({ registry, previewFrames, owner, now: clock }: Post
       if (isBusy(e)) wait(projectId);
     });
 
-  const arm = (): void => {
-    if (timer !== undefined || stopped) return;
-    const next = due.values().next();
-    if (next.done === true) return;
-    timer = setTimeout(fire, clock === undefined ? Math.max(0, next.value - now()) : CLOCK_POLL_MS);
-    timer.unref?.();
-  };
-  const fire = (): void => {
-    timer = undefined;
-    const t = now();
-    for (const [projectId, at] of due) {
-      if (at > t) break;
-      due.delete(projectId);
-      runs = runs.then(() => (stopped ? undefined : run(projectId)));
-    }
-    arm();
-  };
   const wait = (projectId: string): void => {
     if (stopped) return;
-    due.delete(projectId);
-    due.set(projectId, now() + POSTER_QUIET_MS);
-    arm();
+    pending.get(projectId)?.();
+    const quiet = (): void => {
+      pending.delete(projectId);
+      runs = runs.then(() => (stopped ? undefined : run(projectId)));
+    };
+    pending.set(projectId, timers.after(POSTER_QUIET_MS, quiet));
   };
   return {
     opened: wait,
     committed: (projectId, committed) => {
       if (committed.tx.branch === MAIN) wait(projectId);
     },
-    closed: (projectId) => void due.delete(projectId),
     stop: () => {
       stopped = true;
-      due.clear();
-      clearTimeout(timer);
-      timer = undefined;
+      for (const cancel of pending.values()) cancel();
+      pending.clear();
     },
   };
 }
@@ -139,7 +121,8 @@ export interface PosterUrlDeps {
  * its life is left. `undefined` when the cache no longer holds the frame (evicted since): the
  * card falls back to the project's name.
  */
-export async function posterUrl({ tokens, cache }: PosterUrlDeps, principal: Principal, poster: IndexedPoster): Promise<string | undefined> {
+export async function posterUrl(deps: PosterUrlDeps, principal: Principal, poster: IndexedPoster): Promise<string | undefined> {
+  const { tokens, cache } = deps;
   const meta = await cache()
     ?.lookup(poster.key)
     .catch(() => null);

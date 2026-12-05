@@ -72,6 +72,7 @@ import { pluginWiring } from "./plugins/host/wiring.ts";
 import { SvgChecksTag } from "./media/svg-check.ts";
 import { TemplateChecksTag } from "./media/template-check.ts";
 import { layerProjectRegistry, ProjectRegistry } from "./projects.ts";
+import { posterWiring } from "./project-poster-wiring.ts";
 import { registryHooks } from "./registry-hooks.ts";
 import { LookedProjects, retireClosedLooks } from "./jobs/kinds/media.look.ts";
 import { MAX_FRAME } from "./protocol.ts";
@@ -117,7 +118,7 @@ export const serve = ({
   remote: remoteOptions,
   onRemote,
   dev,
-  plugins: pluginOptions, previewHarness, onReviews,
+  plugins: pluginOptions, previewHarness, onReviews, timers,
 }: ServeOptions) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -203,9 +204,10 @@ export const serve = ({
       let libraryRoots: () => ReadonlyArray<string> = () => [];
       const looked = new LookedProjects(); // the projects that ran a look: their close retires the warm media workers
       const pluginRootsChanged = rootsSignal(); // the plugin host's server roots are read again after it (#697)
-      const media = mediaWiring(mediaCache, tickets, (m) => logSink("warning", m), realPathNative(serverData), controlStore.db, previewHarness, Context.get(control, AuditTag), () => analyses.cache, credentialOptions?.clock); // proxies, media URLs (6B-1 Tasks 14, 17), vetted originals (6E Task 25)
+      const media = mediaWiring(mediaCache, tickets, (m) => logSink("warning", m), realPathNative(serverData), controlStore.db, previewHarness, Context.get(control, AuditTag), () => analyses.cache); // proxies, media URLs (6B-1 Tasks 14, 17), vetted originals (6E Task 25)
       media.onPendingFolders(pluginRootsChanged.bump); // a folder pending in the probe ledger is a root at once (#761)
-      const hooks = registryHooks({ media, mediaCache, onRootsChanged: pluginRootsChanged.bump });
+      const posters = posterWiring({ timers }); // `project.list`'s posters and durations (#1148), recorded once the media services run
+      const hooks = registryHooks({ media, posters, mediaCache, onRootsChanged: pluginRootsChanged.bump });
       const registryContext = yield* Layer.build(layerProjectRegistry(serverData, { ...registry, ...hooks.options }));
       const projects = Context.get(registryContext, ProjectRegistry);
       // The code plugins' processes (sp8b Tasks 4, 5): the `plugin` family is registered with
@@ -251,7 +253,9 @@ export const serve = ({
       hooks.late.libraryHold = (ids) => library.use(ids);
       libraryRoots = () => library.registry.list().map((l) => l.root);
       // The capability cache's pending re-probe of a provisional answer ends with the server.
-      const mediaProxy = yield* Effect.acquireRelease(Effect.sync(() => media.start(engine, library, projects)), (m) => Effect.sync(() => (media.stop(), m.capabilities.dispose())));
+      const mediaProxy = yield* Effect.acquireRelease(Effect.sync(() => media.start(engine, library, projects)), (m) => Effect.sync(() => m.capabilities.dispose()));
+      const posterParts = { engine, projects, capabilities: mediaProxy.capabilities, cache: () => mediaCache.cache, retry: media.kindDeps.previewRetry };
+      yield* Effect.acquireRelease(Effect.sync(() => posters.start(posterParts)), () => Effect.sync(() => posters.stop()));
 
       const audit = Context.get(control, AuditTag);
       const ingest = yield* wireIngest({ serverData, control: controlStore, audit, tickets, devices, clock: credentialOptions?.clock, projectOpen: projects.isOpen, registry: projects, libraryRoots: () => libraryRoots() }); // remote ingest (plan 2026-11-28): sessions, chunk route, finish

@@ -45,25 +45,13 @@ async function rig() {
   scope = Effect.runSync(Scope.make());
   const registry: ProjectRegistryShape = await Effect.runPromise(Scope.provide(scope)(makeProjectRegistry(join(tmp, "sd"), { onOpened: (id) => posters?.opened(id) })));
   const noFrames = { request: () => Effect.die("an empty timeline draws no frame") };
-  posters = makePosters({ registry, previewFrames: noFrames, owner: { kind: "system", id: "media" }, now: time.now });
+  posters = makePosters({ registry, previewFrames: noFrames, owner: { kind: "system", id: "media" }, timers: time });
   const create = async (name: string) => (await run(registry.create(join(tmp, name), name, "30"))).projectId;
   const durationOf = (id: string) => registry.listing()?.index.list().find((r) => r.id === id)?.duration;
   return { time, registry, create, durationOf };
 }
 
 describe("the poster's quiet period", () => {
-  test("closing_the_project_cancels_a_pending_poster", async () => {
-    const { time, create, durationOf } = await rig();
-    const a = await create("Alpha");
-    const b = await create("Beta");
-    // Both are pending; Alpha's is cancelled as the registry's close cancels one.
-    posters!.closed(a);
-    time.advance(POSTER_QUIET_MS);
-    // Runs go one at a time in the order their periods began: Beta's ended, so Alpha's would have.
-    await until(() => durationOf(b) === "0");
-    expect(durationOf(a)).toBeUndefined();
-  });
-
   test("poster_run_does_not_reopen_a_closed_project", async () => {
     const { time, registry, create, durationOf } = await rig();
     const a = await create("Alpha");
