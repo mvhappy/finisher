@@ -45,7 +45,8 @@ export function pageExports(root) {
 }
 
 const isEffect = (source) => source === "effect" || source.startsWith("effect/") || source.startsWith("@effect/");
-const isPath = (source) => source.startsWith(".") || source.startsWith("/") || /^[a-z][a-z0-9+.-]*:/i.test(source);
+/** A file named by its place. Other schemes (`node:`, `data:`, a bundler's `virtual:`) name no file of the repository. */
+const isPath = (source) => source.startsWith(".") || source.startsWith("/") || source.startsWith("file:");
 /** Whether the relative path `to`, written in `path`, stays inside `home` (the package's folder, `/`-terminated). */
 const inside = (home, path, to) => to.startsWith(".") && `${posix.normalize(posix.join(posix.dirname(path), to))}/`.startsWith(home);
 
@@ -54,8 +55,7 @@ function ruleOf(home, path, { source, start }, allowed) {
   if (source === undefined) return inside(home, path, start) ? undefined : "CLIENT_IMPORT_COMPUTED";
   if (isEffect(source)) return "CLIENT_IMPORT_EFFECT";
   if (source === CONTRACTS || source.startsWith(`${CONTRACTS}/`)) return allowed.has(source) ? undefined : "CLIENT_IMPORT_CONTRACTS";
-  // `node:` and `data:` name no file of the repository.
-  if (isPath(source) && !/^(node|data):/.test(source)) return inside(home, path, source) ? undefined : "CLIENT_IMPORT_ESCAPES";
+  if (isPath(source)) return inside(home, path, source) ? undefined : "CLIENT_IMPORT_ESCAPES";
   return undefined;
 }
 

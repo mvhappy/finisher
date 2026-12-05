@@ -121,6 +121,12 @@ test("a relative path out of the package is refused: it is a way around the name
   );
 });
 
+test("a file: URL is a path; a scheme that names no file of the repository is not", () => {
+  assert.deepEqual(inFile('import { x } from "file:///abs/effect.ts";', 'import { readFileSync } from "node:fs";', 'import routes from "virtual:routes";', 'import pixel from "data:text/javascript,export default 1";'), [
+    '1: CLIENT_IMPORT_ESCAPES: "file:///abs/effect.ts" (import)',
+  ]);
+});
+
 test("a module named by a computed text is refused unless its fixed start keeps it inside the package", () => {
   assert.deepEqual(
     inFile(
