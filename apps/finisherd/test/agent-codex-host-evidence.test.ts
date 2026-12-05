@@ -120,7 +120,7 @@ describe("the package manifest: its own file at the package, never a link's targ
     const scope = await Effect.runPromise(Scope.make());
     try {
       const box = await Effect.runPromise(Scope.provide(scope)(openSessionSandbox(session, "codex", { ...sandboxDeps(), serverData: data, projectDirOf: () => project })));
-      const spawn = (packageManifest: string) => Effect.runPromiseExit(box.spawn(["/bin/true"], { cwd: box.workspace, stdio: "pipe", packageManifest }));
+      const spawn = (packageManifest: string) => Effect.runPromiseExit(box.spawn(["/usr/bin/true"], { cwd: box.workspace, stdio: "pipe", packageManifest }));
       expect(Exit.isSuccess(await spawn(real))).toBe(true);
       // A link at the manifest's path, a link above it, a folder, nothing: refused before any grant.
       for (const bad of [join(tmp, "pkg", "linked.json"), join(tmp, "pkglink", "codex-package.json"), join(tmp, "pkg"), join(tmp, "pkg", "missing.json")]) {

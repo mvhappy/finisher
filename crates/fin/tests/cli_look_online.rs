@@ -206,6 +206,13 @@ fn media_probe_reports_the_decoder_and_commits_nothing() {
     } else if cfg!(windows) && doc["failure"]["details"]["guidance"] == "mediaFeaturePack" {
         // An N edition without the Media Feature Pack: no H.264 decoder at all.
         assert_eq!(doc["failure"]["code"], "CODEC_UNAVAILABLE", "{doc}");
+    } else if cfg!(target_os = "macos") && doc["failure"]["code"] == "CODEC_UNAVAILABLE" {
+        // A macOS VM (GitHub's runner): the confined media worker cannot open VideoToolbox there,
+        // so the gate offers it for no codec (#228) and the stub is no decoder's. Only in a VM.
+        assert!(
+            mac_vm(),
+            "VideoToolbox unavailable on a Mac that is not a VM: {doc}"
+        );
     } else if cfg!(any(target_os = "macos", windows)) {
         // The OS decoder reads the stub's one-sample H.264 and refuses it: VideoToolbox its
         // record (6B-1 Task 8), Media Foundation its sample of zero-length NALs (#493).
@@ -477,4 +484,12 @@ fn look_and_caps_are_unavailable_offline() {
 #[test]
 fn server_tests_ran_or_explicitly_skipped() {
     support::server_tests_ran_or_explicitly_skipped();
+}
+
+/// Whether this macOS host is a VM (`sysctl kern.hv_vmm_present` = 1).
+fn mac_vm() -> bool {
+    std::process::Command::new("sysctl")
+        .args(["-n", "kern.hv_vmm_present"])
+        .output()
+        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "1")
 }
