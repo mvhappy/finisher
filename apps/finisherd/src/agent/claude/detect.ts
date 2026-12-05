@@ -39,6 +39,7 @@ import { labelOfOutput } from "./account.ts";
 import { readProbeCache } from "./probe.ts";
 import { CLAUDE_CODE_RESIDUALS, type ClaudeCodeResidual, instanceResiduals, residualsOffFix, residualsWarning } from "./residuals.ts";
 import { findGitBash, type GitBash, gitBashMissing } from "./git-bash.ts";
+import { forgetChangeableAnswers } from "../../sandbox/kept-answers.ts";
 import { resolveLoginEnv, resolveLoginPath } from "../../sandbox/login-path.ts";
 import { CLAUDE_SPEC, type ClaudeSearch, claudeSearch, defaultIsFile, invalidateClaudeSearch, locateClaude, notInstalled } from "./locate.ts";
 import { checkProbed, type CliIdentity, cliIdentity, identityKey } from "../cli/locate.ts";
@@ -274,6 +275,8 @@ const flights = new Map<string, Promise<Exit.Exit<AuthAnswer & { version: string
 export function invalidateClaudeDetection(): void {
   generation++;
   invalidateClaudeSearch();
+  // The trust check's membership answers too: a fresh detection sees a group or admin change at once.
+  forgetChangeableAnswers();
   versions.clear();
   auths.clear();
   flights.clear();

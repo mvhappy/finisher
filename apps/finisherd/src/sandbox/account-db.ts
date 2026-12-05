@@ -64,9 +64,23 @@ export function readDsclList(text: string): Map<number, string[]> {
 type Run = (cmd: string, args: readonly string[]) => string | undefined;
 
 /**
- * The real runs. Each check builds a fresh `accountDb`, so their answers are kept across checks
- * for `MEMBERSHIP_KEEP_MS` (`kept-answers.ts`: an account or group change is seen within that
- * time); a run that failed is not kept, and the next check asks again.
+ * How long the account database's answer `out` is reused (`kept-answers.ts`): `MEMBERSHIP_KEEP_MS`
+ * when it is well formed for its command, else not at all, so a one-off odd answer (an empty
+ * `GroupMembership` read would say "no members") counts for one check only, as before.
+ */
+export function keepAccountAnswer(cmd: string, args: readonly string[], out: string): number {
+  const line = [cmd, ...args].join(" ");
+  if (/^dscl \. -list \/(Users|Groups) PrimaryGroupID$/.test(line)) return readDsclList(out).size > 0 ? MEMBERSHIP_KEEP_MS : 0;
+  if (cmd === "dscl" && args[1] === "-read" && args[3] === "GroupMembership") return /^GroupMembership:/m.test(out) ? MEMBERSHIP_KEEP_MS : 0;
+  if (cmd === "getent" && args[0] === "group" && args.length === 2) return readGroups(out).has(Number(args[1])) ? MEMBERSHIP_KEEP_MS : 0;
+  if (cmd === "getent" && args[0] === "passwd" && args.length === 1) return readPrimaries(out).size > 0 ? MEMBERSHIP_KEEP_MS : 0;
+  return 0;
+}
+
+/**
+ * The real runs. Each check builds a fresh `accountDb`, so their well-formed answers are kept
+ * across checks for `MEMBERSHIP_KEEP_MS` (`keepAccountAnswer`); a run that failed or answered
+ * oddly is not kept, and the next check asks again.
  */
 const run: Run = keptAnswers(
   (cmd, args) => {
@@ -76,7 +90,7 @@ const run: Run = keptAnswers(
       return undefined;
     }
   },
-  () => MEMBERSHIP_KEEP_MS,
+  keepAccountAnswer,
 );
 
 const file = (p: string): string | undefined => {

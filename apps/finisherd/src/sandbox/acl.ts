@@ -168,7 +168,7 @@ export function retryingExec(sync: ExecSync = execFileSync, wait: (ms: number) =
 
 /**
  * How long `dsmemberutil`'s answer `out` is reused (`kept-answers.ts`): a uid's `GeneratedUID` and a
- * UUID's `uid: N` or `gid: N` for the process's lifetime (a record's identity does not change), a
+ * UUID's `uid: N` or `gid: N` for the process's lifetime (only a trusted admin can change one), a
  * membership answer for `MEMBERSHIP_KEEP_MS` (an admin can change it). Anything else, a malformed
  * answer, and every other command (an ACL is kept per path and status below) is not kept.
  */

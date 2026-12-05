@@ -3,7 +3,8 @@
 // answer that can change expires. Through `hostTrust`, a fresh check reuses the last one's answers.
 import { describe, expect, test } from "vitest";
 import { hostTrust, keepDirectoryAnswer } from "../src/sandbox/acl.ts";
-import { KEPT_ANSWERS, keptAnswers, MEMBERSHIP_KEEP_MS } from "../src/sandbox/kept-answers.ts";
+import { keepAccountAnswer } from "../src/sandbox/account-db.ts";
+import { forgetChangeableAnswers, KEPT_ANSWERS, keptAnswers, MEMBERSHIP_KEEP_MS } from "../src/sandbox/kept-answers.ts";
 
 const UUID = "4143C2DD-54A3-428A-AEBD-D59CD5BD63EE";
 
@@ -139,5 +140,34 @@ describe("hostTrust with kept answers", () => {
       "dsmemberutil checkmembership -u 502 -g 80",
       "dsmemberutil getuuid -u 502",
     ]);
+  });
+});
+
+describe("the account database's answers (review of aa4f20da0)", () => {
+  test("only a well-formed answer for its command is kept: an odd one counts for one check", () => {
+    const K = MEMBERSHIP_KEEP_MS;
+    expect(keepAccountAnswer("dscl", [".", "-list", "/Users", "PrimaryGroupID"], "u 20\nroot 0\n")).toBe(K);
+    expect(keepAccountAnswer("dscl", [".", "-list", "/Groups", "PrimaryGroupID"], "")).toBe(0);
+    expect(keepAccountAnswer("dscl", [".", "-read", "/Groups/staff", "GroupMembership"], "GroupMembership: root u\n")).toBe(K);
+    // An empty read would say "no members" (an exclusive group): never kept.
+    expect(keepAccountAnswer("dscl", [".", "-read", "/Groups/staff", "GroupMembership"], "")).toBe(0);
+    expect(keepAccountAnswer("getent", ["group", "1000"], "u:x:1000:\n")).toBe(K);
+    // Another gid's line is not this gid's answer.
+    expect(keepAccountAnswer("getent", ["group", "1000"], "v:x:1001:\n")).toBe(0);
+    expect(keepAccountAnswer("getent", ["passwd"], "u:x:1000:1000::/home/u:/bin/sh\n")).toBe(K);
+    expect(keepAccountAnswer("getent", ["passwd"], "garbage\n")).toBe(0);
+    expect(keepAccountAnswer("id", ["-u"], "1000\n")).toBe(0);
+  });
+
+  test("a fresh detection forgets membership answers and keeps identity mappings", () => {
+    const { calls, run } = counted((l) => (l.includes("getuuid") ? UUID : "user is a member of the group"));
+    const kept = keptAnswers(run, keepDirectoryAnswer);
+    const ask = () => [kept("dsmemberutil", ["getuuid", "-u", "501"]), kept("dsmemberutil", ["checkmembership", "-u", "501", "-g", "80"])];
+    ask();
+    ask();
+    expect(calls).toHaveLength(2);
+    forgetChangeableAnswers();
+    ask();
+    expect(calls).toEqual(["dsmemberutil getuuid -u 501", "dsmemberutil checkmembership -u 501 -g 80", "dsmemberutil checkmembership -u 501 -g 80"]);
   });
 });
