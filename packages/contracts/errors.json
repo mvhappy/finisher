@@ -8696,7 +8696,7 @@
     },
     "InvalidOp": {
       "additionalProperties": false,
-      "description": "`INVALID_OP`. What is refused: an `op` (its name), a `field` (with the `reason`, or the\nJSON pointer `path`, of the refusal), a `txId`, an entity (`item`, `id`, `asset`, `track`,\n`timeline`, `transition`, `effect`, `style`, a `group` of links or of recovery, a\n`branch`), a font pin's `key` (its `face`, `sha256` and `size`, or its `source` as stored,\nany JSON), a caption's words (`word`, `codePoint`, `start`, `end`, `actual`, `max`), a\ncount over its `max`, a history request (`from`, `into`, `to`, `afterSeq`, `stack`, `at`,\n`head`, `name`, `archived`), a recover group's `problems` and `parent`, an ACL pair\n(`path`, `owner`, `why`, `problem`), a scaled picture's `width` and `height`. `kind` is\nthe asset's, item's, effect's or transition's kind; `reason: notYet` marks what this\nmodel cannot do yet.",
+      "description": "`INVALID_OP`. What is refused: an `op` (its name), a `field` (with the `reason`, or the\nJSON pointer `path`, of the refusal; `canonical`: the spelling to send instead, for\n`reason: notCanonical`), a `txId`, an entity (`item`, `id`, `asset`, `track`,\n`timeline`, `transition`, `effect`, `style`, a `group` of links or of recovery, a\n`branch`), a font pin's `key` (its `face`, `sha256` and `size`, or its `source` as stored,\nany JSON), a caption's words (`word`, `codePoint`, `start`, `end`, `actual`, `max`), a\ncount over its `max`, a history request (`from`, `into`, `to`, `afterSeq`, `stack`, `at`,\n`head`, `name`, `archived`), a recover group's `problems` and `parent`, an ACL pair\n(`path`, `owner`, `why`, `problem`), a scaled picture's `width` and `height`. `kind` is\nthe asset's, item's, effect's or transition's kind; `reason: notYet` marks what this\nmodel cannot do yet.",
       "properties": {
         "actual": {
           "format": "uint64",
@@ -8764,6 +8764,12 @@
           ]
         },
         "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "canonical": {
           "type": [
             "string",
             "null"
