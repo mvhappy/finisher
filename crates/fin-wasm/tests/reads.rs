@@ -158,7 +158,7 @@ fn delete(item: &str, mode: DeleteMode) -> Op {
 }
 
 /// A client's proposal of `ops`.
-fn proposal(tx_id: &str, ops: &[Op]) -> String {
+fn proposal(tx_id: &str, ops: &impl serde::Serialize) -> String {
     json!({ "txId": tx_id, "author": "me", "branch": "main", "schemaVersion": SCHEMA_VERSION,
             "ops": ops })
     .to_string()
@@ -586,6 +586,82 @@ fn rejected_ripple_at_5000_items_reports_one_shift_back() {
     let refusal = CoreError::new("CONFLICT", "refused by the server");
     s.reject("p1", refusal).unwrap();
     assert_eq!(m.follow(&mut s), ripple_undone());
+}
+
+/// Two pending ripples of [`Server::with_items`], each followed: `p1` inserts a clip `$n` at
+/// 4 s, and `p2` trims that clip's end, so `p2` names an entity of `p1` and goes when `p1` does.
+/// Returns the clip's speculative id.
+fn dependent_ripples(s: &mut Session, m: &mut Mirror) -> String {
+    let inserted = s
+        .propose(&proposal("p1", &[clip("$n", 4, InsertMode::Ripple)]))
+        .unwrap();
+    assert_eq!(m.follow(s).shifts, vec![shift("t1", 4, 4)]);
+    let mut op = serde_json::to_value(trim("$n", -1, TrimMode::Ripple)).unwrap();
+    op["item"] = json!({ "pending": "p1", "placeholder": "$n" });
+    s.propose(&proposal("p2", &[op])).unwrap();
+    assert_eq!(m.follow(s).shifts, vec![shift("t1", 8, -1)]);
+    inserted.bindings["$n"].clone()
+}
+
+/// What taking both of [`dependent_ripples`] out reports: the clip `n`, its track's list, and
+/// for the 4,999 items after it the trim's shift back, then the insert's.
+fn ripples_undone(n: &str) -> Changes {
+    Changes {
+        all: false,
+        project: false,
+        changed: ids(&[(PatchKind::Track, "t1"), (PatchKind::Item, n)]),
+        shifts: vec![shift("t1", 7, 1), shift("t1", 8, -4)],
+    }
+}
+
+#[test]
+fn withdrawn_ripple_with_a_dependent_ripple_at_5000_items_reports_both_shifts_back() {
+    let server = Server::with_items(5000);
+    let (mut s, mut m) = server.session();
+    let n = dependent_ripples(&mut s, &mut m);
+    s.withdraw("p1").unwrap();
+    assert_eq!(s.pending(), vec![]);
+    assert_eq!(m.follow(&mut s), ripples_undone(&n));
+}
+
+#[test]
+fn rejected_ripple_with_a_dependent_ripple_at_5000_items_reports_both_shifts_back() {
+    let server = Server::with_items(5000);
+    let (mut s, mut m) = server.session();
+    let n = dependent_ripples(&mut s, &mut m);
+    s.mark_sent("p1").unwrap();
+    let refusal = CoreError::new("CONFLICT", "refused by the server");
+    s.reject("p1", refusal).unwrap();
+    assert_eq!(s.pending(), vec![]);
+    assert_eq!(m.follow(&mut s), ripples_undone(&n));
+}
+
+#[test]
+fn judged_ripple_reports_its_shift_back() {
+    use pending_support as ps;
+    let mut server = ps::server();
+    let mut s = ps::stamped(&server);
+    let mut m = Mirror::default();
+    assert!(m.follow(&mut s).all);
+    let (t1, c1) = ("t1", server.id("c1"));
+    s.propose(&ps::proposal("p1", &[ps::op(ps::delete(&c1))]))
+        .unwrap();
+    assert_eq!(m.follow(&mut s).shifts, vec![shift(t1, 4, -4)]);
+    // Another author blurs c1: the server would refuse p1 for it, so the session drops it.
+    let blur = json!({ "op": "effect.add", "item": c1, "id": "$f", "kind": "blur" });
+    server.foreign("f1", ops(json!([blur])));
+    ps::catch_up(&mut s, &server);
+    assert_eq!(s.pending(), vec![]);
+    // c1 is back, blurred, and c2 and c3 move back with one shift.
+    assert_eq!(
+        m.follow(&mut s),
+        Changes {
+            all: false,
+            project: false,
+            changed: ids(&[(PatchKind::Track, t1), (PatchKind::Item, c1.as_str())]),
+            shifts: vec![shift(t1, 0, 4)],
+        }
+    );
 }
 
 #[test]

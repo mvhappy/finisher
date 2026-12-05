@@ -60,10 +60,10 @@ impl Pending {
             .collect();
     }
 
-    /// Offers the comparison the shifts entry `i` is drawn with: as they are (the entry was
-    /// just proposed), or `undone` (it is about to be removed).
-    pub(super) fn offer(&mut self, i: usize, undone: bool) {
-        let ord = self.entries[i].ord;
+    /// Offers the comparison the shifts the entry of ordinal `ord` is drawn with: as they are
+    /// (it was just proposed), or `undone` (it is being removed). Entries removed together
+    /// offer theirs the latest first, as their moves are undone.
+    pub(super) fn offer(&mut self, ord: u64, undone: bool) {
         let Trail { drawn, offered, .. } = &mut self.trail;
         let own = drawn.iter().filter(|(of, _)| *of == ord).map(|(_, s)| s);
         if !undone {
