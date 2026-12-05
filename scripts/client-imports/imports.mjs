@@ -61,8 +61,9 @@ function requireNames(ast) {
 
 /**
  * The modules `ast` names, in source order: `{ source, line, form, erased }`, or
- * `{ start, climbs, … }` for one named by an expression. `erased` is true for what TypeScript removes whole under
- * `verbatimModuleSyntax`: an `import type` or `export type` statement and an `import("x")` type.
+ * `{ start, climbs, … }` for one named by an expression. `erased` is true for what TypeScript
+ * removes whole under `verbatimModuleSyntax`: an `import type` or `export type` statement and an
+ * `import("x")` type.
  * `import { type X } from "x"` is not erased: the statement stays and loads `x`.
  * A `require` made by `createRequire(…)` is a `require`: called at once, or through a name the
  * file gives it (one imported from another file is not followed).
