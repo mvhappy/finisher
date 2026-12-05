@@ -251,16 +251,17 @@ describe.skipIf(HOST === "win32")("the path worker (#288)", () => {
   test("a ready that arrives past the start bound is a stuck load: its queue is denied", async () => {
     const r = await rule();
     let skew = 0;
-    // A real start timer far away (2 s); the clock jumps past the start bound while the worker loads (400 ms).
-    const paths = client({ entry: LATE_ENTRY, workerData: { ms: 400 }, startMs: 2_000, now: () => performance.now() + skew });
+    // The real start timer is out of reach (10 min): only the ready can end this load. The clock
+    // jumps past the start bound while the worker loads (400 ms), so its ready is a stuck load.
+    // How long the load takes on a busy host changes nothing (#1117).
+    const startMs = 600_000;
+    const paths = client({ entry: LATE_ENTRY, workerData: { ms: 400 }, startMs, now: () => performance.now() + skew });
     const job = { workspace: { real: ws, given: ws }, platform: HOST, guard: guardJob(ruleFor(r, false), "Read", { file_path: join(ws, "a.txt") }) };
     const warm = paths.prewarm();
     const answer = paths.run(job);
-    skew = 10_000;
-    const t0 = Date.now();
+    skew = 10 * startMs;
     expect(await warm).toBe(false);
     expect(await answer).toEqual({ verdict: "unresolvable", inside: false });
-    expect(Date.now() - t0).toBeLessThan(1_500);
   });
 
   test("a replacement's start never revives a queued job already past its deadline", async () => {
