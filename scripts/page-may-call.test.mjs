@@ -2,12 +2,21 @@
 // (src/scope-checks.ts): one table over every RPC's rule, the payloads and facts that change what
 // a rule needs, and principals of every kind holding each set of scopes that changes an answer.
 // The server's is the authority; the page's reads generated data and must say the same.
+// The two read different things: the server a decoded payload, the page the one it is about to
+// send. One payload serves both here, which is sound only where the members a rule reads are the
+// same on both sides: a row holds that for every member the cases set.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { typeOf } from "../packages/contracts/scripts/page/emit-type.mjs";
+import { FEATURE_RPCS } from "../packages/contracts/src/generated/rpc-index.ts";
 import { mayCall as serverMayCall, requiredScopes as serverRequired } from "../packages/contracts/src/scope-checks.ts";
 import { RPC_SCOPES } from "../packages/contracts/src/scopes.ts";
 import { STREAM_RPCS } from "../packages/contracts/src/stream-rpcs.ts";
 import { mayCall, PRINCIPAL_KINDS, requiredScopes, RPC_RULES, SCOPES, STREAM_TAGS } from "../packages/contracts/src/page/index.ts";
+
+// effect is the contracts' dependency, not the root's.
+const { SchemaAST } = createRequire(new URL("../packages/contracts/package.json", import.meta.url))("effect");
 
 const TAGS = Object.keys(RPC_SCOPES);
 const call = (payload = {}, facts = {}) => ({ payload, facts });
@@ -68,6 +77,24 @@ test("every rule that reads its payload or the facts has calls here that change 
   assert.deepEqual(unmoved, []);
   // A constant rule is constant: its function takes no argument.
   assert.deepEqual(CONSTANT.map((tag) => [tag, RPC_SCOPES[tag].escalate.length]), CONSTANT.map((tag) => [tag, 0]));
+});
+
+/** The type of each member of `tag`'s payload by name, on one side of its schema (`SchemaAST.toEncoded`: the wire; `toType`: decoded). */
+function payloadMembers(tag, side) {
+  const ast = side(FEATURE_RPCS.find((rpc) => rpc._tag === tag).payloadSchema.ast);
+  assert.equal(ast._tag, "Objects", `${tag}'s payload is an object`);
+  return new Map(ast.propertySignatures.map(({ name, type }) => [name, typeOf({ ast: type }, `${tag}.${String(name)}`, { modelTypes: { has: () => true } })]));
+}
+
+test("each payload member a case sets is the same on the wire and decoded, so the page's rule reads what the server's does", () => {
+  const differ = [];
+  for (const [tag, cases] of Object.entries(CASES)) {
+    const [wire, decoded] = [payloadMembers(tag, SchemaAST.toEncoded), payloadMembers(tag, SchemaAST.toType)];
+    for (const key of new Set(cases.flatMap((c) => Object.keys(c.payload)))) {
+      if (wire.get(key) === undefined || wire.get(key) !== decoded.get(key)) differ.push(`${tag}.${key}: ${wire.get(key)} on the wire, ${decoded.get(key)} decoded`);
+    }
+  }
+  assert.deepEqual(differ, []);
 });
 
 test("the page's requiredScopes is the server's for every rule and call", () => {
