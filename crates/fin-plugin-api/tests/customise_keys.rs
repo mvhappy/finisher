@@ -570,6 +570,18 @@ fn the_table_refuses_an_inline_value_on_a_key_that_is_not_personal() {
 }
 
 #[test]
+#[should_panic(expected = "a personal key is one key, never a row with a parameter")]
+fn the_table_refuses_a_personal_key_with_a_parameter() {
+    // The waiver names personal keys by exact name, so a parameterised personal row would be
+    // kept in the `user` layer by the handler and never waived by the rule.
+    let many = KernelKey {
+        param: Some(KeyParam::Capability),
+        ..*kernel_key("ui.locale").unwrap()
+    };
+    checked(vec![many].leak());
+}
+
+#[test]
 fn an_inline_document_is_a_json_object_of_bounded_depth() {
     let KeyValueType::Inline { of, max_depth, .. } =
         kernel_key("ui.arrangements").unwrap().value_type

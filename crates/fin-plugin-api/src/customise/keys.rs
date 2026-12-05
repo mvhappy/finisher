@@ -76,8 +76,9 @@ pub enum InlineKind {
 /// measure is the stored form because the `user` layer shares one file of at most 256 KiB with
 /// the server's other settings: there a document takes its measured size plus six spaces a
 /// line, at most 2.5 times it, and a language tag at most [`LANGUAGE_TAG_MAX_BYTES`], so the
-/// two personal keys together stay under a third of that file. It is also under what `customise.get` carries for one
-/// value (64 KiB of JSON text), so a value that was accepted always reads back.
+/// two personal keys together stay under a third of that file. It is also under what
+/// `customise.get` carries for one value (64 KiB of JSON text), so a value that was accepted
+/// always reads back.
 pub const PERSONAL_VALUE_MAX_BYTES: u32 = 32 * 1024;
 
 /// How deep an inline document nests: an arrangement needs about eight levels (names, zones,
@@ -190,9 +191,11 @@ const fn personal(name: &'static str, of: InlineKind, consumer: &'static str) ->
     }
 }
 
-/// The rows, if the table may hold them: a personal key is never project-settable, and a key
-/// is personal exactly when its value is inline. [`KERNEL_KEYS`] is built through this, so a row
-/// that breaks either rule does not compile.
+/// The rows, if the table may hold them: a personal key is never project-settable, a key is
+/// personal exactly when its value is inline, and a personal key is one key (the rule that
+/// waives `settings.admin` for it names it exactly, so a row with a parameter would be kept in
+/// the `user` layer and never waived). [`KERNEL_KEYS`] is built through this, so a row that
+/// breaks a rule does not compile.
 pub const fn checked(rows: &'static [KernelKey]) -> &'static [KernelKey] {
     let mut i = 0;
     while i < rows.len() {
@@ -200,6 +203,10 @@ pub const fn checked(rows: &'static [KernelKey]) -> &'static [KernelKey] {
         assert!(
             !(row.personal && row.project_settable),
             "a personal key is never project-settable"
+        );
+        assert!(
+            !(row.personal && row.param.is_some()),
+            "a personal key is one key, never a row with a parameter"
         );
         assert!(
             row.personal == matches!(row.value_type, KeyValueType::Inline { .. }),
