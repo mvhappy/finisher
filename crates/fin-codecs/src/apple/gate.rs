@@ -182,8 +182,13 @@ fn bounded_check() -> Result<(), CoreError> {
     }) {
         Ok(Err(e)) => {
             let ms = start.elapsed().as_millis();
+            // The OSStatus, when the open gave one: whether the failure was definite or transient.
+            let status = e
+                .details
+                .get("status")
+                .map_or_else(String::new, |s| format!(" (status {s})"));
             eprintln!(
-                "fin-codecs: videotoolbox-gate: the VM session check failed after {ms} ms: {}: {}",
+                "fin-codecs: videotoolbox-gate: the VM session check failed after {ms} ms: {}: {}{status}",
                 e.code, e.message
             );
             Err(e)
