@@ -70,6 +70,16 @@ test("a workspace package is followed through its exports, and a name it does no
   assert.deepEqual(graph.missing.map(at), ["packages/contracts/src/page/index.ts:2 @finisher/core-types/unlisted"]);
 });
 
+test("a directory named by an import is missing: the walk does not take it for a file it has read", () => {
+  const root = fixtureRoot({
+    "src/page/index.ts": 'export * from "../panel";\n',
+    "src/panel/index.ts": 'import { Schema } from "effect";\nexport const p = Schema.String;\n',
+  });
+  const graph = importGraph(root, ["src/page/index.ts"]);
+  assert.deepEqual(graph.missing.map(at), ["src/page/index.ts:1 src/panel"]);
+  assert.deepEqual(graph.files, ["src/page/index.ts"]);
+});
+
 test("a module named by an expression is reported: the walk cannot say what it loads", () => {
   const root = fixtureRoot({ "src/index.ts": "export const load = (name: string) => import(name);\n" });
   assert.deepEqual(importGraph(root, ["src/index.ts"]).external.map(at), ["src/index.ts:1 <computed>"]);

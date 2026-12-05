@@ -3,7 +3,7 @@
 // An `import type` or `export type` statement is not followed: under `verbatimModuleSyntax`
 // (tsconfig.base.json) TypeScript removes it whole and keeps every other import as written, so
 // `import { type X } from "x"` still loads `x` and is followed.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, posix } from "node:path";
 import { importsOf } from "./imports.mjs";
 import { parseSource, SOURCE } from "../i18n/source.mjs";
@@ -51,7 +51,8 @@ export function importGraph(root, entries) {
   const missing = [];
   const visit = (path, from, line) => {
     if (files.has(path)) return;
-    if (!existsSync(join(root, path))) {
+    // A directory is no module: an import that names one loads whatever the resolver picks inside it, which the walk has not read.
+    if (!statSync(join(root, path), { throwIfNoEntry: false })?.isFile()) {
       missing.push({ source: path, from, line });
       return;
     }
