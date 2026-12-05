@@ -404,7 +404,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
   - Lottie: validated against the template-slot schema in v1. Raw Lottie comes after v1.
   - Media: probed, then proxied.
   - Limits on size and type.
-- ~~**Provenance:** author, prompt, tool; for downloads, source URL and licence. QA flags assets with unknown licence.~~ *Withdrawn 2026-11-17 (owner, plan 7G OD2): Finisher records no provenance or licence; the files users edit are their own business. Who added an asset is the commit's author and tool call, as for every write.*
+- ~~**Provenance:** author, prompt, tool; for downloads, source URL and licence. QA flags assets with unknown licence.~~ *Withdrawn 2026-11-17 (owner, plan 7G OD2): Finisher records no provenance or licence; the files users edit are their own business. Who added an asset is the commit's author and tool call, as for every write.* *Except generated assets, which carry provenance without the prompt (§14.3, owner 2026-12-05, plan 8G OD4).*
 - `finisherd` shows unregistered files live in a drafts bin. Network roots are polled.
 - `fin workspace gc` deletes only after user confirmation.
 - **As built (7G, 2026-11-24; agent spec §11, §29):** `fin asset add|update` link a file the user owns where it lies and place a file from `workspace/` into `assets/` by content (`<stem>-<blake3:16>.<ext>`, copied through private staging, never moved), and a commit naming a `workspace/` path is refused; limits are 2 GiB a placed media file or image, none when it is linked where it lies, and 16 MiB an SVG or Lottie template either way, checked before probing (#869; agent spec §11.1). The drafts bin is the `workspace.watch` stream (the UI is sub-project 9). `fin workspace gc` proposes the list, a person approves it, and the server deletes exactly that list; it never collects a placement any commit named (a residual, agent spec §29.2). *Closed (#731, 2026-11-25):* a gc deletion by any principal that is no person meets a built-in managed ask (`builtin.workspace-gc`) that only an explicit managed `allow` lifts, so a session-less credential gets `APPROVAL_REQUIRED`; a removed session's folder is collected through its tombstone (agent spec §11.1).
@@ -641,8 +641,8 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 - **Catalog as data:** models, parameter schemas, cost, terms, output licence.
 - **Calls:** submit, poll, cancel, fetch. The job ID is persisted before waiting, so a paid call is never re-submitted.
 - Credentials are passed per call via `ModelGateway`.
-- Outputs go to `workspace/` and are registered with provenance. *Amended 2026-11-17 (owner, plan 7G OD2): registered as assets with no provenance record; who made them is the commit's author and tool call.*
-- Budgets and approval rules apply.
+- Outputs go to `workspace/` and are registered with provenance. *Amended 2026-11-17 (owner, plan 7G OD2): registered as assets with no provenance record; who made them is the commit's author and tool call.* *Amended 2026-12-05 (owner, plan 8G OD4): for generated assets this reverses the 7G OD2 amendment in part. A generation provider's outputs are placed into the project's `assets/` (an asset never points into `workspace/`, agent §11.1) and carry `Asset.provenance {provider, model, paramsHash, outputLicence, attributionRequired, costMicros, currency, externalRef (keyed hash), createdAt}`, one additive model member, **without the prompt**, which stays server-local in the call record. The agent's other outputs keep no provenance record.*
+- Budgets and approval rules apply. *Amended 2026-12-05 (owner, plan 8G OD1–OD3, OD6): every generation call carries the caller's confirmed maximum cost; one owner-set server cap covers all generation (default 20 USD per UTC day); an agent's paid call asks a person and is never remembered; spending needs the scope `gen.spend` (pl §9.2).*
 
 ### 14.4 Data, permissions, lifecycle
 
