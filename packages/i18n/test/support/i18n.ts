@@ -6,6 +6,7 @@ export interface FixtureMessages {
   "export.title": null;
   "clips.count": { count: number };
   "clips.kind": { kind: string };
+  "clips.range": { from: string | number; to: string | number; count: string | number };
   "clips.moved": { who: string | number; count: number; kind: string; track: string | number };
 }
 

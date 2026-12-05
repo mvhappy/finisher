@@ -12,6 +12,8 @@ test("pseudo_en_xa_expands_40_percent_and_keeps_arguments", async () => {
       values: ["Ada", "3", "V1"],
       pseudo: () => i18n.t("clips.moved", { who: "Ada", count: 3, kind: "video", track: "V1" }),
     },
+    // Mostly punctuation: the 40 % is of the whole message, carried by the one word it has.
+    { english: i18n.t("clips.range", { from: 3, to: 7, count: 5 }), values: ["3", "7", "5"], pseudo: () => i18n.t("clips.range", { from: 3, to: 7, count: 5 }) },
   ];
   await i18n.setLocale("en-XA");
   for (const { english, values, pseudo } of cases) {
@@ -26,6 +28,23 @@ test("pseudo_en_xa_expands_40_percent_and_keeps_arguments", async () => {
   }
   // "Export clips" is 12 characters: 5 more, shared among its vowels in turn.
   expect(i18n.t("export.title")).toBe("[ÉÉÉẋþöööŕţ çļîîþš]");
+});
+
+test("en-XA lengthens words in any alphabet, and leaves a message without words as it is", async () => {
+  const i18n = fixtureI18n();
+  // A plugin written in Russian or German is shown from its own words.
+  i18n.setPluginCatalogues({
+    "com.example.ru": { sourceLocale: "ru", locales: { ru: { title: "Экспорт клипов", ratio: "{a} / {b}" } } },
+    "com.example.de": { sourceLocale: "de", locales: { de: { title: "Größe" } } },
+  });
+  await i18n.setLocale("en-XA");
+  const russian = i18n.tPlugin("com.example.ru", "title");
+  expect(russian).toMatch(/^\[Э.*в\]$/);
+  expect(russian.length - 2).toBeGreaterThanOrEqual(Math.ceil("Экспорт клипов".length * 1.4));
+  // No letter but its own repeated: there is no accented form to swap in.
+  expect([...new Set(russian)].toSorted()).toEqual([...new Set("[Экспорт клипов]")].toSorted());
+  expect(i18n.tPlugin("com.example.de", "title")).toBe("[Ĝŕößééé]");
+  expect(i18n.tPlugin("com.example.ru", "ratio", { a: 1, b: 2 })).toBe("[1 / 2]");
 });
 
 test("pseudo_rtl_wraps_and_keeps_arguments", async () => {
