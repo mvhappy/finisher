@@ -83,6 +83,7 @@ const RECEIVED = [
   { name: "an optional member with a decoding default", schema: S.Struct({ a: S.String.pipe(S.withDecodingDefault(Effect.succeed("d"))) }), value: { a: "x" }, carries: '{"a":"x"}' },
   { name: "a union with undefined in it", schema: S.Union([S.String, S.Undefined, S.Number.check(S.isInt())]), value: undefined, carries: "null" },
   { name: "an optional tuple element set to undefined", schema: S.Tuple([S.String, S.optional(S.Number.check(S.isInt()))]), value: ["a", undefined], carries: '["a",null]' },
+  { name: "a tuple of nothing", schema: S.Struct({ none: S.Tuple([]) }), value: { none: [] }, carries: '{"none":[]}' },
   { name: "a list element that is undefined", schema: S.Array(S.UndefinedOr(S.String)), value: [undefined, "x"], carries: '[null,"x"]' },
   { name: "a record value that is undefined", schema: S.Record(S.String, S.UndefinedOr(S.String)), value: { k: undefined, j: "x" }, carries: '{"k":null,"j":"x"}' },
   { name: "a class with an optional field set to undefined", schema: Point, value: new Point({ x: 1, y: undefined }), carries: '{"x":1,"y":null}' },

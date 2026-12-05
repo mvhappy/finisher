@@ -83,6 +83,16 @@ test("a tuple, with an optional element and with a rest", () => {
   assert.equal(typeOf(S.TupleWithRest(S.Tuple([S.String]), [S.Number])), "readonly [string, ...Array<number>]");
 });
 
+test("a union in a tuple's element is in parentheses, also when a kept value holds it", () => {
+  assert.equal(typeOf(S.Tuple([S.Union([S.String, S.Number]), S.optionalKey(S.Union([S.String, S.Boolean]))])), "readonly [(string | number), (string | boolean)?]");
+  assert.equal(typeOf(S.Tuple([S.optionalKey(kept(S.Union([S.String, S.Number])))])), "readonly [(string | number)?]");
+});
+
+test("a tuple of nothing is the empty tuple, not a list of never", () => {
+  assert.equal(typeOf(S.Tuple([])), "readonly []");
+  assert.equal(typeOf(S.Struct({ none: S.Tuple([]) })), lines("{", "  readonly none: readonly [];", "}"));
+});
+
 test("a record is an index signature; a record of literal keys is a struct", () => {
   assert.equal(typeOf(S.Record(S.String, S.Number)), lines("{", "  readonly [key: string]: number;", "}"));
   assert.equal(typeOf(S.Record(S.Literals(["a", "b"]), S.Number)), lines("{", "  readonly a: number;", "  readonly b: number;", "}"));

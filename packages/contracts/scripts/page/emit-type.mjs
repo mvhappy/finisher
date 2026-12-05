@@ -41,8 +41,6 @@ function refuse(what, where) {
 
 /** `text` with every line after its first moved two columns in. */
 const nest = (text) => text.replaceAll("\n", "\n  ");
-/** A union inside another type's position that binds tighter: in parentheses. */
-const grouped = (ast, text) => (ast._tag === "Union" && text.includes("|") ? `(${text})` : text);
 
 /** How the codec turns a number into JSON: the transformation of the link it hangs on a number no check holds finite. */
 const NUMBER_TO_JSON = Schema.toCodecJson(Schema.Number).ast.encoding.at(-1).transformation;
@@ -105,25 +103,28 @@ function objects(ast, where, options) {
 function arrays(ast, where, options) {
   if (ast.rest.length > 1) refuse("a tuple with elements after its rest", where);
   const rest = ast.rest.length === 1 ? emit(ast.rest[0], `${where}[]`, options) : undefined;
-  if (ast.elements.length === 0) return `ReadonlyArray<${rest ?? "never"}>`;
-  const elements = ast.elements.map((e, i) => `${grouped(wire(e, options), emit(e, `${where}[${i}]`, options))}${optional(e, options) ? "?" : ""}`);
+  if (ast.elements.length === 0) return rest === undefined ? "readonly []" : `ReadonlyArray<${rest}>`;
+  const elements = ast.elements.map((e, i) => `${emit(e, `${where}[${i}]`, options, false, true)}${optional(e, options) ? "?" : ""}`);
   if (rest !== undefined) elements.push(`...Array<${rest}>`);
   return `readonly [${elements.join(", ")}]`;
 }
 
-function union(ast, where, options, absent) {
-  const members = [...new Set(ast.types.map((t, i) => grouped(wire(t, options), emit(t, `${where}|${i}`, options, absent))))];
+function union(ast, where, options, absent, tight) {
+  const members = [...new Set(ast.types.map((t, i) => emit(t, `${where}|${i}`, options, absent, true)))];
   if (members.length === 0) return "never";
   if (members.length === 1) return members[0];
-  return members.some((m) => m.includes("\n")) ? members.map((m) => `| ${nest(m)}`).join("\n") : members.join(" | ");
+  const text = members.some((m) => m.includes("\n")) ? members.map((m) => `| ${nest(m)}`).join("\n") : members.join(" | ");
+  return tight ? `(${text})` : text;
 }
 
 /**
  * The type of what the wire carries for `ast`. `absent`: an `undefined` here is a key JSON leaves
  * out (the member of a payload or of a kept value that may be missing), so it stays `undefined`;
- * anywhere else the wire has `null` for it.
+ * anywhere else the wire has `null` for it. `tight`: the place binds tighter than `|` (a tuple's
+ * element, a union's member), so a union there is written in parentheses, whatever node it is
+ * reached through.
  */
-function emit(ast, where, options, absent = false) {
+function emit(ast, where, options, absent = false, tight = false) {
   const link = options.kept ? undefined : ast.encoding?.at(-1);
   if (link !== undefined) {
     // The codec's own links, read on the node they hang on.
@@ -132,7 +133,7 @@ function emit(ast, where, options, absent = false) {
     if (ast._tag === "Unknown" && isJson(link.to)) return "unknown";
     if (ast._tag === "Declaration" && isJson(link.to)) refuse("a declared type with no encoding", where);
     if (ast._tag === "ObjectKeyword") refuse("ObjectKeyword", where);
-    return emit(link.to, where, options, absent);
+    return emit(link.to, where, options, absent, tight);
   }
   // Under a kept value no encoding is followed, but a stored record is one by its encoding, and keeps its name.
   if (options.kept && ast.encoding !== undefined) {
@@ -158,7 +159,7 @@ function emit(ast, where, options, absent = false) {
       const typed = keptTyped(ast);
       if (typed === undefined) return "unknown";
       options.found?.add("kept");
-      return emit(typed.ast, where, { ...options, kept: true }, absent);
+      return emit(typed.ast, where, { ...options, kept: true }, absent, tight);
     }
     case "Literal":
       if (typeof ast.literal === "bigint") refuse("a bigint literal", where);
@@ -168,7 +169,7 @@ function emit(ast, where, options, absent = false) {
     case "Arrays":
       return arrays(ast, where, options);
     case "Union":
-      return union(ast, where, options, absent);
+      return union(ast, where, options, absent, tight);
     case "Declaration":
       return refuse("a declared type with no encoding", where);
     case "Suspend":
