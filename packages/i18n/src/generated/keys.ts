@@ -3,8 +3,6 @@
 
 /** Every first-party message key with the arguments its message takes (`null`: none). */
 export interface Messages {
-  "language.followSystem": null;
-  "selection.count": { "count": number };
 }
 
 export type MessageKey = keyof Messages;

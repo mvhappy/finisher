@@ -1,10 +1,1 @@
-{
-  "language.followSystem": {
-    "message": "Follow the system",
-    "description": "Settings, Appearance: the language choice that uses the operating system's language. It is the default."
-  },
-  "selection.count": {
-    "message": "{count, plural, one {# item selected} other {# items selected}}",
-    "description": "Status text under a list or a timeline: how many items the person has selected. {count} is at least 1."
-  }
-}
+{}

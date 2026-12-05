@@ -14,7 +14,7 @@ test("new_locale_is_one_file", async () => {
 test("the shipped catalogue is English, shown without a language being asked for", () => {
   const i18n = shippedI18n();
   expect(i18n.getSnapshot().locale).toBe("en");
-  expect(i18n.t("selection.count", { count: 3 })).toBe("3 items selected");
+  expect(i18n.availableLocales()).toEqual(["en"]);
 });
 
 test("area_files_merge_and_duplicate_keys_fail", () => {
