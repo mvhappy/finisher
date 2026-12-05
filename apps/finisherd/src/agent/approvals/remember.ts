@@ -1,10 +1,11 @@
 // Answering a card (sub-project 7B Decision 12; spec §7.3).
 //
-// - **Answers.** `answer` records a person's decision on a `rule` or `provider`
+// - **Answers.** `answer` records a person's decision on a `rule`, `provider` or `plugin`
 //   card through the runtime (`approve`: the journal, the watchers, a provider request's
 //   `respond`), after a `remember` wrote its rule (`../remember.ts`); a refused answer takes the
 //   rule back. A card whose subject says `remember: false` (a shell under the managed
-//   `sandbox.notEnforced` rule, plan 7D/7E auto modes AM-2: no rule could lift it) refuses an
+//   `sandbox.notEnforced` rule, plan 7D/7E auto modes AM-2: no rule could lift it; a `plugin` card
+//   whose opener said so, 8G OD3: publish and every paid call are each a person's yes) refuses an
 //   answer with `remember` (`INVALID_REQUEST {reason: notRememberable}`) and writes nothing. A
 //   card's subject lists the scopes it offers (`rememberScopes`, additive; `remember-scopes.ts`
 //   `scopesOf`, judged from its command, so a card stored before is served the same): none under
@@ -22,7 +23,7 @@ import type { ApprovalDecision, FinError, ListedRule, Principal, RememberScope }
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
 import { approvalNotFound } from "../session-access.ts";
-import { notRememberable, rememberable, scopeRefused, scopesOf } from "../remember-scopes.ts";
+import { notRememberable, REMEMBERED_KINDS, rememberable, scopeRefused, scopesOf } from "../remember-scopes.ts";
 import type { Answered, ApprovalsDeps } from "./index.ts";
 
 export { isWorkspaceCard, notRememberable, REMEMBER_SCOPES, rememberable, scopeRefused, scopesOf } from "../remember-scopes.ts";
@@ -44,8 +45,8 @@ export function answerCard(d: ApprovalsDeps, id: string, decision: ApprovalDecis
   return Effect.gen(function* () {
     const a = d.store.approval(id);
     if (a === undefined) return yield* Effect.fail(approvalNotFound(id));
-    if (remember !== undefined && a.kind !== "rule" && a.kind !== "provider") {
-      return yield* Effect.fail(finError("INVALID_REQUEST", "only a rule or provider approval can be remembered as a rule", { field: "remember", reason: "notARuleApproval", kind: a.kind }, "answer without remember"));
+    if (remember !== undefined && !REMEMBERED_KINDS.has(a.kind)) {
+      return yield* Effect.fail(finError("INVALID_REQUEST", "only a rule, provider or plugin approval can be remembered as a rule", { field: "remember", reason: "notARuleApproval", kind: a.kind }, "answer without remember"));
     }
     if (remember !== undefined && !rememberable(a)) return yield* Effect.fail(notRememberable(a));
     if (remember !== undefined && !scopesOf(a).includes(remember)) return yield* Effect.fail(scopeRefused(a, remember));

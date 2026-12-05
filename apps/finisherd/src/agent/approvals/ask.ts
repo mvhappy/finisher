@@ -19,15 +19,16 @@
 //   transaction is rolled back and the call keeps 5A's ask, so `APPROVAL_PENDING` only ever
 //   names an open card. A branch that cannot be resolved fails the call (no card without it).
 // - **Node and journal.** A new card becomes an `approval` node in the active run and an
-//   `approvalOpened` watch item (`Runtime.approvalOpened`); the journal's `agent.approval`
-//   (meta `kind: rule`) is written when it is answered or expires, as 7A's budget card is.
+//   `approvalOpened` watch item (`Runtime.approvalOpened`; a `plugin` card's node carries its
+//   `cost`); the journal's `agent.approval` (meta `kind`, `rule` or `plugin`) is written when it
+//   is answered or expires, as 7A's budget card is.
 import { type Approval, type FinError, isAgentSession, type Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { AgentAsk } from "../../chain/chain.ts";
 import { approvalPending } from "../../chain/fixes.ts";
 import { finError, toFinError } from "../../errors.ts";
-import type { OpenApprovals } from "../store-approvals.ts";
-import { type CardAsk, cardOf, type Subject } from "./cards.ts";
+import type { AskedKind, OpenApprovals } from "../store-approvals.ts";
+import { type CardAsk, cardOf, isPluginSubject, type Subject } from "./cards.ts";
 import type { Approvals, ApprovalsDeps } from "./index.ts";
 
 /** How long a person has to answer a rule or provider card (spec §7.3). */
@@ -35,9 +36,6 @@ export const RULE_APPROVAL_TTL_MS = 30 * 60_000;
 /** Open cards one session may have, and the server (5A's numbers, refused past them). */
 export const MAX_OPEN_PER_SESSION = 16;
 export const MAX_OPEN_PER_SERVER = 256;
-
-/** The kinds `Approvals.ask` opens: an agent's request's. */
-export type AskedKind = "rule" | "provider";
 
 export interface Asked {
   readonly id: string;
@@ -64,14 +62,19 @@ const RUN_GONE = Symbol("runGone");
 
 type AskDeps = Pick<ApprovalsDeps, "control" | "store" | "clock" | "opened">;
 
-/** `Approvals.ask` (module docs): the card, reused or new, and its node for a new one. */
+/**
+ * `Approvals.ask` (module docs): the card, reused or new, and its node for a new one. A `plugin`
+ * card's subject is the server's own (`pluginCardOf`): any other is a bug in its opener, never
+ * stored.
+ */
 export function askCard(d: AskDeps, open: OpenApprovals, s: Session, kind: AskedKind, subject: Subject, hash: string): Effect.Effect<AskResult, FinError> {
+  if (kind === "plugin" && !isPluginSubject(subject)) return Effect.die(new Error("a plugin card's subject is written by pluginCardOf"));
   return Effect.flatMap(
     Effect.try({ try: () => askIn(d, open, s, kind, subject, hash), catch: toFinError }),
     (r): Effect.Effect<AskResult> => {
       if (r === undefined) return Effect.succeed(undefined);
       if (r.reused || d.opened === undefined) return Effect.succeed(r);
-      const node = { approvalId: r.id, kind, status: "open", command: subject.command, rule: subject.rule, layer: subject.layer, text: subject.text, expiresAt: r.approval.expiresAt };
+      const node = { approvalId: r.id, kind, status: "open", command: subject.command, rule: subject.rule, layer: subject.layer, text: subject.text, expiresAt: r.approval.expiresAt, ...(subject.cost === undefined ? {} : { cost: subject.cost }) };
       const opened = d.opened;
       return Effect.as(Effect.promise(async () => {
         try {

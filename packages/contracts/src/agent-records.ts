@@ -207,6 +207,22 @@ export type ApprovalStatus = typeof ApprovalStatus.Type;
 export const RememberScope = Schema.Literals(["session", "project", "projectLocal"]);
 export type RememberScope = typeof RememberScope.Type;
 
+const Micros = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER));
+/**
+ * A paid call's cost on a `plugin` card's subject (`subject.cost`, 8G Decision 5): the estimate
+ * and the ceiling its caller stated, in integer micros of an ISO 4217 currency, and how the
+ * estimate was made (`catalog`, `plugin`). A `plugin` card's subject also names the plugin
+ * (`plugin {id, version}`), its entry (`gen:<provider>/<model>`, `file:<command>`) and, when its
+ * opener says so, `remember: false` (publish and every paid call, OD3).
+ */
+export const ApprovalCost = Schema.Struct({
+  estimateMicros: Micros,
+  currency: Schema.String.check(Schema.isPattern(/^[A-Z]{3}$/)),
+  basis: Schema.String.check(Schema.isPattern(/^[a-z][a-zA-Z0-9]{0,31}$/)),
+  maxCostMicros: Micros,
+});
+export type ApprovalCost = typeof ApprovalCost.Type;
+
 /** An `ask` waiting for a person (spec §7.3). The subject is written by the server, never by the agent. */
 const approvalFields = {
   id: Id,

@@ -35,10 +35,21 @@
 //   file in `auth/`, which agents' sandboxes never reach), kept across restarts and never
 //   rotated with `credential.master` (an open card's hash must keep matching). Keyed, so the
 //   hash in a card or the journal does not let anyone confirm a guess of the arguments.
+// - **A `plugin` card** (8G Decision 5, OD3; `pluginCardOf`) is the server's card for an agent's
+//   call that leaves the machine or spends (8L's publish, 8G's paid calls), written by the code
+//   that opens it, never from the agent's words: the rule name (`plugin:<id>/gen:<model>`,
+//   `plugin:<id>/<cmd>`), the RPC, the plugin's id and version, the entry (`gen:<provider>/<model>`
+//   or `file:<command>`), the resolved arguments (the opener leaves out what changes on every
+//   retry, as `requestArgs` does), and for a paid call `cost {estimateMicros, currency, basis,
+//   maxCostMicros}` (`ApprovalCost`: integer micros, ISO 4217), shown in its `text`. The opener
+//   states `remember` every time (no default): `false` for publish and every paid call (OD3), so
+//   each is one person's yes. Its hash binds, besides the arguments, the kind, the plugin and
+//   version, the entry, the cost, the rule and layer and `remember`: another estimate or ceiling
+//   is another card, and no `rule` card's grant (whose hash binds none of these) can match one.
 import { createHmac, randomBytes } from "node:crypto";
 import { join } from "node:path";
-import { type Escalation, type FinError, FinRpcs, type FinRpcTag, type RememberScope, type RuleLayer } from "@finisher/contracts";
-import { Effect } from "effect";
+import { ApprovalCost, type Escalation, type FinError, FinRpcs, type FinRpcTag, type RememberScope, type RuleLayer } from "@finisher/contracts";
+import { Effect, Schema } from "effect";
 import { authDir, readKeyFile, writeKeyFile } from "../../auth/keys.ts";
 import { KEY_BYTES } from "../../auth/crypto.ts";
 import type { Ask, PolicyInput } from "../../chain/policy.ts";
@@ -96,6 +107,12 @@ export interface Subject {
   readonly reason?: string;
   /** The plugin egress the card asked for (only with `default.plugin-egress` in `rules`): what a remembered allow of it is bound to (`remember.ts`). */
   readonly egress?: EgressBinding;
+  /** A `plugin` card's plugin (module docs, `pluginCardOf`). */
+  readonly plugin?: { readonly id: string; readonly version: string };
+  /** A `plugin` card's entry: `gen:<provider>/<model>` or `file:<command>`. */
+  readonly entry?: string;
+  /** A paid call's cost on a `plugin` card (`ApprovalCost`). */
+  readonly cost?: ApprovalCost;
 }
 
 /** A `plugin.command.run` call's spelling when it is not `command` (#727). */
@@ -152,10 +169,15 @@ export function subjectOf(r: { command: string; tag: FinRpcTag | string; payload
   const text = full.length > TEXT_MAX ? `${full.slice(0, TEXT_MAX - 1)}…` : full;
   const base = { command: r.command, rpc: r.tag, branches, rule: r.rule, layer: r.layer, text, ...(spelling === undefined ? {} : { spelling }), ...(r.escalation === undefined ? {} : { escalation: r.escalation }), ...(r.remember === false || neverRemembered(r.tag) || neverRemembered(r.command) ? { remember: false as const } : {}), ...(r.portable === undefined ? {} : { portable: r.portable }), ...(r.portableOnly === true ? { portableOnly: true as const } : {}) };
   const offered = { ...(r.workspace === undefined ? {} : { workspace: r.workspace }), rememberScopes: scopesOf({ subject: { ...base, workspace: r.workspace }, ...(r.sessionId === undefined ? {} : { sessionId: r.sessionId }) }) };
-  if (Buffer.byteLength(json, "utf8") <= ARGS_DISPLAY_MAX) return { ...base, ...offered, args };
+  return { ...base, ...offered, ...shownArgs(args, json) };
+}
+
+/** `args` as a card holds them: whole, or the first `ARGS_DISPLAY_MAX` bytes of their JSON and `truncated` (module docs). */
+function shownArgs(args: unknown, json: string): { args: unknown; truncated?: true } {
+  if (Buffer.byteLength(json, "utf8") <= ARGS_DISPLAY_MAX) return { args };
   // A cut through a multi-byte character decodes as U+FFFD: dropped.
-  const shown = Buffer.from(json, "utf8").subarray(0, ARGS_DISPLAY_MAX).toString("utf8").replace(/�+$/, "");
-  return { ...base, ...offered, args: `${shown}…`, truncated: true };
+  const shown = Buffer.from(json, "utf8").subarray(0, ARGS_DISPLAY_MAX).toString("utf8").replace(/\uFFFD+$/, "");
+  return { args: `${shown}…`, truncated: true };
 }
 
 function framed(h: ReturnType<typeof createHmac>, s: string): void {
@@ -212,3 +234,64 @@ export function cardOf(input: PolicyInput, ask: CardAsk, key: Buffer): Effect.Ef
     },
   );
 }
+
+/** What the opener of a `plugin` card states (module docs): every member the server's own. */
+export interface PluginCard {
+  /** The rule name the call is decided by: `plugin:<id>/gen:<model>` or `plugin:<id>/<cmd>`. */
+  readonly command: string;
+  /** The RPC that carries the call (`gen.run`, `plugin.file.run`). */
+  readonly rpc: string;
+  /** The rule that asked, and its layer. */
+  readonly rule: string;
+  readonly layer: RuleLayer;
+  readonly plugin: { readonly id: string; readonly version: string };
+  /** `gen:<provider>/<model>` or `file:<command>`. */
+  readonly entry: string;
+  /** The resolved arguments, without what changes on every retry (an `idemKey`). */
+  readonly args: unknown;
+  readonly branches?: readonly string[];
+  /** A paid call's estimate and ceiling; none for a call that spends nothing (a publish). */
+  readonly cost?: ApprovalCost | undefined;
+  /** Whether a person's answer may be remembered as a rule; `false` for publish and every paid call (OD3). */
+  readonly remember: boolean;
+  /** Why it asked, in the server's words. */
+  readonly reason?: string;
+}
+
+const PLUGIN_ID = /^@[a-z0-9][a-z0-9-]{0,63}\/[a-z0-9][a-z0-9-]{0,63}$/;
+const VERSION = /^[0-9A-Za-z.+-]{1,64}$/;
+const ENTRY = /^(?:gen|file):\S{1,256}$/;
+const decodeCost = Schema.decodeUnknownExit(ApprovalCost);
+
+/** `micros` of `currency` as a person reads it: `0.12 USD` (at least two decimals, never a float's rounding). */
+export function moneyText(micros: number, currency: string): string {
+  const frac = String(micros % 1_000_000).padStart(6, "0").replace(/0{1,4}$/, "");
+  return `${Math.floor(micros / 1_000_000)}.${frac.padEnd(2, "0")} ${currency}`;
+}
+
+/**
+ * A `plugin` card and its hash (module docs). Throws on a member the server could not have
+ * meant (a cost that is not integer micros of an ISO 4217 currency, an entry that is neither
+ * `gen:` nor `file:`, a command that does not name the plugin): a bug in its opener, never a card.
+ */
+export function pluginCardOf(c: PluginCard, key: Buffer): { subject: Subject; hash: string } {
+  if (!PLUGIN_ID.test(c.plugin.id) || !VERSION.test(c.plugin.version)) throw new Error(`a plugin card names a plugin id and version (${c.plugin.id})`);
+  if (!c.command.startsWith(`plugin:${c.plugin.id}/`) || /\s/.test(c.command)) throw new Error(`a plugin card's command names its plugin: plugin:${c.plugin.id}/<entry>`);
+  if (!ENTRY.test(c.entry)) throw new Error("a plugin card's entry is gen:<provider>/<model> or file:<command>");
+  if (c.cost !== undefined && decodeCost(c.cost, { onExcessProperty: "error" })._tag !== "Success") throw new Error("a plugin card's cost is integer micros of an ISO 4217 currency");
+  const plugin = { id: c.plugin.id, version: c.plugin.version };
+  const cost = c.cost === undefined ? undefined : { estimateMicros: c.cost.estimateMicros, currency: c.cost.currency, basis: c.cost.basis, maxCostMicros: c.cost.maxCostMicros };
+  const branches = [...(c.branches ?? [])];
+  const json = canonicalJson(c.args);
+  const priced = cost === undefined ? "" : `; estimate ${moneyText(cost.estimateMicros, cost.currency)}, at most ${moneyText(cost.maxCostMicros, cost.currency)}`;
+  const full = `${c.command} by ${plugin.id} ${plugin.version} (${c.entry}${priced}) ${json.slice(0, TEXT_MAX)}${branches.length === 0 ? "" : ` on ${branches.join(", ")}`}`;
+  const text = full.length > TEXT_MAX ? `${full.slice(0, TEXT_MAX - 1)}…` : full;
+  const rules = [c.rule];
+  const base = { command: c.command, rpc: c.rpc, branches, rule: c.rule, layer: c.layer, text, rules, ...(c.reason === undefined ? {} : { reason: c.reason }), plugin, entry: c.entry, ...(cost === undefined ? {} : { cost }), ...(c.remember ? {} : { remember: false as const }) };
+  const subject: Subject = { ...base, rememberScopes: scopesOf({ subject: base }), ...shownArgs(c.args, json) };
+  const bound = canonicalJson({ kind: "plugin", plugin, entry: c.entry, cost: cost ?? null, rules, layer: c.layer, remember: c.remember });
+  return { subject, hash: argsHash(key, { command: c.command, rpc: c.rpc, args: c.args, branches, bound }) };
+}
+
+/** Whether `subject` is a `plugin` card's, as `pluginCardOf` writes one. */
+export const isPluginSubject = (subject: Subject): boolean => subject.plugin !== undefined && typeof subject.entry === "string" && ENTRY.test(subject.entry);

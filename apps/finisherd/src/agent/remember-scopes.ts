@@ -29,9 +29,11 @@ export const rememberable = (a: Pick<Approval, "subject">): boolean => {
 };
 
 /** `INVALID_REQUEST {reason: notRememberable}`: an answer with `remember` on a card no rule could lift. */
-export function notRememberable(a: Pick<Approval, "id"> & { readonly subject?: unknown }): FinError {
+export function notRememberable(a: Pick<Approval, "id"> & { readonly subject?: unknown; readonly kind?: string }): FinError {
   const rpc = (a.subject as { rpc?: unknown } | null | undefined)?.rpc;
-  const why = typeof rpc === "string" && NEVER_REMEMBERED.has(rpc) ? `its grant is the one list it shows (${rpc})` : "the session's shell is unconfined";
+  const why = a.kind === "plugin"
+    ? "its call leaves the machine or spends money, so each one is a person's yes"
+    : typeof rpc === "string" && NEVER_REMEMBERED.has(rpc) ? `its grant is the one list it shows (${rpc})` : "the session's shell is unconfined";
   return finError("INVALID_REQUEST", `approval ${a.id} cannot be remembered: no rule could lift it (${why})`, { field: "remember", reason: "notRememberable", approval: a.id }, "answer without remember");
 }
 
@@ -127,14 +129,17 @@ export function scopeRefused(a: Pick<Approval, "id" | "subject">, scope: Remembe
   return finError("INVALID_REQUEST", `approval ${a.id} ${what}: it can be remembered for ${scopes.join(" or ")} only, not ${scope}`, { field: "remember", reason, approval: a.id, scope }, `answer with remember ${scopes.join(" or ")}, or without remember`);
 }
 
+/** The card kinds a person's answer may remember as a rule (`plugin`: 8G Decision 5, unless its opener said `remember: false`). */
+export const REMEMBERED_KINDS: ReadonlySet<string> = new Set(["rule", "provider", "plugin"]);
+
 /**
- * `subject` as served (review O3): a rule or provider card's subject with its `rememberScopes`
+ * `subject` as served (review O3): a rule, provider or plugin card's subject with its `rememberScopes`
  * filled in from what the server wrote when it has none (a card stored before them, or reused by
  * the identical-ask dedupe), and narrowed to what `scopesOf` offers when it has (one stored
  * before #672, or written without its session); any other subject as it is.
  */
 export function withScopes(kind: string, subject: unknown, sessionId?: string): unknown {
-  if ((kind !== "rule" && kind !== "provider") || subject === null || typeof subject !== "object" || Array.isArray(subject)) return subject;
+  if (!REMEMBERED_KINDS.has(kind) || subject === null || typeof subject !== "object" || Array.isArray(subject)) return subject;
   const offered = scopesOf({ subject, ...(sessionId === undefined ? {} : { sessionId }) });
   const stored = (subject as { rememberScopes?: unknown }).rememberScopes;
   if (!Array.isArray(stored)) return { ...subject, rememberScopes: offered };

@@ -5,8 +5,13 @@
 // - **Subject and argsHash** (what a card shows, what an approval covers, the keyed hash):
 //   `cards.ts`.
 // - **Answers and remember:** `remember.ts`.
+// - **`plugin` cards** (8G Decision 5): the server's own card for an agent's publish or paid call,
+//   written by `pluginCardOf` (`cards.ts`) and opened through `askPlugin` (`plugin.ts`) or
+//   `Approvals.ask(s, "plugin", …)`.
 // - **Grants (Task 5, Decision 10).** An `allow` answer is a one-time grant of exactly
-//   `(sessionId, command, argsHash)`, the hash computed as the card's was. When a rule asks
+//   `(sessionId, kind, command, argsHash)`, the hash computed as the card's was; a `rule` card's
+//   grant is consumed by `rule` asks only and a `plugin` card's by `plugin` asks only (8G
+//   Decision 5; `plugin.ts` consumes those). When a rule asks
 //   again, `commandRules` (`grantPort`) consumes the oldest such grant in `control.db` before
 //   the handler runs, recording the call's idempotency key (the payload's `idemKey`, else the
 //   write's `txId`, else its `FIN_CALL`, else a fresh id), and the call goes ahead; a second
@@ -29,15 +34,17 @@ import { heldBudgetCard } from "../budget-card.ts";
 import type { Clock } from "../clock.ts";
 import type { AgentStore } from "../store.ts";
 import { approvalNotFound } from "../session-access.ts";
-import { Grants, OpenApprovals } from "../store-approvals.ts";
+import { type AskedKind, type GrantKind, Grants, OpenApprovals } from "../store-approvals.ts";
 import type { AnswerNow } from "../remember.ts";
 import { BUDGETS } from "@finisher/contracts/budgets";
-import { askCard, type AskedKind, type AskResult } from "./ask.ts";
+import { askCard, type AskResult } from "./ask.ts";
 import type { Subject } from "./cards.ts";
 import { answerCard, type Remembered } from "./remember.ts";
 
-export { agentAsk, approvalLimit, type Asked, type AskedKind, type AskResult, type AskSessions, MAX_OPEN_PER_SERVER, MAX_OPEN_PER_SESSION, RULE_APPROVAL_TTL_MS } from "./ask.ts";
-export { APPROVAL_KEY_FILE, approvalKey, ARGS_DISPLAY_MAX, argsHash, canonicalJson, type CardAsk, cardOf, isDryRun, requestArgs, spellingOf, type Subject, subjectOf } from "./cards.ts";
+export type { AskedKind, GrantKind } from "../store-approvals.ts";
+export { agentAsk, approvalLimit, type Asked, type AskResult, type AskSessions, MAX_OPEN_PER_SERVER, MAX_OPEN_PER_SESSION, RULE_APPROVAL_TTL_MS } from "./ask.ts";
+export { APPROVAL_KEY_FILE, approvalKey, ARGS_DISPLAY_MAX, argsHash, canonicalJson, type CardAsk, cardOf, isDryRun, type PluginCard, pluginCardOf, requestArgs, spellingOf, type Subject, subjectOf } from "./cards.ts";
+export { askPlugin, type PluginApproval, type PluginAskDeps } from "./plugin.ts";
 export { isWorkspaceCard, notRememberable, REMEMBER_SCOPES, type Remembered, rememberable, scopeRefused, scopesOf } from "./remember.ts";
 
 /** `agent.approval.wait`'s cap (spec §7.3). */
@@ -61,8 +68,9 @@ export interface Answered {
 /** The approvals port (plan 7B's frozen interface; `answer` also says what it remembered). */
 export interface Approvals {
   ask(s: Session, kind: AskedKind, subject: Subject, argsHash: string): Effect.Effect<AskResult, FinError>;
-  consumeGrant(sessionId: string, command: string, argsHash: string, idem: string): Effect.Effect<boolean>;
-  restoreGrant(sessionId: string, idem: string): Effect.Effect<void>;
+  /** `kind`: the card kind whose grant is consumed (`rule` when left out; 8G Decision 5). */
+  consumeGrant(sessionId: string, command: string, argsHash: string, idem: string, kind?: GrantKind): Effect.Effect<boolean>;
+  restoreGrant(sessionId: string, idem: string, approvalId?: string, kind?: GrantKind): Effect.Effect<void>;
   wait(id: string, timeoutMs: number, signal?: AbortSignal): Effect.Effect<WaitOutcome, FinError>;
   answer(id: string, decision: ApprovalDecision, by: Principal, remember?: RememberScope): Effect.Effect<Answered, FinError>;
 }
@@ -105,17 +113,17 @@ export class AgentApprovals implements Approvals {
     this.#grants = new Grants(d.control.db);
   }
 
-  consumeGrant(sessionId: string, command: string, hash: string, idem: string): Effect.Effect<boolean> {
-    return Effect.map(this.takeGrant(sessionId, command, hash, idem), (id) => id !== undefined);
+  consumeGrant(sessionId: string, command: string, hash: string, idem: string, kind: GrantKind = "rule"): Effect.Effect<boolean> {
+    return Effect.map(this.takeGrant(sessionId, command, hash, idem, kind), (id) => id !== undefined);
   }
 
   /** `consumeGrant`, answering the approval whose grant it consumed. */
-  takeGrant(sessionId: string, command: string, hash: string, idem: string): Effect.Effect<string | undefined> {
-    return Effect.sync(() => this.#grants.consume(sessionId, command, hash, idem, this.#d.clock.now()));
+  takeGrant(sessionId: string, command: string, hash: string, idem: string, kind: GrantKind = "rule"): Effect.Effect<string | undefined> {
+    return Effect.sync(() => this.#grants.consume(sessionId, kind, command, hash, idem, this.#d.clock.now()));
   }
 
-  restoreGrant(sessionId: string, idem: string, approvalId?: string): Effect.Effect<void> {
-    return Effect.sync(() => void this.#grants.restore(sessionId, idem, approvalId));
+  restoreGrant(sessionId: string, idem: string, approvalId?: string, kind: GrantKind = "rule"): Effect.Effect<void> {
+    return Effect.sync(() => void this.#grants.restore(sessionId, kind, idem, approvalId));
   }
 
   /** Wakes the waits on `id` (an answer was recorded). */
