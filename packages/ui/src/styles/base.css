@@ -41,8 +41,8 @@
   }
 
   :focus-visible {
-    outline: 2px solid var(--color-master);
-    outline-offset: 2px;
+    outline: 2px solid var(--color-focus);
+    outline-offset: var(--focus-offset);
     border-radius: var(--radius-control);
   }
 
@@ -83,6 +83,17 @@
       transition-duration: 1ms !important;
       scroll-behavior: auto !important;
     }
+  }
+
+  /* The same, asked for by the app: `data-motion="reduced"` on the root element or on a part of the page. */
+  [data-motion="reduced"],
+  [data-motion="reduced"] *,
+  [data-motion="reduced"] *::before,
+  [data-motion="reduced"] *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
@@ -139,7 +150,7 @@
 /* Compact interface text: narrower set, a touch heavier. */
 @utility type-ui {
   font-size: var(--text-sm);
-  line-height: 1.35;
+  line-height: var(--leading-ui);
   font-weight: 520;
   --wdth: var(--wdth-narrow);
   font-variation-settings: "wdth" var(--wdth);

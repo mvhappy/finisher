@@ -11,14 +11,14 @@ export function Input({ size = "md", invalid = false, className, ...rest }: Inpu
   return (
     <input
       className={cn(
-        "w-full rounded-control border bg-room-950 px-3 text-ink placeholder:text-ink-faint",
+        "w-full rounded-control border bg-field px-3 text-ink placeholder:text-ink-faint",
         "transition-colors duration-quick ease-out hover:border-line-strong",
-        "focus-visible:border-master focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-master/30",
+        "focus-visible:border-focus focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/30",
         // An invalid field stays red while it has focus: that is when its error is being read.
         "aria-invalid:focus-visible:border-branch-red aria-invalid:focus-visible:ring-branch-red/30",
         // A field that cannot be edited is flat: no well to type into.
-        "read-only:bg-transparent read-only:text-ink-muted read-only:hover:border-line disabled:cursor-not-allowed",
-        size === "md" ? "h-10 text-sm" : "h-12 text-base",
+        "read-only:bg-field-readonly read-only:text-ink-readonly read-only:hover:border-line disabled:cursor-not-allowed",
+        size === "md" ? "h-(--control-md) text-sm" : "h-(--control-lg) text-base",
         invalid ? "border-branch-red" : "border-line",
         className,
       )}
@@ -30,7 +30,7 @@ export function Input({ size = "md", invalid = false, className, ...rest }: Inpu
 
 export type FieldProps = Omit<InputProps, "id"> & {
   label: string;
-  /** Help shown under the input, in `ink-muted` so it reads on any surface a field sits on. */
+  /** Help shown under the input, in `hint` so it reads on any surface a field sits on. */
   hint?: ReactNode;
   /** An error for this field. Replaces the hint and marks the input invalid. */
   error?: ReactNode;
@@ -58,7 +58,7 @@ export function Field({ label, hint, error, hideLabel = false, id, className, ..
         {...input}
       />
       {note !== undefined && note !== null && note !== false ? (
-        <p id={noteId} className={cn("text-xs", hasError ? "text-branch-red" : "text-ink-muted")}>
+        <p id={noteId} className={cn("text-xs", hasError ? "text-branch-red" : "text-hint")}>
           {note}
         </p>
       ) : null}

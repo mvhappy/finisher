@@ -1,3 +1,5 @@
+import { readTokens, type TokenScope } from "./tokens.ts";
+
 /** A colour in OKLCH: lightness 0..1, chroma, hue in degrees, alpha 0..1. */
 export type Oklch = { l: number; c: number; h: number; alpha: number };
 
@@ -88,19 +90,15 @@ export function contrastRatio(a: string, b: string): number | undefined {
 }
 
 /**
- * The `--color-*` tokens of a stylesheet, keyed by name without the prefix.
- * A token that points at another (`var(--color-x)`) takes that token's value.
+ * The `--color-*` tokens of a stylesheet, keyed by name without the prefix, in
+ * the default theme or in the variant `scope` names. A token that points at
+ * another (`var(--color-x)`) takes that token's value.
  */
-export function readColorTokens(css: string): Record<string, string> {
-  const raw: Record<string, string> = {};
-  for (const match of css.matchAll(/--color-([a-z0-9-]+):\s*([^;]+);/g)) {
-    const [, name, value] = match;
-    if (name !== undefined && value !== undefined) raw[name] = value.trim();
-  }
-  const resolve = (value: string, depth: number): string => {
-    const ref = /^var\(--color-([a-z0-9-]+)\)$/.exec(value);
-    const target = ref?.[1] === undefined ? undefined : raw[ref[1]];
-    return target === undefined || depth > 8 ? value : resolve(target, depth + 1);
-  };
-  return Object.fromEntries(Object.entries(raw).map(([name, value]) => [name, resolve(value, 0)]));
+export function readColorTokens(css: string, scope: TokenScope = {}): Record<string, string> {
+  const prefix = "--color-";
+  return Object.fromEntries(
+    Object.entries(readTokens(css, scope))
+      .filter(([name]) => name.startsWith(prefix))
+      .map(([name, value]) => [name.slice(prefix.length), value]),
+  );
 }

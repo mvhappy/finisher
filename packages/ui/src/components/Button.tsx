@@ -11,29 +11,31 @@ const BASE =
 
 /*
  * A control that is switched off keeps its shape and takes set colours: fading
- * the whole button left its text under 3:1. Amber means the action is yours to
- * take, so a primary that cannot be taken gives the amber up.
+ * the whole button left its text under 3:1. `ink-disabled` reads at 4.5:1 on
+ * `fill-disabled` and on the surfaces a button sits on. Amber means the action
+ * is yours to take and red that it destroys, so a primary or a danger button
+ * that cannot be taken gives its colour up.
  */
 const VARIANT: Record<ButtonVariant, string> = {
   primary:
     "bg-master text-on-master not-disabled:hover:bg-master-bright " +
-    "disabled:bg-room-700 disabled:text-ink-faint aria-disabled:bg-room-700 aria-disabled:text-ink-faint",
+    "disabled:bg-fill-disabled disabled:text-ink-disabled aria-disabled:bg-fill-disabled aria-disabled:text-ink-disabled",
   secondary:
     "border border-line-strong text-ink not-disabled:hover:border-ink-muted not-disabled:hover:bg-room-800 " +
-    "disabled:border-line disabled:text-ink-faint aria-disabled:border-line aria-disabled:text-ink-faint",
+    "disabled:border-line disabled:text-ink-disabled aria-disabled:border-line aria-disabled:text-ink-disabled",
   ghost:
     "text-ink-muted not-disabled:hover:text-ink not-disabled:hover:bg-room-800 " +
-    "disabled:text-ink-faint aria-disabled:text-ink-faint",
+    "disabled:text-ink-disabled aria-disabled:text-ink-disabled",
   danger:
-    "border border-branch-red/50 text-branch-red not-disabled:hover:bg-branch-red/10 " +
-    "disabled:border-branch-red/30 disabled:text-branch-red/75 aria-disabled:border-branch-red/30 aria-disabled:text-branch-red/75",
+    "border border-danger-line text-danger not-disabled:hover:bg-danger-wash " +
+    "disabled:border-line disabled:text-ink-disabled aria-disabled:border-line aria-disabled:text-ink-disabled",
 };
 
 const SIZE: Record<ButtonSize, string> = {
-  // Under a finger the small size grows to 40 px tall.
-  sm: "h-8 px-3 text-xs pointer-coarse:h-10",
-  md: "h-10 px-4 text-sm",
-  lg: "h-12 px-6 text-base",
+  // Heights follow the density. Under a finger the small size grows to 40 px tall.
+  sm: "h-(--control-sm) px-3 text-xs pointer-coarse:h-10",
+  md: "h-(--control-md) px-4 text-sm",
+  lg: "h-(--control-lg) px-6 text-base",
 };
 
 type Common = {

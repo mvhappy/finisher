@@ -30,7 +30,10 @@ screen keeps them.
 ## Type
 
 One family, Archivo, with its width axis doing the expressive work, and Martian
-Mono for timecode, commands and code. Use the role utilities, not raw sizes:
+Mono for timecode, commands and code. Archivo is Latin only, so `--font-sans`
+names fallbacks by script after the system face: Chinese, Japanese and Korean,
+Arabic, Hebrew and Devanagari each get a macOS, a Windows and a Noto face.
+Use the role utilities, not raw sizes:
 
 | Utility | Use |
 |---|---|
@@ -83,11 +86,35 @@ only `transform`, `opacity` and `clip-path`, and is switched off under
 Text needs 4.5:1. `ink` and `ink-muted` pass on every room surface; `ink-faint`
 passes only on `room-950` and `room-900`, so on a raised panel use `ink-muted`;
 `ink-ghost` is for marks and rules, never for text that must be read. A field's
-help is `ink-muted` because a field can sit on any surface; its placeholder is
-`ink-faint` on the field's own `room-950`.
+help is `hint` and a read-only field's text `ink-readonly`, which pass on every
+surface because a field can sit on any; its placeholder is `ink-faint` on the
+field's own `room-950`. A switched-off button's text is `ink-disabled`, which
+passes on `fill-disabled` and on the surfaces a button sits on.
 The master and the five branch hues pass as text on every room surface and on
-the screen. `src/lib/color.test.ts` checks all of this against the tokens, and
-the figures on the website's `/design/colour` are computed the same way.
+the screen. `src/lib/color.test.ts` and `src/styles/tokens.test.ts` check all
+of this against the tokens, and the figures on the website's `/design/colour`
+are computed the same way.
+
+**High contrast.** `data-contrast="high"` on the root element is a second dark
+theme: the surfaces stay, and text, lines and hues move away from them. Reading
+text (`ink`, `ink-muted`, `hint`, `ink-readonly`) reaches 7:1 and every other
+text role 4.5:1 on every room surface; a control's border reaches 3:1; the
+focus ring is `ink`. `readColorTokens(css, { contrast: "high" })` reads it.
+
+## Density
+
+Control heights (`--control-sm`, `-md`, `-lg`), the gap between controls
+(`--density-gap`) and a panel's padding (`--density-padding`) are tokens.
+`data-density="compact"` on any element tightens them for what is inside it.
+The small control stays at or above 24 px, the minimum target size, at every
+density.
+
+## Plugin themes
+
+`src/theme/fc-token-map.ts` maps the plugin contract's closed theme-token table
+onto these tokens: a custom property each, and `data-motion="reduced"` for the
+one that is a state. Locked tokens (trust dialogs, attribution chrome,
+destructive actions, the focus ring) are marked; no theme sets them.
 
 ## Components
 
@@ -103,8 +130,9 @@ property, the stylesheet's order decides, not the order you wrote them in.
 **States.** Hover lightens a surface or brightens an edge. Selection is amber.
 The focus ring is amber too, except on a control whose selection mark is an
 amber outline (a clip, a branch chip, the playhead), where it is white, so the
-two are never mistaken. Disabled is 45% opacity; a disabled primary button
-also gives up its amber fill.
+two are never mistaken. A field's focused edge is the same `focus` colour. A
+disabled button keeps its shape and takes `ink-disabled`, giving up its amber
+or its red; other disabled controls are at 45% opacity.
 
 **Touch.** Under a coarse pointer every control is at least 40 px: small
 buttons, tabs, menu rows and icon buttons grow, and switches, checkboxes and
@@ -162,7 +190,8 @@ drops its buttons once decided and takes the keyboard focus they held.
 
 The maths lives in pure, tested functions under `src/lib/`: `timeline.ts`
 (frames to pixels, clip layout, ruler tick steps, the playhead's keys),
-`waveform.ts` (peaks to an SVG path), `keys.ts`, `timecode.ts` and `color.ts`.
+`waveform.ts` (peaks to an SVG path), `keys.ts`, `timecode.ts`, `color.ts` and
+`tokens.ts` (the stylesheet's tokens, by variant).
 Time is counted in frames.
 
 ```sh
