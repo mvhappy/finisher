@@ -8,10 +8,10 @@ Surface writes through action references: `plugin.ui.act`, the shell's `plugin.u
 - Opus final check items: 2 e9c09edff, 4 b1829b57a, 1 ff04aab9e, 3 f294f2ad6; #740 ruling: APPROVALS e61b182d3, allow entries fd46f3e8a, type pins da9bdd9f4; core-types regen da6ba1545; pin test schema c7315b105.
 
 ## Next step
-Lane a's verdict on the final-check round; land per lane a (not this child).
+Land presubmit of cb0b4edb3 refused: integration merged (6852e9d3f); DETAIL_KEYS 14b297a03; #740 count test ea8b7686c; flakes #1243/#1244 quarantined. Lane a resubmits after the verification below.
 
 ## Blockers/questions
 None.
 
 ## Last verification
-da6ba1545: regen, addon, tsc, fmt, Rust tests, contracts, clippy green; gates 66/66; every plugin test file 1292 passed, 1 failed (the pin test's schema, fixed in c7315b105); red run on 0cddd3496 sources: the 5 new tests fail. Final commit: tsc, confirm/mint, gates, red run (one detached run).
+da6ba1545: gates 66/66, every plugin test file green but the pin test's schema (fixed c7315b105). Merged tree: catalogue_details, fin-core events, output-conventions, quarantine check, regen, tsc, gates (one detached run).
