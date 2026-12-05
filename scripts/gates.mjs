@@ -82,6 +82,12 @@ export const steps = [
   // Who a principal is is asked through principal-is.ts' predicates, not by reading its kind (arch D53, #309).
   ro("scripts/check-principal-kind.mjs"),
   ro("scripts/check-private-door.mjs"),
+  // The language gate (sp9 spec §11.1, O18): no literal a person reads and no joined message in the client,
+  // the desktop app and the design system; keys, arguments and catalogue files agree; every error code
+  // has its words or its line in scripts/i18n-error-ledger.json.
+  ro("scripts/check-i18n.mjs"),
+  // Layout mirrors for right-to-left languages: no physical CSS in the client and the design system (sp9 spec §11.1).
+  ro("scripts/check-logical-css.mjs"),
   // One function decides which encoder a purpose may use; encoders open only through
   // fin_codecs::open_encoder (6B-1 plan Decision 2).
   ro("scripts/check-encoder-call-sites.mjs"),
