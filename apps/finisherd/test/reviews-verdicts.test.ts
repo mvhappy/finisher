@@ -10,7 +10,7 @@ import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { b64u, canonicalEndpoint, proveMac } from "../src/auth/crypto.ts";
 import { settingsPath } from "../src/config.ts";
-import { serve, StderrLogger } from "../src/main.ts";
+import { serve, StderrLogger } from "../src/server.ts";
 import { journalReviewVerdicts, MAX_VERDICT_TX_IDS, verdictBy, verdictEntries } from "../src/reviews/verdicts.ts";
 import { entries } from "./support/agent-journal.ts";
 import { addAsset, commit, confirmed, connectProved, hello, NdjsonClient, ok, type ServerInfo, tx } from "./support/ndjson-client.ts";

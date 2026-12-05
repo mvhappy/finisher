@@ -4,7 +4,7 @@
 // passed the item's exact snapshot.
 //
 // - **No RPC reaches it.** No handler imports this module; its one caller is the session-side
-//   trigger (`agent/auto-merge.ts`, 7B Task 12) on `branchReady`, which `main.ts` subscribes,
+//   trigger (`agent/auto-merge.ts`, 7B Task 12) on `branchReady`, which `server.ts` subscribes,
 //   and the tests, which inject the verdicts and the availability through `AutoMergeDeps` (or
 //   the trigger's options), never through the environment.
 // - **Unavailable until sub-project 10:** with `AUTO_MERGE_AVAILABLE` false (the default of

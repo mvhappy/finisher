@@ -1,7 +1,7 @@
 // A job waiting in prepare on a late policy (`policy-latch.ts`) when the server closes (8I review):
 // the engine's close interrupts the wait (`cause: stopped`) and re-queues a resumable job without
 // spending its attempt, so it resumes at the next start; aborting the latch first fails it for
-// good (a prepare's failure is the job's). Hence `main.ts` aborts the latches only after the
+// good (a prepare's failure is the job's). Hence `server.ts` aborts the latches only after the
 // engine has closed.
 import { Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
@@ -53,7 +53,7 @@ describe("a prepare waiting on a late policy at close", () => {
     expect((await b.t.wait(v.id)).state).toBe("succeeded");
   });
 
-  test("the latch aborted while the engine still runs fails the job for good (the order main.ts avoids)", async () => {
+  test("the latch aborted while the engine still runs fails the job for good (the order server.ts avoids)", async () => {
     const a = await waitingEngine();
     const v = await a.t.submit("test.warm", { value: 1 });
     await until(() => a.entered() || undefined, 10_000);

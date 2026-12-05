@@ -7,7 +7,7 @@
 // Owners: `session:<id>` (revoked when the session's sandbox closes), `job:<id>` and
 // `call:<id>` (Task 12, sp8), and `static` for what every launch of a kind shares (the
 // toolchain roots, a project's folder for its container, a sign-in store): granted once,
-// never swept. `main.ts` sweeps before any listener starts with no owner live, since no
+// never swept. `server.ts` sweeps before any listener starts with no owner live, since no
 // session, job or call outlives the server that started it.
 import type { AclGrant } from "@finisher/core-types";
 import { type AclBrokerGrant, aclGrant, aclRevoke, aclSweep, sandboxContainerSid } from "@finisher/fin-node";

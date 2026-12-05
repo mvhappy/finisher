@@ -1,4 +1,4 @@
-// The "plugin-code" scenario's finisherd: `serve` from `apps/finisherd/src/main.ts`, started by
+// The "plugin-code" scenario's finisherd: `serve` from `apps/finisherd/src/server.ts`, started by
 // `run-serve.ts`' `start` (#690), with the egress broker's test hooks, which `main` never passes
 // (sp8b Task 8; `egress-test-hooks.ts` refuses them unless fin-node is its `test-hooks` build, so
 // `FIN_NODE_BINARY_DIR` must name it).
@@ -21,7 +21,7 @@ if (serverData === undefined || raw === undefined) {
 }
 const cfg = JSON.parse(raw);
 const src = (p) => pathToFileURL(join(ROOT, "apps", "finisherd", "src", p)).href;
-const { serve } = await import(src("main.ts"));
+const { serve } = await import(src("server.ts"));
 const { start } = await import(src("run-serve.ts"));
 const { egressTestHooks } = await import(src("plugins/host/egress-test-hooks.ts"));
 const origin = `https://${cfg.host}`;

@@ -13,7 +13,7 @@ import { INGEST_DEFAULTS } from "@finisher/contracts";
 import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { openControlStore } from "../src/control/db.ts";
-import { serve, type ServeOptions, StderrLogger } from "../src/main.ts";
+import { serve, type ServeOptions, StderrLogger } from "../src/server.ts";
 import type { RemoteListener } from "../src/net/remote.ts";
 import { checkSetting, readServerSettings, remoteConfigOf } from "../src/net/server-settings.ts";
 import { confirmed, connectProved, type NdjsonClient, ok, type ServerInfo } from "./support/ndjson-client.ts";

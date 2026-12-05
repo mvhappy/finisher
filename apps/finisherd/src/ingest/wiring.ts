@@ -1,4 +1,4 @@
-// Remote ingest's wiring (plan 2026-11-28-remote-ingest; Task 5): one call from `main.ts`. Makes
+// Remote ingest's wiring (plan 2026-11-28-remote-ingest; Task 5): one call from `server.ts`. Makes
 // the staging root `<server-data>/ingest/` (owner-only, never through a link), the session store
 // over control.db, the sessions' tokens (dropped with a revoked device's tickets,
 // `Tickets.onDrop`) and the `ingest.*` sessions, served to the handlers as `IngestTag`; and the
@@ -7,7 +7,7 @@
 // `placing` rows a restart cut off, and for a project's waiting rows when it opens (`opened`);
 // and the sweeper (Task 8, `sweep.ts`): at start after the finisher's restart, then every
 // `SWEEP_EVERY_MS` for the server's lifetime, and a revoked device's end (`revoke`, which
-// `main.ts` hands to the revoke path).
+// `server.ts` hands to the revoke path).
 import { stat } from "node:fs/promises";
 import { realpath } from "node:fs/promises";
 import { libraryCanonicalRoot, ingestDiscard, ingestSweepTemps, ingestFinish, ingestFinishFromTemp, ingestOpen, ingestPlacedName, ingestRemovePlaced, ingestResume, ingestWrite, probeBeneath } from "@finisher/fin-node";

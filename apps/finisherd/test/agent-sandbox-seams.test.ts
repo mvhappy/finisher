@@ -673,7 +673,7 @@ describe("the host sandbox (detection and the probe)", () => {
     }
     // The server sweeps after the ACL broker's sweep and before anything listens (no host
     // sandbox is alive then).
-    const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+    const main = readFileSync(new URL("../src/server.ts", import.meta.url), "utf8");
     const at = main.indexOf("sweepHostSandboxes(serverData");
     expect(at).toBeGreaterThan(main.indexOf("sweepAtStart(acl)"));
     expect(at).toBeLessThan(main.indexOf("new RemoteListener("));

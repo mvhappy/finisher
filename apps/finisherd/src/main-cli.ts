@@ -1,9 +1,9 @@
 // finisherd's command line (Decision 29): a console command, or `serve` with its flags, with a
-// developer plugin's permissions approved before the server starts. `main.ts` passes its `serve`.
+// developer plugin's permissions approved before the server starts. `main.ts` passes `serve` (`server.ts`).
 import { type CliArgs, parseArgs } from "./config.ts";
 import { approveDevPlugin, devRefused } from "./console/dev-plugin.ts";
 import { isServeCommand, runConsole } from "./console/main.ts";
-import type { serve as Serve } from "./main.ts";
+import type { serve as Serve } from "./server.ts";
 import { start } from "./run-serve.ts";
 
 export function main(argv: ReadonlyArray<string>, serve: typeof Serve): void {

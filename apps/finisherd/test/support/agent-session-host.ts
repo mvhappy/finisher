@@ -38,7 +38,7 @@ import type { FakeScript } from "../../src/agent/fake.ts";
 import type { AgentRuntimeParts } from "../../src/agent/wiring.ts";
 import type { AgentListener } from "../../src/agent/listener.ts";
 import { toFinError } from "../../src/errors.ts";
-import { serve, StderrLogger } from "../../src/main.ts";
+import { serve, StderrLogger } from "../../src/server.ts";
 import { open, useRegistry } from "./agent-open.ts";
 import { connectProved, type NdjsonClient, type ServerInfo } from "./ndjson-client.ts";
 import { deadline } from "./hang-guard.ts";

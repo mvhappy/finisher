@@ -60,7 +60,7 @@ const HOUR_MS = 3_600_000;
 /** How often the wall-clock budget of a running session is checked. */
 const BUDGET_CHECK_MS = 5_000;
 
-/** The runtime over the server's `AgentCore` (Task 12 builds it in `main.ts`, after the core). */
+/** The runtime over the server's `AgentCore` (Task 12 builds it in `server.ts`, after the core). */
 /** The runtime's deps: the engine's, and the rollbacks (7B Task 8, `rollback.ts`). */
 type Deps = RuntimeDeps & { readonly rollbacks?: Rollbacks };
 

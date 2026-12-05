@@ -270,7 +270,7 @@ describe("sessions on a server", () => {
     expect(done.state, JSON.stringify(done.error)).toBe("succeeded");
   }, 240_000);
 
-  test("the server's engine is wired with the session policy (main.ts): a plan session's media.render job is MODE_FORBIDS", async () => {
+  test("the server's engine is wired with the session policy (server.ts): a plan session's media.render job is MODE_FORBIDS", async () => {
     const { projectId, as } = await setUp();
     const { session: s } = await as("plan");
     const exit = await Effect.runPromiseExit(server.jobEngine!.submit({ kind: "agent", id: s.id }, { kind: MEDIA_RENDER, params: {}, project: projectId }));

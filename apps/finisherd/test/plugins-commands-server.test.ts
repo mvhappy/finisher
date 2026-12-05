@@ -1,4 +1,4 @@
-// Plugin commands through a whole server in this process (sp8b Task 9 review): `main.ts`'s
+// Plugin commands through a whole server in this process (sp8b Task 9 review): `server.ts`'s
 // `serve`, so the real `HandlersLive`, `PluginCommandsTag`, plugin host, job engine, chain and
 // agent runtime. The test-only probe (`fixtures/plugins/probe`) is installed and enabled by
 // writing its rows into the running server's `control.db` (the registry reads them on each

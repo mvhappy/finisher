@@ -14,7 +14,7 @@ import type { JobEngine } from "../../src/jobs/api.ts";
 import type { JobEngineOptions } from "../../src/jobs/layer.ts";
 import { quiesce } from "../../src/agent/exit-guard.ts";
 import { resetPathWorker } from "../../src/agent/path-worker.ts";
-import { serve, StderrLogger } from "../../src/main.ts";
+import { serve, StderrLogger } from "../../src/server.ts";
 import { useRegistry } from "./agent-open.ts";
 import { connectProved, type Exit, hello, NdjsonClient, ok, type ServerInfo } from "./ndjson-client.ts";
 
@@ -77,7 +77,7 @@ export class AgentServer {
   agentOptions: AgentServeOptions;
   /** The job engine's options (7G Task 13: `register` reads the server's kind table). */
   jobOptions: JobEngineOptions | undefined;
-  /** The server's own job engine, as `main.ts` built and wired it (7G Task 13 review). */
+  /** The server's own job engine, as `server.ts` built and wired it (7G Task 13 review). */
   jobEngine: JobEngine | undefined;
 
   constructor(serverData: string, agentOptions: AgentServeOptions = {}) {
@@ -87,7 +87,7 @@ export class AgentServer {
     this.agentOptions = { timers: false, fetch: loopbackFetch, loginPath: async () => undefined, ...agentOptions };
   }
 
-  /** The runtime, admin and adapters `main.ts` built (7A Task 12). */
+  /** The runtime, admin and adapters `server.ts` built (7A Task 12). */
   get agents(): AgentRuntimeParts {
     return this.#running!.agents;
   }

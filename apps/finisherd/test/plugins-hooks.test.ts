@@ -1,5 +1,5 @@
 // Plugin hook handlers in the hook engine (7F plan Task 10, Decisions 19, 20; replaces the 8B
-// plan's Task 17 finisherd half). A real server (`main.ts`'s `serve`: the plugin host, the job
+// plan's Task 17 finisherd half). A real server (`server.ts`'s `serve`: the plugin host, the job
 // engine, the chain, the agent runtime), the 8B test probe (`fixtures/plugins/probe`) installed
 // by writing its rows into the running server's `control.db`, with a `hooks.json` that says what
 // each handler answers and where it logs. Agent sessions run on the scripted `fake` harness
