@@ -177,7 +177,10 @@ pub(crate) fn open_decoder(
         AudioConfig::Record(_) => return Err(needs_config(info.codec)),
     };
     parse_asc(&asc).ok_or_else(corrupt)?;
-    Ok(Box::new(ToolboxDecoder::open(&asc)?))
+    // On a thread of its own, so the decode is the same from every caller (#1114).
+    let decoder =
+        super::toolbox_thread::OnThread::open(BACKEND, move || ToolboxDecoder::open(&asc))?;
+    Ok(Box::new(decoder))
 }
 
 struct ToolboxDecoder {

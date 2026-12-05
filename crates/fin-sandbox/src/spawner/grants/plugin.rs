@@ -3,9 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-use fin_jobhost::spawner::SpawnRequest;
+use fin_jobhost::spawner::{Role, SpawnRequest};
 use fin_jobs::FileMode;
 
+use super::helper::{JobFile, helper_job_dir, job_file};
 use super::{MODELS_DIR, covered, env, is_plugin_data, is_render_node, refuse, tmp};
 use crate::inputs::{PluginData, PluginInput};
 use crate::policy::{DeviceAccess, DeviceRule, under};
@@ -21,7 +22,10 @@ pub const PACKAGE_ENV: &str = "FIN_PLUGIN_PACKAGE";
 /// at most one plugin data directory (one of [`PLUGIN_DATA_ROOTS`], read or read-write).
 /// `system` is the profile's own system read roots ([`crate::data::plugin_system_resolved`],
 /// passed in so the mapping stays pure): finisherd grants no system library (plan 7C Task 16,
-/// decision A); the request's other `read` grants outside server data are added to it.
+/// decision A); the request's other `read` grants outside server data are added to it. A
+/// helper's (`cwd` `<job>/helpers/<id>`) grants of its job's files are mapped one by one as the
+/// worker profile maps them ([`job_file`]: a codec helper reads its request ring, writes its
+/// reply ring and reads its source) into `jobRead` and `jobWrite`.
 pub fn plugin_input(
     req: &SpawnRequest,
     server_data: &Path,
@@ -44,9 +48,23 @@ pub fn plugin_input(
     let mut system = system.to_vec();
     let mut gpu = Vec::new();
     let mut plugin_data = None;
+    let (mut job_read, mut job_write, mut job_dir) = (Vec::new(), Vec::new(), None);
     let package = env(req, PACKAGE_ENV).map(PathBuf::from);
     for g in &req.grants {
         if g.path == tmp || covered(call_dir, g) {
+            continue;
+        }
+        if let Role::Helper { kind, id } = &req.role
+            && g.path.starts_with(&jobs)
+        {
+            let dir = match &job_dir {
+                Some(d) => d,
+                None => job_dir.insert(helper_job_dir(call_dir, id, server_data)?),
+            };
+            match job_file(dir, *kind, id, g)? {
+                JobFile::Read => job_read.push(g.path.clone()),
+                JobFile::Write => job_write.push(g.path.clone()),
+            }
             continue;
         }
         // A `@dev` row's folder (outside the store): only where the request names it. The
@@ -119,6 +137,8 @@ pub fn plugin_input(
         onnx_runtime: None,
         models,
         call_dir: call_dir.clone(),
+        job_read,
+        job_write,
         tmp,
         plugin_data,
         gpu,

@@ -138,12 +138,17 @@ export const MappedFileSchema = Schema.Struct({
 });
 export type MappedFile = typeof MappedFileSchema.Type;
 
-/** A helper process started beside the job's worker (spec §6.4). `files` names the mapped files it sees. */
+/**
+ * A helper process started beside the job's worker (spec §6.4). `files` names the mapped files it
+ * sees; `read` names those of them it gets read-only whatever their mapped mode: a codec helper's
+ * request ring, which the worker alone writes (plan 8H Task 28; one writer per ring).
+ */
 export const HelperSpecSchema = Schema.Struct({
   kind: Schema.Literals(["codec", "plugin"]),
   id: Schema.String,
   profile: Schema.Literals(["worker", "plugin"]),
   files: Schema.Array(Schema.String),
+  read: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type HelperSpec = typeof HelperSpecSchema.Type;
 

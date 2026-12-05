@@ -82,6 +82,7 @@ mod backends;
 mod bound;
 mod caps;
 mod captions_src;
+mod codec_plugin;
 mod diag;
 mod encode_pipeline;
 mod encoder_quality;

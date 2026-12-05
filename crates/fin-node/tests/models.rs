@@ -447,6 +447,8 @@ fn no_grant_writes_model_dir() {
         onnx_runtime: None,
         models: grants.iter().map(|g| g.path.clone()).collect(),
         call_dir: tmp.join("call"),
+        job_read: vec![],
+        job_write: vec![],
         tmp: tmp.join("ptmp"),
         plugin_data: None,
         gpu: Vec::new(),

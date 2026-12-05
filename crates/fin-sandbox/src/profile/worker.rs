@@ -73,6 +73,7 @@ pub fn worker_on(os: Os, i: &WorkerInput) -> Result<SandboxPolicy, PolicyError> 
     let mut read: Vec<PathBuf> = i.caches.clone();
     let mut write = vec![i.tmp.clone()];
     let mut files = Vec::new();
+    let mut one_link = Vec::new();
     match &i.scope {
         WorkerScope::Cold { job_dir, sources } => {
             path("scope.jobDir", job_dir)?;
@@ -134,19 +135,46 @@ pub fn worker_on(os: Os, i: &WorkerInput) -> Result<SandboxPolicy, PolicyError> 
             }
             exactly("tmp", &i.tmp, &helper_dir.join("tmp"))?;
             // Each file strictly inside `in/` (read) or `out/` (write); `..` is refused as a
-            // path component by `path`.
+            // path component by `path`. One read in `out/`: a codec helper's own request ring,
+            // which the worker writes (`HelperKind::worker_ring`; the mapper grants it to a
+            // codec helper only).
+            let ring = helper_dir
+                .file_name()
+                .and_then(|id| id.to_str())
+                .and_then(|id| fin_jobs::HelperKind::Codec.worker_ring(id))
+                .map(|n| n.split('/').fold(job_dir.clone(), |p, s| p.join(s)));
             for (field, list, dir) in [
                 ("scope.read", files_read, "in"),
                 ("scope.write", files_write, "out"),
             ] {
                 let dir = job_dir.join(dir);
-                list.iter().try_for_each(|f| inside(field, f, &dir))?;
+                list.iter()
+                    .filter(|f| field != "scope.read" || ring.as_ref() != Some(*f))
+                    .try_for_each(|f| inside(field, f, &dir))?;
+            }
+            // No request ring is ever a helper's to write (one writer: the worker).
+            let out = job_dir.join("out");
+            if let Some(f) = files_write.iter().find(|f| {
+                f.strip_prefix(&out)
+                    .ok()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| {
+                        fin_jobs::HelperKind::worker_ring_owner(&format!("out/{n}")).is_some()
+                    })
+            }) {
+                return Err(PolicyError::input(
+                    "scope.write",
+                    format!("{} is a codec request ring (the worker's)", f.display()),
+                ));
             }
             read.extend(files_read.iter().cloned());
             write.extend(files_write.iter().cloned());
             // One regular file per rule, never a directory beneath (Landlock's file rule,
             // Seatbelt's `literal`).
             files.extend(files_read.iter().chain(files_write).cloned());
+            // Its files in `out/` (the rings among them) have one link each: a written file
+            // that is another name of the request ring would let it write that ring.
+            one_link.extend(files.iter().filter(|f| f.starts_with(&out)).cloned());
         }
     }
 
@@ -155,7 +183,7 @@ pub fn worker_on(os: Os, i: &WorkerInput) -> Result<SandboxPolicy, PolicyError> 
         write,
         read: ReadPolicy::Only(read),
         files,
-        one_link: vec![],
+        one_link,
         protect: vec![],
         deny_read: deny,
         unix_sockets: vec![],

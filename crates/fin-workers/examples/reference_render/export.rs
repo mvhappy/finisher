@@ -2,8 +2,9 @@
 //! `render` scenario's oracle, 6E plan Task 18; the suite's rule is `tests/media_render_t5.rs`).
 //!
 //! Every frame of the export is decoded with dav1d (the software decoders; an H.264 export,
-//! which none of ours reads, with this machine's platform decoders: 6E Tasks 20–21) and compared with
-//! the CPU reference render of the same plan (`eval_frame` at the range's frame time), fed the
+//! which none of ours reads, with this machine's platform decoders: 6E Tasks 20–21; every
+//! stream with this machine's under `--decoders platform`, [`crate::decoders`]) and compared
+//! with the CPU reference render of the same plan (`eval_frame` at the range's frame time), fed the
 //! originals' frames (the nearest frame by `frame_at`, a `frameBlend: blend` clip's pair by
 //! `frame_pair_at` inside the clip's source range) and placed in the template's frame by
 //! `letterbox::frame_nv12`. Per frame: PSNR over Y, U and V pooled and SSIM over Y (as the
@@ -13,16 +14,15 @@
 //! With `--audio-out` the decoded audio's left channel is written there as little-endian `f32`
 //! (the beep detector's input). The ids, the flashes and the beeps are judged by the scenario.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::path::Path;
 
 use fin_codecs::audio::{AudioLimits, AudioReader};
-use fin_codecs::{DecodedFrame, FrameReader, ProbeResult};
+use fin_codecs::{DecodedFrame, FrameReader};
 use fin_compositor::{
     FramePair, LayerIssue, Nv12Frame, Picture, PictureProvider, SourceFrame, letterbox, reference,
 };
-use fin_container::Limits;
 use fin_core::eval::{Layer, eval_frame};
 use fin_media::export::fit::{fit_inside, output_size};
 use fin_media::jobs::{
@@ -34,6 +34,7 @@ use fin_media::testing::sync::mean_luma;
 use fin_media::{PixelFormat, Size, VideoTrackInfo, frame_at, frame_pair_at};
 use serde_json::{Value, json};
 
+use crate::decoders::Decoders;
 use crate::{fail, issue, read_json};
 
 /// The originals by asset, each read by its own `FrameReader`; a pair's frames are copied out.
@@ -41,7 +42,10 @@ struct Originals<'a> {
     manifest: &'a RenderManifest,
     /// The job directory's binding (`in/inputs.local.json`): where each input is here.
     binding: &'a InputBinding,
+    decoders: Decoders,
     readers: HashMap<String, FrameReader<File>>,
+    /// The decoder that opened each asset's original.
+    opened: BTreeMap<String, &'static str>,
     held: [Option<DecodedFrame>; 2],
 }
 
@@ -60,23 +64,26 @@ impl Originals<'_> {
                     json!({ "asset": asset, "io": e.to_string() }),
                 )
             })?;
-            let reader = FrameReader::open(file, &Limits::default(), &ProbeResult::software_only())
+            let reader = (self.decoders)
+                .original(file, &format!("asset {asset}"))
                 .map_err(|e| issue(&e.code, json!({ "asset": asset })))?;
+            self.opened.insert(asset.to_owned(), reader.backend().0);
             self.readers.insert(asset.to_owned(), reader);
         }
         Ok(self.readers.get_mut(asset).expect("just inserted"))
     }
 }
 
-/// `f` as the stream `video` describes it (the container's tags, then spec §10.1's rule).
+/// `f` as the stream `video` describes it ([`crate::decoders::colour_of`]).
 fn source<'f>(f: &'f DecodedFrame, video: &VideoTrackInfo) -> Picture<'f> {
+    let (colour, hdr) = crate::decoders::colour_of(f, video);
     Picture::Yuv(SourceFrame {
         format: f.format,
         size: f.size,
         planes: [&f.planes[0].data, &f.planes[1].data, &f.planes[2].data],
         strides: [f.planes[0].stride, f.planes[1].stride, f.planes[2].stride],
-        colour: video.colour.resolve_defaults(f.size.height),
-        hdr: video.hdr,
+        colour,
+        hdr,
         rotation: video.rotation,
         pixel_aspect: video.pixel_aspect,
         display: None,
@@ -187,8 +194,9 @@ fn write_audio(export: &Path, path: &Path) -> usize {
     n
 }
 
-/// Prints `{"export": {size, frames: [{n, psnr, ssim, meanY, id, idTurned}], samples?, skipped}}`.
-pub fn run(dir: &Path, export: &Path, audio_out: Option<&Path>) {
+/// Prints `{"export": {size, frames: [{n, psnr, ssim, meanY, id, idTurned}], samples?, skipped,
+/// decoders: {export, originals: {<asset>: <backend>}}}}`.
+pub fn run(dir: &Path, export: &Path, audio_out: Option<&Path>, decoders: Decoders) {
     let params: RenderParams = read_json(&dir.join("in/params.json"));
     let snapshot: JobSnapshot = read_json(&dir.join("in/snapshot.json"));
     let manifest: RenderManifest = read_json(&dir.join("in/manifest.json"));
@@ -206,19 +214,12 @@ pub fn run(dir: &Path, export: &Path, audio_out: Option<&Path>) {
     let mut src = Originals {
         manifest: &manifest,
         binding: &binding,
+        decoders,
         readers: HashMap::new(),
+        opened: BTreeMap::new(),
         held: [None, None],
     };
-    let open = |caps: &ProbeResult| {
-        let file =
-            File::open(export).unwrap_or_else(|e| fail(&format!("{}: {e}", export.display())));
-        FrameReader::open(file, &Limits::default(), caps)
-    };
-    let mut decoded = match open(&ProbeResult::software_only()) {
-        Err(e) if e.code == "CODEC_UNAVAILABLE" => open(&fin_codecs::probe::backends()),
-        other => other,
-    }
-    .unwrap_or_else(|e| fail(&format!("{}: {}", export.display(), e.code)));
+    let mut decoded = decoders.export(export);
     let n = decoded.table().len();
     let mut frames = Vec::with_capacity(n);
     let mut skipped: Vec<Value> = Vec::new();
@@ -262,6 +263,7 @@ pub fn run(dir: &Path, export: &Path, audio_out: Option<&Path>) {
         "rangeFrames": range.frames,
         "frames": frames,
         "skipped": skipped,
+        "decoders": { "export": decoded.backend().0, "originals": src.opened },
     });
     if let Some(path) = audio_out {
         doc["samples"] = json!(write_audio(export, path));

@@ -30,6 +30,7 @@ import { dirname, join } from "node:path";
 import { sandboxProtectSecret } from "@finisher/fin-node";
 import { Context } from "effect";
 import { ensurePrivateDir, ServerStartError } from "../config.ts";
+import { renameOverSync } from "../fs-replace.ts";
 import { b64u, KEY_BYTES } from "./crypto.ts";
 
 export interface Keys {
@@ -60,12 +61,6 @@ export function readKeyFile(path: string): Buffer {
     throw new ServerStartError("KEY_FILE_INVALID", `${path} is not a key file (base64url of ${KEY_BYTES} bytes)`, { path });
   }
   return key;
-}
-
-const RETRYABLE = new Set(["EPERM", "EBUSY", "EACCES"]);
-
-function sleepSync(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
 /** The `node:fs` calls a key write makes (tests inject a recording one). */
@@ -133,18 +128,11 @@ export function writePrivateFile(path: string, text: string, platform: NodeJS.Pl
   }
   io.closeSync(fd);
   if (platform !== "win32") io.chmodSync(tmp, 0o600);
-  for (let attempt = 0; ; attempt++) {
-    try {
-      io.renameSync(tmp, path);
-      break;
-    } catch (e) {
-      const code = (e as { code?: unknown }).code;
-      if (platform !== "win32" || typeof code !== "string" || !RETRYABLE.has(code) || attempt >= 20) {
-        io.rmSync(tmp, { force: true });
-        throw e;
-      }
-      sleepSync(25);
-    }
+  try {
+    renameOverSync(tmp, path, platform, io.renameSync);
+  } catch (e) {
+    io.rmSync(tmp, { force: true });
+    throw e;
   }
   if (platform === "win32") return;
   const dir = io.openSync(dirname(path), "r");
