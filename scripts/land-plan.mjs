@@ -22,6 +22,10 @@
 //   every crate and package. docs/ and the rest select nothing unless something names them.
 // - TypeScript: a file in a pnpm package selects it and its dependents; the root package.json,
 //   lockfile, workspace file, vitest config and root tsconfig select every package.
+// - Client: the packages the client vitest projects test (CLIENT_TEST_DIRS) need no build. A range
+//   that selects only those plans one vitest step on the two client projects, with no cargo or addon
+//   step; with any other package selected the one vitest step runs them too. The client projects'
+//   own files (CLIENT_TEST_FILES) select every client package.
 // - Between them: the crates whose builds the TypeScript tests load or run select those packages
 //   (RUST_TO_TS); finisherd or a package it builds on selects `fin`, whose online tests start
 //   that finisherd from source on the fin-node addon. @finisher/preview selected (or fin-wasm, or
@@ -93,6 +97,14 @@ export const CLIENT_GATE_FILES = new Set([
 ]);
 /** The scripts the client gates start (land-client-gates.mjs and what it runs). */
 export const CLIENT_GATE_ENTRIES = ["land-client-gates", "check-client-gates", "build-skew-client", "build-skew-next", "fetch-electron-ffmpeg", "build-preview", "build-wasm"].map((n) => `scripts/${n}.mjs`);
+/**
+ * The packages the client vitest projects test (client.vitest.config.ts's CLIENT_ROOTS): their tests
+ * start no server and load no cargo-built binary, so a range that selects only these builds nothing.
+ */
+export const CLIENT_TEST_DIRS = ["packages/ui", "packages/i18n", "packages/client-core", "apps/client", "apps/desktop"];
+export const CLIENT_PROJECTS = ["client", "client-dom"];
+/** The client projects' own files: a change runs every client package's tests (and the gate tests that prove the settings). */
+export const CLIENT_TEST_FILES = new Set(["client.vitest.config.ts", "scripts/client-test/dom-setup.ts"]);
 /** The plugin tooling, tested as one cargo call (one feature resolution) and two conformance runs. */
 export const PLUGIN_CRATES = ["fin-plugin-test", "fin-plugin-cli", "example-rust-tools", "fin-plugin-sdk"];
 export const PLUGIN_TS_DIR = "examples/plugins/ts-tools/";
@@ -243,9 +255,13 @@ export function select({ changed, crates, packages, refs = [], patched = {}, sub
       allTs = true;
       why.push(`${f}: every package`);
     }
+    if (CLIENT_TEST_FILES.has(f)) {
+      for (const pkg of packages) if (CLIENT_TEST_DIRS.includes(pkg.dir)) ts.add(pkg.name);
+      why.push(`${f}: every client package`);
+    }
     if (WASM_FILES.has(f)) flags.wasm = true;
     if (CLIENT_GATE_FILES.has(f)) flags.clientGates = true;
-    if (GATE_TEST_DIRS.some((d) => under(f, d)) || TS_GLOBAL_FILES.has(f)) flags.gateTests = true;
+    if (GATE_TEST_DIRS.some((d) => under(f, d)) || TS_GLOBAL_FILES.has(f) || CLIENT_TEST_FILES.has(f)) flags.gateTests = true;
     if (under(f, PLUGIN_TS_DIR)) {
       flags.plugins = true;
       ts.add(PLUGIN_TS_PACKAGE);
@@ -350,7 +366,9 @@ export function steps(sel, { crates, packages, changed = [], typed = [] }, { sco
   const picked = new Set(sel.crates);
   const defaults = crates.filter((c) => c.isDefault && !UNTESTED.has(c.name)).map((c) => c.name);
   const defaultPicked = defaults.filter((n) => picked.has(n));
-  const tsTests = sel.packages.length > 0;
+  // The tests that load the cargo-built addon and binaries: of every selected package but the client ones.
+  const tsTests = packages.some((p) => sel.packages.includes(p.name) && !CLIENT_TEST_DIRS.includes(p.dir));
+  const clientOnly = !tsTests && sel.packages.length > 0;
   add("golden-schema", "node scripts/check-golden-schema.mjs");
   // The gate tests read the browser build (build-wasm.test.mjs): after a fresh one when this plan
   // builds it, else against none (they skip), never a build an earlier landing left behind.
@@ -402,8 +420,10 @@ export function steps(sel, { crates, packages, changed = [], typed = [] }, { sco
   if (defaultPicked.length > 0) {
     add("rust tests", `${RUST_ENV} node scripts/land-rust-tests.mjs run ${defaultPicked.join(" ")}`, "tests", `${RUST_ENV} node scripts/land-rust-tests.mjs rerun`);
   }
+  const dirs = sel.allPackages ? "" : ` ${vitestDirs(sel, packages).join(" ")}`;
+  // Only client packages: their two projects, which build nothing and need none of the builds above.
+  if (clientOnly) add("vitest", `${VITEST_RUN}${CLIENT_PROJECTS.map((n) => ` --project ${n}`).join("")}${dirs}`, "tests", 'node scripts/land-vitest.mjs rerun "$LAND_VITEST_JSON"');
   if (tsTests) {
-    const dirs = sel.allPackages ? "" : ` ${vitestDirs(sel, packages).join(" ")}`;
     const env = `${sel.wasm ? "FIN_REQUIRE_WASM=1 " : ""}FIN_REQUIRE_SERVER=1 FIN_FONT_CACHE="$FIN_LAND_FONT_CACHE" FIN_REQUIRE_FONTS=1 `;
     // The JSON report beside the default output names the failed files for the rerun.
     add("vitest", `${env}${VITEST_RUN}${dirs}`, "tests", `${env}node scripts/land-vitest.mjs rerun "$LAND_VITEST_JSON"`);
