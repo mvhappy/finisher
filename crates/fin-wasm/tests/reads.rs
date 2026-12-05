@@ -441,22 +441,31 @@ fn resync_reports_all() {
 
 #[test]
 fn changes_past_the_cap_report_all() {
+    // One item more than a take holds. A link is a field of each item it joins, so one op
+    // changes as many items as it lists.
     let mut server = Server::with_items(CHANGES_MAX + 1);
     let (mut s, mut m) = server.session();
-    // One record that trims every item: more ids than a take holds.
-    let every = (1..=CHANGES_MAX + 1).map(|i| trim(&format!("c{i}"), -1, TrimMode::Overwrite));
-    let c = server.commit(every.collect());
-    apply(&mut s, &c);
-    assert!(m.follow(&mut s).all);
-    // One fewer is named id by id.
-    let most = (1..=CHANGES_MAX).map(|i| trim(&format!("c{i}"), -1, TrimMode::Overwrite));
-    let c = server.commit(most.collect());
+    // As many ids as a take holds are named id by id.
+    let most: Vec<String> = (1..=CHANGES_MAX).map(|i| format!("c{i}")).collect();
+    let link = json!({ "op": "item.link", "id": "$g", "items": most });
+    let c = server.commit(ops(json!([link])));
     apply(&mut s, &c);
     let changes = m.follow(&mut s);
     assert_eq!(
         (changes.all, changes.changed.item.len()),
         (false, CHANGES_MAX)
     );
+    // One more is past it: the link dissolved, and the last item trimmed.
+    let unlink = json!({ "op": "item.unlink", "group": c.bindings["$g"] });
+    let mut both = ops(json!([unlink]));
+    both.push(trim(
+        &format!("c{}", CHANGES_MAX + 1),
+        -1,
+        TrimMode::Overwrite,
+    ));
+    let c = server.commit(both);
+    apply(&mut s, &c);
+    assert!(m.follow(&mut s).all);
 }
 
 #[test]
