@@ -9,10 +9,11 @@
 - The 5 dead land runs all had test/jobs/* files running at death (jobs/kill.test.ts SIGKILLs a non-detached node engine child: fits the first event).
 - Also ruled out: fin-sandbox reaper (launcher process, not node), jobhost spawn/pre-exec and watchdog client, every `process.kill` in apps/packages tests (none negative or computed to 0).
 - Detectors (git-ignored archive/p3b-1107: LD_PRELOAD killshim.c + kill-guard.mjs via NODE_OPTIONS --import) refuse and log kill(0|-1|-own pgrp). 3 full vitest runs under them on the second build host: no group kill (kill.log never written). The 3 plugin-sdk failures there come from the --import under node's permission model (an artifact).
-- Now looping 15x the correlated subset (test/jobs, agent-path-rules*, agent-path-worker*, diagnostics, sandbox-login-path) under the detectors there.
+- 15 loops of the correlated subset (test/jobs, agent-path-rules*, agent-path-worker*, diagnostics, sandbox-login-path) under the detectors: no group kill either.
+- Fixed in the branch (fdaff52e5): processGone rethrew ESRCH from the stat read, flaking jobs/kill.test.ts (1 in 15). Verification on the second build host is running.
 
 ## Next step
-1. Read the loop's kill.log (if empty: consider a vitest setupFile guard so the land check itself names the culprit); write a test reproducing the culprit; fix; Opus review (sandbox kill paths); land --task 1107.
+1. Orch decides (asked, #833 c23320): land a vitest setupFiles guard on process.kill (own-group kills throw with stack + test) with the processGone fix under --task 1107, keeping #1107 open; then write a test reproducing the culprit; fix; Opus review (sandbox kill paths); land --task 1107.
 2. Remove the p3b-1107-runs worktree and its target dir afterwards.
 
 ## Blockers / questions
