@@ -101,14 +101,19 @@ a finding; each code has its way out:
   component's prop that is not named for text (`variant="primary"`), `data-*`, a table of keys
   under a name that is not text (`labelKey`). A product's own name passes alone.
 - `I18N_JOINED`: pass the value to the message as an argument; beside a node (`{icon}`), give
-  the message an element of its own, `<span>{t("<key>")}</span>`.
+  the message an element of its own, `<span>{t("<key>")}</span>`. Any function called `t` or
+  `tPlugin` is read as the message call, so `curve.t(x) + 1` is refused too: one that is not the
+  message call takes another name.
 - `I18N_KEY_MISSING`, `I18N_NO_DESCRIPTION`: add the entry, with its description, and `pnpm regen`.
 - `I18N_ARGUMENTS`: give the message exactly the arguments it names.
 - `I18N_KEY_UNUSED`: delete the key, or write it whole as a string in product source.
 - `I18N_BAD_LOCALE`, `I18N_BAD_MESSAGE`, `I18N_UNKNOWN_KEY`, `I18N_BAD_CATALOGUE`: fix the file
   under `messages/` as the finding says.
 - `I18N_ERROR_UNWORDED`: add the new code to `scripts/i18n-error-ledger.json` at the line named,
-  or write its words. `I18N_ERROR_LEDGER`: delete the line named.
+  or write its words. `I18N_ERROR_LEDGER`: the ledger names the codes without words, sorted, each
+  once, and nothing else. Delete the line where the finding says so (a code that has its words
+  now, or is no code of the error list); for a code out of order or a file that is not
+  `{ "codes": [...] }`, `node scripts/check-i18n.mjs --write-ledger` writes the file again.
 - `I18N_ERROR_KEY`: an error's keys are `error.<CODE>.message` and `error.<CODE>.fix`, both, and
   `error.<CODE>.reason.<reason>` for each reason the code gives. They are looked up by the code
   while running, so no source names them, and `<CODE>` is a code of `packages/contracts/errors.json`.
@@ -117,7 +122,11 @@ a finding; each code has its way out:
   side is meant in both directions, say so: `ltr:left-0 rtl:left-0`, or a `[dir="rtl"]` or
   `:dir(rtl)` rule in a stylesheet. A string that only looks like a class takes another name.
   A position measured in pixels of the viewport or of a video frame does not mirror: write it at
-  the call, `style={physicalStyle({ left: x, top: y })}` (`@finisher/ui`); never for layout.
+  the call, `style={physicalStyle({ left: x, top: y })}` (`@finisher/ui`); never for layout, and
+  a side written as a value there (`textAlign: "left"`, a `float`) is still refused. An object
+  given to any other function in a style is read as a style, written at the call or named from a
+  `const` of the file: give a function that makes a style what was measured (`toStyle(rect)`),
+  not an object that names sides.
 
 ## Tests
 
