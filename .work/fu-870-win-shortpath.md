@@ -14,11 +14,12 @@ Land #870 (Windows media worker in the AppContainer cannot open its job's files;
 - Land: try 9 green, then the runner rejected it (plugin conformance, fin-plugin-test --lib;
   not reproducible on t3code: 78/78 x3 + the exact 4-package command x2). Merged integration
   (bb3df89e6), quarantined threads reader_never_waits_for_writer (#1245, mine, fix <48 h).
-  Try 10: unit l3-land-870j (log ~/.cache/l3-land-870j.log), LAND_CHECK_TIMEOUT=4h.
+  Try 10 green, rejected (flaky-quarantine.json conflict, union). Try 11: unit l3-land-870k
+  (log ~/.cache/l3-land-870k.log), LAND_CHECK_TIMEOUT=4h.
 - Child threads: none running (the Codex review child finished). Filed #1111 (gc flake).
 
 ## Next step
-1. Wait for l3-land-870j to end (`systemctl --user is-active l3-land-870j`); don't move the branch
+1. Wait for l3-land-870k to end (`systemctl --user is-active l3-land-870k`); don't move the branch
    meanwhile. If red on a test outside this diff that passes alone: merge origin/sp4c-edit-breadth, resubmit
    (`land submit --lane l3 --task 870`, in a detached unit: it outlives a 30-min tool limit).
 2. On "landed": `gt issue close 870` citing the merge commit; `lane-msg send orch ... --from l3`
