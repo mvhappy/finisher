@@ -19,15 +19,33 @@ function isImportMeta(node, name) {
   return (at?.type === "MemberExpression" || at?.type === "OptionalMemberExpression") && at.object.type === "MetaProperty" && at.object.meta.name === "import" && nameOf(at.property, at.computed) === name;
 }
 
-/** A module named by a call's first argument: its name, or `start` when it is an expression. */
-function named(arg) {
-  const source = textOf(unwrap(arg));
-  return source === undefined ? { start: fixedStart(arg) } : { source };
+/** Every fixed text in a module named by an expression: its string literals and its templates' texts. */
+function fixedParts(node) {
+  const parts = [];
+  walk(node, (at) => {
+    if (at.type === "StringLiteral") parts.push(at.value);
+    else if (at.type === "TemplateElement") parts.push(at.value.cooked ?? at.value.raw);
+  });
+  return parts;
 }
 
 /**
- * The modules `ast` names, in source order: `{ source, line, form, erased }`, or `{ start, … }`
- * for one named by an expression. `erased` is true for what TypeScript removes whole under
+ * A module named by a call's first argument: its name, or when it is an expression its fixed
+ * `start` and whether it `climbs`: a fixed text after the start holds `..`, so a name that
+ * starts inside a folder need not end there.
+ */
+function named(arg) {
+  const source = textOf(unwrap(arg));
+  if (source !== undefined) return { source };
+  const start = fixedStart(arg);
+  const parts = fixedParts(arg);
+  const later = parts.toSpliced(parts.indexOf(start), parts.includes(start) ? 1 : 0);
+  return { start, climbs: later.some((part) => part.includes("..")) };
+}
+
+/**
+ * The modules `ast` names, in source order: `{ source, line, form, erased }`, or
+ * `{ start, climbs, … }` for one named by an expression. `erased` is true for what TypeScript removes whole under
  * `verbatimModuleSyntax`: an `import type` or `export type` statement and an `import("x")` type.
  * `import { type X } from "x"` is not erased: the statement stays and loads `x`.
  * Two forms are a bundler's, not the language's, and load a file all the same:

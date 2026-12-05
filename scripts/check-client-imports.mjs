@@ -18,7 +18,8 @@
 //   would reach another package's files around its exports. A glob from the bundler's root
 //   (`/src/**`) is one: write it relative to the file.
 // - CLIENT_IMPORT_COMPUTED: a module named by an expression, unless its fixed start is a relative
-//   path that stays inside the package (a catalogue loaded by locale).
+//   path that stays inside the package (a catalogue loaded by locale) and no fixed text after
+//   it holds `..`, which could climb back out.
 // There is no comment that silences a finding.
 // Limits: what a bundler alias, a package.json `imports` entry or a tsconfig `paths` entry maps a
 // name to is not read, and what another package imports is its own (the built page's module list
@@ -55,8 +56,8 @@ const isPath = (source) => source.startsWith(".") || source.startsWith("/") || s
 const inside = (home, path, to) => to.startsWith(".") && `${posix.normalize(posix.join(posix.dirname(path), to))}/`.startsWith(home);
 
 /** The rule a named module breaks in the file `path` of the package `home`, if any. */
-function ruleOf(home, path, { source: written, start }, allowed) {
-  if (written === undefined) return inside(home, path, start) ? undefined : "CLIENT_IMPORT_COMPUTED";
+function ruleOf(home, path, { source: written, start, climbs }, allowed) {
+  if (written === undefined) return inside(home, path, start) && !climbs ? undefined : "CLIENT_IMPORT_COMPUTED";
   // A bundler's query (`?worker`, `?raw`, `?url`) says how to load the module, not which one.
   const source = written.replace(/[?#].*$/s, "");
   if (isEffect(source)) return "CLIENT_IMPORT_EFFECT";
@@ -75,7 +76,7 @@ const instead = (page) => ({
     `the client imports the contracts' page exports only: ${page.join(", ") || "(none in this tree)"}.` +
     " What is missing there is added to the page entry (packages/contracts/scripts/generate-page.mjs, or a file under packages/contracts/src/page/), never imported around it.",
   CLIENT_IMPORT_ESCAPES: "import another package by its name and one of its exports; a path into its files skips what the package chose to export.",
-  CLIENT_IMPORT_COMPUTED: "name the module with a literal; a computed name must begin with a relative path that stays inside the package (`./messages/${locale}.json`).",
+  CLIENT_IMPORT_COMPUTED: "name the module with a literal; a computed name must begin with a relative path that stays inside the package and hold no `..` after it (`./messages/${locale}.json`).",
 });
 
 /** The gate's lines for the tree at `root`: one per finding, then what to import instead, once per rule. */

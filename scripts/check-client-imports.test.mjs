@@ -176,6 +176,20 @@ test("a module named by a computed text is refused unless its fixed start keeps 
   );
 });
 
+test("a computed text that starts inside the package and then climbs out is refused: a later fixed part holds `..`", () => {
+  assert.deepEqual(
+    inFile(
+      'const one = () => import("./" + "../../../packages/contracts/src/index.ts");',
+      'const two = () => import(`./${".."}/../../packages/contracts/src/index.ts`);',
+      "const three = (name) => import(`./messages/${name}/../../../../packages/contracts/src/index.ts`);",
+      'const four = (name) => require("./a/" + name + "/..");',
+      // The start may climb where that stays inside the package, and a later part may hold dots that climb nowhere.
+      "const five = (name) => import(`../assets/${name}.v2.json`);",
+    ),
+    [1, 2, 3].map((line) => `${line}: CLIENT_IMPORT_COMPUTED: a module named by an expression (import())`).concat("4: CLIENT_IMPORT_COMPUTED: a module named by an expression (require)"),
+  );
+});
+
 test("a file that does not parse is a finding, not a pass", () => {
   const found = inFile("import { Schema } from 'effect';", "const broken = ;");
   assert.equal(found.length, 1);
