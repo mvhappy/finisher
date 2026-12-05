@@ -142,7 +142,8 @@ function harness(over: { packs?: boolean; beforeWrite?: () => void; gate?: () =>
   return { h, sources, projectFiles, writer };
 }
 
-const person = { principal: { kind: "console", id: "c1", subject: "owner", human: true, scopes: [], projects: "*" } as unknown as Principal, present: true };
+// A person the chain admitted to `customise.set`: `settings.admin` held, so every refusal is told whole (`handlers.ts` `withoutSettingsFile`).
+const person = { principal: { kind: "console", id: "c1", subject: "owner", human: true, scopes: ["settings.admin"], projects: "*" } as unknown as Principal, present: true };
 const agent = { principal: { kind: "agent", id: "01eeeeeeeeeeeeeeeeeeeeeeee", scopes: [], projects: [P] } as unknown as Principal };
 
 const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);

@@ -26,7 +26,8 @@ const { openControlStore } = await import("../src/control/db.ts");
 const { serverCustomisePath } = await import("../src/customise/paths.ts");
 const { PROJECT_CUSTOMISE_FILE } = await import("../src/customise/project-file.ts");
 const { rpcHandlers } = await import("../src/customise/rpc.ts");
-const { finError } = await import("../src/errors.ts");
+const { customiseHandlers } = await import("../src/customise/handlers.ts");
+const { finError, finErrorRaw } = await import("../src/errors.ts");
 const { chainHarness } = await import("./support/chain-harness.ts");
 const { customiseRig, P, Q } = await import("./support/customise-rig.ts");
 
@@ -35,8 +36,8 @@ type SetArgs = { layer: "server" | "user" | "local" | "project" | "folder"; key:
 const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
 const fail = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(Effect.flip(e));
 
-/** A person at the console and an agent session: the direct handlers' callers. */
-const person = { principal: { kind: "console", id: "c1", subject: "owner", human: true, scopes: [], projects: "*" } as unknown as Principal, present: true };
+/** A person at the console (who holds `settings.admin`, as the chain asks of one) and an agent session: the direct handlers' callers. */
+const person = { principal: { kind: "console", id: "c1", subject: "owner", human: true, scopes: ["settings.admin"], projects: "*" } as unknown as Principal, present: true };
 const agent = { principal: { kind: "agent", id: "01eeeeeeeeeeeeeeeeeeeeeeee", scopes: [], projects: [P] } as unknown as Principal };
 
 let rig: CustomiseRig;
@@ -298,6 +299,14 @@ describe("customise.set: personal keys", () => {
     expect((await c.refused({ layer: "user", key: "ui.locale", value: huge })).details).toEqual({ field: "value", reason: "invalidValue", key: "ui.locale" });
   });
 
+  test("a_managed_lock_is_told_to_a_caller_without_settings_admin", async () => {
+    // One of the refusals such a caller is told whole: it needs it to stop asking, and it names no file's path.
+    writeFileSync(join(rig.sd, "managed-settings.json"), JSON.stringify({ customise: { locks: { "ui.locale": "de" } } }));
+    const e = await chained(device()).refused({ layer: "user", key: "ui.locale", value: "pt-BR" });
+    expect([e.code, e.details]).toEqual(["CUSTOMISE_LOCKED", { key: "ui.locale", by: "managed" }]);
+    expect(existsSync(settings())).toBe(false);
+  });
+
   test("a_personal_write_is_audited_with_who_and_which_key_and_never_the_value", async () => {
     const c = chained(device());
     await c.set({ layer: "user", key: "ui.locale", value: "pt-BR" });
@@ -399,6 +408,33 @@ describe("customise.set: personal keys", () => {
     test.skipIf(CANNOT_CHMOD)("a_holder_of_settings_admin_is_told_the_file_that_could_not_be_written", async () => {
       const e = await unwritable(paired);
       expect([e.code, e.details]).toEqual(["SETTINGS_WRITE_FAILED", { file: settings(), cause: "EACCES" }]);
+    });
+
+    /** What a caller without the scope is told of a failure nothing lists: that it failed, in fixed words. */
+    const UNLISTED = ["INTERNAL", "customise.set failed inside the server", {}, "retry; if it fails again, ask whoever administers this server"];
+
+    test("a_refusal_no_list_names_is_answered_without_its_words", async () => {
+      // A refusal the file's writer does not make today, with a code of its own: it names the file and quotes it.
+      rig.failSettingsWith(finErrorRaw("PATH_NOT_ALLOWED", `${settings()} is outside the allowed roots (s3cret-in-the-file)`, { path: settings() }, `move ${settings()}`));
+      const e = await chained(device()).refused(payload);
+      expect([e.code, e.message, e.details, e.fix]).toEqual(UNLISTED);
+    });
+
+    test("a_failure_before_the_caller_is_known_is_answered_without_its_words_too", async () => {
+      // Not one of the steps that read or write the file, and thrown, not refused: the whole call is
+      // covered, and until the principal is known nobody is taken for a holder of the scope.
+      const h = customiseHandlers({
+        guard: (_tag, self) => self,
+        sources: rig.sources,
+        writer: rig.writer,
+        principalOf: () => {
+          throw new Error(`${settings()}: s3cret-in-the-file`);
+        },
+        presentOf: () => true,
+        audit: { append() {} },
+      });
+      const e = await fail(h["customise.set"](payload, {}));
+      expect([e.code, e.message, e.details, e.fix]).toEqual(UNLISTED);
     });
   });
 

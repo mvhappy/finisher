@@ -17,7 +17,7 @@ import { layerFiles } from "../../src/customise/paths.ts";
 import { ProjectFiles } from "../../src/customise/project-file.ts";
 import { LayerSources } from "../../src/customise/sources.ts";
 import { CustomiseStore } from "../../src/customise/store.ts";
-import { LayerWriter } from "../../src/customise/write.ts";
+import { LayerWriter, type PatchSection } from "../../src/customise/write.ts";
 import { patchSection } from "../../src/settings-write.ts";
 
 /** The two projects the rig indexes. */
@@ -49,10 +49,12 @@ export function customiseRig() {
     project: (id, dir) => projectFiles.layer(id, dir),
   });
   const env = hostEnv();
+  // The settings file's writer: the real one, until a test stands another in its place (`failSettingsWith`).
+  let patch: PatchSection = patchSection;
   const writer = new LayerWriter({
     serverData: sd,
     store,
-    patchSection,
+    patchSection: (...args) => patch(...args),
     trust: {
       trustOf: (id) => trust.get(id),
       // A compare-and-set, as `RuleStore.moveCustomiseTrust` is.
@@ -85,6 +87,12 @@ export function customiseRig() {
     direct,
     /** What the direct handlers audited. */
     audited,
+    /** From now on the settings file's writer refuses every write of the `user` layer with `e`: a refusal the real one does not make today. */
+    failSettingsWith(e: unknown) {
+      patch = () => {
+        throw e;
+      };
+    },
     dispose() {
       db.close();
       rmSync(sd, { recursive: true, force: true });
