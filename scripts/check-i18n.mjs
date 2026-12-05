@@ -46,7 +46,9 @@ const INSTEAD = {
     ' or, when the neighbour is a node such as an icon, give the message an element of its own: <span>{t("<key>")}</span>.',
   I18N_KEY_MISSING: `add the key, with its message and a description, to ${AREA} and run \`pnpm regen\`.`,
   I18N_ARGUMENTS: "a message is given exactly the arguments it names; a translation names its source message's, each of the same kind or plain text.",
-  I18N_KEY_UNUSED: `delete the key and run \`pnpm regen\`, or use it: a key is used when product source under ${USES.map((root) => root.slice(0, -1)).join(", ")} writes it whole as a string.`,
+  I18N_KEY_UNUSED:
+    `delete the key and run \`pnpm regen\`, or use it: a key is used when product source under ${USES.map((root) => root.slice(0, -1)).join(", ")} writes it whole as a string.` +
+    ' The keys of an error code ("error.<CODE>.message", ".fix", ".reason.<reason>") are looked up by the code and need no use.',
   I18N_NO_DESCRIPTION: 'a source entry is { "message", "description" }: the description tells a translator where the text is shown and what its arguments are.',
   I18N_BAD_LOCALE: "packages/i18n/messages/ holds the source language, en/<area>.json, and one <language tag>.json for each translation (pt-BR.json, zh-Hant.json).",
   I18N_UNKNOWN_KEY: "a translation holds keys of the source language only: rename the entry to the source key, or delete it.",
@@ -56,7 +58,7 @@ const INSTEAD = {
         ' The task that shows the code writes "error.<CODE>.message" and "error.<CODE>.fix" in packages/i18n/messages/en/errors-<feature>.json and deletes the ledger line.'
       : undefined,
   I18N_ERROR_LEDGER: `${LEDGER} names the error codes that have no words yet and nothing else; \`node scripts/check-i18n.mjs --write-ledger\` writes it from ${ERRORS} and the catalogue.`,
-  I18N_ERROR_KEY: 'an error code\'s words are two keys, "error.<CODE>.message" and "error.<CODE>.fix", for a code of the error list.',
+  I18N_ERROR_KEY: 'an error code\'s words are two keys, "error.<CODE>.message" and "error.<CODE>.fix", and "error.<CODE>.reason.<reason>" for each of its reasons, for a code of the error list.',
 };
 
 /** The findings of the tree at `root`, `{ path, line?, at?, rule, what }`, and whether it has a ledger. */
@@ -85,7 +87,7 @@ function findingsOf(root) {
     for (const text of uses.written) written.add(text);
     for (const f of [...(under(SHOWN, path) ? literalFindings(ast) : []), ...joinFindings(ast), ...callFindings(uses.calls, source, names)]) findings.push({ path, ...f });
   }
-  // An error code's words are looked up by the code while running: no source names their keys.
+  // An error code's words, and its reasons', are looked up by the code while running: no source names their keys.
   for (const key of Object.keys(source)) {
     if (!written.has(key) && codeOfKey(key) === undefined) findings.push({ ...where.get(key), rule: "I18N_KEY_UNUSED", what: `${JSON.stringify(key)} is used nowhere` });
   }

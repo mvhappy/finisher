@@ -6,7 +6,8 @@
 // - a code both name fails, and so does a ledger line that is no code, out of order or twice
 //   there (I18N_ERROR_LEDGER);
 // - a code's words are the two keys `error.<CODE>.message` and `error.<CODE>.fix`, both, and only
-//   for a code of the list (I18N_ERROR_KEY).
+//   for a code of the list (I18N_ERROR_KEY). A reason's words are `error.<CODE>.reason.<reason>`:
+//   they name a code of the list too, and word no code by themselves.
 // The ledger is `{ "codes": [...] }`, sorted, one code a line, so two lanes that add codes merge
 // cleanly. Once every code is worded the file is deleted (plan Task 68) and the gate needs none.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -15,21 +16,23 @@ import { join } from "node:path";
 export const ERRORS = "packages/contracts/errors.json";
 export const LEDGER = "scripts/i18n-error-ledger.json";
 const WORDS = "packages/i18n/messages/en/errors-<feature>.json";
-const ERROR_KEY = /^error\.([A-Z][A-Z0-9_]*)\.(message|fix)$/;
+const ERROR_KEY = /^error\.([A-Z][A-Z0-9_]*)\.(message|fix|reason\.[A-Za-z][A-Za-z0-9_]*)$/;
 
-/** The error code a catalogue key gives words to, or undefined. */
+/** The error code a catalogue key belongs to, or undefined: its message, its fix, or the words of one of its reasons. */
 export const codeOfKey = (key) => ERROR_KEY.exec(key)?.[1];
+/** Whether an error's key is a reason's: it words no code by itself. */
+const isReason = (key) => ERROR_KEY.exec(key)?.[2].startsWith("reason.") === true;
 
 /** The codes of the error list, in its order. */
 const codesOf = (root) => JSON.parse(readFileSync(join(root, ERRORS), "utf8")).codes.map((entry) => entry.code);
 const sorted = (codes) => [...codes].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
-/** The codes the source catalogue has any words for. */
+/** The codes the source catalogue has a message or a fix for. */
 function worded(source) {
   const out = new Set();
   for (const key of Object.keys(source)) {
     const code = codeOfKey(key);
-    if (code !== undefined) out.add(code);
+    if (code !== undefined && !isReason(key)) out.add(code);
   }
   return out;
 }
@@ -83,7 +86,7 @@ export function ledgerFindings(root, source, where) {
     if (code === undefined) continue;
     const other = key.endsWith(".message") ? `error.${code}.fix` : `error.${code}.message`;
     if (!known.has(code)) findings.push({ ...where.get(key), rule: "I18N_ERROR_KEY", what: `${JSON.stringify(key)} names no code of ${ERRORS}` });
-    else if (!Object.hasOwn(source, other)) findings.push({ ...where.get(key), rule: "I18N_ERROR_KEY", what: `${JSON.stringify(key)} has no ${JSON.stringify(other)} beside it` });
+    else if (!isReason(key) && !Object.hasOwn(source, other)) findings.push({ ...where.get(key), rule: "I18N_ERROR_KEY", what: `${JSON.stringify(key)} has no ${JSON.stringify(other)} beside it` });
   }
   return { ledger: has, findings };
 }

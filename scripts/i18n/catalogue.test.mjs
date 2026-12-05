@@ -151,6 +151,22 @@ test("a code's words are shown by its code while running, so no source has to na
   assert.deepEqual(findings({}, { messages: { ...MESSAGES, ...WORDS }, codes: ["JOB_FAILED"], uses: Object.keys(MESSAGES) }), []);
 });
 
+test("a reason's words are looked up by the code too, so no source has to name their keys", () => {
+  const messages = { ...MESSAGES, ...WORDS, "error.JOB_FAILED.reason.too_long": entry("It is too long."), "error.JOB_FAILED.reason.softwareOnly": entry("No hardware encoder.") };
+  assert.deepEqual(findings({}, { messages, codes: ["JOB_FAILED"], uses: Object.keys(MESSAGES) }), []);
+});
+
+test("a reason alone does not word a code: its ledger line stays, and without one the code is unworded", () => {
+  const messages = { ...MESSAGES, "error.JOB_LOST.reason.gone": entry("It is gone.") };
+  assert.deepEqual(findings({}, { messages, codes: ["JOB_LOST"], ledger: ["JOB_LOST"] }), []);
+  assert.deepEqual(findings({}, { messages, codes: ["JOB_LOST"], ledger: [] }), [`${LEDGER}:2: I18N_ERROR_UNWORDED: JOB_LOST has no words for a person: add "JOB_LOST" to "codes" on this line`]);
+});
+
+test("a reason's key names a code of the error list", () => {
+  const messages = { ...MESSAGES, "error.JOB_GONE.reason.late": entry("Late.") };
+  assert.deepEqual(findings({}, { messages, codes: ["JOB_FAILED"], ledger: ["JOB_FAILED"] }), [`en/core.json:14: I18N_ERROR_KEY: "error.JOB_GONE.reason.late" names no code of ${ERRORS}`]);
+});
+
 test("without a ledger file every code needs its words, and the gate says only that", () => {
   assert.deepEqual(findings({}, { messages: { ...MESSAGES, ...WORDS }, codes: ["JOB_FAILED"] }), []);
   assert.deepEqual(findings({}, { codes: ["AUTH_DENIED", "JOB_FAILED"], messages: { ...MESSAGES, "error.AUTH_DENIED.message": entry("No."), "error.AUTH_DENIED.fix": entry("Sign in.") } }), [
