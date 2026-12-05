@@ -13,7 +13,10 @@ use common::memlog::MemLog;
 use common::*;
 use fin_core::history::LogRec;
 use fin_core::rebase::{Footprint, Touch, committed_footprints};
-use fin_core::upgrade::{MIN_READER_SCHEMA, RECORD_FLOOR_KEY, StepClass, read_record, step_class};
+use fin_core::upgrade::{
+    MIN_READER_SCHEMA, RECORD_FLOOR_KEY, SNAPSHOT_FLOOR_KEY, StepClass, read_record, read_snapshot,
+    step_class,
+};
 use fin_core::{
     Op, Project, REAL_SCHEMA_VERSION, SCHEMA_VERSION, apply_committed_tolerant, encode_record,
     upcast_record, upcast_snapshot,
@@ -326,4 +329,30 @@ fn the_next_schema_step_is_additive_and_older_readers_keep_their_bytes() {
     let mut known = log.state("main");
     known.content_language = None;
     assert_eq!(older.project, known);
+}
+
+/// The snapshot side: a state holding a content language as a reader one schema behind sees
+/// it, one version up with this code's floor and the member a key it does not know. It
+/// decodes, says something was left out, and holds every field it knows.
+#[test]
+fn an_older_reader_ignores_the_content_language_in_a_snapshot() {
+    let newer = apply(&with_clips(&[4, 4]), vec![set(Some("uk"))]).project;
+    let mut known = newer.clone();
+    known.content_language = None;
+    let as_older = |rename: bool| {
+        let mut v = serde_json::to_value(&newer).unwrap();
+        if rename {
+            let language = v.as_object_mut().unwrap().remove("contentLanguage");
+            v["unknownMember"] = language.expect("the member is in the snapshot");
+        }
+        v["schemaVersion"] = json!(SCHEMA_VERSION + 1);
+        v[SNAPSHOT_FLOOR_KEY] = json!(SCHEMA_VERSION);
+        v
+    };
+    let (read, dropped) = read_snapshot(as_older(true)).unwrap();
+    assert!(dropped, "the key it does not know is reported as left out");
+    assert_eq!(read, known);
+    // Without the stand-in's renaming this code reads the member.
+    let (read, dropped) = read_snapshot(as_older(false)).unwrap();
+    assert_eq!((read, dropped), (newer, false));
 }
