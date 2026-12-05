@@ -281,20 +281,42 @@ pub struct Flat {
     pub entities: BTreeMap<(PatchKind, String), Upsert>,
 }
 
-/// `project` in its flat form.
-pub fn flatten(project: &Project) -> Flat {
+/// `project`'s own part: what [`flatten`] keeps of it beside the entities.
+pub fn own_part(project: &Project) -> PatchProject {
     let Project {
         id,
         name,
         schema_version,
         rate,
         timelines,
-        bins,
-        assets,
-        styles,
+        bins: _,
+        assets: _,
+        styles: _,
         fonts,
         #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
         skew_probe,
+    } = project;
+    PatchProject {
+        id: id.clone(),
+        name: name.clone(),
+        schema_version: *schema_version,
+        rate: *rate,
+        timelines: timelines.iter().map(|t| t.id.clone()).collect(),
+        fonts: fonts.clone(),
+        #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+        skew_probe: *skew_probe,
+    }
+}
+
+/// `project` in its flat form.
+pub fn flatten(project: &Project) -> Flat {
+    // `own_part` names every field of the project, so a new one does not compile until it is placed.
+    let Project {
+        timelines,
+        bins,
+        assets,
+        styles,
+        ..
     } = project;
     let mut entities = BTreeMap::new();
     let mut put = |u: Upsert| {
@@ -343,16 +365,7 @@ pub fn flatten(project: &Project) -> Flat {
         }
     }
     Flat {
-        project: PatchProject {
-            id: id.clone(),
-            name: name.clone(),
-            schema_version: *schema_version,
-            rate: *rate,
-            timelines: timelines.iter().map(|t| t.id.clone()).collect(),
-            fonts: fonts.clone(),
-            #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
-            skew_probe: *skew_probe,
-        },
+        project: own_part(project),
         entities,
     }
 }
@@ -497,7 +510,8 @@ fn invalid(kind: PatchKind, id: &str, reason: &str) -> CoreError {
 // The splits and joins destructure every field, so a field added to the model does not compile
 // here until the patch carries it.
 
-fn split_track(track: &Track) -> (PatchTrack, Vec<String>) {
+/// `track` as its upsert holds it: its own fields, and its items by id.
+pub fn split_track(track: &Track) -> (PatchTrack, Vec<String>) {
     let Track {
         id,
         kind,
@@ -546,7 +560,8 @@ fn join_track(value: &PatchTrack, items: Vec<Item>) -> Track {
     }
 }
 
-fn split_timeline(timeline: &Timeline) -> (PatchTimeline, Vec<String>) {
+/// `timeline` as its upsert holds it: its own fields, and its tracks by id.
+pub fn split_timeline(timeline: &Timeline) -> (PatchTimeline, Vec<String>) {
     let Timeline {
         id,
         name,
