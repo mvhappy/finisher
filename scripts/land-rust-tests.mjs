@@ -81,7 +81,8 @@ export function tmpfsWarning({ env = process.env, ...probe } = {}) {
   if (env.FIN_TEST_TMPDIR || env.TMPDIR) return null;
   const room = shmRoom(probe);
   if (room === null || (room.writable && room.freeMiB >= TMPFS_FLOOR_MIB)) return null;
-  return diskWarning("land-rust-tests", room, TMPFS_FLOOR_MIB, "scripts/tmpfs-test-runner.sh");
+  // The runner does not look at noexec: only room and writability decide for it.
+  return diskWarning("land-rust-tests", { ...room, noexec: false }, TMPFS_FLOOR_MIB, "scripts/tmpfs-test-runner.sh");
 }
 
 /** The runner .cargo/config.toml gives this OS (`[target.'cfg(target_os = "…")'] runner = "…"`), or null. */

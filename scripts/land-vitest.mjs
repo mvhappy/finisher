@@ -143,7 +143,7 @@ export const VITEST_SHM_FLOOR_MIB = 2048;
 /**
  * Where this step's tests keep their temp dirs: `{ dir, made, note }`. FIN_TEST_TMPDIR when set (as
  * for the Rust tests); the caller's TMPDIR when set (dir null: the env's stays); else, on Linux with
- * /dev/shm a writable tmpfs with VITEST_SHM_FLOOR_MIB free, a new dir there that this run removes
+ * /dev/shm a writable, exec tmpfs with VITEST_SHM_FLOOR_MIB free, a new dir there that this run removes
  * (made). It is named as Rust's tempfile names its dirs (.tmpXXXXXX), so a run killed before its
  * cleanup leaves one the disk reaper sweeps. note: the line the log gets, a warning on the disk.
  */
@@ -153,7 +153,7 @@ export function vitestTmpdir({ env = process.env, mkdtemp = mkdtempSync, ...prob
   if (env.TMPDIR) return keep;
   const room = shmRoom(probe);
   if (room === null) return keep;
-  if (!room.writable || room.freeMiB < VITEST_SHM_FLOOR_MIB) return { ...keep, note: diskWarning("land-vitest", room, VITEST_SHM_FLOOR_MIB, "the vitest step") };
+  if (!room.writable || room.noexec || room.freeMiB < VITEST_SHM_FLOOR_MIB) return { ...keep, note: diskWarning("land-vitest", room, VITEST_SHM_FLOOR_MIB, "the vitest step") };
   try {
     const dir = mkdtemp(`${SHM}/.tmp`);
     return { dir, made: true, note: `land-vitest: the tests' temp dirs are in ${dir} (tmpfs, ${room.freeMiB} MiB free), removed when vitest ends` };
@@ -205,7 +205,14 @@ function vitest(report, args) {
       resolve(status);
     };
     const env = { ...process.env, LAND_VITEST_PROGRESS: `${report}.progress`, ...(tmp.dir ? { TMPDIR: tmp.dir } : {}) };
-    const child = spawn(cmd, [...pre, "run", "--reporter=default", `--reporter=${PROGRESS}`, "--reporter=json", `--outputFile.json=${report}`, ...args], { stdio: ["ignore", "pipe", "pipe"], env });
+    let child;
+    try {
+      child = spawn(cmd, [...pre, "run", "--reporter=default", `--reporter=${PROGRESS}`, "--reporter=json", `--outputFile.json=${report}`, ...args], { stdio: ["ignore", "pipe", "pipe"], env });
+    } catch (e) {
+      say(`land-vitest: cannot start ${cmd}: ${e.message}`);
+      log.end(() => (writeFileSync(`${report}.exit`, "127\n"), done(127)));
+      return;
+    }
     child.stdout.on("data", (d) => (process.stdout.write(d), log.write(d)));
     child.stderr.on("data", (d) => (process.stderr.write(d), log.write(d)));
     child.on("error", (e) => (log.write(`${e.message}\n`), done(127)));
