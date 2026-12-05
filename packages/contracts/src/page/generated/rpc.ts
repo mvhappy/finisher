@@ -6570,7 +6570,7 @@ export interface RpcSuccesses {
       readonly fix?: string;
       readonly message: string;
     }>;
-    readonly ops: ReadonlyArray<unknown>;
+    readonly ops: ReadonlyArray<T.Op>;
   };
   "models.list": {
     readonly models: ReadonlyArray<T.ModelInfo>;
@@ -6628,7 +6628,7 @@ export interface RpcSuccesses {
       readonly direction: "import";
       readonly result: {
         readonly dryRun?: boolean;
-        readonly ops?: ReadonlyArray<unknown>;
+        readonly ops?: ReadonlyArray<T.Op>;
         readonly outcome: "accepted" | "rebased" | "conflict" | "data";
         readonly rev?: number;
         readonly txId?: string;
@@ -6652,7 +6652,7 @@ export interface RpcSuccesses {
     readonly plugins: ReadonlyArray<{
       readonly id: string;
       readonly kinds: ReadonlyArray<("fontCatalogs" | "captionStyles" | "commands" | "hooks" | "skills" | "prompts" | "roles" | "rubrics" | "analyzers" | "providers" | "codecBackends" | "matteProducers" | "audioProcessors" | "luts" | "effects" | "transitions" | "lottieTemplates" | "formatTemplates" | "exportPresets" | "qaProfiles" | "duckingRules" | "editPresets" | "ui.surfaces" | "ui.inspectors" | "ui.overlays" | "ui.railItems" | "ui.menus" | "ui.keybindings" | "ui.keymaps" | "ui.themes" | "ui.layouts" | "ui.panels" | "ui.handles" | "ui.tools" | "ui.overlays.clip" | "ui.editors" | "ui.surfaces.cards" | "agentProviders" | "slots" | "fileCommands" | "embedders") | "generators" | "settings" | "profiles" | "suggestions">;
-      readonly ui: unknown;
+      readonly ui: T.UiContributions;
       readonly version: string;
     }>;
     readonly skipped: ReadonlyArray<{

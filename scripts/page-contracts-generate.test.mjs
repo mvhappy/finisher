@@ -153,6 +153,13 @@ test("a stored record is the model type its check names; a plain record, and a s
   assert.equal(typeOf(marked, "x", model), lines("{", "  readonly args: ReadonlyArray<string>;", "}"));
 });
 
+test("a stored record inside a kept value is the model type too, and one that names no model type is refused there", () => {
+  const model = { modelTypes: new Set(["Op", "UiContributions"]) };
+  const typed = S.Struct({ ops: S.Array(stored("Op")), ui: S.optionalKey(stored("UiContributions")), other: S.Unknown });
+  assert.equal(typeOf(kept(typed), "x", model), lines("{", "  readonly ops: ReadonlyArray<T.Op>;", "  readonly ui?: T.UiContributions;", "  readonly other: unknown;", "}"));
+  refused(S.Struct({ v: kept(S.Struct({ r: stored("NotInTheModel") })) }), "a stored record named NotInTheModel, which is no model type at fixture.rpc payload.v.r");
+});
+
 // --- what is refused, by name and place
 
 test("a type the codec gives a JSON form is written by that form", () => {

@@ -133,6 +133,11 @@ function emit(ast, where, options, absent = false) {
     if (ast._tag === "ObjectKeyword") refuse("ObjectKeyword", where);
     return emit(link.to, where, options, absent);
   }
+  // Under a kept value no encoding is followed, but a stored record is one by its encoding, and keeps its name.
+  if (options.kept && ast.encoding !== undefined) {
+    const end = wire(ast, { kept: false });
+    if (end._tag === "Objects" && isAnyObject(end) && storedName(end) !== undefined) return objects(end, where, options);
+  }
   switch (ast._tag) {
     case "String":
       return "string";
