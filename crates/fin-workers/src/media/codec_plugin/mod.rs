@@ -124,7 +124,11 @@ fn helper_failed(helper: &str, code: &str, message: impl std::fmt::Display) -> J
 struct Ended(Option<JobError>);
 
 impl Ended {
-    fn check(&self) -> Result<(), JobError> {
+    /// The broken link's error first (it answers every later call), then the session's own.
+    fn check(&self, plugin: &CodecPlugin) -> Result<(), JobError> {
+        if let Some(e) = &plugin.lock()?.broken {
+            return Err(e.clone());
+        }
         match &self.0 {
             Some(e) => Err(e.clone()),
             None => Ok(()),

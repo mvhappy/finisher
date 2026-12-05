@@ -84,7 +84,7 @@ impl PluginDemuxer {
     /// `demux.read {max}` (0: as many as one reply holds): the next packets, and whether the
     /// file ended. A packet of a stream `demux.open` did not list is `PLUGIN_OUTPUT_INVALID`.
     pub fn read(&mut self, max: u32) -> Result<(Vec<Packet>, bool), JobError> {
-        self.ended.check()?;
+        self.ended.check(&self.plugin)?;
         let got = self.read_once(max);
         self.ended.keep(got)
     }

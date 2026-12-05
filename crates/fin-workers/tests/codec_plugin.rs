@@ -693,3 +693,28 @@ fn a_deep_error_answers_its_call_and_the_link_goes_on() {
     other.flush().unwrap();
     assert_eq!(other.receive(0).unwrap().0.len(), 2);
 }
+
+#[test]
+fn a_broken_link_answers_before_an_ended_session() {
+    let job = job();
+    let cancel = CancelToken::new();
+    let link = connect(&job, &cancel);
+    // Session A ends on its backend's error.
+    let mut a = link
+        .decoder(&stream(), &[], config(json!({ "failSendAt": 0 })))
+        .unwrap();
+    let e = a.send(&[packet(0)]).expect_err("refused");
+    helper_failed(&e, "PLUGIN_COMMAND_FAILED");
+    // Then the helper crashes under session B.
+    let mut b = link
+        .decoder(&stream(), &[], config(json!({ "crashAfterPackets": 0 })))
+        .unwrap();
+    helper_failed(
+        &b.send(&[packet(0)]).expect_err("crashed"),
+        "WORKER_CRASHED",
+    );
+    // A's calls answer the link's failure, not its own older error.
+    helper_failed(&a.send(&[]).expect_err("broken"), "WORKER_CRASHED");
+    helper_failed(&a.flush().expect_err("broken"), "WORKER_CRASHED");
+    helper_failed(&a.receive(0).expect_err("broken"), "WORKER_CRASHED");
+}

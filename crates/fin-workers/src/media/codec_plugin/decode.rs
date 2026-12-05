@@ -94,7 +94,7 @@ impl PluginDecoder {
 
     /// `codec.packets`: sends `packets`, in as many requests as the slot needs.
     pub fn send(&mut self, packets: &[Packet]) -> Result<(), JobError> {
-        self.ended.check()?;
+        self.ended.check(&self.plugin)?;
         let sized = |p: &Packet| {
             let mut info = p.info;
             info.bytes = p.data.len() as u32;
@@ -137,7 +137,7 @@ impl PluginDecoder {
     /// `codec.frames {max}` (0: as many as one reply holds): the frames ready now, and whether
     /// the stream ended (only after [`PluginDecoder::flush`]).
     pub fn receive(&mut self, max: u32) -> Result<(Vec<Frame>, bool), JobError> {
-        self.ended.check()?;
+        self.ended.check(&self.plugin)?;
         let got = self.receive_once(max);
         self.ended.keep(got)
     }
@@ -178,7 +178,7 @@ impl PluginDecoder {
 
     /// `codec.flush`: the frames it holds come out of the next reads, then `eos`.
     pub fn flush(&mut self) -> Result<(), JobError> {
-        self.ended.check()?;
+        self.ended.check(&self.plugin)?;
         let flushed = self.plugin.finish(self.session, false);
         self.ended.keep(flushed)
     }
