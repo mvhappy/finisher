@@ -9154,6 +9154,12 @@ export interface CommandRun {
    * The command's name in the manifest (not the `plugin:<id>/` registry name).
    */
   command: string;
+  /**
+   * The history generation of the snapshot the host read at submit (host bookkeeping): a
+   * card on the run's result mints its actions at `rev` in it, and none in another or
+   * without it (plan 8K Task 10).
+   */
+  generation?: SeenGeneration;
   project: string;
   rev: number;
   /**
@@ -9162,6 +9168,18 @@ export interface CommandRun {
    * rebuild that reaches `rev` again in a newer history is never served from an older one.
    */
   snapshot?: string;
+}
+/**
+ * A branch generation as `plugin.command.run`'s `seenGeneration` carries it: the database's
+ * incarnation and the branch's rewind count in it (fin-store's `Generation`, read alike: a
+ * key it does not know is left out).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SeenGeneration".
+ */
+export interface SeenGeneration {
+  incarnation: string;
+  n: number;
 }
 /**
  * `tx.commit`'s answer as fin-node serves it: the [`CommittedTx`], and on a plan (`dryRun:
@@ -15517,18 +15535,6 @@ export interface PluginCommandRunRequest {
    * for an `agent` or `mcp` invoker the server uses the cursor it keeps and ignores this.
    */
   seenRev?: number;
-}
-/**
- * A branch generation as `plugin.command.run`'s `seenGeneration` carries it: the database's
- * incarnation and the branch's rewind count in it (fin-store's `Generation`, read alike: a
- * key it does not know is left out).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "SeenGeneration".
- */
-export interface SeenGeneration {
-  incarnation: string;
-  n: number;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema

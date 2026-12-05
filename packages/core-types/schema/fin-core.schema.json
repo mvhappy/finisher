@@ -4921,6 +4921,14 @@
           "description": "The command's name in the manifest (not the `plugin:<id>/` registry name).",
           "type": "string"
         },
+        "generation": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/SeenGeneration"
+            }
+          ],
+          "description": "The history generation of the snapshot the host read at submit (host bookkeeping): a\ncard on the run's result mints its actions at `rev` in it, and none in another or\nwithout it (plan 8K Task 10)."
+        },
         "project": {
           "type": "string"
         },
