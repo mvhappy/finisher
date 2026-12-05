@@ -57,6 +57,52 @@ describe("helpers", () => {
     expect(helper?.cwd).toMatch(/helpers[\\/]test$/);
   });
 
+  test("a_helper_reads_the_files_its_spec_makes_read_only", async () => {
+    // A codec helper's request ring: the worker writes it, the helper only reads it (one writer).
+    const reqs: JobSpawnRequest[] = [];
+    const sent: Array<{ proc: number; msg: HostMsg }> = [];
+    const files = ["out/codec-test.requests", "out/codec-test.replies"];
+    const t = await testEngine({
+      jobHost: recordingHost(reqs, sent),
+      testKinds: {
+        overrides: {
+          "test.helper": {
+            files: files.map((name) => ({ name, bytes: 4096, mode: "readWrite" as const })),
+            helpers: () => [{ kind: "codec", id: "test", profile: "worker", files, read: ["out/codec-test.requests"] }],
+          },
+        },
+      },
+    });
+    expect(await t.runJob("test.helper", { helper: "ok" })).toMatchObject({ state: "succeeded" });
+    const helper = reqs.find((r) => r.role === "helper");
+    expect(helper?.grants?.map((g) => g.mode)).toEqual(["readWrite", "read", "readWrite"]);
+    const attach = sent.find((s) => s.msg.t === "attach")?.msg;
+    expect(attach?.t === "attach" ? attach.files?.map((f) => [f.name, f.mode]) : undefined).toEqual([
+      ["out/codec-test.requests", "read"],
+      ["out/codec-test.replies", "readWrite"],
+    ]);
+    // The worker keeps its own modes.
+    const start = sent.find((s) => s.msg.t === "start")?.msg;
+    expect(start?.t === "start" ? start.files?.map((f) => f.mode) : undefined).toEqual(["readWrite", "readWrite"]);
+  });
+
+  test("a_helper_read_only_file_must_be_one_of_its_files", async () => {
+    const reqs: JobSpawnRequest[] = [];
+    const t = await testEngine({
+      jobHost: recordingHost(reqs),
+      testKinds: {
+        overrides: {
+          "test.helper": {
+            helpers: () => [{ kind: "codec", id: "test", profile: "worker", files: ["out/helper.bin"], read: ["out/other.bin"] }],
+          },
+        },
+      },
+    });
+    const v = await t.runJob("test.helper", { helper: "ok" }, { maxAttempts: 1 });
+    expect(v).toMatchObject({ state: "failed", error: { code: "JOB_FAILED", details: { helper: "test", file: "out/other.bin" } } });
+    expect(reqs.some((r) => r.role === "helper")).toBe(false);
+  });
+
   test("a_helper_given_a_directory_fails_the_job_before_it_starts", async () => {
     // A kind's helpers may be a function of its params, so the engine refuses it too (#424 review).
     const reqs: JobSpawnRequest[] = [];
