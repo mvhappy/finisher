@@ -40,33 +40,43 @@ const isDesktopCall = (node) => (node.type === "NewExpression" ? DESKTOP_CLASSES
 
 /**
  * The literals a value can be: itself, either branch of a condition, the sides of `+`, a list's
- * elements, a default. Never a call's arguments. Each is `{ node, text }`.
+ * elements, a default. Never a call's arguments. Each is `{ node, text }`. `alone`: the value is
+ * the whole of its position, not a piece of a sum or one of several children.
  */
-function* literalsIn(value, mode) {
+function* literalsIn(value, mode, alone = true) {
   const node = unwrap(value);
   if (node === null || node === undefined) return;
   if (node.type === "StringLiteral") {
-    if (reads(mode, node.value)) yield { node, text: node.value };
+    if (reads(mode, node.value, [node.value], alone)) yield { node, text: node.value };
   } else if (node.type === "TemplateLiteral") {
     const parts = node.quasis.map((q) => q.value.cooked ?? q.value.raw);
-    if (reads(mode, parts.join(" x "), parts)) yield { node, text: parts.join("${…}") };
-    for (const expression of node.expressions) yield* literalsIn(expression, mode);
+    if (reads(mode, parts.join("${…}"), parts, alone)) yield { node, text: parts.join("${…}") };
+    for (const expression of node.expressions) yield* literalsIn(expression, mode, false);
   } else if (node.type === "ConditionalExpression") {
-    yield* literalsIn(node.consequent, mode);
-    yield* literalsIn(node.alternate, mode);
-  } else if (node.type === "LogicalExpression" || (node.type === "BinaryExpression" && node.operator === "+")) {
-    yield* literalsIn(node.left, mode);
-    yield* literalsIn(node.right, mode);
+    yield* literalsIn(node.consequent, mode, alone);
+    yield* literalsIn(node.alternate, mode, alone);
+  } else if (node.type === "LogicalExpression") {
+    yield* literalsIn(node.left, mode, alone);
+    yield* literalsIn(node.right, mode, alone);
+  } else if (node.type === "BinaryExpression" && node.operator === "+") {
+    yield* literalsIn(node.left, mode, false);
+    yield* literalsIn(node.right, mode, false);
   } else if (node.type === "ArrayExpression") {
-    for (const element of node.elements) yield* literalsIn(element, mode);
+    for (const element of node.elements) yield* literalsIn(element, mode, alone);
   } else if (node.type === "SequenceExpression") {
-    yield* literalsIn(node.expressions.at(-1), mode);
+    yield* literalsIn(node.expressions.at(-1), mode, alone);
   } else if (node.type === "JSXExpressionContainer") {
-    yield* literalsIn(node.expression, mode);
+    yield* literalsIn(node.expression, mode, alone);
   } else if (node.type === "AssignmentPattern") {
-    yield* literalsIn(node.right, mode);
+    yield* literalsIn(node.right, mode, alone);
   }
 }
+
+const shown = (text) => JSON.stringify(text.trim().replace(/\s+/g, " "));
+const isElement = (node) => node?.type === "JSXElement" || node?.type === "JSXFragment";
+/** Whether `child` is all its element says: beside it are only elements and what shows nothing. */
+const isOnlyText = (element, child) =>
+  element.children.every((c) => c === child || isElement(c) || (c.type === "JSXText" && c.value.trim() === "") || (c.type === "JSXExpressionContainer" && c.expression.type === "JSXEmptyExpression"));
 
 /** Whether the node under `above` is written in a component's prop, and not in a function there (a handler's payload is not the prop's). */
 function inComponentProp(above) {
@@ -78,15 +88,12 @@ function inComponentProp(above) {
   return false;
 }
 
-const shown = (text) => JSON.stringify(text.trim().replace(/\s+/g, " "));
-const isElement = (node) => node?.type === "JSXElement" || node?.type === "JSXFragment";
-
 /** The literals of a file's tree, `{ at, line, rule, what }`. */
 export function literalFindings(ast) {
   const out = [];
   const seen = new Set();
-  const literal = (value, mode, where) => {
-    for (const { node, text } of literalsIn(value, mode)) {
+  const literal = (value, mode, where, alone = true) => {
+    for (const { node, text } of literalsIn(value, mode, alone)) {
       if (seen.has(node)) continue;
       seen.add(node);
       out.push({ at: node.start, line: node.loc.start.line, rule: "I18N_LITERAL", what: `${shown(text)} ${where}` });
@@ -97,13 +104,13 @@ export function literalFindings(ast) {
     const parent = above.at(-1);
     switch (node.type) {
       case "JSXText": {
-        if (!reads("text", node.value)) break;
+        if (!reads("text", node.value, [node.value], isOnlyText(parent, node))) break;
         const lead = node.value.slice(0, node.value.length - node.value.trimStart().length);
         out.push({ at: node.start + lead.length, line: node.loc.start.line + lead.split("\n").length - 1, rule: "I18N_LITERAL", what: `${shown(node.value)} in JSX text` });
         break;
       }
       case "JSXExpressionContainer":
-        if (isElement(parent)) literal(node.expression, "text", "in a JSX expression");
+        if (isElement(parent)) literal(node.expression, "text", "in a JSX expression", isOnlyText(parent, node));
         break;
       case "JSXAttribute": {
         const name = nameOf(node.name);

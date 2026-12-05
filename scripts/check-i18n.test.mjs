@@ -258,6 +258,25 @@ test("escape: a product's own name is written the same in every language, alone"
   ]);
 });
 
+test("a product's name passes only as the whole value of its position: beside anything else it is part of a sentence", () => {
+  assert.deepEqual(
+    inComponent(
+      'export const A = ({ v }) => <a title={"Finisher" + v}>Finisher {v}</a>;',
+      'export const B = ({ name }) => <p>Claude {name}</p>;',
+      "export const C = () => <p>{'Claude'}{'Codex'}</p>;",
+      'export const D = ({ open, t }) => <a title={open ? "Finisher" : t("export.title")}><Mark /> Finisher</a>;',
+      'const brands = { buttons: ["Claude", "Codex"], label: on && "OpenAI" };',
+    ),
+    [
+      '1: I18N_LITERAL: "Finisher" in the attribute title',
+      '1: I18N_LITERAL: "Finisher" in JSX text',
+      '2: I18N_LITERAL: "Claude" in JSX text',
+      '3: I18N_LITERAL: "Claude" in a JSX expression',
+      '3: I18N_LITERAL: "Codex" in a JSX expression',
+    ],
+  );
+});
+
 // --- joined messages
 
 test("a message joined to anything with + or a template, or by joining a list, is refused", () => {

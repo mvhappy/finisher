@@ -28,7 +28,8 @@ const NOT_READ = new Set(["className", "class", "key", "rel", "preserveAspectRat
 
 /**
  * Names of products, the same in every language: Finisher, and the agents and services whose marks
- * packages/ui/src/lib/brands.ts draws. Only the name alone passes: "Open Finisher" is a message.
+ * packages/ui/src/lib/brands.ts draws. Only the name alone passes, as the whole value of its
+ * position: "Open Finisher" is a message, and so is the name beside a value.
  */
 const NAMES = new Set(["Finisher", "Claude", "Codex", "OpenAI", "fal.ai", "OpenRouter"]);
 
@@ -74,10 +75,11 @@ function isWords(parts) {
 /**
  * Whether `text`, written between a template's `parts`, is a literal under `mode`: "text" (any
  * letter or digit: what is shown as it is written), "strict" (any letter), "option" (a letter,
- * unless it is one lower-case token) or "words".
+ * unless it is one lower-case token) or "words". `alone`: the text is the whole value of its
+ * position, where a product's name passes.
  */
-export function reads(mode, text, parts = [text]) {
-  if (NAMES.has(text.trim())) return false;
+export function reads(mode, text, parts = [text], alone = true) {
+  if (alone && NAMES.has(text.trim())) return false;
   if (mode === "text") return parts.some((part) => LETTER_OR_DIGIT.test(part));
   if (!parts.some((part) => LETTER.test(part))) return false;
   if (mode === "strict") return true;
