@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, Principal, ProjectListEntry } from "@finisher/contracts";
 import { Effect, Exit, Scope } from "effect";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { finError } from "../src/errors.ts";
 import { CAP_TTL_MS, CapTokens, MAX_CAP_TOKENS_PER_PRINCIPAL } from "../src/media/cap-tokens.ts";
 import type { PreviewFramesAnswer, PreviewFramesRequest } from "../src/media/preview-frames.ts";
@@ -16,6 +16,7 @@ import { LOCAL } from "../src/principal.ts";
 import { ProjectIndex } from "../src/project-index.ts";
 import { projectListHandlers } from "../src/project-list.ts";
 import { makePosters, POSTER_QUIET_MS, type Posters } from "../src/project-poster.ts";
+import { systemTimers } from "../src/project-poster-wiring.ts";
 import { makeProjectRegistry, type ProjectRegistryShape, type RegistryOptions } from "../src/projects.ts";
 import { testClock } from "./support/agent-server.ts";
 import { until } from "./support/jobs.ts";
@@ -111,13 +112,14 @@ async function rig({ gpu = true }: { gpu?: boolean } = {}) {
 
 describe("the poster recorder", () => {
   test("poster_run_does_not_reopen_a_closed_project", async () => {
-    const { registry, create, durationOf, settled, logged } = await rig();
+    const { registry, create, cut, durationOf, settled, asked, logged } = await rig();
     const a = await create("Alpha");
-    // Closed with its quiet period still pending.
+    await cut(a, 1, 1, 1);
+    // Closed with a frame to draw and its quiet period still pending.
     expect(await run(registry.close(a))).toEqual({ closed: true });
     await settled("Beta");
-    // Nothing was recorded, nothing opened, and a closed project is not worth a log line.
-    expect([registry.listing()?.live(a), durationOf(a), logged]).toEqual([false, undefined, []]);
+    // Nothing was opened, recorded or asked for, and a closed project is not worth a log line.
+    expect([registry.listing()?.live(a), durationOf(a), asked, logged]).toEqual([false, undefined, [], []]);
   });
 
   test("a_commit_on_another_branch_does_not_restart_mains_quiet_period", async () => {
@@ -201,6 +203,15 @@ describe("the poster recorder", () => {
     // A project opened while the server stops.
     await create("Beta");
     expect(time.pending()).toBe(0);
+  });
+
+  test("a_pending_system_timer_does_not_keep_the_process_alive", () => {
+    const set = vi.spyOn(globalThis, "setTimeout");
+    const cancel = systemTimers.after(POSTER_QUIET_MS, () => undefined);
+    const timer = set.mock.results[0]?.value as NodeJS.Timeout;
+    set.mockRestore();
+    cancel();
+    expect(timer.hasRef()).toBe(false);
   });
 });
 
