@@ -87,6 +87,10 @@ const TOLD_WHOLE_INVALID: ReadonlySet<string> = new Set(["invalidValue", "notFor
  * refusal names the file's absolute path, and may quote the file (a parser's message does) or a
  * Node error that names it. Every other failure, whatever its code (one added later included), is
  * an `INTERNAL` in fixed words: its message is whatever was thrown.
+ *
+ * This covers the write. The read is the path that remains (#1247, older than this rule):
+ * `customise.get` answers a layer file that does not read as a `problem` with the file's absolute
+ * path and why, to any person present who holds the read scopes, `settings.admin` or not.
  */
 function withoutSettingsFile(e: FinError): FinError {
   const d = e.details as { readonly reason?: unknown; readonly section?: unknown; readonly max?: unknown } | null;
