@@ -19,7 +19,7 @@
 // packages/ui, "Right-to-left"), and a stylesheet's own `[dir]` rules.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { isTestFile, nameOf, parseSource, SOURCE, walk as visit } from "./i18n/source.mjs";
+import { isTestFile, nameOf, parseSource, SOURCE, UNPARSED, walk as visit } from "./i18n/source.mjs";
 import { report, rootArg, walk } from "./walk.mjs";
 
 const ROOTS = ["apps/client/", "packages/ui/"];
@@ -174,7 +174,9 @@ export function violations(root) {
       out.push(`${path}:${e.loc?.line ?? 1}: LOGICAL_CSS: does not parse: ${e.message}`);
     }
   }
+  const unparsed = out.some((line) => line.includes(": LOGICAL_CSS: does not parse: "));
   if (out.some((line) => line.includes(" is physical: "))) out.push(HINT);
+  if (unparsed) out.push(`LOGICAL_CSS: ${UNPARSED}`);
   return out;
 }
 

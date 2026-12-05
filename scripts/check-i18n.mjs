@@ -24,7 +24,7 @@ import { codeOfKey, ERRORS, LEDGER, ledgerFindings, writeLedger } from "./i18n/e
 import { callFindings, keyUses } from "./i18n/keys.mjs";
 import { joinFindings } from "./i18n/joins.mjs";
 import { literalFindings } from "./i18n/literals.mjs";
-import { isTestFile, parseSource, SOURCE } from "./i18n/source.mjs";
+import { isTestFile, parseSource, SOURCE, UNPARSED } from "./i18n/source.mjs";
 import { report, rootArg, walk } from "./walk.mjs";
 
 /** Where a person's text is written: read for literals. */
@@ -36,6 +36,7 @@ const under = (roots, path) => roots.some((root) => path.startsWith(root));
 const AREA = "packages/i18n/messages/en/<area>.json";
 /** What to do instead, by rule, in the order the closing lines are printed: a line, or two. A function is given whether the tree has a ledger. */
 const INSTEAD = {
+  I18N_PARSE: UNPARSED,
   I18N_LITERAL: [
     `a person reads this, so it is a message: add a key with a description to ${AREA}, run \`pnpm regen\`, and show it with t("<key>").` +
       " A number or a unit is an argument of a message, formatted by Intl (formatters(locale)); a format or codec name comes from data, not from a literal in the view; a command goes in <code>.",

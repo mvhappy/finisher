@@ -132,8 +132,9 @@ test("the gate fails with the file, the line, the rule and what to write instead
   assert.deepEqual(good, { code: 0, out: "" });
 });
 
-test("a file that does not parse fails the gate by name, not with a stack", () => {
+test("a file that does not parse fails the gate by its name and line, not with a stack, and is told where the scanner's syntax is listed", () => {
   const out = violations(fixtureRoot({ "packages/ui/src/components/A.tsx": "export const A = () => <div>;\n" }));
-  assert.equal(out.length, 1);
-  assert.match(out[0], /^packages\/ui\/src\/components\/A\.tsx:\d+: LOGICAL_CSS: does not parse: /);
+  assert.equal(out.length, 2);
+  assert.match(out[0], /^packages\/ui\/src\/components\/A\.tsx:1: LOGICAL_CSS: does not parse: /);
+  assert.equal(out[1], "LOGICAL_CSS: fix the syntax; if the repository now uses syntax the scanner does not read (a decorator, `import defer`), add its plugin to parseSource in scripts/i18n/source.mjs.");
 });

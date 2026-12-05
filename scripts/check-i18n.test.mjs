@@ -491,8 +491,10 @@ test("a passing gate says nothing", () => {
   assert.deepEqual(runGate("./check-i18n.mjs", ["--root", tree()]), { code: 0, out: "" });
 });
 
-test("a file that does not parse fails the gate by name", () => {
-  const out = findings({ [A]: "export const A = () => <p>;\n" });
-  assert.equal(out.length, 1);
-  assert.match(out[0], /^apps\/client\/src\/a\.tsx:\d+: I18N_PARSE: /);
+test("a file that does not parse fails the gate by its name and line, and is told where the scanner's syntax is listed", () => {
+  const out = violations(tree({ [A]: "export const A = () => <p>;\n", "apps/client/src/b.ts": "const a = 1;\n@sealed\nclass B {}\n" }));
+  assert.equal(out.length, 3);
+  assert.match(out[0], /^apps\/client\/src\/a\.tsx:1: I18N_PARSE: /);
+  assert.match(out[1], /^apps\/client\/src\/b\.ts:2: I18N_PARSE: /);
+  assert.equal(out[2], "I18N_PARSE: fix the syntax; if the repository now uses syntax the scanner does not read (a decorator, `import defer`), add its plugin to parseSource in scripts/i18n/source.mjs.");
 });

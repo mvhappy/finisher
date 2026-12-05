@@ -22,6 +22,9 @@ export function parseSource(text, path) {
   return parse(text, { sourceType: "module", plugins });
 }
 
+/** What a scanner says after a file that does not parse. */
+export const UNPARSED = "fix the syntax; if the repository now uses syntax the scanner does not read (a decorator, `import defer`), add its plugin to parseSource in scripts/i18n/source.mjs.";
+
 const SKIP = new Set(["loc", "start", "end", "range", "extra", "comments", "leadingComments", "trailingComments", "innerComments", "tokens", "errors"]);
 
 /** Calls `visit(node, above)` for every node under `node`, parents first; `above` is the nodes over it, outermost first. */
