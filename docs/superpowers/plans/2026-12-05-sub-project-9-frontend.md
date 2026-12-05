@@ -263,8 +263,10 @@ and a fresh Fable reviewer after each task (owner 2026-12-05); it is not a stand
 **Depends on:** nothing. **Files:** `packages/ui/**` from the website branch's newest `packages/ui`;
 `pnpm-lock.yaml` regenerated, never copied; `scripts/license-allowlist.json` (the fonts' OFL row).
 
-- [ ] One commit that names the source commit; the test `ui_matches_source_commit` is a recorded tree hash of the
-  copied files, so drift from the source is visible until the website branch rebases onto this.
+- [ ] One commit that is the copy and nothing else and names the source commit, so
+  `git diff <that commit> -- packages/ui` shows every later drift until the website branch rebases onto this.
+  No test pins the tree: a recorded hash would fail on every edit and say nothing about behaviour (test
+  practice).
 - [ ] Failing tests first (plain `.test.ts` over `tokens.css` and `lib/color.ts`) for the recorded defects:
   disabled-button and hint contrast against WCAG AA, the field's focus colour and read-only look, small buttons
   at the minimum target size.
