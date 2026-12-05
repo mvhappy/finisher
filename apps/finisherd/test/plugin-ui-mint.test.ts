@@ -15,6 +15,7 @@ import { missingIds, treeActions, withPointer } from "../src/plugins/ui/action-b
 import { type ActionRecord, makeActionRefs } from "../src/plugins/ui/action-ref.ts";
 import { makeActionMint, seenOf } from "../src/plugins/ui/actions.ts";
 import { type Caller, CONFIRM_TOKEN_TTL_MS, makeUiGate, RETRY_FLOOR_MS, TOKENS_PER_CONNECTION } from "../src/plugins/ui/confirm.ts";
+import { makeUiDocuments, uiWorkerResult } from "../src/plugins/ui/documents.ts";
 import { servable } from "../src/plugins/ui/render.ts";
 import { until } from "./support/jobs.ts";
 
@@ -52,15 +53,17 @@ const lookJob = (over: Partial<JobView> & { readonly params?: object } = {}): Jo
     ...over,
   }) as unknown as JobView;
 
-function mintRig(o: { job?: JobView; row?: Partial<InstalledFull>; head?: { rev: number; generation?: unknown }; problems?: boolean } = {}) {
+function mintRig(o: { job?: JobView; row?: Partial<InstalledFull>; head?: { rev: number; generation?: unknown }; later?: { rev: number }; problems?: boolean } = {}) {
   const refs = makeActionRefs();
+  let reads = 0;
   const mint = makeActionMint({
     refs,
     installed: (id) => (id === ID ? ({ ...ROW, ...o.row } as InstalledFull) : undefined),
     uiOf: () => Effect.succeed(UI),
     grantsDigestOf: () => "g",
     resolveBranch: (_p, b) => (b === "main" ? Effect.succeed("br-main") : b === "side" ? Effect.succeed("br-side") : Effect.fail(finError("BRANCH_NOT_FOUND", "no", { branch: b }))),
-    snapshot: () => Effect.succeed({ rev: o.head?.rev ?? 7, generation: o.head?.generation ?? GEN }),
+    // `later`: the head every read after the first finds (a commit while the render ran).
+    snapshot: () => Effect.sync(() => ({ rev: reads++ > 0 && o.later !== undefined ? o.later.rev : (o.head?.rev ?? 7), generation: o.head?.generation ?? GEN })),
     engine: { get: (id: string) => (o.job !== undefined && id === o.job.id ? Effect.succeed(o.job) : Effect.fail(finError("JOB_NOT_FOUND", "no", { job: id }))) } as never,
     stateProblems: () => (o.problems === true ? [{ path: "/out", reason: "required", message: "out is required" }] : []),
   });
@@ -152,6 +155,28 @@ describe("a surface's references are minted where its state was made", () => {
     const other = await Effect.runPromise(m.mint.surface({ conn: "socket:2", principal: PERSON }, req, { kind: "person" }, rendered({ rev: 12, generation: old })));
     expect(live(m.refs, other.actions![0]!.actionRef)).toMatchObject({ rev: 12, generation: old });
     expect(seenOf({ rev: 9, generation: GEN }, { rev: 12, generation: { n: 0, incarnation: "i1" } })).toEqual({ rev: 9, generation: GEN });
+  });
+
+  test("a render whose job read after a commit: minted at its job's pin, bounded by the head read after the render", async () => {
+    const m = mintRig({ head: { rev: 9 }, later: { rev: 11 } });
+    let given: unknown;
+    const out = await Effect.runPromise(m.mint.surface({ conn: "socket:2", principal: PERSON }, req, { kind: "person" }, (at) => ((given = at), rendered({ rev: 11, generation: GEN })())));
+    expect(given).toEqual({ rev: 9, generation: GEN });
+    expect(live(m.refs, out.actions![0]!.actionRef)).toMatchObject({ rev: 11, generation: GEN });
+    // Never past the head read after it.
+    const ahead = mintRig({ head: { rev: 9 }, later: { rev: 10 } });
+    const bounded = await Effect.runPromise(ahead.mint.surface({ conn: "socket:2", principal: PERSON }, req, { kind: "person" }, rendered({ rev: 11, generation: GEN })));
+    expect(live(ahead.refs, bounded.actions![0]!.actionRef)).toMatchObject({ rev: 10, generation: GEN });
+  });
+
+  test("a render job's state is taken with its job's pin when it read one; none when it read nothing", () => {
+    const docs = makeUiDocuments();
+    const check = uiWorkerResult(docs, (job) => (job === "j1" ? { rev: 11, generation: GEN } : undefined));
+    const job = (id: string) => ({ id, kind: "plugin.ui", host: { ui: { plugin: ID, surface: "takes", schema: { type: "object" } } } }) as unknown as JobView;
+    check({ state: { a: 1 } }, job("j1"));
+    check({ state: { a: 2 } }, job("j2"));
+    expect(docs.take("j1")).toEqual({ ok: true, state: { a: 1 }, at: { rev: 11, generation: GEN } });
+    expect(docs.take("j2")).toEqual({ ok: true, state: { a: 2 } });
   });
 
   test("no connection: no references, but the render is given the head", async () => {

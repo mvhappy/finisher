@@ -195,6 +195,8 @@ function capView(lines: ReadonlyArray<string>): string {
 export function makeHostCalls(h: HostCallsDeps) {
   /** Each job's pinned snapshot, released when the job ends (`release`). */
   const pins = new Map<string, Promise<Pinned>>();
+  /** The pins that were read, by job: what `pinAt` answers without waiting (released with `pins`). */
+  const read = new Map<string, Pinned>();
   /**
    * Snapshots a command run read when it was submitted (Task 9, `hold`), one per run, by the
    * handle its `CommandRun.snapshot` names: a job of that run reads exactly it, and no other
@@ -220,12 +222,17 @@ export function makeHostCalls(h: HostCallsDeps) {
       if (p === undefined && seeded !== undefined) {
         p = Promise.resolve(seeded.pin);
         pins.set(job.id, p);
+        read.set(job.id, seeded.pin);
       }
       if (p === undefined) {
-        p = Effect.runPromise(Effect.map(storeRead(() => deps.snapshot(project, branch)), (s) => pinOf(s, textRoots(project))));
-        pins.set(job.id, p);
+        const reading = Effect.runPromise(Effect.map(storeRead(() => deps.snapshot(project, branch)), (s) => pinOf(s, textRoots(project))));
+        p = reading;
+        pins.set(job.id, reading);
         // A failed read is not kept: the next call reads again.
-        p.catch(() => pins.get(job.id) === p && pins.delete(job.id));
+        reading.then(
+          (pin) => void (pins.get(job.id) === reading && read.set(job.id, pin)),
+          () => void (pins.get(job.id) === reading && pins.delete(job.id)),
+        );
       }
       const got = p;
       return Effect.tryPromise({ try: () => got, catch: (e) => toFinError(e) });
@@ -394,9 +401,18 @@ export function makeHostCalls(h: HostCallsDeps) {
     },
     /** How many submitted snapshots are held (tests). */
     heldSnapshots: (): number => held.size,
+    /**
+     * Where `jobId` read, if its pin's read has answered (8K Task 10: a render's state is kept
+     * there, `documents.ts`); `undefined` when it read nothing yet.
+     */
+    pinAt(jobId: string): { readonly rev: number; readonly generation: unknown } | undefined {
+      const pin = read.get(jobId);
+      return pin === undefined ? undefined : { rev: pin.rev, generation: pin.generation ?? null };
+    },
     /** `jobId` ended: its pinned snapshot and its held response bodies go. */
     release(jobId: string): void {
       pins.delete(jobId);
+      read.delete(jobId);
       h.egress.release(jobId);
       analysisCalls.release(jobId);
       submits.release(jobId);

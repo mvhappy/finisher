@@ -3,9 +3,10 @@
 // - **a pane's or status item's render** (`plugin.ui.render`): its answer gains `actions`, bound
 //   from the document it answers and the context it was asked with. The branch's head is read
 //   before the render is asked, only for a surface whose declaration names a command, and given
-//   to the render as where a new state is made (`render.ts` point 7). The references are minted
-//   where the answered state was made, never later (`seenOf`): a kept state, or one the plugin
-//   put, may be older than the head; a state made where nothing says (a command's put by a job
+//   to the render as where a new state is made (`render.ts` point 7): a state its job made is
+//   made where the job read, else at that head. The references are minted where the answered
+//   state was made, never past the head read after the render (`seenOf`): a kept state, or one
+//   the plugin put, may be older than the head; a state made where nothing says (a command's put by a job
 //   that read no snapshot; a render's own put before it read is its ask's head's) mints none. The origin is the person's, or the reveal's when it opens one
 //   (`reveal`): an agent's reveal, or any reveal that supplied ids (the plugin's code passed
 //   them; they carry no provenance), mints references of agent origin;
@@ -103,7 +104,9 @@ export function makeActionMint(d: ActionMintDeps) {
         const head = row !== undefined && found !== undefined && JSON.stringify(found.decl).includes('"command"') ? yield* headOf(req.projectId, req.branch ?? "main") : undefined;
         const { out, at } = yield* rendered(head === undefined ? undefined : { rev: head.rev, generation: head.generation });
         if (v === undefined || head === undefined || row === undefined || found === undefined) return out;
-        const seen = seenOf(head, at);
+        // Bounded by the head now (the render's job may have read a later one); the earlier if that read fails.
+        const now = yield* Effect.orElseSucceed(headOf(req.projectId, req.branch ?? "main"), () => head);
+        const seen = seenOf(now.branch === head.branch ? now : head, at);
         if (seen === undefined) return out;
         const doc: unknown = out.documentJson === undefined ? undefined : JSON.parse(out.documentJson);
         const ctx: BindContext = { projectId: req.projectId, branch: head.branch, client: (req.context ?? {}) as Record<string, unknown> };

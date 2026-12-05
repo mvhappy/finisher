@@ -31,11 +31,13 @@
 //    (`{documentJson}`: the plugin's own shape, which the output conventions cannot type);
 // 6. each render job's outcome reaches `onRender` (the journal's `plugin.ui` row: the surface,
 //    hashed by the journal, never the context or the state);
-// 7. a state is kept with where it was made (`StateAt`, plan 8K Task 10): the head its ask was
-//    given (`at`, read before the ask, so at or before every host read of the job; a warm
-//    process may still hold what an earlier job read at an older snapshot; the replaced asks get
-//    the latest's), and `renderAt` answers it with the state, a kept one's too, so its actions
-//    are minted there (`actions.ts`), never at a head read after it. An ask given a head is
+// 7. a state is kept with where it was made (`StateAt`, plan 8K Task 10): where its job read (its
+//    pin, `HostCalls.pinAt`), else the head its ask was given (`at`, read before the ask, so at
+//    or before every host read of the job; the replaced asks get the latest's; the job's own
+//    put before it reads takes it too, `UiJobHost`). A warm process may still hold what an
+//    earlier job read at an older snapshot: these are the host's reads only. `renderAt` answers
+//    it with the state, a kept one's too, so its actions are minted there (`actions.ts`), never
+//    past the head read after the render. An ask given a head is
 //    answered from a kept state only if it was made at that head or later in the same history
 //    generation (`servable`): one made where nothing says, at an older revision, or before a
 //    rewind renders again, so the next render after a commit or rewind has live actions.
@@ -286,10 +288,12 @@ export function makeUiRender(d: UiRenderDeps) {
         report(a, "failed", started, "INTERNAL");
         return { ok: false, error: finError("INTERNAL", "the render's document is gone", { job: done.id }) };
       }
+      // Made where its job read, else at the head its ask was given (point 7).
+      const at = doc.at ?? a.at;
       // Kept only while its context is still the one its viewer asked last.
-      states.set(a.key, doc.state, a.asked, a.at);
+      states.set(a.key, doc.state, a.asked, at);
       report(a, "ok", started);
-      return { ok: true, state: doc.state, at: a.at };
+      return { ok: true, state: doc.state, at };
     }
     const error =
       done.error?.code === "UI_STATE_INVALID" && doc !== undefined && !doc.ok
