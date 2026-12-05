@@ -162,6 +162,13 @@ export type PendingFullWhat = "transactions" | "bytes" | "records" | "overlays";
  * via the `definition` "TransientTooLargeWhat".
  */
 export type TransientTooLargeWhat = "ops" | "bytes";
+/**
+ * Who a surface write comes from: a person, or an agent (a reveal it raised, a card on its result).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UiActionOrigin".
+ */
+export type UiActionOrigin = "person" | "agent";
 
 /**
  * Each code's details, by code (an untyped code's are any object).
@@ -8800,9 +8807,9 @@ export interface UiConfirmationInvalid {
 }
 /**
  * `UI_CONFIRMATION_REQUIRED` (fc §5.4; 8K Task 10): a write a surface started (`plugin.ui.act`)
- * that the host confirms with the person: a `writes: true` or `publish` command from a surface
- * of a plugin without the project's surfaces-edit record, or of an agent's origin (a reveal it
- * raised, a card on a result its call produced) whatever the record says. The client draws the
+ * that the host confirms with the person: a `writes: true` command from a surface of a plugin
+ * without the project's surfaces-edit record, or of an agent's origin (a reveal it raised, a
+ * card on a result its call produced) whatever the record says. The client draws the
  * confirmation from these fields (the command's own `title` message key and the resolved
  * `args`, never the button's label) and, on the person's yes, sends `plugin.ui.confirm` with
  * `token` on the same connection; nothing ran.
@@ -8820,9 +8827,9 @@ export interface UiConfirmationRequired {
    */
   command: string;
   /**
-   * Who the write comes from, by the server's record: `person`, or `agent` (a reveal or card).
+   * Who the write comes from, by the server's record.
    */
-  origin: string;
+  origin: "person" | "agent";
   /**
    * The plugin that owns the command.
    */
@@ -8836,7 +8843,8 @@ export interface UiConfirmationRequired {
    */
   token: string;
   /**
-   * Where it was started, for display only: `<kind>:<id or pointer>` (`pane:takes`, `menu:/menus/0`).
+   * Where it was started, for display only: `<kind>:<id, pointer or job>` (`pane:takes`,
+   * `statusItem:level`, `menus:/menus/0`, `card:<job id>`, `panel:<command>`).
    */
   via: string;
 }
@@ -8885,14 +8893,16 @@ export interface UiLabelMissing {
 /**
  * `UI_RATE_LIMITED` (fc §6.4, §9; 8K Task 9): a plugin's `ui.state.set` passed 4 a second for one
  * surface, or its `ui.notify` and `ui.reveal` passed their shared budget (1 per 10 s, 6 a minute).
- * The call is dropped and counted; `retryAfterMs` says when one would be taken.
+ * The call is dropped and counted; `retryAfterMs` says when one would be taken. Also a surface
+ * write (`plugin.ui.act`, 8K Task 10) on a connection whose 32 confirmation tokens are all
+ * confirmed and still answering: nothing is reserved until one ends.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "UiRateLimited".
  */
 export interface UiRateLimited {
   /**
-   * The host call (`ui.state.set`, `ui.notify`, `ui.reveal`) or RPC (`plugin.ui.reveal`).
+   * The host call (`ui.state.set`, `ui.notify`, `ui.reveal`) or RPC (`plugin.ui.reveal`, `plugin.ui.act`).
    */
   method: string;
   /**
@@ -13687,6 +13697,8 @@ export const TxTooLargeSchema = Schema.Struct({
   txId: Schema.String,
 });
 export const txTooLargeMatches: Same<typeof TxTooLargeSchema.Type, TxTooLarge> = true;
+export const UiActionOriginSchema = Schema.Literals(["person", "agent"]);
+export const uiActionOriginMatches: Same<typeof UiActionOriginSchema.Type, UiActionOrigin> = true;
 export const UiActionRefFieldSchema = Schema.Literals(["connection", "command", "target"]);
 export const uiActionRefFieldMatches: Same<typeof UiActionRefFieldSchema.Type, UiActionRefField> = true;
 export const UiActionRefReasonSchema = Schema.Literals(["missing", "unknown", "ended", "mismatch"]);
@@ -13715,7 +13727,7 @@ export const uiConfirmationInvalidMatches: Same<typeof UiConfirmationInvalidSche
 export const UiConfirmationRequiredSchema = Schema.Struct({
   args: Schema.Unknown,
   command: Schema.String,
-  origin: Schema.String,
+  origin: UiActionOriginSchema,
   plugin: Schema.String,
   title: Schema.String,
   token: Schema.String,
