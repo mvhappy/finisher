@@ -116,3 +116,19 @@ test("a slow run prints its time and free memory", () => {
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /typecheck: apps\/finisherd: slow: \d+ s, free [\d.]+ -> [\d.]+ GiB; default threads/);
 });
+
+test("a type error in a .tsx of the client and desktop packages fails, naming the file", () => {
+  const jsx = JSON.stringify({ compilerOptions: { strict: true, noEmit: true, module: "ESNext", moduleResolution: "Bundler", jsx: "preserve" }, include: ["src"] });
+  const client = ["apps/client", "apps/desktop", "packages/client-core"];
+  const f = files(undefined, client);
+  for (const p of client) {
+    f[`${p}/tsconfig.json`] = jsx;
+    f[`${p}/src/View.tsx`] = 'export const width: number = "wide";\n';
+  }
+  const r = gate(fixtureRoot(f));
+  assert.equal(r.code, 1);
+  for (const p of client) {
+    assert.match(r.out, new RegExp(`TYPECHECK_FAILED: ${p}\\n`));
+    assert.match(r.out, new RegExp(`${p}/src/View\\.tsx\\(1,14\\): error TS2322`));
+  }
+});

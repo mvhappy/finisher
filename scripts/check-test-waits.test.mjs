@@ -120,3 +120,19 @@ test("waits added before the gate existed are not counted against a base older t
   assert.equal(now.code, 1, now.out);
   assert.match(now.out, /x\.test\.ts: 2 wall-clock waits, 1 before this change/);
 });
+
+test("a .tsx test of the client and desktop packages is read; their product .tsx is not", () => {
+  assert.equal(testLanguage("apps/client/src/Editor.test.tsx"), "ts");
+  assert.equal(testLanguage("packages/client-core/test/support/clock.tsx"), "ts");
+  assert.equal(testLanguage("apps/desktop/src/main/window.tsx"), undefined);
+  const r = repo({ "apps/desktop/src/window.test.tsx": "expect(1).toBe(1);\n" }, {
+    "apps/desktop/src/window.test.tsx": "await new Promise((r) => setTimeout(r, 20));\n",
+    "apps/client/src/Editor.test.tsx": "await vi.waitFor(() => expect(screen.getByRole('button')).toBeDefined());\n",
+    "packages/client-core/src/Session.tsx": "await sleep(20);\n",
+  });
+  const g = gateAt(r);
+  assert.equal(g.code, 1);
+  assert.match(g.out, /apps\/desktop\/src\/window\.test\.tsx: 1 wall-clock waits, 0 before this change/);
+  assert.match(g.out, /apps\/client\/src\/Editor\.test\.tsx: 1 wall-clock waits, 0 before this change/);
+  assert.doesNotMatch(g.out, /Session\.tsx/);
+});
