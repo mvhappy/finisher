@@ -19,8 +19,9 @@
 // The escapes say that a side is meant: a utility under an `ltr:` or `rtl:` variant, a
 // stylesheet's rule under `[dir="rtl"]`, `[dir="ltr"]` or `:dir()`, and, for a position measured
 // in pixels of the viewport or of a video frame, a style written at a call to `physicalStyle` of
-// `@finisher/ui` (logical-css/source.mjs). There is no comment that silences a finding. Every string is read as classes, so a string that only looks like one
-// ("left-1" as an id) takes another name: that is the cost of catching a table of classes.
+// `@finisher/ui` (logical-css/source.mjs). There is no comment that silences a finding. Every
+// string is read as classes, so a string that only looks like one ("left-1" as an id) takes
+// another name: that is the cost of catching a table of classes.
 // Not covered: the block axis (`mt-`, `top-`: every language shipped is written in lines from the
 // top), and `translate-x-*`, `origin-*` and `clip-path`, which have no logical form (README of
 // packages/ui, "Right-to-left").

@@ -3,8 +3,9 @@
 // Every string is read as classes. A style is read in these places and no other:
 // - the object of a `style` attribute, also through a condition, and `style={name}` followed to
 //   a `const` of the same file;
-// - in any of these places, an object written among the arguments of a call (`merge(base, { left: 0 })`:
-//   a name given to the call is not followed, since a function may turn a box into a style);
+// - in any of these places, an object written among the arguments of a call
+//   (`merge(base, { left: 0 })`): a name given to the call is not followed, since a function may
+//   turn a box into a style;
 // - an object annotated with, or that `satisfies`, `CSSProperties`;
 // - what follows the first argument of `Object.assign(<x>.style, ...)`;
 // - the first argument of `<x>.style.setProperty`, with its value;
