@@ -81,11 +81,27 @@
     "rule": "OUTPUT_UNTYPED",
     "key": "(root)",
     "at": [
-      "rpc:plugin.command.run (root)",
-      "rpc:plugin.ui.act (root)",
+      "rpc:plugin.command.run (root)"
+    ],
+    "reason": "typed by its generated type it breaks one type per key against other outputs (`data` is the plugin's own value (any JSON), a string elsewhere); renaming those keys is a byte change of the answer, the owner's call as #771's was (pinned by coordinator decision 2026-11-25, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "approved": "#740"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "(root)",
+    "at": [
+      "rpc:plugin.ui.act (root)"
+    ],
+    "reason": "a surface's write (`plugin.ui.act`) answers `plugin.command.run`'s very result (`PluginCommandRunSuccess`, the generated `PluginCommandRunResult`): a surface write is a command run, and the result and the commit are as for any command (first-class spec §5.9); typed, its `data` (the plugin's own value, any JSON) breaks one type per key as `plugin.command.run`'s does, and the three change together when that is renamed (#919; plan docs/superpowers/plans/2026-11-28-sub-project-8k-headless-ui.md Task 10; ruling orch/Fable 2026-12-05)",
+    "approved": "#740"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "(root)",
+    "at": [
       "rpc:plugin.ui.confirm (root)"
     ],
-    "reason": "typed by its generated type it breaks one type per key against other outputs (`data` is the plugin's own value (any JSON), a string elsewhere; `plugin.ui.act` and `plugin.ui.confirm` answer the same result, 8K Task 10); renaming those keys is a byte change of the answer, the owner's call as #771's was (pinned by coordinator decision 2026-11-25, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "reason": "the shell's confirmation of a surface write (`plugin.ui.confirm`) answers `plugin.command.run`'s very result (`PluginCommandRunSuccess`, the generated `PluginCommandRunResult`): a surface write is a command run, and the result and the commit are as for any command (first-class spec §5.9); typed, its `data` (the plugin's own value, any JSON) breaks one type per key as `plugin.command.run`'s does, and the three change together when that is renamed (#919; plan docs/superpowers/plans/2026-11-28-sub-project-8k-headless-ui.md Task 10; ruling orch/Fable 2026-12-05)",
     "approved": "#740"
   },
   {
