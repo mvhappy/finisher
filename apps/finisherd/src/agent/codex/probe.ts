@@ -2,8 +2,9 @@
 // `(pinned version, flags hash, OS, FIN_SERVER kind)` and cached in `<server-data>/agents/codex-probe.json` (temp then
 // rename, 0600, no account data). It runs the pinned binary with the session's flags
 // (`codexLaunch` of a probe role) plus `--strict-config` through a **host sandbox**
-// (`openHostSandbox("probe", "codex")`: no `CODEX_HOME` (but on Windows, #861), so Codex's default `$HOME/.codex` under
-// the host directory's empty `tmp/home`, a throwaway home with no sign-in). It proves Finisher's
+// (`openHostSandbox("probe", "codex")`, its `CODEX_HOME` the sandbox's own `$HOME/.codex` under
+// the host directory's empty `tmp/home` (`codexHome: "throwaway"`, #831; on Windows too, where Codex
+// reads its home through the profile API, #861), a throwaway home with no sign-in). It proves Finisher's
 // flags on this pin and OS, not the user's configuration: each real instance re-runs the check on
 // the user's own home (spec §8.6.3). Every method it sends is free:
 //
@@ -32,6 +33,7 @@ import { discoverCodexModels } from "../catalogue/cli-models.ts";
 import { openHostSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../sandbox.ts";
 import { hostEnv } from "../sandbox-env.ts";
 import { sandboxMode } from "../sandbox-input.ts";
+import type { SpawnHomeFs } from "../spawn-env.ts";
 import { currentSandboxStatus } from "../../sandbox/status.ts";
 import { sessionDirs } from "../session-dirs.ts";
 import { type CodexLaunch, codexLaunch, codexPinFacts } from "./launch.ts";
@@ -41,6 +43,7 @@ import { type AgentPlaces, checkAgentRoots, checkConfig, checkInitialize, checkI
 import { placerFor } from "./agent-places.ts";
 import type { CodexMode, CodexProbe, FinServerKind } from "./probe-types.ts";
 import { type CodexRpc, codexRpc } from "./rpc.ts";
+import type { CodexLaunchGuard } from "./host.ts";
 
 export type { CodexProbe } from "./probe-types.ts";
 export { type CodexInstanceGate, checkInstance, type InstanceFacts, type InstanceItem, instanceGate } from "./probe-check.ts";
@@ -65,6 +68,8 @@ export interface CodexProbeDeps {
   readonly os?: NodeJS.Platform;
   /** How long the whole exchange may take (default 30 s). */
   readonly timeoutMs?: number;
+  /** Detection's last checks before the exec and its checked code-mode host's read grant (`host.ts`, #831). */
+  readonly guard?: CodexLaunchGuard;
 }
 
 export interface ProbeKey {
@@ -280,46 +285,34 @@ async function within<A>(child: SandboxedChild, ms: number, work: Promise<A>): P
 }
 
 /**
- * What the probe's Codex process adds to its sandbox's environment: the launch's, and on Windows
- * only (`os`) `CODEX_HOME` = its throwaway home (#861, judge ruling on #832, spec 7 §8.6.3).
- * Codex there reads its home through the profile API, not `HOME`/`USERPROFILE`, so the throwaway
- * `tmp/home` would not be its home: it would run on the user's real `%USERPROFILE%\.codex`, and
- * `checkInitialize` (the isolation check, unchanged) would refuse it on every run. The launch,
- * its flags hash and every real session's environment are untouched: a session runs on the user's
- * own CLI home with no `CODEX_HOME` of its own (plan 7D Task 19).
+ * The probe's throwaway Codex home, made (a `CODEX_HOME` Codex is given must exist, unlike its
+ * default home, which it creates; the sandbox makes it too) and with the spellings
+ * `initialize.codexHome` may take (#861): Codex answers the home resolved, so also the resolved
+ * path (long names, links) and that path without a `\\?\` prefix, as `codexHomeSpellings` does
+ * for a session's home. Every OS: the sandbox names the home resolved in `CODEX_HOME` (#831).
+ * `fs`: a test's simulated Windows host.
  */
-export function probeSpawnEnv(launchEnv: Readonly<Record<string, string>>, codexHome: string, os: NodeJS.Platform): Record<string, string> {
-  return os === "win32" ? { ...launchEnv, CODEX_HOME: codexHome } : { ...launchEnv };
-}
-
-/**
- * The throwaway Codex home on Windows, made (a `CODEX_HOME` Codex is given must exist, unlike its
- * default home, which it creates) and with the spellings `initialize.codexHome` may take (#861):
- * Codex answers the home resolved, so also the resolved path (long names, links) and that path
- * without a `\\?\` prefix, as `codexHomeSpellings` does for a session's home.
- */
-export async function windowsHomeSpellings(codexHome: string): Promise<readonly string[]> {
-  await mkdir(codexHome, { recursive: true });
-  const real = realpathSync.native(codexHome);
+export async function probeHomeSpellings(codexHome: string, fs: SpawnHomeFs = { mkdir: (p) => mkdir(p, { recursive: true }), realpath: async (p) => realpathSync.native(p) }): Promise<readonly string[]> {
+  await fs.mkdir(codexHome);
+  const real = await fs.realpath(codexHome);
   return [...new Set([codexHome, real, real.replace(/^\\\\\?\\/, "")])];
 }
 
 /** One probe instance in `box`: spawn, the exchange, then the group killed. */
 async function runInstance(box: SessionSandbox, deps: CodexProbeDeps, key: ProbeKey): Promise<CodexProbeResult> {
   const os = deps.os ?? process.platform;
-  // The probe's throwaway home (plan 7D Task 19: no `CODEX_HOME` in any sandbox environment
-  // but the Windows probe's): Codex's default `$HOME/.codex` under the host directory's
-  // `tmp/home`; on Windows named outright (`probeSpawnEnv`, #861).
+  // The probe's throwaway home: `$HOME/.codex` under the host directory's `tmp/home`, which the
+  // sandbox names in `CODEX_HOME` (`codexHome: "throwaway"`, #831; on Windows too, #861).
   const home = box.env.HOME;
   if (home === undefined) throw finError("SANDBOX_ENV", "the probe sandbox has no HOME", { name: "HOME" });
   const codexHome = (os === "win32" ? win32 : posix).join(home, ".codex");
-  const homes = os === "win32" ? await windowsHomeSpellings(codexHome) : codexHome;
+  const homes = await probeHomeSpellings(codexHome);
   const launch = probeLaunch(box, os, deps.mode, deps.binary, SEED, key.version);
   if (flagsHashOf(launch) !== key.flagsHash) throw finError("INTERNAL", "the probed Codex launch is not the one its cache key names", { flagsHash: key.flagsHash });
   const binary = launch.argv[0]!;
   const node = deps.node ?? process.execPath;
   // The user's Codex install is read, as for a session (`adapter.ts`, `install.ts`).
-  const child = await run(box.spawn(launch.argv, { cwd: box.workspace, stdio: "pipe", env: probeSpawnEnv(launch.env, codexHome, os), extraRead: [...codexInstallRead(binary, os), node] }).pipe(Effect.mapError((e) => binaryDeniedRefusal(e, binary))));
+  const child = await run(box.spawn(launch.argv, { cwd: box.workspace, stdio: "pipe", env: launch.env, extraRead: [...codexInstallRead(binary, os), ...(deps.guard?.extraRead ?? []), node], codexHome: "throwaway", ...(deps.guard === undefined ? {} : { beforeExec: deps.guard.beforeExec }) }).pipe(Effect.mapError((e) => binaryDeniedRefusal(e, binary, binary, os))));
   child.stderr.resume();
   const rpc = codexRpc({ stdin: child.stdin, stdout: child.stdout }, { probe: true });
   // The host directory (`agents/host-<id>`): `TMPDIR` is its `tmp/` (`session-dirs.ts`).
@@ -369,7 +362,7 @@ export function probeCodex(deps: CodexProbeDeps): Effect.Effect<CodexProbeResult
   });
 }
 /** A probe of `binary` in `mode` (`probeCodex` with the server's sandbox). */
-export type CodexProbeRun = (binary: string, mode: CodexMode, version?: string) => Effect.Effect<CodexProbeResult, FinError>;
+export type CodexProbeRun = (binary: string, mode: CodexMode, version?: string, guard?: CodexLaunchGuard) => Effect.Effect<CodexProbeResult, FinError>;
 
 /**
  * `probe` with one run at a time per `(binary, mode)`: callers at once (planning's seed, #834, and
@@ -381,12 +374,12 @@ export type CodexProbeRun = (binary: string, mode: CodexMode, version?: string) 
  */
 export function sharedCodexProbe(probe: CodexProbeRun): CodexProbeRun {
   const flights = new Map<string, Promise<Exit.Exit<CodexProbeResult, FinError>>>();
-  return (binary, mode, version) =>
+  return (binary, mode, version, guard) =>
     Effect.gen(function* () {
       const key = `${binary}\0${mode}\0${version ?? ""}`;
       let flight = flights.get(key);
       if (flight === undefined) {
-        const started = Effect.runPromiseExit(probe(binary, mode, version));
+        const started = Effect.runPromiseExit(probe(binary, mode, version, guard));
         flight = started;
         flights.set(key, started);
         void started.finally(() => {

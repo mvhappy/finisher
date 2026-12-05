@@ -416,6 +416,10 @@
           ],
           "description": "`claudeCode`, `codex` or `fake`; the built-in agent needs no sandbox (spec §8.9)."
         },
+        "helper": {
+          "description": "The one program `program` starts itself, resolved (Codex's code-mode host, #831): another\nfile that may be granted inside the harness's own denied CLI home, on `program`'s terms (in\n`toolchains`, a regular file with one link), and only where `program`'s Codex looks for\nits host (`profile/codex_install.rs`); anywhere else it is an ordinary toolchain. The\nlauncher never execs it; finisherd checked its trust and identity first (`codex/host.ts`).",
+          "type": "string"
+        },
         "home": {
           "type": "string"
         },
@@ -430,8 +434,12 @@
         "mode": {
           "$ref": "#/$defs/AgentMode"
         },
+        "packageManifest": {
+          "description": "The launched program's package manifest at its own path, never resolved (Codex's\n`codex-package.json`, #831): Codex's resolver tests it to find its package, and so the\n`helper` it starts. Only where `program`'s Codex looks for it (`<package>/codex-package.json`,\nthe package by the program's folder), never a toolchain, always granted as one regular\nfile (a file root); inside the harness's own denied CLI home also with one link, like\n`helper`, and never in any other denied path.",
+          "type": "string"
+        },
         "program": {
-          "description": "The program this launch starts, resolved (links followed; Linux and macOS): the launcher\nrefuses an `argv[0]` that resolves to anything else, and execs this path. Only this file,\na regular file with one link, may be granted inside its harness's own denied CLI home\n(`toolchains`; Codex's standalone install in `~/.codex`, #874).",
+          "description": "The program this launch starts, resolved (links followed; Linux and macOS): the launcher\nrefuses an `argv[0]` that resolves to anything else, and execs this path. Only this file\n(and `helper`), a regular file with one link, may be granted inside its harness's own\ndenied CLI home (`toolchains`; Codex's standalone install in `~/.codex`, #874).",
           "type": "string"
         },
         "projectDir": {
@@ -12231,6 +12239,21 @@
         {
           "const": "job.submit",
           "description": "[`JobSubmit`] → [`super::calls_analysis::JobSubmitReply`] (`jobs:submit`; 8C).",
+          "type": "string"
+        },
+        {
+          "const": "ui.state.set",
+          "description": "[`UiStateSet`] → `{}`: a surface's state document (8K Task 9).",
+          "type": "string"
+        },
+        {
+          "const": "ui.notify",
+          "description": "[`UiNotify`] → `{}`: a toast for the people watching (8K Task 9).",
+          "type": "string"
+        },
+        {
+          "const": "ui.reveal",
+          "description": "[`UiReveal`] → `{}`: a revealable surface shown to the people viewing the branch (8K Task 9).",
           "type": "string"
         }
       ]
@@ -24737,6 +24760,10 @@
         "projectId": {
           "type": "string"
         },
+        "reveal": {
+          "description": "The reveal this render opens (`PluginUiStreamItem::Reveal`'s `reveal`, 8K Task 9): sent to\nthis connection for this project, branch, plugin and surface, checked again now, and its\nids reach the render.",
+          "type": "string"
+        },
         "surface": {
           "description": "The surface's `id`.",
           "type": "string"
@@ -24757,6 +24784,169 @@
           "type": "string"
         }
       },
+      "type": "object"
+    },
+    "PluginUiRevealRequest": {
+      "additionalProperties": false,
+      "description": "`plugin.ui.reveal` (fc §5.15): `plugin`'s `surface` revealed to the people viewing\n`projectId`'s `branch`, bound to the caller's reach there. An agent's call meets the command\nrules (`plugin:<id>/reveal:<surface>`, M5, M6) and is only ever a suggestion.",
+      "properties": {
+        "args": {
+          "additionalProperties": {
+            "$ref": "#/$defs/RevealArg"
+          },
+          "type": "object"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "plugin": {
+          "description": "The plugin's id (`@publisher/name`).",
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "surface": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "branch",
+        "plugin",
+        "surface"
+      ],
+      "type": "object"
+    },
+    "PluginUiStreamItem": {
+      "description": "One item of `plugin.ui.subscribe`.",
+      "oneOf": [
+        {
+          "description": "A plugin's toast (`ui.notify`), for the people watching the project.",
+          "properties": {
+            "kind": {
+              "const": "toast",
+              "type": "string"
+            },
+            "origin": {
+              "$ref": "#/$defs/UiOrigin"
+            },
+            "plugin": {
+              "type": "string"
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "toast": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "plugin",
+            "toast",
+            "projectId",
+            "origin"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A reveal (`ui.reveal`, `plugin.ui.reveal`) for this client's project and branch; `reveal`\nis what the open names (`plugin.ui.render`'s `reveal`).",
+          "properties": {
+            "args": {
+              "additionalProperties": {
+                "$ref": "#/$defs/RevealArg"
+              },
+              "type": "object"
+            },
+            "branch": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "reveal",
+              "type": "string"
+            },
+            "mode": {
+              "$ref": "#/$defs/RevealMode"
+            },
+            "origin": {
+              "$ref": "#/$defs/UiOrigin"
+            },
+            "plugin": {
+              "type": "string"
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "reveal": {
+              "type": "string"
+            },
+            "surface": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "reveal",
+            "plugin",
+            "surface",
+            "projectId",
+            "branch",
+            "mode",
+            "origin"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A surface's state changed under this client's authority (`ui.state.set`), as JSON text.",
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "documentJson": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "stateChanged",
+              "type": "string"
+            },
+            "plugin": {
+              "type": "string"
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "surface": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "plugin",
+            "surface",
+            "projectId",
+            "branch",
+            "documentJson"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PluginUiSubscribeRequest": {
+      "additionalProperties": false,
+      "description": "`plugin.ui.subscribe` (a person's client, `project.read`): the plugin UI events of `projectId`\nwhile the client views `branch`; `plugin.ui.subscribe.update` moves it to another branch.",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "branch"
+      ],
       "type": "object"
     },
     "PreRoll": {
@@ -28629,6 +28819,28 @@
           "type": "string"
         }
       ]
+    },
+    "RevealArg": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ],
+      "description": "One reveal argument: an id, or a list of ids."
+    },
+    "RevealMode": {
+      "description": "How a client shows a reveal: a person's own reveal opens the surface on that person's own\nconnections; every other viewer, and anyone else's reveal, gets a host-drawn suggestion naming\nthe plugin, which never takes focus (fc §5.7, §5.15).",
+      "enum": [
+        "open",
+        "suggest"
+      ],
+      "type": "string"
     },
     "ReviewEntry": {
       "additionalProperties": false,
@@ -34613,6 +34825,28 @@
       ],
       "type": "object"
     },
+    "UiNotify": {
+      "additionalProperties": false,
+      "description": "`ui.notify` → `{}`: one of the calling plugin's toasts (`ui.surfaces.toasts`, by `id`), shown\nto the people watching the job's project, labelled with the plugin; never into an agent's\nsession (fc §5.9).",
+      "properties": {
+        "toast": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "toast"
+      ],
+      "type": "object"
+    },
+    "UiOrigin": {
+      "description": "Whose call raised a toast or reveal, as the server recorded it: a person's (the console, a\npaired device), an agent session's, or anyone else's (`fin`, an MCP client, the server's own).",
+      "enum": [
+        "person",
+        "agent",
+        "other"
+      ],
+      "type": "string"
+    },
     "UiOverlays": {
       "additionalProperties": false,
       "description": "`contributes.ui.overlays`: timeline and preview overlays (kind `ui.overlays`), and clip\noverlays (`clip`, kind `ui.overlays.clip`).",
@@ -34702,6 +34936,13 @@
     "UiRender": {
       "description": "`ui.render`: the surface (its `id` in `contributes.ui`) and the host context its declared\ndependencies read, path → value, on `project`'s `branch` (a branch id; the host calls of the\nrender read that branch at its head). Decoded leniently (a field from a newer host is ignored).",
       "properties": {
+        "args": {
+          "additionalProperties": {
+            "$ref": "#/$defs/RevealArg"
+          },
+          "description": "The ids of the reveal this render opens (8K Task 9, fc §5.15): checked again on the\nbranch when the person opened it; absent for any other render.",
+          "type": "object"
+        },
         "branch": {
           "type": "string"
         },
@@ -34732,6 +34973,25 @@
       },
       "required": [
         "state"
+      ],
+      "type": "object"
+    },
+    "UiReveal": {
+      "additionalProperties": false,
+      "description": "`ui.reveal` → `{}`: asks the clients of the people viewing the job's project and branch to show\none of the calling plugin's revealable surfaces (fc §5.15). Nothing about the surface comes\nback.",
+      "properties": {
+        "args": {
+          "additionalProperties": {
+            "$ref": "#/$defs/RevealArg"
+          },
+          "type": "object"
+        },
+        "surface": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "surface"
       ],
       "type": "object"
     },
@@ -34860,6 +35120,24 @@
       "required": [
         "name",
         "on"
+      ],
+      "type": "object"
+    },
+    "UiStateSet": {
+      "additionalProperties": false,
+      "description": "`ui.state.set` → `{}`: the state document of one of the calling plugin's surfaces (a status\nitem or pane that declares `state`), as JSON text, checked against the surface's schema and\n64 KiB (`UI_STATE_INVALID`). It is kept under the calling job's authority: what a command an\nagent ran sets is never a person's (fc §5.4).",
+      "properties": {
+        "documentJson": {
+          "description": "The state document, as JSON text.",
+          "type": "string"
+        },
+        "surface": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "surface",
+        "documentJson"
       ],
       "type": "object"
     },

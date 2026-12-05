@@ -188,7 +188,7 @@ describe("a person's per-project hook stop", () => {
 
   test("recovered_hook_job_at_start: prepare waits for the stops, a managed forbid present at start refuses it (8I review B1)", async () => {
     const { hooks } = layer([devPlugin(GATE, [{ event: "PreMerge", handler: "guard" }])]);
-    // `main.ts` announces the stops before the engine recovers queued work; the wiring installs them later.
+    // `server.ts` announces the stops before the engine recovers queued work; the wiring installs them later.
     const abort = hooks.awaitStops();
     const kind = pluginHookKind({ contextOf: () => ({}) as never, source: hooks });
     const job = { kind: "plugin.hook", via: { plugin: `${GATE}@1.0.0` }, project: P, params: { handler: "guard", request: { ...REQ, event: "PreMerge" } } };

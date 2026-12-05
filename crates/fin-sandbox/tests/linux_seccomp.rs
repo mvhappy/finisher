@@ -311,6 +311,8 @@ impl Tree {
             secret_files: vec![],
             cli_tmp: None,
             program: None,
+            helper: None,
+            package_manifest: None,
             toolchains,
             server_data: self.p("data"),
             home: self.p("home"),

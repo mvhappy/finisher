@@ -21,7 +21,7 @@
 //   {by}`; an unnamed choice passes it over. Without a project (a library file's analysis, Task
 //   11b) the offer is the server-wide one: `managed`'s `forbid.plugins` alone. `analyzersFor`
 //   itself stays the server's list. A server that will install an offer says so first
-//   (`awaitAnalyzerOffer`, `main.ts`): until it is installed, `analyzerRefusal` (the library stage,
+//   (`awaitAnalyzerOffer`, `server.ts`): until it is installed, `analyzerRefusal` (the library stage,
 //   a queued analysis's prepare, a plugin's submit) waits for it instead of refusing nothing.
 // - **`analyzerOfCall(rpc, params)`** names the analyzer and plugin an `analysis.run` /
 //   `analysis.runLibrary` call would run, by the same choice, synchronously (8J Task 4: `commandsOf`
@@ -84,7 +84,7 @@ let offer: AnalyzerOffer | undefined;
 let announced: PolicyLatch | undefined;
 
 /**
- * The server installs an offer later (`main.ts`, before its job engine starts): until then
+ * The server installs an offer later (`server.ts`, before its job engine starts): until then
  * `analyzerRefusal` waits for it. The answer aborts the wait (a failed start, a close): waiters
  * fail `SERVER_SHUTTING_DOWN`, and a later server announces its own.
  */

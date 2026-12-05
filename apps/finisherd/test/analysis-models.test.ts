@@ -193,7 +193,7 @@ describe("models", () => {
     await new Promise((r) => setTimeout(r, 200));
     expect([...hits.values()].reduce((a, b) => a + b, 0)).toBe(0);
     expect(stateOf("vad")).toBeUndefined();
-    // `main.ts`'s one manager: made on first use, closed with the server's scope.
+    // `server.ts`'s one manager: made on first use, closed with the server's scope.
     const lazy = lazyModels({ serverData: join(tmp, "sd"), db: control.db });
     const made = lazy()!;
     expect(lazy()).toBe(made);

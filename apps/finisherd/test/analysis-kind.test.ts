@@ -347,8 +347,8 @@ describe("plugin.analyze v1", () => {
     expect((job.rights as { scopes: string[] }).scopes).toHaveLength(2);
   });
 
-  test("main_ts_under_limit", () => {
-    const main = readFileSync(fileURLToPath(new URL("../src/main.ts", import.meta.url)), "utf8");
+  test("server_ts_under_limit", () => {
+    const main = readFileSync(fileURLToPath(new URL("../src/server.ts", import.meta.url)), "utf8");
     expect(main.split("\n").length).toBeLessThanOrEqual(600);
   });
 });

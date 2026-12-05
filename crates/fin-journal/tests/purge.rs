@@ -115,7 +115,7 @@ fn mixed(
         let p = if i % 3 == 0 { P1 } else { P2 };
         j.record(Source::FinNode, in_project(p), commit(i));
     }
-    j.close();
+    close(j);
     files(ev)
         .into_iter()
         .map(|f| {
@@ -238,7 +238,7 @@ fn purge_all_then_flush_keeps_a_key() {
         "the key is written again before the next line"
     );
     let h = j.hash("someone").unwrap();
-    j.close();
+    close(j);
     let j = Journal::open(&ev, diagnostics(), o);
     assert_eq!(
         j.hash("someone").unwrap(),
@@ -312,7 +312,7 @@ fn purge_all_drops_the_open_stats_window() {
     assert_eq!(rpc[0].payload["histogram"]["count"], 1);
     assert_eq!(rpc[0].payload["histogram"]["maxMicros"], 7);
     // Nor does a close write it.
-    j.close();
+    close(j);
     let j = Journal::open(&events(&dir), fin_journal::Consent::OFF, opts(&c));
     assert_eq!(of_kind(&read_all(&j), "rpc.stats").len(), 1);
 }
@@ -416,7 +416,7 @@ fn purge_before_takes_the_unreported_drops_it_reaches() {
         c.advance(Duration::from_secs(5));
         overflow();
         j.purge(PurgeSelector::Before(cutoff)).unwrap();
-        j.close();
+        close(j);
         let j = Journal::open(&events(&dir), fin_journal::Consent::OFF, o);
         let dropped = of_kind(&read_all(&j), "journal.dropped").len();
         // The first report is purged with the rest by the far cutoff, and kept by `T0`.

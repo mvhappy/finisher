@@ -9,7 +9,7 @@ import { Cause, Duration, Effect, Exit, Fiber } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import { checkNoLinks, type JobDirs, jobDirs } from "./files.ts";
 import { checkTree, openMapped } from "./fsafe.ts";
-import { plantedError } from "./planted.ts";
+import { plantedError, plantedRollback } from "./planted.ts";
 import { helperNames } from "./helpers.ts";
 import { type KindSpec, resolveOrFn } from "./kinds.ts";
 import type { RunControl } from "./run-control.ts";
@@ -116,6 +116,10 @@ export async function runOnSucceeded(
   const hook = kind.onSucceeded;
   if (hook === undefined) return { ok: true, result };
   const dirs = jobDirs(env.root, row.id);
+  // What an earlier run of the hook did outside the folder is undone when the job fails (#942
+  // review rounds 3-4: 5C's refusal, the materialiser's failure, the hook's own).
+  const undone = (error: FinError) =>
+    awaitFiber(env.run(plantedRollback(kind.kind, error, { job: row as JobView, dir: dirs.job, host: row.host, result, rerun })) as Fiber.Fiber<unknown, unknown>).catch(() => undefined);
   let files: ReadonlyArray<MappedFile>;
   try {
     const l = layout(kind, row);
@@ -123,17 +127,26 @@ export async function runOnSucceeded(
     await checkNoLinks(dirs.job, ["tmp/", ...files.map((f) => f.name), ...helperNames(l.helpers)]);
     await checkTree(dirs.job, files);
   } catch (e) {
-    return { ok: false, error: plantedError(kind.kind, toFinError(e), row as JobView, result) };
+    const error = plantedError(kind.kind, toFinError(e), row as JobView, result);
+    await undone(error);
+    return { ok: false, error };
   }
   // `out/` back on this host before the hook reads it (#327: the local materialiser's is nothing).
   const m = env.registry.family(kind.family)?.materialiser;
   if (m !== undefined) {
     const job = materialiseJobOf(row, kind, dirs);
     const collected = await runHook(env, "onSucceeded", Effect.suspend(() => m.collect(job)), hookTimeoutOf(kind, row.params, "onSucceeded"));
-    if (!collected.ok) return collected;
+    if (!collected.ok) {
+      await undone(collected.error);
+      return collected;
+    }
   }
   const ctx = { ...hookCtx(row, dirs, files, row.attempts), result: result as never, items: env.store.items(row.id), rerun, extra: row.extra };
   const out = await runHook(env, "onSucceeded", Effect.suspend(() => hook(ctx)), hookTimeoutOf(kind, row.params, "onSucceeded"));
+  // Any failure of the hook, before its kind's handler too (a manifest gone, a timeout), undoes
+  // what an earlier run did outside the folder (#942 review round 4). Not a stop (interrupted
+  // only: a crash or a shutdown), whose re-run at the next start continues or undoes it.
+  if (!out.ok && !(out.error.code === "JOB_CANCELLED" && (out.error.details as { hook?: unknown } | undefined)?.hook === "onSucceeded")) await undone(out.error);
   if (!out.ok) return out;
   return { ok: true, result: out.value === undefined ? result : out.value };
 }

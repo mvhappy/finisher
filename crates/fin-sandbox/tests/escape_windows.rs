@@ -45,7 +45,8 @@ use serde_json::Value;
 use windows_support::host::{ProbeHost, Ran};
 use windows_support::{PROBE, Tree, run};
 
-/// Worker and plugin cases grant and revoke ACEs on the shared probe binary: one at a time.
+/// Worker and plugin cases grant and revoke ACEs on the shared probe binary: one at a time, across
+/// processes too (cargo-nextest) through `.config/nextest.toml`'s `win-sandbox-acl` group.
 static SERIAL: Mutex<()> = Mutex::new(());
 
 const ERROR_ACCESS_DENIED: i64 = 5;

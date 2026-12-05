@@ -60,11 +60,26 @@ pub struct AgentInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli_tmp: Option<PathBuf>,
     /// The program this launch starts, resolved (links followed; Linux and macOS): the launcher
-    /// refuses an `argv[0]` that resolves to anything else, and execs this path. Only this file,
-    /// a regular file with one link, may be granted inside its harness's own denied CLI home
-    /// (`toolchains`; Codex's standalone install in `~/.codex`, #874).
+    /// refuses an `argv[0]` that resolves to anything else, and execs this path. Only this file
+    /// (and `helper`), a regular file with one link, may be granted inside its harness's own
+    /// denied CLI home (`toolchains`; Codex's standalone install in `~/.codex`, #874).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<PathBuf>,
+    /// The one program `program` starts itself, resolved (Codex's code-mode host, #831): another
+    /// file that may be granted inside the harness's own denied CLI home, on `program`'s terms (in
+    /// `toolchains`, a regular file with one link), and only where `program`'s Codex looks for
+    /// its host (`profile/codex_install.rs`); anywhere else it is an ordinary toolchain. The
+    /// launcher never execs it; finisherd checked its trust and identity first (`codex/host.ts`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helper: Option<PathBuf>,
+    /// The launched program's package manifest at its own path, never resolved (Codex's
+    /// `codex-package.json`, #831): Codex's resolver tests it to find its package, and so the
+    /// `helper` it starts. Only where `program`'s Codex looks for it (`<package>/codex-package.json`,
+    /// the package by the program's folder), never a toolchain, always granted as one regular
+    /// file (a file root); inside the harness's own denied CLI home also with one link, like
+    /// `helper`, and never in any other denied path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_manifest: Option<PathBuf>,
     /// The base toolchain list plus the harness's own (files and directories, read-only).
     #[serde(default)]
     pub toolchains: Vec<PathBuf>,

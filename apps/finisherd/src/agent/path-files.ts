@@ -24,6 +24,9 @@ export type FileGot = { readonly absent: true } | { readonly error: string } | {
 
 /** Not following a FIFO into a blocking open (0 where the platform has no such flag). */
 const NONBLOCK = constants.O_NONBLOCK ?? 0;
+// Windows has no `O_NOFOLLOW` (0): every no-follow open below is emulated there as `media/no-follow.ts`
+// does: `lstat` (no link, a regular file), open, then the descriptor's `(dev, ino)` against a fresh
+// `lstat`. A link swapped in between the first `lstat` and the open is opened but never read.
 const NOFOLLOW = constants.O_NOFOLLOW ?? 0;
 
 const codeOf = (e: unknown): unknown => (e as { code?: unknown } | null)?.code;
@@ -31,8 +34,18 @@ const codeOf = (e: unknown): unknown => (e as { code?: unknown } | null)?.code;
 /** `f` on `p` through `env` (`PathEnv.around`): traced, and refused at once under a stuck place (#530 re-check). */
 const at = <T>(env: PathEnv, p: string, f: () => T): T => (env.around === undefined ? f() : env.around(p, f));
 
-/** Reads `ask` (module docs); `racyMs`: `file-cache.ts` `RACY_MS`. */
-export function readFileAsk(ask: FileAsk, env: PathEnv, racyMs: number): FileGot {
+/** `path` is still a regular file (not a symlink) matching the opened descriptor's `(dev, ino)`. */
+function sameRegular(path: string, held: { readonly dev: bigint; readonly ino: bigint }): boolean {
+  try {
+    const named = lstatSync(path, { bigint: true });
+    return !named.isSymbolicLink() && named.isFile() && named.dev === held.dev && named.ino === held.ino;
+  } catch {
+    return false;
+  }
+}
+
+/** Reads `ask` (module docs); `racyMs`: `file-cache.ts` `RACY_MS`. `noFollow`: override for testing the Windows (`O_NOFOLLOW === 0`) path. */
+export function readFileAsk(ask: FileAsk, env: PathEnv, racyMs: number, noFollow = NOFOLLOW): FileGot {
   const { path } = ask;
   try {
     // Every call on the path through the job's file system: a dead mount blocks in any of them, traced.
@@ -43,7 +56,7 @@ export function readFileAsk(ask: FileAsk, env: PathEnv, racyMs: number): FileGot
   }
   let fd: number;
   try {
-    fd = at(env, path, () => openSync(path, constants.O_RDONLY | NONBLOCK | (ask.regular === true ? NOFOLLOW : 0)));
+    fd = at(env, path, () => openSync(path, constants.O_RDONLY | NONBLOCK | (ask.regular === true ? noFollow : 0)));
   } catch (e) {
     const code = codeOf(e);
     if (code === "ELOOP" && ask.regular === true) return { notRegular: true };
@@ -52,6 +65,8 @@ export function readFileAsk(ask: FileAsk, env: PathEnv, racyMs: number): FileGot
   try {
     const st = at(env, path, () => fstatSync(fd));
     if (!st.isFile()) return ask.regular === true ? { notRegular: true } : { error: "not a regular file" };
+    // Windows has no `O_NOFOLLOW`: verify the path is still a regular file with the same identity (`media/no-follow.ts`).
+    if (ask.regular === true && noFollow === 0 && !at(env, path, () => sameRegular(path, fstatSync(fd, { bigint: true })))) return { notRegular: true };
     if (st.size > ask.max) return { error: `larger than ${ask.max} bytes` };
     const key = `${path}\0${st.ino}\0${st.size}\0${st.mtimeMs}\0${st.ctimeMs}`;
     const readAt = Date.now();
@@ -95,17 +110,30 @@ export type Wrote = { readonly ok: true } | { readonly changed: true } | { reado
 
 /** A file's identity through one `O_NOFOLLOW` descriptor: its device, inode and `sha256:` hash; `null` when nothing is there. */
 interface Seen {
-  readonly dev: number;
-  readonly ino: number;
+  readonly dev: bigint;
+  readonly ino: bigint;
   readonly hash: string;
 }
 
 /** `path` as it is now (`Seen`), `null` when absent, or `"notRegular"` for a link or anything not a regular file, through `env` (`at`). */
-function seenAt(path: string, env: PathEnv): Seen | null | "notRegular" {
+function seenAt(path: string, env: PathEnv, noFollow: number): Seen | null | "notRegular" {
   return at(env, path, () => {
+    // Windows has no `O_NOFOLLOW`: check before opening so a swapped-in link is never opened, then
+    // re-check the opened descriptor's `(dev, ino)` against `lstat` before reading (`media/no-follow.ts`).
+    if (noFollow === 0) {
+      let pre;
+      try {
+        pre = lstatSync(path, { bigint: true });
+      } catch (e) {
+        const code = codeOf(e);
+        if (code === "ENOENT" || code === "ENOTDIR") return null;
+        throw e;
+      }
+      if (pre.isSymbolicLink() || !pre.isFile()) return "notRegular";
+    }
     let fd: number;
     try {
-      fd = openSync(path, constants.O_RDONLY | NONBLOCK | NOFOLLOW);
+      fd = openSync(path, constants.O_RDONLY | NONBLOCK | noFollow);
     } catch (e) {
       const code = codeOf(e);
       if (code === "ENOENT" || code === "ENOTDIR") return null;
@@ -113,9 +141,10 @@ function seenAt(path: string, env: PathEnv): Seen | null | "notRegular" {
       throw e;
     }
     try {
-      const st = fstatSync(fd);
+      const st = fstatSync(fd, { bigint: true });
       if (!st.isFile()) return "notRegular";
-      return { dev: Number(st.dev), ino: Number(st.ino), hash: `sha256:${createHash("sha256").update(readFileSync(fd)).digest("hex")}` };
+      if (noFollow === 0 && !sameRegular(path, st)) return "notRegular";
+      return { dev: st.dev, ino: st.ino, hash: `sha256:${createHash("sha256").update(readFileSync(fd)).digest("hex")}` };
     } finally {
       closeSync(fd);
     }
@@ -125,17 +154,26 @@ function seenAt(path: string, env: PathEnv): Seen | null | "notRegular" {
 const sameSeen = (a: Seen | null, b: Seen | null): boolean => (a === null || b === null ? a === b : a.dev === b.dev && a.ino === b.ino && a.hash === b.hash);
 
 /** Whether `file` (an `O_NOFOLLOW` read, at most `max` bytes) names project `id`; an unreadable or other file does not. */
-function namesProject(project: NonNullable<WriteAsk["project"]>, env: PathEnv): boolean {
+function namesProject(project: NonNullable<WriteAsk["project"]>, env: PathEnv, noFollow: number): boolean {
   return at(env, project.file, () => {
+    if (noFollow === 0) {
+      try {
+        const pre = lstatSync(project.file, { bigint: true });
+        if (pre.isSymbolicLink() || !pre.isFile()) return false;
+      } catch {
+        return false;
+      }
+    }
     let fd: number;
     try {
-      fd = openSync(project.file, constants.O_RDONLY | NONBLOCK | NOFOLLOW);
+      fd = openSync(project.file, constants.O_RDONLY | NONBLOCK | noFollow);
     } catch {
       return false;
     }
     try {
-      const st = fstatSync(fd);
-      if (!st.isFile() || st.size > project.max) return false;
+      const st = fstatSync(fd, { bigint: true });
+      if (!st.isFile() || st.size > BigInt(project.max)) return false;
+      if (noFollow === 0 && !sameRegular(project.file, st)) return false;
       return (JSON.parse(readFileSync(fd).toString("utf8")) as { id?: unknown } | null)?.id === project.id;
     } catch {
       return false;
@@ -161,13 +199,13 @@ function namesProject(project: NonNullable<WriteAsk["project"]>, env: PathEnv): 
  * parent folder renamed or swapped for another between the last check and the rename is that
  * same window, and is not closed either.
  */
-export function writeFileAsk(w: WriteAsk, env: PathEnv): Wrote {
+export function writeFileAsk(w: WriteAsk, env: PathEnv, noFollow = NOFOLLOW): Wrote {
   const { path } = w;
   let first: Seen | null;
   try {
     // Every call on the path through the job's file system (`at`): traced, a dead mount blocks there.
     if (!at(env, path, () => lstatSync(path)).isFile()) return { error: "not a regular file" };
-    const got = seenAt(path, env);
+    const got = seenAt(path, env, noFollow);
     if (got === "notRegular") return { error: "not a regular file" };
     first = got;
   } catch (e) {
@@ -176,14 +214,14 @@ export function writeFileAsk(w: WriteAsk, env: PathEnv): Wrote {
     if (code !== "ENOENT" && code !== "ENOTDIR") return { error: String(code ?? "error") };
     first = null;
   }
-  if (w.project !== undefined && !namesProject(w.project, env)) return { anotherProject: true };
+  if (w.project !== undefined && !namesProject(w.project, env, noFollow)) return { anotherProject: true };
   if ((first?.hash ?? null) !== w.before) return { changed: true };
   /** The file is still the one compared (`undefined`), or what to answer instead. */
   const recheck = (): Wrote | undefined => {
-    if (w.project !== undefined && !namesProject(w.project, env)) return { anotherProject: true };
+    if (w.project !== undefined && !namesProject(w.project, env, noFollow)) return { anotherProject: true };
     let now: Seen | null | "notRegular";
     try {
-      now = seenAt(path, env);
+      now = seenAt(path, env, noFollow);
     } catch (e) {
       return { error: String(codeOf(e) ?? "error") };
     }

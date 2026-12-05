@@ -489,6 +489,7 @@ export const ERROR_CLASS = {
   TX_TOO_LARGE: "usage",
   UI_AGENT_PARITY: "validation",
   UI_LABEL_MISSING: "validation",
+  UI_RATE_LIMITED: "unavailable",
   UI_SPACE_UNKNOWN: "validation",
   UI_STATE_INVALID: "validation",
   UI_SURFACE_UNKNOWN: "validation",

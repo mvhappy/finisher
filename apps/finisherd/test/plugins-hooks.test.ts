@@ -1,5 +1,5 @@
 // Plugin hook handlers in the hook engine (7F plan Task 10, Decisions 19, 20; replaces the 8B
-// plan's Task 17 finisherd half). A real server (`main.ts`'s `serve`: the plugin host, the job
+// plan's Task 17 finisherd half). A real server (`server.ts`'s `serve`: the plugin host, the job
 // engine, the chain, the agent runtime), the 8B test probe (`fixtures/plugins/probe`) installed
 // by writing its rows into the running server's `control.db`, with a `hooks.json` that says what
 // each handler answers and where it logs. Agent sessions run on the scripted `fake` harness
@@ -396,8 +396,10 @@ describe("timeouts and rights", () => {
     const root = session.rootBranch!;
     const t0 = Date.now();
     const cut = await edit(a, b.projectId, root);
-    // Cut at the manifest's 1 s, not the 10 s default nor the kind's 60 s; and blocked.
-    expect(Date.now() - t0).toBeLessThan(3500);
+    // Cut at the manifest's 1 s, not the 10 s default nor the kind's 60 s; and blocked. The details below prove
+    // a cut before the 4 s handler answered (under either default it would answer and not block); the clock rules
+    // out the 10 s default's cut, with room for a loaded host (3.6 s was seen against the former 3.5 s bound).
+    expect(Date.now() - t0).toBeLessThan(8000);
     expect(details(cut)).toMatchObject({ hook: name("slow"), reason: "timeout", plugin: PLUGIN, handler: "slow", failure: "timeout", timeoutS: 1 });
     expect(cut.ok ? "" : cut.error.message).toContain("did not answer within 1 s");
     await until(() => hookNotices(session.id).find((h) => h.code === "HOOK_TIMEOUT"), "the timeout notice");

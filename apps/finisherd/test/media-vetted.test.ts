@@ -179,7 +179,7 @@ describe("the pending linked folder (arch-schema9 Task 7.2)", () => {
   });
 
   test("a_pending_folder_is_a_plugin_redaction_root_right_after_it_becomes_pending (#761)", async () => {
-    // As `main.ts` wires it: the plugin roots' source reads the linked folders, pending ones too
+    // As `server.ts` wires it: the plugin roots' source reads the linked folders, pending ones too
     // (`media.rootDirs`), again only after the signal, which the ledger fires itself
     // (`media.onPendingFolders`). A root with a space: the shape scan alone keeps its tail.
     const shoot = join(work, "home", "My Shoot");

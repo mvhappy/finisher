@@ -403,10 +403,25 @@ project-list 32.1 -> 10.0/7.0, diagnostics 31.3 -> 20.1/13.9, storage 27.8 -> 25
 diagnostics-principals 8.4 -> 2.7/3.3, media-http 11.7 -> 6.9/11.6 (its two server tests 3.0 ->
 0.7-1.1 s; the rest is the file's unit tests), fonts 12.1 -> 4.4/4.8; sum 163.7 -> 79.8/74.6 s.
 **Trade-off.** A spawned server's `stop()` failed on anything the server printed to stdout; these
-eight files (with `console.test.ts`) turn on `AgentServer.quietStdout`, which fails `stop()` the
+eight files (with `console.test.ts`) turn on `AgentServer.likeSpawned`, which fails `stop()` the
 same way on `process.stdout` and the console's printing methods (native code writing to descriptor
-1 itself is seen only by a spawned server). The diagnostics test of a known agent session's console
+1 itself is seen only by a spawned server; no crate the addon links prints to stdout), and on a
+shutdown that fails, and closes the path worker as a spawned server's exit does. The diagnostics test of a known agent session's console
 stays spawned too: its peer must be a process other than the server.
+
+### 2026-12-05: nine more server files in-process (C(1) continued, f-inproc-rest)
+
+**Change.** `server`, `websocket`, `keys`, `history-drop`, `media-folder-map`, `media-cache`,
+`tx-via` and `analysis-rpc-adopt` start `AgentServer` (`likeSpawned`) where a test checks what a
+server answers or writes; what proves the process stays spawned (its stderr, its exit on SIGTERM,
+the lock file's pid, a second process over the same data, a failed start's code, the
+`--preview-harness` and no-flag command lines, the client's peer pid in `protocol.test.ts`). The
+discovery tests read `finisherd.json` from disk and connect to the socket it publishes.
+**Numbers** (pc-worker at load average 12-35, so CPU time, user + sys, is the steadier measure;
+one before, two after): websocket 12.6 -> 6.2 s, history-drop 10.1 -> 6.1, media-cache 9.6 ->
+5.7, media-folder-map 7.5 -> 5.2, analysis-rpc-adopt 6.4 -> 5.1, keys 10.9 -> 9.5, tx-via 5.2 ->
+4.8, server 39.2 -> 32.5 (its converted tests 1.6 -> 0.6 s each; its wall time is dominated by
+the spawned lifecycle tests). **Trade-off.** As above.
 
 ## Dead ends
 

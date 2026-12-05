@@ -107,6 +107,8 @@ pub fn commit_output_with(
         confine: opts.confine,
         confine_id: opts.confine_id,
         keep_source: false,
+        temp_nonce: None,
+        temp_record: None,
     };
     commit(from, to, cap, &plan, None).map(|_| ())
 }
@@ -132,6 +134,74 @@ pub fn commit_output_identified(
     keep_source: bool,
     expect: Option<Expect>,
 ) -> Result<(u64, u64), CoreError> {
+    commit_output_nonced(from, to, cap, opts, keep_source, expect, None)
+}
+
+/// How [`commit_output_nonced`] names its copy's temporary, and where it records it.
+#[derive(Debug, Clone, Copy)]
+pub struct TempName<'a> {
+    /// The temporary is `.<name>.fin-shm-<pid>-<nonce>.tmp`.
+    pub nonce: u64,
+    /// Right after the temporary is made (exclusively) and before anything is written to it, its
+    /// identity is written here, synced: `<dev>:<ino>`, then `:<birth>` (nanoseconds since the
+    /// epoch) where the file system keeps a birth time ([`birth_of`]). A sweep removes the
+    /// temporary only while it is that file (#942 review round 4): its exclusive making proves
+    /// only that the name was free then, not what is there after a crash.
+    pub record: Option<&'a Path>,
+}
+
+/// [`commit_output_identified`] whose copy's temporary beside `to` is named with the caller's
+/// `temp_nonce` (`.<name>.fin-shm-<pid>-<temp_nonce>.tmp`, made exclusively: one already there
+/// refuses the move) instead of this process's counter, so a caller that recorded the nonce
+/// first can sweep exactly that name after a crash ([`sweep_export_temporary`]) and nothing it
+/// did not make (#942 review round 3).
+pub fn commit_output_nonced(
+    from: &Path,
+    to: &Path,
+    cap: u64,
+    opts: &CommitOptions,
+    keep_source: bool,
+    expect: Option<Expect>,
+    temp: Option<TempName<'_>>,
+) -> Result<(u64, u64), CoreError> {
+    commit_output_landed(from, to, cap, opts, keep_source, expect, temp).map(|l| l.id)
+}
+
+/// What a commit placed at its destination: the file's identity and its birth time ([`birth_of`]),
+/// both read from the handle moved or written once the move is made, never from the destination's
+/// path. A rename may change a file's creation time (NTFS and FAT tunnelling: a name removed from
+/// a folder within about 15 s hands its creation time on to the next file given that name there),
+/// so the birth is the moved file's own, read after the move (#942 review round 5). On Windows a
+/// commit sets the moved file's creation time back to its own (the source's, or the copy's
+/// temporary's) after the rename, best effort (round 7): a move a crash leaves unrecorded then
+/// still holds the birth its stage recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Landed {
+    pub id: (u64, u64),
+    pub birth: Option<u128>,
+}
+
+impl Landed {
+    /// `id`'s, with the birth time `file` (its handle, after the move) has now.
+    pub(crate) fn of(id: (u64, u64), file: &File) -> Landed {
+        Landed {
+            id,
+            birth: birth_of(file),
+        }
+    }
+}
+
+/// [`commit_output_nonced`] answering what landed ([`Landed`]): the identity and the birth time of
+/// the file now at `to`, so a caller records both straight from the move (#942 review round 5).
+pub fn commit_output_landed(
+    from: &Path,
+    to: &Path,
+    cap: u64,
+    opts: &CommitOptions,
+    keep_source: bool,
+    expect: Option<Expect>,
+    temp: Option<TempName<'_>>,
+) -> Result<Landed, CoreError> {
     let plan = Plan {
         copy: opts.copy || (opts.public_mode && cfg!(windows)),
         replace: opts.replace,
@@ -144,6 +214,8 @@ pub fn commit_output_identified(
         confine: opts.confine,
         confine_id: opts.confine_id,
         keep_source,
+        temp_nonce: temp.map(|t| t.nonce),
+        temp_record: temp.and_then(|t| t.record),
     };
     commit(from, to, cap, &plan, expect)
 }
@@ -172,7 +244,36 @@ pub fn remove_confined(
     path: &Path,
     id: (u64, u64),
 ) -> Result<bool, CoreError> {
-    os::remove_confined(root, root_id, path, id).map_err(|f| to_error(path, f))
+    let removed = os::remove_confined(root, root_id, path, id, &|_: &File| Ok(true))
+        .map_err(|f| to_error(path, f))?;
+    Ok(removed == Removal::Removed)
+}
+
+/// What [`remove_confined_verified`] found at the name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Removal {
+    /// The file of the identity, which `verify` accepted, was removed.
+    Removed,
+    /// Nothing is there (or its folder is gone).
+    Gone,
+    /// Something else is there: another kind or identity, or a file `verify` did not accept. It
+    /// is left as it is.
+    Other,
+}
+
+/// [`remove_confined`] that also holds the file to evidence beyond its identity (#942 review
+/// round 3: an identity can be reused once its file is gone): the name is opened relative to its
+/// folder's handle without following a link, must be a regular file of identity `id`, and
+/// `verify` reads that open file (its size and hash, say); only when it answers `true` is the
+/// name removed. A `verify` that fails is the removal's error, nothing removed.
+pub fn remove_confined_verified(
+    root: &Path,
+    root_id: Option<(u64, u64)>,
+    path: &Path,
+    id: (u64, u64),
+    verify: &dyn Fn(&File) -> std::io::Result<bool>,
+) -> Result<Removal, CoreError> {
+    os::remove_confined(root, root_id, path, id, verify).map_err(|f| to_error(path, f))
 }
 
 /// An export's commit (plan 6E Decision 16): never over an existing destination, landing
@@ -209,6 +310,10 @@ pub(crate) struct Plan<'a> {
     pub confine_id: Option<(u64, u64)>,
     /// A copy leaves the source in place ([`commit_output_identified`]).
     pub keep_source: bool,
+    /// [`commit_output_nonced`]'s: the copy's temporary is named with it.
+    pub temp_nonce: Option<u64>,
+    /// [`TempName::record`].
+    pub temp_record: Option<&'a Path>,
 }
 
 impl Plan<'_> {
@@ -221,6 +326,8 @@ impl Plan<'_> {
             confine: None,
             confine_id: None,
             keep_source: false,
+            temp_nonce: None,
+            temp_record: None,
         }
     }
 
@@ -242,7 +349,7 @@ fn commit(
     cap: u64,
     plan: &Plan,
     expect: Option<Expect>,
-) -> Result<(u64, u64), CoreError> {
+) -> Result<Landed, CoreError> {
     // A copy reads a file a writer may hold open (Windows: `Commit` refuses that as `busy`), and
     // on Windows needs `DELETE` to remove it once copied: a public-mode commit there always
     // copies, and without it the job's file stayed behind (#489).
@@ -338,18 +445,55 @@ pub(crate) fn copy_exact(src: &File, size: u64, dst: &mut File, plan: &Plan) -> 
 /// How often a copy looks at its cancel flag (Decision 16: between 8 MiB chunks).
 pub(crate) const CANCEL_EVERY: u64 = 8 << 20;
 
-/// A temporary name beside a destination: `.<name>.fin-shm-<pid>-<n>.tmp`.
-pub(crate) fn temp_name(name: &std::ffi::OsStr) -> std::ffi::OsString {
+/// A temporary name beside a destination: `.<name>.fin-shm-<pid>-<n>.tmp`, `n` the caller's
+/// nonce or else this process's counter.
+pub(crate) fn temp_name(name: &std::ffi::OsStr, nonce: Option<u64>) -> std::ffi::OsString {
     use std::sync::atomic::{AtomicU64, Ordering};
     static N: AtomicU64 = AtomicU64::new(0);
     let mut s = std::ffi::OsString::from(".");
     s.push(name);
-    s.push(format!(
-        ".fin-shm-{}-{}.tmp",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
+    let n = nonce.unwrap_or_else(|| N.fetch_add(1, Ordering::Relaxed));
+    s.push(format!(".fin-shm-{}-{n}.tmp", std::process::id()));
     s
+}
+
+/// `file`'s birth (creation) time in nanoseconds since the epoch, where its file system keeps one
+/// (Linux `statx`'s `btime`, Apple's `st_birthtime`, Windows' creation time): evidence beyond an
+/// identity, which a file system reuses once its file is gone (#942 review round 4).
+pub fn birth_of(file: &File) -> Option<u128> {
+    let created = file.metadata().ok()?.created().ok()?;
+    created
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_nanos())
+        .filter(|&n| n > 0)
+}
+
+/// Writes the copy temporary `file`'s identity `id` to the plan's record ([`TempName::record`]),
+/// synced (its folder too, where a folder can be opened): nothing without a record.
+pub(crate) fn record_temp(plan: &Plan, id: (u64, u64), file: &File) -> std::io::Result<()> {
+    let Some(path) = plan.temp_record else {
+        return Ok(());
+    };
+    let birth = birth_of(file).map(|b| format!(":{b}")).unwrap_or_default();
+    let text = format!("{}:{}{birth}\n", id.0, id.1);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = std::path::PathBuf::from(tmp);
+    {
+        let mut f = File::create(&tmp)?;
+        std::io::Write::write_all(&mut f, text.as_bytes())?;
+        crate::sync::sync_file(&f)?;
+    }
+    std::fs::rename(&tmp, path)?;
+    #[cfg(unix)]
+    if let Some(dir) = path.parent() {
+        File::open(dir)?.sync_all()?;
+    }
+    Ok(())
 }
 
 /// Whether `entry` has [`temp_name`]'s form for `file_name` and `pid`:

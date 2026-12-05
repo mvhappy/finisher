@@ -36,8 +36,26 @@ afterEach(async () => {
   await server?.stop();
   server = undefined;
   vi.unstubAllEnvs();
-  rmSync(tmp, { recursive: true, force: true });
+  // On Windows a late engine's files may still be closing (EPERM for a moment, #710).
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
+
+/**
+ * The user's move of a folder. Windows refuses it (`EPERM`) for a moment after an engine wrote in
+ * it (a closing handle, a scanner, #861), as Explorer would; the move is tried again for 2 s there.
+ */
+function move(from: string, to: string): void {
+  for (let i = 0; ; i++) {
+    try {
+      renameSync(from, to);
+      return;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (process.platform !== "win32" || i >= 40 || !(code === "EPERM" || code === "EACCES" || code === "EBUSY")) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+}
 
 /**
  * A fresh server on `serverData`, the one before it stopped first (a restart): what these tests
@@ -54,7 +72,7 @@ async function start(): Promise<RunningServer | AgentServer> {
     return server;
   }
   const s = new AgentServer(serverData);
-  s.quietStdout = true;
+  s.likeSpawned = true;
   server = s;
   await s.start();
   return s;
@@ -112,7 +130,7 @@ describe("project.list", () => {
     const a = await create(c, "Alpha");
     const b = await create(c, "Beta");
     await start();
-    renameSync(a.dir, `${a.dir}-moved`);
+    move(a.dir, `${a.dir}-moved`);
     const file = join(b.dir, "finisher.project.json");
     writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), name: "Beta Two" }));
     const rows = await list(await as());
@@ -125,7 +143,7 @@ describe("project.list", () => {
     const c = await as();
     const a = await create(c, "Alpha");
     ok(await c.call("project.close", { projectId: a.id }));
-    renameSync(a.dir, `${a.dir}-moved`);
+    move(a.dir, `${a.dir}-moved`);
     expect((await list(c)).find((r) => r.projectId === a.id)).toMatchObject({ open: false, available: false });
   });
 
@@ -159,8 +177,8 @@ describe("project.open by id", () => {
     const a = await create(c, "Alpha");
     const b = await create(c, "Beta");
     await start();
-    rmSync(a.dir, { recursive: true, force: true });
-    renameSync(b.dir, a.dir);
+    rmSync(a.dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    move(b.dir, a.dir);
     const d = await as();
     expect(codeOf(await d.call("project.status", { projectId: a.id }))).toBe("PROJECT_NOT_FOUND");
     // Beta was not opened (nor registered) on the way.
@@ -187,16 +205,16 @@ describe("project.open by id", () => {
     const d = await as();
     expect(codeOf(await d.call("project.open", { projectId: "01unknownproject0000000000" }))).toBe("PROJECT_NOT_FOUND");
     // Alpha's folder now holds Beta: by id it is not Alpha any more.
-    rmSync(a.dir, { recursive: true, force: true });
+    rmSync(a.dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     cpSync(b.dir, a.dir, { recursive: true });
-    renameSync(b.dir, join(tmp, "Beta-gone"));
+    move(b.dir, join(tmp, "Beta-gone"));
     const changed = await d.call("project.open", { projectId: a.id });
     expect(codeOf(changed)).toBe("PROJECT_NOT_FOUND");
     expect(detailsOf(changed)).toEqual({ projectId: a.id, reason: "changed" });
     // A link in its place to another project's folder: still no path in the answer.
-    rmSync(a.dir, { recursive: true, force: true });
+    rmSync(a.dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     const elsewhere = join(tmp, "Elsewhere");
-    renameSync(join(tmp, "Beta-gone"), elsewhere);
+    move(join(tmp, "Beta-gone"), elsewhere);
     symlinkSync(elsewhere, a.dir, DIR_LINK);
     const linked = await d.call("project.open", { projectId: a.id });
     expect(detailsOf(linked)).toEqual({ projectId: a.id, reason: "changed" });
@@ -215,8 +233,8 @@ describe("project.open by id", () => {
     const limited = await agentWith({ scopes: ["project.read", "project.write"], projects: [a.id] });
     const outside = await limited.call("project.open", { projectId: b.id });
     const unknown = await limited.call("project.open", { projectId: "01unknownproject0000000000" });
-    rmSync(a.dir, { recursive: true, force: true });
-    renameSync(b.dir, a.dir);
+    rmSync(a.dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    move(b.dir, a.dir);
     const moved = await limited.call("project.open", { projectId: a.id });
     const errorOf = (e: Exit) => (e.ok ? undefined : e.error);
     expect(errorOf(outside)).toMatchObject({ code: "PROJECT_NOT_FOUND" });

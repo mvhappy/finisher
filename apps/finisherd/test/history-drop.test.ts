@@ -5,24 +5,49 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BranchCreated, CommittedTx, MergeReport } from "@finisher/core-types";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { dropPayload } from "../src/history.ts";
+import { AgentServer } from "./support/agent-server.ts";
 import { addAsset, commit, connectProved, insert, minted, type NdjsonClient, ok, type RunningServer, startServer, tx } from "./support/ndjson-client.ts";
 
 let tmp: string;
-let server: RunningServer;
+let server: RunningServer | AgentServer | undefined;
 const clients: NdjsonClient[] = [];
+
+/** The server's own switches: a test server never takes them from the environment the tests run in. */
+const SERVER_SWITCHES = ["DO_NOT_TRACK", "FIN_DIAGNOSTICS", "FIN_TRAINING", "FIN_SERVER_DATA"] as const;
+
 beforeEach(() => {
+  for (const k of SERVER_SWITCHES) vi.stubEnv(k, undefined);
   tmp = mkdtempSync(join(tmpdir(), "finisherd-drop-"));
 });
 afterEach(async () => {
   await Promise.all(clients.splice(0).map((c) => c.close().catch(() => undefined)));
   await server?.stop();
+  server = undefined;
+  vi.unstubAllEnvs();
   rmSync(tmp, { recursive: true, force: true });
 });
 
+/**
+ * A fresh server in this process: these tests check `history.drop` against a server, not the
+ * server's process, and a spawned one costs ~1 CPU-s to load the server graph per test. On
+ * Windows it is spawned: a server there takes native state the process keeps after its stop (the
+ * ACL broker's handles, the token's and threads' DACLs).
+ */
+async function start(): Promise<void> {
+  if (process.platform === "win32") {
+    server = await startServer(join(tmp, "sd"));
+    return;
+  }
+  const s = new AgentServer(join(tmp, "sd"));
+  s.likeSpawned = true;
+  server = s;
+  await s.start();
+}
+
 async function connect(name: "local" | "console"): Promise<NdjsonClient> {
-  const c = await connectProved(server, name);
+  const c = await connectProved(server!, name);
   clients.push(c);
   return c;
 }
@@ -41,7 +66,7 @@ async function setup(local: NdjsonClient) {
 const write = (projectId: string, txId: string, extra: object) => ({ projectId, txId, author: "ann", from: "feature", into: "main", ...extra });
 
 test("drop_audited_without_text", async () => {
-  server = await startServer(join(tmp, "sd"));
+  await start();
   const local = await connect("local");
   const { projectId } = await setup(local);
   // A drop into `main` (protected by default) is a reviewer's: `local` holds `review.decide`.
@@ -61,7 +86,7 @@ test("drop_audited_without_text", async () => {
 });
 
 test("history_drop_always_sets_an_args_hash_and_a_reused_key_is_refused", async () => {
-  server = await startServer(join(tmp, "sd"));
+  await start();
   const local = await connect("local");
   const { projectId } = await setup(local);
   const first = ok<CommittedTx>(await local.call("history.drop", write(projectId, "d1", { drops: ["f1"] })));
@@ -81,7 +106,7 @@ test("history_drop_always_sets_an_args_hash_and_a_reused_key_is_refused", async 
 });
 
 test("a_drop_keeps_the_origin_out_of_a_plain_merge_and_undrop_brings_it_back", async () => {
-  server = await startServer(join(tmp, "sd"));
+  await start();
   const local = await connect("local");
   const { projectId } = await setup(local);
   ok(await local.call("history.drop", write(projectId, "d1", { drops: ["f1"] })));

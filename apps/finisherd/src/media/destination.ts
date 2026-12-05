@@ -16,10 +16,9 @@
 //   the recorded pid, whose process is gone is removed (a `finisherd` killed mid-copy leaves one).
 //   Nothing else is: on a shared folder another host's temporary has another host's pid.
 import { constants } from "node:fs";
-import { access, lstat, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { FinError, type JobView, type Scope, TERMINAL_JOB_STATES } from "@finisher/contracts";
-import { Effect } from "effect";
+import { FinError, type Scope } from "@finisher/contracts";
 import type { DestinationProblem, ExportFile, RenderPurpose } from "@finisher/core-types";
 import { testHooks } from "@finisher/fin-node";
 import { finError } from "../errors.ts";
@@ -441,123 +440,6 @@ export function exportScopes(out: string | null | undefined, overwrite = false):
   return out == null && !overwrite ? ["project.read", "jobs.submit"] : ["project.read", "jobs.submit", "project.write"];
 }
 
-// ---- The commit temporaries (Decision 16) ----
+// ---- The commit temporaries (Decision 16): `exports-record.ts` ----
 
-/** `<server-data>/media/exports.json`: the destinations an export commit copied (or will copy) to. */
-export const EXPORTS_RECORD = ["media", "exports.json"] as const;
-
-/**
- * One export commit: its job and absolute destination, and the host and process that copy into
- * it (`os.hostname()`, `process.pid`: fin-shm names its temporary after the process, napi runs
- * in finisherd's); `postRender` once its hook fired (Decision 19); `settled` once its job ended
- * (terminal, or gone from the store), so its hook can never run again (Task 13 delayed review).
- */
-export interface ExportRecordEntry {
-  readonly job: string;
-  readonly path: string;
-  readonly host: string;
-  readonly pid: number;
-  readonly root?: string;
-  readonly rootId?: string;
-  readonly postRender?: boolean;
-  readonly settled?: boolean;
-}
-
-/** The recorded entries, in the order recorded; none when the record is missing or unusable (an entry without its host and pid is left out). */
-export async function readExportRecord(serverData: string): Promise<ExportRecordEntry[]> {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(await readFile(join(serverData, ...EXPORTS_RECORD), "utf8"));
-  } catch {
-    return [];
-  }
-  const list = typeof raw === "object" && raw !== null ? (raw as { exports?: unknown }).exports : undefined;
-  if (!Array.isArray(list)) return [];
-  return list.flatMap((e: unknown) => {
-    const { job, path, host, pid, root, rootId, postRender, settled } = (typeof e === "object" && e !== null ? e : {}) as Record<string, unknown>;
-    if (typeof job !== "string" || typeof path !== "string" || !isAbsolute(path)) return [];
-    if (typeof host !== "string" || typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) return [];
-    return [
-      {
-        job,
-        path,
-        host,
-        pid,
-        ...(typeof root === "string" && isAbsolute(root) ? { root } : {}),
-        ...(typeof rootId === "string" ? { rootId } : {}),
-        ...(postRender === true ? { postRender: true } : {}),
-        ...(settled === true ? { settled: true } : {}),
-      },
-    ];
-  });
-}
-
-/**
- * The entries the record keeps once it is pruned, newest last. Only **settled** entries are
- * dropped, the oldest first (Task 13 delayed review): an unsettled one is a job that may still
- * commit or rerun its hook (its `postRender` marker must hold, after a restart too) or a copy whose
- * temporary the start-up sweep may still have to remove, so it stays whatever its age. The record
- * then holds at most this many settled entries beside every unfinished export.
- */
-export const MAX_EXPORT_RECORDS = 256;
-
-/** Writes are one at a time per server data (read, change, write a temporary, rename). */
-const writing = new Map<string, Promise<unknown>>();
-
-/** Changes the record through `change`, written temp-then-rename, one change at a time per server data. */
-function updateRecord(serverData: string, change: (entries: ExportRecordEntry[]) => ExportRecordEntry[]): Promise<void> {
-  const prev = writing.get(serverData) ?? Promise.resolve();
-  const next = prev.then(async () => {
-    const entries = change(await readExportRecord(serverData));
-    const target = join(serverData, ...EXPORTS_RECORD);
-    await mkdir(dirname(target), { recursive: true });
-    const tmp = `${target}.${process.pid}.tmp`;
-    await writeFile(tmp, `${JSON.stringify({ version: 1, exports: entries })}\n`, { mode: 0o600 });
-    await rename(tmp, target);
-  });
-  const settled = next.catch(() => undefined);
-  writing.set(serverData, settled);
-  void settled.then(() => {
-    if (writing.get(serverData) === settled) writing.delete(serverData);
-  });
-  return next;
-}
-
-/** Records (or replaces) `entry` for its job; settled entries beyond [`MAX_EXPORT_RECORDS`] are dropped, the oldest first. */
-export function recordExport(serverData: string, entry: ExportRecordEntry): Promise<void> {
-  return updateRecord(serverData, (all) => {
-    const entries = [...all.filter((e) => e.job !== entry.job), entry];
-    for (let i = 0; entries.length > MAX_EXPORT_RECORDS && i < entries.length - 1; ) {
-      if (entries[i]!.settled === true) entries.splice(i, 1);
-      else i++;
-    }
-    return entries;
-  });
-}
-
-/** Marks the entries whose job `ended` says has ended (it can run no hook again): prunable from then on. */
-export function settleExports(serverData: string, ended: (job: string) => boolean): Promise<void> {
-  return updateRecord(serverData, (entries) => entries.map((e) => (e.settled !== true && ended(e.job) ? { ...e, settled: true } : e)));
-}
-
-/**
- * Keeps the record's `settled` marks true to the jobs (`wiring.ts`, once the engine runs): at
- * start, every unsettled entry whose job is terminal or no longer in the store (`JOB_NOT_FOUND`;
- * any other failure leaves it unsettled) is settled; then each `kind` job settles as it ends.
- */
-export async function exportRecordSettler(
-  serverData: string,
-  engine: { readonly onDone: (listener: (job: JobView) => void) => unknown; readonly get: (id: string) => Effect.Effect<JobView, FinError> },
-  kind = "media.render",
-): Promise<void> {
-  engine.onDone((job) => {
-    if (job.kind === kind) void settleExports(serverData, (id) => id === job.id).catch(() => undefined);
-  });
-  const ended = new Set<string>();
-  for (const e of await readExportRecord(serverData)) {
-    if (e.settled === true) continue;
-    const got = await Effect.runPromise(Effect.result(engine.get(e.job)));
-    if (got._tag === "Success" ? TERMINAL_JOB_STATES.includes(got.success.state) : got.failure.code === "JOB_NOT_FOUND") ended.add(e.job);
-  }
-  if (ended.size > 0) await settleExports(serverData, (id) => ended.has(id));
-}
+export { EXPORTS_RECORD, type ExportRecordEntry, readExportRecord, MAX_EXPORT_RECORDS, syncDir, recordExport, dropExports, isPendingRemoval, settleExports, exportRecordSettler } from "./exports-record.ts";

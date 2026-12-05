@@ -2,9 +2,9 @@
 // probes, render facts and job-output copies are napi AsyncTasks on libuv's thread pool, which
 // Node's own file I/O shares; the default 4 threads let a few slow calls stall the rest. The
 // size comes from the timeout budget table (`finNodeThreadpoolSize`). libuv reads
-// `UV_THREADPOOL_SIZE` once, when the pool first runs work, so this module is `main.ts`'s first
-// import: nothing has used the pool yet while ES modules are being evaluated. A value the
-// environment already sets is kept.
+// `UV_THREADPOOL_SIZE` once, when the pool first runs work, so this module is the first import of
+// `main.ts` (the entry) and of `server.ts` (which tests import without the entry): nothing has
+// used the pool yet while ES modules are being evaluated. A value the environment already sets is kept.
 import { BUDGETS } from "@finisher/contracts/budgets";
 
 /** Sets `UV_THREADPOOL_SIZE` in `env` unless it is set; the size in force. */

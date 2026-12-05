@@ -19,8 +19,9 @@
 //   9S): `off` where it would bypass Finisher's design (each gets `--disable`, which outranks the
 //   user's `config.toml`), `default` where the user's configuration or Codex decides, `role` for
 //   Codex's shell and its snapshot (on for a role that runs commands, AM-9), `reviewer` for the
-//   guardian (on in auto mode, AM-10); `write_stdin_approval` is forced on (`-c`) for a command
-//   role in manual mode (`forcedFeatures`, Gitea #480). A row a re-pin adds and the table lacks fails the launch:
+//   guardian (on in auto mode, AM-10); `code_mode_host` and `code_mode_interrupt` are forced on
+//   (`-c`) for a command role in both modes (#831) and `write_stdin_approval` for one in manual
+//   mode (`forcedFeatures`, Gitea #480). A row a re-pin adds and the table lacks fails the launch:
 //   a new feature is decided at the re-pin.
 // - **The role prompt goes over the protocol** (`developerInstructions`), never argv or a file in
 //   the workspace (spec §4.6). Budget facts go in each turn's first input item (§4.1), not here.
@@ -43,7 +44,7 @@ import type { Session } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
 import type { SessionSpec } from "../adapter.ts";
 import { withFramesNote } from "../cli/frames.ts";
-import { assertSessionEnv, assertSpawnEnv, harnessExtra } from "../sandbox-env.ts";
+import { assertSessionEnv, assertSpawnEnv, CODEX_REMOTE_CONTROL_OFF, harnessExtra } from "../sandbox-env.ts";
 import { featuresFor } from "./features-os.ts";
 import type { Closed, ThreadResumeParams, ThreadStartParams } from "./generated/protocol.ts";
 import { devCodexBinary } from "./pin.ts";
@@ -141,9 +142,12 @@ export const FEATURE_POLICY: Readonly<Record<string, FeaturePolicy>> = {
   // The guardian follows the reviewer (AM-10): on in auto mode, off in manual mode.
   guardian_approval: "reviewer",
   guardian_reuse_parent_compaction: "reviewer",
-  // The code-mode host binary is not shipped.
-  code_mode_host: "off",
-  code_mode_interrupt: "off",
+  // The code-mode host (#831): every model 0.167.0 offers is `tool_mode: code_mode_only`, so its
+  // one tool, `exec`, runs Codex's own tools (the shell among them, under the same sandbox and
+  // approvals) from `codex-code-mode-host` beside the user's `codex` (never shipped: `host.ts`);
+  // off, a session has no tools at all ("code-mode host is disabled"). On for a role that runs commands.
+  code_mode_host: "role",
+  code_mode_interrupt: "role",
   // Native subagents bypass Finisher's subagents, budgets and branches (with `agents.enabled=false`).
   multi_agent: "off",
   // Acting on the host outside the tools Finisher routes.
@@ -315,6 +319,9 @@ export function disabledFeatures(text: string, c: FeatureContext): string[] {
 
 const VENDOR = new URL("../../../../../vendor/codex/", import.meta.url);
 
+/** The code-mode rows a command role needs on (`FEATURE_POLICY`'s `code_mode_*`), forced by `forcedFeatures`. */
+const CODE_MODE_FEATURES: readonly string[] = ["code_mode_host", "code_mode_interrupt"];
+
 /**
  * The `role` rows Finisher turns on itself for `c` (`-c features.F=true`, a `sessionFlags` value
  * above the user's `config.toml`), Gitea #480. `write_stdin_approval` for a command role in manual
@@ -324,9 +331,15 @@ const VENDOR = new URL("../../../../../vendor/codex/", import.meta.url);
  * value, as the plain CLI: there a write no callback named is the guardian's and the sandbox's and
  * is not judged `unapproved`; one whose callback Finisher denied or still holds stays `notAllowed`
  * in either mode (`backstop.ts`), so forcing the ask would change only who is asked.
+ *
+ * The code-mode host and its interrupt (`CODE_MODE_FEATURES`, #831) are forced on for a command
+ * role in both modes: every 0.167.0 model is `code_mode_only`, so a user's `[features]
+ * code_mode_host = false` (or `code_mode_interrupt = false`) would leave the session with no
+ * tools at all, and merely not `--disable`ing them does not beat the user's file.
  */
 export function forcedFeatures(c: FeatureContext): string[] {
-  return c.commands && c.mode === "manual" ? ["write_stdin_approval"] : [];
+  if (!c.commands) return [];
+  return [...CODE_MODE_FEATURES, ...(c.mode === "manual" ? ["write_stdin_approval"] : [])];
 }
 
 /** `vendor/codex/pin.json`'s version. */
@@ -349,6 +362,13 @@ const SUBAGENTS_OFF = "agents.enabled=false";
 
 /** Detection's overrides: the fixed ones and native subagents off. */
 export const DETECT_CONFIG: readonly string[] = [...FIXED_CONFIG, SUBAGENTS_OFF];
+
+/**
+ * What every Codex app server Finisher starts carries (detection's account read, the probes, the
+ * session; #831, fifth review): Remote Control off (`CODEX_REMOTE_CONTROL_OFF`), so it takes
+ * requests from Finisher's stdio alone, never a turn a persisted enrollment would deliver.
+ */
+export const APP_SERVER_ENV: Readonly<Record<string, string>> = { [CODEX_REMOTE_CONTROL_OFF]: "1" };
 
 /**
  * Detection's `role` and `reviewer` rows (Task 9S): its short app server runs no turn, so it is a
@@ -489,11 +509,11 @@ export function codexLaunch(s: Session, spec: SessionSpec, probe: CodexProbe, os
   const tools = codexTools(spec.tools);
   const thread = threadPolicy(o.mode, probe, os);
   // The session environment (`HOME` = `tmp/home`, `SHELL`, no `CODEX_HOME`) is the sandbox's; a
-  // Codex process adds `NO_COLOR` only, and the whole is held to the contract. A session's app
+  // Codex process adds `NO_COLOR` and Remote Control off (`APP_SERVER_ENV`, #831), and the whole is held to the contract. A session's app
   // server is the CLI process (`cliHome`, plan 7D Task 19): the sandbox gives it `finisherd`'s
   // own `HOME` and `CODEX_HOME` at spawn and checks them in CLI mode (Decision 5 as amended).
   // TODO(owner O7): the CLI process's environment is §8.5's allow-list, not `finisherd`'s whole one.
-  const env = { NO_COLOR: "1" };
+  const env = { NO_COLOR: "1", ...APP_SERVER_ENV };
   assertSpawnEnv(env, s, os);
   assertSessionEnv({ ...spec.env, ...env }, s, { extra: harnessExtra("codex"), platform: os, ...(o.host === true ? { host: true } : {}) });
   const withheld = o.framesWithheld === true;

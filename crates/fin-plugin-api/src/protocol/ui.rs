@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::manifest::ui::context::{PathClass, classify};
+use crate::protocol::ui_calls::RevealArgs;
 
 /// The job kind of a surface render.
 pub const UI_KIND: &str = "plugin.ui";
@@ -37,6 +38,10 @@ pub struct UiRender {
     pub context: Map<String, Value>,
     pub project: String,
     pub branch: String,
+    /// The ids of the reveal this render opens (8K Task 9, fc §5.15): checked again on the
+    /// branch when the person opened it; absent for any other render.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<RevealArgs>,
 }
 
 /// What a render answers: the surface's state document.
@@ -62,6 +67,11 @@ pub struct PluginUiRenderRequest {
     pub surface: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<Map<String, Value>>,
+    /// The reveal this render opens (`PluginUiStreamItem::Reveal`'s `reveal`, 8K Task 9): sent to
+    /// this connection for this project, branch, plugin and surface, checked again now, and its
+    /// ids reach the render.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reveal: Option<String>,
 }
 
 /// The answer: the state document as its JSON text (`documentJson`), absent for a surface that

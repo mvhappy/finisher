@@ -61,7 +61,7 @@ function env(): NodeJS.ProcessEnv {
 async function start(): Promise<Pick<AgentServer, "info" | "serverData">> {
   if (process.platform === "win32") return spawnedServer();
   const s = new AgentServer(serverData);
-  s.quietStdout = true;
+  s.likeSpawned = true;
   server = s;
   await s.start();
   return s;
