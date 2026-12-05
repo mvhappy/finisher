@@ -30,7 +30,7 @@ const { finError } = await import("../src/errors.ts");
 const { chainHarness } = await import("./support/chain-harness.ts");
 const { customiseRig, P, Q } = await import("./support/customise-rig.ts");
 
-type SetArgs = { layer: "server" | "user" | "local" | "project" | "folder"; key: string; value: unknown; projectId?: string };
+type SetArgs = { layer: "server" | "user" | "local" | "project" | "folder"; key: string; value: unknown; projectId?: string; challenge?: string };
 
 const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
 const fail = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(Effect.flip(e));
@@ -90,6 +90,8 @@ describe("customise.set: personal keys", () => {
     const exit = (payload: SetArgs) => c.call(1, "customise.set", payload);
     return {
       audited: c.audited,
+      /** A fresh confirmation code of the caller's connection, as its console shows one. */
+      challenge: () => c.challenge(1),
       /** The answer of a call that went through. */
       set: async (payload: SetArgs) => Effect.runPromise(await exit(payload)),
       /** The refusal of a call that did not. */
@@ -105,7 +107,13 @@ describe("customise.set: personal keys", () => {
   });
 
   describe("personal_key_is_never_project_settable_and_never_written_by_an_agent_or_plugin", () => {
-    test.each([
+    /** What each caller might ask for: the waived payload, and the two the waiver never covers. */
+    const ASKS = [
+      ["a personal key at the user layer", { layer: "user", key: "ui.locale", value: "de" }],
+      ["a personal key at another layer", { layer: "server", key: "ui.locale", value: "de" }],
+      ["a key that is not personal", { layer: "user", key: "ui.theme", value: "@acme/brand:night" }],
+    ] as const;
+    describe.each([
       ["an agent session", () => as("agent", { projects: [P] }), undefined, "HUMAN_ONLY"],
       ["an MCP client", () => as("mcp", { projects: [P] }), undefined, "HUMAN_ONLY"],
       ["a plugin", () => as("plugin"), undefined, "HUMAN_ONLY"],
@@ -113,12 +121,14 @@ describe("customise.set: personal keys", () => {
       ["a device's key used from an agent's process", () => device(), SESSION, "HUMAN_ONLY"],
       ["a console, which is no device", () => as("console", { human: true, subject: "owner" }), undefined, "SCOPE_DENIED"],
       ["a device that is no person's", () => nobodys(), undefined, "SCOPE_DENIED"],
-    ] as const)("%s is refused, whatever else it holds", async (_name, who, origin, code) => {
-      const c = chained(who(), origin === undefined ? {} : { origin });
-      const e = await c.refused({ layer: "user", key: "ui.locale", value: "de" });
-      expect(e.code).toBe(code);
-      expect(existsSync(settings())).toBe(false);
-      expect(kinds(c)).toEqual(["auth.denied"]);
+    ] as const)("%s, whatever else it holds", (_name, who, origin, code) => {
+      test.each(ASKS)("is refused %s", async (_what, payload) => {
+        const c = chained(who(), origin === undefined ? {} : { origin });
+        const e = await c.refused(payload);
+        expect(e.code).toBe(code);
+        expect(existsSync(settings())).toBe(false);
+        expect(kinds(c)).toEqual(["auth.denied"]);
+      });
     });
 
     test("no project layer takes one, from a person with settings.admin either", async () => {
@@ -149,6 +159,27 @@ describe("customise.set: personal keys", () => {
       const e = await c.refused({ layer, ...(layer === "server" ? {} : { projectId: P }), key: "ui.locale", value: "de" });
       expect([e.code, (e.details as { scopes?: string[] }).scopes], layer).toEqual(["SCOPE_DENIED", ["settings.admin"]]);
     }
+  });
+
+  test("a_device_that_holds_settings_admin_is_answered_as_it_was", async () => {
+    // The waiver takes nothing from a holder of the scope: each ask gets the handler's own answer.
+    const c = chained(paired);
+    expect(await c.set({ layer: "user", key: "ui.locale", value: "de" })).toEqual({ layer: "user", key: "ui.locale" });
+    const elsewhere = await c.refused({ layer: "server", key: "ui.locale", value: "de" });
+    expect([elsewhere.code, elsewhere.details]).toEqual(["INVALID_REQUEST", { field: "layer", reason: "outsideScope", key: "ui.locale" }]);
+    expect(await c.set({ layer: "user", key: "ui.theme", value: "@acme/brand:night" })).toEqual({ layer: "user", key: "ui.theme" });
+    expect(userValues()).toEqual({ "ui.locale": "de", "ui.theme": "@acme/brand:night" });
+  });
+
+  test("a_console_writes_a_personal_key_as_any_other_with_its_scope_and_its_code", async () => {
+    // No waiver for the console: it holds `settings.admin`, and the call is confirmed like every other write of it.
+    const c = chained(as("console", { human: true, subject: "owner", scopes: SCOPES }));
+    const payload = { layer: "user", key: "ui.locale", value: "de" } as const;
+    const e = await c.refused(payload);
+    expect([e.code, e.details]).toEqual(["CONFIRMATION_REQUIRED", { tag: "customise.set", reason: "missing", where: "console" }]);
+    expect(existsSync(settings())).toBe(false);
+    expect(await c.set({ ...payload, challenge: c.challenge() })).toEqual({ layer: "user", key: "ui.locale" });
+    expect(userValues()).toEqual({ "ui.locale": "de" });
   });
 
   test("a_waived_call_still_meets_the_policy_stage", async () => {
