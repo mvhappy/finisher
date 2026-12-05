@@ -20,9 +20,10 @@ import { afterEach, describe, expect, test } from "vitest";
 import { authorOf } from "../src/chain/policy.ts";
 import type { KindSpec } from "../src/jobs/kinds.ts";
 import { FILE_KIND, type FileOutputCtx, fileKind } from "../src/jobs/kinds/plugin.file.ts";
-import { testHooks } from "@finisher/fin-node";
+import { blake3Hex, pluginFileMove, testHooks } from "@finisher/fin-node";
 import { readExportRecord, recordExport } from "../src/media/destination.ts";
 import { sweepExportTemporaries } from "../src/media/export-sweep.ts";
+import { tempRecordOf } from "../src/media/exports-record.ts";
 import { type ExportHooks, type ExportTarget, exportTarget, isShortName, PLACED, type PlacedEntry, shortNameIn } from "../src/plugins/files/export.ts";
 import { makeFileRun } from "../src/plugins/files/run.ts";
 import type { RunDecision } from "../src/plugins/host/command-run.ts";
@@ -148,6 +149,16 @@ const idOf = (path: string): string => {
   const st = lstatSync(path, { bigint: true });
   return `${st.dev}:${st.ino}`;
 };
+
+/**
+ * A server restart after a crash (#942 review round 2): the start-up sweep of commit temporaries
+ * runs with this process taken for dead (`sweepExportTemporaries`), as the next server's start
+ * runs it before any export, so every stage the crash left is gone before the re-run.
+ */
+const restart = (r: Rig): Promise<string[]> => sweepExportTemporaries(r.cold.serverData, () => false);
+/** The job's `placed.json` entries. */
+const placedRecord = (d: { readonly out: string }): Record<string, PlacedEntry> =>
+  (JSON.parse(readFileSync(join(d.out, "..", PLACED), "utf8")) as { files: Record<string, PlacedEntry> }).files;
 
 /** A JSON export of one file `name`. */
 const json = (name: string) => ({ outputs: [{ name, text: "{}" }], answer: { direction: "export", files: [{ name, mediaType: "application/json", bytes: 2 }] } });
@@ -446,20 +457,27 @@ describe("plugin.file export", () => {
       crashing("moving");
       const before = await direct(r, "01jobbefore000000000000000");
       expect(Exit.isFailure(await before.call(false))).toBe(true);
+      await restart(r);
       expect(value(await before.call(true)).files[0]?.placed).toEqual(placedAt(`${EXPORTS}/subs.vtt`));
       // Stopped after the final rename, before it was recorded: the tried name holds the stage's identity.
       crashing("moved");
       const after = await direct(r, "01jobafter0000000000000000");
       expect(Exit.isFailure(await after.call(false))).toBe(true);
+      await restart(r);
       expect(value(await after.call(true)).files[0]?.placed).toEqual(placedAt(`${EXPORTS}/subs-1.vtt`));
       // A volume without a no-replace rename copies the final move (fin-shm's fallback): stopped
-      // after it, the stage is gone and the tried name holds the checked bytes, recorded as tried.
+      // after it, before the record, the stage is gone and the tried name holds the checked bytes.
       r.hooks.linkFallback = true;
       crashing("moved");
       const copied = await direct(r, "01jobcopied000000000000000");
       expect(Exit.isFailure(await copied.call(false))).toBe(true);
+      await restart(r);
+      // The copy is a new identity the crash left unrecorded in `placed.json`: its bytes alone
+      // prove nothing (a file that was there first may share them, #942 review round 2), but it is
+      // the copy's temporary renamed, whose identity the native move recorded before writing it,
+      // so the next start's sweep removes it by that identity and the checked bytes (round 5) and
+      // the re-run places the file anew at the freed name.
       expect(value(await copied.call(true)).files[0]?.placed).toEqual(placedAt(`${EXPORTS}/subs-2.vtt`));
-      // Nothing staged is left, and nothing was placed twice.
       expect(r.ls(EXPORTS)).toEqual(["subs-1.vtt", "subs-2.vtt", "subs.vtt"]);
     },
     LONG,
@@ -496,6 +514,145 @@ describe("plugin.file export", () => {
   );
 
   test(
+    "export_is_all_or_nothing_when_a_later_move_fails",
+    async () => {
+      const r = await rig();
+      const three = { "a.vtt": VTT, "b.vtt": VTT, "c.vtt": VTT };
+      // The 2nd of 3 final moves is refused (`changed`): nothing of the export stays, stages or
+      // files placed before it (review round 1 of #942).
+      const d = await direct(r, "01jobpartial00000000000000", three);
+      r.hooks.refuse = (step, to) => (step === "place" && basename(to) === "b.vtt" ? "changed" : undefined);
+      expect(errorOf(await d.call(false))).toMatchObject({ code: "FILE_OUTPUT_INVALID", details: { file: "b.vtt", reason: "changed" } });
+      expect(r.ls(EXPORTS)).toEqual([]);
+      // The 2nd of 3 first moves (the copies out of `out/`) refused alike: no stage stays.
+      r.hooks.refuse = (step, to) => (step === "stage" && /-1-[0-9]+\.fin-export\.tmp$/u.test(to) ? "noSpace" : undefined);
+      const staged = await direct(r, "01jobpartialstage000000000", three);
+      expect(errorOf(await staged.call(false))).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "space" } });
+      expect(r.ls(EXPORTS)).toEqual([]);
+      // Once nothing refuses, a re-run places all three.
+      delete r.hooks.refuse;
+      expect(value(await d.call(true)).files.map((f) => f.placed)).toEqual(["a.vtt", "b.vtt", "c.vtt"].map((n) => placedAt(`${EXPORTS}/${n}`)));
+    },
+    LONG,
+  );
+
+  test(
+    "export_rollback_keeps_a_destination_that_appeared",
+    async () => {
+      const r = await rig();
+      const d = await direct(r, "01jobappeared0000000000000", { "a.vtt": VTT, "b.vtt": VTT, "c.vtt": VTT });
+      // `b.vtt` appears between the check and its move: the export takes `b-1.vtt`. `c.vtt`'s
+      // move then fails: what the export placed goes, the file that appeared keeps its bytes.
+      let theirs = "";
+      r.hooks.moving = (step, to) => {
+        if (step !== "place" || basename(to) !== "b.vtt" || theirs !== "") return;
+        writeFileSync(to, "theirs");
+        theirs = idOf(to);
+      };
+      r.hooks.refuse = (step, to) => (step === "place" && basename(to) === "c.vtt" ? "noSpace" : undefined);
+      expect(errorOf(await d.call(false))).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "space" } });
+      expect(r.ls(EXPORTS)).toEqual(["b.vtt"]);
+      expect([idOf(join(r.dir, EXPORTS, "b.vtt")), readFileSync(join(r.dir, EXPORTS, "b.vtt"), "utf8")]).toEqual([theirs, "theirs"]);
+      // A crash after the first file was placed answers nothing: no file is claimed as a success,
+      // and the re-run answers each file once.
+      delete r.hooks.refuse;
+      delete r.hooks.moving;
+      let crash = true;
+      r.hooks.moved = (step) => {
+        if (step !== "place" || !crash) return;
+        crash = false;
+        throw new Error("the server stopped after the first final move");
+      };
+      const crashed = await direct(r, "01jobcrashed00000000000000", { "a.vtt": VTT, "c.vtt": VTT });
+      expect(Exit.isSuccess(await crashed.call(false))).toBe(false);
+      await restart(r);
+      expect(value(await crashed.call(true)).files.map((f) => f.placed)).toEqual([placedAt(`${EXPORTS}/a.vtt`), placedAt(`${EXPORTS}/c.vtt`)]);
+      expect(r.ls(EXPORTS)).toEqual(["a.vtt", "b.vtt", "c.vtt"]);
+    },
+    LONG,
+  );
+
+  test(
+    "replay_never_adopts_a_destination_by_its_bytes",
+    async () => {
+      const r = await rig();
+      // A byte-identical `b.vtt` is at the destination before the export.
+      mkdirSync(join(r.dir, EXPORTS), { recursive: true });
+      const theirs = join(r.dir, EXPORTS, "b.vtt");
+      writeFileSync(theirs, VTT);
+      const theirsId = idOf(theirs);
+      const d = await direct(r, "01jobbytes0000000000000000", { "a.vtt": VTT, "b.vtt": VTT });
+      // Stopped after `b.vtt` was recorded as the candidate, before its move.
+      r.hooks.moving = (step, to) => {
+        if (step === "place" && basename(to) === "b.vtt") throw new Error("the server stopped before b.vtt's move");
+      };
+      expect(Exit.isSuccess(await d.call(false))).toBe(false);
+      delete r.hooks.moving;
+      // The restart's sweep removes b.vtt's stage; `a.vtt` is replaced since (not the export's file),
+      // so the re-run places `a` again, and that move fails: the rollback runs.
+      expect((await restart(r)).length).toBeGreaterThan(0);
+      const other = join(r.dir, EXPORTS, "a.tmp");
+      writeFileSync(other, VTT);
+      renameSync(other, join(r.dir, EXPORTS, "a.vtt"));
+      const replacedA = idOf(join(r.dir, EXPORTS, "a.vtt"));
+      r.hooks.refuse = (step, to) => (step === "place" && basename(to).startsWith("a") ? "noSpace" : undefined);
+      expect(errorOf(await d.call(true))).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "space" } });
+      // Neither file that was there first is touched, and nothing of the export stays.
+      expect([idOf(theirs), readFileSync(theirs, "utf8")]).toEqual([theirsId, VTT]);
+      expect(idOf(join(r.dir, EXPORTS, "a.vtt"))).toBe(replacedA);
+      expect(r.ls(EXPORTS)).toEqual(["a.vtt", "b.vtt"]);
+      expect(placedRecord(d)["b.vtt"]?.placed).toBeUndefined();
+    },
+    LONG,
+  );
+
+  test(
+    "replay_validation_failure_rolls_back_what_was_placed",
+    async () => {
+      const r = await rig();
+      const d = await direct(r, "01jobreplayinvalid00000000", { "a.vtt": VTT, "b.vtt": VTT });
+      // Stopped after `a.vtt` was placed and recorded, before `b.vtt`'s move.
+      r.hooks.moving = (step, to) => {
+        if (step === "place" && basename(to) === "b.vtt") throw new Error("the server stopped before b.vtt's move");
+      };
+      expect(Exit.isSuccess(await d.call(false))).toBe(false);
+      delete r.hooks.moving;
+      expect(r.ls(EXPORTS)).toContain("a.vtt");
+      await restart(r);
+      // `out/b.vtt` is cut short before the re-run: the output check refuses it, and the placed
+      // `a.vtt` goes with the refusal.
+      writeFileSync(join(d.out, "b.vtt"), "WEBVTT");
+      expect(errorOf(await d.call(true))).toMatchObject({ code: "FILE_OUTPUT_INVALID", details: { file: "b.vtt", reason: "size" } });
+      expect(r.ls(EXPORTS)).toEqual([]);
+    },
+    LONG,
+  );
+
+  test(
+    "rollback_keeps_the_record_when_a_removal_fails",
+    async () => {
+      const r = await rig();
+      const d = await direct(r, "01jobremovalfails000000000", { "a.vtt": VTT, "b.vtt": VTT });
+      r.hooks.refuse = (step, to) => (step === "place" && basename(to) === "b.vtt" ? "noSpace" : undefined);
+      // Removing the placed `a.vtt` fails: its recorded identity stays, and the job's
+      // `exports.json` entries stay open for the sweep.
+      r.hooks.removing = (path) => {
+        if (basename(path) === "a.vtt") throw new Error("EIO");
+      };
+      expect(errorOf(await d.call(false))).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "space" } });
+      expect(r.ls(EXPORTS)).toEqual(["a.vtt"]);
+      expect(placedRecord(d)["a.vtt"]?.placed).toMatchObject({ path: join(r.dir, EXPORTS, "a.vtt"), id: idOf(join(r.dir, EXPORTS, "a.vtt")) });
+      const mine = (await readExportRecord(r.cold.serverData)).filter((x) => x.job.startsWith(`${d.id}:`));
+      expect(mine.some((x) => x.settled !== true)).toBe(true);
+      // A later attempt that fails the same way finishes the clean-up from the record.
+      delete r.hooks.removing;
+      expect(errorOf(await d.call(true))).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "space" } });
+      expect(r.ls(EXPORTS)).toEqual([]);
+    },
+    LONG,
+  );
+
+  test(
     "every_move_registered_after_the_sweep",
     async () => {
       // The start-up sweep of commit temporaries, a thenable that notes it was awaited.
@@ -510,25 +667,22 @@ describe("plugin.file export", () => {
       const d = await direct(r);
       const seen: string[] = [];
       r.hooks.moving = async (step, to) => {
-        // Before any record changes, the sweep ran; every move (a copy may leave a temporary
-        // beside its target) is in the record first: the stage in the sweep's own form, and
-        // what any copy would leave beside the stage or the final name.
+        // Before any record changes, the sweep ran; every move is in the record first, by the
+        // nonce its copy's temporary will be named with (#942 review round 3): the stage's name
+        // carries it too, so neither is a name anyone could know before it was recorded.
         if (!awaited) throw new Error("the record changed before the sweep ran");
         const entries = (await readExportRecord(r.cold.serverData)).filter((e) => e.job.startsWith(`${d.id}:`));
-        const paths = entries.map((e) => e.path);
-        if (step === "stage") {
-          const base = entries.find((e) => e.job === `${d.id}:stage`)?.path ?? "";
-          if (!new RegExp(`^\\.${basename(base).replace(/[.]/gu, "\\.")}\\.fin-shm-${process.pid}-\\d+\\.tmp$`, "u").test(basename(to))) throw new Error(`the stage ${to} is not of the sweep's form`);
-          if (!paths.includes(to)) throw new Error(`the copy beside ${to} is not in the record`);
-        } else if (!paths.includes(to)) throw new Error(`the ${step} move to ${to} is not in the record`);
+        const entry = entries.find((e) => e.job.startsWith(`${d.id}:${step}:0:`));
+        if (entry?.path !== to || entry.nonce === undefined || entry.id !== undefined) throw new Error(`the ${step} move to ${to} is not in the record by its nonce`);
+        if (step === "stage" && !basename(to).endsWith(`-${entry.nonce}.fin-export.tmp`)) throw new Error(`the stage ${to} is not named with its nonce`);
         seen.push(step);
       };
       value(await d.call(false));
       expect(seen).toEqual(["stage", "place"]);
-      // Once placed, its entries are settled (prunable).
+      // Once placed: the place's temporary entry is gone, the stage's is by its identity and settled.
       const mine = (await readExportRecord(r.cold.serverData)).filter((e) => e.job.startsWith(`${d.id}:`));
-      expect(mine.length).toBe(3);
-      for (const x of mine) expect(x).toMatchObject({ settled: true });
+      expect(mine.map((e) => e.job)).toEqual([expect.stringMatching(new RegExp(`^${d.id}:stage:0:[0-9]+$`, "u"))]);
+      expect(mine[0]).toMatchObject({ settled: true, id: expect.any(String), bytes: VTT.length });
     },
     LONG,
   );
@@ -579,6 +733,38 @@ describe("plugin.file export", () => {
       });
       expect(readFileSync(owners, "utf8")).toBe("the owner's");
       expect(swept.every((p) => !p.includes(`${sep}assets${sep}`))).toBe(true);
+    },
+    LONG,
+  );
+
+  test(
+    "sweep_removes_a_copy_linked_into_place_by_a_move_stopped_before_its_unlink",
+    async () => {
+      const r = await rig();
+      // The copy fallback links its temporary to the destination, then unlinks the temporary: a
+      // stop between the two leaves both names on one file (#942 review round 6). The sweep
+      // removes the temporary by its recorded identity, then the destination while it is that same
+      // file with the recorded content; a byte-identical file of another identity there is left.
+      const dead = 2 ** 30 + 11;
+      const drop = join(r.dir, "workspace", "shared", "drop3");
+      mkdirSync(drop);
+      mkdirSync(join(r.cold.serverData, "media", "export-temps"), { recursive: true });
+      const temps: string[] = [];
+      for (const [nonce, name, linked] of [["21", "a.vtt", true], ["22", "b.vtt", false]] as const) {
+        const to = join(drop, name);
+        const temp = join(drop, `.${name}.fin-shm-${dead}-${nonce}.tmp`);
+        temps.push(temp);
+        writeFileSync(temp, VTT);
+        const st = lstatSync(temp, { bigint: true });
+        if (linked) linkSync(temp, to);
+        else writeFileSync(to, VTT);
+        writeFileSync(tempRecordOf(r.cold.serverData, nonce), `${st.dev}:${st.ino}${st.birthtimeNs > 0n ? `:${st.birthtimeNs}` : ""}\n`);
+        await recordExport(r.cold.serverData, { job: `01jobsweep2000000000000000:place:0:${nonce}`, path: to, nonce, bytes: VTT.length, blake3: blake3Hex(new TextEncoder().encode(VTT)), root: drop, rootId: idOf(drop), host: hostname(), pid: dead });
+      }
+      const swept = await sweepExportTemporaries(r.cold.serverData, () => false);
+      expect(swept.sort()).toEqual([...temps, join(drop, "a.vtt")].sort());
+      expect(readdirSync(drop)).toEqual(["b.vtt"]);
+      expect(readFileSync(join(drop, "b.vtt"), "utf8")).toBe(VTT);
     },
     LONG,
   );
@@ -737,6 +923,29 @@ describe("plugin.file export", () => {
       symlinkSync("a\\b", join(r.dir, "deliver"));
       expect(value(await r.run(subs(), "deliver")).files[0]?.placed).toEqual(placedAt("a\\b/subs.vtt"));
       expect(readFileSync(join(r.dir, "a\\b", "subs.vtt"), "utf8")).toBe(VTT);
+    },
+    LONG,
+  );
+
+  test(
+    "the_native_move_answers_the_identity_and_birth_of_the_file_it_placed",
+    async () => {
+      // A rename can give a file another creation time (NTFS tunnelling: a name removed in the
+      // same folder within ~15 s hands its creation time on to the next file there), so the move
+      // answers the birth time read from the handle moved or written after the move, never the
+      // stage's (#942 review round 5).
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), "fin-file-move-")));
+      cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+      const facts = (path: string) => lstatSync(path, { bigint: true });
+      const rootId = `${facts(dir).dev}:${facts(dir).ino}`;
+      for (const copy of [false, true]) {
+        const from = join(dir, `from-${copy}`);
+        writeFileSync(from, VTT);
+        const to = join(dir, `to-${copy}.vtt`);
+        const landed = await pluginFileMove(from, to, VTT.length, { copy, keepSource: copy, publicMode: false, root: dir, rootId });
+        const st = facts(to);
+        expect(landed, String(copy)).toEqual({ id: `${st.dev}:${st.ino}`, ...(st.birthtimeNs > 0n ? { birth: String(st.birthtimeNs) } : {}) });
+      }
     },
     LONG,
   );

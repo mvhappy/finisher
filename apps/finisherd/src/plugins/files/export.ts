@@ -26,8 +26,10 @@
 //   (`lstat`) and its hash check reading two different files swapped between them; a terminal
 //   clean-up's identity check and its unlink by name meeting a file the agent swapped in (it can
 //   delete only what the agent put in its own folder). The start-up sweep of commit temporaries
-//   never follows a link out of a recorded folder (`sweepExportTemporaries`), and every name it
-//   removes has the temporaries' form with this server's dead pid.
+//   never follows a link out of a recorded folder (`sweepExportTemporaries`), and every file it
+//   removes for an export is one of a recorded identity: a copy's temporary by the identity (and
+//   birth time) the native move recorded right after making it, a stage or a placed file by its
+//   identity, birth time, size and hash (step 4). Never by a name (#942 review round 4).
 // - Not protected places (round 7): a folder named `.finisher` an agent makes inside its own
 //   workspace is agent-writable space; the protected places are the project's own `.finisher/`,
 //   `assets/`, state files and the server's data, none of which an agent can rename into. The
@@ -67,83 +69,86 @@
 //    project is walked from the file system's root through its canonical path. A folder renamed
 //    after the walk while its handle is held moves only within agent-writable space: the file
 //    lands there, which the agent could have written anyway.
-// 4. Each file is placed in two moves:
-//    - `stage`: copied from `out/` (the source kept) to `.<job>-<i>.fin-export.fin-shm-<pid>-<k>.tmp`,
-//      a name of this job and process in the destination folder and of the form the start-up sweep
-//      of commit temporaries removes (`exports.json`: the stage and the copy's own temporary are
-//      registered before the move, and stay until the job's entries are settled). The answer is
-//      the stage's identity, from the handle written.
+// 4. Each file is placed in two moves, each recorded before it is made (#942 review round 3):
+//    - `stage`: copied from `out/` (the source kept) to `.<job>-<i>-<nonce>.fin-export.tmp` in the
+//      destination folder, `nonce` a random `u64` drawn per attempt and recorded (`placed.json`,
+//      and `exports.json` as `<job>:stage:<i>` with the nonce) before anything is made: no one can
+//      know the name before then, the copy's own temporary is named with the same nonce
+//      (`.<stage>.fin-shm-<pid>-<nonce>.tmp`, made exclusively) and its identity recorded by the
+//      native move before anything is written to it (`tempRecordOf`), and the start-up sweep
+//      removes that temporary only while it is that file (round 4), and, once it is gone (renamed
+//      to the stage), the stage only while it is that file with the checked size and hash (the
+//      registration carries them, round 5): a crash between the copy's rename and the stage's
+//      record leaves nothing unowned. The temporary's record goes only once the stage is
+//      registered, or once a failed move is known to have left no temporary. After the move the
+//      entry names the stage by the identity and birth time the move answered, read from the
+//      handle written after its rename (round 5), and the checked size and hash: the sweep removes
+//      it only while it is that file with that content (`pluginFileRemove`), never by its name.
 //    - `place`: the stage renamed, never over a file, to `<name>` (taken: `<stem>-<n>.<ext>`, n =
 //      1, 2, …; `exists` past 999); no name tried in the project's own folder is a state file's
 //      (`protected`). fin-shm opens the stage without following a link at any component and holds
 //      it to the recorded identity and size (`changed` otherwise); the placed identity is that
-//      handle's (a rename keeps it), or the copy's where the volume has no no-replace rename.
-//    An agent may edit the stage in its own folder between the moves: within the model (it could
-//    write any file there). A terminal failure removes the stage relative to its folder's handle,
-//    only while it is the file of the recorded identity (`pluginFileRemove`), and settles the job's
-//    `exports.json` entries; a stopped server leaves it to the sweep.
+//      handle's (a rename keeps it), or the copy's where the volume has no no-replace rename (its
+//      temporary named with a nonce recorded as `<job>:place:<i>`, dropped once the move is made).
+//      The placed birth time is the one the move answered, read from that handle after the move,
+//      never the stage's: a rename can change a creation time (NTFS and FAT tunnelling: a name
+//      removed from a folder within about 15 s hands its creation time on, round 5).
+//    Every move and every check of a file there runs under the originals' limiter with a read's
+//    deadline for its size (a dead mount never holds the hook); a move that answers after its call
+//    was refused records what landed for removal (`<job>:late:<step>:<i>:<nonce>`), which the next start's
+//    sweep removes under the same checks.
+//    Every file is staged before any is placed. An agent may edit the stage in its own folder
+//    between the moves: within the model (it could write any file there). The export is all or
+//    nothing (#942 review round 1): a terminal failure of any move, or any failure after one,
+//    removes every stage and every file this export placed, each relative to its folder's handle
+//    and only while it is the file of its recorded identity with the checked size and hash (an
+//    identity is reused once its file is gone; a file that is not provably the export's is left
+//    and logged). Each removal is recorded first in `exports.json` (`<job>:remove:<key>`), which
+//    outlives the job's folder: one that fails keeps it, and the next start's sweep tries it
+//    again under the same checks. A stopped server answers nothing (no file is claimed placed):
+//    the start-up sweep removes its stages and copies' temporaries, and its re-run places the rest
+//    or undoes it all. 5C's refusal of the job's folder before the handler (a link planted in
+//    `out/`) undoes it too (`FileOutputCtx.undo`).
 // 5. The answer (`FileExported`) names each file as placed, relative to the project (a person's
 //    folder outside it: its file name only).
-// Replay (`FileOutputCtx.rerun`): the job directory's `placed.json` (the host's own, beside `out/`)
-// records per file the stage name with the checked size and hash before the first move, the
-// stage's identity after it, the name tried before each second move (`attempted`), and the placed
-// identity after it. A re-run answers a placed file still of its identity; a tried name holding the
-// stage's identity (renamed, not yet recorded); or, the stage gone, a tried name holding the
-// checked size and hash (the volume's copy fallback, not yet recorded). A stage is continued only
-// while it holds its recorded identity, never adopted by its bytes. Anything else is placed again
-// from `out/` (`EXPORT_DESTINATION {reason: changed}` if `out/` lost it).
-import { lstat, readFile, readlink, rename, writeFile } from "node:fs/promises";
+// Replay (`FileOutputCtx.rerun`): the job directory's `placed.json` (the host's own, beside `out/`,
+// written synced, the folder too) records the folder the moves are walked from (`root`, `rootId`:
+// an undo reaches every file even when the destination cannot be resolved again, round 5) and per
+// file the stage name and nonce with the checked size and hash before the first move, the stage's identity after it, the name tried and its copy's
+// nonce before each second move (`attempted`), and the placed identity after it. A record that
+// cannot be read whole is never taken for an empty one: the re-run places and removes nothing,
+// fails `EXPORT_DESTINATION {reason: record}` and keeps the record in the server's data
+// (`media/export-records/<job>.json`). Before anything may fail, a tried name holding its stage's
+// identity, birth time and checked bytes is reconciled as placed (a rename keeps them), so every
+// failure's undo reaches it. A file system that tunnels creation times (NTFS, FAT) gives a file
+// renamed into a name removed there within about 15 s the removed file's: fin-shm sets the moved
+// file's own back after the rename (round 7). A residual: a crash between the two, or a volume
+// that refuses the change, leaves the placed file with another birth time than the stage's; it is
+// not provably the export's then, so it is left and told to `d.log`. A re-run answers a placed file still of its identity and checked bytes. Ownership is
+// identity, never bytes alone: a file at a tried name with the checked bytes but another identity
+// (one that was there first, or a copy the crash left unrecorded) is not the export's, and is
+// never answered nor removed. A stage is continued only while it holds its recorded identity and
+// bytes. Anything else is placed again from `out/` (`EXPORT_DESTINATION {reason: changed}` if
+// `out/` lost it); a re-run's refusal, of the outputs' check included, undoes what the earlier run
+// placed.
+import { createHash } from "node:crypto";
+import { copyFile, lstat, mkdir, rm } from "node:fs/promises";
 import { hostname } from "node:os";
-import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
-import { actsForAgent, type FinError, type Principal } from "@finisher/contracts";
+import { basename, dirname, join } from "node:path";
+import type { FinError } from "@finisher/contracts";
 import type { ExportFile, FileExported, FileOutput, FilePlaced } from "@finisher/core-types";
-import { CommitCancel, pluginFileMatches, pluginFileMove, pluginFileOutputs, pluginFileRemove } from "@finisher/fin-node";
+import { CommitCancel, type FileLanded, pluginFileMatches, pluginFileMove, pluginFileOutputs, pluginFileRemove } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { pathNotAllowed } from "../../chain/fixes.ts";
 import { finError, toFinError } from "../../errors.ts";
 import type { FileOutputCtx } from "../../jobs/kinds/plugin.file.ts";
-import { EXPORT_DIR, exportFolder, inside, isStateName, recordExport, reportedFile, settleExports } from "../../media/destination.ts";
-import { forClient, isBusy, ORIGINAL_FS } from "../../media/original-fs.ts";
-import { agentWorkspaceOf, ownSession } from "./input.ts";
+import { isStateName, reportedFile } from "../../media/destination.ts";
+import { dropExports, isPendingRemoval, readExportRecord, recordExport, settleExports, tempRecordOf } from "../../media/exports-record.ts";
+import { forClient, isBusy, ORIGINAL_FS, readDeadlineFor } from "../../media/original-fs.ts";
+import { destinationRefused, MAX_SUFFIX, moveError, newNonce, PLACED, type PlacedAnchor, type PlacedEntry, type PlacedRecord, readPlaced, reasonOf, suffixed, writePlaced } from "./export-record.ts";
+import { type ExportTarget, targetOf, type Where, where } from "./export-where.ts";
 
-/** The highest `-<n>` a taken name gains before the placement gives up. */
-export const MAX_SUFFIX = 999;
-/** The job directory's record of an export's placements (beside `out/`). */
-export const PLACED = "placed.json";
-
-/** Where an export's files go: the job's host-only state (`FileSubmit.out`). */
-export interface ExportTarget {
-  /** The project folder as the registry opened it. */
-  readonly projectDir: string;
-  /** The person's `out` as given; absent: the default folder. */
-  readonly out?: string;
-  /** The default folder (absolute): `workspace/shared/exports/<plugin-local>`. */
-  readonly fallback: string;
-  /** An agent's (`agent`, `mcp`): kept to its own session's folder (`session`) or `workspace/shared/`. */
-  readonly agent?: { readonly session?: string };
-  /**
-   * A destination inside the project: its folder's names from the project's own folder, fixed by
-   * the run's check (#939 review round 4). The placement walks exactly these from the project's
-   * folder, never resolving the destination again; only one outside the project (the owner's
-   * space) is resolved again at the placement.
-   */
-  readonly parts?: ReadonlyArray<string>;
-  /** A person's destination outside the project: its canonical folder, fixed by the run's check and walked as is from the file system's root. */
-  readonly abs?: string;
-}
-
-export interface ExportTargetRequest {
-  readonly principal: Principal;
-  readonly projectDir: string;
-  /** `@pub/name`. */
-  readonly pluginId: string;
-  readonly out?: string;
-  /** The server's data (never a destination). */
-  readonly protect: ReadonlyArray<string>;
-  /** A paired device's allowed roots (canonical, `rootsOf`; absent for a person on the server): the pinned
-   * destination, default folder included, lies inside one or `PATH_NOT_ALLOWED` before any job (the chain's `outFile` checks the `out` as sent). */
-  readonly roots?: ReadonlyArray<string>;
-}
+export { MAX_SUFFIX, PLACED, type PlacedEntry, suffixed } from "./export-record.ts";
+export { type ExportTarget, type ExportTargetRequest, exportTarget, isShortName, pluginLocal, shortNameIn, targetOf } from "./export-where.ts";
 
 type Step = "stage" | "place";
 
@@ -157,6 +162,14 @@ export interface ExportHooks {
   refuse?(step: Step, to: string): string | undefined;
   /** The final move takes the volume's link fallback (fin-node test-hooks builds): a final move that copies. */
   linkFallback?: boolean;
+  /** Run before each removal of a terminal failure's clean-up, inside its limiter call: a throw stands for the removal's failure (an I/O error), a promise that never settles for a native removal that blocks. */
+  removing?(path: string): void | Promise<void>;
+  /** The removals' deadline in place of a read's for the file's size (tests). */
+  removeDeadlineMs?: number;
+  /** The moves' deadline in place of a read's for the file's size (tests: a move that answers after its call was refused). */
+  moveDeadlineMs?: number;
+  /** After the native move landed at `to`, before its answer reaches the limiter (tests: a move that answers late). */
+  answering?(step: "stage" | "place", to: string): void | Promise<void>;
 }
 
 export interface PlaceDeps {
@@ -164,333 +177,209 @@ export interface PlaceDeps {
   /** The start-up sweep of commit temporaries (`sweepExportTemporaries`): awaited before the record changes. */
   readonly swept?: PromiseLike<unknown>;
   readonly hooks?: ExportHooks;
+  /** Told what a placement leaves that it cannot prove its own (a file of another identity or content at a name it recorded). */
+  readonly log?: (message: string) => void;
 }
 
-/** A destination as checked (module docs, steps 1 and 3). */
-interface Where {
-  /** The project's real root: what placed files are named relative to. */
-  readonly root: string;
-  /** The folder every move walks from, and its identity (`"<dev>:<ino>"`) when checked. */
-  readonly walkRoot: string;
-  readonly walkRootId: string;
-  /** The destination folder, spelled from `walkRoot`. */
-  readonly dir: string;
-  /** Whether `dir` is the project's own folder (its state files' names are refused). */
-  readonly atRoot: boolean;
-}
+/** One output as `pluginFileOutputs` checked it. */
+type Checked = Awaited<ReturnType<typeof pluginFileOutputs>>[number];
 
-/** The id's name part (`@pub/name` → `name`). */
-export const pluginLocal = (id: string): string => id.slice(id.lastIndexOf("/") + 1);
+/** A corrupt `placed.json` (#942 review round 3): kept for inspection in the server's data, nothing placed or removed. */
+const RECORD_KEPT = ["media", "export-records"] as const;
 
-const destinationRefused = (reason: string, file: ExportFile, more: Record<string, unknown> = {}): FinError =>
-  finError("EXPORT_DESTINATION", `the export's files cannot be placed there: ${reason}`, { reason, file, ...more }, "choose another --out (a folder of the project, outside .finisher/ and assets/)");
-
-const pathRefused = (path: string, reason: string): FinError =>
-  finError("PATH_NOT_ALLOWED", `${path} is not a folder this caller may export to`, { path, reason }, "name a folder under workspace/<session>/… or workspace/shared/…");
-
-/** A `.finisher` folder's name, case-folded on every OS (no destination is below one, `exportDestination`'s rule). */
-const isFinisherName = (p: string): boolean => p.toLowerCase() === ".finisher";
-
-/** `"<dev>:<ino>"` of `path` itself (a link's own), or `undefined` when nothing is there. */
-async function idOf(path: string): Promise<string | undefined> {
-  try {
-    const st = await ORIGINAL_FS.call(path, () => lstat(path, { bigint: true }));
-    return `${st.dev}:${st.ino}`;
-  } catch (e) {
-    if (isBusy(e)) throw forClient(e);
-    return undefined;
-  }
-}
-
-/** `exportFolder`'s rules for `t`'s folder, its problem refused. */
-function folderOf(t: ExportTarget, protect: ReadonlyArray<string>) {
-  return Effect.gen(function* () {
-    const f = yield* Effect.tryPromise({ try: () => exportFolder(t.projectDir, t.out, t.fallback, protect, { confine: t.agent !== undefined }), catch: toFinError });
-    if (f.problem !== undefined) return yield* Effect.fail(destinationRefused(f.problem, f.file));
-    if (f.root === undefined || f.rootId === undefined || f.boundary === undefined) return yield* Effect.fail(destinationRefused("notWritable", f.file));
-    return { ...f, root: f.root, rootId: f.rootId, boundary: f.boundary };
-  });
-}
-
-/** The folders from the project's own folder to `dir` (inside it), held to the walk's rules (module docs, step 3). */
-function walkedNames(root: string, dir: string, file: ExportFile, agent?: { readonly session?: string }): Effect.Effect<string[], FinError> {
-  const parts = relative(root, dir)
-    .split(sep)
-    .filter((p) => p !== "");
-  if (parts.some((p) => p === "." || p === ".." || isFinisherName(p))) return Effect.fail(destinationRefused("protected", file));
-  if (parts[0] !== undefined && isStateName(parts[0])) return Effect.fail(destinationRefused("protected", file));
-  if (agent !== undefined && !(parts[0] === "workspace" && parts[1] !== undefined && (parts[1] === "shared" || parts[1] === agent.session))) {
-    return Effect.fail(pathRefused(file.path ?? file.name ?? "the folder", "outsideWorkspace"));
-  }
-  return Effect.succeed(parts);
-}
-
-/** An agent's folder: under its own session's folder or `workspace/shared/`, with no link below it, walked from the project's folder. */
-function agentWhere(t: ExportTarget, agent: { readonly session?: string }, protect: ReadonlyArray<string>): Effect.Effect<Where, FinError> {
-  return Effect.gen(function* () {
-    const asked = t.out === undefined ? t.fallback : resolve(t.projectDir, t.out);
-    const named = t.out ?? "the default folder";
-    const w = yield* Effect.promise(() => agentWorkspaceOf(agent.session, t.projectDir, asked, { folder: true }));
-    if ("reason" in w) return yield* Effect.fail(pathRefused(named, w.reason));
-    const f = yield* folderOf(t, protect);
-    if (!inside(w.path, f.root)) return yield* Effect.fail(pathRefused(named, "outsideWorkspace"));
-    const parts = yield* walkedNames(f.root, w.path, reportedFile(w.path, f.root), agent);
-    // Each existing folder below the project's is a folder, never a link (the moves' walk refuses one too).
-    let at = f.root;
-    for (const part of parts) {
-      at = join(at, part);
-      const st = yield* Effect.promise(() => lstat(at).catch(() => undefined));
-      if (st === undefined) break;
-      if (st.isSymbolicLink() || !st.isDirectory()) return yield* Effect.fail(pathRefused(named, "linkedFolder"));
-    }
-    return { root: f.root, walkRoot: f.root, walkRootId: f.rootId, dir: join(f.root, ...parts), atRoot: false };
-  });
-}
-
-/** A destination the run fixed inside the project (`ExportTarget.parts`): walked from the project's folder through those names only. */
-function pinnedWhere(t: ExportTarget, parts: ReadonlyArray<string>): Effect.Effect<Where, FinError> {
-  return Effect.gen(function* () {
-    const root = yield* Effect.tryPromise({ try: () => ORIGINAL_FS.realpath(t.projectDir), catch: toFinError });
-    const rootId = yield* Effect.promise(() => idOf(root));
-    const dir = join(root, ...parts);
-    if (rootId === undefined) return yield* Effect.fail(destinationRefused("notWritable", reportedFile(dir, root)));
-    // The names walked are the protected names' and, for an agent, its workspace's (the walk follows no link).
-    const walked = yield* walkedNames(root, dir, reportedFile(dir, root), t.agent);
-    if (walked.length !== parts.length) return yield* Effect.fail(destinationRefused("protected", reportedFile(dir, root)));
-    return { root, walkRoot: root, walkRootId: rootId, dir, atRoot: walked.length === 0 };
-  });
-}
-
-/** `t` checked (module docs, step 1), with the folder every move walks from (step 3). */
-function where(t: ExportTarget, protect: ReadonlyArray<string>): Effect.Effect<Where, FinError> {
-  return Effect.gen(function* () {
-    if (t.parts !== undefined) return yield* pinnedWhere(t, t.parts);
-    if (t.abs !== undefined) return yield* outsideWhere(t, t.abs, protect);
-    const asked = t.out === undefined ? t.fallback : resolve(t.projectDir, t.out.replace(/(?<=.)[/\\]+$/u, ""));
-    // Before anything is classified (#939 review round 9): no name of the request is a short name.
-    const short = shortNameIn(asked.slice(parse(asked).root.length).split(SEPARATORS));
-    if (short !== undefined) return yield* Effect.fail(shortNameRefused(short));
-    if (t.agent !== undefined) return yield* agentWhere(t, t.agent, protect);
-    const f = yield* folderOf(t, protect);
-    // Resolved once, here (#939 review round 6): one component at a time, a link followed only
-    // when it does not lie in agent-writable space; then fixed (`parts` or `abs`) and never resolved
-    // again.
-    const canonical = yield* Effect.promise(() => canonicalOf(asked, f.root));
-    if ("short" in canonical) return yield* Effect.fail(shortNameRefused(canonical.short));
-    if ("linked" in canonical) return yield* Effect.fail(destinationRefused("linkedFolder", reportedFile(canonical.linked, f.root)));
-    if (inside(canonical.dir, f.root)) {
-      const parts = yield* walkedNames(f.root, canonical.dir, reportedFile(canonical.dir, f.root));
-      return { root: f.root, walkRoot: f.root, walkRootId: f.rootId, dir: join(f.root, ...parts), atRoot: parts.length === 0 };
-    }
-    return yield* outsideWhere(t, canonical.dir, protect);
-  });
-}
-
-/** A person's destination outside the project (the owner's space), canonical: walked from the file system's root. */
-function outsideWhere(t: ExportTarget, abs: string, protect: ReadonlyArray<string>): Effect.Effect<Where, FinError> {
-  return Effect.gen(function* () {
-    const root = yield* Effect.tryPromise({ try: () => ORIGINAL_FS.realpath(t.projectDir), catch: toFinError });
-    const file = reportedFile(abs, root);
-    const fsRoot = parse(abs).root;
-    if (!isAbsolute(abs) || inside(abs, root) || relative(fsRoot, abs).split(sep).some((p) => p === ".." || isFinisherName(p))) {
-      return yield* Effect.fail(destinationRefused("protected", file));
-    }
-    for (const p of protect) {
-      const real = yield* Effect.promise(() => ORIGINAL_FS.realpath(p).catch(() => p));
-      if (inside(abs, real)) return yield* Effect.fail(destinationRefused("protected", file));
-    }
-    const fsRootId = yield* Effect.promise(() => idOf(fsRoot));
-    if (fsRootId === undefined) return yield* Effect.fail(destinationRefused("notWritable", file));
-    return { root, walkRoot: fsRoot, walkRootId: fsRootId, dir: abs, atRoot: false };
-  });
-}
-
-/**
- * Whether `name` has the form of a Windows 8.3 short name (`PROGRA~1`, `EXPORT~2.TXT`; case
- * ignored): a short name is another spelling of a folder whose full name the native walk compares,
- * so neither the walk nor the agent-space check could match it (#939 review round 9).
- */
-export const isShortName = (name: string): boolean => /^[^.~ ]{1,6}~[0-9]+(\.[^.]{0,3})?$/iu.test(name);
-
-/** The first of `names` in the 8.3 short-name form, on Windows only (`platform`): elsewhere `~1` is an ordinary name. */
-export function shortNameIn(names: ReadonlyArray<string>, platform: NodeJS.Platform = process.platform): string | undefined {
-  return platform === "win32" ? names.find(isShortName) : undefined;
-}
-
-const shortNameRefused = (name: string): FinError =>
-  finError("EXPORT_DESTINATION", `the export's folder names a short (8.3) name: ${name}`, { reason: "shortName", dir: name }, "name the folder by its full name, not its short (8.3) name");
-
-/** A path's separators: `/` on POSIX (a backslash is part of a name there), `/` and `\\` on Windows. */
-const SEPARATORS = process.platform === "win32" ? /[/\\]/u : /\//u;
-
-/**
- * The project's workspace (agent §5.6), as spelled (`<root>/workspace`) and as resolved (the owner
- * may keep it elsewhere through a link, as the sandbox allows): the whole subtree below either is
- * agent space (#939 review round 8: nothing is listed, so a folder that may only be searched is no
- * blind spot).
- */
-async function workspaceRoots(root: string): Promise<string[]> {
-  const lexical = join(root, "workspace");
-  const real = await ORIGINAL_FS.realpath(lexical).catch(() => undefined);
-  return real === undefined || real === lexical ? [lexical] : [lexical, real];
-}
-
-/**
- * `asked` (absolute) resolved one component at a time with `lstat`: a link is followed (its target
- * walked the same way) unless the folder holding it is in the workspace (`workspaceRoots`, either
- * form): then `{linked}` (an agent can rewrite it at any time). What does not exist yet is taken as
- * spelled; names keep the requested case (the Windows walk compares them case-insensitively).
- */
-async function canonicalOf(asked: string, root: string): Promise<{ readonly dir: string } | { readonly linked: string } | { readonly short: string }> {
-  const workspaces = await workspaceRoots(root);
-  const agents = (folder: string): boolean => workspaces.some((ws) => inside(folder, ws));
-  let cur = parse(asked).root;
-  const rest = asked.slice(cur.length).split(SEPARATORS).filter((p) => p !== "");
-  for (let hops = 0; rest.length > 0; ) {
-    const c = rest.shift()!;
-    if (c === ".") continue;
-    if (c === "..") {
-      cur = dirname(cur);
-      continue;
-    }
-    const next = join(cur, c);
-    const st = await ORIGINAL_FS.lstat(next).catch(() => undefined);
-    if (st === undefined) return { dir: resolve(next, ...rest) };
-    if (!st.isSymbolicLink()) {
-      cur = next;
-      continue;
-    }
-    if (agents(cur) || ++hops > 40) return { linked: next };
-    const target = await readlink(next);
-    const absolute = isAbsolute(target);
-    const names = target.slice(absolute ? parse(target).root.length : 0).split(SEPARATORS).filter((p) => p !== "");
-    const short = shortNameIn(names);
-    if (short !== undefined) return { short };
-    if (absolute) cur = parse(target).root;
-    rest.unshift(...names);
-  }
-  return { dir: cur };
-}
-
-/** `r`'s destination, checked as the placement will check it, nothing made (module docs, step 1). */
-export function exportTarget(r: ExportTargetRequest): Effect.Effect<ExportTarget, FinError> {
-  return Effect.gen(function* () {
-    const fallback = join(r.projectDir, ...EXPORT_DIR, pluginLocal(r.pluginId));
-    const session = ownSession(r.principal);
-    const agent = actsForAgent(r.principal) ? { agent: session === undefined ? {} : { session } } : {};
-    const target: ExportTarget = { projectDir: r.projectDir, ...(r.out === undefined ? {} : { out: r.out }), fallback, ...agent };
-    const w = yield* where(target, r.protect);
-    if (r.roots !== undefined && !r.roots.some((root) => inside(w.dir, root))) return yield* Effect.fail(pathNotAllowed("plugin.file.run", w.dir));
-    // Fixed now, walked as they are at the placement: inside the project its names, outside its canonical folder.
-    if (w.walkRoot !== w.root) return { ...target, abs: w.dir };
-    return { ...target, parts: relative(w.root, w.dir).split(sep).filter((p) => p !== "") };
-  });
-}
-
-/** A folder name `parts` may hold: not empty, `.` or `..`, no NUL, no separator (`/`; on Windows `\\` too). */
-const nameOk = (p: unknown): boolean => typeof p === "string" && p !== "" && p !== "." && p !== ".." && !p.includes("\0") && !SEPARATORS.test(p);
-
-/** The export's destination in a job's `host` state (`fileSubmit`), when it holds one. */
-export function targetOf(host: unknown): ExportTarget | undefined {
-  const t = (host as { out?: unknown } | null | undefined)?.out as Partial<ExportTarget> | undefined;
-  if (typeof t?.projectDir !== "string" || typeof t.fallback !== "string") return undefined;
-  if (t.out !== undefined && typeof t.out !== "string") return undefined;
-  const session = t.agent?.session;
-  if (t.agent !== undefined && (typeof t.agent !== "object" || t.agent === null || (session !== undefined && typeof session !== "string"))) return undefined;
-  const parts = t.parts as unknown;
-  if (t.abs !== undefined && (typeof t.abs !== "string" || !isAbsolute(t.abs))) return undefined;
-  if (parts !== undefined && !(Array.isArray(parts) && parts.every(nameOk))) return undefined;
-  return {
-    projectDir: t.projectDir,
-    fallback: t.fallback,
-    ...(t.out === undefined ? {} : { out: t.out }),
-    ...(t.agent === undefined ? {} : { agent: session === undefined ? {} : { session } }),
-    ...(parts === undefined ? {} : { parts: parts as string[] }),
-    ...(t.abs === undefined ? {} : { abs: t.abs }),
-  };
-}
-
-/** `name`, or `<stem>-<n>.<ext>` (a name with no extension: `<name>-<n>`). */
-export function suffixed(name: string, n: number): string {
-  if (n === 0) return name;
-  const dot = name.lastIndexOf(".");
-  return dot > 0 ? `${name.slice(0, dot)}-${n}${name.slice(dot)}` : `${name}-${n}`;
-}
-
-/** A file's evidence in `placed.json` (module docs, replay). */
-export interface PlacedEntry {
-  /** The stage (absolute) and its attempt `k`, with the checked size and hash: before the first move. */
-  readonly stage: string;
-  readonly k: number;
-  readonly bytes: number;
-  readonly blake3: string;
-  /** The stage's identity, from the handle written: after the first move. */
-  readonly stagedId?: string;
-  /** The name the last second move tried (`attempted`: recorded before it). */
-  readonly candidate?: string;
-  readonly attempted?: boolean;
-  /** The placed file and its identity, from the handle moved: after the second move. */
-  readonly placed?: { readonly path: string; readonly id: string };
-}
-
-type Record_ = Record<string, PlacedEntry>;
-
-async function readPlaced(path: string): Promise<Record_> {
-  try {
-    const raw = JSON.parse(await readFile(path, "utf8")) as { version?: unknown; files?: unknown };
-    return raw.version === 3 && typeof raw.files === "object" && raw.files !== null ? (raw.files as Record_) : {};
-  } catch {
-    return {};
-  }
-}
-
-async function writePlaced(path: string, files: Record_): Promise<void> {
-  const tmp = `${path}.${process.pid}.tmp`;
-  await writeFile(tmp, `${JSON.stringify({ version: 3, files })}\n`, { mode: 0o600 });
-  await rename(tmp, path);
-}
-
-/** A move's refusal as the export's: never a server path (`file` is the target's report). */
-function moveError(e: unknown, file: ExportFile, name: string): FinError {
-  const f = toFinError(e);
-  if (f.code !== "SHM_REFUSED") return f;
-  const why = (f.details as { reason?: unknown } | undefined)?.reason;
-  if (why === "escapes") return destinationRefused("protected", file);
-  if (why === "noSpace") return destinationRefused("space", file);
-  if (why === "changed") return finError("FILE_OUTPUT_INVALID", "an output of the export changed while it was placed", { file: name, reason: "changed" }, "run the file command again");
-  return destinationRefused("notWritable", file, typeof why === "string" ? { cause: why } : {});
-}
-
-const reasonOf = (e: unknown): unknown => {
-  const f = toFinError(e);
-  return f.code === "SHM_REFUSED" ? (f.details as { reason?: unknown } | undefined)?.reason : undefined;
-};
-
-/** The kind's export handler (module docs, steps 2-5). */
+/** The kind's export handler (module docs, steps 2-5); with `ctx.undo`, only the undo of what an earlier run placed, failing with `undo`. */
 export function placeExport(d: PlaceDeps, ctx: FileOutputCtx): Effect.Effect<FileExported, FinError> {
   return Effect.gen(function* () {
     if (ctx.result.direction !== "export") return yield* Effect.fail(finError("INTERNAL", "an export handler got another direction's answer", { direction: ctx.result.direction }));
     const declared: ReadonlyArray<FileOutput> = ctx.result.files;
     const target = targetOf(ctx.host);
-    if (target === undefined) return yield* Effect.fail(finError("JOB_PARAMS_INVALID", "the export has no destination the host resolved (run the file command again)", { field: "out" }, "file commands are started by the host; report it if it repeats"));
+    if (target === undefined) return yield* Effect.fail(ctx.undo ?? finError("JOB_PARAMS_INVALID", "the export has no destination the host resolved (run the file command again)", { field: "out" }, "file commands are started by the host; report it if it repeats"));
     // The record of commit temporaries changes only once the start-up sweep read it.
     if (d.swept !== undefined) yield* Effect.promise(() => Promise.resolve(d.swept));
     const job = ctx.job.id;
     const recordPath = join(dirname(ctx.outDir), PLACED);
-    const record = yield* Effect.promise(() => readPlaced(recordPath));
-    const save = Effect.tryPromise({ try: () => writePlaced(recordPath, record), catch: toFinError });
-    const checked = yield* Effect.tryPromise({ try: () => pluginFileOutputs(ctx.outDir, declared, ctx.command.produces ?? [], Object.keys(record)), catch: toFinError });
-    const w = yield* where(target, [d.serverData]);
+    // A destination that cannot be resolved now (busy, stuck, changed: a typed failure, #942 review
+    // round 4) still undoes an earlier run's files, from the folder its moves were recorded under.
+    const w = yield* where(target, [d.serverData]).pipe(Effect.catch((err: FinError) => undoRecorded(d, job, recordPath).pipe(Effect.andThen(Effect.fail(err)))));
     const report = (path: string): ExportFile => reportedFile(path, w.root);
+    const read = yield* Effect.promise(() => readPlaced(recordPath));
+    if (read === undefined) {
+      // Never taken for an empty record: nothing is placed or removed, and the record is kept.
+      const kept = join(d.serverData, ...RECORD_KEPT, `${job}.json`);
+      yield* Effect.promise(() => mkdir(dirname(kept), { recursive: true }).then(() => copyFile(recordPath, kept)).catch(() => undefined));
+      d.log?.(`export ${job}: its placement record is unreadable; nothing was placed or removed, and the record is kept at ${kept}`);
+      return yield* Effect.fail(destinationRefused("record", report(w.dir), { cause: "unreadable" }));
+    }
+    const record: PlacedRecord = read.files;
+    // Saved with every entry, before any move (#942 review round 5): what an undo walks from when
+    // the destination cannot be resolved again.
+    const anchor: PlacedAnchor = { walkRoot: w.walkRoot, walkRootId: w.walkRootId };
+    const save = Effect.tryPromise({ try: () => writePlaced(recordPath, record, anchor), catch: toFinError });
+    const cleanUp = undoAll(d, w, job, record, save);
+    // Before anything else may fail (#942 review round 3): a tried name that holds its stage's
+    // identity, birth time and checked bytes is the export's (a rename keeps them), so a clean-up
+    // removes it. Its own failure (a busy destination) is within the undo's reach too (round 4).
+    const reconcile = Effect.gen(function* () {
+      let reconciled = false;
+      for (const [name, e] of Object.entries(record)) {
+        if (e.placed !== undefined || e.attempted !== true || e.candidate === undefined || e.stagedId === undefined) continue;
+        const staged = { id: e.stagedId, ...(e.stagedBirth === undefined ? {} : { birth: e.stagedBirth }) };
+        if (!(yield* holds(e.candidate, e, staged))) {
+          // A rename can change a creation time (tunnelling): its identity and bytes alone never
+          // make it the export's, but it is told (module docs, Replay).
+          if (e.stagedBirth !== undefined && (yield* holds(e.candidate, e, { id: e.stagedId }))) {
+            d.log?.(`export ${job}: left ${e.candidate}: it has the identity and bytes of the file the export staged but another birth time, so it is not provably the export's`);
+          }
+          continue;
+        }
+        record[name] = { ...e, placed: { path: e.candidate, ...staged } };
+        reconciled = true;
+      }
+      if (reconciled) yield* save;
+    });
+    const placed = yield* reconcile.pipe(
+      Effect.andThen(ctx.undo === undefined ? placeAll(d, ctx, w, report, record, save, declared) : Effect.fail(ctx.undo)),
+      Effect.catch((err: FinError) => cleanUp.pipe(Effect.andThen(Effect.fail(err)))),
+    );
+    // What this run answers as placed is no longer to be removed (#942 review round 6): an earlier
+    // run's undo that stopped after recording a removal of it (its sweep failing too) leaves a
+    // pending entry of that name and identity, which the next start's sweep would act on.
+    const answered = new Set(Object.values(record).flatMap((e) => (e.placed === undefined ? [] : [`${e.placed.path}\0${e.placed.id}`])));
+    yield* Effect.promise(() => dropExports(d.serverData, (x) => x.job.startsWith(`${job}:`) && isPendingRemoval(x.job) && answered.has(`${x.path}\0${x.id ?? ""}`)).catch(() => undefined));
+    yield* Effect.promise(() => settleExports(d.serverData, (id) => id === job || id.startsWith(`${job}:`)).catch(() => undefined));
+    return { files: placed };
+  });
+}
+
+/** The folder an undo's removals are confined to (`Where`'s, or the one `placed.json` recorded). */
+type Anchor = PlacedAnchor;
+
+/**
+ * Whether `path` is the regular file of `held`'s identity (and birth time, when given) with `e`'s
+ * checked size and hash, all read from one handle (`pluginFileMatches`, #942 review round 5),
+ * under the originals' limiter with a read's deadline: its refusal (a busy or stuck place) is a
+ * typed failure, so a caller's undo still runs; any other error is `false`.
+ */
+function holds(path: string, e: PlacedEntry, held: { readonly id: string; readonly birth?: string }): Effect.Effect<boolean, FinError> {
+  return Effect.tryPromise({
+    try: () => ORIGINAL_FS.call(dirname(path), () => pluginFileMatches(path, e.bytes, e.blake3, held).catch(() => false), { kind: "read", deadlineMs: readDeadlineFor(e.bytes) }),
+    catch: (x) => toFinError(forClient(x)),
+  });
+}
+
+/**
+ * The undo when the destination cannot be resolved now (#942 review rounds 4-5): from the folder
+ * `placed.json` recorded the moves under (a record of an earlier build without one: the folder its
+ * moves were registered under in the server's `exports.json`, while a `<job>:stage:<i>` entry is
+ * left), under the same checks; nothing when no move was recorded or the record cannot be read
+ * (the corrupt record is reported by the re-run that can resolve its destination).
+ */
+function undoRecorded(d: PlaceDeps, job: string, recordPath: string): Effect.Effect<void> {
+  return Effect.gen(function* () {
+    const read = yield* Effect.promise(() => readPlaced(recordPath));
+    if (read === undefined || Object.keys(read.files).length === 0) return;
+    let anchor = read.anchor;
+    if (anchor === undefined) {
+      const entries = yield* Effect.promise(() => readExportRecord(d.serverData).catch(() => []));
+      const at = entries.find((x) => x.job.startsWith(`${job}:stage:`) && x.root !== undefined && x.rootId !== undefined);
+      if (at === undefined) return;
+      anchor = { walkRoot: at.root!, walkRootId: at.rootId! };
+    }
+    const at = anchor;
+    yield* undoAll(d, at, job, read.files, Effect.tryPromise({ try: () => writePlaced(recordPath, read.files, at), catch: toFinError }));
+  });
+}
+
+/**
+ * A terminal failure undoes the whole export (#942 review rounds 1-4): every file it placed and
+ * every stage, and every name a second move tried (a rename a crash left unrecorded holds the
+ * stage's identity there), each removed relative to its folder's handle only while it is the file
+ * of its recorded identity, birth time (where the file system keeps one) and checked size and hash
+ * (an identity can be reused once its file is gone: a file that is not provably the export's is
+ * left, and told to `d.log`). Each removal is recorded first in the server's `exports.json`, which
+ * outlives the job's folder, and runs under the originals' limiter with a read's deadline for its
+ * size (a stuck volume never holds the job or a shutdown): one that fails or times out keeps both
+ * records, and the next start's sweep tries it again under the same checks
+ * (`sweepExportTemporaries`); one that settles drops it. The entries go back to "nothing proven
+ * staged", and once nothing is left the job's `exports.json` entries settle.
+ */
+/**
+ * A removal's key in `exports.json` (`<job>:remove:<key>`, #942 review round 6): a digest of what it
+ * removes (the path, identity, size, hash and birth time), so another removal never replaces it,
+ * and the same removal recorded again (the export's undo, then the kind's rollback; an earlier
+ * run's, then a re-run's) is one entry.
+ */
+function removalKey(path: string, id: string, e: PlacedEntry, birth: string | undefined): string {
+  return createHash("sha256").update(JSON.stringify([path, id, e.bytes, e.blake3, birth ?? ""])).digest().readBigUInt64BE().toString();
+}
+
+function undoAll(d: PlaceDeps, w: Anchor, job: string, record: PlacedRecord, save: Effect.Effect<void, FinError>): Effect.Effect<void> {
+  return Effect.gen(function* () {
+    let open = false;
+    for (const [name, e] of Object.entries(record)) {
+      const id = e.placed?.id ?? e.stagedId;
+      if (id === undefined) continue;
+      const birth = e.placed !== undefined ? e.placed.birth : e.stagedBirth;
+      const targets = e.placed !== undefined ? [{ path: e.placed.path, mine: true }] : [{ path: e.stage, mine: true }, ...(e.attempted === true && e.candidate !== undefined ? [{ path: e.candidate, mine: false }] : [])];
+      let settled = true;
+      for (const { path, mine } of targets) {
+        const pending = { job: `${job}:remove:${removalKey(path, id, e, birth)}`, path, host: hostname(), pid: process.pid, root: w.walkRoot, rootId: w.walkRootId, id, bytes: e.bytes, blake3: e.blake3, ...(birth === undefined ? {} : { birth }) };
+        const removal = yield* Effect.promise(() =>
+          recordExport(d.serverData, pending)
+            .then(() =>
+              ORIGINAL_FS.call(
+                dirname(path),
+                async () => {
+                  await d.hooks?.removing?.(path);
+                  return pluginFileRemove(w.walkRoot, w.walkRootId, path, id, { bytes: e.bytes, blake3: e.blake3, ...(birth === undefined ? {} : { birth }) });
+                },
+                { kind: "read", deadlineMs: d.hooks?.removeDeadlineMs ?? readDeadlineFor(e.bytes) },
+              ),
+            )
+            .catch(() => undefined),
+        );
+        if (removal === undefined) {
+          settled = false;
+          continue;
+        }
+        // A tried name holding another file is the name's own (the move found it taken): not told.
+        if (removal === "other" && mine) d.log?.(`export ${job}: left ${path}: another file than the one it placed is there`);
+        yield* Effect.promise(() => dropExports(d.serverData, (x) => x.job === pending.job).catch(() => undefined));
+      }
+      if (settled) record[name] = { stage: e.stage, k: e.k, nonce: e.nonce, bytes: e.bytes, blake3: e.blake3 };
+      else open = true;
+    }
+    yield* save.pipe(Effect.ignore);
+    if (!open) yield* Effect.promise(() => settleExports(d.serverData, (id) => id === job || id.startsWith(`${job}:`)).catch(() => undefined));
+  });
+}
+
+/** Every file staged first, then each staged one placed (module docs, step 4); the caller undoes it all on any failure. */
+function placeAll(d: PlaceDeps, ctx: FileOutputCtx, w: Where, report: (path: string) => ExportFile, record: PlacedRecord, save: Effect.Effect<void, FinError>, declared: ReadonlyArray<FileOutput>) {
+  return Effect.gen(function* () {
+    const job = ctx.job.id;
     const cancel = new CommitCancel();
     const hook = (which: "moving" | "moved", step: Step, to: string): Effect.Effect<void> => {
       const h = d.hooks?.[which];
       return h === undefined ? Effect.void : Effect.promise(async () => h.call(d.hooks, step, to));
     };
-    const register = (role: string, path: string) =>
-      Effect.tryPromise({ try: () => recordExport(d.serverData, { job: `${job}:${role}`, path, host: hostname(), pid: process.pid }), catch: toFinError });
-    /** One confined, no-replace move (module docs, steps 3-4): the identity now at `to`, or `undefined` when `to` exists. */
-    const move = (step: Step, from: string, to: string, f: FileOutput, expectId?: string): Effect.Effect<string | undefined, FinError> =>
+    const register = (role: string, entry: { readonly path: string; readonly nonce?: string; readonly id?: string; readonly bytes?: number; readonly blake3?: string; readonly birth?: string }) =>
+      Effect.tryPromise({ try: () => recordExport(d.serverData, { job: `${job}:${role}`, host: hostname(), pid: process.pid, root: w.walkRoot, rootId: w.walkRootId, ...entry }), catch: toFinError });
+    /** A copy's temporary's record (`tempRecordOf`), dropped once the sweep needs it no more. */
+    const dropTemp = (nonce: string) => Effect.promise(() => rm(tempRecordOf(d.serverData, nonce), { force: true }).catch(() => undefined));
+    /**
+     * What a move landed after its call was refused (its deadline passed, #942 review round 5):
+     * recorded for removal by its identity, birth time and the entry's checked bytes, which the next
+     * start's sweep removes under the same checks; never left unrecorded.
+     */
+    const lateLanded = (step: Step, i: number, nonce: string, to: string, landed: FileLanded, e: PlacedEntry) =>
+      void recordExport(d.serverData, { job: `${job}:late:${step}:${i}:${nonce}`, path: to, host: hostname(), pid: process.pid, root: w.walkRoot, rootId: w.walkRootId, id: landed.id, bytes: e.bytes, blake3: e.blake3, ...(landed.birth === undefined ? {} : { birth: landed.birth }) }).catch(() => undefined);
+    /**
+     * One confined, no-replace move (module docs, steps 3-4), under the originals' limiter with a
+     * read's deadline for its size: what landed at `to` (its identity and birth time, from the
+     * handle after the move), or `undefined` when `to` exists.
+     */
+    const move = (step: Step, i: number, from: string, to: string, f: FileOutput, nonce: string, expectId?: string): Effect.Effect<FileLanded | undefined, FinError> =>
       Effect.gen(function* () {
         yield* hook("moving", step, to);
         const refused = d.hooks?.refuse?.(step, to);
@@ -501,100 +390,119 @@ export function placeExport(d: PlaceDeps, ctx: FileOutputCtx): Effect.Effect<Fil
           publicMode: step === "stage",
           root: w.walkRoot,
           rootId: w.walkRootId,
+          tempNonce: nonce,
+          // Its copy's temporary's identity, recorded by the native move right after it makes it
+          // (#942 review round 4): what the start-up sweep removes it by after a crash.
+          tempRecord: tempRecordOf(d.serverData, nonce),
           ...(expectId === undefined ? {} : { expectId, expectSize: f.bytes }),
           ...(step === "place" && d.hooks?.linkFallback === true ? { linkFallback: true } : {}),
         };
-        const id = yield* Effect.tryPromise({ try: () => pluginFileMove(from, to, f.bytes, options, cancel), catch: (e) => e }).pipe(
+        const entry = record[f.name]!;
+        const moving = () =>
+          ORIGINAL_FS.call(dirname(to), () => pluginFileMove(from, to, f.bytes, options, cancel).then(async (l) => (await d.hooks?.answering?.(step, to), l)), { kind: "read", deadlineMs: d.hooks?.moveDeadlineMs ?? readDeadlineFor(f.bytes), discard: (late) => lateLanded(step, i, nonce, to, late, entry) }).catch((e: unknown) => {
+            // Refused by the limiter: the copy stops at its next check (`discard` records it if it lands).
+            if (isBusy(e)) cancel.cancel();
+            throw forClient(e);
+          });
+        const landed = yield* Effect.tryPromise({ try: moving, catch: (e) => e }).pipe(
+          // Its temporary's record stays unless the move answered and left none (#942 review rounds
+          // 5-6): the start-up sweep removes a temporary only by it. A refusal by the limiter is no
+          // answer (the native move may still run and make it), and only `ENOENT` proves it gone.
+          Effect.tapError((e) =>
+            isBusy(e)
+              ? Effect.void
+              : Effect.promise(async () => {
+                  const temp = join(dirname(to), `.${basename(to)}.fin-shm-${process.pid}-${nonce}.tmp`);
+                  const gone = await ORIGINAL_FS.call(dirname(to), () => lstat(temp).then(() => false, (x: unknown) => ((x as { code?: unknown }).code === "ENOENT" ? true : Promise.reject(x)))).catch(() => false);
+                  if (gone) await rm(options.tempRecord, { force: true }).catch(() => undefined);
+                }),
+          ),
           Effect.catch((e) => (reasonOf(e) === "exists" ? Effect.succeed(undefined) : Effect.fail(moveError(e, report(to), f.name)))),
           Effect.onInterrupt(() => Effect.sync(() => cancel.cancel())),
         );
-        if (id !== undefined) yield* hook("moved", step, to);
-        return id;
+        if (landed !== undefined) yield* hook("moved", step, to);
+        return landed;
       });
-    /** A terminal failure: every stage of this run still of its recorded identity removed, the job's entries settled. */
-    const cleanUp = Effect.gen(function* () {
-      for (const e of Object.values(record)) {
-        if (e.stagedId === undefined || e.placed !== undefined) continue;
-        const stagedId = e.stagedId;
-        yield* Effect.promise(() => pluginFileRemove(w.walkRoot, w.walkRootId, e.stage, stagedId).catch(() => false));
-      }
-      yield* Effect.promise(() => settleExports(d.serverData, (id) => id === job || id.startsWith(`${job}:`)).catch(() => undefined));
-    });
-    const placeAll = Effect.gen(function* () {
-      const placed: FilePlaced[] = [];
-      for (const [i, f] of checked.entries()) {
-        const from = join(ctx.outDir, f.name);
-        const answer = (path: string) => placed.push({ name: f.name, mediaType: f.mediaType, bytes: f.bytes, placed: report(path) });
-        const old = record[f.name];
-        let e: PlacedEntry | undefined = old;
-        // Replay: what the evidence proves (module docs).
-        if (e?.placed !== undefined) {
-          if ((yield* Effect.promise(() => idOf(e!.placed!.path))) === e.placed.id) {
-            answer(e.placed.path);
-            continue;
-          }
-          e = undefined;
-        } else if (e !== undefined && e.stagedId !== undefined) {
-          const stageHeld = (yield* Effect.promise(() => idOf(e!.stage))) === e.stagedId;
-          if (e.attempted === true && e.candidate !== undefined) {
-            const candidate = e.candidate;
-            const at = yield* Effect.promise(() => idOf(candidate));
-            const copied = !stageHeld && at !== undefined && (yield* Effect.tryPromise({ try: () => pluginFileMatches(candidate, e!.bytes, e!.blake3), catch: toFinError }));
-            if (at !== undefined && (at === e.stagedId || copied)) {
-              record[f.name] = { ...e, placed: { path: candidate, id: at } };
-              yield* save;
-              answer(candidate);
-              continue;
-            }
-          }
-          if (!stageHeld) e = undefined;
-        } else {
-          // Nothing proven staged: a file at the stage's name is never adopted.
-          e = undefined;
+    // The outputs' check is inside the undo's reach: a re-run that finds `out/` changed after a
+    // crash undoes what the earlier run placed (#942 review round 2).
+    const checked = yield* Effect.tryPromise({ try: () => pluginFileOutputs(ctx.outDir, declared, ctx.command.produces ?? [], Object.keys(record)), catch: toFinError });
+    const answers: FilePlaced[] = [];
+    const staged: Array<{ readonly i: number; readonly f: Checked; readonly e: PlacedEntry }> = [];
+    const answer = (i: number, f: Checked, path: string) => {
+      answers[i] = { name: f.name, mediaType: f.mediaType, bytes: f.bytes, placed: report(path) };
+    };
+    /** Whether `path` is still the file of identity `id` (and `birth`, when recorded) with the entry's checked bytes (an identity can be reused). */
+    const still = (path: string, id: string, birth: string | undefined, e: PlacedEntry) => holds(path, e, { id, ...(birth === undefined ? {} : { birth }) });
+    for (const [i, f] of checked.entries()) {
+      const from = join(ctx.outDir, f.name);
+      const old = record[f.name];
+      let e: PlacedEntry | undefined = old;
+      // Replay: what the evidence proves (module docs), the tried names reconciled already.
+      if (e?.placed !== undefined) {
+        if (yield* still(e.placed.path, e.placed.id, e.placed.birth, e)) {
+          answer(i, f, e.placed.path);
+          continue;
         }
-        // The first move: out/ copied (kept) to a stage of this job and process.
-        if (e === undefined) {
-          if (f.blake3 === undefined) return yield* Effect.fail(destinationRefused("changed", report(join(w.dir, f.name)), {}));
-          if (w.atRoot && isStateName(f.name)) return yield* Effect.fail(destinationRefused("protected", report(join(w.dir, f.name))));
-          for (let k = (old?.k ?? -1) + 1; e === undefined; k++) {
-            if (k > (old?.k ?? -1) + 8) return yield* Effect.fail(destinationRefused("notWritable", report(join(w.dir, f.name)), { cause: "exists" }));
-            const base = `${job}-${i}.fin-export`;
-            const stage = join(w.dir, `.${base}.fin-shm-${process.pid}-${k}.tmp`);
-            record[f.name] = { stage, k, bytes: f.bytes, blake3: f.blake3 };
+        e = undefined;
+      } else if (e?.stagedId === undefined || !(yield* still(e.stage, e.stagedId, e.stagedBirth, e))) {
+        // Nothing proven staged: a file at the stage's name is never adopted.
+        e = undefined;
+      }
+      // The first move: out/ copied (kept) to a stage of this attempt's nonce, never a name
+      // anyone could know before it was recorded (#942 review round 3).
+      if (e === undefined) {
+        if (f.blake3 === undefined) return yield* Effect.fail(destinationRefused("changed", report(join(w.dir, f.name)), {}));
+        if (w.atRoot && isStateName(f.name)) return yield* Effect.fail(destinationRefused("protected", report(join(w.dir, f.name))));
+        for (let k = (old?.k ?? -1) + 1; e === undefined; k++) {
+          if (k > (old?.k ?? -1) + 8) return yield* Effect.fail(destinationRefused("notWritable", report(join(w.dir, f.name)), { cause: "exists" }));
+          const nonce = newNonce();
+          const stage = join(w.dir, `.${job}-${i}-${nonce}.fin-export.tmp`);
+          record[f.name] = { stage, k, nonce, bytes: f.bytes, blake3: f.blake3 };
+          yield* save;
+          // Its copy's temporary, by its nonce, and the stage it becomes, by the temporary's
+          // recorded identity and this content: what a crash mid-move leaves for the start-up sweep.
+          yield* register(`stage:${i}:${nonce}`, { path: stage, nonce, bytes: f.bytes, blake3: f.blake3 });
+          const landed = yield* move("stage", i, from, stage, f, nonce);
+          if (landed !== undefined) {
+            // Its identity and birth straight from the move, before any other call (#942 review round 5).
+            const birth = landed.birth;
+            e = { ...record[f.name]!, stagedId: landed.id, ...(birth === undefined ? {} : { stagedBirth: birth }) };
+            record[f.name] = e;
             yield* save;
-            // The sweep's form: the stage itself (beside `base`), and the copy's own temporary beside it.
-            yield* register("stage", join(w.dir, base));
-            yield* register("copy", stage);
-            const id = yield* move("stage", from, stage, f);
-            if (id !== undefined) {
-              e = { ...record[f.name]!, stagedId: id };
-              record[f.name] = e;
-              yield* save;
-            }
+            // Then the stage itself, by its identity, birth and content: removed by the next start's
+            // sweep if this job stops; its temporary's record is needed no more.
+            yield* register(`stage:${i}:${nonce}`, { path: stage, id: landed.id, bytes: f.bytes, blake3: f.blake3, ...(birth === undefined ? {} : { birth }) });
+            yield* dropTemp(nonce);
           }
         }
-        // The second move: the stage renamed to a free name, held to its recorded identity and size.
-        for (let n = 0; ; n++) {
-          const name = suffixed(f.name, n);
-          const to = join(w.dir, name);
-          if (w.atRoot && isStateName(name)) return yield* Effect.fail(destinationRefused("protected", report(to)));
-          if (n > MAX_SUFFIX) return yield* Effect.fail(destinationRefused("exists", report(to)));
-          e = { ...e, candidate: to, attempted: true };
-          record[f.name] = e;
-          yield* save;
-          yield* register("place", to);
-          const id = yield* move("place", e.stage, to, f, e.stagedId);
-          if (id === undefined) continue;
-          record[f.name] = { ...e, placed: { path: to, id } };
-          yield* save;
-          answer(to);
-          break;
-        }
       }
-      return placed;
-    });
-    const placed = yield* placeAll.pipe(Effect.catch((err: FinError) => cleanUp.pipe(Effect.andThen(Effect.fail(err)))));
-    yield* Effect.promise(() => settleExports(d.serverData, (id) => id === job || id.startsWith(`${job}:`)).catch(() => undefined));
-    return { files: placed };
+      staged.push({ i, f, e });
+    }
+    // The second moves: each stage renamed to a free name, held to its recorded identity and size.
+    for (const { i, f, e: first } of staged) {
+      let e = first;
+      for (let n = 0; ; n++) {
+        const name = suffixed(f.name, n);
+        const to = join(w.dir, name);
+        if (w.atRoot && isStateName(name)) return yield* Effect.fail(destinationRefused("protected", report(to)));
+        if (n > MAX_SUFFIX) return yield* Effect.fail(destinationRefused("exists", report(to)));
+        const placeNonce = newNonce();
+        e = { ...e, candidate: to, attempted: true, placeNonce };
+        record[f.name] = e;
+        yield* save;
+        yield* register(`place:${i}:${placeNonce}`, { path: to, nonce: placeNonce, bytes: e.bytes, blake3: e.blake3 });
+        const landed = yield* move("place", i, e.stage, to, f, placeNonce, e.stagedId);
+        if (landed === undefined) continue;
+        // The birth the move read after it, never the stage's: a rename can change it (tunnelling).
+        record[f.name] = { ...e, placed: { path: to, id: landed.id, ...(landed.birth === undefined ? {} : { birth: landed.birth }) } };
+        yield* save;
+        // Its copy's temporary is gone with the move: its name is no longer the export's.
+        yield* Effect.promise(() => dropExports(d.serverData, (x) => x.job === `${job}:place:${i}:${placeNonce}`).catch(() => undefined));
+        yield* dropTemp(placeNonce);
+        answer(i, f, to);
+        break;
+      }
+    }
+    return answers;
   });
 }
