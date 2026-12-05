@@ -10,7 +10,8 @@ export type Catalogue = Readonly<Record<string, string>>;
 /** The parser's options, the same wherever a message is read: `<` is text, not a tag. */
 export const PARSE = { ignoreTag: true } as const;
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+/** Whether `value` is an object with named members: not null, not a list. */
+export const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The messages of an area file of the source language, `{ key: { message, description } }`. Throws on an entry without one. */
 function readArea(file: unknown, name: string): Catalogue {

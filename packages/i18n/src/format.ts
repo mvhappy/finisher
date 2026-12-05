@@ -3,7 +3,7 @@
 // ahead; a message is parsed the first time it is shown and kept.
 import { parse, type MessageFormatElement } from "@formatjs/icu-messageformat-parser";
 import { IntlMessageFormat } from "intl-messageformat";
-import { localeNameOfFile, localeOfName, PARSE, readPluginMessages, readTranslation, type Catalogue } from "./catalogue.ts";
+import { isRecord, localeNameOfFile, localeOfName, PARSE, readPluginMessages, readTranslation, type Catalogue } from "./catalogue.ts";
 import { directionOf, type Direction } from "./direction.ts";
 import { canonicalLocale, fallbackChain, formattingLocales, isPseudoLocale, PSEUDO_LOCALES, resolveLocale, sameLanguage, SOURCE_LOCALE } from "./locale.ts";
 import { pseudoLocalize } from "./pseudo.ts";
@@ -33,9 +33,9 @@ export interface PluginCatalogue {
  * - `syntax`: the message is not ICU.
  * - `values`: the message could not be formatted with the values given.
  * - `empty`: the entry has no message (the empty key: none of a plugin's entries could be read).
- * - `bad-file`: a translation file is not a catalogue.
+ * - `bad-file`: a translation file, or what a plugin gave as its catalogue, is not a catalogue (`locale` is empty for a plugin's).
  * - `bad-locale`: a translation file's name, or a plugin's locale, is not a language tag (`locale` is that name).
- * - `duplicate-locale`: a second translation file for a language (`locale` is its name).
+ * - `duplicate-locale`: a second translation file for a language, or a plugin's second tag for one (`locale` is its name).
  */
 export type ProblemReason = "missing" | "syntax" | "values" | "empty" | "bad-file" | "bad-locale" | "duplicate-locale";
 
@@ -73,7 +73,9 @@ export interface I18n<M> {
   t<K extends keyof M & string>(key: K, ...values: Values<M[K]>): string;
   /**
    * Adds or replaces the catalogue of each namespace given, and takes away those given as null.
-   * However many, subscribers hear of one change.
+   * However many, subscribers hear of one change. A plugin's catalogue is data from outside: one
+   * that is no catalogue is left out and reported (`bad-file`), what the namespace had stays, and
+   * the others are set. Nothing a plugin gives makes this throw.
    */
   setPluginCatalogues(changes: Readonly<Record<string, PluginCatalogue | null>>): void;
   /**
@@ -173,18 +175,20 @@ export function createI18n<M>(files: CatalogueFiles, { onProblem }: I18nOptions 
     return "";
   }
 
-  /** A plugin's catalogue as this formatter keeps it: tags canonical, entries that are messages. */
-  function readPlugin(id: string, catalogue: PluginCatalogue): Namespace {
-    const sourceLocale = canonicalLocale(catalogue.sourceLocale);
-    if (sourceLocale === null) problem(id, "", catalogue.sourceLocale, "bad-locale");
+  /**
+   * A plugin's catalogue as this formatter keeps it: tags canonical, entries that are messages.
+   * Of two tags that are one language (`pt-BR`, `pt-br`) the first is kept.
+   */
+  function readPlugin(id: string, catalogue: { readonly sourceLocale?: unknown; readonly locales: Record<string, unknown> }): Namespace {
+    const given = typeof catalogue.sourceLocale === "string" ? catalogue.sourceLocale : "";
+    const sourceLocale = canonicalLocale(given);
+    if (sourceLocale === null) problem(id, "", given, "bad-locale");
     const locales = new Map<string, Catalogue>();
     for (const [tag, messages] of Object.entries(catalogue.locales)) {
       const locale = canonicalLocale(tag);
-      if (locale === null) {
-        problem(id, "", tag, "bad-locale");
-        continue;
-      }
-      locales.set(locale, readPluginMessages(messages, (key) => problem(id, key, locale, "empty")));
+      if (locale === null) problem(id, "", tag, "bad-locale");
+      else if (locales.has(locale)) problem(id, "", tag, "duplicate-locale");
+      else locales.set(locale, readPluginMessages(messages, (key) => problem(id, key, locale, "empty")));
     }
     return { sourceLocale: sourceLocale ?? SOURCE_LOCALE, locales };
   }
@@ -216,12 +220,19 @@ export function createI18n<M>(files: CatalogueFiles, { onProblem }: I18nOptions 
     setPluginCatalogues(changes) {
       const names = Object.keys(changes);
       for (const id of names) {
+        // What a plugin gives is read as data, whatever the type says.
+        const catalogue: unknown = changes[id];
+        const gone = catalogue === null || catalogue === undefined;
+        const { locales } = isRecord(catalogue) ? catalogue : {};
+        if (!gone && !isRecord(locales)) {
+          problem(id, "", "", "bad-file");
+          continue;
+        }
         // Only what this namespace had parsed and reported is forgotten; the others keep theirs.
         formats.delete(id);
         reported.delete(id);
-        const catalogue = changes[id];
-        if (catalogue === null || catalogue === undefined) plugins.delete(id);
-        else plugins.set(id, readPlugin(id, catalogue));
+        if (gone || !isRecord(catalogue) || !isRecord(locales)) plugins.delete(id);
+        else plugins.set(id, readPlugin(id, { sourceLocale: catalogue.sourceLocale, locales }));
       }
       if (names.length > 0) changed(snapshot.locale);
     },

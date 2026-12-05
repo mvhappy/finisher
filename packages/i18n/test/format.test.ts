@@ -203,3 +203,41 @@ test("a plugin's language tags are read as tags, however they are written; what 
     ["com.example.untagged", "empty", "en", "empty"],
   ]);
 });
+
+test("a plugin's catalogue that is no catalogue is left out and reported; the rest of the batch is set, and nothing is thrown", async () => {
+  const log = problemLog();
+  const i18n = fixtureI18n(log);
+  let heard = 0;
+  i18n.subscribe(() => heard++);
+  i18n.setPluginCatalogues({
+    "com.example.text": "not a catalogue",
+    "com.example.list": ["en"],
+    "com.example.bare": { sourceLocale: "en" },
+    "com.example.flat": { sourceLocale: "en", locales: "en" },
+    "com.example.good": { sourceLocale: "en", locales: { en: { title: "Good" } } },
+  } as never);
+  expect(i18n.tPlugin("com.example.good", "title")).toBe("Good");
+  expect(heard).toBe(1);
+  expect(log.rows).toEqual([
+    ["com.example.text", "", "", "bad-file"],
+    ["com.example.list", "", "", "bad-file"],
+    ["com.example.bare", "", "", "bad-file"],
+    ["com.example.flat", "", "", "bad-file"],
+  ]);
+});
+
+test("a plugin's catalogue that is no catalogue leaves the one the plugin had in place", () => {
+  const i18n = fixtureI18n();
+  i18n.setPluginCatalogues({ "com.example.grade": { sourceLocale: "en", locales: { en: { title: "Grade" } } } });
+  i18n.setPluginCatalogues({ "com.example.grade": { sourceLocale: "en" } } as never);
+  expect(i18n.tPlugin("com.example.grade", "title")).toBe("Grade");
+});
+
+test("two of a plugin's tags that are one language after case folding: the first is kept, the second reported", async () => {
+  const log = problemLog();
+  const i18n = fixtureI18n(log);
+  i18n.setPluginCatalogues({ "com.example.grade": { sourceLocale: "en", locales: { "pt-BR": { title: "Primeiro" }, "pt-br": { title: "Segundo" }, en: { title: "Grade" } } } });
+  await i18n.setLocale("pt-BR");
+  expect(i18n.tPlugin("com.example.grade", "title")).toBe("Primeiro");
+  expect(log.rows).toEqual([["com.example.grade", "", "pt-br", "duplicate-locale"]]);
+});
