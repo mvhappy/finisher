@@ -19,8 +19,8 @@ import {
   RULE_WHO,
   type RuleWho,
   samePrincipal,
-  SubjectIdSchema,
 } from "./principal-is.ts";
+import { SubjectIdSchema } from "./subject.ts";
 
 const KINDS = PrincipalKind.literals;
 const of = (kind: (typeof KINDS)[number], subject?: string) => ({ kind, id: `${kind}-1`, human: false, ...(subject === undefined ? {} : { subject }) });

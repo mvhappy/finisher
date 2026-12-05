@@ -105,21 +105,10 @@ export const CustomiseNamesSuccess = Schema.Struct({
   shorts: Schema.optionalKey(Schema.Array(CustomiseShortName)),
 });
 
-/**
- * The size of an inline value (a personal key's, such as `ui.arrangements`) as its row's
- * `maxBytes` counts it: the UTF-8 bytes of the value as JSON indented by two spaces, which is
- * `JSON.stringify(value, null, 2)` and the form the `user` layer's file holds it in. Never the
- * compact JSON: `{list: [1, 1, ...]}` with 6000 items is 12 KiB compact and 42 KiB by this
- * measure. The server's check calls this function, and a client calls it before it sends, so the
- * two cannot count differently. A value that cannot be written as JSON is over every cap.
- */
-export function inlineValueBytes(value: unknown): number {
-  try {
-    return new TextEncoder().encode(JSON.stringify(value, null, 2) ?? "").length;
-  } catch {
-    return Number.MAX_SAFE_INTEGER;
-  }
-}
+// The one measure of an inline value's size (`inlineValueBytes`): the server's check and the page's
+// both call it. It lives in a module that imports nothing, which the page can load; this one cannot
+// be the page's (`effect`).
+export { inlineValueBytes } from "./inline-value.ts";
 
 /**
  * `customise.set`: `value` is what the key takes; `null` removes the key from the layer.
