@@ -1,22 +1,36 @@
-// The TypeScript type of a schema's wire side, as text (sp9 plan Task 5): what the page sends and
-// receives is JSON, so a payload or an answer is typed by its schema's encoded side. A
-// transformation, renamed keys, a class and a brand all end in a plain encoded tree, and that tree
-// is what is written: the emitter reads the schema's own tree and follows each node's encoding to
-// its end (`wire`). A check narrows no type: the page gets types, never validators.
+// The TypeScript type of what the wire carries for a schema, as text (sp9 plan Task 5).
 //
-// One exception to "encoded": a value kept as stored (`kept`, src/kept.ts) is `Any` to the schema
-// and is typed by the schema its check holds, by that schema's own (type) side, for the value
-// passes through untouched and is checked against that side. Under it no encoding is followed.
+// The wire is what the transport's codec writes, and that is `Schema.toCodecJson` of the schema
+// (`RpcSerialization.layerNdjson`, apps/finisherd/src/transport.ts), not Effect's `Encoded` side.
+// So the emitter reads the codec's own tree, the same function's, and follows each node's
+// encoding to its end: a transformation, renamed keys, a class and a brand end in a plain tree,
+// and where the codec gives a type a JSON form of its own (a bigint as digits, a date as text),
+// that form is what is written. A check narrows no type: the page gets types, never validators.
+//
+// `undefined` is where the two sides part. The codec sends `null` for it, so what the page
+// receives (an answer, a stream element, an error) says `null` wherever its schema admits
+// `undefined`, also in an optional member, whose key may be absent as well. What the page sends
+// (a payload, `sent`) keeps `undefined` where JSON leaves the key out and the server accepts it
+// absent: an optional member and a record's value. Anywhere else a payload says `null` too.
+//
+// A number is written `number`. The codec sends a number no check holds finite as
+// `"NaN" | "Infinity" | "-Infinity"` when it is not; that is the server contract's to close (#1246).
+//
+// A value kept as stored (`kept`, src/kept.ts) is `Any` to the schema and the codec leaves it
+// alone. It is typed by the schema its check holds, by that schema's own (type) side with no
+// encoding followed, as JSON writes such a value: an undefined member left out (so a member that
+// admits `undefined` is optional), an undefined list element `null`.
 //
 // A stored record (`stored("<Name>")`, src/generated/schemas.ts) says nothing of its shape either:
 // Rust validated it, and it is typed as the model type of that name, which its check's JSON
-// Schema carries as `x-stored`. It is written `T.<Name>`: the file that holds it imports
-// `@finisher/core-types` as `T`, types only (`CORE_TYPES`). The name must be one the model
-// exports (`modelTypes`). A schema that has a shape of its own and carries the marker (a stored
-// key) is written by its shape.
+// Schema carries as `x-stored`, also inside a kept value. It is written `T.<Name>`: the file that
+// holds it imports `@finisher/core-types` as `T`, types only (`CORE_TYPES`). The name must be one
+// the model exports (`modelTypes`). A schema that has a shape of its own and carries the marker (a
+// stored key) is written by its shape.
 //
 // What has no JSON form, or no finite text, is refused by name and place and never approximated:
 // PAGE_TYPE_UNSUPPORTED <what> at <where>.
+import { Schema } from "effect";
 import { KEPT_TYPED } from "../../src/kept.ts";
 
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
@@ -30,14 +44,21 @@ const nest = (text) => text.replaceAll("\n", "\n  ");
 /** A union inside another type's position that binds tighter: in parentheses. */
 const grouped = (ast, text) => (ast._tag === "Union" && text.includes("|") ? `(${text})` : text);
 
+/** How the codec turns a number into JSON: the transformation of the link it hangs on a number no check holds finite. */
+const NUMBER_TO_JSON = Schema.toCodecJson(Schema.Number).ast.encoding.at(-1).transformation;
+/** Whether `ast` is the codec's "any JSON value", where it sends what it is given. */
+const isJson = (ast) => ast._tag === "Declaration" && ast.annotations?.representation?.id === "effect/schema/Json";
+
 /** The node the wire carries for `ast`: the end of its encoding. Under a kept value (`options.kept`), `ast` itself. */
 function wire(ast, options) {
   let end = ast;
   if (!options.kept) while (end.encoding !== undefined) end = end.encoding.at(-1).to;
   return end;
 }
+/** Whether a kept value's `ast` admits `undefined`, which JSON writes as no member at all. */
+const admitsUndefined = (ast) => ast._tag === "Undefined" || (ast._tag === "Union" && ast.types.some(admitsUndefined));
 /** Whether the member or element `ast` types may be left out. */
-const optional = (ast, options) => wire(ast, options).context?.isOptional === true;
+const optional = (ast, options) => wire(ast, options).context?.isOptional === true || (options.kept && admitsUndefined(ast));
 
 /** The schema a kept value is checked against, when `ast` is one. */
 function keptTyped(ast) {
@@ -69,12 +90,13 @@ function objects(ast, where, options) {
   const members = ast.propertySignatures.map(({ name, type }) => {
     if (typeof name === "symbol") refuse("a member named by a symbol", where);
     const key = IDENTIFIER.test(String(name)) ? String(name) : JSON.stringify(String(name));
-    return `  readonly ${key}${optional(type, options) ? "?" : ""}: ${nest(emit(type, `${where}.${String(name)}`, options))};`;
+    const leftOut = optional(type, options);
+    return `  readonly ${key}${leftOut ? "?" : ""}: ${nest(emit(type, `${where}.${String(name)}`, options, options.kept || (options.sent && leftOut)))};`;
   });
   const parts = members.length > 0 ? [`{\n${members.join("\n")}\n}`] : [];
   for (const { parameter, type } of ast.indexSignatures) {
     if (parameter._tag !== "String") refuse(`an index signature keyed by ${parameter._tag}`, where);
-    parts.push(`{\n  readonly [key: string]: ${nest(emit(type, `${where}{}`, options))};\n}`);
+    parts.push(`{\n  readonly [key: string]: ${nest(emit(type, `${where}{}`, options, options.kept || options.sent))};\n}`);
   }
   return parts.length === 0 ? "Record<string, never>" : parts.join(" & ");
 }
@@ -88,17 +110,29 @@ function arrays(ast, where, options) {
   return `readonly [${elements.join(", ")}]`;
 }
 
-function union(ast, where, options) {
-  const members = [...new Set(ast.types.map((t, i) => grouped(wire(t, options), emit(t, `${where}|${i}`, options))))];
+function union(ast, where, options, absent) {
+  const members = [...new Set(ast.types.map((t, i) => grouped(wire(t, options), emit(t, `${where}|${i}`, options, absent))))];
   if (members.length === 0) return "never";
   if (members.length === 1) return members[0];
   return members.some((m) => m.includes("\n")) ? members.map((m) => `| ${nest(m)}`).join("\n") : members.join(" | ");
 }
 
-/** The type of what the wire carries for `ast`. */
-function emit(ast, where, options) {
-  const end = wire(ast, options);
-  if (end !== ast) return emit(end, where, options);
+/**
+ * The type of what the wire carries for `ast`. `absent`: an `undefined` here is a key JSON leaves
+ * out (the member of a payload or of a kept value that may be missing), so it stays `undefined`;
+ * anywhere else the wire has `null` for it.
+ */
+function emit(ast, where, options, absent = false) {
+  const link = options.kept ? undefined : ast.encoding?.at(-1);
+  if (link !== undefined) {
+    // The codec's own links, read on the node they hang on.
+    if (ast._tag === "Undefined" && link.to._tag === "Null") return absent ? "undefined" : "null";
+    if (ast._tag === "Number" && link.transformation === NUMBER_TO_JSON) return "number";
+    if (ast._tag === "Unknown" && isJson(link.to)) return "unknown";
+    if (ast._tag === "Declaration" && isJson(link.to)) refuse("a declared type with no encoding", where);
+    if (ast._tag === "ObjectKeyword") refuse("ObjectKeyword", where);
+    return emit(link.to, where, options, absent);
+  }
   switch (ast._tag) {
     case "String":
       return "string";
@@ -109,14 +143,14 @@ function emit(ast, where, options) {
     case "Null":
       return "null";
     case "Undefined":
-      return "undefined";
+      return absent ? "undefined" : "null";
     case "Never":
       return "never";
     case "Unknown":
       return "unknown";
     case "Any": {
       const typed = keptTyped(ast);
-      return typed === undefined ? "unknown" : emit(typed.ast, where, { ...options, kept: true });
+      return typed === undefined ? "unknown" : emit(typed.ast, where, { ...options, kept: true }, absent);
     }
     case "Literal":
       if (typeof ast.literal === "bigint") refuse("a bigint literal", where);
@@ -126,7 +160,7 @@ function emit(ast, where, options) {
     case "Arrays":
       return arrays(ast, where, options);
     case "Union":
-      return union(ast, where, options);
+      return union(ast, where, options, absent);
     case "Declaration":
       return refuse("a declared type with no encoding", where);
     case "Suspend":
@@ -139,10 +173,20 @@ function emit(ast, where, options) {
 /** The import a file needs when one of its types names a stored record. */
 export const CORE_TYPES = 'import type * as T from "@finisher/core-types";\n';
 
+/** `schema` as the transport's codec holds it. What the codec itself refuses is refused here by its word. */
+function codecOf(schema, where) {
+  try {
+    return Schema.toCodecJson(schema);
+  } catch (e) {
+    return refuse(`a schema the JSON codec refuses (${e.message})`, where);
+  }
+}
+
 /**
- * The TypeScript type of `schema`'s wire side. `where` names it in a refusal (`<tag> payload`);
- * `modelTypes` are the names `@finisher/core-types` exports, which a stored record may be typed by.
+ * The TypeScript type of what the wire carries for `schema`: what the page receives, or with
+ * `sent` what it sends. `where` names it in a refusal (`<tag> payload`); `modelTypes` are the
+ * names `@finisher/core-types` exports, which a stored record may be typed by.
  */
-export function typeOf(schema, where = "the schema", { modelTypes = new Set() } = {}) {
-  return emit(schema.ast, where, { modelTypes, kept: false });
+export function typeOf(schema, where = "the schema", { modelTypes = new Set(), sent = false } = {}) {
+  return emit(codecOf(schema, where).ast, where, { modelTypes, sent, kept: false });
 }

@@ -2,7 +2,7 @@
 // Do not edit by hand: change the contract and run `pnpm regen`.
 import type * as T from "@finisher/core-types";
 
-/** Each RPC's payload as the page sends it: the wire (encoded) side of its schema. */
+/** Each RPC's payload as the page sends it. An optional member may be `undefined`: JSON leaves the key out. */
 export interface RpcPayloads {
   "agent.session.start": {
     readonly projectId: string;
@@ -1420,7 +1420,10 @@ export interface RpcPayloads {
   };
 }
 
-/** Each RPC's answer as the page receives it; for a stream, one element. */
+/**
+ * Each RPC's answer as the page receives it; for a stream, one element. Where the server's value
+ * may be `undefined` the wire carries `null`, so an optional member is absent, null or its value.
+ */
 export interface RpcSuccesses {
   "agent.session.start": {
     readonly sessionInfo: {
@@ -2025,9 +2028,9 @@ export interface RpcSuccesses {
     readonly gc?: {
       readonly list: {
         readonly hash: string;
-        readonly count?: number | undefined;
-        readonly bytes?: number | undefined;
-        readonly paths?: ReadonlyArray<string> | undefined;
+        readonly count?: number | null;
+        readonly bytes?: number | null;
+        readonly paths?: ReadonlyArray<string> | null;
       };
       readonly deletedFiles: ReadonlyArray<string>;
       readonly skipped: ReadonlyArray<{
@@ -2036,8 +2039,8 @@ export interface RpcSuccesses {
       }>;
       readonly bytes: number;
       readonly foldersTotal: number;
-      readonly dryRun?: true | undefined;
-      readonly more?: true | undefined;
+      readonly dryRun?: true | null;
+      readonly more?: true | null;
     };
     readonly gcError?: {
       readonly code: string;
@@ -3437,16 +3440,16 @@ export interface RpcSuccesses {
       readonly kind: string;
       readonly principalKind: string;
       readonly principalId: string;
-      readonly credentialKind?: string | undefined;
+      readonly credentialKind?: string | null;
       readonly outcome: "ok" | "denied" | "failed" | "pending" | "unknown";
-      readonly code?: string | undefined;
-      readonly remote?: string | undefined;
+      readonly code?: string | null;
+      readonly remote?: string | null;
       readonly count: number;
       readonly details: {
         readonly [key: string]: unknown;
       };
     }>;
-    readonly next?: string | undefined;
+    readonly next?: string | null;
   };
   "auth.audit.purge": {
     readonly removedTotal: number;
@@ -3461,10 +3464,10 @@ export interface RpcSuccesses {
       readonly branches: ReadonlyArray<string>;
       readonly createdBy: string;
       readonly createdAt: number;
-      readonly lastUsedAt?: number | undefined;
+      readonly lastUsedAt?: number | null;
       readonly idleExpiryS: number;
-      readonly absoluteExpiryAt?: number | undefined;
-      readonly revokedAt?: number | undefined;
+      readonly absoluteExpiryAt?: number | null;
+      readonly revokedAt?: number | null;
       readonly status: "live" | "revoked" | "expired";
     };
     readonly file: {
@@ -3485,10 +3488,10 @@ export interface RpcSuccesses {
       readonly branches: ReadonlyArray<string>;
       readonly createdBy: string;
       readonly createdAt: number;
-      readonly lastUsedAt?: number | undefined;
+      readonly lastUsedAt?: number | null;
       readonly idleExpiryS: number;
-      readonly absoluteExpiryAt?: number | undefined;
-      readonly revokedAt?: number | undefined;
+      readonly absoluteExpiryAt?: number | null;
+      readonly revokedAt?: number | null;
       readonly status: "live" | "revoked" | "expired";
     }>;
   };
@@ -3551,7 +3554,7 @@ export interface RpcSuccesses {
   "auth.pair.offer": {
     readonly offerId: string;
     readonly link: string;
-    readonly browserLink?: string | undefined;
+    readonly browserLink?: string | null;
     readonly qr: string;
     readonly expiresAt: number;
   };
@@ -3563,9 +3566,9 @@ export interface RpcSuccesses {
       readonly jkt: string;
       readonly createdAt: number;
       readonly approvedBy: string;
-      readonly lastSeenAt?: number | undefined;
-      readonly lastRoute?: ("loopback" | "lan" | "tailscale" | "public" | "connect" | "other") | undefined;
-      readonly revokedAt?: number | undefined;
+      readonly lastSeenAt?: number | null;
+      readonly lastRoute?: ("loopback" | "lan" | "tailscale" | "public" | "connect" | "other") | null;
+      readonly revokedAt?: number | null;
     };
   };
   "auth.pair.reject": {
@@ -3606,9 +3609,9 @@ export interface RpcSuccesses {
       readonly jkt: string;
       readonly createdAt: number;
       readonly approvedBy: string;
-      readonly lastSeenAt?: number | undefined;
-      readonly lastRoute?: ("loopback" | "lan" | "tailscale" | "public" | "connect" | "other") | undefined;
-      readonly revokedAt?: number | undefined;
+      readonly lastSeenAt?: number | null;
+      readonly lastRoute?: ("loopback" | "lan" | "tailscale" | "public" | "connect" | "other") | null;
+      readonly revokedAt?: number | null;
     }>;
   };
   "auth.device.rename": {
@@ -3619,9 +3622,9 @@ export interface RpcSuccesses {
       readonly jkt: string;
       readonly createdAt: number;
       readonly approvedBy: string;
-      readonly lastSeenAt?: number | undefined;
-      readonly lastRoute?: ("loopback" | "lan" | "tailscale" | "public" | "connect" | "other") | undefined;
-      readonly revokedAt?: number | undefined;
+      readonly lastSeenAt?: number | null;
+      readonly lastRoute?: ("loopback" | "lan" | "tailscale" | "public" | "connect" | "other") | null;
+      readonly revokedAt?: number | null;
     };
   };
   "auth.device.revoke": {
@@ -3636,9 +3639,9 @@ export interface RpcSuccesses {
         readonly jkt: string;
         readonly createdAt: number;
         readonly approvedBy: string;
-        readonly lastSeenAt?: number | undefined;
-        readonly lastRoute?: ("loopback" | "lan" | "tailscale" | "public" | "connect" | "other") | undefined;
-        readonly revokedAt?: number | undefined;
+        readonly lastSeenAt?: number | null;
+        readonly lastRoute?: ("loopback" | "lan" | "tailscale" | "public" | "connect" | "other") | null;
+        readonly revokedAt?: number | null;
       }>;
     }
   | {
@@ -3650,9 +3653,9 @@ export interface RpcSuccesses {
         readonly jkt: string;
         readonly createdAt: number;
         readonly approvedBy: string;
-        readonly lastSeenAt?: number | undefined;
-        readonly lastRoute?: ("loopback" | "lan" | "tailscale" | "public" | "connect" | "other") | undefined;
-        readonly revokedAt?: number | undefined;
+        readonly lastSeenAt?: number | null;
+        readonly lastRoute?: ("loopback" | "lan" | "tailscale" | "public" | "connect" | "other") | null;
+        readonly revokedAt?: number | null;
       };
     }
   | {
@@ -3664,9 +3667,9 @@ export interface RpcSuccesses {
         readonly jkt: string;
         readonly createdAt: number;
         readonly approvedBy: string;
-        readonly lastSeenAt?: number | undefined;
-        readonly lastRoute?: ("loopback" | "lan" | "tailscale" | "public" | "connect" | "other") | undefined;
-        readonly revokedAt?: number | undefined;
+        readonly lastSeenAt?: number | null;
+        readonly lastRoute?: ("loopback" | "lan" | "tailscale" | "public" | "connect" | "other") | null;
+        readonly revokedAt?: number | null;
       };
     }
   | {
@@ -4010,7 +4013,7 @@ export interface RpcSuccesses {
   };
   "branch.seen.ack": {
     readonly moved: boolean;
-    readonly rev?: number | undefined;
+    readonly rev?: number | null;
   };
   "ingest.begin": | {
       readonly kind: "session";
@@ -4025,7 +4028,7 @@ export interface RpcSuccesses {
           readonly provider: string;
           readonly bytes: number;
         }
-      | undefined;
+      | null;
     }
   | {
       readonly kind: "existing";
@@ -4088,12 +4091,12 @@ export interface RpcSuccesses {
         readonly bytes: number;
         readonly displayName: string;
       }
-    | undefined;
+    | null;
     readonly error?: | {
         readonly code: string;
         readonly message: string;
       }
-    | undefined;
+    | null;
   };
   "ingest.list": {
     readonly sessions: ReadonlyArray<{
@@ -4348,7 +4351,7 @@ export interface RpcSuccesses {
       readonly finishedAt?: number;
       readonly nextRunAt?: number;
     }>;
-    readonly next?: string | undefined;
+    readonly next?: string | null;
   };
   "jobs.wait": {
     readonly jobs: ReadonlyArray<{
@@ -4595,7 +4598,7 @@ export interface RpcSuccesses {
       readonly error?: | {
           readonly code: string;
         }
-      | undefined;
+      | null;
     };
   "jobs.cancel": {
     readonly id: string;
@@ -5014,7 +5017,7 @@ export interface RpcSuccesses {
       }>;
       readonly createdAt: number;
     };
-    readonly unmounted?: number | undefined;
+    readonly unmounted?: number | null;
   };
   "library.list": {
     readonly libraries: ReadonlyArray<{
@@ -5787,14 +5790,14 @@ export interface RpcSuccesses {
   };
   "asset.hash": {
     readonly asset: string;
-    readonly contentHash?: string | undefined;
-    readonly unchanged?: true | undefined;
-    readonly job?: string | undefined;
+    readonly contentHash?: string | null;
+    readonly unchanged?: true | null;
+    readonly job?: string | null;
   };
   "asset.relink": {
     readonly asset: string;
-    readonly relinked?: true | undefined;
-    readonly unchanged?: true | undefined;
+    readonly relinked?: true | null;
+    readonly unchanged?: true | null;
     readonly location?: | {
         readonly path: string;
         readonly root: | {
@@ -5812,10 +5815,10 @@ export interface RpcSuccesses {
             readonly kind: "legacy";
           };
       }
-    | undefined;
-    readonly fingerprint?: string | undefined;
-    readonly rev?: number | undefined;
-    readonly txId?: string | undefined;
+    | null;
+    readonly fingerprint?: string | null;
+    readonly rev?: number | null;
+    readonly txId?: string | null;
   };
   "media.proxy": {
     readonly asset: string;
@@ -6190,73 +6193,73 @@ export interface RpcSuccesses {
     readonly assets: ReadonlyArray<{
       readonly asset: string;
       readonly fingerprint: string;
-      readonly to?: string | undefined;
+      readonly to?: string | null;
       readonly differs?: | ReadonlyArray<{
           readonly what: string;
           readonly from: string;
           readonly to: string;
         }>
-      | undefined;
-      readonly auto?: boolean | undefined;
+      | null;
+      readonly auto?: boolean | null;
       readonly holds?: | ReadonlyArray<{
           readonly reason: string;
-          readonly branch?: string | undefined;
-          readonly fingerprint?: string | undefined;
-          readonly code?: string | undefined;
-          readonly from?: string | undefined;
-          readonly to?: string | undefined;
+          readonly branch?: string | null;
+          readonly fingerprint?: string | null;
+          readonly code?: string | null;
+          readonly from?: string | null;
+          readonly to?: string | null;
         }>
-      | undefined;
+      | null;
       readonly refusal?: | {
           readonly code: string;
           readonly reason: string;
           readonly notice: string;
           readonly actions: ReadonlyArray<"keep" | "relink">;
-          readonly items?: ReadonlyArray<string> | undefined;
-          readonly needed?: string | undefined;
-          readonly got?: string | undefined;
-          readonly what?: string | undefined;
-          readonly from?: string | undefined;
-          readonly to?: string | undefined;
+          readonly items?: ReadonlyArray<string> | null;
+          readonly needed?: string | null;
+          readonly got?: string | null;
+          readonly what?: string | null;
+          readonly from?: string | null;
+          readonly to?: string | null;
         }
-      | undefined;
+      | null;
       readonly refreshed?: | {
           readonly txId: string;
           readonly rev: number;
         }
-      | undefined;
+      | null;
       readonly relinkedTo?: | {
           readonly asset: string;
           readonly txId: string;
           readonly rev: number;
           readonly items: ReadonlyArray<string>;
         }
-      | undefined;
-      readonly unchanged?: true | undefined;
-      readonly kept?: boolean | undefined;
+      | null;
+      readonly unchanged?: true | null;
+      readonly kept?: boolean | null;
       readonly refreshUndone?: | {
           readonly refreshTxId: string;
-          readonly txId?: string | undefined;
-          readonly rev?: number | undefined;
+          readonly txId?: string | null;
+          readonly rev?: number | null;
         }
-      | undefined;
-      readonly changed?: true | undefined;
+      | null;
+      readonly changed?: true | null;
       readonly error?: | {
           readonly code: string;
           readonly message: string;
           readonly details?: | {
               readonly [key: string]: unknown;
             }
-          | undefined;
+          | null;
         }
-      | undefined;
+      | null;
     }>;
-    readonly dryRun?: boolean | undefined;
+    readonly dryRun?: boolean | null;
   };
   "media.templates": {
     readonly templates: ReadonlyArray<{
       readonly name: string;
-      readonly alias?: string | undefined;
+      readonly alias?: string | null;
       readonly title: string;
       readonly templateVersion: number;
       readonly videoCodec: string;
@@ -6265,9 +6268,9 @@ export interface RpcSuccesses {
           readonly id: string;
           readonly version: string;
         }
-      | undefined;
+      | null;
       readonly supported: boolean;
-      readonly note?: string | undefined;
+      readonly note?: string | null;
       readonly unsupported?: | {
           readonly class?: string;
           readonly code: string;
@@ -6277,7 +6280,7 @@ export interface RpcSuccesses {
           readonly fix?: string;
           readonly message: string;
         }
-      | undefined;
+      | null;
     }>;
   };
   "media.matte.encode": {
@@ -6299,19 +6302,19 @@ export interface RpcSuccesses {
         readonly width: number;
         readonly height: number;
       }
-    | undefined;
-    readonly code?: string | undefined;
+    | null;
+    readonly code?: string | null;
   };
   "media.templateVerdict": {
     readonly state: "pass" | "fail" | "checking";
-    readonly blake3?: string | undefined;
-    readonly side?: number | undefined;
+    readonly blake3?: string | null;
+    readonly side?: number | null;
     readonly sizeRefusal?: | {
         readonly side: number;
         readonly reason: string;
       }
-    | undefined;
-    readonly code?: string | undefined;
+    | null;
+    readonly code?: string | null;
   };
   "fonts.url": {
     readonly url: string;
@@ -6447,8 +6450,8 @@ export interface RpcSuccesses {
         readonly blake3: string;
         readonly copied: boolean;
       }
-    | undefined;
-    readonly path?: string | undefined;
+    | null;
+    readonly path?: string | null;
     readonly location?: | {
         readonly path: string;
         readonly root: | {
@@ -6466,7 +6469,7 @@ export interface RpcSuccesses {
             readonly kind: "legacy";
           };
       }
-    | undefined;
+    | null;
   };
   "eval.frame": T.FramePlan;
   "eval.audio": T.AudioPlan;
@@ -6998,25 +7001,25 @@ export interface RpcSuccesses {
       readonly id: string;
       readonly version: string;
       readonly source: "bundled" | "registry" | "dev";
-      readonly registryId?: string | undefined;
+      readonly registryId?: string | null;
       readonly kind: "content" | "code";
       readonly enabled: boolean;
       readonly state: "active" | "disabled" | "revoked" | "crashLoop";
       readonly autoUpdate: boolean;
       readonly installedBy: string;
       readonly installedAt: number;
-      readonly registryStaleDays?: number | undefined;
-      readonly problem?: string | undefined;
-      readonly confined?: boolean | undefined;
-      readonly agentsUnasked?: boolean | undefined;
-      readonly disabledBy?: ("person" | "advisory" | "storeMissing") | undefined;
+      readonly registryStaleDays?: number | null;
+      readonly problem?: string | null;
+      readonly confined?: boolean | null;
+      readonly agentsUnasked?: boolean | null;
+      readonly disabledBy?: ("person" | "advisory" | "storeMissing") | null;
       readonly problems?: | ReadonlyArray<{
           readonly code: "PLUGIN_CRASH_LOOP";
-          readonly projectId?: string | undefined;
-          readonly libraryId?: string | undefined;
+          readonly projectId?: string | null;
+          readonly libraryId?: string | null;
           readonly startedAt: number;
         }>
-      | undefined;
+      | null;
       readonly pendingUpdate?: | {
           readonly version: string;
           readonly registryId: string;
@@ -7145,7 +7148,7 @@ export interface RpcSuccesses {
           readonly riskUp: boolean;
           readonly foundAt: number;
         }
-      | undefined;
+      | null;
     }>;
     readonly bundled?: | {
         readonly integrity: "hashesOnly" | "signed";
@@ -7153,7 +7156,7 @@ export interface RpcSuccesses {
           readonly id: string;
           readonly version: string;
           readonly ok: boolean;
-          readonly code?: string | undefined;
+          readonly code?: string | null;
           readonly asksMore?: | {
               readonly from: string;
               readonly added: ReadonlyArray<| {
@@ -7280,17 +7283,17 @@ export interface RpcSuccesses {
               }>;
               readonly riskUp: boolean;
             }
-          | undefined;
+          | null;
         }>;
       }
-    | undefined;
+    | null;
     readonly problems?: | ReadonlyArray<{
         readonly id: string;
         readonly version: string;
         readonly reason: "storeMissing" | "contentInvalid" | "fontCatalogRejected";
-        readonly code?: string | undefined;
+        readonly code?: string | null;
       }>
-    | undefined;
+    | null;
   };
   "plugin.search": ReadonlyArray<{
     readonly id: string;
@@ -7510,7 +7513,7 @@ export interface RpcSuccesses {
       readonly version: string;
       readonly kind: "captionStyle";
       readonly name: string;
-      readonly title?: string | undefined;
+      readonly title?: string | null;
       readonly captionStyle: {
         readonly [key: string]: unknown;
       };
@@ -7535,25 +7538,25 @@ export interface RpcSuccesses {
       readonly id: string;
       readonly version: string;
       readonly source: "bundled" | "registry" | "dev";
-      readonly registryId?: string | undefined;
+      readonly registryId?: string | null;
       readonly kind: "content" | "code";
       readonly enabled: boolean;
       readonly state: "active" | "disabled" | "revoked" | "crashLoop";
       readonly autoUpdate: boolean;
       readonly installedBy: string;
       readonly installedAt: number;
-      readonly registryStaleDays?: number | undefined;
-      readonly problem?: string | undefined;
-      readonly confined?: boolean | undefined;
-      readonly agentsUnasked?: boolean | undefined;
-      readonly disabledBy?: ("person" | "advisory" | "storeMissing") | undefined;
+      readonly registryStaleDays?: number | null;
+      readonly problem?: string | null;
+      readonly confined?: boolean | null;
+      readonly agentsUnasked?: boolean | null;
+      readonly disabledBy?: ("person" | "advisory" | "storeMissing") | null;
       readonly problems?: | ReadonlyArray<{
           readonly code: "PLUGIN_CRASH_LOOP";
-          readonly projectId?: string | undefined;
-          readonly libraryId?: string | undefined;
+          readonly projectId?: string | null;
+          readonly libraryId?: string | null;
           readonly startedAt: number;
         }>
-      | undefined;
+      | null;
       readonly pendingUpdate?: | {
           readonly version: string;
           readonly registryId: string;
@@ -7682,7 +7685,7 @@ export interface RpcSuccesses {
           readonly riskUp: boolean;
           readonly foundAt: number;
         }
-      | undefined;
+      | null;
     };
   };
   "plugin.remove": {
@@ -7693,25 +7696,25 @@ export interface RpcSuccesses {
       readonly id: string;
       readonly version: string;
       readonly source: "bundled" | "registry" | "dev";
-      readonly registryId?: string | undefined;
+      readonly registryId?: string | null;
       readonly kind: "content" | "code";
       readonly enabled: boolean;
       readonly state: "active" | "disabled" | "revoked" | "crashLoop";
       readonly autoUpdate: boolean;
       readonly installedBy: string;
       readonly installedAt: number;
-      readonly registryStaleDays?: number | undefined;
-      readonly problem?: string | undefined;
-      readonly confined?: boolean | undefined;
-      readonly agentsUnasked?: boolean | undefined;
-      readonly disabledBy?: ("person" | "advisory" | "storeMissing") | undefined;
+      readonly registryStaleDays?: number | null;
+      readonly problem?: string | null;
+      readonly confined?: boolean | null;
+      readonly agentsUnasked?: boolean | null;
+      readonly disabledBy?: ("person" | "advisory" | "storeMissing") | null;
       readonly problems?: | ReadonlyArray<{
           readonly code: "PLUGIN_CRASH_LOOP";
-          readonly projectId?: string | undefined;
-          readonly libraryId?: string | undefined;
+          readonly projectId?: string | null;
+          readonly libraryId?: string | null;
           readonly startedAt: number;
         }>
-      | undefined;
+      | null;
       readonly pendingUpdate?: | {
           readonly version: string;
           readonly registryId: string;
@@ -7840,7 +7843,7 @@ export interface RpcSuccesses {
           readonly riskUp: boolean;
           readonly foundAt: number;
         }
-      | undefined;
+      | null;
     };
   };
   "plugin.disable": {
@@ -7848,25 +7851,25 @@ export interface RpcSuccesses {
       readonly id: string;
       readonly version: string;
       readonly source: "bundled" | "registry" | "dev";
-      readonly registryId?: string | undefined;
+      readonly registryId?: string | null;
       readonly kind: "content" | "code";
       readonly enabled: boolean;
       readonly state: "active" | "disabled" | "revoked" | "crashLoop";
       readonly autoUpdate: boolean;
       readonly installedBy: string;
       readonly installedAt: number;
-      readonly registryStaleDays?: number | undefined;
-      readonly problem?: string | undefined;
-      readonly confined?: boolean | undefined;
-      readonly agentsUnasked?: boolean | undefined;
-      readonly disabledBy?: ("person" | "advisory" | "storeMissing") | undefined;
+      readonly registryStaleDays?: number | null;
+      readonly problem?: string | null;
+      readonly confined?: boolean | null;
+      readonly agentsUnasked?: boolean | null;
+      readonly disabledBy?: ("person" | "advisory" | "storeMissing") | null;
       readonly problems?: | ReadonlyArray<{
           readonly code: "PLUGIN_CRASH_LOOP";
-          readonly projectId?: string | undefined;
-          readonly libraryId?: string | undefined;
+          readonly projectId?: string | null;
+          readonly libraryId?: string | null;
           readonly startedAt: number;
         }>
-      | undefined;
+      | null;
       readonly pendingUpdate?: | {
           readonly version: string;
           readonly registryId: string;
@@ -7995,7 +7998,7 @@ export interface RpcSuccesses {
           readonly riskUp: boolean;
           readonly foundAt: number;
         }
-      | undefined;
+      | null;
     };
   };
   "plugin.agents.set": {
@@ -8003,25 +8006,25 @@ export interface RpcSuccesses {
       readonly id: string;
       readonly version: string;
       readonly source: "bundled" | "registry" | "dev";
-      readonly registryId?: string | undefined;
+      readonly registryId?: string | null;
       readonly kind: "content" | "code";
       readonly enabled: boolean;
       readonly state: "active" | "disabled" | "revoked" | "crashLoop";
       readonly autoUpdate: boolean;
       readonly installedBy: string;
       readonly installedAt: number;
-      readonly registryStaleDays?: number | undefined;
-      readonly problem?: string | undefined;
-      readonly confined?: boolean | undefined;
-      readonly agentsUnasked?: boolean | undefined;
-      readonly disabledBy?: ("person" | "advisory" | "storeMissing") | undefined;
+      readonly registryStaleDays?: number | null;
+      readonly problem?: string | null;
+      readonly confined?: boolean | null;
+      readonly agentsUnasked?: boolean | null;
+      readonly disabledBy?: ("person" | "advisory" | "storeMissing") | null;
       readonly problems?: | ReadonlyArray<{
           readonly code: "PLUGIN_CRASH_LOOP";
-          readonly projectId?: string | undefined;
-          readonly libraryId?: string | undefined;
+          readonly projectId?: string | null;
+          readonly libraryId?: string | null;
           readonly startedAt: number;
         }>
-      | undefined;
+      | null;
       readonly pendingUpdate?: | {
           readonly version: string;
           readonly registryId: string;
@@ -8150,7 +8153,7 @@ export interface RpcSuccesses {
           readonly riskUp: boolean;
           readonly foundAt: number;
         }
-      | undefined;
+      | null;
     };
   };
   "plugin.suggest": {
@@ -8280,11 +8283,11 @@ export interface RpcSuccesses {
   "project.list": {
     readonly projects: ReadonlyArray<{
       readonly projectId: string;
-      readonly name?: string | undefined;
+      readonly name?: string | null;
       readonly open: boolean;
       readonly available: boolean;
       readonly lastOpenedAt: number;
-      readonly dir?: string | undefined;
+      readonly dir?: string | null;
     }>;
   };
   "project.close": {
@@ -8884,18 +8887,18 @@ export interface RpcSuccesses {
       readonly projectId: string;
       readonly kind: "branchReview" | "mergeConflict" | "pluginSuggestion";
       readonly state: "open" | "changesRequested" | "merged" | "rejected" | "dismissed" | "superseded";
-      readonly source?: string | undefined;
-      readonly target?: string | undefined;
+      readonly source?: string | null;
+      readonly target?: string | null;
       readonly snapshot?: | {
           readonly sourceSeq: number;
-          readonly sourceHash?: string | undefined;
+          readonly sourceHash?: string | null;
           readonly targetSeq: number;
-          readonly targetHash?: string | undefined;
+          readonly targetHash?: string | null;
           readonly plannedAt: number;
         }
-      | undefined;
+      | null;
       readonly title: string;
-      readonly summary?: string | undefined;
+      readonly summary?: string | null;
       readonly requestedBy: {
         readonly principalId: string;
         readonly actor?: | {
@@ -8903,13 +8906,13 @@ export interface RpcSuccesses {
             readonly session?: string;
             readonly call?: string;
           }
-        | undefined;
+        | null;
       };
       readonly createdAt: number;
       readonly updatedAt: number;
-      readonly closedAt?: number | undefined;
-      readonly closedBy?: string | undefined;
-      readonly mergeId?: string | undefined;
+      readonly closedAt?: number | null;
+      readonly closedBy?: string | null;
+      readonly mergeId?: string | null;
       readonly rederived: boolean;
       readonly subject?: | (| {
             readonly kind: "conflicts";
@@ -8919,8 +8922,8 @@ export interface RpcSuccesses {
             readonly kind: "plugin";
             readonly pluginId: string;
           })
-      | undefined;
-      readonly author?: string | undefined;
+      | null;
+      readonly author?: string | null;
     };
     readonly existing: boolean;
   };
@@ -8934,10 +8937,10 @@ export interface RpcSuccesses {
           readonly session?: string;
           readonly call?: string;
         }
-      | undefined;
+      | null;
       readonly body: string;
-      readonly at?: string | undefined;
-      readonly txId?: string | undefined;
+      readonly at?: string | null;
+      readonly txId?: string | null;
       readonly createdAt: number;
     };
   };
@@ -8947,18 +8950,18 @@ export interface RpcSuccesses {
       readonly projectId: string;
       readonly kind: "branchReview" | "mergeConflict" | "pluginSuggestion";
       readonly state: "open" | "changesRequested" | "merged" | "rejected" | "dismissed" | "superseded";
-      readonly source?: string | undefined;
-      readonly target?: string | undefined;
+      readonly source?: string | null;
+      readonly target?: string | null;
       readonly snapshot?: | {
           readonly sourceSeq: number;
-          readonly sourceHash?: string | undefined;
+          readonly sourceHash?: string | null;
           readonly targetSeq: number;
-          readonly targetHash?: string | undefined;
+          readonly targetHash?: string | null;
           readonly plannedAt: number;
         }
-      | undefined;
+      | null;
       readonly title: string;
-      readonly summary?: string | undefined;
+      readonly summary?: string | null;
       readonly requestedBy: {
         readonly principalId: string;
         readonly actor?: | {
@@ -8966,13 +8969,13 @@ export interface RpcSuccesses {
             readonly session?: string;
             readonly call?: string;
           }
-        | undefined;
+        | null;
       };
       readonly createdAt: number;
       readonly updatedAt: number;
-      readonly closedAt?: number | undefined;
-      readonly closedBy?: string | undefined;
-      readonly mergeId?: string | undefined;
+      readonly closedAt?: number | null;
+      readonly closedBy?: string | null;
+      readonly mergeId?: string | null;
       readonly rederived: boolean;
       readonly subject?: | (| {
             readonly kind: "conflicts";
@@ -8982,8 +8985,8 @@ export interface RpcSuccesses {
             readonly kind: "plugin";
             readonly pluginId: string;
           })
-      | undefined;
-      readonly author?: string | undefined;
+      | null;
+      readonly author?: string | null;
     };
     readonly stale: boolean;
     readonly plan?: | {
@@ -9036,12 +9039,12 @@ export interface RpcSuccesses {
         };
         readonly truncated: boolean;
       }
-    | undefined;
+    | null;
     readonly decisions: ReadonlyArray<{
       readonly txId: string;
       readonly decision: "accept" | "reject";
       readonly decidedBy: string;
-      readonly reason?: string | undefined;
+      readonly reason?: string | null;
       readonly decidedAt: number;
     }>;
     readonly comments: ReadonlyArray<{
@@ -9053,10 +9056,10 @@ export interface RpcSuccesses {
           readonly session?: string;
           readonly call?: string;
         }
-      | undefined;
+      | null;
       readonly body: string;
-      readonly at?: string | undefined;
-      readonly txId?: string | undefined;
+      readonly at?: string | null;
+      readonly txId?: string | null;
       readonly createdAt: number;
     }>;
     readonly undropped?: | ReadonlyArray<{
@@ -9064,7 +9067,7 @@ export interface RpcSuccesses {
         readonly dropTx: string;
         readonly droppedBy: string;
       }>
-    | undefined;
+    | null;
   };
   "review.list": {
     readonly reviews: ReadonlyArray<{
@@ -9072,18 +9075,18 @@ export interface RpcSuccesses {
       readonly projectId: string;
       readonly kind: "branchReview" | "mergeConflict" | "pluginSuggestion";
       readonly state: "open" | "changesRequested" | "merged" | "rejected" | "dismissed" | "superseded";
-      readonly source?: string | undefined;
-      readonly target?: string | undefined;
+      readonly source?: string | null;
+      readonly target?: string | null;
       readonly snapshot?: | {
           readonly sourceSeq: number;
-          readonly sourceHash?: string | undefined;
+          readonly sourceHash?: string | null;
           readonly targetSeq: number;
-          readonly targetHash?: string | undefined;
+          readonly targetHash?: string | null;
           readonly plannedAt: number;
         }
-      | undefined;
+      | null;
       readonly title: string;
-      readonly summary?: string | undefined;
+      readonly summary?: string | null;
       readonly requestedBy: {
         readonly principalId: string;
         readonly actor?: | {
@@ -9091,13 +9094,13 @@ export interface RpcSuccesses {
             readonly session?: string;
             readonly call?: string;
           }
-        | undefined;
+        | null;
       };
       readonly createdAt: number;
       readonly updatedAt: number;
-      readonly closedAt?: number | undefined;
-      readonly closedBy?: string | undefined;
-      readonly mergeId?: string | undefined;
+      readonly closedAt?: number | null;
+      readonly closedBy?: string | null;
+      readonly mergeId?: string | null;
       readonly rederived: boolean;
       readonly subject?: | (| {
             readonly kind: "conflicts";
@@ -9107,8 +9110,8 @@ export interface RpcSuccesses {
             readonly kind: "plugin";
             readonly pluginId: string;
           })
-      | undefined;
-      readonly author?: string | undefined;
+      | null;
+      readonly author?: string | null;
     }>;
   };
   "review.get": {
@@ -9117,18 +9120,18 @@ export interface RpcSuccesses {
       readonly projectId: string;
       readonly kind: "branchReview" | "mergeConflict" | "pluginSuggestion";
       readonly state: "open" | "changesRequested" | "merged" | "rejected" | "dismissed" | "superseded";
-      readonly source?: string | undefined;
-      readonly target?: string | undefined;
+      readonly source?: string | null;
+      readonly target?: string | null;
       readonly snapshot?: | {
           readonly sourceSeq: number;
-          readonly sourceHash?: string | undefined;
+          readonly sourceHash?: string | null;
           readonly targetSeq: number;
-          readonly targetHash?: string | undefined;
+          readonly targetHash?: string | null;
           readonly plannedAt: number;
         }
-      | undefined;
+      | null;
       readonly title: string;
-      readonly summary?: string | undefined;
+      readonly summary?: string | null;
       readonly requestedBy: {
         readonly principalId: string;
         readonly actor?: | {
@@ -9136,13 +9139,13 @@ export interface RpcSuccesses {
             readonly session?: string;
             readonly call?: string;
           }
-        | undefined;
+        | null;
       };
       readonly createdAt: number;
       readonly updatedAt: number;
-      readonly closedAt?: number | undefined;
-      readonly closedBy?: string | undefined;
-      readonly mergeId?: string | undefined;
+      readonly closedAt?: number | null;
+      readonly closedBy?: string | null;
+      readonly mergeId?: string | null;
       readonly rederived: boolean;
       readonly subject?: | (| {
             readonly kind: "conflicts";
@@ -9152,8 +9155,8 @@ export interface RpcSuccesses {
             readonly kind: "plugin";
             readonly pluginId: string;
           })
-      | undefined;
-      readonly author?: string | undefined;
+      | null;
+      readonly author?: string | null;
     };
     readonly stale: boolean;
     readonly plan?: | {
@@ -9206,12 +9209,12 @@ export interface RpcSuccesses {
         };
         readonly truncated: boolean;
       }
-    | undefined;
+    | null;
     readonly decisions: ReadonlyArray<{
       readonly txId: string;
       readonly decision: "accept" | "reject";
       readonly decidedBy: string;
-      readonly reason?: string | undefined;
+      readonly reason?: string | null;
       readonly decidedAt: number;
     }>;
     readonly comments: ReadonlyArray<{
@@ -9223,10 +9226,10 @@ export interface RpcSuccesses {
           readonly session?: string;
           readonly call?: string;
         }
-      | undefined;
+      | null;
       readonly body: string;
-      readonly at?: string | undefined;
-      readonly txId?: string | undefined;
+      readonly at?: string | null;
+      readonly txId?: string | null;
       readonly createdAt: number;
     }>;
     readonly undropped?: | ReadonlyArray<{
@@ -9234,7 +9237,7 @@ export interface RpcSuccesses {
         readonly dropTx: string;
         readonly droppedBy: string;
       }>
-    | undefined;
+    | null;
   };
   "review.watch": | {
       readonly type: "snapshot";
@@ -9243,18 +9246,18 @@ export interface RpcSuccesses {
         readonly projectId: string;
         readonly kind: "branchReview" | "mergeConflict" | "pluginSuggestion";
         readonly state: "open" | "changesRequested" | "merged" | "rejected" | "dismissed" | "superseded";
-        readonly source?: string | undefined;
-        readonly target?: string | undefined;
+        readonly source?: string | null;
+        readonly target?: string | null;
         readonly snapshot?: | {
             readonly sourceSeq: number;
-            readonly sourceHash?: string | undefined;
+            readonly sourceHash?: string | null;
             readonly targetSeq: number;
-            readonly targetHash?: string | undefined;
+            readonly targetHash?: string | null;
             readonly plannedAt: number;
           }
-        | undefined;
+        | null;
         readonly title: string;
-        readonly summary?: string | undefined;
+        readonly summary?: string | null;
         readonly requestedBy: {
           readonly principalId: string;
           readonly actor?: | {
@@ -9262,13 +9265,13 @@ export interface RpcSuccesses {
               readonly session?: string;
               readonly call?: string;
             }
-          | undefined;
+          | null;
         };
         readonly createdAt: number;
         readonly updatedAt: number;
-        readonly closedAt?: number | undefined;
-        readonly closedBy?: string | undefined;
-        readonly mergeId?: string | undefined;
+        readonly closedAt?: number | null;
+        readonly closedBy?: string | null;
+        readonly mergeId?: string | null;
         readonly rederived: boolean;
         readonly subject?: | (| {
               readonly kind: "conflicts";
@@ -9278,8 +9281,8 @@ export interface RpcSuccesses {
               readonly kind: "plugin";
               readonly pluginId: string;
             })
-        | undefined;
-        readonly author?: string | undefined;
+        | null;
+        readonly author?: string | null;
       }>;
     }
   | {
@@ -9289,18 +9292,18 @@ export interface RpcSuccesses {
         readonly projectId: string;
         readonly kind: "branchReview" | "mergeConflict" | "pluginSuggestion";
         readonly state: "open" | "changesRequested" | "merged" | "rejected" | "dismissed" | "superseded";
-        readonly source?: string | undefined;
-        readonly target?: string | undefined;
+        readonly source?: string | null;
+        readonly target?: string | null;
         readonly snapshot?: | {
             readonly sourceSeq: number;
-            readonly sourceHash?: string | undefined;
+            readonly sourceHash?: string | null;
             readonly targetSeq: number;
-            readonly targetHash?: string | undefined;
+            readonly targetHash?: string | null;
             readonly plannedAt: number;
           }
-        | undefined;
+        | null;
         readonly title: string;
-        readonly summary?: string | undefined;
+        readonly summary?: string | null;
         readonly requestedBy: {
           readonly principalId: string;
           readonly actor?: | {
@@ -9308,13 +9311,13 @@ export interface RpcSuccesses {
               readonly session?: string;
               readonly call?: string;
             }
-          | undefined;
+          | null;
         };
         readonly createdAt: number;
         readonly updatedAt: number;
-        readonly closedAt?: number | undefined;
-        readonly closedBy?: string | undefined;
-        readonly mergeId?: string | undefined;
+        readonly closedAt?: number | null;
+        readonly closedBy?: string | null;
+        readonly mergeId?: string | null;
         readonly rederived: boolean;
         readonly subject?: | (| {
               readonly kind: "conflicts";
@@ -9324,8 +9327,8 @@ export interface RpcSuccesses {
               readonly kind: "plugin";
               readonly pluginId: string;
             })
-        | undefined;
-        readonly author?: string | undefined;
+        | null;
+        readonly author?: string | null;
       };
     };
   "review.decide": {
@@ -9334,18 +9337,18 @@ export interface RpcSuccesses {
       readonly projectId: string;
       readonly kind: "branchReview" | "mergeConflict" | "pluginSuggestion";
       readonly state: "open" | "changesRequested" | "merged" | "rejected" | "dismissed" | "superseded";
-      readonly source?: string | undefined;
-      readonly target?: string | undefined;
+      readonly source?: string | null;
+      readonly target?: string | null;
       readonly snapshot?: | {
           readonly sourceSeq: number;
-          readonly sourceHash?: string | undefined;
+          readonly sourceHash?: string | null;
           readonly targetSeq: number;
-          readonly targetHash?: string | undefined;
+          readonly targetHash?: string | null;
           readonly plannedAt: number;
         }
-      | undefined;
+      | null;
       readonly title: string;
-      readonly summary?: string | undefined;
+      readonly summary?: string | null;
       readonly requestedBy: {
         readonly principalId: string;
         readonly actor?: | {
@@ -9353,13 +9356,13 @@ export interface RpcSuccesses {
             readonly session?: string;
             readonly call?: string;
           }
-        | undefined;
+        | null;
       };
       readonly createdAt: number;
       readonly updatedAt: number;
-      readonly closedAt?: number | undefined;
-      readonly closedBy?: string | undefined;
-      readonly mergeId?: string | undefined;
+      readonly closedAt?: number | null;
+      readonly closedBy?: string | null;
+      readonly mergeId?: string | null;
       readonly rederived: boolean;
       readonly subject?: | (| {
             readonly kind: "conflicts";
@@ -9369,8 +9372,8 @@ export interface RpcSuccesses {
             readonly kind: "plugin";
             readonly pluginId: string;
           })
-      | undefined;
-      readonly author?: string | undefined;
+      | null;
+      readonly author?: string | null;
     };
     readonly stale: boolean;
     readonly plan?: | {
@@ -9423,12 +9426,12 @@ export interface RpcSuccesses {
         };
         readonly truncated: boolean;
       }
-    | undefined;
+    | null;
     readonly decisions: ReadonlyArray<{
       readonly txId: string;
       readonly decision: "accept" | "reject";
       readonly decidedBy: string;
-      readonly reason?: string | undefined;
+      readonly reason?: string | null;
       readonly decidedAt: number;
     }>;
     readonly comments: ReadonlyArray<{
@@ -9440,10 +9443,10 @@ export interface RpcSuccesses {
           readonly session?: string;
           readonly call?: string;
         }
-      | undefined;
+      | null;
       readonly body: string;
-      readonly at?: string | undefined;
-      readonly txId?: string | undefined;
+      readonly at?: string | null;
+      readonly txId?: string | null;
       readonly createdAt: number;
     }>;
     readonly undropped?: | ReadonlyArray<{
@@ -9451,7 +9454,7 @@ export interface RpcSuccesses {
         readonly dropTx: string;
         readonly droppedBy: string;
       }>
-    | undefined;
+    | null;
   };
   "review.merge": {
     readonly review: {
@@ -9459,18 +9462,18 @@ export interface RpcSuccesses {
       readonly projectId: string;
       readonly kind: "branchReview" | "mergeConflict" | "pluginSuggestion";
       readonly state: "open" | "changesRequested" | "merged" | "rejected" | "dismissed" | "superseded";
-      readonly source?: string | undefined;
-      readonly target?: string | undefined;
+      readonly source?: string | null;
+      readonly target?: string | null;
       readonly snapshot?: | {
           readonly sourceSeq: number;
-          readonly sourceHash?: string | undefined;
+          readonly sourceHash?: string | null;
           readonly targetSeq: number;
-          readonly targetHash?: string | undefined;
+          readonly targetHash?: string | null;
           readonly plannedAt: number;
         }
-      | undefined;
+      | null;
       readonly title: string;
-      readonly summary?: string | undefined;
+      readonly summary?: string | null;
       readonly requestedBy: {
         readonly principalId: string;
         readonly actor?: | {
@@ -9478,13 +9481,13 @@ export interface RpcSuccesses {
             readonly session?: string;
             readonly call?: string;
           }
-        | undefined;
+        | null;
       };
       readonly createdAt: number;
       readonly updatedAt: number;
-      readonly closedAt?: number | undefined;
-      readonly closedBy?: string | undefined;
-      readonly mergeId?: string | undefined;
+      readonly closedAt?: number | null;
+      readonly closedBy?: string | null;
+      readonly mergeId?: string | null;
       readonly rederived: boolean;
       readonly subject?: | (| {
             readonly kind: "conflicts";
@@ -9494,8 +9497,8 @@ export interface RpcSuccesses {
             readonly kind: "plugin";
             readonly pluginId: string;
           })
-      | undefined;
-      readonly author?: string | undefined;
+      | null;
+      readonly author?: string | null;
     };
     readonly merge: {
       readonly committed: ReadonlyArray<T.CommittedTx>;
@@ -9555,18 +9558,18 @@ export interface RpcSuccesses {
       readonly projectId: string;
       readonly kind: "branchReview" | "mergeConflict" | "pluginSuggestion";
       readonly state: "open" | "changesRequested" | "merged" | "rejected" | "dismissed" | "superseded";
-      readonly source?: string | undefined;
-      readonly target?: string | undefined;
+      readonly source?: string | null;
+      readonly target?: string | null;
       readonly snapshot?: | {
           readonly sourceSeq: number;
-          readonly sourceHash?: string | undefined;
+          readonly sourceHash?: string | null;
           readonly targetSeq: number;
-          readonly targetHash?: string | undefined;
+          readonly targetHash?: string | null;
           readonly plannedAt: number;
         }
-      | undefined;
+      | null;
       readonly title: string;
-      readonly summary?: string | undefined;
+      readonly summary?: string | null;
       readonly requestedBy: {
         readonly principalId: string;
         readonly actor?: | {
@@ -9574,13 +9577,13 @@ export interface RpcSuccesses {
             readonly session?: string;
             readonly call?: string;
           }
-        | undefined;
+        | null;
       };
       readonly createdAt: number;
       readonly updatedAt: number;
-      readonly closedAt?: number | undefined;
-      readonly closedBy?: string | undefined;
-      readonly mergeId?: string | undefined;
+      readonly closedAt?: number | null;
+      readonly closedBy?: string | null;
+      readonly mergeId?: string | null;
       readonly rederived: boolean;
       readonly subject?: | (| {
             readonly kind: "conflicts";
@@ -9590,8 +9593,8 @@ export interface RpcSuccesses {
             readonly kind: "plugin";
             readonly pluginId: string;
           })
-      | undefined;
-      readonly author?: string | undefined;
+      | null;
+      readonly author?: string | null;
     };
   };
   "review.policy": {
@@ -9600,13 +9603,13 @@ export interface RpcSuccesses {
       readonly requireReview: boolean;
       readonly autoMerge: {
         readonly enabled: boolean;
-        readonly roles?: ReadonlyArray<string> | undefined;
+        readonly roles?: ReadonlyArray<string> | null;
         readonly critics?: | ReadonlyArray<{
             readonly id: string;
             readonly sha256: string;
           }>
-        | undefined;
-        readonly into?: string | undefined;
+        | null;
+        readonly into?: string | null;
       };
     };
     readonly old: {
@@ -9614,13 +9617,13 @@ export interface RpcSuccesses {
       readonly requireReview: boolean;
       readonly autoMerge: {
         readonly enabled: boolean;
-        readonly roles?: ReadonlyArray<string> | undefined;
+        readonly roles?: ReadonlyArray<string> | null;
         readonly critics?: | ReadonlyArray<{
             readonly id: string;
             readonly sha256: string;
           }>
-        | undefined;
-        readonly into?: string | undefined;
+        | null;
+        readonly into?: string | null;
       };
     };
   };
@@ -9630,13 +9633,13 @@ export interface RpcSuccesses {
       readonly requireReview: boolean;
       readonly autoMerge: {
         readonly enabled: boolean;
-        readonly roles?: ReadonlyArray<string> | undefined;
+        readonly roles?: ReadonlyArray<string> | null;
         readonly critics?: | ReadonlyArray<{
             readonly id: string;
             readonly sha256: string;
           }>
-        | undefined;
-        readonly into?: string | undefined;
+        | null;
+        readonly into?: string | null;
       };
     };
   };
@@ -9646,13 +9649,13 @@ export interface RpcSuccesses {
         readonly min: number;
         readonly max: number;
       }
-    | undefined;
+    | null;
     readonly serverVersion: string;
     readonly capabilities: ReadonlyArray<string>;
-    readonly envId?: string | undefined;
-    readonly endpoint?: string | undefined;
-    readonly serverNonce?: string | undefined;
-    readonly proof?: string | undefined;
+    readonly envId?: string | null;
+    readonly endpoint?: string | null;
+    readonly serverNonce?: string | null;
+    readonly proof?: string | null;
   };
   "server.status": {
     readonly version: string;
@@ -9667,14 +9670,14 @@ export interface RpcSuccesses {
           readonly pin: "identity" | "webpki";
         }>;
       }
-    | undefined;
+    | null;
     readonly pid: number;
     readonly listeners: ReadonlyArray<{
       readonly transport: "socket" | "pipe" | "ws" | "wss" | "agentTcp";
       readonly endpoint: string;
-      readonly spki?: string | undefined;
-      readonly mode?: ("selfSigned" | "files") | undefined;
-      readonly source?: ("env" | "settings" | "test") | undefined;
+      readonly spki?: string | null;
+      readonly mode?: ("selfSigned" | "files") | null;
+      readonly source?: ("env" | "settings" | "test") | null;
     }>;
     readonly connections: {
       readonly [key: string]: number;
@@ -9782,7 +9785,7 @@ export interface RpcSuccesses {
         readonly droppedTotal: number;
         readonly unreadable: ReadonlyArray<"managed" | "user" | "project" | "local" | "plugin">;
       }
-    | undefined;
+    | null;
     readonly warnings: ReadonlyArray<{
       readonly code: string;
       readonly message: string;
@@ -9804,20 +9807,20 @@ export interface RpcSuccesses {
   "workspace.list": {
     readonly files: ReadonlyArray<{
       readonly path: string;
-      readonly session?: string | undefined;
+      readonly session?: string | null;
       readonly size: number;
       readonly mtime: number;
       readonly registered: boolean;
-      readonly unknown?: true | undefined;
+      readonly unknown?: true | null;
     }>;
     readonly truncated: boolean;
   };
   "workspace.gc": {
     readonly list: {
       readonly hash: string;
-      readonly count?: number | undefined;
-      readonly bytes?: number | undefined;
-      readonly paths?: ReadonlyArray<string> | undefined;
+      readonly count?: number | null;
+      readonly bytes?: number | null;
+      readonly paths?: ReadonlyArray<string> | null;
     };
     readonly deletedFiles: ReadonlyArray<string>;
     readonly skipped: ReadonlyArray<{
@@ -9826,18 +9829,18 @@ export interface RpcSuccesses {
     }>;
     readonly bytes: number;
     readonly foldersTotal: number;
-    readonly dryRun?: true | undefined;
-    readonly more?: true | undefined;
+    readonly dryRun?: true | null;
+    readonly more?: true | null;
   };
   "workspace.watch": | {
       readonly type: "snapshot";
       readonly files: ReadonlyArray<{
         readonly path: string;
-        readonly session?: string | undefined;
+        readonly session?: string | null;
         readonly size: number;
         readonly mtime: number;
         readonly registered: boolean;
-        readonly unknown?: true | undefined;
+        readonly unknown?: true | null;
       }>;
       readonly truncated: boolean;
     }
@@ -9845,11 +9848,11 @@ export interface RpcSuccesses {
       readonly type: "added" | "changed" | "removed" | "registered";
       readonly file: {
         readonly path: string;
-        readonly session?: string | undefined;
+        readonly session?: string | null;
         readonly size: number;
         readonly mtime: number;
         readonly registered: boolean;
-        readonly unknown?: true | undefined;
+        readonly unknown?: true | null;
       };
     };
 }

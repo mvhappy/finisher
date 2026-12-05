@@ -4,14 +4,15 @@
 /**
  * An error as the wire carries it (src/errors.ts). `code` is open: a newer server or a plugin
  * may send one this build does not know. `details` are `ErrorDetails[code]` for a code it does.
+ * `fix` and `class` are absent, or `null` when the server set them to `undefined`.
  */
 export type WireError = {
   readonly _tag: "FinError";
   readonly code: string;
   readonly message: string;
   readonly details: unknown;
-  readonly fix?: string | undefined;
-  readonly class?: string | undefined;
+  readonly fix?: string | null;
+  readonly class?: string | null;
 };
 
 /** Each code's details, by code, as the wire carries them (an untyped code's are any object). */

@@ -45,8 +45,21 @@ test("a struct: each member read-only, a name that is no identifier quoted", () 
   assert.equal(typeOf(S.Struct({ id: S.String, "x-stored": S.Number })), lines("{", "  readonly id: string;", '  readonly "x-stored": number;', "}"));
 });
 
-test("an optional key is `?`; a key that may also hold undefined says so", () => {
-  assert.equal(typeOf(S.Struct({ a: S.optionalKey(S.String), b: S.optional(S.Number) })), lines("{", "  readonly a?: string;", "  readonly b?: number | undefined;", "}"));
+test("an optional key is `?`; where it may also hold undefined, what the page receives says null", () => {
+  assert.equal(typeOf(S.Struct({ a: S.optionalKey(S.String), b: S.optional(S.Number) })), lines("{", "  readonly a?: string;", "  readonly b?: number | null;", "}"));
+  assert.equal(typeOf(S.Struct({ a: S.NullishOr(S.String), l: S.Array(S.UndefinedOr(S.String)) })), lines("{", "  readonly a: string | null;", "  readonly l: ReadonlyArray<string | null>;", "}"));
+});
+
+test("what the page sends keeps undefined where JSON leaves the key out: an optional member, a record's value", () => {
+  const sent = { sent: true };
+  assert.equal(typeOf(S.Struct({ a: S.optionalKey(S.String), b: S.optional(S.Number) }), "x", sent), lines("{", "  readonly a?: string;", "  readonly b?: number | undefined;", "}"));
+  assert.equal(typeOf(S.Record(S.String, S.UndefinedOr(S.Number)), "x", sent), lines("{", "  readonly [key: string]: number | undefined;", "}"));
+  // Under the optional member, a list's element and a required member are null again.
+  assert.equal(typeOf(S.Struct({ o: S.optional(S.Struct({ r: S.UndefinedOr(S.String), l: S.Array(S.UndefinedOr(S.String)) })) }), "x", sent), lines("{", "  readonly o?: | {", "      readonly r: string | null;", "      readonly l: ReadonlyArray<string | null>;", "    }", "  | undefined;", "}"));
+});
+
+test("a number is `number` whether or not a check holds it finite (#1246)", () => {
+  assert.equal(typeOf(S.Struct({ a: S.Number, b: S.Finite, c: S.optionalKey(S.Number.check(S.isGreaterThan(0))) })), lines("{", "  readonly a: number;", "  readonly b: number;", "  readonly c?: number;", "}"));
 });
 
 test("a struct with no members is an empty object", () => {
@@ -119,6 +132,11 @@ test("a value kept as stored is typed by the schema it is checked against, also 
   assert.equal(typeOf(EmptyObject), "Record<string, never>");
 });
 
+test("a kept value is typed as JSON writes it: a member that admits undefined may be missing, an undefined list element is null", () => {
+  const typed = S.Struct({ a: S.optional(S.String), u: S.UndefinedOr(S.Number), l: S.Array(S.UndefinedOr(S.String)) });
+  assert.equal(typeOf(kept(typed)), lines("{", "  readonly a?: string | undefined;", "  readonly u?: number | undefined;", "  readonly l: ReadonlyArray<string | null>;", "}"));
+});
+
 test("a kept value is typed as it is stored: the checked schema's own side, not its encoded one", () => {
   const renamed = S.Struct({ at: S.Number }).pipe(S.encodeKeys({ at: "seenAt" }));
   assert.equal(typeOf(kept(renamed)), lines("{", "  readonly at: number;", "}"));
@@ -137,11 +155,15 @@ test("a stored record is the model type its check names; a plain record, and a s
 
 // --- what is refused, by name and place
 
+test("a type the codec gives a JSON form is written by that form", () => {
+  assert.equal(typeOf(S.Struct({ at: S.Array(S.Date), n: S.BigInt, bytes: S.Uint8Array })), lines("{", "  readonly at: ReadonlyArray<string>;", "  readonly n: string;", "  readonly bytes: string;", "}"));
+  assert.equal(typeOf(S.Union([S.Boolean, S.Symbol])), "string | boolean");
+  assert.equal(typeOf(S.Void), "null");
+});
+
 test("a type with no wire form is refused where it stands", () => {
-  refused(S.Struct({ at: S.Array(S.Date) }), "a declared type with no encoding at fixture.rpc payload.at[]");
-  refused(S.Struct({ n: S.BigInt }), "BigInt at fixture.rpc payload.n");
-  refused(S.Union([S.String, S.Symbol]), "Symbol at fixture.rpc payload|1");
-  refused(S.Void, "Void at fixture.rpc payload");
+  refused(S.Struct({ at: S.Array(S.declare((u) => u instanceof URL)) }), "a declared type with no encoding at fixture.rpc payload.at[]");
+  refused(S.Struct({ v: S.Json }), "a declared type with no encoding at fixture.rpc payload.v");
 });
 
 test("a recursive schema is refused, not followed for ever", () => {
@@ -167,9 +189,9 @@ test("a kept value whose stored side has no wire form is refused too", () => {
 
 class Failed extends S.TaggedError()("Failed", { code: S.String, details: S.Unknown, fix: S.optional(S.String) }) {}
 
-test("the error the RPCs fail with is written once, by its wire side", () => {
+test("the error the RPCs fail with is written once, as the page receives it", () => {
   const file = errorDetailsFile({ codes: [], schemas: {}, error: Failed });
-  assert.ok(file.includes(lines("export type WireError = {", '  readonly _tag: "Failed";', "  readonly code: string;", "  readonly details: unknown;", "  readonly fix?: string | undefined;", "};")), file);
+  assert.ok(file.includes(lines("export type WireError = {", '  readonly _tag: "Failed";', "  readonly code: string;", "  readonly details: unknown;", "  readonly fix?: string | null;", "};")), file);
 });
 
 test("the RPCs' one error is the schema each that can fail names; one that names another is refused by its tag", () => {

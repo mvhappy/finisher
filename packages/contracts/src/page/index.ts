@@ -13,6 +13,11 @@
 //   @finisher/contracts/page/panel           panel URLs and request filters
 // Types and tables under `generated/` are written by scripts/generate-page.mjs (`pnpm regen`).
 // The page validates nothing with these: they are types and data, not schemas.
+// The types say what the wire carries, which is what the transport's JSON codec writes: an answer,
+// a stream element and an error have `null` where the server's value is `undefined`, so an
+// optional member there is absent, `null` or its value; a payload's optional member may be
+// `undefined`, which JSON leaves out. A number is typed `number`, though the codec sends one no
+// check holds finite as the text "NaN", "Infinity" or "-Infinity" when it is not (#1246).
 export type { RpcPayloads, RpcSuccesses, RpcTag } from "./generated/rpc.ts";
 export { HUMAN_ONLY, PRINCIPAL_KINDS, RPC_RULES, RULE_WHO, SCOPES, STREAM_TAGS } from "./generated/rules.ts";
 export type { BranchField, PageRule, PrincipalKind, RuleFacts, RuleWho, Scope } from "./generated/rules.ts";

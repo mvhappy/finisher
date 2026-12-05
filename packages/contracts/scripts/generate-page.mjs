@@ -6,9 +6,11 @@
 //   kinds.ts          the node and approval kinds
 //   client-context.ts `ClientContext` and its limits
 //   error-details.ts  the error an RPC fails with, and each error code's details
-// Types come from the schemas' encoded side (page/emit-type.mjs); a rule's functions and the
-// facts they read come from their source text (page/rule-source.mjs). A construct that cannot be
-// written faithfully stops the run by name: nothing is approximated.
+// Types say what the wire carries, read from the codec the transport encodes with
+// (page/emit-type.mjs): what the page receives has `null` where the server's value is
+// `undefined`; what it sends keeps `undefined` where JSON leaves the key out. A rule's functions
+// and the facts they read come from their source text (page/rule-source.mjs). A construct that
+// cannot be written faithfully stops the run by name: nothing is approximated.
 // `--out <dir>` writes under <dir> instead of the package, for the drift gate
 // (scripts/check-generated-types.mjs). Deterministic; needs no network and no build.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -37,11 +39,14 @@ const answerOf = (rpc) => (RpcSchema.isStreamSchema(rpc.successSchema) ? rpc.suc
 /** rpc.ts: `rpcs` are the contract's RPCs, in its order; `options` are `typeOf`'s. */
 export function rpcFile(rpcs, options) {
   return head(`
-/** Each RPC's payload as the page sends it: the wire (encoded) side of its schema. */
+/** Each RPC's payload as the page sends it. An optional member may be \`undefined\`: JSON leaves the key out. */
 export interface RpcPayloads {
-${members(rpcs.map((rpc) => [rpc._tag, typeOf(rpc.payloadSchema, `${rpc._tag} payload`, options)]))}}
+${members(rpcs.map((rpc) => [rpc._tag, typeOf(rpc.payloadSchema, `${rpc._tag} payload`, { ...options, sent: true })]))}}
 
-/** Each RPC's answer as the page receives it; for a stream, one element. */
+/**
+ * Each RPC's answer as the page receives it; for a stream, one element. Where the server's value
+ * may be \`undefined\` the wire carries \`null\`, so an optional member is absent, null or its value.
+ */
 export interface RpcSuccesses {
 ${members(rpcs.map((rpc) => [rpc._tag, typeOf(answerOf(rpc), `${rpc._tag} success`, options)]))}}
 
@@ -121,7 +126,7 @@ export type ApprovalKind = KnownApprovalKind | (string & {});
 export function clientContextFile({ schema, selectionMax, idMax }) {
   return `${HEADER}
 /** What the person's editor shows when they send a prompt (src/client-context.ts): ids only. */
-export type ClientContext = ${typeOf(schema, "ClientContext")};
+export type ClientContext = ${typeOf(schema, "ClientContext", { sent: true })};
 
 /** The most entries a selection carries, and the longest id. */
 export const CLIENT_SELECTION_MAX = ${text(selectionMax)};
@@ -153,6 +158,7 @@ export function errorDetailsFile({ codes, schemas, error }) {
 /**
  * An error as the wire carries it (src/errors.ts). \`code\` is open: a newer server or a plugin
  * may send one this build does not know. \`details\` are \`ErrorDetails[code]\` for a code it does.
+ * \`fix\` and \`class\` are absent, or \`null\` when the server set them to \`undefined\`.
  */
 export type WireError = ${error === undefined ? "never" : typeOf(error, "the RPCs' error")};
 
