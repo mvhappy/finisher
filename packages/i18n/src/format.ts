@@ -1,11 +1,11 @@
 // The one formatter for first-party and plugin catalogues: ICU messages, formatted while running.
 // A catalogue is data (a plugin's arrives with its contributions), so nothing here is compiled
 // ahead; a message is parsed the first time it is shown and kept.
-import { parse } from "@formatjs/icu-messageformat-parser";
+import { parse, type MessageFormatElement } from "@formatjs/icu-messageformat-parser";
 import { IntlMessageFormat } from "intl-messageformat";
-import { localeOfFile, mergeAreas, PARSE, readCatalogue, type Catalogue } from "./catalogue.ts";
+import { localeNameOfFile, localeOfName, mergeAreas, PARSE, readPluginMessages, readTranslation, type Catalogue } from "./catalogue.ts";
 import { directionOf, type Direction } from "./direction.ts";
-import { canonicalLocale, fallbackChain, isPseudoLocale, PSEUDO_LOCALES, resolveLocale, SOURCE_LOCALE } from "./locale.ts";
+import { canonicalLocale, fallbackChain, formattingLocales, isPseudoLocale, PSEUDO_LOCALES, resolveLocale, sameLanguage, SOURCE_LOCALE } from "./locale.ts";
 import { pseudoLocalize } from "./pseudo.ts";
 
 /** What a message's argument can be given. */
@@ -24,6 +24,27 @@ export interface PluginCatalogue {
   /** The language the plugin was written in: where a key missing from the shown language is taken from. */
   readonly sourceLocale: string;
   readonly locales: Readonly<Record<string, Catalogue>>;
+}
+
+/**
+ * Why something could not be shown as written. In every case the person sees the next language
+ * of the chain, or nothing, and never a key.
+ * - `missing`: the key is in no language of the chain (`locale` is the shown one).
+ * - `syntax`: the message is not ICU.
+ * - `values`: the message could not be formatted with the values given.
+ * - `empty`: the entry has no message (the empty key: none of a plugin's entries could be read).
+ * - `bad-file`: a translation file is not a catalogue.
+ * - `bad-locale`: a translation file's name, or a plugin's locale, is not a language tag (`locale` is that name).
+ * - `duplicate-locale`: a second translation file for a language (`locale` is its name).
+ */
+export type ProblemReason = "missing" | "syntax" | "values" | "empty" | "bad-file" | "bad-locale" | "duplicate-locale";
+
+export interface I18nOptions {
+  /**
+   * Hears of each problem once: the plugin's namespace (null for first-party), the key (empty when
+   * the problem is a whole file's or catalogue's), the locale and the reason.
+   */
+  readonly onProblem?: (namespace: string | null, key: string, locale: string, reason: ProblemReason) => void;
 }
 
 /** What is shown now. A new object whenever the language or a catalogue changes; the same one until then. */
@@ -48,10 +69,13 @@ export interface I18n<M> {
   /** `subscribe` and `getSnapshot` are the pair React's `useSyncExternalStore` takes. */
   subscribe(listener: () => void): () => void;
   getSnapshot(): I18nSnapshot;
-  /** A first-party message in the shown language. */
+  /** A first-party message in the shown language. Empty when no language of the chain can show it. */
   t<K extends keyof M & string>(key: K, ...values: Values<M[K]>): string;
-  /** Adds or replaces a plugin's catalogue under its namespace. */
-  addPluginCatalogue(namespace: string, catalogue: PluginCatalogue): void;
+  /**
+   * Adds or replaces the catalogue of each namespace given, and takes away those given as null.
+   * However many, subscribers hear of one change.
+   */
+  setPluginCatalogues(changes: Readonly<Record<string, PluginCatalogue | null>>): void;
   /**
    * A plugin's message: the shown language, its parents, then the plugin's source language. Empty
    * when the plugin has the key in none of them; the key itself is never shown.
@@ -67,53 +91,102 @@ interface Namespace {
 
 const own = (catalogue: Catalogue | undefined, key: string): string | undefined => (catalogue !== undefined && Object.hasOwn(catalogue, key) ? catalogue[key] : undefined);
 
-export function createI18n<M>(files: CatalogueFiles): I18n<M> {
+export function createI18n<M>(files: CatalogueFiles, { onProblem }: I18nOptions = {}): I18n<M> {
+  /** What has been reported, by namespace: a problem is heard of once, not at every render. */
+  const reported = new Map<string | null, Set<string>>();
+  function problem(namespace: string | null, key: string, locale: string, reason: ProblemReason): void {
+    if (onProblem === undefined) return;
+    const seen = reported.get(namespace) ?? new Set();
+    reported.set(namespace, seen);
+    const id = JSON.stringify([key, locale, reason]);
+    if (seen.has(id)) return;
+    seen.add(id);
+    onProblem(namespace, key, locale, reason);
+  }
+
   const firstParty: Namespace = { sourceLocale: SOURCE_LOCALE, locales: new Map([[SOURCE_LOCALE, mergeAreas(files.source)]]) };
+  // Which languages exist is which files exist. A file that is not a language's is left out and
+  // reported: a stray file must not stop the app from loading.
   const loaders = new Map<string, () => Promise<unknown>>();
-  for (const [path, load] of Object.entries(files.translations)) {
-    const locale = localeOfFile(path);
-    if (locale === SOURCE_LOCALE || loaders.has(locale)) throw new Error(`I18N_DUPLICATE_LOCALE ${locale}: ${path}`);
-    loaders.set(locale, load);
+  for (const path of Object.keys(files.translations).sort()) {
+    const name = localeNameOfFile(path);
+    const locale = localeOfName(name);
+    if (locale === null) problem(null, "", name, "bad-locale");
+    else if (locale === SOURCE_LOCALE || loaders.has(locale)) problem(null, "", name, "duplicate-locale");
+    else loaders.set(locale, files.translations[path] as () => Promise<unknown>);
   }
   const available: readonly string[] = [SOURCE_LOCALE, ...[...loaders.keys()].sort()];
   const plugins = new Map<string, Namespace>();
   const listeners = new Set<() => void>();
-  /** Parsed messages by namespace, catalogue locale, shown locale and key. Emptied when what is shown changes. */
-  const formats = new Map<string, IntlMessageFormat>();
+  /** Parsed messages by namespace (null: first-party), then catalogue locale and key; null for a message that is not ICU. */
+  const formats = new Map<string | null, Map<string, IntlMessageFormat | null>>();
   let snapshot: I18nSnapshot = { locale: SOURCE_LOCALE, direction: directionOf(SOURCE_LOCALE), revision: 0 };
   let asked = 0;
 
   function changed(locale: string): void {
-    formats.clear();
     snapshot = { locale, direction: directionOf(locale), revision: snapshot.revision + 1 };
     for (const listener of [...listeners]) listener();
   }
 
-  function render(id: string, namespace: Namespace | undefined, key: string, values: Readonly<Record<string, MessageValue>> | undefined): string {
-    if (namespace === undefined) return "";
-    const shown = snapshot.locale;
-    const pseudo = isPseudoLocale(shown);
-    const source = namespace.sourceLocale;
-    const chain = pseudo ? [source] : fallbackChain(shown, source);
-    for (const [at, locale] of chain.entries()) {
-      const message = own(namespace.locales.get(locale), key);
-      if (message === undefined) continue;
-      const cacheKey = `${id}\u0000${locale}\u0000${key}`;
+  /** The message of one catalogue, ready to format in the shown language; null when it is not ICU. */
+  function formatOf(id: string | null, key: string, locale: string, message: string): IntlMessageFormat | null {
+    const kept = formats.get(id) ?? new Map<string, IntlMessageFormat | null>();
+    formats.set(id, kept);
+    const cacheKey = `${locale}\u0000${key}`;
+    let format = kept.get(cacheKey);
+    if (format === undefined) {
+      const shown = snapshot.locale;
+      let parsed: MessageFormatElement[] | null = null;
       try {
-        let format = formats.get(cacheKey);
-        if (format === undefined) {
-          // A message found only in the source language is written by that language's rules.
-          const rules = pseudo || (at === chain.length - 1 && chain.length > 1 && !shown.startsWith(source)) ? source : shown;
-          const parsed = parse(message, PARSE);
-          format = new IntlMessageFormat(pseudo ? pseudoLocalize(shown, parsed) : parsed, rules);
-          formats.set(cacheKey, format);
-        }
+        parsed = parse(message, PARSE);
+      } catch {
+        problem(id, key, locale, "syntax");
+      }
+      // A message taken from another language is written by that language's rules; one from a
+      // parent of the shown locale keeps the region's (`pt` shown as `pt-BR`).
+      const rules = isPseudoLocale(shown) || sameLanguage(locale, shown) ? shown : locale;
+      format = parsed === null ? null : new IntlMessageFormat(isPseudoLocale(shown) ? pseudoLocalize(shown, parsed) : parsed, formattingLocales(rules));
+      kept.set(cacheKey, format);
+    }
+    return format;
+  }
+
+  function render(id: string | null, namespace: Namespace | undefined, key: string, values: Readonly<Record<string, MessageValue>> | undefined): string {
+    const shown = snapshot.locale;
+    let found = false;
+    const chain = namespace === undefined ? [] : isPseudoLocale(shown) ? [namespace.sourceLocale] : fallbackChain(shown, namespace.sourceLocale);
+    for (const locale of chain) {
+      const message = own(namespace?.locales.get(locale), key);
+      if (message === undefined) continue;
+      found = true;
+      const format = formatOf(id, key, locale, message);
+      if (format === null) continue;
+      // The one place a failure is expected and caught: the formatter refusing this message with
+      // these values. The next language has the words. Anything thrown elsewhere is a bug, and is not caught.
+      try {
         return String(format.format(values));
       } catch {
-        // A message that does not parse or lacks a value: the next language has the words.
+        problem(id, key, locale, "values");
       }
     }
+    if (!found) problem(id, key, shown, "missing");
     return "";
+  }
+
+  /** A plugin's catalogue as this formatter keeps it: tags canonical, entries that are messages. */
+  function readPlugin(id: string, catalogue: PluginCatalogue): Namespace {
+    const sourceLocale = canonicalLocale(catalogue.sourceLocale);
+    if (sourceLocale === null) problem(id, "", catalogue.sourceLocale, "bad-locale");
+    const locales = new Map<string, Catalogue>();
+    for (const [tag, messages] of Object.entries(catalogue.locales)) {
+      const locale = canonicalLocale(tag);
+      if (locale === null) {
+        problem(id, "", tag, "bad-locale");
+        continue;
+      }
+      locales.set(locale, readPluginMessages(messages, (key) => problem(id, key, locale, "empty")));
+    }
+    return { sourceLocale: sourceLocale ?? SOURCE_LOCALE, locales };
   }
 
   return {
@@ -124,21 +197,34 @@ export function createI18n<M>(files: CatalogueFiles): I18n<M> {
       const locale = first !== null && isPseudoLocale(first) ? first : resolveLocale(preferences, available, SOURCE_LOCALE);
       const mine = ++asked;
       const missing = isPseudoLocale(locale) ? [] : fallbackChain(locale, SOURCE_LOCALE).filter((tag) => loaders.has(tag) && !firstParty.locales.has(tag));
-      const loaded = await Promise.all(missing.map(async (tag) => [tag, readCatalogue(await (loaders.get(tag) as () => Promise<unknown>)(), tag)] as const));
-      for (const [tag, catalogue] of loaded) firstParty.locales.set(tag, catalogue);
+      const loaded = await Promise.all(missing.map(async (tag) => [tag, await (loaders.get(tag) as () => Promise<unknown>)()] as const));
+      for (const [tag, file] of loaded) {
+        // Two calls may have loaded the same file: the first to arrive is kept.
+        if (!firstParty.locales.has(tag)) firstParty.locales.set(tag, readTranslation(file, (key) => problem(null, key, tag, key === "" ? "bad-file" : "empty")));
+      }
       // A later call decides what is shown; this one only kept what it loaded.
-      if (mine === asked && locale !== snapshot.locale) changed(locale);
+      if (mine !== asked || locale === snapshot.locale) return;
+      formats.clear();
+      changed(locale);
     },
     subscribe(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
     getSnapshot: () => snapshot,
-    t: (key, ...values) => render("", firstParty, key, values[0] as Readonly<Record<string, MessageValue>> | undefined),
-    addPluginCatalogue(namespace, catalogue) {
-      plugins.set(namespace, { sourceLocale: catalogue.sourceLocale, locales: new Map(Object.entries(catalogue.locales)) });
-      changed(snapshot.locale);
+    t: (key, ...values) => render(null, firstParty, key, values[0] as Readonly<Record<string, MessageValue>> | undefined),
+    setPluginCatalogues(changes) {
+      const names = Object.keys(changes);
+      for (const id of names) {
+        // Only what this namespace had parsed and reported is forgotten; the others keep theirs.
+        formats.delete(id);
+        reported.delete(id);
+        const catalogue = changes[id];
+        if (catalogue === null || catalogue === undefined) plugins.delete(id);
+        else plugins.set(id, readPlugin(id, catalogue));
+      }
+      if (names.length > 0) changed(snapshot.locale);
     },
-    tPlugin: (namespace, key, values) => render(`plugin ${namespace}`, plugins.get(namespace), key, values),
+    tPlugin: (namespace, key, values) => render(namespace, plugins.get(namespace), key, values),
   };
 }

@@ -1,4 +1,5 @@
 {
   "greeting": { "message": "Xx {name} xx" },
-  "export.title": { "message": "Xxport" }
+  "export.title": { "message": "Xxport" },
+  "clips.count": { "message": "{count, plural, one {# xx} other {# xxs}}" }
 }

@@ -1,4 +1,4 @@
-import { createI18n, type I18n } from "../../src/index.ts";
+import { createI18n, type CatalogueFiles, type I18n, type I18nOptions, type ProblemReason } from "../../src/index.ts";
 
 /** The keys of `test/fixtures/messages/en/*.json` with their arguments. */
 export interface FixtureMessages {
@@ -9,13 +9,27 @@ export interface FixtureMessages {
   "clips.moved": { who: string | number; count: number; kind: string; track: string | number };
 }
 
-/**
- * An i18n over the fixture tree, read as the shipped one is: `en/<area>.json` is the source
- * language, and every other `<locale>.json` in the directory is a translation.
- */
-export function fixtureI18n(): I18n<FixtureMessages> {
-  return createI18n<FixtureMessages>({
+/** The fixture tree as a bundler gives it: `en/<area>.json` is the source language, every other `<locale>.json` a translation. */
+export function fixtureFiles(): CatalogueFiles {
+  return {
     source: import.meta.glob("../fixtures/messages/en/*.json", { eager: true, import: "default" }),
     translations: import.meta.glob("../fixtures/messages/*.json", { import: "default" }),
-  });
+  };
+}
+
+/** An i18n over the fixture tree, read as the shipped one is. `translations` replaces the tree's own. */
+export function fixtureI18n(options: I18nOptions & { translations?: CatalogueFiles["translations"] } = {}): I18n<FixtureMessages> {
+  const { translations, ...rest } = options;
+  const files = fixtureFiles();
+  return createI18n<FixtureMessages>(translations === undefined ? files : { ...files, translations }, rest);
+}
+
+/** A translation file's content from its messages, as its loader gives it. */
+export const translation = (messages: Readonly<Record<string, string>>): Record<string, { message: string }> =>
+  Object.fromEntries(Object.entries(messages).map(([key, message]) => [key, { message }]));
+
+/** Collects what an i18n reports, one row per call: namespace, key, locale, reason. */
+export function problemLog(): { rows: [string | null, string, string, ProblemReason][]; onProblem: NonNullable<I18nOptions["onProblem"]> } {
+  const rows: [string | null, string, string, ProblemReason][] = [];
+  return { rows, onProblem: (...row) => void rows.push(row) };
 }

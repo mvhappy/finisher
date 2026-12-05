@@ -11,11 +11,8 @@ export const PARSE = { ignoreTag: true } as const;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-/**
- * Reads a catalogue file, `{ key: { message, description } }`. The description is for translators,
- * so the source language must carry it (`described`); a translation may leave it out.
- */
-export function readCatalogue(file: unknown, name: string, { described = false } = {}): Catalogue {
+/** What an area file of the source language must be, entry by entry. Throws on the first that is not. */
+function readArea(file: unknown, name: string, { described = false } = {}): Catalogue {
   if (!isRecord(file)) throw new Error(`I18N_BAD_CATALOGUE: ${name} is not an object of entries`);
   const out: Record<string, string> = {};
   for (const [key, entry] of Object.entries(file)) {
@@ -26,12 +23,38 @@ export function readCatalogue(file: unknown, name: string, { described = false }
   return out;
 }
 
+/** The entries of `file` that have a message; `bad` hears the key of each that has none, and the empty key when `file` holds no entries at all. */
+function messagesOf(file: unknown, messageOf: (entry: unknown) => unknown, bad: (key: string) => void): Catalogue {
+  const out: Record<string, string> = {};
+  if (!isRecord(file)) {
+    bad("");
+    return out;
+  }
+  for (const [key, entry] of Object.entries(file)) {
+    const message = messageOf(entry);
+    if (typeof message === "string" && message !== "") out[key] = message;
+    else bad(key);
+  }
+  return out;
+}
+
+/**
+ * Reads a translation file, `{ key: { message } }`, as it arrives while running. It is a
+ * translator's work, not checked by this build: an entry without a message is left out (`bad`
+ * hears its key), so that key alone falls back; a file that is no catalogue is an empty one
+ * (`bad` hears the empty key).
+ */
+export const readTranslation = (file: unknown, bad: (key: string) => void): Catalogue => messagesOf(file, (entry) => (isRecord(entry) ? entry.message : undefined), bad);
+
+/** Reads one language of a plugin's catalogue, `{ key: message }`, by the same rule: it is data from outside. */
+export const readPluginMessages = (messages: unknown, bad: (key: string) => void): Catalogue => messagesOf(messages, (entry) => entry, bad);
+
 /** Merges the source language's area files (file name to content) into one catalogue. A key in two files fails. */
 export function mergeAreas(areas: Readonly<Record<string, unknown>>): Catalogue {
   const out: Record<string, string> = {};
   const from = new Map<string, string>();
   for (const name of Object.keys(areas).sort()) {
-    for (const [key, message] of Object.entries(readCatalogue(areas[name], name, { described: true }))) {
+    for (const [key, message] of Object.entries(readArea(areas[name], name, { described: true }))) {
       const first = from.get(key);
       if (first !== undefined) throw new Error(`I18N_DUPLICATE_KEY "${key}": ${first} and ${name}`);
       from.set(key, name);
@@ -41,11 +64,17 @@ export function mergeAreas(areas: Readonly<Record<string, unknown>>): Catalogue 
   return out;
 }
 
-/** The locale a translation file is for, from its path: `…/messages/pt-BR.json` is `pt-BR`. */
-export function localeOfFile(path: string): string {
-  const locale = canonicalLocale((path.split("/").at(-1) as string).replace(/\.json$/, ""));
-  if (locale === null) throw new Error(`I18N_BAD_LOCALE: ${path} is not named after a language tag`);
-  return locale;
+/** The name a translation file gives its language, from its path: `…/messages/pt-BR.json` is `pt-BR`. */
+export const localeNameOfFile = (path: string): string => path.slice(path.lastIndexOf("/") + 1).replace(/\.json$/, "");
+
+/**
+ * The locale a file name stands for, or null when it is not a language's name. A well-formed tag
+ * is not enough: `readme` is one (a language subtag may be eight letters), but every language
+ * that exists has two or three.
+ */
+export function localeOfName(name: string): string | null {
+  const locale = canonicalLocale(name);
+  return locale !== null && new Intl.Locale(locale).language.length <= 3 ? locale : null;
 }
 
 /** What an argument must be: a number (plural, number), a date (date, time), a select's word, or any text. */
