@@ -1,7 +1,9 @@
 //! The Linux `agent` and `hook` profiles through the launcher (plan 7C Task 5, spec §8.11):
 //! `fin-sandbox-exec` applies the profile and `exec`s `fin-sandbox-probe --none <op>`, which
 //! makes one attempt. A denial passes only on an observed `EACCES`/`EXDEV` (filesystem and
-//! TCP); each denied case is first run unsandboxed as a control, so a missing file never passes.
+//! TCP), or, in a case run with the namespace where the host makes one, on `ENOENT` for a path
+//! the namespace hides; each denied case is first run unsandboxed as a control, so a missing
+//! file never passes.
 //! The launcher also installs the profile's seccomp filter (plan Task 4; its own cases are in
 //! `linux_seccomp.rs`), which answers `listen`, `AF_UNIX` and a hook's UDP here. Every case
 //! runs with the socket namespace off (`FIN_TEST_SANDBOX_NAMESPACES=unavailable`), except the
@@ -19,7 +21,8 @@ use fin_sandbox::launch::LaunchRequest;
 use fin_sandbox::linux::landlock::Abi;
 use fin_sandbox::{AgentInput, FinEndpoint, HookFin, HookInput, Os};
 use linux_support::{
-    Outcome, PROBE, failure, landlock_or_skip, launch_raw, listener, probe, s, tempdir, write,
+    Outcome, PROBE, failure, landlock_or_skip, launch_raw, launcher_namespaces, listener, probe, s,
+    tempdir, write,
 };
 
 /// Landlock alone: the namespace (tested in `namespace_linux.rs`) would answer `ENOENT` for
@@ -710,7 +713,8 @@ fn a_secret_file_inside_the_cli_home_is_carved_out() {
 /// A CLI installed inside its own denied home (#874): Codex's standalone installer puts `codex`
 /// at `~/.codex/packages/standalone/releases/<release>/bin/codex`. Without the CLI home (the
 /// probe, detection's `--version`) that one file is granted, under Landlock alone and with the
-/// namespace: it runs, while its folder, its release's other files and `auth.json` stay denied.
+/// namespace: it runs, while its folder, its release's other files and `auth.json` stay denied
+/// (with the namespace, where the host makes one, the files are not there at all: `ENOENT`).
 #[test]
 fn a_cli_installed_in_its_denied_home_runs_as_one_file() {
     let Some(_) = abi("a_cli_installed_in_its_denied_home_runs_as_one_file") else {
@@ -732,6 +736,9 @@ fn a_cli_installed_in_its_denied_home_runs_as_one_file() {
     i.program = Some(real.clone());
     let req = LaunchRequest::Agent(i.clone());
     let bin = s(&bin);
+    // Where the launcher makes its namespace (CI's sandbox-namespaces job; lane hosts refuse
+    // unprivileged user namespaces and run Landlock alone), the home is hidden.
+    let hides = launcher_namespaces(&[]) == fin_sandbox::Namespaces::Available;
     for env in [&[NS_OFF][..], &[][..]] {
         let run = |v: &[&str]| launched_as(&req, &bin, &op(v), env);
         assert_eq!(
@@ -752,14 +759,17 @@ fn a_cli_installed_in_its_denied_home_runs_as_one_file() {
                 "control {v:?}"
             );
             let got = run(&v);
-            // With the namespace (where the host allows one), a path outside the grant is not
-            // there at all: `ENOENT` after the control saw it is the hidden-path denial (module
-            // docs, `NS_OFF`); where the namespace is unavailable the launcher runs Landlock alone.
-            let hidden = env.is_empty() && got == Outcome::Ran(Some(libc::ENOENT));
-            assert!(
-                got.denied(&o) || hidden,
-                "{env:?} {v:?} was not denied: {got:?}"
-            );
+            // With the namespace a file outside the grant is not there (`ENOENT` after the
+            // control saw it); the placeholder folder it leaves is Landlock's (`EACCES`).
+            if env.is_empty() && hides && v[0] == "read" {
+                assert_eq!(
+                    got,
+                    Outcome::Ran(Some(libc::ENOENT)),
+                    "{env:?} {v:?} was not hidden"
+                );
+            } else {
+                assert!(got.denied(&o), "{env:?} {v:?} was not denied: {got:?}");
+            }
         }
     }
     // The launch must start the program the grant names: another copy is refused.
