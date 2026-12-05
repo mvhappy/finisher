@@ -4,7 +4,8 @@
 //! a malformed strike is a font built with garbage. The `real-*` cases draw the catalog's Noto
 //! Color Emoji from the cache `FIN_FONT_CACHE` (skipped with a notice when it is absent; a
 //! failure under `FIN_REQUIRE_FONTS=1`). Hashes: `golden/emoji.json`, T0 on every architecture
-//! and on wasm32 (plan Decision 25); `FIN_CAPTIONS_BLESS=1` rewrites it (native only).
+//! and on wasm32 (plan Decision 25); `FIN_CAPTIONS_BLESS=1` rewrites it (native only;
+//! under cargo-nextest, bless with `-j 1`: the entries are merged into one file).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

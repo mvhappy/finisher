@@ -23,7 +23,7 @@ import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import type { Environment } from "../src/env/descriptor.ts";
 import { makeFront } from "../src/http/front.ts";
 import { loopbackPolicy } from "../src/http/policy.ts";
-import { serve, StderrLogger } from "../src/main.ts";
+import { serve, StderrLogger } from "../src/server.ts";
 import { confirmed, connectProved, keyOf, NdjsonClient, ok, prove, type ServerInfo } from "./support/ndjson-client.ts";
 
 const CONSOLE: Principal = { kind: "console", id: "console", scopes: [...SCOPES], projects: "*", branches: "*", human: true };

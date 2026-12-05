@@ -1,10 +1,10 @@
-// The model manager in the server (plan 8C Task 13), kept out of `main.ts` and `handlers.ts`:
+// The model manager in the server (plan 8C Task 13), kept out of `server.ts` and `handlers.ts`:
 // the store and the manager open on the first `models.*` call (a server whose plugins name no
 // model never touches `plugins/models/`), then check the ready models against their recorded
 // identities. `analysis.models.autoFetch` is read from `settings.json` when an analysis asks;
 // an unusable file keeps the last good value, or before any fetches nothing unasked. Which
 // plugins' models are registered, and the triggers of Decision 21, are 8C Tasks 15a and 18's.
-// The server makes its one manager in `main.ts` (`ModelsTag`, 8C Task 18): every transport's
+// The server makes its one manager in `server.ts` (`ModelsTag`, 8C Task 18): every transport's
 // `models.*` and `analysis.run`, and the library stages, share it (`models.rm` asks the stages).
 import type { DatabaseSync } from "node:sqlite";
 import type { FinError } from "@finisher/contracts";
@@ -38,7 +38,7 @@ export type LazyModels = (() => ModelManager | undefined) & { readonly close: ()
 /**
  * The server's one manager, made on first use (`undefined`: this server has no control store,
  * or it was closed). `stageOf`: the registered library stage that needs a model (`models.rm`'s
- * `MODEL_IN_USE`). `main.ts` closes it with the server's scope: no fetch starts after.
+ * `MODEL_IN_USE`). `server.ts` closes it with the server's scope: no fetch starts after.
  */
 export function lazyModels({ serverData, db, log, stageOf }: Omit<ModelWiring, "guard" | "slots"> & { readonly stageOf?: (sha256: string) => string | undefined }): LazyModels {
   let manager: ModelManager | undefined;
@@ -76,7 +76,7 @@ const unavailable = (): FinError => finError("SERVER_UNAVAILABLE", "this server 
 export const modelsLive = (w: Omit<ModelWiring, "db">) =>
   Effect.gen(function* () {
     const c = yield* Effect.serviceOption(ControlStoreTag);
-    // The server's own when it has one (`main.ts`); else this transport's (tests).
+    // The server's own when it has one (`server.ts`); else this transport's (tests).
     const manager = Option.getOrUndefined(yield* Effect.serviceOption(ModelsTag)) ?? lazyModels({ ...w, db: Option.getOrUndefined(c)?.db });
     return { rpcs: modelRpcs({ ...w, db: Option.getOrUndefined(c)?.db }, manager), manager };
   });
@@ -106,7 +106,7 @@ export function modelRpcs(w: ModelWiring, shared?: () => ModelManager | undefine
 
 /**
  * The `analysis.*` handlers (8C Task 17) over the server's one `Analyses` service (`makeAnalyses`,
- * opened in `main.ts`), the run half made over it by `runsOf` (`run-wiring.ts`); a server
+ * opened in `server.ts`), the run half made over it by `runsOf` (`run-wiring.ts`); a server
  * without the cache answers `SERVER_UNAVAILABLE`.
  */
 export const analysisRpcsLive = (w: Omit<AnalysisRpcDeps, "analyses" | "runs"> & { readonly runsOf?: (analyses: AnalysesService) => RunHandlers | undefined }) =>

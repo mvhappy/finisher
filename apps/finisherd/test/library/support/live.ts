@@ -1,6 +1,6 @@
-// The library service over a real engine (plan 5D Task 10): `libraryWiring` as `main.ts` uses
+// The library service over a real engine (plan 5D Task 10): `libraryWiring` as `server.ts` uses
 // it, the test-hooks `fin-workers`, real catalog threads and real temp roots (overlays slow or
-// break them). As in `main.ts`, the wiring (and its registry) exists before the engine and the
+// break them). As in `server.ts`, the wiring (and its registry) exists before the engine and the
 // service after it; the rig opens its own control store on the engine's database for that.
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

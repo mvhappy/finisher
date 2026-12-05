@@ -214,7 +214,7 @@ export function advisoriesHold(tables: PluginTables): (row: { readonly id: strin
 
 /**
  * At start, before the job engine recovers and dispatches queued jobs (`pluginWiring`, which
- * `main.ts` builds first; review, codex): the advisories a previous process committed and did not
+ * `server.ts` builds first; review, codex): the advisories a previous process committed and did not
  * apply. No plugin process runs yet, so none is stopped.
  */
 export const applyAdvisoriesAtStart = (d: Omit<AdvisoryDeps, "stopCode">): Effect.Effect<Revoked[], FinError> =>

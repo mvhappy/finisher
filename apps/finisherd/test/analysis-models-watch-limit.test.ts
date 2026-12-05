@@ -15,7 +15,7 @@ import { withChain } from "../src/chain/chain.ts";
 import { Connections } from "../src/connections.ts";
 import type { Audit } from "../src/control/audit.ts";
 import { openControlStore, type ControlStore } from "../src/control/db.ts";
-import { serve, StderrLogger } from "../src/main.ts";
+import { serve, StderrLogger } from "../src/server.ts";
 import "../src/plugins/tables.ts";
 import { LOCAL } from "../src/principal.ts";
 import { connectProved, type Exit as WireExit, type NdjsonClient, type ServerInfo } from "./support/ndjson-client.ts";

@@ -20,6 +20,9 @@ fin-fonts = { path = "../fin-fonts", default-features = false }
 fin-jobs = { path = "../fin-jobs" }
 fin-media = { path = "../fin-media" }
 fin-plugin-api = { path = "../fin-plugin-api" }
+# The `file` profile checks an export's `out/` with the host's own code (`fin-node`'s
+# `plugin_files/out.rs`, included), which opens through fin-shm's rule 1.
+fin-shm = { path = "../fin-shm" }
 # The fake HTTPS API (spec §7.4): a loopback TLS server with a certificate made per run and a
 # client that trusts only it. Both are in the tree already (rcgen through fin-node, rustls
 # through fin-fonts and fin-registry; MIT OR Apache-2.0, rustls also ISC), on `ring` as
@@ -31,6 +34,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The run's private directories (the plugin's temp and `pluginData`).
 tempfile = "3"
+# The fake host reads a fetch's URL as the broker does (`new URL`, WHATWG); already locked
+# (through reqwest and others), MIT OR Apache-2.0.
+url = "2"
 # The M2 scanner's part characters are the host's `[\p{L}\p{N}\p{M}_.@~+-]` exactly (scan.rs); already
 # locked through fin-schema-subset, with the same features.
 regex-automata = { version = "0.4.18", default-features = false, features = ["std", "syntax", "unicode", "meta", "nfa-pikevm", "nfa-backtrack"] }

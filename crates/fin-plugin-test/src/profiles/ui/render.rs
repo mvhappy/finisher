@@ -158,6 +158,7 @@ fn render_surface(
                 context,
                 project: project.to_owned(),
                 branch: "main".to_owned(),
+                args: None,
             },
         },
         submitted,

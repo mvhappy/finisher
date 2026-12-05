@@ -354,7 +354,7 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       // asked only where Finisher's shell is unconfined too.
       const writeChecked = (s.mode === "plan" || unconfined) && WRITE_TOOLS.has(req.tool);
       // Codex's `apply_patch` writes every path of its `changes` (each `path`, each `move_path`).
-      const written = !writeChecked ? undefined : req.tool === "apply_patch" ? patchPaths(req.input) : [PATH_FIELDS.map((k) => field(req.input, k)).find((v) => v !== undefined && v !== null && v !== "")];
+      const written = !writeChecked ? undefined : req.tool === "apply_patch" ? patchPaths(req.input, envOf(d.platform).platform) : [PATH_FIELDS.map((k) => field(req.input, k)).find((v) => v !== undefined && v !== null && v !== "")];
       const named = written !== undefined && written !== null && written.every((w) => w !== undefined && w !== null && w !== "");
       // Both checks in one job, off the event loop (`path-worker.ts`, #288): the guard first, then
       // the write check (never when the guard denies).

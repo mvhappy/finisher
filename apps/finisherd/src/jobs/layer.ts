@@ -65,7 +65,7 @@ export interface JobEngineOptions {
   readonly register?: (kinds: KindRegistry) => void;
   /** The warm workers' held-files check (default: in test-hooks builds; a fake host's tests turn it off). */
   readonly heldFilesCheck?: boolean;
-  /** Told the engine once it is built (tests: the server's own engine, as `main.ts` wires it). */
+  /** Told the engine once it is built (tests: the server's own engine, as `server.ts` wires it). */
   readonly onEngine?: (engine: JobEngine) => void;
 }
 

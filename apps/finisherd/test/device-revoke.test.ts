@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { serve, StderrLogger } from "../src/main.ts";
+import { serve, StderrLogger } from "../src/server.ts";
 import { pairDevice } from "./support/device.ts";
 import { confirmed, connectProved, generationOf, type NdjsonClient, ok, type ServerInfo } from "./support/ndjson-client.ts";
 import { openWs } from "./support/ws-client.ts";

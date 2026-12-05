@@ -14,10 +14,12 @@ use fin_jobs::{
 };
 
 mod lifecycle;
+use fin_plugin_api::Permission;
 use fin_plugin_api::protocol::{
     ANALYZE_KIND, ANALYZE_KIND_VERSION, COMMAND_KIND, COMMAND_KIND_VERSION, CallLimits, CommandRun,
-    HOOK_KIND, HOOK_KIND_VERSION, HandleAccess, HandleInfo, HandleKind, HookRun, MAX_MESSAGE_BYTES,
-    PluginContext, PluginHookRequest, PluginRefFull, UI_KIND, UI_KIND_VERSION, UiRender,
+    FILE_KIND, FILE_KIND_VERSION, HOOK_KIND, HOOK_KIND_VERSION, HandleAccess, HandleInfo,
+    HandleKind, HookRun, MAX_MESSAGE_BYTES, PluginContext, PluginHookRequest, PluginRefFull,
+    UI_KIND, UI_KIND_VERSION, UiRender,
 };
 use fin_plugin_api::schema_subset::CompiledArgs;
 use serde_json::{Value, json};
@@ -84,6 +86,9 @@ pub enum JobBody<'a> {
     Analyze { run: Value },
     /// A warm `plugin.ui` v1 job rendering the surface [`Job::command`] names (8K Tasks 8 & 13).
     UiRender { render: UiRender },
+    /// A cold `plugin.file` v1 job of the file command [`Job::command`] names: a `FileRun`, with
+    /// `in/` and `out/` as for an analyzer.
+    File { run: Value },
 }
 
 /// One command or hook job to run.
@@ -111,6 +116,20 @@ pub struct FakeHost<'a> {
     /// Every command `start` sent: (command, args).
     pub sent: Vec<(String, Value)>,
     next_job: u64,
+}
+
+/// `g` without its egress: a `net` grant with no origin, a `secrets` grant with no name.
+fn without_egress(g: &Permission) -> Permission {
+    match g {
+        Permission::Net { .. } => Permission::Net {
+            origins: Vec::new(),
+        },
+        Permission::Secrets { mode, .. } => Permission::Secrets {
+            names: Vec::new(),
+            mode: *mode,
+        },
+        other => other.clone(),
+    }
 }
 
 fn ms(d: Duration) -> u64 {
@@ -143,7 +162,13 @@ impl<'a> FakeHost<'a> {
                 id: m.id.clone(),
                 version: m.version.clone(),
             },
-            grants: m.permissions.clone(),
+            // A file command's import or export holds the grants the host gives it: every
+            // origin and secret name stripped (`fileGrants`, plan 8L Decision 3).
+            grants: if self.calls.no_egress {
+                m.permissions.iter().map(without_egress).collect()
+            } else {
+                m.permissions.clone()
+            },
             // Handles, not paths (arch D46); a cold job's `in`/`out` with [`RunDirs::job`]. The
             // roots reach the process in its environment (plan Task 7 part B).
             handles: self.handles(),
@@ -234,6 +259,7 @@ impl<'a> FakeHost<'a> {
                 let params = serde_json::to_value(render).expect("a ui render serialises");
                 (UI_KIND, UI_KIND_VERSION, params)
             }
+            JobBody::File { run } => (FILE_KIND, FILE_KIND_VERSION, run.clone()),
         };
         let timeout_s = u16::try_from(job.timeout.as_secs()).unwrap_or(u16::MAX);
         let start = Start {
@@ -258,7 +284,7 @@ impl<'a> FakeHost<'a> {
             diagnostics: false,
         };
         let mut msg = PluginStart::project(&start).expect("a start without files projects");
-        if matches!(job.body, JobBody::Analyze { .. }) {
+        if matches!(job.body, JobBody::Analyze { .. } | JobBody::File { .. }) {
             // As `cold.ts` grants them: the whole `in/` to read, the whole `out/` to write.
             let dir = |handle: &str, mode| PluginFile {
                 name: format!("{handle}/"),
@@ -307,14 +333,18 @@ impl<'a> FakeHost<'a> {
         let answer = self.calls.answer(method, params);
         let code = answer.reply.as_ref().err().map(|e| e.code.clone());
         self.record(job, method, code, after_cancel);
-        if let (Some((check, message)), Err(e)) = (&answer.violation, &answer.reply) {
+        if let (Some(v), Err(e)) = (&answer.violation, &answer.reply) {
+            let (code, details) = v
+                .finding
+                .clone()
+                .unwrap_or_else(|| (e.code.clone(), e.details.clone()));
             self.violations.push(report::Finding {
-                check,
-                code: e.code.clone(),
+                check: v.check,
+                code,
                 command: Some(job.command.into()),
                 phase: Some(job.phase),
-                message: message.clone(),
-                details: e.details.clone(),
+                message: v.message.clone(),
+                details,
             });
         }
         let (value, error) = match answer.reply {

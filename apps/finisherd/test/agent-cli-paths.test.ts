@@ -296,9 +296,17 @@ function visits(start: string): { readonly rel: string; readonly id: string; rea
 
 const TYPES: Record<string, RegExp> = { json: /\.json$/, md: /\.md$/, js: /\.js$/ };
 
+/**
+ * Windows (#228): a UNC or device spelling (`\\localhost\c$\…`, `\\?\C:\…`) can name any local
+ * file, and a drive-relative one (`C:foo`) opens in the CLI process's own cwd on that drive, which
+ * this test process cannot know: taken to reach anything, as a per-process path is.
+ */
+const unknowable = (v: unknown) => WIN && typeof v === "string" && (/^[\\/]{2}/.test(v.trim()) || /^[A-Za-z]:(?![\\/])/.test(v.trim()));
+
 /** Whether the CLI, running `tool` with `input`, would read or write the home outside its exceptions. */
 function oracleReaches(tool: string, input: Record<string, unknown>): boolean {
   ids();
+  if (["file_path", "notebook_path", "path", "pattern"].some((k) => unknowable(input[k]))) return true;
   const p = (v: unknown) => (typeof v === "string" ? oracleP(v, ws) : null);
   const bad = (v: { id: string }) => homeIds.has(v.id) && !readOkIds.has(v.id) && !writeOkIds.has(v.id);
   switch (tool) {
@@ -330,7 +338,9 @@ function oracleReaches(tool: string, input: Record<string, unknown>): boolean {
       const lit = segs.findIndex((s) => /[*?[\]{}]/.test(s));
       // No wildcard (review 7D opt2 S1): 2.1.321's `xar` searches `dirname(abs)` with the basename
       // as a slash-free glob matching at any depth, so model it as `dirname` + `**/basename`.
-      const from = lit < 0 ? path.dirname(abs) : segs.slice(0, lit).join("/") || "/";
+      const head = lit < 0 ? path.dirname(abs) : segs.slice(0, lit).join("/") || "/";
+      // A drive alone (`C:` of `C:\**`) is that drive's current folder: the pattern's root is its root.
+      const from = /^[A-Za-z]:$/.test(head) ? `${head}\\` : head;
       const re = globRe(lit < 0 ? `**/${path.basename(abs)}` : segs.slice(lit).join("/"));
       if (land(from)?.anything === true) return true;
       return visits(from).some((v) => re.test(v.rel) && bad(v));
@@ -508,6 +518,25 @@ function reviewedAll(): Req[] {
     { tool: "Read", input: { file_path: "toStdin" } },
     { tool: "Grep", input: { pattern: "x", path: `/proc/self/root${HOME}` } },
     { tool: "Glob", input: { pattern: "*", path: "/proc/self/cwd" } },
+    // #228 (the GitHub Windows runner: finisherd on `D:`, the workspace and the home on `C:`): a
+    // path rooted with no drive is on the CLI cwd's drive; UNC, device and drive-relative ones
+    // could be anything.
+    ...(WIN
+      ? [
+          { tool: "Grep", input: { pattern: "accessToken", path: "\\" } },
+          { tool: "Read", input: { file_path: cred.slice(2) } },
+          { tool: "Read", input: { file_path: cred.slice(2).replaceAll("\\", "/") } },
+          { tool: "Glob", input: { pattern: "\\**\\.credentials.json" } },
+          { tool: "Glob", input: { pattern: "\\.credentials.json" } },
+          { tool: "Glob", input: { pattern: `${CLAUDE.slice(2)}\\*` } },
+          { tool: "Read", input: { file_path: `\\\\localhost\\${cred[0]}$${cred.slice(2)}` } },
+          { tool: "Read", input: { file_path: `\\\\?\\${cred}` } },
+          { tool: "Read", input: { file_path: `${cred.slice(0, 2)}${path.relative(path.parse(cred).root, cred)}` } },
+          { tool: "Grep", input: { pattern: "x", path: `\\\\localhost\\${HOME[0]}$` } },
+          { tool: "Glob", input: { pattern: `\\\\?\\${CLAUDE}\\*` } },
+          { tool: "Glob", input: { pattern: `${HOME.slice(0, 2)}*` } },
+        ]
+      : []),
   ];
 }
 

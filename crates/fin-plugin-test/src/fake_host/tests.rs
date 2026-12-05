@@ -130,6 +130,7 @@ pub(super) fn ui_job(
                 context: Map::new(),
                 project: snap.project.id.clone(),
                 branch: "main".into(),
+                args: None,
             },
         },
         submitted,

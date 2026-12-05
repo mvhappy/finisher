@@ -12,7 +12,9 @@ import type { AgentCore } from "../../src/agent/core.ts";
 import type { AgentRuntimeParts, AgentServeOptions } from "../../src/agent/wiring.ts";
 import type { JobEngine } from "../../src/jobs/api.ts";
 import type { JobEngineOptions } from "../../src/jobs/layer.ts";
-import { serve, StderrLogger } from "../../src/main.ts";
+import { quiesce } from "../../src/agent/exit-guard.ts";
+import { resetPathWorker } from "../../src/agent/path-worker.ts";
+import { serve, StderrLogger } from "../../src/server.ts";
 import { useRegistry } from "./agent-open.ts";
 import { connectProved, type Exit, hello, NdjsonClient, ok, type ServerInfo } from "./ndjson-client.ts";
 
@@ -56,11 +58,14 @@ function captureStdout(): () => string {
 export class AgentServer {
   readonly clients: NdjsonClient[] = [];
   /**
-   * `stop()` fails when anything printed to stdout while the server ran, as a spawned server's
-   * does (`startServer`): a server's stdout is not its log. Off by default, since a test of its
-   * own may print; the files that moved from a spawned server to this one turn it on.
+   * `stop()` fails where a spawned server's does (`startServer`): when anything printed to stdout
+   * while the server ran (a server's stdout is not its log), and when its shutdown fails (a
+   * spawned one exits 1). It also closes this process's path worker, as a spawned server's exit
+   * does (`quiesce`), so a thread the server started never outlives it into the next test or the
+   * worker's own exit (the exit guard's SIGKILL). Off by default, since a test of its own may
+   * print; the files that moved from a spawned server to this one turn it on.
    */
-  quietStdout = false;
+  likeSpawned = false;
   #stdout: (() => string) | undefined;
   readonly time = testClock();
   #running: { fiber: Fiber.Fiber<unknown, unknown>; info: ServerInfo; core: AgentCore; agents: AgentRuntimeParts } | undefined;
@@ -72,7 +77,7 @@ export class AgentServer {
   agentOptions: AgentServeOptions;
   /** The job engine's options (7G Task 13: `register` reads the server's kind table). */
   jobOptions: JobEngineOptions | undefined;
-  /** The server's own job engine, as `main.ts` built and wired it (7G Task 13 review). */
+  /** The server's own job engine, as `server.ts` built and wired it (7G Task 13 review). */
   jobEngine: JobEngine | undefined;
 
   constructor(serverData: string, agentOptions: AgentServeOptions = {}) {
@@ -82,7 +87,7 @@ export class AgentServer {
     this.agentOptions = { timers: false, fetch: loopbackFetch, loginPath: async () => undefined, ...agentOptions };
   }
 
-  /** The runtime, admin and adapters `main.ts` built (7A Task 12). */
+  /** The runtime, admin and adapters `server.ts` built (7A Task 12). */
   get agents(): AgentRuntimeParts {
     return this.#running!.agents;
   }
@@ -96,7 +101,7 @@ export class AgentServer {
   }
 
   async start(): Promise<void> {
-    if (this.quietStdout && this.#stdout === undefined) this.#stdout = captureStdout();
+    if (this.likeSpawned && this.#stdout === undefined) this.#stdout = captureStdout();
     let ready!: (i: ServerInfo) => void;
     const info = new Promise<ServerInfo>((r) => (ready = r));
     let core: AgentCore | undefined;
@@ -129,12 +134,25 @@ export class AgentServer {
     for (const c of this.clients.splice(0)) await c.close();
     const starting = this.#starting;
     this.#starting = undefined;
+    // A server that was ready: one still starting is interrupted on purpose, and a failed start
+    // has failed its `start()`.
+    const fiber = this.#running?.fiber;
     if (starting !== undefined) await Effect.runPromise(Fiber.interrupt(starting));
     if (this.#running !== undefined) await Effect.runPromise(Fiber.interrupt(this.#running.fiber));
     this.#running = undefined;
+    const exit = fiber === undefined ? undefined : await Effect.runPromise(Fiber.await(fiber));
+    let closed = true;
+    if (this.likeSpawned) {
+      resetPathWorker();
+      closed = await quiesce();
+    }
     const printed = this.#stdout?.();
     this.#stdout = undefined;
     if (printed) throw new Error(`finisherd wrote to stdout: ${printed}`);
+    if (this.likeSpawned && exit !== undefined && Ended.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
+      throw new Error(`finisherd's shutdown failed: ${Cause.pretty(exit.cause)}`);
+    }
+    if (!closed) throw new Error("finisherd's path threads did not stop");
   }
 
   async local(): Promise<NdjsonClient> {

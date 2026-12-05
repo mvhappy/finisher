@@ -98,3 +98,9 @@ export declare function pluginUiRenderContext(
   project: string,
   branch: string,
 ): Record<string, unknown>;
+
+/**
+ * The ids of `ids` that name nothing in `projectJson` (a branch's canonical project JSON), in
+ * order (8K Task 9, `crates/fin-node/src/plugin_ui.rs`): a reveal's ids resolve only on its branch.
+ */
+export declare function pluginUiMissingIds(projectJson: string, ids: readonly string[]): string[];

@@ -178,7 +178,7 @@ impl Judge<'_> {
     }
 
     /// Why the host would refuse a returned transaction, if it would.
-    fn tx_problem(
+    pub(super) fn tx_problem(
         &self,
         command: &str,
         writes: bool,

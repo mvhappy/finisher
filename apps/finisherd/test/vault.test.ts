@@ -15,7 +15,7 @@ import { serverStatus } from "../src/server-admin.ts";
 import { DeviceStore } from "../src/auth/devices.ts";
 import { Audit } from "../src/control/audit.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
-import { serve, StderrLogger } from "../src/main.ts";
+import { serve, StderrLogger } from "../src/server.ts";
 import { identityBox } from "../src/secrets/box.ts";
 import { FileSecretStore } from "../src/secrets/store.ts";
 import { DEK_NAME, vaultBox } from "../src/secrets/vault-box.ts";
