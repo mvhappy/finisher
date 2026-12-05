@@ -214,6 +214,43 @@ test("the desktop app's menus, dialogs and notifications take no literal", () =>
   ]);
 });
 
+const inMain = (...lines) => findings({ "apps/desktop/src/main/menu.ts": `${lines.join("\n")}\n` }).map((line) => line.replace("apps/desktop/src/main/menu.ts:", ""));
+
+test("options built in a constant of the file are read where a dialog, a menu or a notification is given them", () => {
+  assert.deepEqual(
+    inMain(
+      'const options = { type: "warning", message: "Delete it?", detail: "Gone.", buttons: ["Delete"], buttonLabel: "ok" };',
+      "await dialog.showMessageBox(win, options);",
+      'const TITLE = "The server stopped";',
+      "dialog.showErrorBox(TITLE, body);",
+      'const note = { body: "clip.mp4" };',
+      "new Notification(note).show();",
+      'const payload = { message: "Menu built", name: "Main" };',
+      "log.info(payload);",
+    ),
+    [
+      '1: I18N_LITERAL: "Delete it?" in the property message',
+      '1: I18N_LITERAL: "Gone." in the property detail',
+      '1: I18N_LITERAL: "Delete" in the property buttons',
+      '1: I18N_LITERAL: "ok" in the property buttonLabel',
+      '3: I18N_LITERAL: "The server stopped" given to showErrorBox',
+      '5: I18N_LITERAL: "clip.mp4" in the property body',
+    ],
+  );
+});
+
+test("the About panel's words and the app's name are read; another object's setName is not the app's", () => {
+  assert.deepEqual(
+    inMain(
+      'app.setAboutPanelOptions({ applicationName: "Finisher", applicationVersion: "1.2.3", copyright: "All rights reserved", credits: "Made by many" });',
+      'app.setName("Video editor");',
+      'app.setName("Finisher");',
+      'user.setName("Oleh");',
+    ),
+    ['1: I18N_LITERAL: "All rights reserved" in the property copyright', '1: I18N_LITERAL: "Made by many" in the property credits', '2: I18N_LITERAL: "Video editor" given to setName'],
+  );
+});
+
 test("only the source of the client, the desktop app and the design system is read for literals", () => {
   const page = 'export const A = () => <p title="Pair">Pair this device</p>;\n';
   assert.deepEqual(findings({ "apps/client/vite.config.ts": 'export default { title: "Dev server" };\n', "apps/finisherd/src/http/pair.tsx": page, "packages/preview/src/a.tsx": page, "packages/client-core/src/a.tsx": page, "packages/ui/src/components/A.tsx": page, "apps/desktop/src/a.tsx": page }), [

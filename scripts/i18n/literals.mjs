@@ -9,7 +9,8 @@
 //   (`document.title = `, `x.textContent = `);
 // - the desktop app's menu, dialog and notification calls: the text options of Electron's
 //   `Menu.buildFromTemplate`, `new MenuItem`, `dialog.show*` and `new Notification`, and what is
-//   given to `showErrorBox`, `setToolTip` and `setTitle`;
+//   given to `showErrorBox`, `setToolTip`, `setTitle` and `app.setName`; the About panel's
+//   options; and such options or arguments built in a `const` of the same file;
 // - what the browser's own `alert`, `confirm` and `prompt` are given, and what `setAttribute`
 //   gives an attribute that is text.
 // Read by its name and its element: a JSX attribute (the three tiers of i18n/names.mjs).
@@ -19,9 +20,9 @@ import { attributeMode, isDomText, isIntrinsic, nameMode, reads } from "./names.
 import { calleeName, nameOf, textOf, unwrap, walk } from "./source.mjs";
 
 /** Electron's calls that take text options, and the options that are text there and nowhere else. */
-const DESKTOP_METHODS = new Set(["buildFromTemplate", "showMessageBox", "showMessageBoxSync", "showOpenDialog", "showOpenDialogSync", "showSaveDialog", "showSaveDialogSync", "showCertificateTrustDialog"]);
+const DESKTOP_METHODS = new Set(["buildFromTemplate", "showMessageBox", "showMessageBoxSync", "showOpenDialog", "showOpenDialogSync", "showSaveDialog", "showSaveDialogSync", "showCertificateTrustDialog", "setAboutPanelOptions"]);
 const DESKTOP_CLASSES = new Set(["MenuItem", "Notification"]);
-const DESKTOP_TEXT = new Set(["message", "detail", "body", "subtitle", "buttons", "text", "name"]);
+const DESKTOP_TEXT = new Set(["message", "detail", "body", "subtitle", "buttons", "text", "name", "applicationName", "copyright", "credits", "authors"]);
 /** Calls whose own arguments are shown as they are. */
 const SHOWN_ARGUMENTS = new Set(["showErrorBox", "setToolTip", "setTitle"]);
 /** The browser's own dialogs: shown as given when called bare or on the window, not as a method of anything else. */
@@ -37,6 +38,27 @@ function isBrowserDialog(node) {
 }
 
 const isDesktopCall = (node) => (node.type === "NewExpression" ? DESKTOP_CLASSES.has(calleeName(node)) : DESKTOP_METHODS.has(calleeName(node)));
+/** Whether a property of a desktop call's options is text: there every text name is shown as written (a button's label has no options). */
+const isDesktopText = (name) => DESKTOP_TEXT.has(name) || nameMode(name) !== undefined;
+
+/** Whether a call's own arguments are shown as they are. `app.setName` is the app's: another object's `setName` is not. */
+function showsArguments(node, name) {
+  if (node.type === "NewExpression") return name === "Notification";
+  if (SHOWN_ARGUMENTS.has(name)) return true;
+  if (BROWSER_DIALOGS.has(name)) return isBrowserDialog(node);
+  const object = unwrap(unwrap(node.callee).object);
+  return name === "setName" && object?.type === "Identifier" && object.name === "app";
+}
+
+/** What each `const` of the file is given, by its name: where an identifier given to a desktop call is followed. */
+function constantsOf(ast) {
+  const out = new Map();
+  walk(ast, (node, above) => {
+    if (node.type !== "VariableDeclarator" || node.id.type !== "Identifier" || node.init === null || above.at(-1).kind !== "const") return;
+    out.set(node.id.name, [...(out.get(node.id.name) ?? []), node.init]);
+  });
+  return out;
+}
 
 /**
  * The literals a value can be: itself, either branch of a condition, the sides of `+`, a list's
@@ -100,6 +122,13 @@ export function literalFindings(ast) {
     }
   };
 
+  const constants = constantsOf(ast);
+  /** What an argument is: itself, or what the file's constant of that name is given. */
+  const followed = (argument) => {
+    const at = unwrap(argument);
+    return at?.type === "Identifier" ? (constants.get(at.name) ?? []) : [];
+  };
+
   walk(ast, (node, above) => {
     const parent = above.at(-1);
     switch (node.type) {
@@ -121,9 +150,7 @@ export function literalFindings(ast) {
       case "ObjectProperty": {
         const name = nameOf(node.key, node.computed);
         if (name === undefined) break;
-        // In a desktop call every text name is shown as written: a button's label has no options.
-        const desktop = (DESKTOP_TEXT.has(name) || nameMode(name) !== undefined) && above.some(isDesktopCall);
-        const mode = desktop ? "text" : nameMode(name, inComponentProp(above));
+        const mode = isDesktopText(name) && above.some(isDesktopCall) ? "text" : nameMode(name, inComponentProp(above));
         if (mode !== undefined) literal(node.value, mode, `in the property ${name}`);
         break;
       }
@@ -138,10 +165,18 @@ export function literalFindings(ast) {
       case "OptionalCallExpression":
       case "NewExpression": {
         const name = calleeName(node);
-        const isNew = node.type === "NewExpression";
-        if (SHOWN_ARGUMENTS.has(name) || (isNew && name === "Notification") || (!isNew && BROWSER_DIALOGS.has(name) && isBrowserDialog(node))) {
-          for (const argument of node.arguments) literal(argument, "text", `given to ${name}`);
-        } else if (name === "setAttribute" && !isNew && isDomText(textOf(unwrap(node.arguments[0])))) literal(node.arguments[1], "text", "given to setAttribute");
+        if (showsArguments(node, name)) {
+          for (const argument of node.arguments) for (const value of [argument, ...followed(argument)]) literal(value, "text", `given to ${name}`);
+        } else if (name === "setAttribute" && node.type !== "NewExpression" && isDomText(textOf(unwrap(node.arguments[0])))) literal(node.arguments[1], "text", "given to setAttribute");
+        // Options built in a constant of the file before the call.
+        if (isDesktopCall(node)) {
+          for (const options of node.arguments.flatMap(followed)) {
+            walk(options, (inner) => {
+              const key = inner.type === "ObjectProperty" ? nameOf(inner.key, inner.computed) : undefined;
+              if (key !== undefined && isDesktopText(key)) literal(inner.value, "text", `in the property ${key}`);
+            });
+          }
+        }
         break;
       }
     }
