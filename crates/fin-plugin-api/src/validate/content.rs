@@ -9,8 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 
-use super::{ContentChecks, Invalid, MAX_FORMAT_TEMPLATE_BYTES, PackageFiles, ValidateCtx};
-use crate::contribution::{ContributionKind, consumable};
+use super::{
+    ContentChecks, Host, Invalid, MAX_FORMAT_TEMPLATE_BYTES, PackageFiles, ValidateCtx,
+};
+use crate::contribution::ContributionKind;
 use crate::icons::is_host_icon;
 use crate::manifest::{
     CommandAliasState, CommandAudience, CommandInput, MAX_COMMAND_ALIASES, Manifest,
@@ -19,15 +21,24 @@ use crate::manifest::{
 use crate::permission::Permission;
 use crate::protocol::{MAX_COMMAND_TIMEOUT_S, MAX_HOOK_TIMEOUT_S};
 
-fn unsupported(kind: &str, ctx: &ValidateCtx) -> Invalid {
-    Invalid::new(
-        "PLUGIN_CONTRIBUTION_UNSUPPORTED",
-        format!(
-            "host API {} does not consume `{kind}` contributions",
-            ctx.host_api
+/// Without a host ([`super::check_manifest`]) only a key no host built from this code knows.
+fn unsupported(kind: &str, ctx: Option<&ValidateCtx>) -> Invalid {
+    let feature = format!("kind:{kind}");
+    match ctx {
+        Some(ctx) => Invalid::new(
+            "PLUGIN_CONTRIBUTION_UNSUPPORTED",
+            format!(
+                "host API {} does not consume `{kind}` contributions",
+                ctx.host_api
+            ),
+            json!({ "kind": kind, "hostApi": ctx.host_api.to_string(), "feature": feature }),
         ),
-        json!({ "kind": kind, "hostApi": ctx.host_api.to_string(), "feature": format!("kind:{kind}") }),
-    )
+        None => Invalid::new(
+            "PLUGIN_CONTRIBUTION_UNSUPPORTED",
+            format!("`{kind}` is not a contribution kind"),
+            json!({ "kind": kind, "feature": feature }),
+        ),
+    }
 }
 
 /// `[a-z0-9][a-z0-9-]{0,63}`.
@@ -35,13 +46,11 @@ fn style_name_ok(s: &str) -> bool {
     crate::content_ref::is_content_name(s)
 }
 
-pub(super) fn check(
-    m: &Manifest,
-    files: &dyn PackageFiles,
-    ctx: &ValidateCtx,
-    out: &mut Vec<Invalid>,
-) {
-    let eaten = consumable(&ctx.features);
+/// Without a host ([`super::check_manifest`]) the checks that read the package's files or use
+/// the host's content checks are skipped; the others run for every kind contributed.
+pub(super) fn check(m: &Manifest, host: Option<Host>, out: &mut Vec<Invalid>) {
+    let ctx = host.map(|h| h.ctx);
+    let eaten = super::eaten(host);
     for key in m.contributes.unsupported() {
         out.push(unsupported(key, ctx));
     }
@@ -50,31 +59,37 @@ pub(super) fn check(
             out.push(unsupported(kind.key(), ctx));
         }
     }
-    if eaten.contains(&ContributionKind::FontCatalogs) {
-        for (i, c) in m.contributes.font_catalogs.iter().enumerate() {
-            let path = format!("/contributes/fontCatalogs/{i}/file");
-            content(
-                files,
-                &c.file,
-                &path,
-                "fontCatalog",
-                |b| ctx.content_checks.font_catalog(b),
-                out,
-            );
+    if let Some(Host { files, ctx }) = host {
+        if eaten.contains(&ContributionKind::FontCatalogs) {
+            for (i, c) in m.contributes.font_catalogs.iter().enumerate() {
+                let path = format!("/contributes/fontCatalogs/{i}/file");
+                content(
+                    files,
+                    &c.file,
+                    &path,
+                    "fontCatalog",
+                    |b| ctx.content_checks.font_catalog(b),
+                    out,
+                );
+            }
         }
-    }
-    if eaten.contains(&ContributionKind::CaptionStyles) {
-        captions(m, files, ctx.content_checks, out);
+        if eaten.contains(&ContributionKind::CaptionStyles) {
+            captions(m, files, ctx.content_checks, out);
+        }
     }
     if eaten.contains(&ContributionKind::Commands) {
         commands(m, out);
-        super::command_text::check(m, files, out);
+        if let Some(h) = host {
+            super::command_text::check(m, h.files, out);
+        }
     }
     if eaten.contains(&ContributionKind::Hooks) {
         hooks(m, out);
     }
-    if eaten.contains(&ContributionKind::FormatTemplates) {
-        templates(m, files, ctx.content_checks, out);
+    if let Some(h) = host
+        && eaten.contains(&ContributionKind::FormatTemplates)
+    {
+        templates(m, h.files, h.ctx.content_checks, out);
     }
     if eaten.contains(&ContributionKind::FileCommands) {
         super::file_commands::check(m, out);
@@ -82,7 +97,9 @@ pub(super) fn check(
     if eaten.contains(&ContributionKind::Workflows) {
         super::workflows::check(m, out);
     }
-    super::agent_content::check(m, files, &eaten, out);
+    if let Some(h) = host {
+        super::agent_content::check(m, h.files, &eaten, out);
+    }
 }
 
 /// Each format template file: at most [`MAX_FORMAT_TEMPLATE_BYTES`], through the injected

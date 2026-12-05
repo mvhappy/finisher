@@ -314,8 +314,9 @@ function unescapePointerToken(tok) {
 
 /**
  * Resolves a local `$ref` chain (`#/definitions/<token>` or `#/$defs/<token>`, one RFC 6901
- * token, decoded before lookup). Any other reference, or a cycle, resolves to `undefined`, so
- * the walk fails closed.
+ * token). The fragment is a URI fragment (RFC 6901 §6): it is percent-decoded first, then the
+ * token is pointer-decoded before lookup. Any other reference, a malformed escape, or a cycle
+ * resolves to `undefined`, so the walk fails closed.
  */
 export function deref(doc, node) {
   let cur = node;
@@ -323,7 +324,14 @@ export function deref(doc, node) {
   while (cur && typeof cur.$ref === "string") {
     if (seen.has(cur.$ref)) return undefined;
     seen.add(cur.$ref);
-    const m = cur.$ref.match(/^#\/(definitions|\$defs)\/([^/]*)$/);
+    if (!cur.$ref.startsWith("#")) return undefined;
+    let pointer;
+    try {
+      pointer = decodeURIComponent(cur.$ref.slice(1));
+    } catch {
+      return undefined;
+    }
+    const m = pointer.match(/^\/(definitions|\$defs)\/([^/]*)$/);
     if (!m || !isJsonPointer(`/${m[2]}`)) return undefined;
     const table = doc[m[1]];
     const key = unescapePointerToken(m[2]);

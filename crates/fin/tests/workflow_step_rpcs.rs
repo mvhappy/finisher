@@ -7,7 +7,10 @@
 //! optional fields) against a recording fake server answering as the contract does, with a
 //! `fin-config.json` default branch present. It must exit 0 and send the project binding
 //! (`project.open`) only where the step's RPC takes the run's project, then that one RPC, whose
-//! payload is exactly the stated arguments plus what the run supplies (`StepArgs::run`).
+//! payload is exactly the stated arguments plus what the run supplies (`StepArgs::run`). Every
+//! request it sends and every reply the fake gives is decoded by the contract's own codecs
+//! (`support/rpc_contract.mjs`), so a case cannot pass on a payload the server would refuse or
+//! a reply it could never give.
 
 use crate::support;
 
@@ -15,7 +18,7 @@ use fin_plugin_api::workflow::steps::{
     KERNEL_STEP_RPCS, KERNEL_STEPS, kernel_step_arg_problems, kernel_step_args, kernel_step_rpc,
 };
 use serde_json::{Map, Value, json};
-use support::scripted::{Reply, Scripted, basics};
+use support::scripted::{Reply, Scripted, basics, contract_problems};
 
 const PROJECT_ID: &str = "01fakeproject0000000000000";
 /// The default branch `fin-config.json` names: no step may send it or look it up.
@@ -241,24 +244,24 @@ fn cases(cmd: &str) -> Option<Vec<(Vec<&'static str>, Value)>> {
         "models.fetch" => vec![c(&["models", "fetch", "m1"], json!({"models": ["m1"]}))],
         "models.ls" => vec![c(&["models", "ls"], json!({}))],
         "plugin.agents" => vec![c(
-            &["plugin", "agents", "@acme/x", "allow"],
-            json!({"id": "@acme/x", "unasked": true}),
+            &["plugin", "agents", "@acme/tool", "allow"],
+            json!({"id": "@acme/tool", "unasked": true}),
         )],
         "plugin.disable" => vec![c(
-            &["plugin", "disable", "@acme/x"],
-            json!({"id": "@acme/x"}),
+            &["plugin", "disable", "@acme/tool"],
+            json!({"id": "@acme/tool"}),
         )],
         "plugin.enable" => vec![c(
-            &["plugin", "enable", "@acme/x"],
-            json!({"id": "@acme/x"}),
+            &["plugin", "enable", "@acme/tool"],
+            json!({"id": "@acme/tool"}),
         )],
-        "plugin.info" => vec![c(&["plugin", "info", "@acme/x"], json!({"id": "@acme/x"}))],
+        "plugin.info" => vec![c(&["plugin", "info", "@acme/tool"], json!({"id": "@acme/tool"}))],
         "plugin.ls" => vec![c(&["plugin", "ls"], json!({}))],
         "plugin.rm" => vec![
-            c(&["plugin", "rm", "@acme/x"], json!({"id": "@acme/x"})),
+            c(&["plugin", "rm", "@acme/tool"], json!({"id": "@acme/tool"})),
             c(
-                &["plugin", "rm", "@acme/x", "--purge-data"],
-                json!({"id": "@acme/x", "purgeData": true}),
+                &["plugin", "rm", "@acme/tool", "--purge-data"],
+                json!({"id": "@acme/tool", "purgeData": true}),
             ),
         ],
         "plugin.search" => vec![
@@ -277,8 +280,8 @@ fn cases(cmd: &str) -> Option<Vec<(Vec<&'static str>, Value)>> {
             ),
         ],
         "plugin.suggest" => vec![c(
-            &["plugin", "suggest", "@acme/x", "--reason", "fits"],
-            json!({"id": "@acme/x", "reason": "fits"}),
+            &["plugin", "suggest", "@acme/tool", "--reason", "fits"],
+            json!({"id": "@acme/tool", "reason": "fits"}),
         )],
         "project.compact" => vec![c(&["project", "compact"], json!({}))],
         "project.list" => vec![c(&["project", "list"], json!({}))],
@@ -325,8 +328,8 @@ fn cases(cmd: &str) -> Option<Vec<(Vec<&'static str>, Value)>> {
         "review.ls" => vec![
             c(&["review", "ls"], json!({})),
             c(
-                &["review", "ls", "--state", "open", "--kind", "merge"],
-                json!({"state": "open", "kind": "merge"}),
+                &["review", "ls", "--state", "open", "--kind", "mergeConflict"],
+                json!({"state": "open", "kind": "mergeConflict"}),
             ),
         ],
         "review.refresh" => vec![c(&["review", "refresh", "i1"], json!({"itemId": "i1"}))],
@@ -533,7 +536,12 @@ fn reply(rpc: &str) -> Value {
         return json!({});
     };
     let declared = &outputs()["outputs"][*cmd];
-    let out = minimal(declared, &declared["$defs"], 0);
+    let mut out = minimal(declared, &declared["$defs"], 0);
+    // `fin` declares a review item's kind and state as strings; the contract's are enums.
+    if let Some(item) = out.get_mut("review").and_then(Value::as_object_mut) {
+        item.insert("kind".into(), json!("branchReview"));
+        item.insert("state".into(), json!("open"));
+    }
     match rpc {
         // `fin` wraps these answers.
         "project.status" => out["projectStatus"].clone(),
@@ -629,6 +637,7 @@ fn check(fake: &Scripted, cmd: &str, argv: &[&str], args: &Value) -> Vec<String>
 fn every_kernel_step_cli_sends_exactly_its_arguments() {
     let fake = fake();
     let mut problems = Vec::new();
+    let mut exchanges = Vec::new();
     for &cmd in KERNEL_STEPS {
         let set = kernel_step_args(cmd).unwrap_or_else(|| panic!("{cmd}: no argument set"));
         let Some(cases) = cases(cmd) else {
@@ -639,6 +648,7 @@ fn every_kernel_step_cli_sends_exactly_its_arguments() {
         let mut optional = Vec::new();
         for (argv, args) in &cases {
             problems.extend(check(&fake, cmd, argv, args));
+            exchanges.extend(fake.exchanges());
             let mut core: Vec<&str> = Vec::new();
             for k in args.as_object().unwrap().keys() {
                 if set.optional.contains(&k.as_str()) {
@@ -662,7 +672,35 @@ fn every_kernel_step_cli_sends_exactly_its_arguments() {
             }
         }
     }
+    match contract_problems(&exchanges) {
+        Ok(found) => problems.extend(found),
+        Err(why) => support::skip_or_fail(&format!("the contract check cannot run: {why}")),
+    }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// The contract check refuses a request the server would refuse and a reply it could never give:
+/// `review.list` takes the item kinds (`mergeConflict`), not `merge`, and `project.open` always
+/// answers the project's `rev`.
+#[test]
+fn the_contract_check_refuses_what_the_contract_does() {
+    let fake = fake();
+    fake.clear();
+    let ran = fake.run(&["review", "ls", "--kind", "merge"]);
+    assert_eq!(ran.code, 0, "the fake answers anything: {}", ran.stdout);
+    let mut exchanges = fake.exchanges();
+    exchanges.push(json!({
+        "tag": "project.open",
+        "payload": { "dir": "film" },
+        "reply": { "projectId": PROJECT_ID },
+    }));
+    let found = match contract_problems(&exchanges) {
+        Ok(found) => found,
+        Err(why) => return support::skip_or_fail(&format!("the contract check cannot run: {why}")),
+    };
+    assert_eq!(found.len(), 2, "{found:#?}");
+    assert!(found[0].starts_with("review.list request"), "{found:#?}");
+    assert!(found[1].starts_with("project.open reply"), "{found:#?}");
 }
 
 /// The check above sees what the registry cannot: a step's CLI without its branch looks the

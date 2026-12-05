@@ -1124,8 +1124,22 @@ fn unreadable_installed_manifest_fails_closed() {
         "params": { "type": "object", "additionalProperties": false },
         "steps": [{ "run": "project.status", "args": {} }]
     }]);
+    // Manifests that parse but that install refuses on grounds of the manifest alone, on any
+    // host and from any source: `plan_ok`'s manifest below with build metadata in its version,
+    // and one naming a workflow twice.
+    let build_metadata = content("@acme/pack", "1.0.0+local");
+    let wf = json!({
+        "name": "auto-cut",
+        "title": "wf.title",
+        "params": { "type": "object", "additionalProperties": false },
+        "steps": [{ "run": "project.status", "args": {} }]
+    });
+    let mut duplicate_workflow = content("@acme/pack", "1.0.0");
+    duplicate_workflow["contributes"]["workflows"] = json!([wf.clone(), wf]);
     for (label, doc) in [
         ("empty", json!({})),
+        ("buildMetadata", build_metadata),
+        ("duplicateWorkflow", duplicate_workflow),
         ("unsupportedContributesKey", typo_key),
         ("noVersion", no_version),
         ("workflowsNoVersion", wf_no_version),

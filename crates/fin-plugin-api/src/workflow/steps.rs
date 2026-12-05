@@ -6,8 +6,10 @@
 //! ([`RESERVED_STEP_ARGS`]). Nothing the `fin` CLI does client-side can be relied on: no local
 //! config (`fin-config.json`), no default it fills in, no call before or after the RPC
 //! (`branch.list` resolving a default branch, `tx.get` replaying an idempotency key, polling),
-//! no stdin, file or `@file` argument, no client-side verdict on the answer. And a step's payload
-//! means exactly what some invocation of that command's CLI sends.
+//! no stdin, file or `@file` argument, no client-side verdict on the answer. A step's payload
+//! carries only fields its command's CLI can send, in the combinations it sends them; their
+//! values are judged by the RPC's own payload schema, and the server names and rules the step
+//! from that payload as it does any caller's.
 //!
 //! **Criterion (explicit allow-list):** a `fin` registry command is a kernel workflow step iff
 //! its implementation under `crates/fin/src/commands/` sends exactly that one RPC and judges the
@@ -20,9 +22,11 @@
 //! session, `fin-config.json` or `main`; a wait budget; an operation-selecting constant) is
 //! stated; one it sends only with others comes with them. Any other field or combination is
 //! refused (`unknownStepArg`, `stepArgCombination`; `reservedStepArg` for what the run
-//! supplies), so a step cannot reach a payload its CLI never sends (`branch.rename` cannot
-//! archive, `asset.hash` cannot wait on the server's default budget). The check is of fields;
-//! a field's value is the RPC's schema's to judge.
+//! supplies). Where several commands share an RPC, a step admits no field that identifies
+//! another of them (`branch.rename` cannot archive), and `asset.hash` cannot wait on the
+//! server's default budget. The check is of fields, not values: a field's value is the RPC's
+//! schema's to judge, not what the CLI's flags can build (a step may state a `timeoutMs` or a
+//! range bound no flag produces).
 //!
 //! **Errors:** `fin` retries an `ENGINE_BUSY` answer with the identical request
 //! (`crates/fin/src/busy_retry.rs`), and re-sends a history write whose answer was lost once

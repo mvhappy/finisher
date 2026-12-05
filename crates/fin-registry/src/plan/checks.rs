@@ -294,31 +294,20 @@ pub(super) fn workflow_diff(
 }
 
 /// The installed version's workflows by name (canonical JSON). The installed manifest must pass
-/// install's schema stage again: at most `MAX_MANIFEST_BYTES` of UTF-8 without a byte-order mark
-/// that parses into the full [`Manifest`] type (required fields, typed contributions, no
-/// unsupported `contributes` key), with `manifestVersion` 1 and the same plugin id. Anything else is `Err` (unknown), never an empty
-/// set: valid JSON such as `{}` would otherwise read as "no workflows" and let an update that
-/// drops them auto-install. Install's later stages are not re-run: they depend on the host's
-/// features and the source at install time, so a host upgrade would hold every update.
+/// every install check that depends on the manifest alone ([`fin_plugin_api::check_manifest`]:
+/// the byte cap, UTF-8, the full [`Manifest`] type, `manifestVersion` 1, identity, kind,
+/// permissions, contributions, workflows, …), the same code install runs, and name the same
+/// plugin. Anything else is `Err` (unknown), never an empty set: a manifest install refuses,
+/// such as `{}` or a version with build metadata, would otherwise read as "no workflows" and let
+/// an update that drops them auto-install. The checks that need the host, the package's files or
+/// the source are not re-run: a host upgrade would hold every update.
 fn read_installed_workflows(
     manifest_path: &Path,
     id: &PluginId,
 ) -> Result<BTreeMap<String, String>, ()> {
     let bytes = std::fs::read(manifest_path).map_err(|_| ())?;
-    if bytes.len() > fin_plugin_api::validate::MAX_MANIFEST_BYTES {
-        return Err(());
-    }
-    let text = std::str::from_utf8(&bytes).map_err(|_| ())?;
-    if text.starts_with('\u{feff}') {
-        return Err(());
-    }
-    let installed: Manifest = serde_json::from_str(text).map_err(|_| ())?;
-    // A `contributes` key install refuses (`PLUGIN_CONTRIBUTION_UNSUPPORTED`; e.g. a misspelt
-    // `workflow`) may be one carrying workflows: unknown, never "none".
-    if installed.manifest_version != 1
-        || installed.id != *id
-        || !installed.contributes.unsupported().is_empty()
-    {
+    let installed = fin_plugin_api::check_manifest(&bytes).map_err(|_| ())?;
+    if installed.id != *id {
         return Err(());
     }
     Ok(installed

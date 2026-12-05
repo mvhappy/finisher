@@ -674,6 +674,7 @@ fn step_table_matches_registry() {
         ("CxOptAlias", "Schema.optionalKey(Schema.String)"),
         ("CX_NAMES", "{ id: \"assetId\" } as const"),
         ("CX_SPREAD_NAMES", "{ ...CX_NAMES }"),
+        ("CX_TAIL_NAMES", "{ id: \"assetId\", ...elsewhere }"),
     ] {
         cx_defs.insert(name.to_string(), rhs.to_string());
     }
@@ -692,6 +693,14 @@ fn step_table_matches_registry() {
         ("cx.wireNamesConst", "wire(CxBase, {}, CX_NAMES)"),
         ("cx.wireNamesSpread", "wire(CxBase, {}, CX_SPREAD_NAMES)"),
         ("cx.wireNamesOpaque", "wire(CxBase, {}, ELSEWHERE_NAMES)"),
+        // A spread anywhere in the map, even after the entry that matches, may rename again.
+        ("cx.wireNamesTail", "wire(CxBase, {}, CX_TAIL_NAMES)"),
+        (
+            "cx.encodeKeysTail",
+            "Schema.Struct({ id: Schema.String }).pipe(Schema.encodeKeys({ id: \"assetId\", ...elsewhere }))",
+        ),
+        // Later entries win: `id` is renamed to `b`, not `a`.
+        ("cx.wireNamesTwice", "wire(CxBase, {}, { id: \"a\", id: \"b\" })"),
         (
             "cx.encodeKeysConst",
             "Schema.Struct({ id: Schema.String }).pipe(Schema.encodeKeys(CX_NAMES))",
@@ -737,6 +746,12 @@ fn step_table_matches_registry() {
         ("cx.wireNamesSpread", "/assetId"),
         ("cx.wireNamesOpaque", "/id"),
         ("cx.wireNamesOpaque", "/assetId"),
+        ("cx.wireNamesTail", "/id"),
+        ("cx.wireNamesTail", "/assetId"),
+        ("cx.encodeKeysTail", "/id"),
+        ("cx.encodeKeysTail", "/assetId"),
+        ("cx.wireNamesTwice", "/id"),
+        ("cx.wireNamesTwice", "/a"),
         ("cx.encodeKeysConst", "/id"),
         ("cx.spreadLastWins", "/id"),
         ("cx.keyThenSpread", "/id"),
@@ -760,6 +775,7 @@ fn step_table_matches_registry() {
         ("cx.encodeKeysConst", "/assetId"),
         ("cx.spreadThenKey", "/id"),
         ("cx.renamedAway", "/assetId"),
+        ("cx.wireNamesTwice", "/b"),
     ];
     for (method, pointer) in accepted {
         assert!(
@@ -1178,8 +1194,11 @@ enum Unrename {
 }
 
 /// Maps a wire key back to its struct key through names map `names`: an object literal of
-/// `key: "wireName"` entries, or a parsed `const` naming one (`as const` allowed). Anything else
-/// (a spread, a shorthand, a computed value, an unknown identifier) is [`Unrename::Unknown`].
+/// `key: "wireName"` entries, or a parsed `const` naming one (`as const` allowed). The whole map
+/// is read before any key is resolved, a later entry for a key winning as in JavaScript; any
+/// entry it cannot read (a spread, a shorthand, a computed value, an unknown identifier),
+/// wherever it sits, makes every key [`Unrename::Unknown`], as does a wire key two struct keys
+/// map to.
 fn ts_unrename(names: &str, wire_key: &str, defs: &TsDefs, depth: usize) -> Unrename {
     if depth > 16 {
         return Unrename::Unknown;
@@ -1201,7 +1220,7 @@ fn ts_unrename(names: &str, wire_key: &str, defs: &TsDefs, depth: usize) -> Unre
                 .map(str::to_string)
         })
     };
-    let mut renamed_away = false;
+    let mut map = std::collections::BTreeMap::new();
     for entry in split_top_level(body, b',') {
         let entry = entry.trim();
         if entry.is_empty() {
@@ -1221,17 +1240,14 @@ fn ts_unrename(names: &str, wire_key: &str, defs: &TsDefs, depth: usize) -> Unre
         {
             return Unrename::Unknown;
         }
-        if mapped == wire_key {
-            return Unrename::Key(struct_key);
-        }
-        if struct_key == wire_key {
-            renamed_away = true;
-        }
+        map.insert(struct_key, mapped);
     }
-    if renamed_away {
-        Unrename::Absent
-    } else {
-        Unrename::Key(wire_key.to_string())
+    let mut from = map.iter().filter(|(_, mapped)| *mapped == wire_key);
+    match (from.next(), from.next()) {
+        (Some(_), Some(_)) => Unrename::Unknown,
+        (Some((struct_key, _)), None) => Unrename::Key(struct_key.clone()),
+        (None, _) if map.contains_key(wire_key) => Unrename::Absent,
+        (None, _) => Unrename::Key(wire_key.to_string()),
     }
 }
 

@@ -412,6 +412,14 @@ test("schemaPointerIsString decodes $ref tokens (RFC 6901) and fails closed on o
   // A `$defs` reference looks only in `$defs`.
   assert.equal(schemaPointerIsString({ schema: obj("#/$defs/a~0b"), definitions }, "/id"), false);
   assert.equal(schemaPointerIsString({ schema: obj("#/$defs/a~0b"), $defs: definitions }, "/id"), true);
+  // The fragment is percent-decoded before the pointer (RFC 6901 §6): `a%20b` is `a b`.
+  const spaced = { "a b": { type: "number" }, "a%20b": { type: "string" } };
+  assert.equal(schemaPointerIsString({ schema: obj("#/$defs/a%20b"), $defs: spaced }, "/id"), false);
+  assert.equal(schemaPointerIsString({ schema: obj("#/$defs/a%2520b"), $defs: spaced }, "/id"), true);
+  // An escaped `/` is still one token too many; a malformed escape resolves to nothing.
+  const nested = { "foo/bar": { type: "string" }, foo: { type: "object" } };
+  assert.equal(schemaPointerIsString({ schema: obj("#/$defs/foo%2Fbar"), $defs: nested }, "/id"), false);
+  assert.equal(schemaPointerIsString({ schema: obj("#/$defs/a%2"), $defs: spaced }, "/id"), false);
 });
 
 test("extractStepArgs reads forms, optional and run lists, named consts included", () => {

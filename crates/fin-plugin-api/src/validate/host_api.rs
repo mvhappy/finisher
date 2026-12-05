@@ -159,14 +159,22 @@ pub(crate) fn lowest_admitted_below(req: &VersionReq, below: u64) -> Option<Vers
     })
 }
 
-pub(super) fn check(m: &Manifest, files: &dyn PackageFiles, out: &mut Vec<Invalid>) {
-    match &m.requires {
-        None => legacy(m, files, out),
-        Some(list) => requires(m, list, files, out),
+/// Without the package's files ([`super::check_manifest`]) only `requires`' own grammar: what
+/// the manifest uses is derived from its files too, and the legacy rule from this host.
+pub(super) fn check(m: &Manifest, files: Option<&dyn PackageFiles>, out: &mut Vec<Invalid>) {
+    match (&m.requires, files) {
+        (None, Some(files)) => legacy(m, files, out),
+        (None, None) => {}
+        (Some(list), files) => requires(m, list, files, out),
     }
 }
 
-fn requires(m: &Manifest, list: &[FeatureId], files: &dyn PackageFiles, out: &mut Vec<Invalid>) {
+fn requires(
+    m: &Manifest,
+    list: &[FeatureId],
+    files: Option<&dyn PackageFiles>,
+    out: &mut Vec<Invalid>,
+) {
     let mut seen = BTreeSet::new();
     for (i, f) in list.iter().enumerate() {
         let path = format!("/requires/{i}");
@@ -179,6 +187,9 @@ fn requires(m: &Manifest, list: &[FeatureId], files: &dyn PackageFiles, out: &mu
             );
         }
     }
+    let Some(files) = files else {
+        return;
+    };
     let undeclared: Vec<String> = used(m, files)
         .into_iter()
         .filter(|f| !list.contains(f))
