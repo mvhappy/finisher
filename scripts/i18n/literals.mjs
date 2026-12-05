@@ -14,7 +14,8 @@
 // - what the browser's own `alert`, `confirm` and `prompt` are given, and what `setAttribute`
 //   gives an attribute that is text.
 // Read by its name and its element: a JSX attribute (the three tiers of i18n/names.mjs).
-// Not read: the arguments of a call, so a key given to `t` is never a literal; and a product's
+// Not read: text inside `<code>` (a command is not translated; `<kbd>` is read, since key names
+// come from the shortcut formatter); the arguments of a call, so a key given to `t` is never a literal; and a product's
 // own name standing alone, which is written the same in every language.
 import { attributeMode, isDomText, isIntrinsic, nameMode, reads } from "./names.mjs";
 import { calleeName, nameOf, textOf, unwrap, walk } from "./source.mjs";
@@ -96,6 +97,8 @@ function* literalsIn(value, mode, alone = true) {
 
 const shown = (text) => JSON.stringify(text.trim().replace(/\s+/g, " "));
 const isElement = (node) => node?.type === "JSXElement" || node?.type === "JSXFragment";
+/** Whether `node` is a `<code>` element: a command is written the same in every language. */
+const isCode = (node) => node.type === "JSXElement" && node.openingElement.name.type === "JSXIdentifier" && node.openingElement.name.name === "code";
 /** Whether `child` is all its element says: beside it are only elements and what shows nothing. */
 const isOnlyText = (element, child) =>
   element.children.every((c) => c === child || isElement(c) || (c.type === "JSXText" && c.value.trim() === "") || (c.type === "JSXExpressionContainer" && c.expression.type === "JSXEmptyExpression"));
@@ -133,13 +136,13 @@ export function literalFindings(ast) {
     const parent = above.at(-1);
     switch (node.type) {
       case "JSXText": {
-        if (!reads("text", node.value, [node.value], isOnlyText(parent, node))) break;
+        if (above.some(isCode) || !reads("text", node.value, [node.value], isOnlyText(parent, node))) break;
         const lead = node.value.slice(0, node.value.length - node.value.trimStart().length);
         out.push({ at: node.start + lead.length, line: node.loc.start.line + lead.split("\n").length - 1, rule: "I18N_LITERAL", what: `${shown(node.value)} in JSX text` });
         break;
       }
       case "JSXExpressionContainer":
-        if (isElement(parent)) literal(node.expression, "text", "in a JSX expression", isOnlyText(parent, node));
+        if (isElement(parent) && !above.some(isCode)) literal(node.expression, "text", "in a JSX expression", isOnlyText(parent, node));
         break;
       case "JSXAttribute": {
         const name = nameOf(node.name);

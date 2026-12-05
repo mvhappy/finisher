@@ -34,9 +34,13 @@ const USES = [...SHOWN, "packages/client-core/src/"];
 const under = (roots, path) => roots.some((root) => path.startsWith(root));
 
 const AREA = "packages/i18n/messages/en/<area>.json";
-/** What to do instead, by rule, in the order the closing lines are printed. A function is given whether the tree has a ledger. */
+/** What to do instead, by rule, in the order the closing lines are printed: a line, or two. A function is given whether the tree has a ledger. */
 const INSTEAD = {
-  I18N_LITERAL: `a person reads this, so it is a message: add a key with a description to ${AREA}, run \`pnpm regen\`, and show it with t("<key>").`,
+  I18N_LITERAL: [
+    `a person reads this, so it is a message: add a key with a description to ${AREA}, run \`pnpm regen\`, and show it with t("<key>").` +
+      " A number or a unit is an argument of a message, formatted by Intl (formatters(locale)); a format or codec name comes from data, not from a literal in the view; a command goes in <code>.",
+    'if it is not text, say so by its place: one token in a component\'s prop that is not named for text (variant="primary", triggerKey="Enter"), a data-* attribute, or a table of keys under a name that is not text (labelKey).',
+  ],
   I18N_JOINED:
     "word order differs between languages: pass the value to the message as an {argument} (ICU has plural and select; a list is formatters(locale).list)," +
     ' or, when the neighbour is a node such as an icon, give the message an element of its own: <span>{t("<key>")}</span>.',
@@ -97,7 +101,7 @@ export function violations(root) {
   const found = new Set(findings.map((f) => f.rule));
   for (const [rule, instead] of Object.entries(INSTEAD)) {
     const text = typeof instead === "function" ? instead(ledger) : instead;
-    if (found.has(rule) && text !== undefined) out.push(`${rule}: ${text}`);
+    if (found.has(rule) && text !== undefined) for (const line of [text].flat()) out.push(`${rule}: ${line}`);
   }
   return out;
 }

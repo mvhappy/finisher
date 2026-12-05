@@ -267,6 +267,13 @@ test("only the source of the client, the desktop app and the design system is re
 
 // --- escapes
 
+test("escape: a command in <code> is not translated; a key cap in <kbd> is text, and so is an attribute of <code>", () => {
+  assert.deepEqual(inComponent('export const A = ({ name }) => <p><code title="Copy">fin export <b>--to</b> {name} {"clip.mp4"}</code><kbd>Enter</kbd></p>;'), [
+    '1: I18N_LITERAL: "Copy" in the attribute title',
+    '1: I18N_LITERAL: "Enter" in JSX text',
+  ]);
+});
+
 test("escape: a test file may hold any literal", () => {
   const text = 'render(<Button label="Save">Save</Button>);\nexpect(t("no.such.key")).toBe("x");\n';
   assert.deepEqual(findings({ "apps/client/src/a.test.tsx": text, "apps/client/e2e/home.spec.ts": 'const o = { label: "Home" };\n', "packages/ui/test/support/x.tsx": text }), []);
@@ -463,7 +470,9 @@ test("a failing gate names the file, the line and the rule, then says once what 
       'apps/client/src/a.tsx:3: I18N_LITERAL: "Save" in JSX text',
       'apps/client/src/a.tsx:3: I18N_LITERAL: "Now" in the attribute title',
       'apps/client/src/a.tsx:3: I18N_LITERAL: "now" in JSX text',
-      'I18N_LITERAL: a person reads this, so it is a message: add a key with a description to packages/i18n/messages/en/<area>.json, run `pnpm regen`, and show it with t("<key>").',
+      'I18N_LITERAL: a person reads this, so it is a message: add a key with a description to packages/i18n/messages/en/<area>.json, run `pnpm regen`, and show it with t("<key>").' +
+        " A number or a unit is an argument of a message, formatted by Intl (formatters(locale)); a format or codec name comes from data, not from a literal in the view; a command goes in <code>.",
+      'I18N_LITERAL: if it is not text, say so by its place: one token in a component\'s prop that is not named for text (variant="primary", triggerKey="Enter"), a data-* attribute, or a table of keys under a name that is not text (labelKey).',
       "",
     ].join("\n"),
   );
