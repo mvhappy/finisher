@@ -19,9 +19,11 @@ export const ProjectListPayload = Schema.Struct({});
  * `poster` lives ten minutes from when it was first handed out and has no `expiresAt`: listing
  * again answers a URL that works (the same one while more than five minutes of it are left, a
  * new one after), so a client lists again when it regains focus and when a poster fails to load.
- * Listing again never ends a URL before its ten minutes, in this window or another of the same
- * principal. The URLs have a budget of their own: a list never pushes out the caller's other
- * media URLs.
+ * Listing again ends no URL before its ten minutes, in this window or another of the same
+ * principal, while the posters are the same ones. A poster drawn anew between lists has a new
+ * URL, and in a list of 128 posters that can end the oldest URL early: the client lists again
+ * when a poster fails to load. The URLs have a budget of their own: a list never pushes out the
+ * caller's other media URLs.
  */
 export const ProjectListEntry = Schema.Struct({
   projectId: Schema.String,

@@ -273,7 +273,9 @@ export class CapTokens {
    * How many posters one `project.list` answers: half the poster tokens a principal holds at
    * once. A URL is answered again while more than half its life is left and minted anew after
    * (`urlFor`), so a list's URLs and those of the list before it are live together, and the
-   * ones before those have expired: listing again never pushes out a URL that still works.
+   * ones before those have expired: listing again pushes out no URL that still works while the
+   * posters are the same ones. A poster drawn anew between lists has a new URL beside its old
+   * one, and with a full share of posters that can push out the oldest live URL before its time.
    */
   get postersAList(): number {
     return Math.floor(this.#maxPosters / 2);
