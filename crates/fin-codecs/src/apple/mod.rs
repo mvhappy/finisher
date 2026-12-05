@@ -98,19 +98,27 @@ fn av1_gate(mut check: impl FnMut() -> Result<(), Status>) -> Option<bool> {
 }
 
 /// One AV1 session check, counted (`testing`) before it starts: in a VM bounded as the
-/// VideoToolbox gate's is (`gate::bounded`, the same deadline; past it, [`AV1_HUNG`]).
+/// VideoToolbox gate's is (`gate::bounded`, the same deadline; past it, [`AV1_HUNG`]), and a
+/// failed one is a line on stderr, as that gate's is.
 fn av1_check() -> Result<(), Status> {
     #[cfg(feature = "testing")]
     testing::AV1_SESSION_CHECKS.fetch_add(1, Ordering::SeqCst);
     if !gate::in_vm() {
         return av1_session_check();
     }
-    gate::bounded("av1-gate", gate::vm_check_deadline(), av1_session_check).unwrap_or_else(|e| {
-        match e {
-            gate::Unanswered::Hung => Err(AV1_HUNG),
-            gate::Unanswered::Failed(_) => Err(AV1_NO_ANSWER),
+    let start = std::time::Instant::now();
+    match gate::bounded("av1-gate", gate::vm_check_deadline(), av1_session_check) {
+        Ok(Err(status)) => {
+            let ms = start.elapsed().as_millis();
+            eprintln!(
+                "fin-codecs: av1-gate: the VM session check failed after {ms} ms: status {status}"
+            );
+            Err(status)
         }
-    })
+        Ok(result) => result,
+        Err(gate::Unanswered::Hung) => Err(AV1_HUNG),
+        Err(gate::Unanswered::Failed(_)) => Err(AV1_NO_ANSWER),
+    }
 }
 
 /// Makes an AV1 decompression session (dropped at once): the status it failed with, if any.
