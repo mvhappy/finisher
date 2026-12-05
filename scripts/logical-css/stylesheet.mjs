@@ -24,18 +24,18 @@ function declarationFindings(property, value) {
 /** A selector that says a side is meant: `[dir="rtl"]`, `[dir=ltr]`, `:dir(rtl)`. */
 const MEANT = /\[dir\s*=\s*["']?(?:rtl|ltr)["']?\s*\]|:dir\(\s*(?:rtl|ltr)\s*\)/;
 
-/** Where the rules under such a selector are, `[from, to]` each: the stylesheet's escape, the rules nested in one included. */
+/** Where the rules under such a selector are, `[from, to]` each: the stylesheet's escape. A rule's range holds the rules nested in it. */
 function meantRanges(code) {
   const ranges = [];
   const open = [];
   let from = 0;
   for (let i = 0; i < code.length; i++) {
     if (code[i] === "{") {
-      open.push({ at: i, meant: open.at(-1)?.meant === true || MEANT.test(code.slice(from, i)) });
+      open.push({ at: i, meant: MEANT.test(code.slice(from, i)) });
       from = i + 1;
     } else if (code[i] === "}") {
       const rule = open.pop();
-      if (rule?.meant === true && open.at(-1)?.meant !== true) ranges.push([rule.at, i]);
+      if (rule?.meant === true) ranges.push([rule.at, i]);
       from = i + 1;
     } else if (code[i] === ";") from = i + 1;
   }
