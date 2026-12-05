@@ -12,6 +12,7 @@ import { Effect, Exit, Schema } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { AgentApprovals, argsHash, askPlugin, MAX_OPEN_PER_SESSION, type PluginApproval, type PluginCard, pluginCardOf, subjectOf } from "../src/agent/approvals/index.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
+import { costSentence } from "../src/agent/console.ts";
 import { AgentJournal, type JournalSink } from "../src/agent/journal.ts";
 import { AgentStore, type NewSession } from "../src/agent/store.ts";
 import { ASKED_KINDS } from "../src/agent/store-approvals.ts";
@@ -162,6 +163,11 @@ describe("approvals of kind plugin", () => {
     // A publish card (8L) carries no cost.
     const publish = pluginCardOf(paid({ command: "plugin:@acme/pub/upload", rpc: "plugin.file.run", plugin: { id: "@acme/pub", version: "2.0.0" }, entry: "file:upload", args: { target: "t1" }, cost: undefined }), KEY);
     expect(publish.subject).not.toHaveProperty("cost");
+    // The console's approve question names what the call may spend (a plugin card's cost only).
+    expect(costSentence({ kind: "plugin", subject })).toBe(" The call may spend up to 0.50 USD (estimate 0.12 USD, from the catalog).");
+    expect(costSentence({ kind: "plugin", subject: publish.subject })).toBe("");
+    expect(costSentence({ kind: "rule", subject })).toBe("");
+    expect(costSentence({ kind: "plugin", subject: { cost: { ...COST, estimateMicros: 0.5 } } })).toBe("");
   });
 
   test("never_remembered_when_opener_says_so: remember:false offers no scope and refuses an answer with remember (notRememberable); remember:true does not", async () => {

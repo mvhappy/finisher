@@ -31,7 +31,7 @@ export const rememberable = (a: Pick<Approval, "subject">): boolean => {
 /** `INVALID_REQUEST {reason: notRememberable}`: an answer with `remember` on a card no rule could lift. */
 export function notRememberable(a: Pick<Approval, "id"> & { readonly subject?: unknown; readonly kind?: string }): FinError {
   const rpc = (a.subject as { rpc?: unknown } | null | undefined)?.rpc;
-  const why = a.kind === "plugin"
+  const why = a.kind === "plugin" // kind-check: an approval's kind
     ? "its call leaves the machine or spends money, so each one is a person's yes"
     : typeof rpc === "string" && NEVER_REMEMBERED.has(rpc) ? `its grant is the one list it shows (${rpc})` : "the session's shell is unconfined";
   return finError("INVALID_REQUEST", `approval ${a.id} cannot be remembered: no rule could lift it (${why})`, { field: "remember", reason: "notRememberable", approval: a.id }, "answer without remember");

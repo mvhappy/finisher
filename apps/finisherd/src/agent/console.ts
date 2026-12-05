@@ -15,7 +15,7 @@ import { type CommandContext, withConnection } from "../console/commands/context
 import { confirmed, proceed, requireTty, typeName } from "../console/confirm.ts";
 import { all, type Args, has, one, onlyFlags, usage } from "../console/format.ts";
 import { safe } from "../console/safe.ts";
-import { notRememberable } from "./approvals/index.ts";
+import { moneyText, notRememberable } from "./approvals/index.ts";
 import { rememberable, scopeRefused } from "./remember-scopes.ts";
 import { rawOf } from "./tool-call.ts";
 import { rootReach, workspaceReach } from "./workspace-wording.ts";
@@ -209,6 +209,18 @@ export function nodeLine(n: Omit<Node, "session">): string {
 export function answerHint(a: Approval): string {
   const daily = a.kind === "budget" && (a.subject as { kind?: unknown } | null)?.kind === "dailyMoney";
   return daily ? `the server's daily money budget is used up; it clears at 00:00 UTC, then finisherd agent resume ${a.session}` : `finisherd agent approve ${a.id} allow|deny`;
+}
+
+/**
+ * What a `plugin` card's paid call may spend, for the approve question (8G Decision 5): its
+ * subject's `cost`, as the card's own text shows it; "" for any other card or one without a cost.
+ */
+export function costSentence(a: { readonly kind: string; readonly subject?: unknown }): string {
+  if (a.kind !== "plugin") return ""; // kind-check: an approval's kind
+  const c = (a.subject as { cost?: { estimateMicros?: unknown; maxCostMicros?: unknown; currency?: unknown; basis?: unknown } } | null)?.cost;
+  const micros = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+  if (c === undefined || !micros(c.estimateMicros) || !micros(c.maxCostMicros) || typeof c.currency !== "string" || !/^[A-Z]{3}$/.test(c.currency)) return "";
+  return ` The call may spend up to ${moneyText(c.maxCostMicros, c.currency)} (estimate ${moneyText(c.estimateMicros, c.currency)}${typeof c.basis === "string" ? `, from the ${safe(c.basis)}` : ""}).`;
 }
 
 export function itemLine(i: WatchItem): string | undefined {
@@ -430,7 +442,7 @@ async function approve(ctx: CommandContext, rest: ReadonlyArray<string>): Promis
     const what =
       decision === "deny"
         ? `This denies approval ${id} (${found.kind}) of session ${found.session}.`
-        : `This allows approval ${id} (${found.kind}) of session ${found.session}${raise === undefined ? "" : `, raising ${by}`}${found.kind === "budget" ? ", and resumes the session" : ""}.`;
+        : `This allows approval ${id} (${found.kind}) of session ${found.session}${raise === undefined ? "" : `, raising ${by}`}${found.kind === "budget" ? ", and resumes the session" : ""}.${costSentence(found)}`;
     // At project, a portable card's rule is its portable name (#687 P1), what the file gets.
     const named = found.subject as { command?: unknown; portable?: unknown } | null;
     const ruleText = remember === "project" && typeof named?.portable === "string" ? named.portable : (named?.command ?? found.kind);

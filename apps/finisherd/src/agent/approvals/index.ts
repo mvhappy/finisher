@@ -43,7 +43,7 @@ import { answerCard, type Remembered } from "./remember.ts";
 
 export type { AskedKind, GrantKind } from "../store-approvals.ts";
 export { agentAsk, approvalLimit, type Asked, type AskResult, type AskSessions, MAX_OPEN_PER_SERVER, MAX_OPEN_PER_SESSION, RULE_APPROVAL_TTL_MS } from "./ask.ts";
-export { APPROVAL_KEY_FILE, approvalKey, ARGS_DISPLAY_MAX, argsHash, canonicalJson, type CardAsk, cardOf, isDryRun, type PluginCard, pluginCardOf, requestArgs, spellingOf, type Subject, subjectOf } from "./cards.ts";
+export { APPROVAL_KEY_FILE, approvalKey, ARGS_DISPLAY_MAX, argsHash, canonicalJson, type CardAsk, cardOf, isDryRun, moneyText, type PluginCard, pluginCardOf, requestArgs, spellingOf, type Subject, subjectOf } from "./cards.ts";
 export { askPlugin, type PluginApproval, type PluginAskDeps } from "./plugin.ts";
 export { isWorkspaceCard, notRememberable, REMEMBER_SCOPES, type Remembered, rememberable, scopeRefused, scopesOf } from "./remember.ts";
 

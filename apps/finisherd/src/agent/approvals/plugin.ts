@@ -17,7 +17,7 @@
 //   arguments or the cost). An `APPROVAL_LIMIT` is the quotas' (`ask.ts`), audited the same.
 // - **Journal.** The card's answer or expiry is `agent.approval` with `kind: plugin`, written by
 //   the runtime as every card's (`Runtime.approve`).
-import { type FinError, isAgentSession, type Principal } from "@finisher/contracts";
+import { type FinError, isAgentSession, isConsole, isDevice, isLocalCli, type Principal } from "@finisher/contracts";
 import { Effect } from "effect";
 import { approvalPending } from "../../chain/fixes.ts";
 import type { AuditInput } from "../../control/audit.ts";
@@ -27,8 +27,8 @@ import type { AskSessions } from "./ask.ts";
 import { type PluginCard, pluginCardOf } from "./cards.ts";
 import type { AgentApprovals } from "./index.ts";
 
-/** The principals whose own call needs no card: a person's (pl §9.2 step 1). */
-const PEOPLE: ReadonlySet<string> = new Set(["local", "console", "device"]);
+/** Whether `p`'s own call needs no card: a person's, through `fin`, the console or the app (pl §9.2 step 1). */
+const byPerson = (p: Principal): boolean => isLocalCli(p) || isConsole(p) || isDevice(p);
 
 export interface PluginAskDeps {
   readonly approvals: Pick<AgentApprovals, "ask" | "takeGrant" | "restoreGrant">;
@@ -70,7 +70,7 @@ export function askPlugin(d: PluginAskDeps, principal: Principal, card: PluginCa
     return Effect.fail(e);
   };
   return Effect.gen(function* () {
-    if (PEOPLE.has(principal.kind)) return { kind: "person" } as const;
+    if (byPerson(principal)) return { kind: "person" } as const;
     const { subject, hash } = yield* Effect.try({ try: () => pluginCardOf(card, d.key), catch: (e) => e }).pipe(Effect.orDie);
     const s = isAgentSession(principal) ? d.sessions.get(principal.id) : undefined;
     if (s === undefined) return yield* audited(noCard(card));
