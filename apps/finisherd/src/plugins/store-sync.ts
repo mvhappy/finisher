@@ -8,9 +8,12 @@
 // fail closed with `storeMissing` until a person reinstalls, disables or removes it
 // (`plugins/host/hooks.ts`). Any other enabled row is disabled, as before.
 //
-// Runs once, before anything installs. A folder with the row's own version but another hash
-// is left alone (it may be the row's replacement caught half way), as is any folder while its
-// plugin has no row but the store is not ours to judge: only versions no row names go.
+// Runs before anything installs. A folder is kept when a row names it; any other goes (a copy of
+// a row's tree under another name too, as a full-hash copy of an old-style folder): that one
+// folder, checked to hold its identity `(id, version, treeHash)`, never by version nor every
+// folder of the identity (8H Task 8, judge ruling 2), so a folder a row names is never removed.
+// A folder whose tree hash the store could not take (an old-style folder that cannot be read)
+// has no identity to remove by and stays.
 import { Effect } from "effect";
 import { type FinError, HOOK_CLASSES, type HookEvent } from "@finisher/contracts";
 import type { Permission } from "@finisher/core-types";
@@ -30,6 +33,8 @@ export interface StoreProblem {
 interface StoreDir {
   readonly id: string;
   readonly version: string;
+  /** The tree's full hash; `null` when an old-style folder cannot be read. */
+  readonly treeHash: string | null;
   readonly dir: string;
 }
 
@@ -88,9 +93,11 @@ export function reconcileStore(
     const removed: StoreDir[] = [];
     for (const d of dirs) {
       const row = rows.find((r) => r.id === d.id);
-      if (row !== undefined && (row.dir === d.dir || row.version === d.version)) continue;
-      // Removal is by version: a failure leaves the folder for the next start.
-      const done = yield* Effect.option(attempt(() => native.removePlugin(d.id, d.version, false)));
+      if (row !== undefined && row.dir === d.dir) continue;
+      if (d.treeHash === null) continue;
+      // Removal is by identity: a failure leaves the folder for the next start.
+      const hash = d.treeHash;
+      const done = yield* Effect.option(attempt(() => native.removeTree(d.id, d.version, hash, d.dir, false)));
       if (done._tag === "Some") removed.push(d);
     }
     const problems: StoreProblem[] = [];
@@ -106,5 +113,25 @@ export function reconcileStore(
       notices.push(missingNotice(r, kept));
     }
     return { removed, problems, notices };
+  });
+}
+
+/**
+ * `plugin.remove` of an id with no row (8H Task 8 review): the row goes before its tree, so a
+ * removal that failed half way leaves its folders, and with a purge its data; this retry removes
+ * them, each folder by its identity, and succeeds; data it cannot see is `IO_ERROR`, never gone. With nothing left (no folder, and no data or no
+ * purge asked) it fails with `missing`, `PLUGIN_NOT_INSTALLED`.
+ */
+export function removeLeftovers(native: Registry, id: string, purgeData: boolean, missing: FinError): Effect.Effect<undefined, FinError> {
+  return Effect.gen(function* () {
+    const dirs = (yield* attemptJson<StoreDir[]>(() => native.installedDirs())).filter((d) => d.id === id && d.treeHash !== null);
+    const data = purgeData && (yield* attempt(() => native.pluginDataExists(id)));
+    if (dirs.length === 0 && !data) return yield* Effect.fail(missing);
+    for (const d of dirs) {
+      const hash = d.treeHash!;
+      yield* attempt(() => native.removeTree(id, d.version, hash, d.dir, false)).pipe(Effect.catchIf((e) => e.code === "PLUGIN_NOT_INSTALLED", () => Effect.void));
+    }
+    if (data) yield* attempt(() => native.removeTree(id, "", "", "", true));
+    return undefined;
   });
 }

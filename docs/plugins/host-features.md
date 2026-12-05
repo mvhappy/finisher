@@ -697,4 +697,6 @@ Typed but not served yet: a manifest requiring one is refused with `PLUGIN_HOST_
 
 - `kind:slots`: reserved for batch 8H Task 13 (once served: `"requires": ["kind:slots"]`). One slot a plugin declares: its own typed value on a project, timeline, track, item or asset, written only by the plugin (`slot.set`) and read by anyone who can read the project.
 
+- `kind:codecBackends`: reserved for batch 8H Task 31 (once served: `"requires": ["kind:codecBackends"]`). A codec backend: what it decodes, encodes and demuxes, how it ranks among backends that can do the same, and its own licence. Templates ask for capabilities, never backends (media §9.2).
+
 - `kind:ui.panels`: reserved for batch 8K Task 17 (once served: `"requires": ["kind:ui.panels"]`). One panel.

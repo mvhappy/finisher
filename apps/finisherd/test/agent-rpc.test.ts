@@ -43,7 +43,8 @@ beforeEach(() => {
 
 afterEach(async () => {
   await server.stop();
-  rmSync(tmp, { recursive: true, force: true });
+  // On Windows a just-stopped server's closing handles can hold `tmp` briefly (#710).
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
 async function project(local: NdjsonClient, name = "P"): Promise<string> {

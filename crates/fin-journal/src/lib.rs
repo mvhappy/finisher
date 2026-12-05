@@ -434,14 +434,29 @@ impl Journal {
     /// Drains the queue, flushes, fsyncs and stops the writer (waiting at most 5 s for it).
     /// Other clones record nothing afterwards. Blocks until then: call it off the JS thread.
     pub fn close(self) {
-        let Some(h) = self.h else { return };
+        self.close_within(Duration::from_secs(5));
+    }
+
+    /// [`Journal::close`] waiting up to `timeout`; true once the writer has stopped.
+    fn close_within(self, timeout: Duration) -> bool {
+        let Some(h) = self.h else { return true };
         let (ack, rx) = mpsc::sync_channel(1);
-        if h.control(Control::Close(ack)) && rx.recv_timeout(Duration::from_secs(5)).is_ok() {
+        if h.control(Control::Close(ack)) && rx.recv_timeout(timeout).is_ok() {
             let t = h.thread.lock().unwrap_or_else(|e| e.into_inner()).take();
             if let Some(t) = t {
                 let _ = t.join();
             }
+            return true;
         }
+        false
+    }
+
+    /// [`Journal::close`] that waits up to 120 s, not 5 (feature `test-hooks`): a test that
+    /// opens the directory again needs the writer gone first, and a loaded host can take
+    /// longer than 5 s to write and sync. True once the writer has stopped.
+    #[cfg(feature = "test-hooks")]
+    pub fn close_wait(self) -> bool {
+        self.close_within(Duration::from_secs(120))
     }
 
     /// The fault hooks (feature `test-hooks`); `None` when disabled.

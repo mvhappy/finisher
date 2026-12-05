@@ -310,19 +310,23 @@ impl Registry {
         })
     }
 
-    /// Deletes `id` `version` from the store, and its data with `purge_data`.
+    /// Deletes the one store folder `dir` (as `control.db` records it) when it holds the tree
+    /// `tree_hash` (raw, full) of `id` `version`, and nothing else (8H Task 8); the plugin's
+    /// data too with `purge_data`.
     #[napi(catch_unwind, ts_return_type = "Promise<void>")]
-    pub fn remove_plugin<'e>(
+    pub fn remove_tree<'e>(
         &self,
         env: &'e Env,
         id: String,
         version: String,
+        tree_hash: String,
+        dir: String,
         purge_data: bool,
     ) -> Result<Object<'e>> {
         let inner = self.inner.clone();
         on_worker(env, &self.worker, move || {
             let started = Instant::now();
-            let out = remove(&inner, &id, &version, purge_data);
+            let out = remove(&inner, &id, &version, &tree_hash, &dir, purge_data);
             let about = About {
                 id: Some(&id),
                 source: SourceKind::Registry,
@@ -489,6 +493,12 @@ fn resolve(
             custom.yanked = yanked;
             Ok((
                 PlanInput::Registry(Box::new(fin_registry::target::VerifiedTarget {
+                    // Test hooks only: the root of the registry added under the id now.
+                    root_sha256: fin_registry::registry::Registry::added_root(
+                        inner.store.base(),
+                        &registry_id,
+                    )
+                    .unwrap_or_default(),
                     registry_id,
                     archive: archive.into(),
                     length: d.length,
@@ -508,6 +518,8 @@ fn remove(
     inner: &Inner,
     id: &str,
     version: &str,
+    tree_hash: &str,
+    dir: &str,
     purge: bool,
 ) -> std::result::Result<Option<fin_plugin_api::PluginKind>, RegistryError> {
     let not_installed = |reason: &str| {
@@ -518,14 +530,19 @@ fn remove(
         )
     };
     let pid = PluginId::parse(id).map_err(|_| not_installed("id"))?;
-    let v = semver::Version::parse(version).map_err(|_| not_installed("version"))?;
+    // No version (one the store could not read, or a purge of a removed plugin's data): only a
+    // full-hash-named folder, which names its tree by itself, or the data alone.
+    let Ok(v) = semver::Version::parse(version) else {
+        inner.store.remove_folder(&pid, tree_hash, dir, purge)?;
+        return Ok(None);
+    };
     let kind = inner
         .store
         .installed_manifests()
         .into_iter()
         .find(|(_, m)| m.id == pid && m.version == v)
         .map(|(_, m)| m.kind);
-    inner.store.remove(&pid, &v, purge)?;
+    inner.store.remove_tree(&pid, &v, tree_hash, dir, purge)?;
     Ok(kind)
 }
 

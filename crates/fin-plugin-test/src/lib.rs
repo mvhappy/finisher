@@ -10,9 +10,9 @@
 //! the broker, so the plugin never connects itself. It records every call.
 //!
 //! A conformance profile ([`profiles`]) runs a plugin through it and reports findings: the
-//! `command` profile in 8B, the `hook` profile in 7F, the `analyzer` profile in 8C; `provider`,
-//! `codec` and `matte` arrive with their batches (8G, 8H). `fin-plugin test` is its command
-//! line.
+//! `command` profile in 8B, the `hook` profile in 7F, the `analyzer` profile in 8C, the `file`
+//! profile in 8L; `provider`, `codec` and `matte` arrive with their batches (8G, 8H).
+//! `fin-plugin test` is its command line.
 
 pub mod calls;
 pub mod fake_host;
@@ -43,6 +43,10 @@ pub enum Profile {
     /// its artifact with the declared size, reports progress at the kind's cadence and honours
     /// a cancel.
     Analyzer,
+    /// File commands (8L Task 9): every declared import and export runs cold on a sample input
+    /// and the fixture snapshot, answers a result of its direction, and leaves in `out/` exactly
+    /// the files it declares, of the types it declared; an import or export has no egress.
+    File,
     /// Content packs (8J Task 15, fc §7.3): every definition validates with its consumer's check,
     /// names are qualified and collide with nothing reserved, message keys exist and agent-facing
     /// text passes the scrubber.
@@ -55,17 +59,19 @@ impl Profile {
             Profile::Command => "command",
             Profile::Hook => "hook",
             Profile::Analyzer => "analyzer",
+            Profile::File => "file",
             Profile::Content => "content",
         }
     }
 
-    /// `command`, `hook`, `analyzer` or `content`; a later batch's profile is refused with the
-    /// batch it arrives in.
+    /// `command`, `hook`, `analyzer`, `file` or `content`; a later batch's profile is refused with the batch it
+    /// arrives in.
     pub fn parse(name: &str) -> Result<Profile, HarnessError> {
         let later = match name {
             "command" => return Ok(Profile::Command),
             "hook" => return Ok(Profile::Hook),
             "analyzer" => return Ok(Profile::Analyzer),
+            "file" => return Ok(Profile::File),
             "content" => return Ok(Profile::Content),
             "provider" => "8G",
             "codec" | "matte" => "8H",
@@ -73,7 +79,7 @@ impl Profile {
                 return Err(HarnessError::new(
                     "USAGE",
                     format!(
-                        "unknown profile {name:?}; the profiles are: command, hook, analyzer, content"
+                        "unknown profile {name:?}; the profiles are: command, hook, analyzer, file, content"
                     ),
                 ));
             }
@@ -81,7 +87,7 @@ impl Profile {
         Err(HarnessError::new(
             "USAGE",
             format!(
-                "the {name} profile arrives with sub-project {later}; this harness has: command, hook, analyzer, content"
+                "the {name} profile arrives with sub-project {later}; this harness has: command, hook, analyzer, file, content"
             ),
         )
         .with("profile", name)
@@ -168,10 +174,38 @@ pub fn run(opts: &Options) -> Result<Report, HarnessError> {
         Some(path) => fixtures::Snapshot::load(path)?,
         None => fixtures::Snapshot::builtin(),
     };
-    match opts.profile {
+    let mut report = match opts.profile {
         Profile::Command => profiles::command::run(&plugin, &snapshot),
         Profile::Hook => profiles::hook::run(&plugin, &snapshot),
         Profile::Analyzer => profiles::analyzer::run(&plugin, &snapshot),
+        Profile::File => profiles::file::run(&plugin, &snapshot),
         Profile::Content => unreachable!(),
+    }?;
+    // No finding names a path (an error's text may carry one: a spawn error its program's).
+    let mut roots = vec![plugin.dir.display().to_string()];
+    match &plugin.program {
+        plugin::Program::Native { exe } => roots.push(exe.display().to_string()),
+        plugin::Program::Node { node, main } => {
+            roots.push(node.display().to_string());
+            roots.push(main.display().to_string());
+        }
+    }
+    roots.push(std::env::temp_dir().display().to_string());
+    // Longest first, so a root inside another is not left half replaced.
+    roots.sort_by_key(|r| std::cmp::Reverse(r.len()));
+    for f in &mut report.findings {
+        f.message = scan::scrub(&f.message, &roots);
+        scrub_value(&mut f.details, &roots);
+    }
+    Ok(report)
+}
+
+/// Every string in `v` scrubbed ([`scan::scrub`]).
+fn scrub_value(v: &mut serde_json::Value, roots: &[String]) {
+    match v {
+        serde_json::Value::String(s) => *s = scan::scrub(s, roots),
+        serde_json::Value::Array(a) => a.iter_mut().for_each(|v| scrub_value(v, roots)),
+        serde_json::Value::Object(m) => m.values_mut().for_each(|v| scrub_value(v, roots)),
+        _ => {}
     }
 }

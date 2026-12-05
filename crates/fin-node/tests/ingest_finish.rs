@@ -478,10 +478,18 @@ fn remove_placed_takes_back_only_its_own_file() {
     let bytes = media(5000);
     f.upload("s1", &bytes);
     let placed = f.finish("s1", &hash_of(&bytes), TEMP).unwrap();
-    // Another file under the name now: it stays.
+    // Another file under the name now: it stays. It is written beside the placed file and
+    // renamed over it, so the placed file's inode is still in use when the other one is made
+    // (removing first lets the filesystem hand the freed inode straight back: same id).
     let path = f.root.join("sources").join(&placed.name);
-    fs::remove_file(&path).unwrap();
-    fs::write(&path, &bytes).unwrap();
+    let other_path = f.root.join("sources").join("other.part");
+    fs::write(&other_path, &bytes).unwrap();
+    fs::rename(&other_path, &path).unwrap();
+    assert_ne!(
+        folder_id(&File::open(&path).unwrap()).unwrap(),
+        placed.id,
+        "another file is under the name"
+    );
     assert!(!finish::remove_placed(&f.root, f.expect, &placed.name, placed.id).unwrap());
     assert!(path.exists());
     // Its own file: removed.

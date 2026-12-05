@@ -226,6 +226,10 @@ fn present_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Strin
 #[derive(Debug, Clone)]
 pub struct VerifiedTarget {
     pub registry_id: String,
+    /// The pinned root (SHA-256, lowercase hex) of the registry whose TUF metadata verified
+    /// this target (plan 8H Task 27): a copyleft codec plan records it, and is refused when the
+    /// registry now added under `registry_id` has another root.
+    pub root_sha256: String,
     /// The fetched `.finpkg`.
     pub archive: PathBuf,
     /// The signed length and SHA-256 (lowercase hex).

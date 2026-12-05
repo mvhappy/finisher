@@ -46,6 +46,7 @@ fn update_plan(fx: &Fx, old: Value, unasked: Option<bool>, new: Value) -> Instal
         target_sha256: None,
         dir: "store/@acme/tool/x".into(),
         commands: Vec::new(),
+        created: false,
     };
     let t = fx.target(&code(ID, "1.1.0", new), &default_files());
     let req = PlanRequest {

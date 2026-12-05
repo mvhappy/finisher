@@ -3,10 +3,12 @@
 //! connection whose peer process descends from a live agent session's CLI process, whatever key
 //! it proved (`apps/finisherd/src/agent/cli-lineage.ts` walks the parents).
 //!
-//! - [`unix_peer_pid`]: the pid the kernel recorded for the connecting end of an accepted Unix
-//!   socket, at `connect` time: `SO_PEERCRED` on Linux (translated into the caller's PID
-//!   namespace by the kernel), `LOCAL_PEERPID` on macOS. Windows has no Unix socket here: its
-//!   pipe listener reads the client pid itself (`pipe_loop.rs`).
+//! - [`unix_peer_pid`]: the pid the kernel reports for the other end of an accepted Unix socket.
+//!   Linux, `SO_PEERCRED`: the process that connected, recorded at `connect` (translated into the
+//!   caller's PID namespace by the kernel). macOS, `LOCAL_PEERPID`: the last process to use (send,
+//!   receive, poll) that end (`last_pid`), so the connector only until it hands the socket to a
+//!   process that uses it; `LOCAL_PEERTOKEN` follows it the same way. Windows has no Unix socket
+//!   here: its pipe listener reads the client pid itself (`pipe_loop.rs`).
 //! - [`process_info`]: a live process's parent and start time. Linux: `/proc/<pid>/stat` (start
 //!   in clock ticks since boot); macOS: `proc_pidinfo(PROC_PIDTBSDINFO)` (microseconds since the
 //!   epoch); Windows: the parent from a `CreateToolhelp32Snapshot` of the processes, the start
@@ -47,7 +49,8 @@ pub fn unix_peer_pid(fd: i32) -> std::io::Result<u32> {
     positive(cred.pid)
 }
 
-/// The pid of the process that connected the accepted Unix socket `fd`.
+/// The pid of the last process to use (send, receive, poll) the other end of the accepted Unix
+/// socket `fd`: the connector until it hands the socket to a process that uses it (module docs).
 #[cfg(target_os = "macos")]
 pub fn unix_peer_pid(fd: i32) -> std::io::Result<u32> {
     let mut pid: libc::pid_t = 0;

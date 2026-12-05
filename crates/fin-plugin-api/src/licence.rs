@@ -149,3 +149,32 @@ pub fn classify(spdx: &str) -> LicenceClass {
         _ => LicenceClass::Unknown,
     }
 }
+
+/// The class of an SPDX expression's **worst term**, whatever its operators (plan 8H Task 27):
+/// a codec backend is native code a person runs on their media, so a copyleft term anywhere in
+/// its licence (`MIT OR GPL-3.0-only` included) needs the copyleft acknowledgement, never only
+/// the branch a publisher would like read. Text that does not parse (a case variant such as
+/// `gpl-3.0-only`, an empty string, a slash) is `unknown`, or `nonCommercial` when it says so,
+/// as in [`classify`].
+pub fn classify_worst(spdx: &str) -> LicenceClass {
+    let Ok(expr) = Expression::parse_mode(spdx, MODE) else {
+        return if says_non_commercial(spdx) {
+            LicenceClass::NonCommercial
+        } else {
+            LicenceClass::Unknown
+        };
+    };
+    expr.requirements()
+        .map(|r| class_of(&r.req))
+        .reduce(LicenceClass::worse)
+        .unwrap_or(LicenceClass::Unknown)
+}
+
+/// Whether a codec backend licensed `spdx` is held to the copyleft rules (plan 8H Task 27): its
+/// worst term is copyleft, or unknown (an id that cannot be classed could be copyleft).
+pub fn codec_needs_copyleft_rules(spdx: &str) -> bool {
+    matches!(
+        classify_worst(spdx),
+        LicenceClass::Copyleft | LicenceClass::Unknown
+    )
+}

@@ -73,8 +73,19 @@ pub struct LogLine {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Answer {
     pub reply: Result<Value, JobError>,
-    /// `(check, message)`: `permission` or `protocol`.
-    pub violation: Option<(&'static str, String)>,
+    pub violation: Option<Violation>,
+}
+
+/// A call that should not have been made, as the profile records it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Violation {
+    /// `permission` or `protocol`.
+    pub check: &'static str,
+    pub message: String,
+    /// The finding's code and details, when they are not the answer's: a refusal the real
+    /// broker answers by another rule (`net.read` in a file command: no body is held), which
+    /// the profile names by its own.
+    pub finding: Option<(String, Value)>,
 }
 
 impl Answer {
@@ -95,7 +106,11 @@ impl Answer {
     fn violation(e: JobError, check: &'static str, message: String) -> Answer {
         Answer {
             reply: Err(e),
-            violation: Some((check, message)),
+            violation: Some(Violation {
+                check,
+                message,
+                finding: None,
+            }),
         }
     }
 }
@@ -117,6 +132,9 @@ pub struct Calls {
     pub logs: Vec<LogLine>,
     /// The running analyzer job's input (`media.pcm`); none for a warm job.
     pub media: Option<Media>,
+    /// The running job has no egress (a file command's `import` or `export`, plan 8L Decision
+    /// 3): `net.fetch` and `net.read` are `EGRESS_DENIED`, whatever the plugin holds.
+    pub no_egress: bool,
 }
 
 impl Calls {
@@ -130,6 +148,7 @@ impl Calls {
             job: (String::new(), ""),
             logs: Vec::new(),
             media: None,
+            no_egress: false,
         }
     }
 
@@ -151,6 +170,7 @@ impl Calls {
     pub fn end_job(&mut self) {
         self.bodies.clear();
         self.media = None;
+        self.no_egress = false;
     }
 
     fn origins(&self) -> Vec<&str> {
@@ -237,6 +257,9 @@ impl Calls {
                 "permission",
                 format!("called {method} without declaring {perm}"),
             );
+        }
+        if self.no_egress && matches!(m, HostMethod::NetFetch | HostMethod::NetRead) {
+            return net::no_egress(m, method, &params);
         }
         // The params decoded by their type above, so these conversions hold.
         match m {
@@ -415,6 +438,9 @@ pub struct Target {
     pub path: String,
 }
 
+/// `url` as the broker reads it (`egress.ts` `fetchAll`: `new URL`, WHATWG; #942 review round 3):
+/// no URL at all is `INVALID_REQUEST {reason: url}`, another scheme `EGRESS_NOT_HTTPS {scheme}`,
+/// a user or password `INVALID_REQUEST {reason: userinfo}`; else its origin, host and path.
 pub fn parse_https(url: &str) -> Result<Target, JobError> {
     let invalid = |reason: &str| {
         err(
@@ -423,88 +449,33 @@ pub fn parse_https(url: &str) -> Result<Target, JobError> {
             json!({ "method": "net.fetch", "reason": reason }),
         )
     };
-    let Some((scheme, rest)) = url.split_once("://") else {
+    let Ok(u) = url::Url::parse(url) else {
         return Err(invalid("url"));
     };
-    let scheme = clip(&scheme.to_ascii_lowercase());
-    if scheme != "https" {
+    if u.scheme() != "https" {
+        let scheme = clip(u.scheme());
         return Err(err(
             "EGRESS_NOT_HTTPS",
             format!("plugins reach the network over HTTPS only, not {scheme}:"),
             json!({ "scheme": scheme }),
         ));
     }
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let (authority, tail) = rest.split_at(end);
-    if authority.contains('@') {
+    if !u.username().is_empty() || u.password().is_some() {
         return Err(invalid("userinfo"));
     }
-    let (host, port) = match authority.rsplit_once(':') {
-        Some((h, p)) if !h.ends_with(']') || authority.starts_with('[') => {
-            let port: u16 = p.parse().map_err(|_| invalid("port"))?;
-            (h.to_ascii_lowercase(), Some(port))
-        }
-        _ => (authority.to_ascii_lowercase(), None),
-    };
-    if host.is_empty() {
+    let Some(host) = u.host_str().filter(|h| !h.is_empty()) else {
         return Err(invalid("host"));
-    }
-    let origin = match port {
-        Some(p) if p != 443 => format!("https://{host}:{p}"),
-        _ => format!("https://{host}"),
     };
-    let tail = tail.split('#').next().unwrap_or("");
-    let path = if tail.starts_with('/') {
-        tail.to_owned()
-    } else {
-        format!("/{tail}")
+    let path = match u.query() {
+        Some(q) => format!("{}?{q}", u.path()),
+        None => u.path().to_owned(),
     };
-    Ok(Target { origin, host, path })
+    Ok(Target {
+        origin: u.origin().ascii_serialization(),
+        host: host.to_owned(),
+        path,
+    })
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn echoed_text_is_clipped_and_headers_refused() {
-        let long = "m".repeat(5000);
-        let mut calls = Calls::new(Vec::new(), Snapshot::builtin(), None);
-        let a = calls.answer(&long, &json!({}));
-        let e = a.reply.unwrap_err();
-        assert!(e.message.len() < 400 && e.details["method"].as_str().unwrap().ends_with('…'));
-        for (name, value) in [
-            ("Host", "x"),
-            ("bad name", "x"),
-            ("proxy-x", "x"),
-            ("x-ok", "a\r\nb"),
-        ] {
-            assert_eq!(
-                header_problem(name, value).unwrap().details["reason"],
-                "header",
-                "{name}"
-            );
-        }
-        assert!(header_problem("Accept", "text/html").is_none());
-    }
-
-    #[test]
-    fn urls_and_origins() {
-        let t = parse_https("https://API.example.org/about?x=1#f").unwrap();
-        assert_eq!(t.origin, "https://api.example.org");
-        assert_eq!(t.path, "/about?x=1");
-        assert_eq!(parse_https("https://h:443").unwrap().origin, "https://h");
-        assert_eq!(
-            parse_https("https://h:8443/").unwrap().origin,
-            "https://h:8443"
-        );
-        assert_eq!(
-            parse_https("http://h/").unwrap_err().code,
-            "EGRESS_NOT_HTTPS"
-        );
-        assert_eq!(
-            parse_https("https://u@h/").unwrap_err().code,
-            "INVALID_REQUEST"
-        );
-    }
-}
+mod tests;

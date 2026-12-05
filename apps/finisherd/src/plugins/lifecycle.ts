@@ -37,6 +37,7 @@ import type { CommandsOf, ManifestCheck } from "./manifest-check.ts";
 import type { PluginSuggestions } from "../reviews/suggestions.ts";
 import { type AgentsChange, type AgentsPrior, agentsRecord, agentsSettable } from "./agent-access.ts";
 import { egressDefault, installedBy, publisherScopes, removable, verifiedBy, whatItIs } from "./provenance.ts";
+import { removeLeftovers } from "./store-sync.ts";
 
 /** A version a refresh revoked. */
 export type Revoked = RefreshApplied["revocations"][number];
@@ -123,6 +124,9 @@ export function makeLifecycle(deps: LifecycleDeps) {
   const locked = <A, E>(self: Effect.Effect<A, E>) => lock.withPermits(1)(deps.changed === undefined ? self : Effect.ensuring(self, deps.changed));
   /** A code plugin's processes stop (none run for content packs). */
   const stopCode = (id: string, opts?: Parameters<PluginHostHooks["stop"]>[1]) => (deps.host === undefined ? Effect.void : deps.host.stop(id, opts));
+  /** A failed approval removes only the tree its commit created (8H Task 8), never one already there: the installed row's, or one with no row. */
+  const rollback = (placed: InstalledPlugin, prev: { readonly dir: string } | undefined) =>
+    placed.created !== true || prev?.dir === placed.dir ? Effect.void : Effect.ignore(attempt(() => native.removeTree(placed.id, placed.version, placed.treeHash, placed.dir, false)));
   /**
    * Set when the start sweep could not delete the plans a previous process stored (#580): the
    * plans this process made since. Any other plan is refused at approval instead, so a failed
@@ -229,7 +233,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
       const checked = { id: placed.id, source: placed.source, dir: placed.dir, kind: placed.kind };
       const commands: ManifestCommand[] = yield* Effect.andThen(deps.manifestCheck(checked), placed.kind === "code" ? deps.commandsOf(checked) : Effect.succeed([])).pipe(
         Effect.tapError(() =>
-          Effect.sync(() => tables.deletePlan(row.id)).pipe(Effect.andThen(prev?.dir === placed.dir ? Effect.void : Effect.ignore(attempt(() => native.removePlugin(placed.id, placed.version, false))))),
+          Effect.sync(() => tables.deletePlan(row.id)).pipe(Effect.andThen(rollback(placed, prev))),
         ),
       );
       const now = clock();
@@ -282,7 +286,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
             pending.clear(placed.id);
           }),
         catch: toFinError,
-      }).pipe(Effect.tapError(() => Effect.ignore(attempt(() => native.removePlugin(placed.id, placed.version, false)))));
+      }).pipe(Effect.tapError(() => rollback(placed, prev)));
       // An installed plugin is no longer a suggestion (5E Decision 11).
       yield* Effect.ignore(Effect.try({ try: () => deps.suggestions.installed(placed.id), catch: toFinError }));
       // The old version's processes drain and stop: new jobs name the new version, so its key (sp8b Task 5).
@@ -290,7 +294,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
       const refill = prev !== undefined && staged.action === "install";
       if (prev !== undefined && prev.kind === "code" && (prev.version !== placed.version || revokedNow || refill)) yield* stopCode(prev.id, { version: prev.version, drain: !revokedNow && !refill });
       // The version it replaced stays until the switch is recorded; its data stays too.
-      if (prev !== undefined && prev.dir !== placed.dir) yield* Effect.ignore(attempt(() => native.removePlugin(prev.id, prev.version, false)));
+      if (prev !== undefined && prev.dir !== placed.dir) yield* Effect.ignore(attempt(() => native.removeTree(prev.id, prev.version, prev.treeHash, prev.dir, false)));
       const third = staged.warnings?.find((w) => w.code === "thirdPartyCode");
       return {
         action: staged.action,
@@ -372,17 +376,21 @@ export function makeLifecycle(deps: LifecycleDeps) {
       return tables.installedOne(id)!;
     });
 
-  const remove = (id: string, purgeData: boolean): Effect.Effect<InstalledRow, FinError> =>
+  const remove = (id: string, purgeData: boolean): Effect.Effect<InstalledRow | undefined, FinError> =>
     Effect.gen(function* () {
       const row = tables.installedOne(id);
-      if (row === undefined) return yield* Effect.fail(notInstalled(id));
+      // None: a removal that failed after its row went is finished (8H Task 8 review).
+      if (row === undefined) return yield* removeLeftovers(native, id, purgeData, notInstalled(id));
       if (removable.disableOnly(row)) return yield* Effect.fail(finError("PLUGIN_BUNDLED", `${id} comes with Finisher and cannot be removed`, { id }, "Disable it instead."));
       if (row.kind === "code") yield* stopCode(id, { fail: finError("PLUGIN_NOT_FOUND", `${id} is not installed`, { plugin: id }) });
-      // A row whose store directory is already gone (a removal interrupted after it) is removed too.
-      yield* attempt(() => native.removePlugin(id, row.version, purgeData)).pipe(Effect.catchIf((e) => e.code === "PLUGIN_NOT_INSTALLED", () => Effect.void));
+      const full = tables.installedFull(id);
       // Its command names stay, none live (#550, owner question (e)): a reinstall cannot shed a deny.
       // Its per-project crash loops go with it (8J Task 1); an update keeps them.
+      // The row goes first (8H Task 8 review): a removal that fails after it leaves a folder no row
+      // names, which the next start's reconcile removes, never a row without its tree.
       yield* Effect.try({ try: () => tables.store.tx(() => (tables.deletePlugin(id), tables.crashLoops.dropPlugin(id), names.uninstalled(id), pending.clear(id), acks.clear(id))), catch: toFinError });
+      // A row whose store directory is already gone (a removal interrupted after it) is removed too.
+      yield* attempt(() => native.removeTree(id, row.version, full?.treeHash ?? "", full?.dir ?? "", purgeData)).pipe(Effect.catchIf((e) => e.code === "PLUGIN_NOT_INSTALLED", () => Effect.void));
       return row;
     });
 
@@ -406,8 +414,9 @@ export function makeLifecycle(deps: LifecycleDeps) {
         // Another start of the same app got here first: nothing to do.
         if (!refill && prev !== undefined && prev.version === entry.version && prev.treeHash === entry.treeHash) return undefined;
         // The same version with other bytes (the app was rebuilt) is replaced, not updated: it
-        // is planned as a fresh install and the old copy goes only once that plan exists, so a
-        // plan that fails leaves the pack as it was (review M2). What the owner chose is kept.
+        // is planned as a fresh install over the kept row, and the old row and tree go only once
+        // the new one is placed, checked and written (`place`), so a plan or a placement that
+        // fails leaves the pack as it was (review M2; 8H Task 8 review). What the owner chose is kept.
         const rebuilt = !refill && prev !== undefined && prev.version === entry.version ? prev : undefined;
         const body = {
           id: entry.id,
@@ -421,10 +430,6 @@ export function makeLifecycle(deps: LifecycleDeps) {
           ...(prev === undefined ? {} : { agents: agentsBase(tables, prev.id) }),
         };
         const plan = yield* attemptJson<InstallPlan>(() => native.plan(JSON.stringify(body)));
-        if (rebuilt !== undefined) {
-          yield* Effect.ignore(attempt(() => native.removePlugin(rebuilt.id, rebuilt.version, false)));
-          yield* Effect.try({ try: () => tables.store.tx(() => (tables.deletePlugin(rebuilt.id), names.uninstalled(rebuilt.id))), catch: toFinError });
-        }
         const row: PlanRow = {
           id: plan.planId,
           digest: plan.digest,
