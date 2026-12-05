@@ -1,0 +1,23 @@
+// `@finisher/contracts/page`: the contracts as the page may load them (sp9 spec X1, plan Task 5).
+// Nothing reachable from here imports `effect` (scripts/page-contracts.test.mjs walks the graph),
+// and the client imports the contracts through this entry and its sub-paths only
+// (scripts/check-client-imports.mjs):
+//   @finisher/contracts/page                 RPC payloads and answers by tag, the stream tags, the
+//                                            rules and `mayCall`, node and approval kinds,
+//                                            `ClientContext`, error classes and details
+//   @finisher/contracts/page/ui-expr         the `when` expression evaluator
+//   @finisher/contracts/page/ui-keys         chords, host actions, keybinding resolution and dispatch
+//   @finisher/contracts/page/ui-tables       the UI tables (theme tokens, slots, limits)
+//   @finisher/contracts/page/customise-keys  the customisation key tables
+//   @finisher/contracts/page/panel           panel URLs and request filters
+// Types and tables under `generated/` are written by scripts/generate-page.mjs (`pnpm regen`).
+// The page validates nothing with these: they are types and data, not schemas.
+export type { RpcPayloads, RpcSuccesses, RpcTag } from "./generated/rpc.ts";
+export { HUMAN_ONLY, PRINCIPAL_KINDS, RPC_RULES, RULE_WHO, SCOPES, STREAM_TAGS } from "./generated/rules.ts";
+export type { BranchField, PageRule, PrincipalKind, RuleFacts, RuleWho, Scope } from "./generated/rules.ts";
+export { mayCall, requiredScopes, type PagePrincipal } from "./may-call.ts";
+export { APPROVAL_KINDS, NODE_KINDS } from "./generated/kinds.ts";
+export type { ApprovalKind, KnownApprovalKind, KnownNodeKind, NodeKind } from "./generated/kinds.ts";
+export { CLIENT_ID_MAX, CLIENT_SELECTION_MAX, type ClientContext } from "./generated/client-context.ts";
+export { ERROR_CLASS, type ErrorClass, type ErrorCode } from "../generated/error-class.ts";
+export type { ErrorDetails } from "./generated/error-details.ts";

@@ -4,7 +4,8 @@
 //   1. source indexes: `gen-registries.mjs --stage index --write` (file names and text only).
 //   2. exporters (a) core types, (b) eval types, (c) the error catalogue, (d) the command registry,
 //      (e) the message keys.
-//   3. mirrors: `gen-registries.mjs --stage mirror --write` (may read stage 2's output).
+//   3. mirrors: `gen-registries.mjs --stage mirror --write` (may read stage 2's output), then the
+//      contracts' page-safe files (they load the contract, mirrors included).
 //   4. fixpoint: stages 1-3 run again and must change no generated file (REGEN_NOT_A_FIXPOINT);
 //      an exporter that read a mirror would see the new mirror and write something else.
 // A row whose `input` does not exist yet is skipped (the sibling plans' exporters and emitters).
@@ -160,6 +161,23 @@ export const ROWS = [
     list: ["node", GEN_REGISTRIES, "--list", "--stage", "mirror"],
     check: ["node", GEN_REGISTRIES, "--stage", "mirror"],
     code: [GEN_REGISTRIES, "scripts/registries/"],
+  },
+  {
+    // sp9 Task 5: the contracts as the page loads them, plain data and types with no `effect`. It
+    // loads the contract's modules, which include mirrors (the RPC index is stage 1's, the model
+    // and error schemas stage 2's), so it runs after them and nothing reads its output.
+    stage: 3,
+    name: "page contracts",
+    input: "packages/contracts/scripts/generate-page.mjs",
+    run: ["node", "packages/contracts/scripts/generate-page.mjs"],
+    outputs: [
+      "packages/contracts/src/page/generated/rpc.ts",
+      "packages/contracts/src/page/generated/rules.ts",
+      "packages/contracts/src/page/generated/kinds.ts",
+      "packages/contracts/src/page/generated/client-context.ts",
+      "packages/contracts/src/page/generated/error-details.ts",
+    ],
+    code: ["packages/contracts/scripts/", "scripts/i18n/source.mjs"],
   },
 ];
 
