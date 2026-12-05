@@ -22,7 +22,8 @@ and must fail when that behaviour is removed.
 - a console warning or error in a `.test.tsx`, React's `act` and key warnings included. A test
   whose point is the message expects it: `vi.spyOn(console, "error").mockImplementation(() => {})`;
 - a test that depends on what another left: a replaced method, a stubbed global and a stubbed
-  environment value are put back before the next test.
+  environment value are put back before the next test, and in a `.test.tsx` the real clock too
+  (fake timers a test turned on are off for the next).
 
 ## Refused in review
 

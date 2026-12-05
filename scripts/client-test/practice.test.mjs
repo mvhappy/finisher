@@ -69,6 +69,13 @@ test("a console warning or error fails the DOM test that wrote it, naming the me
   assert.match(said("updates state outside act"), /^console\.error: An update to Counter inside a test was not wrapped in act\(\.\.\.\)\./);
 });
 
+test("fake timers a DOM test leaves on are gone in the next test", () => {
+  assert.deepEqual(results("timers.fixture.tsx"), [
+    ["turns fake timers on and leaves them on", "passed", ""],
+    ["still has the fake timers", "failed", "AssertionError: expected false to be true // Object.is equality"],
+  ]);
+});
+
 test("a test slower than 300 ms is named with its time, and passes", () => {
   assert.deepEqual(results("slow.fixture.ts"), [["takes longer than the slow threshold", "passed", ""], ["returns at once", "passed", ""]]);
   // Its 350 ms timer may take any longer on a loaded machine: three digits or more.
