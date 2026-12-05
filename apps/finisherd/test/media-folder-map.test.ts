@@ -19,6 +19,7 @@ import type { Audit } from "../src/control/audit.ts";
 import { openControlStore } from "../src/control/db.ts";
 import { LinkedFolders, mediaFolderMap } from "../src/media/linked-folders.ts";
 import { CONSOLE } from "../src/principal.ts";
+import { AgentServer } from "./support/agent-server.ts";
 import { confirmed, connectProved, type Exit, ok, type RunningServer, startServer } from "./support/ndjson-client.ts";
 import { person } from "./support/person.ts";
 
@@ -37,9 +38,13 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 let tmp: string;
 let serverData: string;
-let server: RunningServer | undefined;
+let server: RunningServer | AgentServer | undefined;
+
+/** The server's own switches: a test server never takes them from the environment the tests run in. */
+const SERVER_SWITCHES = ["DO_NOT_TRACK", "FIN_DIAGNOSTICS", "FIN_TRAINING", "FIN_SERVER_DATA"] as const;
 
 beforeEach(() => {
+  for (const k of SERVER_SWITCHES) vi.stubEnv(k, undefined);
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "fin-folder-map-")));
   serverData = join(tmp, "sd");
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
@@ -49,10 +54,26 @@ afterEach(async () => {
   afterStat.hook = undefined;
   await server?.stop();
   server = undefined;
+  vi.unstubAllEnvs();
   rmSync(tmp, { recursive: true, force: true });
 });
 
 const WIN = process.platform === "win32";
+
+/**
+ * A fresh server in this process: these tests check `media.folder.map` against a server, not the
+ * server's process, and a spawned one costs ~1 CPU-s to load the server graph per test. The
+ * `stat` hook above is unset while a server runs. On Windows it is spawned: a server there takes native state the process keeps after its stop
+ * (the ACL broker's handles, the token's and threads' DACLs).
+ */
+async function start(): Promise<RunningServer | AgentServer> {
+  if (WIN) return (server = await startServer(serverData));
+  const s = new AgentServer(serverData);
+  s.quietStdout = true;
+  server = s;
+  await s.start();
+  return s;
+}
 const ID = "01JF0000000000000000000007";
 const failed = (e: Exit) => (e.ok ? undefined : e.error);
 
@@ -70,7 +91,7 @@ describe("media.folder.map's rule", () => {
 
 describe("media.folder.map on a running server", () => {
   test("the console maps and remaps; a bad id or a missing folder is refused; fin is refused", { timeout: 120_000 }, async () => {
-    server = await startServer(serverData);
+    server = await start();
     const shoot = join(tmp, "shoot");
     const moved = join(tmp, "moved");
     mkdirSync(shoot);
@@ -105,7 +126,7 @@ describe("media.folder.map on a running server", () => {
   // #641: the owner's verb (`finisherd folder map <id> <dir>`, as `library add`): a terminal and
   // a `y`; each map or move is audited by the folder's id alone, never its root.
   test("the_console_verb_maps_and_moves_and_each_is_audited", { timeout: 120_000 }, async () => {
-    server = await startServer(serverData);
+    server = await start();
     const shoot = join(tmp, "shoot");
     const moved = join(tmp, "moved");
     mkdirSync(shoot);
