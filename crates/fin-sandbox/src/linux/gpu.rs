@@ -9,6 +9,17 @@
 //! driver library it names are granted read-only, canonical, the files only (never their
 //! directories). A directory entry grants the `.json` manifests directly in it; a library named
 //! without a `/` is found by the dynamic loader in the system paths the list already grants.
+//!
+//! A real adapter (6E Task 22, #823): the driver reads its PCI device's sysfs attributes
+//! (`uevent`, `vendor`, `device`, `revision`, `subsystem_*`, `boot_vga`) to identify it; Mesa's
+//! ANV on an Intel UHD 630 lists no device without them, and the worker renders on lavapipe.
+//! Each render node's own PCI device directory is granted read-only ([`render_node_devices`]),
+//! found through `/sys/dev/char/<major>:<minor>/device` for a DRM node (major 226) only when
+//! every component below `/sys/devices` names a PCI host bridge then PCI functions; never the
+//! rest of the PCI tree, a `card*` node's device, or a device on another bus (USB, virtio, a
+//! platform child) even when it sits under a PCI controller. Landlock grants no write, so the
+//! directory's writable attributes (`remove`, `reset`, `enable`, …) stay refused, and file
+//! modes still apply (`resource*` and most of `config` are root's).
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -25,15 +36,114 @@ pub const ICD_VARS: [&str; 3] = ["VK_ICD_FILENAMES", "VK_DRIVER_FILES", "VK_ADD_
 /// The largest manifest read (a real one is a few hundred bytes).
 const MANIFEST_CAP: u64 = 64 << 10;
 
-/// The rows of `data/linux/gpu.txt` that exist on this host and the ICD files this process's
-/// environment names, canonical, one per path (the widest access wins), sorted.
+/// Where a render node's sysfs entry is: `<SYS_CHAR>/<major>:<minor>`.
+const SYS_CHAR: &str = "/sys/dev/char";
+/// Where the kernel's devices are: a PCI device is under one of its `pci<domain>:<bus>`.
+const SYS_DEVICES: &str = "/sys/devices";
+
+/// The rows of `data/linux/gpu.txt` that exist on this host, each render node's PCI device
+/// directory and the ICD files this process's environment names, canonical, one per path (the
+/// widest access wins), sorted.
 pub fn devices() -> Vec<DeviceRule> {
-    with_icds(rows(GPU_LINUX), &icd_files(|k| std::env::var_os(k)))
+    let mut base = rows(GPU_LINUX);
+    base.extend(render_node_devices(
+        Path::new("/dev/dri"),
+        Path::new(SYS_CHAR),
+        Path::new(SYS_DEVICES),
+    ));
+    with_icds(base, &icd_files(|k| std::env::var_os(k)))
+}
+
+/// The DRM character devices' major number (`DRM_MAJOR`).
+const DRM_MAJOR: u32 = 226;
+
+/// The PCI device directory of each render node in `dri`, read-only (module docs).
+fn render_node_devices(dri: &Path, sys_char: &Path, sys_devices: &Path) -> Vec<DeviceRule> {
+    render_nodes_with(dri, char_id, sys_char, sys_devices)
+}
+
+/// [`render_node_devices`] with `id_of` reading a node's `(major, minor)` (a seam for tests).
+fn render_nodes_with(
+    dri: &Path,
+    id_of: impl Fn(&Path) -> Option<(u32, u32)>,
+    sys_char: &Path,
+    sys_devices: &Path,
+) -> Vec<DeviceRule> {
+    let Ok(rd) = std::fs::read_dir(dri) else {
+        return vec![];
+    };
+    let mut out: Vec<DeviceRule> = rd
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().starts_with("renderD"))
+        .filter_map(|e| id_of(&e.path()))
+        .filter(|(major, _)| *major == DRM_MAJOR)
+        .filter_map(|(major, minor)| {
+            pci_device_of(&format!("{major}:{minor}"), sys_char, sys_devices)
+        })
+        .map(|path| DeviceRule {
+            path,
+            access: DeviceAccess::Read,
+        })
+        .collect();
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out.dedup_by(|a, b| a.path == b.path);
+    out
+}
+
+/// `(major, minor)` of the character device at `p` (not following a link).
+fn char_id(p: &Path) -> Option<(u32, u32)> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let m = std::fs::symlink_metadata(p).ok()?;
+    if !m.file_type().is_char_device() {
+        return None;
+    }
+    let r = m.rdev();
+    Some((libc::major(r), libc::minor(r)))
+}
+
+/// The canonical directory `<sys_char>/<id>/device` names, when it is a PCI function: below
+/// `sys_devices`, a host bridge `pci<domain>:<bus>` then one or more PCI functions
+/// `<domain>:<bus>:<device>.<function>` (bridges, then the GPU) and nothing else. A USB,
+/// virtio or platform device under a PCI controller, the bridge itself and a file grant nothing.
+fn pci_device_of(id: &str, sys_char: &Path, sys_devices: &Path) -> Option<PathBuf> {
+    let dir = std::fs::canonicalize(sys_char.join(id).join("device")).ok()?;
+    let mut parts = dir.strip_prefix(sys_devices).ok()?.components();
+    let name = |c: std::path::Component<'_>| c.as_os_str().to_str().map(str::to_owned);
+    let root = name(parts.next()?)?;
+    let functions: Vec<String> = parts.map(name).collect::<Option<_>>()?;
+    let pci = is_host_bridge(&root) && !functions.is_empty();
+    (pci && functions.iter().all(|f| is_pci_function(f)) && dir.is_dir()).then_some(dir)
+}
+
+/// `pci<domain>:<bus>`: a hex domain of 4 or more digits (Intel VMD's have 5), a 2-digit bus.
+fn is_host_bridge(s: &str) -> bool {
+    s.strip_prefix("pci")
+        .and_then(|r| r.split_once(':'))
+        .is_some_and(|(domain, bus)| hex(domain, 4..) && hex(bus, 2..=2))
+}
+
+/// `<domain>:<bus>:<device>.<function>`: hex domain (4+), bus and device (2), function 0–7.
+fn is_pci_function(s: &str) -> bool {
+    let Some((rest, function)) = s.rsplit_once('.') else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split(':').collect();
+    matches!(parts.as_slice(), [domain, bus, device]
+        if hex(domain, 4..) && hex(bus, 2..=2) && hex(device, 2..=2))
+        && matches!(function.as_bytes(), [b'0'..=b'7'])
+}
+
+/// Whether `s` is lowercase or uppercase hex digits only, its length in `len`.
+fn hex(s: &str, len: impl std::ops::RangeBounds<usize>) -> bool {
+    len.contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn with_icds(rows: Vec<DeviceRule>, icds: &[PathBuf]) -> Vec<DeviceRule> {
-    let mut out: BTreeMap<PathBuf, DeviceAccess> =
-        rows.into_iter().map(|d| (d.path, d.access)).collect();
+    let mut out: BTreeMap<PathBuf, DeviceAccess> = BTreeMap::new();
+    for d in rows {
+        let e = out.entry(d.path).or_insert(d.access);
+        *e = (*e).max(d.access);
+    }
     for p in icds {
         out.entry(p.clone()).or_insert(DeviceAccess::Read);
     }
@@ -158,6 +268,151 @@ fn expand(pattern: &str) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A render node's PCI function directory is granted read-only, found through its
+    /// `<major>:<minor>` link; anything else under or beside the PCI tree grants nothing: a
+    /// platform device, a PCI host bridge, a USB, virtio or platform child of a PCI device, a
+    /// file, a missing entry and a link out of the device tree (6E Task 22, #823; review).
+    #[test]
+    fn a_render_nodes_pci_device_directory_is_granted() {
+        let d = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(d.path()).unwrap();
+        let (chars, devs) = (root.join("char"), root.join("devices"));
+        let link = |id: &str, to: &Path| {
+            std::fs::create_dir_all(chars.join(id)).unwrap();
+            std::os::unix::fs::symlink(to, chars.join(id).join("device")).unwrap();
+        };
+        let granted = [
+            "pci0000:00/0000:00:1c.0/0000:01:00.0",
+            "pci0000:00/0000:00:02.0",
+            "pci10000:e0/10000:e0:01.0",
+        ];
+        let refused = [
+            "platform/gpu.0",
+            "pci0000:00",
+            "pci0000:00/0000:00:14.0/usb1/1-1/1-1:1.0",
+            "pci0000:00/0000:00:01.0/0000:01:00.0/virtio0",
+            "pci0000:00/QEMU0002:00",
+            "pci-not-a-bus/0000:00:02.0",
+            "pci0000:00/0000:00:02.8",
+        ];
+        for (n, p) in granted.iter().chain(&refused).enumerate() {
+            std::fs::create_dir_all(devs.join(p)).unwrap();
+            link(&format!("226:{n}"), &devs.join(p));
+        }
+        std::fs::create_dir_all(root.join("etc")).unwrap();
+        link("226:90", &root.join("etc"));
+        std::fs::write(devs.join("pci0000:00/0000:00:03.0"), b"").unwrap();
+        link("226:91", &devs.join("pci0000:00/0000:00:03.0"));
+        for (n, p) in granted.iter().enumerate() {
+            let got = pci_device_of(&format!("226:{n}"), &chars, &devs);
+            assert_eq!(got, Some(devs.join(p)), "{p}");
+        }
+        for (n, p) in refused.iter().enumerate() {
+            let id = format!("226:{}", n + granted.len());
+            assert_eq!(pci_device_of(&id, &chars, &devs), None, "{p}");
+        }
+        for id in ["226:90", "226:91", "226:99"] {
+            assert_eq!(pci_device_of(id, &chars, &devs), None, "{id}");
+        }
+    }
+
+    /// Render nodes only (not `card*`), DRM's major only, one row per device directory,
+    /// sorted; a node's `(major, minor)` is read without following a link.
+    #[test]
+    fn render_nodes_are_scanned_by_name_and_major() {
+        let d = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(d.path()).unwrap();
+        let (dri, chars, devs) = (root.join("dri"), root.join("char"), root.join("devices"));
+        let (a, b) = (
+            "pci0000:00/0000:00:02.0",
+            "pci0000:00/0000:00:1c.0/0000:01:00.0",
+        );
+        for (id, p) in [("226:128", a), ("226:129", b), ("226:0", a), ("1:3", b)] {
+            std::fs::create_dir_all(devs.join(p)).unwrap();
+            std::fs::create_dir_all(chars.join(id)).unwrap();
+            std::os::unix::fs::symlink(devs.join(p), chars.join(id).join("device")).unwrap();
+        }
+        std::fs::create_dir_all(&dri).unwrap();
+        let ids = [
+            ("renderD129", (226, 129)),
+            ("renderD128", (226, 128)),
+            ("renderD130", (226, 128)),
+            ("card0", (226, 0)),
+            ("renderD131", (1, 3)),
+        ];
+        for (n, _) in ids {
+            std::fs::write(dri.join(n), b"").unwrap();
+        }
+        let id_of = |p: &Path| {
+            let n = p.file_name()?.to_str()?;
+            ids.iter().find(|(m, _)| *m == n).map(|(_, id)| *id)
+        };
+        let got: Vec<PathBuf> = render_nodes_with(&dri, id_of, &chars, &devs)
+            .into_iter()
+            .inspect(|r| assert_eq!(r.access, DeviceAccess::Read))
+            .map(|r| r.path)
+            .collect();
+        assert_eq!(got, vec![devs.join(a), devs.join(b)]);
+        // The real reader: plain files and a link to a character device are no node.
+        assert!(render_node_devices(&dri, &chars, &devs).is_empty());
+        std::os::unix::fs::symlink("/dev/null", root.join("null")).unwrap();
+        assert_eq!(char_id(&root.join("null")), None);
+        assert_eq!(char_id(Path::new("/dev/null")), Some((1, 3)));
+    }
+
+    /// On this host, the rows hold exactly the PCI directories the render nodes' `device`
+    /// links name in `/sys/class/drm` (another route than [`render_node_devices`]' own), each
+    /// read-only, and nothing else of the PCI tree (a host without one checks the latter).
+    #[test]
+    fn this_hosts_render_nodes_pci_devices_are_granted_and_nothing_else_of_pci() {
+        let got = devices();
+        let pci: Vec<&DeviceRule> = got
+            .iter()
+            .filter(|r| {
+                r.path.starts_with(SYS_DEVICES) && !r.path.starts_with("/sys/devices/system")
+            })
+            .collect();
+        let mut want: Vec<PathBuf> = std::fs::read_dir("/sys/class/drm")
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with("renderD"))
+            .filter_map(|e| std::fs::canonicalize(e.path().join("device")).ok())
+            .filter(|p| {
+                p.strip_prefix(SYS_DEVICES)
+                    .is_ok_and(|r| r.to_string_lossy().starts_with("pci"))
+            })
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(is_pci_function)
+            })
+            .collect();
+        want.sort();
+        want.dedup();
+        let pci_paths: Vec<PathBuf> = pci.iter().map(|r| r.path.clone()).collect();
+        assert_eq!(pci_paths, want);
+        assert!(pci.iter().all(|r| r.access == DeviceAccess::Read));
+    }
+
+    /// A path twice among the base rows keeps the widest access, in either order (review).
+    #[test]
+    fn a_duplicate_row_keeps_the_widest_access() {
+        let row = |access| DeviceRule {
+            path: PathBuf::from("/dev/dri/renderD128"),
+            access,
+        };
+        for pair in [
+            [row(DeviceAccess::Read), row(DeviceAccess::ReadWrite)],
+            [row(DeviceAccess::ReadWrite), row(DeviceAccess::Read)],
+        ] {
+            assert_eq!(
+                with_icds(pair.to_vec(), &[]),
+                vec![row(DeviceAccess::ReadWrite)]
+            );
+        }
+    }
 
     #[test]
     fn rows_are_canonical_and_deduplicated() {
