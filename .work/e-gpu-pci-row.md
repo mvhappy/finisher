@@ -15,4 +15,5 @@
 - None.
 
 ## Last verification
-- 2026-12-05 00:00 CET worker2: Landlock ruleset around vulkaninfo: GPU dir only -> UHD 630 listed (none -> llvmpipe only). No cargo build/test yet (32e353a67 compiled nowhere yet).
+- 2026-12-05 01:40 CET pc-worker (child) at 32e353a67: clippy -p fin-sandbox --all-targets -D warnings clean; cargo test -p fin-sandbox --lib linux::gpu 7 passed. Host test vacuous there (no render node): worker2 run of the lib test binary pending.
+- 2026-12-05 00:00 CET worker2: Landlock ruleset around vulkaninfo: GPU dir only -> UHD 630 listed.
