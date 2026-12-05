@@ -20,6 +20,15 @@ pub struct CommandRun {
     /// rebuild that reaches `rev` again in a newer history is never served from an older one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot: Option<String>,
+    /// The history generation of the snapshot the host read at submit (host bookkeeping, never
+    /// given to the plugin): a card on the run's result mints its actions at `rev` in it, and
+    /// none in another or without it (plan 8K Task 10).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<super::SeenGeneration>,
+    /// What the invoker's editor showed (arch D50): the caller's own for `plugin.command.run`,
+    /// the viewer's at render for a surface write (plan 8K Task 10). Context only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_context: Option<super::ClientContext>,
 }
 
 /// What a command returns, at most one envelope line (1 MiB). `tx` is committed by the host

@@ -72,6 +72,10 @@ pub struct PluginUiRenderRequest {
     /// ids reach the render.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reveal: Option<String>,
+    /// What the client's editor shows (arch D50): kept in the record of each action the render
+    /// mints and handed to the command a write from it runs (plan 8K Task 10).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_context: Option<super::ClientContext>,
 }
 
 /// The answer: the state document as its JSON text (`documentJson`), absent for a surface that
@@ -84,6 +88,10 @@ pub struct PluginUiRenderRequest {
 pub struct PluginUiRenderResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub document_json: Option<String>,
+    /// A reference for each action of the surface's tree as rendered (plan 8K Task 10): a write
+    /// from it is `plugin.ui.act` of its reference. Omitted when the tree has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<super::UiActionRef>,
 }
 
 /// The `context` of a render of a surface that declares `depends_on`: each declared path that is

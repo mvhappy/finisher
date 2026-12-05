@@ -132,7 +132,7 @@ pub static MEDIA_TYPES: NameTable = NameTable::new(
 /// Op kinds (`log.commit.ops`): `fin-core`'s own op names.
 pub static OP_KINDS: NameTable = NameTable::new("OP_KINDS", crate::ops::Op::NAMES);
 
-pub use super::names_details::DETAIL_KEYS;
+pub use super::names_details::{DETAIL_KEYS, REDACTED_DETAIL, SECRET_DETAIL_KEYS, detail_names};
 
 pub use super::agent_names::{
     AGENT_HARNESSES, AGENT_MODELS, AGENT_PROVIDERS, AGENT_ROLES, AGENT_TOOLS, AGENT_TRIGGERS,

@@ -4,7 +4,9 @@
 // cannot drift (`_RequestMatches`).
 import type { PluginCommandList, PluginCommandRunRequest, PluginCommandRunResult } from "@finisher/core-types";
 import { Schema } from "effect";
+import { ClientContext } from "./client-context.ts";
 import { GenerationSchema } from "./rpc/project.schemas.ts";
+import { strictStruct } from "./strict.ts";
 
 export type { CommandOutcome, PluginCommandInfo, PluginCommandList, PluginCommandRunRequest, PluginCommandRunResult } from "@finisher/core-types";
 
@@ -29,8 +31,11 @@ export type PluginCommandsResult = PluginCommandList;
  * `seenGeneration` (#690): the generation that `seenRev` was read at, judged as a `tx.commit`'s
  * (`TxCommitPayload.seenGeneration`); without one, the pinned snapshot's. Ignored with the
  * `seenRev` of an `agent` or `mcp` invoker. Announced as [`PLUGIN_COMMAND_SEEN_GENERATION_CAPABILITY`].
+ * `clientContext` (arch D50, 8K Task 10): what the caller's editor shows, handed to the plugin.
+ * Strict (`strictStruct`): it never carries an `actionRef`, `inputs` or a confirmation `token`,
+ * which are a surface write's (`plugin.ui.act`); any key it does not name is a schema error.
  */
-export const PluginCommandRunPayload = Schema.Struct({
+export const PluginCommandRunPayload = strictStruct({
   projectId: Schema.String,
   branch: Schema.optional(Schema.String),
   name: Schema.String,
@@ -38,6 +43,7 @@ export const PluginCommandRunPayload = Schema.Struct({
   dryRun: Schema.optional(Schema.Boolean),
   seenRev: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER))),
   seenGeneration: Schema.optional(GenerationSchema),
+  clientContext: Schema.optional(ClientContext),
 });
 
 /**
