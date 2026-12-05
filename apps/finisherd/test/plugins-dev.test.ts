@@ -214,7 +214,7 @@ describe("developer mode", () => {
     expect(job?.via).toEqual({ plugin: `${ID}@1.0.0` });
     expect(existsSync(join(r.serverData, "plugins", "store", "@dev"))).toBe(false);
     // The start's store check leaves it alone: it is not in the store, and not meant to be.
-    const store = { installedDirs: async () => "[]", removePlugin: async () => "{}" } as unknown as Parameters<typeof reconcileStore>[0];
+    const store = { installedDirs: async () => "[]", removeTree: async () => undefined } as unknown as Parameters<typeof reconcileStore>[0];
     expect((await Effect.runPromise(reconcileStore(store, r.tables, () => 1))).problems).toEqual([]);
     expect(r.tables.installedOne(ID)).toMatchObject({ enabled: true, state: "active" });
     // The folder changes while the run lasts: nothing re-hashes it, the command still runs.
@@ -284,7 +284,7 @@ describe("developer mode", () => {
     expect(screen).toContain("Permissions (2), granted until this server stops:");
     expect(screen).toContain("  [low] project:read");
     expect(screen).toContain("  [medium] project:write");
-    expect(screen).toContain("by Evil[2JCorp");
+    expect(screen).toContain("by Evil\\u{1b}[2J\\u{202e}Corp");
     expect(screen).not.toMatch(/[\u001b‮]/);
     expect(screen).toContain("Proceed? [y/N]");
     expect(screen).not.toContain("PLUGINS_UNCONFINED");

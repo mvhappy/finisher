@@ -375,9 +375,10 @@ export async function run() {
       const { trusted } = await trustProject(server, created.project.projectId);
       need(typeof trusted.hooksHash === "string" && trusted.hooksHash !== "none", `trust answered ${JSON.stringify(trusted)}`);
       const before = f(["job", "ls", "--kind", "media.render"]).jobs.length;
-      const e = refused(fr(["render", "--template", "av1-web", "--overwrite"]), 7, "HOOK_BLOCKED", "the blocked render");
+      const e = refused(fr(["render", "--template", "av1-web", "--out", "blocked.mp4"]), 7, "HOOK_BLOCKED", "the blocked render");
       assertEqual([e.details?.hook, e.details?.event], ["no-export", "PreRender"], "the blocking hook");
       assertEqual(f(["job", "ls", "--kind", "media.render"]).jobs.length, before, "no job submitted");
+      need(!existsSync(join(project, "blocked.mp4")), "the blocked render left a file");
       rmSync(hooksFile);
     });
 
@@ -389,8 +390,9 @@ export async function run() {
       const online = f(["look", "--at", "2.5s", "--originals", "--out", join(tmp, "look-online")]);
       assertEqual([online.stills[0].source, online.skipped], ["original", []], "the look of the original");
       renameSync(join(project, "b.mp4"), join(tmp, "b-away.mp4"));
-      // `--overwrite`: the first export's default destination exists (its refusal would come first).
-      for (const args of [["render", "--check", "--template", "av1-web", "--overwrite"], ["render", "--template", "av1-web", "--overwrite"]]) {
+      // A new `--out`: the first export's default destination exists, and its refusal would come
+      // first (`--overwrite` is refused on Windows at the preflight, #1057).
+      for (const args of [["render", "--check", "--template", "av1-web", "--out", "offline.mp4"], ["render", "--template", "av1-web", "--out", "offline.mp4"]]) {
         const e = refused(fr(args), 3, "ORIGINALS_MISSING", `fin ${args.join(" ")}`);
         need(assetsOf(e).includes(a2), `ORIGINALS_MISSING does not list a2: ${JSON.stringify(e)}`);
       }
@@ -414,12 +416,12 @@ export async function run() {
       utimesSync(join(project, "b.mp4"), later, later);
       // The fingerprint (`fp2`) is the size and sampled bytes, not the mtime (arch D40; media
       // spec §9.1): a file touched alone is the same original.
-      const touched = fr(["render", "--check", "--template", "av1-web", "--overwrite"]);
+      const touched = fr(["render", "--check", "--template", "av1-web", "--out", "restored.mp4"]);
       need(touched.status === 0, `the touched original was refused: ${touched.text} ${touched.stderr}`);
       assertEqual(touched.json?.preflight?.refusals ?? [], [], "the touched original's preflight refusals");
       // One more byte is another size, so another fingerprint.
       appendFileSync(join(project, "b.mp4"), Buffer.from([0]));
-      const e = refused(fr(["render", "--check", "--template", "av1-web", "--overwrite"]), 3, "ASSET_CHANGED", "the changed original");
+      const e = refused(fr(["render", "--check", "--template", "av1-web", "--out", "restored.mp4"]), 3, "ASSET_CHANGED", "the changed original");
       need(e.details?.asset === id("a2") || assetsOf(e).includes(id("a2")), `ASSET_CHANGED does not name a2: ${JSON.stringify(e)}`);
     });
 

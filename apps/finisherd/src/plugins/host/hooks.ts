@@ -32,6 +32,12 @@
 //   version's manifest is read once (the store is fixed per version; `program.ts` reads it the
 //   same way to start the process; install validated it). The engine orders them by plugin id,
 //   then manifest order (`config.ts`).
+// - **Stops** (8I Task 11b, `customise/hook-stops.ts`, checked at every run before anything
+//   else): a person's own per-project off (`plugin.project.set`) stops the plugin's handlers for
+//   that project's events, and `managed`'s `forbid.plugins` (or its `forbid.kinds` naming `hooks`,
+//   Task 11c: every plugin's) everywhere; a stopped handler neither
+//   runs nor blocks, a guard of a plugin that cannot run included. A profile or a project file
+//   never stops one. A stop that cannot be read stops nothing.
 // - **Who receives an event** (checked at every run, since grants change): the plugin is still
 //   enabled and declares `(event, handler)`; a `hooks:observe` grant names the event; a developer
 //   plugin (`source: dev`) never gets an `agent` or `mcp` principal's event (sp8b Decision 19);
@@ -76,6 +82,8 @@ import type { InstalledFull, PluginTables } from "../tables.ts";
 import { agentVisible, installedBy, whatItIs } from "../provenance.ts";
 import { hostRoots } from "./log.ts";
 import { grantsOf } from "../store-sync.ts";
+import { finError } from "../../errors.ts";
+import { type PolicyLatch, policyLatch } from "../../policy-latch.ts";
 import { MANIFEST_FILE, storeDirOf } from "./program.ts";
 import { type Invoker, reaches, type SessionReach, sessionReach } from "./rights.ts";
 
@@ -104,9 +112,48 @@ export interface PluginHooksDeps {
   readonly looped?: (id: string, scope: string) => boolean;
 }
 
+/**
+ * Why a plugin's handlers do not run for an event of `projectId` (`undefined`: a server-scoped
+ * event), or `undefined` when nothing stops them (8I Task 11b, `customise/hook-stops.ts`).
+ */
+export type HookStop = (pluginId: string, projectId: string | undefined) => string | undefined;
+
+/** The reasons a `HookStop` answers (`customise/hook-stops.ts`), which name who stopped it. */
+export const STOPPED = {
+  plugin: "managed-settings.json forbids the plugin",
+  hooksKind: "managed-settings.json forbids the hooks kind",
+  person: "a person switched the plugin off for this project",
+} as const;
+
+/** The refusal of a hook job whose handler was stopped after it was queued (`STOPPED`'s reason `why`). */
+export function stoppedError(why: string, pluginId: string, projectId: string | undefined): FinError {
+  const by = why === STOPPED.person ? "person" : "managed";
+  return finError("PLUGIN_NOT_ENABLED_FOR_PROJECT", `${pluginId}'s hook handler does not run: ${why}`, {
+    plugin: pluginId,
+    ...(projectId === undefined ? {} : { projectId }),
+    by,
+    ...(why === STOPPED.hooksKind ? { kind: "hooks" } : {}),
+  });
+}
+
 export interface PluginHooks extends PluginHookSource {
   /** The started job engine (`PluginHost.bind`); until then a handler's run is `unavailable`. */
   bind(engine: Pick<JobEngine, "submit" | "wait" | "cancel">): void;
+  /** Stops a plugin's handlers from now on as `stop` says (`customise/wiring.ts`). */
+  useStops(stop: HookStop): void;
+  /**
+   * The stops are installed later (`server.ts`, before the job engine starts): until `useStops`, a
+   * hook job's prepare waits and its spawn is refused (`refusedNow`). The answer aborts the wait.
+   */
+  awaitStops(): () => void;
+  /** Why plugin `id`'s hook job for `projectId` may not start a process now (the family's check before a spawn). */
+  refusedNow(id: string, projectId: string | undefined): FinError | undefined;
+  /**
+   * Whether `id`'s installed manifest declares a handler on a blocking-before event (a manifest
+   * that cannot be read counts: it stands on every blocking event); a plugin not installed, or
+   * not a code plugin, declares none.
+   */
+  guards(id: string): boolean;
 }
 
 const notReceived = (detail: string): HookRun => ({ notRun: "notReceived", detail });
@@ -189,6 +236,25 @@ export function forHandler(req: PluginHookRequest, memo: RedactionMemo, roots: r
 
 export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
   let engine: Pick<JobEngine, "submit" | "wait" | "cancel"> | undefined;
+  let stops: HookStop | undefined;
+  /** Set while the stops are announced and not installed (`awaitStops`). */
+  let stopsLatch: PolicyLatch | undefined;
+  const stopNow = (id: string, projectId: string | undefined): FinError | undefined => {
+    const why = stoppedFor(id, projectId);
+    return why === undefined ? undefined : stoppedError(why, id, projectId);
+  };
+  /**
+   * Why `id`'s handlers do not run for an event of `projectId`: a person's per-project off,
+   * `managed` (`useStops`). A stop that cannot be read stops nothing: a guard is never lifted
+   * because a record failed to read.
+   */
+  const stoppedFor = (id: string, projectId: string | undefined): string | undefined => {
+    try {
+      return stops?.(id, projectId);
+    } catch {
+      return undefined;
+    }
+  };
   /** Each install's hooks (`keyOf`), read once. */
   const manifests = new Map<string, readonly HookContribution[]>();
 
@@ -336,6 +402,9 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
         const r = checkReply(done.result);
         return "kind" in r ? { ...r, started: true } : r;
       }
+      // The host's own stop refused or ended it (its prepare, its spawn, a person's off): not received,
+      // whatever the stop says by the time this is read (8I review).
+      if (done?.error?.code === "PLUGIN_NOT_ENABLED_FOR_PROJECT") return notReceived(done.error.message);
       if (done?.error !== undefined) return jobFailure(done.error);
       return failure("unavailable", signal?.aborted === true ? "the server is stopping" : `the job ended ${done?.state ?? "unknown"}`);
     } finally {
@@ -346,6 +415,40 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
   return {
     bind(e) {
       engine = e;
+    },
+    useStops(stop) {
+      stops = stop;
+      stopsLatch?.open();
+      stopsLatch = undefined;
+    },
+    awaitStops() {
+      if (stops !== undefined) return () => {};
+      const mine = policyLatch("the hook stops");
+      stopsLatch = mine;
+      return () => {
+        mine.abort();
+        if (stopsLatch === mine) stopsLatch = undefined;
+      };
+    },
+    refusedNow: (id, projectId) =>
+      stops === undefined && stopsLatch !== undefined
+        ? finError(
+            "WORKER_UNAVAILABLE",
+            "a plugin's hook job is refused until the server has installed its hook stops",
+            { family: "plugin", reason: "policyPending" },
+            "this event's hook does not run; the next event's runs once the server has started",
+          )
+        : stopNow(id, projectId),
+    stopped: (via, projectId) => {
+      const id = via.lastIndexOf("@") > 0 ? via.slice(0, via.lastIndexOf("@")) : via;
+      const pending = stops === undefined ? stopsLatch : undefined;
+      return pending === undefined ? Effect.sync(() => stopNow(id, projectId)) : Effect.andThen(pending.wait(), Effect.sync(() => stopNow(id, projectId)));
+    },
+    guards(id) {
+      const row = d.tables.installedFull(id);
+      if (row === undefined || row.kind !== "code") return false;
+      const hooks = hooksNow(row);
+      return hooks === undefined || hooks.some((c) => HOOK_CLASSES[c.event as HookEvent] === "blockingBefore");
     },
     digest: () =>
       enabled()
@@ -365,6 +468,9 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
       const id = h.plugin;
       const row = id === undefined ? undefined : d.tables.installedFull(id);
       if (row === undefined || !held(row)) return notReceived("the plugin is not enabled");
+      // A person's off for the event's project, or `managed` (8I Task 11b): neither runs nor blocks.
+      const stopped = stoppedFor(row.id, at.projectId);
+      if (stopped !== undefined) return notReceived(stopped);
       // Who disabled a held row (`advisory`), named in its block.
       const by = row.enabled ? {} : { closedBy: "advisory" as const };
       const gone = filesGone(row);
@@ -398,6 +504,10 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
       if (stale || entry === undefined) return failure("unavailable", "the plugin's files changed during this event");
       if (engine === undefined) return failure("unavailable", "the job engine is not running");
       const ran = await runJob(engine, h, row, timeoutOfEntry(entry), req, at, rights, signal);
+      // Stopped while it waited or ran (8I review): the outcome is not received, never a block,
+      // whether the job was refused at dispatch, cancelled by the person's off or answered.
+      const late = stoppedFor(row.id, at.projectId);
+      if (late !== undefined) return notReceived(late);
       // A failure because the folder went after the check above (before or while the job ran) is
       // the missing folder's, not a single failure an advisory `onTimeout: allow` would pass, nor a
       // refusal (`PLUGIN_CRASH_LOOP`, `PLUGIN_REVOKED`) that would lapse (#980 review).

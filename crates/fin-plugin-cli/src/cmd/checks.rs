@@ -11,7 +11,7 @@ use std::path::Path;
 
 use fin_fonts::FontCatalog;
 use fin_plugin_api::{ContentChecks, Invalid, Manifest, PackageFiles, PluginId, PluginKind};
-use fin_registry::{Store, package::DirFiles};
+use fin_registry::{Store, package::LinkFreeDirFiles};
 use serde_json::{Map, json};
 
 pub struct HostChecks {
@@ -33,7 +33,7 @@ impl HostChecks {
                 .into_iter()
                 .filter(|(_, m)| m.kind == PluginKind::Content)
                 .map(|(dir, m)| {
-                    let files = DirFiles(&dir);
+                    let files = LinkFreeDirFiles(&dir);
                     let cats = m
                         .contributes
                         .font_catalogs
@@ -70,6 +70,11 @@ impl ContentChecks for HostChecks {
         fin_media::export::template::parse_bytes(bytes)
             .map(|_| ())
             .map_err(|e| format!("{}: {}", e.code, e.message))
+    }
+
+    /// 8H Task 2: a pack's `.cube` file through the real parser (`fin_media`'s `parse_cube`).
+    fn lut_cube(&self, bytes: &[u8]) -> Result<(), String> {
+        fin_media::colour::lut_cube::check_cube_file(bytes)
     }
 
     fn font_families(&self) -> Vec<String> {

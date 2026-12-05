@@ -46,3 +46,18 @@ export class PluginCommandArgs {
 export function pluginCommandOutcome(projectJson, out, txFields, seenJson) {
   return JSON.parse(sync(() => native.pluginCommandOutcome(projectJson, JSON.stringify(out === undefined ? null : out), JSON.stringify(txFields), seenJson ?? null)));
 }
+
+/** A render's state checked against its surface's `state` schema and 64 KiB (8K Task 8): `{ok}` or `{ok: false, problems}`. */
+export function pluginUiState(schema, state) {
+  return JSON.parse(sync(() => native.pluginUiState(JSON.stringify(schema), JSON.stringify(state === undefined ? null : state))));
+}
+
+/** A render's `context` (8K Task 8): the surface's declared host-context paths from `context`, the project and branch the host's. */
+export function pluginUiRenderContext(dependsOn, context, project, branch) {
+  return JSON.parse(sync(() => native.pluginUiRenderContext(JSON.stringify(dependsOn ?? []), JSON.stringify(context ?? {}), project, branch)));
+}
+
+/** The ids of `ids` that are not on the project (8K Task 9: a reveal's ids, resolved on its branch). */
+export function pluginUiMissingIds(projectJson, ids) {
+  return sync(() => native.pluginUiMissingIds(projectJson, JSON.stringify(ids)));
+}

@@ -330,7 +330,9 @@ describe("the managed rule while the agent profile is not enforced (owner Q3a)",
     test("case-insensitive file systems compare folded paths", async () => {
       const cased = join(root, "P", "WORKSPACE", "s1", "x.txt");
       expect((await at(cased, "darwin")).decision).toBe("allow");
-      expect((await at(cased, "win32")).decision).toBe("allow");
+      // Windows' folding, where the root is a Windows path: a simulated win32 refuses a rooted path
+      // from a cwd with no drive (a POSIX tmp root; `cwdDevice`, #228).
+      if (WIN) expect((await at(cased, "win32")).decision).toBe("allow");
       // Linux's exact comparison, on a case-sensitive file system only: Windows' resolves the case.
       if (!WIN) expect((await at(cased, "linux")).decision).toBe("deny");
     });

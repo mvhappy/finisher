@@ -103,9 +103,17 @@ const ROOTS = [
   "Permission",
   // 8J Task 7: a saved prompt as its file writes it (`contracts/saved-prompts.ts`; fin-plugin-api).
   "SavedPrompt",
+  // 8K Task 7: `plugin.ui.contributions`' answer (`contracts/plugin-ui.ts`; fin-plugin-api).
+  "PluginUiContributions",
+  // 8K Task 8: `plugin.ui.render`'s answer (`contracts/plugin-ui.ts`; fin-plugin-api).
+  "PluginUiRenderResult",
+  // 8K Task 9: `plugin.ui.subscribe`'s items (`contracts/plugin-ui.ts`; fin-plugin-api).
+  "PluginUiStreamItem",
 ];
 // Stored types (the output conventions' `STORED_DEFS`, #740): passed through, never re-typed.
-const OPAQUE = ["CommittedTx", "PatchRecord", "CommitAnswer", "AnyPayload", "AudioPlan", "FramePlan", "Op"];
+// `UiContributions` (8K Task 7, `plugin.ui.contributions`' `ui`): a manifest's `contributes.ui`
+// that fin-plugin-api validated on install; its expression and binding unions have no const tag.
+const OPAQUE = ["CommittedTx", "PatchRecord", "CommitAnswer", "AnyPayload", "AudioPlan", "FramePlan", "Op", "UiContributions"];
 
 const cargo = spawnSync("cargo", ["run", "-q", "-p", "fin-store", "--example", "export_schema"], {
   cwd: repo,

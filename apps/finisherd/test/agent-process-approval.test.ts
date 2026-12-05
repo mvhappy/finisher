@@ -104,8 +104,9 @@ describe("an agent's process", () => {
     forgetProcess(sessionDir, got.standin);
   });
 
-  // Review B1: a child connects, hands the socket to its parent over IPC and exits; the parent,
-  // having reaped it, makes the calls. The socket's peer credentials name a process that is gone.
+  // Review B1: a child connects, has one reply (the server has pinned it: on macOS a later read
+  // would name the parent, `transport.ts` `withUnixPeer`), hands the socket to its parent over IPC
+  // and exits; the parent, having reaped it, makes the calls. The pinned peer is gone.
   // (Windows: a pipe handle is not passed this way between Node processes; TODO(#241).)
   test.runIf(process.platform !== "win32")("cannot clear itself through a socket its exited child connected", async () => {
     const { approval, sessionDir, args } = await setUp();

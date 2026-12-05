@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "kind": "code",
   "hostApi": "^1.6",
-  "requires": ["kind:commands"],
+  "requires": ["kind:commands", "kind:fileCommands"],
   "license": "MIT",
   "publisher": { "name": "Finisher examples" },
   "platforms": ["darwin-arm64", "linux-x64", "linux-arm64", "win32-x64"],
@@ -18,6 +18,34 @@
   "messages": "messages",
   "locales": ["en"],
   "contributes": {
+    "fileCommands": [
+      {
+        "name": "import-srt",
+        "title": "files.importsrt.title",
+        "direction": "import",
+        "accepts": ["application/x-subrip"],
+        "args": {
+          "type": "object",
+          "properties": {
+            "style": { "type": "string", "enum": ["preset:clean", "preset:bold", "preset:punch"], "description": "files.importsrt.style" }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "export-vtt",
+        "title": "files.exportvtt.title",
+        "direction": "export",
+        "produces": ["text/vtt"],
+        "args": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$", "maxLength": 64, "description": "files.exportvtt.name" }
+          },
+          "additionalProperties": false
+        }
+      }
+    ],
     "commands": [
       {
         "name": "trim-silence",

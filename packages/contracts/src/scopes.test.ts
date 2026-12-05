@@ -408,6 +408,7 @@ test("branch_default_is_declared_where_a_call_may_omit_its_branch (#501)", () =>
       "media.waveform",
       "plugin.command.run",
       "plugin.file.run",
+      "plugin.ui.render",
       "project.takeover",
     ].sort(),
   );
@@ -455,7 +456,7 @@ test("no rule names a kind list", () => {
     const only = (rule as { only?: string }).only;
     if (only !== undefined) expect(Object.keys(RULE_WHO), tag).toContain(only);
   }
-  expect(Object.values(RPC_SCOPES).filter((r) => (r as { only?: string }).only !== undefined)).toHaveLength(25);
+  expect(Object.values(RPC_SCOPES).filter((r) => (r as { only?: string }).only !== undefined)).toHaveLength(29);
 });
 
 /** The chain's stage-2 answer (`chain/authorize.ts`, in its order), spelled out from the kind lists. */

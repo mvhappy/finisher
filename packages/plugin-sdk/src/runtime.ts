@@ -9,7 +9,9 @@
 // 26, `analyzer-io.ts`): its params are an `AnalyzeRun`, the analyzer it names answers the
 // `AnalyzeResult`; a plugin with `fileCommands` announces `plugin.file` v1 (8L Task 3,
 // `file-command-io.ts`): its params are a `FileRun`, the command it names answers the
-// `FileResult` of its direction, checked before it is sent. Any job may send `progress` (`host.progress`). After each job a process started with a
+// `FileResult` of its direction, checked before it is sent; a plugin with `surfaces` announces
+// `plugin.ui` v1 (8K Task 8, `surface.ts`): its params are a `UiRender`, the handler named by its
+// surface answers the state document, sent as `{state}`. Any job may send `progress` (`host.progress`). After each job a process started with a
 // trailing `--warm` sends `ready`; any other exits. `alive` goes out every `ALIVE_MS` from
 // `hello`, and every `limits.aliveMs` of the latest `start` from then on (as fin-jobs' worker).
 // `cancel` aborts the job's signal and fails its pending calls; the job ends `JOB_CANCELLED`
@@ -22,13 +24,14 @@
 // `PLUGIN_PROTOCOL {reason: badResult}`, one over the line cap `{reason: tooLarge, bytes}`; an
 // error line that does not fit (or serialise) is sent again with its message cut to 1 KiB and
 // no details, and failing that as a fixed `PLUGIN_PROTOCOL {reason: tooLarge, bytes}`.
-import type { AnalyzeResult, CommandOut, CommandRun, FileResult, FileTx, HookReply, HookRun, HostMethod, JobError, Op, PluginContext, PluginHookRequest as HookRequest, PluginStart, WorkerMsg } from "@finisher/core-types";
+import type { AnalyzeResult, CommandOut, CommandRun, FileResult, FileTx, HookReply, HookRun, HostMethod, JobError, Op, PluginContext, PluginHookRequest as HookRequest, PluginStart, UiRenderOut, WorkerMsg } from "@finisher/core-types";
 import { ANALYZE_KIND, ANALYZE_KIND_VERSION, type AnalyzerCall, decodeAnalyzeRun, toAnalyzeOut, unknownAnalyzer } from "./analyzer-io.ts";
 import { decodeFileRun, FILE_KIND, FILE_KIND_VERSION, type FileCall, toFileOut, unknownFileCommand } from "./file-command-io.ts";
 import { EXIT_HOST_GONE, Envelope, type EnvelopeIo, type Incoming, LineTooLong } from "./envelope.ts";
 import { cancelledError, codes, fromJobError, type PluginError, protocolError, toPluginError } from "./errors.ts";
 import { MODEL_FLOOR, MODEL_SCHEMA } from "./generated/model.ts";
 import { Host, type ProgressReport } from "./host.ts";
+import { decodeUiRender, type SurfaceHandler, UI_KIND, UI_KIND_VERSION, unknownSurface } from "./surface.ts";
 import { JobFiles, PLUGIN_PROTOCOL, PLUGIN_WIRE_MINOR, PLUGIN_WIRE_V, readRoots } from "./roots.ts";
 // Types only: the bundle carries no core-types (`MODEL_SCHEMA` below).
 import type { SCHEMA_VERSION } from "@finisher/core-types";
@@ -73,7 +76,12 @@ export interface PluginDefinition {
   readonly analyzers?: { readonly [id: string]: AnalyzerHandler };
   /** File commands by the manifest's `contributes.fileCommands[].name`. */
   readonly fileCommands?: { readonly [name: string]: FileCommandHandler };
+  /** Surface handlers by the manifest's `contributes.ui` status item or pane `id` (those with a `state`). */
+  readonly surfaces?: { readonly [id: string]: SurfaceHandler };
 }
+
+/** The job's outcome value: each kind's result. */
+type Outcome = CommandOut | HookReply | AnalyzeResult | FileResult | UiRenderOut;
 
 // `MODEL_SCHEMA` (core-types' `SCHEMA_VERSION`) and `MODEL_FLOOR` (its floor, #720) are generated
 // with core-types (`generated/model.ts`): the SDK bundles without core-types at run time. Every
@@ -157,6 +165,7 @@ export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyA
   const hooks = def.hooks ?? {};
   const analyzers = def.analyzers ?? {};
   const fileCommands = def.fileCommands ?? {};
+  const surfaces = def.surfaces ?? {};
   const kinds = [{ kind: COMMAND_KIND, version: COMMAND_KIND_VERSION }];
   const hasHooks = Object.keys(hooks).length > 0;
   const hasAnalyzers = Object.keys(analyzers).length > 0;
@@ -164,6 +173,8 @@ export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyA
   const hasFileCommands = Object.keys(fileCommands).length > 0;
   if (hasAnalyzers) kinds.push({ kind: ANALYZE_KIND, version: ANALYZE_KIND_VERSION });
   if (hasFileCommands) kinds.push({ kind: FILE_KIND, version: FILE_KIND_VERSION });
+  const hasSurfaces = Object.keys(surfaces).length > 0;
+  if (hasSurfaces) kinds.push({ kind: UI_KIND, version: UI_KIND_VERSION });
   const pending = new Map<number, Pending>();
   let nextCall = 0;
   let job: Running | undefined;
@@ -210,7 +221,7 @@ export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyA
     protocolError("the command's outcome is too large for one envelope line", { reason: "tooLarge", bytes }).toJobError();
 
   /** Sends a job's result; one that does not serialise is `badResult`, one past the cap `tooLarge`. */
-  function sendResult(id: string, value: CommandOut | HookReply | AnalyzeResult | FileResult): void {
+  function sendResult(id: string, value: Outcome): void {
     const sent = trySend({ t: "result", job: id, value });
     if (sent === undefined) return;
     if (sent.failure instanceof LineTooLong) return sendError(id, tooLarge(sent.failure.bytes));
@@ -254,7 +265,7 @@ export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyA
     new Host(ctx, run, j.abort.signal, (m, p) => call(j, m, p), new JobFiles(roots, ctx.handles, start.files), (p) => report(j, p), rev);
 
   /** Ends `j` with `outcome` (a cancelled job always as `JOB_CANCELLED`); `ready` or exit next. */
-  function finish(j: Running, outcome: { readonly error: JobError } | { readonly value: CommandOut | HookReply | AnalyzeResult | FileResult }, exit = !warm): void {
+  function finish(j: Running, outcome: { readonly error: JobError } | { readonly value: Outcome }, exit = !warm): void {
     if (j.ended) return;
     end(j);
     job = undefined;
@@ -270,13 +281,15 @@ export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyA
     const isHook = hasHooks && sj.kind === HOOK_KIND && sj.kindVersion === HOOK_KIND_VERSION;
     const isAnalyze = hasAnalyzers && sj.kind === ANALYZE_KIND && sj.kindVersion === ANALYZE_KIND_VERSION;
     const isFile = hasFileCommands && sj.kind === FILE_KIND && sj.kindVersion === FILE_KIND_VERSION;
-    if (!isHook && !isAnalyze && !isFile && (sj.kind !== COMMAND_KIND || sj.kindVersion !== COMMAND_KIND_VERSION)) {
+    const isSurface = hasSurfaces && sj.kind === UI_KIND && sj.kindVersion === UI_KIND_VERSION;
+    if (!isHook && !isAnalyze && !isFile && !isSurface && (sj.kind !== COMMAND_KIND || sj.kindVersion !== COMMAND_KIND_VERSION)) {
       const serves = kinds.map((k) => `${k.kind} v${k.version}`).join(" and ");
       throw protocolError(`this plugin serves ${serves} only`, { reason: "kind", kind: sj.kind, version: sj.kindVersion });
     }
     if (isHook) return serveHook(j, sj.params as HookRun | null, sj.extra, start);
     if (isAnalyze) return serveAnalyze(j, sj.params, sj.extra, start);
     if (isFile) return serveFile(j, sj.params, sj.extra, start);
+    if (isSurface) return serveSurface(j, sj.params, sj.extra, start);
     const run = sj.params as CommandRun;
     if (typeof run !== "object" || run === null || typeof run.command !== "string" || typeof run.rev !== "number") {
       throw protocolError("a command job's params are not a command run", { reason: "params" });
@@ -320,6 +333,14 @@ export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyA
     // The snapshot held at submit: its pages are of that rev.
     const host = hostOf(j, ctx, undefined, start, c.run.snapshot?.rev);
     return void finish(j, { value: toFileOut(await handler(c, host), c.run, (tx) => stampTx(tx, host)) });
+  }
+
+  async function serveSurface(j: Running, params: unknown, extra: unknown, start: PluginStart): Promise<void> {
+    const c = decodeUiRender(params);
+    const ctx = contextOf(extra);
+    const handler = Object.hasOwn(surfaces, c.surface) ? surfaces[c.surface] : undefined;
+    if (handler === undefined) throw unknownSurface(c.surface);
+    return void finish(j, { value: { state: (await handler(c, hostOf(j, ctx, undefined, start))) ?? null } });
   }
 
   function onStart(start: PluginStart): void {
@@ -431,3 +452,8 @@ export function definePlugin(def: PluginDefinition): PluginDefinition {
   return def;
 }
 
+
+/** Starts a plugin of surfaces by the manifest's status item or pane `id` (`definePlugin({surfaces})`, `surface.ts`). */
+export function defineSurface(surfaces: { readonly [id: string]: SurfaceHandler }): PluginDefinition {
+  return definePlugin({ surfaces });
+}

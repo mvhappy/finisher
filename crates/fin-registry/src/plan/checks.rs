@@ -6,12 +6,15 @@ use std::path::Path;
 
 use fin_plugin_api::{
     Invalid, LicenceClass, MANIFEST_FILE, Manifest, PackageFiles, Permission, PluginId,
+    classify_worst, codec_needs_copyleft_rules,
 };
 use semver::{Version, VersionReq};
 use serde_json::{Value, json};
 use sha2::Digest;
 
-use super::types::{InstalledPlugin, PlanAction, PlanLicence, PlanWarning, WorkflowDiff};
+use super::types::{
+    InstalledPlugin, PlanAction, PlanBackendLicence, PlanLicence, PlanWarning, WorkflowDiff,
+};
 use super::{PlanHost, PlanRequest};
 use crate::error::RegistryError;
 use crate::target::{TargetCustom, node_range, permissions_digest, signed_requires};
@@ -354,6 +357,101 @@ pub(super) fn contrast_warnings(m: &Manifest) -> Vec<PlanWarning> {
         .collect()
 }
 
+/// The plan's licence (plan 8H Task 27): the manifest's `class`, raised to `copyleft` when a
+/// codec backend's licence is held to the copyleft rules, with every backend's licence.
+pub(super) fn plan_licence(m: &Manifest, class: LicenceClass) -> PlanLicence {
+    let backends: Vec<PlanBackendLicence> = m
+        .contributes
+        .codec_backends
+        .iter()
+        .flatten()
+        .map(|b| PlanBackendLicence {
+            id: b.id.clone(),
+            spdx: b.licence.clone(),
+            class: classify_worst(&b.licence),
+        })
+        .collect();
+    let copyleft = backends.iter().any(|b| codec_needs_copyleft_rules(&b.spdx));
+    let class = match class {
+        LicenceClass::NonCommercial => class,
+        _ if copyleft => LicenceClass::Copyleft,
+        _ => class,
+    };
+    PlanLicence {
+        spdx: m.license.clone(),
+        class,
+        backends,
+    }
+}
+
+/// A codec backend held to the copyleft rules comes only from a registry the owner added
+/// (pl §10.1, plan 8H Task 27): `registry_id` must be exactly an added registry's
+/// ([`crate::registry::Registry::added_root`] under `base`, the server's plugins folder) and
+/// that registry's pinned root must be `verified_root`, the one whose metadata verified the
+/// package (a registry replaced under the id since is not it), else [`codec_source_refused`] at
+/// the first such backend. Validation already refused every other source. Returns the verifying
+/// root when such a backend is there, for the plan to record and the commit to check again.
+pub(super) fn codec_registry(
+    m: &Manifest,
+    registry_id: &str,
+    verified_root: &str,
+    base: &std::path::Path,
+) -> Result<Option<String>, RegistryError> {
+    let backends: Vec<(&str, &str)> = m
+        .contributes
+        .codec_backends
+        .iter()
+        .flatten()
+        .map(|b| (b.id.as_str(), b.licence.as_str()))
+        .collect();
+    let Some((i, (id, spdx))) = first_copyleft(&backends) else {
+        return Ok(None);
+    };
+    match crate::registry::Registry::added_root(base, registry_id) {
+        Some(now) if !verified_root.is_empty() && now.eq_ignore_ascii_case(verified_root) => {
+            Ok(Some(verified_root.to_ascii_lowercase()))
+        }
+        _ => Err(codec_source_refused(i, id, spdx, registry_id)),
+    }
+}
+
+/// The first of `backends` (`(id, licence)`, in manifest order) held to the copyleft rules,
+/// with its index.
+pub(crate) fn first_copyleft<'a>(
+    backends: &[(&'a str, &'a str)],
+) -> Option<(usize, (&'a str, &'a str))> {
+    backends
+        .iter()
+        .copied()
+        .enumerate()
+        .find(|(_, (_, spdx))| codec_needs_copyleft_rules(spdx))
+}
+
+/// `PLUGIN_MANIFEST_INVALID {path, reason: copyleftCodecSource, license, class, source}`: the
+/// copyleft codec backend `id` (index `i`, licence `spdx`) is not from a registry the owner added
+/// as `registry_id`, or (at commit) no longer from the one the plan was made against.
+pub(crate) fn codec_source_refused(
+    i: usize,
+    id: &str,
+    spdx: &str,
+    registry_id: &str,
+) -> RegistryError {
+    let class = serde_json::to_value(classify_worst(spdx)).unwrap_or(Value::Null);
+    let mut e = mismatch(
+        &format!("/contributes/codecBackends/{i}/licence"),
+        "copyleftCodecSource",
+        format!(
+            "codec backend {id} is licensed {spdx:?}: it comes only from a registry the owner \
+             added, and {registry_id:?} is not the one it was planned from"
+        ),
+    );
+    e.details.insert("license".into(), json!(spdx));
+    e.details.insert("class".into(), class);
+    e.details
+        .insert("source".into(), json!({ "registryId": registry_id }));
+    e.with_fix("install it from a registry you added (`fin registry add`)")
+}
+
 pub(super) fn licence_warning(l: &PlanLicence) -> Option<PlanWarning> {
     let code = match l.class {
         LicenceClass::Copyleft | LicenceClass::WeakCopyleft => "copyleft",
@@ -361,10 +459,18 @@ pub(super) fn licence_warning(l: &PlanLicence) -> Option<PlanWarning> {
         _ => return None,
     };
     let class = serde_json::to_value(l.class).unwrap_or(Value::Null);
-    Some(PlanWarning::new(
-        code,
-        json!({ "spdx": l.spdx, "class": class }),
-    ))
+    let mut details = json!({ "spdx": l.spdx, "class": class });
+    // The codec backends that made the plan copyleft (plan 8H Task 27), named with their own
+    // licences, so the warning never reads as the manifest's licence alone.
+    let backends: Vec<&PlanBackendLicence> = l
+        .backends
+        .iter()
+        .filter(|b| codec_needs_copyleft_rules(&b.spdx))
+        .collect();
+    if !backends.is_empty() {
+        details["backends"] = serde_json::to_value(backends).unwrap_or(Value::Null);
+    }
+    Some(PlanWarning::new(code, details))
 }
 
 /// The first of `known` that `id` could be mistaken for: the same after folding look-alike

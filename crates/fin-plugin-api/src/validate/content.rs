@@ -9,9 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 
-use super::{
-    ContentChecks, Host, Invalid, MAX_FORMAT_TEMPLATE_BYTES, PackageFiles, ValidateCtx,
-};
+use super::{ContentChecks, Host, Invalid, MAX_FORMAT_TEMPLATE_BYTES, PackageFiles, ValidateCtx};
 use crate::contribution::ContributionKind;
 use crate::icons::is_host_icon;
 use crate::manifest::{

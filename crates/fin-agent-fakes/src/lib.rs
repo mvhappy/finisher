@@ -157,7 +157,9 @@
 //! without `--strict-config`; under `--strict-config` an unknown `-c` key exits 1 ``unknown
 //! configuration field `prefix` in -c/--config override`` (the key up to its first unknown
 //! segment), and an unknown key of `$CODEX_HOME/config.toml` exits 1 ``<file>:<line>:<col>:
-//! unknown configuration field `k` ``.
+//! unknown configuration field `k` ``. `fake-codex fake-code-mode-host [--read <path>]...` (a
+//! test-only command, #831) prints which code-mode host Codex 0.167's resolver picks for this
+//! binary where it runs (inside a sandbox: what the sandbox shows it), reading no sidecar.
 //!
 //! **Configuration**: the sidecar `<directory of the executable>/fake-codex.json`, `{"script",
 //! "observed", "version", "root"}` (a relative `script` or `root` is relative to that

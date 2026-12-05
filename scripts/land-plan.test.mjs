@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import { cargoTestInvocations, WORKFLOW } from "./check-ci-tests.mjs";
@@ -301,10 +301,11 @@ test("CI's separate lines, clippy's test-hooks lines and the plugin tooling run 
   assert.equal(cmd(run(["crates/fin-jobhost/src/lib.rs"]), "clippy"), [...CLIPPY_LINES, CLIPPY_HOOK_LINES["fin-jobhost"]].join(" && "));
   const reg = run(["crates/fin-registry/src/atomic.rs"]);
   assert.deepEqual(names(reg).slice(-3), ["rust tests", "doc tests", "rust fin-registry"]);
-  for (const f of ["crates/fin-plugin-sdk/src/lib.rs", "examples/plugins/rust-tools/src/main.rs", "examples/plugins/ts-tools/src/plugin.ts", "packages/plugin-sdk/src/index.ts"]) {
+  for (const f of ["crates/fin-plugin-sdk/src/lib.rs", "examples/plugins/rust-tools/src/main.rs", "examples/plugins/ts-tools/src/plugin.ts", "examples/plugins/agent-content/roles/pacer.json", "packages/plugin-sdk/src/index.ts"]) {
     const p = run([f]);
     assert.ok(names(p).includes("plugin conformance"), f);
     assert.match(cmd(p, "plugin conformance"), /cargo test --no-fail-fast --release -p fin-plugin-test -p fin-plugin-cli -p example-rust-tools -p fin-plugin-sdk/);
+    assert.match(cmd(p, "plugin conformance"), /examples\/plugins\/agent-content --profile content/);
   }
 });
 
@@ -492,8 +493,11 @@ test("two checks warming one font catalog at once: both pass, one cache stays, n
 
 test("the disk step prunes every incremental cache (host and wasm32 profiles), then cargo cleans, and fails if that fails", { skip: process.platform === "win32" && "bash runner" }, () => {
   const target = fixtureRoot({ "release/incremental/a/x": "x", "wasm32-unknown-unknown/release/incremental/b/y": "y", "release/deps/keep": "k" });
+  const log = join(fixtureRoot({}), "cargo.log");
+  // As the real one: a successful `cargo clean` removes the target dir itself, and df then
+  // measures a dir the step made again (it once measured nothing and refused the machine).
   const bin = (code) => {
-    const d = fixtureRoot({ cargo: `#!/bin/sh\necho "cargo $*" >> ${join(target, "cargo.log")}\nexit ${code}\n` });
+    const d = fixtureRoot({ cargo: `#!/bin/sh\necho "cargo $*" >> ${log}\n[ ${code} -ne 0 ] || [ "$1" != clean ] || rm -rf "$CARGO_TARGET_DIR"\nexit ${code}\n` });
     spawnSync("chmod", ["+x", join(d, "cargo")]);
     return d;
   };
@@ -501,7 +505,9 @@ test("the disk step prunes every incremental cache (host and wasm32 profiles), t
   const ok = runShell(shellRepo(), [["d", "-", "disk"]], target, env(0));
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
   assert.equal(spawnSync("find", [target, "-name", "incremental"], { encoding: "utf8" }).stdout, "");
-  assert.match(readFileSync(join(target, "cargo.log"), "utf8"), /cargo clean -q/);
+  assert.match(readFileSync(log, "utf8"), /cargo clean -q/);
+  assert.ok(existsSync(target), "the target dir is made again after cargo clean");
+  assert.match(ok.stdout, /free: \d+ GB here, \d+ GB at the target dir/);
   const bad = runShell(shellRepo(), [["d", "-", "disk"]], target, env(1));
   assert.equal(bad.status, 1);
   assert.match(bad.stdout + bad.stderr, /cargo clean of .* failed/);

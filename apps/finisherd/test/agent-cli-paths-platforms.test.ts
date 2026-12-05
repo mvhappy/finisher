@@ -85,8 +85,9 @@ describe("Windows (sessions run `direct`: this check is the only guard)", () => 
   });
 
   test("the refusals one by one", () => {
-    for (const t of ["\\\\srv\\share", "//srv/share", "\\\\?\\C:\\x", "\\\\.\\pipe\\x", "C:foo", "C:", "a.\\b", "a \\b", "a::$DATA", "a:s", "PROGRA~1\\x"]) expect(windowsRefused(t), t).toBe(true);
-    for (const t of ["C:\\a\\b", "C:/a", "a\\b", ".\\a", "..\\a", "a.b\\c"]) expect(windowsRefused(t), t).toBe(false);
+    for (const t of ["\\\\srv\\share", "//srv/share", "\\\\?\\C:\\x", "\\\\.\\pipe\\x", "C:foo", "C:", "a.\\b", "a \\b", "a::$DATA", "a:s", "PROGRA~1\\x", "x\\CLAUDE~1.JSO", "CREDEN~12.J", "~$FILE~1", "\\??\\C:\\x", "/??/x", "\\GLOBAL??\\C:", "\\Device\\HarddiskVolume3", "/globalroot/x", "\\DOSDEVICES\\C:", "a\\b*\\c"]) expect(windowsRefused(t), t).toBe(true);
+    // Only the short-name shape is (`~`, digits, an extension of up to 3, no dot before), not every `~<digit>`.
+    for (const t of ["C:\\a\\b", "C:/a", "a\\b", ".\\a", "..\\a", "a.b\\c", "v1.2~3.txt", "a~1b", "x~1.json", "C:\\Device\\x", "\\devices\\x"]) expect(windowsRefused(t), t).toBe(false);
     for (const t of ["\u212A", "\u00df", "\u017f", "\u03c2", "\u0130"]) expect(foldsOddly(t), t).toBe(true);
     for (const t of ["abc", "\u00e9", "\u00c9t\u00e9", "\u0436"]) expect(foldsOddly(t), t).toBe(false);
   });

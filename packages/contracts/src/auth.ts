@@ -76,6 +76,21 @@ export function negotiateProtocol(server: ProtocolRange, client: ProtocolRange |
   return top >= Math.max(server.min, c.min) ? top : undefined;
 }
 
+/** Longest list a client's `ui` names: room for every kind and gesture a later host adds. */
+const CLIENT_UI_MAX = 64;
+const clientUiList = Schema.Array(Schema.String.check(Schema.isMaxLength(64))).check(Schema.isMaxLength(CLIENT_UI_MAX));
+
+/**
+ * What a client renders (fc §3.14 "Clients declare what they render", §5.10; plan 8K Task 7):
+ * the UI surface kinds it shows (`ui.surfaces`, `ui.tools`, …) and the tool gestures it draws
+ * (`point drag rect path range pick`). `plugin.ui.contributions` on the connection serves only
+ * those and says what it skipped. A hello without it is answered as the console's set: every
+ * served `ui.*` kind and every gesture. A name this server does not know is ignored, so a newer
+ * client's list reads here.
+ */
+export const ClientUiSchema = Schema.Struct({ surfaces: clientUiList, gestures: clientUiList });
+export type ClientUi = typeof ClientUiSchema.Type;
+
 /**
  * `server.hello` (Decision 8). Without `clientNonce` it is protocol 1's hello. With one, the
  * answer carries `envId`, the canonical `endpoint`, a `serverNonce` and, when the named
@@ -85,7 +100,8 @@ export function negotiateProtocol(server: ProtocolRange, client: ProtocolRange |
  * speak. When there is none, the answer is `protocolVersion` (the server's newest) and the
  * server's `protocol` without the handshake fields, and `auth.prove` on that connection fails
  * `PROTOCOL_MISMATCH`: a client checks the version before the proof, so even one without a
- * range says "update needed" rather than distrusting the server.
+ * range says "update needed" rather than distrusting the server. `ui` is what the client renders
+ * (`ClientUiSchema`); a later hello on the connection replaces it.
  */
 export const ServerHelloPayload = Schema.Struct({
   clientNonce: Schema.optional(Schema.String),
@@ -93,6 +109,7 @@ export const ServerHelloPayload = Schema.Struct({
   endpoint: Schema.optional(Schema.String),
   credential: Schema.optional(CredentialRefSchema),
   protocol: Schema.optional(ProtocolRangeSchema),
+  ui: Schema.optional(ClientUiSchema),
 });
 export const ServerHelloSuccess = Schema.Struct({
   protocolVersion: Schema.Number,

@@ -700,7 +700,10 @@ fn step_table_matches_registry() {
             "Schema.Struct({ id: Schema.String }).pipe(Schema.encodeKeys({ id: \"assetId\", ...elsewhere }))",
         ),
         // Later entries win: `id` is renamed to `b`, not `a`.
-        ("cx.wireNamesTwice", "wire(CxBase, {}, { id: \"a\", id: \"b\" })"),
+        (
+            "cx.wireNamesTwice",
+            "wire(CxBase, {}, { id: \"a\", id: \"b\" })",
+        ),
         (
             "cx.encodeKeysConst",
             "Schema.Struct({ id: Schema.String }).pipe(Schema.encodeKeys(CX_NAMES))",

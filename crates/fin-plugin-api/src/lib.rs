@@ -49,7 +49,7 @@ pub use contribution::{
 pub use customise::{AliasKind, KERNEL_KEYS, KernelKey};
 pub use features::{FeatureId, host_features};
 pub use lenient::Lenient;
-pub use licence::{LicenceClass, classify};
+pub use licence::{LicenceClass, classify, classify_worst, codec_needs_copyleft_rules};
 pub use manifest::{
     AnalyzerContribution, COMMAND_CATEGORIES, CaptionStyleContribution, CommandAlias,
     CommandAliasState, CommandAudience, CommandContribution, CommandInput, CommandOutput,
@@ -73,6 +73,6 @@ pub use validate::compat::{
 };
 pub use validate::{
     ContentChecks, Invalid, MAX_MANIFEST_BYTES, MAX_SETTINGS, MAX_SETTINGS_BYTES, PackageFiles,
-    SourceClass, StructuralChecks, ValidateCtx, forbidden_char, property_name_ok,
-    check_manifest, settings_worst_case, validate,
+    SourceClass, StructuralChecks, ValidateCtx, check_manifest, forbidden_char, property_name_ok,
+    settings_worst_case, validate,
 };

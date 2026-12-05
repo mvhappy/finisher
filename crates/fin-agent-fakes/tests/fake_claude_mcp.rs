@@ -101,6 +101,39 @@ fn fake_sdk_mcp_handshake_starts_before_initialize_answer() {
 }
 
 #[test]
+fn fake_sdk_mcp_turn_waiting_on_handshake_starts_once_it_ends() {
+    // The user line comes before `tools/list` is answered (as a host that does not wait for
+    // the handshake sends it). The turn starts once the handshake ends, not at the MCP
+    // timeout: one far above `LINE_WAIT` makes `read` fail if it waits that out.
+    let dir = Dir::new("mcpwait");
+    let cfg = mcp_config(&dir);
+    let mut f = Fake::start(
+        &dir,
+        Some(json!({"mcpTimeoutMs": 60_000})),
+        &["--mcp-config", &cfg],
+        &[],
+    );
+    f.user("go");
+    let first = f.read();
+    assert_eq!(first["request"]["message"]["method"], "initialize");
+    f.answer(
+        &first,
+        rpc(
+            &json!(0),
+            json!({"protocolVersion": "2025-11-25", "capabilities": {"tools": {}}}),
+        ),
+    );
+    serve_handshake(&mut f);
+    let init = f.read();
+    assert_eq!(init["subtype"], "init");
+    assert_eq!(
+        init["mcp_servers"],
+        json!([{"name": "finisher", "status": "connected", "source": "sdk"}])
+    );
+    assert!(f.finish().success());
+}
+
+#[test]
 fn fake_sdk_mcp_unanswered_server_fails() {
     let dir = Dir::new("mcpfail");
     let cfg = mcp_config(&dir);

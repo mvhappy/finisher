@@ -10,13 +10,15 @@
 //   and plugin layers see it, its request and payload name no project (Task 7 review). Project
 //   hooks see their own project's events only.
 // - **Never for a `plugin.hook` job** (a plugin's hook handler, Task 10): its end would fire hooks
-//   that run handlers again.
+//   that run handlers again. **Nor for a `plugin.ui` render** (8K Task 8, fc U7): a surface
+//   reaches no egress, and a hook's handler is one (its command, a plugin's `net`).
 // - **`PreRender`/`PostRender`** are not `JobDone`'s: the `media.render` RPC fires `PreRender`
 //   before it submits (`media/render.ts`) and the kind's commit `PostRender`, once per job
 //   (`media/render-hooks.ts`; 6E Task 14, which took the `inert` marker off them).
 import type { JobOwner, JobView } from "@finisher/contracts";
 import { type Invoker, type LiveInvoker, systemInvoker } from "../plugins/host/rights.ts";
 import { HOOK_KIND } from "../jobs/kinds/plugin.hook.ts";
+import { UI_KIND } from "../jobs/kinds/plugin.ui.ts";
 import type { HookEngine } from "./engine.ts";
 
 /** The job kind of a plugin's hook handler (Task 10): its end fires no `JobDone`. */
@@ -48,7 +50,7 @@ const identity = (owner: JobOwner, project: string | undefined): Invoker =>
 /** The `onDone` listener. */
 export function jobDoneHooks(d: JobDoneDeps): (job: JobView) => void {
   return (job) => {
-    if (job.kind === PLUGIN_HOOK_KIND) return;
+    if (job.kind === PLUGIN_HOOK_KIND || job.kind === UI_KIND) return;
     const project = job.project;
     const principal = d.invoker?.(job.owner) ?? identity(job.owner, project);
     d.engine.observe("JobDone", { ...(project === undefined ? {} : { projectId: project }), principal, names: [job.kind] }, jobDonePayload(job));

@@ -136,7 +136,7 @@ export class ReviewLink {
     this.#warn = deps.warn ?? warnStderr;
   }
 
-  /** The reviews, once built (`main.ts`, after the agent runtime). */
+  /** The reviews, once built (`server.ts`, after the agent runtime). */
   bind(port: ReviewPort): void {
     this.#port = port;
   }

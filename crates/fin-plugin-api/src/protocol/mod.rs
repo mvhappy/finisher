@@ -19,6 +19,8 @@
 //! - [`JobRights`] ([`rights`]): a plugin job's invoker ∩ grants (Decision 8);
 //! - the client RPCs of commands ([`rpc`]): `plugin.commands`, `plugin.command.run`, and of file
 //!   commands ([`file_rpc`]): `plugin.file.list`, `plugin.file.run`;
+//! - [`UiRender`] and [`UiRenderOut`] ([`ui`]): a `plugin.ui` v1 job's params and result (8K
+//!   Task 8: a surface's state document), and its client RPC, `plugin.ui.render`;
 //! - [`PluginError`] ([`errors`]): the `{code, message, details, fix?}` a failed call, job or
 //!   command answers.
 //!
@@ -41,6 +43,8 @@ pub mod handles;
 pub mod hook;
 pub mod rights;
 pub mod rpc;
+pub mod ui;
+pub mod ui_calls;
 
 pub use analyze::{
     ANALYZE_KIND, ANALYZE_KIND_VERSION, AnalyzeInput, AnalyzeResult, AnalyzeRun, ArtifactOut,
@@ -70,6 +74,14 @@ pub use rights::{JobRights, PluginScope, Reach, ReachAll, RightsBranch, RightsPr
 pub use rpc::{
     CommandDeprecated, CommandOutcome, PluginCommandInfo, PluginCommandList,
     PluginCommandRunRequest, PluginCommandRunResult, SeenGeneration, SpilledData,
+};
+pub use ui::{
+    PluginUiRenderRequest, PluginUiRenderResult, UI_KIND, UI_KIND_VERSION, UI_RENDER_GAP_MS,
+    UI_RENDER_TIMEOUT_S, UiRender, UiRenderOut, render_context,
+};
+pub use ui_calls::{
+    PluginUiRevealRequest, PluginUiStreamItem, PluginUiSubscribeRequest, RevealArg, RevealArgs,
+    RevealMode, UiNotify, UiOrigin, UiReveal, UiStateSet,
 };
 
 /// The job kind of a command run (Decision 7).

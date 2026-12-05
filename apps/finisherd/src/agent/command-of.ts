@@ -78,11 +78,20 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   "branch.seen.ack",
   "fonts.plan",
   "plugin.content.get",
+  // 8K Task 9: a reveal is named by its plugin and surface (`plugin:<id>/reveal:<surface>`); the
+  // UI stream and its branch move are a person's client's own.
+  "plugin.ui.reveal",
+  "plugin.ui.subscribe",
+  "plugin.ui.subscribe.update",
   "plugin.discard",
   // A person's per-project switch (8I Task 11a): the console's `finisherd plugin project` and the
   // app; `fin` has no command for them.
   "plugin.project.list",
   "plugin.project.set",
+  // The app's plugin UI (8K Tasks 7, 8): what the client's surfaces show, people only; `fin` has no
+  // command for it.
+  "plugin.ui.contributions",
+  "plugin.ui.render",
   "ops.subscribe",
   // Arch D50 (#320): for clients without the core; `fin` replays ops.
   "patches.subscribe",
@@ -243,6 +252,23 @@ function ranCommand(payload: unknown): string | undefined {
   return typeof name === "string" && PLUGIN_COMMAND_NAME.test(name) ? name : undefined;
 }
 
+/** A plugin's id (`@publisher/name`) and a surface's id, as a reveal names them. */
+const REVEAL_PLUGIN = /^@[a-z0-9][a-z0-9-]{0,63}\/[a-z0-9][a-z0-9-]{0,63}$/;
+const REVEAL_SURFACE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+/**
+ * `plugin:<id>/reveal:<surface>` of a `plugin.ui.reveal` (8K Task 9): the plugin whose surface it
+ * shows, so `default.plugin-egress` and a person's own rules hold an agent's reveal as any call
+ * of that plugin (fc §5.15, M5, M6). A payload of any other shape is named an unresolved plugin's
+ * reveal, `plugin:?/reveal:<surface>` (`?` for a surface of no surface's shape), so a rule on an
+ * unresolved plugin's calls holds it: it fails closed, never as the bare RPC alone.
+ */
+function revealName(payload: unknown): string {
+  const p = payload as { plugin?: unknown; surface?: unknown } | null;
+  const surface = typeof p?.surface === "string" && REVEAL_SURFACE.test(p.surface) ? p.surface : undefined;
+  return typeof p?.plugin === "string" && REVEAL_PLUGIN.test(p.plugin) && surface !== undefined ? `plugin:${p.plugin}/reveal:${surface}` : `${UNRESOLVED_PLUGIN}reveal:${surface ?? "?"}`;
+}
+
 /** `plugin:<id>/<command>` of a transaction the plugin host says a plugin committed. */
 function pluginCommand(trusted: TrustedContext | undefined): string | undefined {
   const via = trusted?.via;
@@ -389,7 +415,7 @@ export function commandNaming(registry: Registry, plugins?: PluginNames, analyze
    * the host, not the payload, says about the call.
    */
   const candidatesOf = (method: string, payload: unknown, trusted?: TrustedContext): CommandCandidate[] => {
-    const plugin = method === "tx.commit" ? pluginCommand(trusted) : method === "plugin.command.run" || method === "plugin.file.run" ? ranCommand(payload) : undefined;
+    const plugin = method === "tx.commit" ? pluginCommand(trusted) : method === "plugin.command.run" || method === "plugin.file.run" ? ranCommand(payload) : method === "plugin.ui.reveal" ? revealName(payload) : undefined;
     const analysis = analysisName(method, payload, analyzers);
     const all = [...(BY_METHOD.get(method) ?? []), ...(SERVER_NAMED[method] ?? [])];
     const candidates = all.filter((c) => c.conditions.every((cond) => holds(payload, cond)));

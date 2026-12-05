@@ -96,3 +96,74 @@ pub struct UiLabelMissing {
 impl Details for UiLabelMissing {
     const CODE: &'static str = "UI_LABEL_MISSING";
 }
+
+/// `UI_STATE_INVALID` (fc §5.4; 8K Task 8): the state document a `plugin.ui` render answered is
+/// outside its surface's declared `state` schema, or over 64 KiB serialised (one problem, `path`
+/// empty, `reason: size`). Nothing is cached or shown. The render's answer (people only) carries
+/// every problem; the failed job's error, which any `jobs.read` caller sees, keeps each problem's
+/// `reason` alone, its `path` and `message` empty (they name the document's keys and values).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct UiStateInvalid {
+    /// The plugin's id.
+    pub plugin: String,
+    /// The surface's id.
+    pub surface: String,
+    pub problems: Vec<UiStateProblem>,
+}
+
+/// One way a state document misses its schema: where (an RFC 6901 pointer into the document),
+/// why (the schema subset's reason) and a message; never the value itself.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct UiStateProblem {
+    pub path: String,
+    pub reason: String,
+    pub message: String,
+}
+
+impl Details for UiStateInvalid {
+    const CODE: &'static str = "UI_STATE_INVALID";
+}
+
+/// `UI_SURFACE_UNKNOWN` (fc §5.4; 8K Task 8, the first to raise it): a request names a surface
+/// the plugin's installed version does not declare (a status item or pane, by `id`; for
+/// `ui.notify` a toast). `reason: notRevealable` (8K Task 9, fc §5.15): a reveal, or the open of
+/// one, names a surface that does not declare `revealable: true` (any more).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct UiSurfaceUnknown {
+    /// The plugin's id.
+    pub plugin: String,
+    pub surface: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<UiSurfaceReason>,
+}
+
+/// Why a surface that exists is refused (`UI_SURFACE_UNKNOWN`).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum UiSurfaceReason {
+    NotRevealable,
+}
+
+impl Details for UiSurfaceUnknown {
+    const CODE: &'static str = "UI_SURFACE_UNKNOWN";
+}
+
+/// `UI_RATE_LIMITED` (fc §6.4, §9; 8K Task 9): a plugin's `ui.state.set` passed 4 a second for one
+/// surface, or its `ui.notify` and `ui.reveal` passed their shared budget (1 per 10 s, 6 a minute).
+/// The call is dropped and counted; `retryAfterMs` says when one would be taken.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct UiRateLimited {
+    /// The plugin's id.
+    pub plugin: String,
+    /// The host call (`ui.state.set`, `ui.notify`, `ui.reveal`) or RPC (`plugin.ui.reveal`).
+    pub method: String,
+    pub retry_after_ms: u64,
+}
+
+impl Details for UiRateLimited {
+    const CODE: &'static str = "UI_RATE_LIMITED";
+}

@@ -15,7 +15,11 @@ fn manifest_only(v: &Value) -> Vec<String> {
 #[test]
 fn valid_manifests_pass() {
     for name in ["content-pack", "code-node", "code-native", "speech"] {
-        assert_eq!(manifest_only(&fixture(name)), Vec::<String>::new(), "{name}");
+        assert_eq!(
+            manifest_only(&fixture(name)),
+            Vec::<String>::new(),
+            "{name}"
+        );
     }
 }
 

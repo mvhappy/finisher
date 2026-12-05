@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { DeviceTokens, MAX_TOKENS_PER_DEVICE } from "../src/auth/device-tokens.ts";
-import { serve, StderrLogger } from "../src/main.ts";
+import { serve, StderrLogger } from "../src/server.ts";
 import { deviceKey, pairDevice, post, TestDevice } from "./support/device.ts";
 import { confirmed, connectProved, ok, type ServerInfo } from "./support/ndjson-client.ts";
 

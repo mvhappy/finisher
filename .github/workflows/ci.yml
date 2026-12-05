@@ -169,6 +169,7 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then exe=".exe"; fi
           target/release/fin-plugin$exe test examples/plugins/rust-tools --profile command --exec target/release/rust-tools$exe
           target/release/fin-plugin$exe test examples/plugins/ts-tools --profile command
+          target/release/fin-plugin$exe test examples/plugins/agent-content --profile content
       - name: Codecs and platform codecs (the fixture writers behind the `testing` feature; needs cmake, nasm on x86_64, the submodules)
         if: ${{ !cancelled() }}
         # The OS backends' tests (VideoToolbox on macOS, Media Foundation on Windows) are compiled
@@ -297,6 +298,37 @@ jobs:
           # first-parent chain (scripts/check-skew-pin.mjs --mainline, #597): judged only on a
           # push to the integration branch itself, where HEAD's first parents are integration.
           FIN_SKEW_PIN_MAINLINE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/sp4c-edit-breadth' && '1' || '' }}
+
+  # The software-adapter oracle (plan 8H Task 20, media spec §13.2): pack shaders have no CPU twin,
+  # so a lavapipe render of the same plan is their oracle at T1/T5. The harness
+  # (crates/fin-compositor/tests/oracle) fails rather than skips without a software adapter, so
+  # this job is where `--features oracle` runs. mesa-vulkan-drivers is lavapipe; libvulkan1 is the
+  # loader the `ash` crate opens at run time.
+  oracle:
+    runs-on: ubuntu-24.04
+    env:
+      FIN_GPU: software
+      FIN_REQUIRE_GPU: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Install Mesa's lavapipe
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+      - name: Oracle tests on lavapipe
+        run: cargo test --release -p fin-compositor --features oracle
+        # The `runner` context is not available in a job's `env`, only in a step's.
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target
+          # Diff images of a failed comparison, uploaded below.
+          FIN_ORACLE_DIFF_DIR: ${{ runner.temp }}/oracle-diffs
+      - name: Diff images of failed comparisons
+        if: failure()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: oracle-diffs
+          path: ${{ runner.temp }}/oracle-diffs
+          if-no-files-found: ignore
 
   # The escape suites as one runner (plan 7C Task 13): every profile's cases on each OS, as
   # the runner's own non-root user. Linux runs with FIN_REQUIRE_LANDLOCK=1 (set by the script),

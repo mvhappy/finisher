@@ -6,7 +6,8 @@
 //
 // In test tooling (`TOOLING`; shipped code is never checked: a launch there is the product's):
 // - every launch of finisherd (a `spawn`/`execFile` of its `main.ts`, of `serverCommand`'s command,
-//   by the nearest binding of the name, or `serve` imported in process) needs its own pin (`FORMS`).
+//   by the nearest binding of the name, or `serve` imported in process from `server.ts`) needs its
+//   own pin (`FORMS`).
 //   An env is followed through `const` definitions and an options object, a pinning constant spread
 //   last, the file's functions that return a pinned env, and a parameter of the file's own function
 //   when every call in the file passes a pinned value there. In a file vitest runs, `process.env`
@@ -176,7 +177,7 @@ export function launchSites(text, path = "") {
     const seg = end === -1 ? chain : chain.slice(0, end);
     if (entry(seg) || /\bself\.script\b|"--server-data"/.test(seg)) out.push({ kind: "rust", at: m.index, args: seg });
   }
-  if (/import\(\s*src\(\s*["']main\.ts["']\s*\)\s*\)|(?:from\s*|import\(\s*)["'](?:\.\.\/)+src\/main\.ts["']/.test(t)) out.push({ kind: "inprocess", at: 0, args: "" });
+  if (/import\(\s*src\(\s*["']server\.ts["']\s*\)\s*\)|(?:from\s*|import\(\s*)["'](?:\.\.\/)+src\/server\.ts["']/.test(t)) out.push({ kind: "inprocess", at: 0, args: "" });
   return out;
 }
 

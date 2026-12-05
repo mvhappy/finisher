@@ -33,6 +33,7 @@ import { join } from "node:path";
 import { checkProbed, type CliSearch } from "../cli/locate.ts";
 import { binaryDeniedRefusal, codexInstallRead } from "./install.ts";
 import { CODEX_SPEC } from "./locate.ts";
+import { codexLaunchGuard, type CodexLaunchGuard, hostDeniedRefusal, recheckCodeModeHost } from "./host.ts";
 import type { FinError, Node, ProviderEvent, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { KeyFs } from "../../auth/keys.ts";
@@ -103,7 +104,7 @@ export interface CodexDeps {
   /** The capability probe of `binary` for `mode` (default `probeCodex`; tests). */
   /** Where the user's Codex is looked for (`codexSearch`; default this process's `PATH` alone). */
   readonly search?: CliSearch;
-  readonly probe?: (binary: string, mode: CodexMode, version?: string) => Effect.Effect<CodexProbeResult, FinError>;
+  readonly probe?: (binary: string, mode: CodexMode, version?: string, guard?: CodexLaunchGuard) => Effect.Effect<CodexProbeResult, FinError>;
   /** `agents.codex.enabled`, read at each open (default: `settings.json`); off refuses the open. */
   readonly enabled?: () => boolean;
   /** `agents.codex.guardian`, read at each process start (default: `settings.json`, on): auto mode, else manual (AM-1). */
@@ -161,7 +162,7 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
   const os = deps.os ?? deps.sandbox.platform ?? process.platform;
   const ids = deps.ids ?? systemIds();
   const detect = deps.detect ?? (() => detectCodex({ sandbox: deps.sandbox, ...(deps.search === undefined ? {} : { search: deps.search }) }));
-  const probe = deps.probe ?? ((binary: string, mode: CodexMode, version?: string) => probeCodex({ sandbox: deps.sandbox, binary, os, mode, ...(version === undefined ? {} : { version }) }));
+  const probe = deps.probe ?? ((binary: string, mode: CodexMode, version?: string, guard?: CodexLaunchGuard) => probeCodex({ sandbox: deps.sandbox, binary, os, mode, ...(version === undefined ? {} : { version }), ...(guard === undefined ? {} : { guard }) }));
   // One `untestedVersion` notice per version per server (#874; as Claude Code's, spec §4.5).
   const untested = codexUntestedNotices();
   const log = deps.log ?? (() => {});
@@ -224,7 +225,10 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       const mode: CodexMode = (deps.guardian ?? (() => codexGuardian(codexSettings(deps.sandbox.serverData))))() ? "auto" : "manual";
       // The file detection checked and probed, still the same one (reviews of 014e68664, e1c555581).
       const binary = yield* attempt(() => checkProbed(CODEX_SPEC, d.real, d.identity));
-      const found = yield* probe(binary, mode, d.version);
+      // And its code-mode host, which Codex starts itself (#831): the file detection checked.
+      yield* attempt(() => recheckCodeModeHost(d.host, os));
+      // The probe runs the same last checks before its exec; it never starts a host, so is granted none (#831).
+      const found = yield* probe(binary, mode, d.version, codexLaunchGuard(d, os, { starts: false }));
       const dir = sessionDir(s.id);
       // Decision 17: never a second process beside one still alive on this thread.
       if (aliveProcesses(dir, deps.processStart).length > 0) {
@@ -267,8 +271,12 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       // The app server alone runs on the user's own home (`cliHome`, plan 7D Task 19).
       // Again just before the spawn, after the probe's and the policy's awaits (spec 7 §4.5).
       yield* attempt(() => checkProbed(CODEX_SPEC, binary, d.identity));
+      yield* attempt(() => recheckCodeModeHost(d.host, os));
       // And as the spawn's last step before the exec, after its own awaits (review of ec8451e37).
-      const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead: codexInstallRead(binary, os), cliHome: true, beforeExec: () => void checkProbed(CODEX_SPEC, binary, d.identity) }).pipe(Effect.mapError((e) => binaryDeniedRefusal(e, binary)));
+      // The session's host is granted (Codex starts it from inside); a grant its profile denies is
+      // refused as the binary's (#874) or the host's (#831), one matcher for both (`install.ts`).
+      const guard = codexLaunchGuard(d, os, { starts: true });
+      const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead: [...codexInstallRead(binary, os), ...guard.extraRead], ...(guard.helper === undefined ? {} : { helper: guard.helper }), ...(guard.packageManifest === undefined ? {} : { packageManifest: guard.packageManifest }), cliHome: true, codexHome: "chosen", beforeExec: guard.beforeExec }).pipe(Effect.mapError((e) => hostDeniedRefusal(binaryDeniedRefusal(e, binary, binary, os), d.host, os)));
       const child = yield* tracked(dir, instance, spawned, () => ({ cli: usage.totals(), offset: usage.offset, charged }));
       pid = child.pid;
       const notices: ProviderEvent[] = [

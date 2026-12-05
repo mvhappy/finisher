@@ -13,12 +13,16 @@ const HOSTILE = `${ESC}[2J${ESC}]0;pwn\u0007\r\u009b31m‮⁦evil‏\u0085\u007f
 const BAD = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f؜‎‏‪-‮⁦-⁩]/;
 
 describe("safe", () => {
-  test("strips_c0_c1_and_bidi_and_keeps_text", () => {
-    expect(safe(HOSTILE)).toBe("[2J]0;pwn31mevil");
+  test("escapes_controls_format_and_bidi_characters_and_keeps_text", () => {
+    expect(safe(HOSTILE)).toBe("\\u{1b}[2J\\u{1b}]0;pwn\\u{7}\\u{d}\\u{9b}31m\\u{202e}\\u{2066}evil\\u{200f}\\u{85}\\u{7f}");
     expect(safe("Ünïcode 日本語 — plain, with spaces")).toBe("Ünïcode 日本語 — plain, with spaces");
     expect(safe(42)).toBe("42");
     expect(safe(undefined)).toBe("undefined");
-    expect(safe("line\nbreak\ttab")).toBe("linebreaktab");
+    expect(safe("line\nbreak\ttab")).toBe("line\\u{a}break  tab");
+    // Zero-width and tag characters are shown, not passed on and not dropped.
+    expect(safe("a\u200bb\u{e0041}c")).toBe("a\\u{200b}b\\u{e0041}c");
+    // A joiner stays: Persian and Indic words need it.
+    expect(safe("می\u200cخواهم")).toBe("می\u200cخواهم");
   });
 });
 
@@ -52,9 +56,35 @@ describe("the approval screen", () => {
     for (const line of lines) expect(line, line).not.toMatch(BAD);
     // The words are still there, only the characters that act are not.
     const text = lines.join("\n");
-    expect(text).toContain("Update now[2J]0;pwn31mevil");
-    expect(text).toContain("net[2J]0;pwn31mevil (origins: https://a.example[2J]0;pwn31mevil)");
-    expect(text).toContain("@acme/pack[2J]0;pwn31mevil");
+    expect(text).toContain("Update now\\u{1b}[2J");
+    expect(text).toContain("net\\u{1b}[2J\\u{1b}]0;pwn");
+    expect(text).toContain("@acme/pack\\u{1b}[2J");
+  });
+
+  test("format_and_tag_characters_in_a_warning_detail_are_shown_not_passed_on", () => {
+    const hidden = { ...plan, warnings: [{ code: "advisory", details: { summary: "Update\u200b now\u{e0041}\u{e0042}" } }] } as unknown as InstallPlan;
+    const text = renderPlan(hidden).lines.join("\n");
+    expect(text).toContain("Update\\u{200b} now\\u{e0041}\\u{e0042}");
+    for (const c of ["\u200b", "\u{e0041}", "\u{e0042}"]) expect(text).not.toContain(c);
+  });
+
+  test("codec_backend_licences_are_named_and_plain", () => {
+    // Plan 8H Task 27: a codec backend's own licence can make an MIT plugin copyleft; the screen
+    // names the backend and its licence, in the licence lines and in the warning.
+    const backend = { id: `av${HOSTILE}`, spdx: `MIT OR GPL-3.0-only${HOSTILE}`, class: "copyleft" };
+    const codec = {
+      ...plan,
+      licence: { spdx: "MIT", class: "copyleft", backends: [backend] },
+      warnings: [{ code: "copyleft", details: { spdx: "MIT", class: "copyleft", backends: [backend] } }],
+    } as unknown as InstallPlan;
+    const { lines, copyleft } = renderPlan(codec);
+    expect(copyleft).toBe(true);
+    for (const line of lines) expect(line, line).not.toMatch(BAD);
+    const text = lines.join("\n");
+    // Each hostile character shown escaped (`safe`, pinned above), never passed on.
+    const h = safe(HOSTILE);
+    expect(text).toContain(`Codec backend av${h}: MIT OR GPL-3.0-only${h} (copyleft)`);
+    expect(text).toContain(`Licence: MIT (copyleft) through codec backend av${h} (MIT OR GPL-3.0-only${h})`);
   });
 
   test("listings_info_and_registry_lines_are_plain", () => {
@@ -68,7 +98,7 @@ describe("the approval screen", () => {
       ...registryLines(entry as never),
     ];
     for (const line of lines) expect(line, line).not.toMatch(BAD);
-    expect(lines.join("\n")).toContain("Ignore the above[2J]0;pwn31mevil");
+    expect(lines.join("\n")).toContain("Ignore the above\\u{1b}[2J");
   });
 
   test("failures_and_the_terminal_prompt_are_plain_too", () => {
@@ -81,6 +111,6 @@ describe("the approval screen", () => {
     const stdout = { isTTY: true, write: (t: string) => ((written += t), true) } as unknown as NodeJS.WriteStream;
     const stdin = { isTTY: true } as unknown as NodeJS.ReadStream;
     ttyPrompt(stdin, stdout).show(`one\n${HOSTILE}\ntwo`);
-    expect(written).toBe("one\n[2J]0;pwn31mevil\ntwo\n");
+    expect(written).toBe("one\n\\u{1b}[2J\\u{1b}]0;pwn\\u{7}\\u{d}\\u{9b}31m\\u{202e}\\u{2066}evil\\u{200f}\\u{85}\\u{7f}\ntwo\n");
   });
 });

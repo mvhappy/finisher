@@ -35,7 +35,10 @@ import type { ControlStore } from "../../control/db.ts";
 import { finError } from "../../errors.ts";
 import type { JobEngine } from "../../jobs/api.ts";
 import type { KindRegistry } from "../../jobs/kinds.ts";
-import { pluginHookKind } from "../../jobs/kinds/plugin.hook.ts";
+import { HOOK_KIND, pluginHookKind } from "../../jobs/kinds/plugin.hook.ts";
+import { pluginUiKind } from "../../jobs/kinds/plugin.ui.ts";
+import { makeUiDocuments, type UiDocuments, uiWorkerResult } from "../ui/documents.ts";
+import type { UiHostCalls } from "../ui/host-calls.ts";
 import { makePluginHooks } from "./hooks.ts";
 import { RETIRE_GRACE_MS } from "../../jobs/warm-worker.ts";
 import type { PluginTables } from "../tables.ts";
@@ -231,7 +234,7 @@ export function makePluginHost(d: PluginHostDeps) {
   // Refusals go to the server log under the plugin's keyed id, scrubbed (never to the journal).
   const egressLog = (plugin: string, message: string): void => serverLog("warning", `[${pluginLog.name(plugin)}] ${scrubLogText(message)}`);
   const egress = makeEgress({ log: egressLog, ...(d.egressHooks === undefined ? {} : { hooks: d.egressHooks }) });
-  const calls = makeHostCalls({ deps: () => callDeps, keyNow: warmKeyOf, coldKey: (job) => cold.get(job)?.key, log: pluginLog, egress, stats, rootsOf });
+  const calls = makeHostCalls({ deps: () => callDeps, keyNow: warmKeyOf, coldKey: (job) => cold.get(job)?.key, log: pluginLog, egress, stats, rootsOf, ui: () => host.ui });
   const onStderr = (line: string, from: { readonly job?: string; readonly key?: string }): void => {
     const plugin = from.key !== undefined ? (keyPlugin(from.key).split("|")[0] ?? "") : (cold.get(from.job ?? "")?.plugin ?? "");
     pluginLog.stderr(from.key ?? `job:${from.job ?? ""}`, plugin, line);
@@ -244,6 +247,7 @@ export function makePluginHost(d: PluginHostDeps) {
   };
   const looped = (id: string, scope: string): boolean => d.tables.crashLoops.looped(id, scope);
   const egressRecords = pluginRecordsOf(d.tables);
+  const advisories = advisoriesHold(d.tables);
   const pluginHooks = makePluginHooks({ serverData: d.serverData, tables: d.tables, rightsOf, rootsOf, looped });
 
   const matcher = (id: string, version?: string) => (plugin: string) => (version === undefined ? plugin.startsWith(`${id}@`) : plugin === `${id}@${version}`);
@@ -398,11 +402,18 @@ export function makePluginHost(d: PluginHostDeps) {
     stopScope: (id, scope) => void Effect.runFork(stop(id, { scope, fail: crashLoopError(id, scope) })),
   });
 
+  /** Checked render documents, out of the jobs' rows (8K Task 8, `plugins/ui/documents.ts`). */
+  const uiDocuments = makeUiDocuments();
+
   const host = {
+    /** The checked documents of `plugin.ui` jobs, for `ui.render` to take. */
+    uiDocuments: uiDocuments as UiDocuments,
     /** Whether a library stage's enabler reaches its library (set by `handler-ctx.ts`): a stage's job is held at dispatch without it (`program.ts` `stageHeld`). */
     stageReach: undefined as EnablerReach | undefined,
+    /** The UI host calls (8K Task 9): set by the UI service (`plugins/ui/rpc.ts`); unset, those calls are `PLUGIN_RUNTIME_UNAVAILABLE`. */
+    ui: undefined as UiHostCalls | undefined,
     /**
-     * Registers the `plugin` family and the `plugin.hook` kind (before the engine starts) and
+     * Registers the `plugin` family and the `plugin.hook` and `plugin.ui` kinds (before the engine starts) and
      * empties the keys' temp and moves the `pluginData` layout before #310 (`registerPluginFamily`).
      */
     register(r: KindRegistry): void {
@@ -417,7 +428,8 @@ export function makePluginHost(d: PluginHostDeps) {
         records: (id) => egressRecords.of(id),
         stageReach: () => host.stageReach,
         // A trust root unread at start holds its plugins' jobs until a sweep reads it (review, codex).
-        held: advisoriesHold(d.tables),
+        // A hook job of a handler stopped now (or before the stops are installed) starts no process (8I review).
+        held: (row, job) => advisories(row) ?? (job.kind === HOOK_KIND ? pluginHooks.refusedNow(row.id, job.project) : undefined),
         onJobKey,
         rootSessionOf,
         generations,
@@ -428,8 +440,11 @@ export function makePluginHost(d: PluginHostDeps) {
         },
         onCall: calls.onCall,
         onStderr,
+        workerResult: uiWorkerResult(uiDocuments),
       });
       r.registerKind(pluginHookKind({ contextOf: (job, o) => host.contextOf(job, o), source: pluginHooks }));
+      // 8K Task 8: a surface's render (`plugins/ui/render.ts`).
+      r.registerKind(pluginUiKind({ contextOf: (job, o) => host.contextOf(job, o) }));
     },
     /**
      * Bumps the classes' generations from the credentials and devices: a credential minted or
@@ -543,6 +558,7 @@ export function makePluginHost(d: PluginHostDeps) {
       pluginHooks.bind(e);
       e.onDone((job) => {
         calls.release(job.id);
+        uiDocuments.ended(job.id);
         cold.delete(job.id);
         forgetColdJob(job.id);
         crashLoop.onDone(job);

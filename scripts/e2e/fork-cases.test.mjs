@@ -2,7 +2,7 @@
 // its fork must agree on, and the provenance differences the scenario asserts instead.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aliasedTemplates, commandResultsDiff, findingsDiff, renderCheckDiff, renderReportDiff, retargeted, styleRecordsDiff } from "./fork-cases.mjs";
+import { agentLaunchDiff, agentSessionDiff, aliasedTemplates, commandResultsDiff, findingsDiff, guideListEntryDiff, guideTopicDiff, renderCheckDiff, renderReportDiff, retargeted, savedPromptDiff, styleRecordsDiff } from "./fork-cases.mjs";
 
 const FROM = "@finisher/captions-basic";
 const TO = "@e2e/captions-basic";
@@ -146,4 +146,135 @@ test("bare_names_reach_the_bundled_pack", () => {
   assert.deepEqual(aliasedTemplates(listed), [["av1-web", "@finisher/formats:av1-web"], ["master-16x9-1080p", "@finisher/formats:master-16x9-1080p"]]);
   assert.deepEqual(aliasedTemplates({ templates: [] }), []);
   assert.deepEqual(aliasedTemplates(undefined), []);
+});
+
+const AGENT = { from: "@example/agent-content", to: "@e2e/agent-content" };
+
+test("agent_content_consumers_equal_but_pack_id", () => {
+  const listEntry = (pack, extra = {}) => ({ slug: `${pack}:pacing-checks`, title: "Pacing checks", summary: "Spot slow openings.", ...extra });
+  assert.deepEqual(guideListEntryDiff(listEntry(AGENT.from), listEntry(AGENT.to), { ...AGENT, slug: "pacing-checks" }), []);
+  assert.deepEqual(guideListEntryDiff(listEntry(AGENT.from), listEntry(AGENT.to, { title: "Other" }), { ...AGENT, slug: "pacing-checks" }), ['title: "Pacing checks" ≠ "Other"']);
+  assert.deepEqual(guideListEntryDiff(listEntry(AGENT.from), listEntry(AGENT.to, { summary: "Different summary." }), { ...AGENT, slug: "pacing-checks" }), ['summary: "Spot slow openings." ≠ "Different summary."']);
+  assert.deepEqual(guideListEntryDiff(listEntry(AGENT.from, { title: "", summary: "  " }), listEntry(AGENT.to, { title: "", summary: "  " }), { ...AGENT, slug: "pacing-checks" }), [
+    "the fork's guide entry has no title or summary",
+    "the original's guide entry has no title or summary",
+  ]);
+  assert.equal(guideListEntryDiff(listEntry(AGENT.from), listEntry(AGENT.to), { ...AGENT, slug: "other-slug" }).length > 0, true);
+
+  const topic = (pack, extra = {}) => ({ slug: `${pack}:pacing-checks`, title: "Pacing checks", revision: 1, text: "Check the intro.", ...extra });
+  assert.deepEqual(guideTopicDiff(topic(AGENT.from), topic(AGENT.to), { ...AGENT, slug: "pacing-checks" }), []);
+  assert.deepEqual(guideTopicDiff(topic(AGENT.from), topic(AGENT.from), AGENT), ['slug: the fork\'s is "@example/agent-content:pacing-checks", not @e2e/agent-content:…']);
+  assert.deepEqual(guideTopicDiff(topic(AGENT.from), topic(AGENT.to, { text: "Other." }), AGENT), ['text: "Check the intro." ≠ "Other."']);
+  // The guide answers `revision` (guide.ts): a real difference fails, and a topic without one or with an empty body is never vacuously equal.
+  assert.deepEqual(guideTopicDiff(topic(AGENT.from), topic(AGENT.to, { revision: 2 }), AGENT), ["revision: 1 ≠ 2"]);
+  assert.deepEqual(guideTopicDiff(topic(AGENT.from, { revision: undefined }), topic(AGENT.to, { revision: undefined }), AGENT), ["the fork's topic has no revision or non-empty text", "the original's topic has no revision or non-empty text"]);
+  assert.deepEqual(guideTopicDiff(topic(AGENT.from, { text: "   " }), topic(AGENT.to, { text: "   " }), { ...AGENT, slug: "pacing-checks" }), [
+    "the fork's topic has no revision or non-empty text",
+    "the original's topic has no revision or non-empty text",
+  ]);
+  // A guide reply naming an unrequested slug fails even if both sides return the same wrong topic.
+  assert.deepEqual(guideTopicDiff(topic(AGENT.from), topic(AGENT.to), { ...AGENT, slug: "requested-slug" }), [
+    'slug: the fork\'s is "@e2e/agent-content:pacing-checks", not @e2e/agent-content:requested-slug',
+    'slug: the original\'s is "@example/agent-content:pacing-checks", not @example/agent-content:requested-slug',
+  ]);
+
+  const prompt = (pack, extra = {}) => ({
+    id: `${pack}:tighten-pacing`,
+    name: "tighten-pacing",
+    title: "Tighten pacing",
+    role: "pacer",
+    mode: "draft",
+    template: "Review {{section}}.",
+    parameters: [{ name: "section", type: "enum", values: ["intro", "body"], defaultText: "intro" }],
+    source: "pack",
+    packSource: "registry",
+    ...extra,
+  });
+  assert.deepEqual(savedPromptDiff(prompt(AGENT.from), prompt(AGENT.to), { ...AGENT, name: "tighten-pacing", requireParameters: true, paramNames: ["section"] }), []);
+  assert.deepEqual(savedPromptDiff(prompt(AGENT.from), prompt(AGENT.from), AGENT), ['id: the fork\'s is "@example/agent-content:tighten-pacing", not @e2e/agent-content:…']);
+  assert.deepEqual(savedPromptDiff(prompt(AGENT.from), prompt(AGENT.to, { mode: "plan" }), AGENT), ['mode: "draft" ≠ "plan"']);
+  assert.deepEqual(savedPromptDiff(prompt(AGENT.from), prompt(AGENT.to, { template: "Other {{section}}." }), AGENT), ['template: "Review {{section}}." ≠ "Other {{section}}."']);
+  assert.equal(savedPromptDiff(prompt(AGENT.from), prompt(AGENT.to, { parameters: [] }), { ...AGENT, name: "tighten-pacing", requireParameters: true }).length > 0, true);
+  // Placeholder parameter objects `[{}]` on both sides fail (each parameter must carry name and type).
+  assert.deepEqual(savedPromptDiff(prompt(AGENT.from, { parameters: [{}] }), prompt(AGENT.to, { parameters: [{}] }), { ...AGENT, name: "tighten-pacing", requireParameters: true }), [
+    "the fork's saved prompt is missing title, role, mode, template or parameters",
+    "the original's saved prompt is missing title, role, mode, template or parameters",
+  ]);
+  // Missing a declared parameter name fails even when both sides omit it.
+  assert.equal(savedPromptDiff(prompt(AGENT.from), prompt(AGENT.to), { ...AGENT, name: "tighten-pacing", requireParameters: true, paramNames: ["count"] }).length > 0, true);
+  // Rows carrying only IDs (missing template/parameters/metadata) never compare vacuously equal.
+  assert.deepEqual(savedPromptDiff({ id: `${AGENT.from}:tighten-pacing` }, { id: `${AGENT.to}:tighten-pacing` }, { ...AGENT, name: "tighten-pacing", requireParameters: true }), [
+    "the fork's saved prompt is missing title, role, mode, template or parameters",
+    "the original's saved prompt is missing title, role, mode, template or parameters",
+  ]);
+
+  // Provenance (`packSource`: bundled vs registry) is asserted by the scenario, not a behaviour difference.
+  assert.deepEqual(savedPromptDiff(prompt(AGENT.from, { packSource: "bundled" }), prompt(AGENT.to, { packSource: "registry" }), AGENT), []);
+
+  const hex = (c) => c.repeat(64);
+  const session = (pack, extra = {}) => ({
+    id: `s-${pack}`,
+    role: "pacer",
+    roleId: `${pack}:pacer`,
+    roleSha256: pack === AGENT.from ? hex("a") : hex("b"),
+    promptId: `${pack}:tighten-pacing`,
+    promptSha256: hex("c"),
+    mode: "draft",
+    status: "idle",
+    title: "Tighten pacing",
+    ...extra,
+  });
+  assert.deepEqual(agentSessionDiff(session(AGENT.from), session(AGENT.to), AGENT), []);
+  assert.deepEqual(agentSessionDiff(session(AGENT.from), session(AGENT.from), AGENT), [
+    'promptId: the fork\'s is "@example/agent-content:tighten-pacing", not @e2e/agent-content:…',
+    'roleId: the fork\'s is "@example/agent-content:pacer", not @e2e/agent-content:…',
+  ]);
+  assert.deepEqual(agentSessionDiff(session(AGENT.from), session(AGENT.to, { promptSha256: hex("d") }), AGENT), [`promptSha256: "${hex("c")}" ≠ "${hex("d")}"`]);
+  // Sessions from a saved prompt must both record it: two that omit the record never compare equal.
+  const unprompted = { promptId: undefined, promptSha256: undefined };
+  assert.deepEqual(agentSessionDiff(session(AGENT.from), session(AGENT.to), { ...AGENT, prompted: true }), []);
+  assert.deepEqual(agentSessionDiff(session(AGENT.from, unprompted), session(AGENT.to, unprompted), AGENT), []);
+  assert.deepEqual(agentSessionDiff(session(AGENT.from, unprompted), session(AGENT.to, unprompted), { ...AGENT, prompted: true }), [
+    "the fork's session has no prompt id and 64-hex promptSha256",
+    "the original's session has no prompt id and 64-hex promptSha256",
+  ]);
+});
+
+test("agent_launch_equal_prompt_hash_and_tools", () => {
+  const AGENTS = { from: "@finisher/agents", to: "@e2e/agents", skills: ["timeline-basics", "trim-and-ripple"] };
+  const promptFor = (pack, extra = "") =>
+    `You are Finisher's editor.${extra}\n\n# Skill topics\n\nShort guides:\n\n- ${pack}:timeline-basics: Basics.\n- ${pack}:trim-and-ripple: Trim.\n\n# fin\n\nCommand map.\n`;
+  const launch = (pack, extra = {}) => ({
+    systemPrompt: promptFor(pack),
+    tools: ["Read", "Edit", "Write", "Glob", "Grep", "Bash", "Skill"],
+    disallowedTools: ["Task", "Agent"],
+    ...extra,
+  });
+  assert.deepEqual(agentLaunchDiff(launch(AGENTS.from), launch(AGENTS.to), AGENTS), []);
+  // A fork launch whose skill block still references bundled skills fails (not vacuously equal!).
+  const forkWithBundledSkills = launch(AGENTS.from);
+  assert.equal(agentLaunchDiff(launch(AGENTS.from), forkWithBundledSkills, AGENTS).some((d) => d.includes("does not name @e2e/agents:")), true);
+  // Different role text, tool list, or deny list fails.
+  assert.equal(agentLaunchDiff(launch(AGENTS.from), launch(AGENTS.to, { systemPrompt: promptFor(AGENTS.to, " Extra.") }), AGENTS).some((d) => d.startsWith("systemPromptSha256:")), true);
+  // An extra blank-summary topic row skipped by the parser is NOT normalized, so the hash fails.
+  const blankRow = (pack) =>
+    `You are Finisher's editor.\n\n# Skill topics\n\nShort guides:\n\n- ${pack}:timeline-basics: Basics.\n- ${pack}:trim-and-ripple: Trim.\n- ${pack}:ghost:   \n\n# fin\n\nCommand map.\n`;
+  assert.equal(agentLaunchDiff(launch(AGENTS.from, { systemPrompt: blankRow(AGENTS.from) }), launch(AGENTS.to, { systemPrompt: blankRow(AGENTS.to) }), AGENTS).some((d) => d.startsWith("systemPromptSha256:")), true);
+  assert.deepEqual(agentLaunchDiff(launch(AGENTS.from), launch(AGENTS.to, { tools: ["Read", "Bash"] }), AGENTS), ['tools.length: 7 ≠ 2', 'tools[1]: "Edit" ≠ "Bash"']);
+  assert.deepEqual(agentLaunchDiff(launch(AGENTS.from), launch(AGENTS.to, { disallowedTools: ["Task"] }), AGENTS), ["disallowedTools.length: 2 ≠ 1"]);
+  // Two empty deny lists or missing/empty fields never compare vacuously equal.
+  assert.deepEqual(agentLaunchDiff(launch(AGENTS.from, { disallowedTools: [] }), launch(AGENTS.to, { disallowedTools: [] }), AGENTS), [
+    "the fork's launch has no disallowedTools",
+    "the original's launch has no disallowedTools",
+  ]);
+  assert.deepEqual(agentLaunchDiff({ systemPrompt: "", tools: [], disallowedTools: undefined }, { systemPrompt: "", tools: [], disallowedTools: undefined }, AGENTS), [
+    "the fork's launch has no disallowedTools",
+    "the fork's launch has no skill topics",
+    "the fork's launch has no systemPrompt",
+    "the fork's launch has no tools",
+    "the original's launch has no disallowedTools",
+    "the original's launch has no skill topics",
+    "the original's launch has no systemPrompt",
+    "the original's launch has no tools",
+  ]);
 });

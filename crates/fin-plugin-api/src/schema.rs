@@ -51,6 +51,21 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<protocol::PluginCommandRunRequest>();
     g.subschema_for::<protocol::CommandOutcome>();
     g.subschema_for::<protocol::PluginCommandRunResult>();
+    // 8K Task 8: the `plugin.ui` v1 params and answer, and `plugin.ui.render`.
+    g.subschema_for::<protocol::UiRender>();
+    g.subschema_for::<protocol::UiRenderOut>();
+    g.subschema_for::<protocol::PluginUiRenderRequest>();
+    g.subschema_for::<protocol::PluginUiRenderResult>();
+    // 8K Task 9: the UI host calls, `plugin.ui.reveal` and `plugin.ui.subscribe`'s items.
+    g.subschema_for::<protocol::UiStateSet>();
+    g.subschema_for::<protocol::UiNotify>();
+    g.subschema_for::<protocol::UiReveal>();
+    g.subschema_for::<protocol::RevealArg>();
+    g.subschema_for::<protocol::PluginUiRevealRequest>();
+    g.subschema_for::<protocol::PluginUiSubscribeRequest>();
+    g.subschema_for::<protocol::RevealMode>();
+    g.subschema_for::<protocol::UiOrigin>();
+    g.subschema_for::<protocol::PluginUiStreamItem>();
     // 8L Task 7: the file commands' client RPCs.
     g.subschema_for::<protocol::PluginFileInfo>();
     g.subschema_for::<protocol::PluginFileList>();
@@ -170,6 +185,7 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<crate::manifest::ui::zones::LayoutFallbackReason>();
     g.subschema_for::<crate::manifest::ui::selection::UiSelectionRequest>();
     g.subschema_for::<crate::manifest::ui::selection::UiSelection>();
+    g.subschema_for::<crate::manifest::ui::served::PluginUiContributions>();
     g.subschema_for::<crate::validate::ui::contrast::ContrastIssue>();
     g.subschema_for::<crate::validate::ui::contrast::LowContrastWarning>();
     // 8K Task 5: command placement/audience enums and menus, keybindings, keymaps.
@@ -178,6 +194,18 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<MenuEntry>();
     g.subschema_for::<Keybinding>();
     g.subschema_for::<Keymap>();
+    // 8H Task 2: the pack shader and LUT entries (typed, not consumed until 8H Tasks 22–25, so
+    // not yet in `Contributes`' schema).
+    g.subschema_for::<crate::manifest::media::EffectContribution>();
+    g.subschema_for::<crate::manifest::media::TransitionContribution>();
+    g.subschema_for::<crate::manifest::media::GeneratorContribution>();
+    g.subschema_for::<crate::manifest::media::LutContribution>();
+    // 8H Task 4: the `view` budget as a type (`ViewPassesPerWindow = 8`), for sub-project 9's
+    // drawer and 8K's console, and the budget rule's shapes.
+    g.subschema_for::<crate::stage_abi::view::ViewPassesPerWindow>();
+    g.subschema_for::<crate::stage_abi::view::ViewSource>();
+    g.subschema_for::<crate::stage_abi::view::ViewPane>();
+    g.subschema_for::<crate::stage_abi::view::ViewBudget>();
     // 8K Task 6: editors, cards and panels (panels typed, still unconsumed).
     g.subschema_for::<crate::manifest::ui::Editor>();
     g.subschema_for::<crate::manifest::ui::Card>();

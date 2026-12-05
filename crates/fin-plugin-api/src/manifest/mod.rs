@@ -6,6 +6,7 @@ mod contributes;
 mod customise;
 mod file_commands;
 mod id;
+pub mod media;
 mod runtime;
 mod slots;
 pub mod ui;
@@ -36,6 +37,7 @@ pub use id::{
     DEV_PUBLISHER, IdError, LOCAL_PUBLISHER, LOCAL_SERVER_PACK, LOCAL_USER_PACK, PluginId,
     RESERVED_DEVICE_NAMES, RESERVED_PUBLISHERS,
 };
+pub use media::{CodecBackendCaps, CodecBackendContribution, CodecChroma, SeekCost};
 pub use runtime::{Platform, Runtime};
 pub use slots::{MAX_SLOT_BYTES, SlotContribution, SlotOn};
 pub use ui::{UiContributions, UiOverlays, UiSurfaces};

@@ -354,7 +354,7 @@ export class RequestPaths {
   async #resolve(): Promise<{ readonly spelled: Spelling; readonly cwd: string | undefined; readonly resolved: boolean }> {
     const none = { spelled: null, cwd: undefined, resolved: false };
     const { workspace, platform } = this.#ctx;
-    const raw = rawOf(this.#tool, this.#input);
+    const raw = rawOf(this.#tool, this.#input, envOf(platform).platform);
     if (workspace === undefined || raw === null || raw.targets > TARGETS_HARD_MAX) return none;
     // One walk, in the path worker (module docs, "Cost"; #530).
     const job = { workspace, platform: typeof platform === "string" ? platform : process.platform, spell: spellJob(this.#tool, this.#input, this.#ctx.requestHome, this.#ctx.bind === true) };

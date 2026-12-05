@@ -469,6 +469,7 @@ fn update_and_downgrade_against_the_installed_version() {
         target_sha256: None,
         dir: "store/@acme/tool/x".into(),
         commands: Vec::new(),
+        created: false,
     };
     let perms = json!([{ "perm": "project:read" }, { "perm": "net", "origins": ["https://a.example.org"] }]);
     let t = fx.target(&code("@acme/tool", "1.1.0", perms), &default_files());
@@ -618,6 +619,7 @@ fn a_plan_warns_of_command_spellings_it_removes() {
         target_sha256: None,
         dir: "store/@acme/tool/x".into(),
         commands: commands.iter().map(|c| c.to_string()).collect(),
+        created: false,
     };
     let plan_against = |manifest: serde_json::Value, from: InstalledPlugin, downgrade: bool| {
         let version = semver::Version::parse(manifest["version"].as_str().unwrap()).unwrap();
@@ -828,400 +830,355 @@ fn plan_warns_ui_only_sole() {
     assert_eq!(sole.details["command"], json!("inspect-ui"));
 }
 
-#[test]
-fn behaviour_changing_plan_and_workflow_diff() {
-    use fin_registry::plan::WorkflowDiff;
+/// A native code plugin from a registry with one codec backend licensed `licence` (the
+/// manifest's own `license` stays MIT): plan 8H Task 27.
+fn codec_plugin(licence: &str) -> serde_json::Value {
+    let mut m = code("@acme/codecs", "1.0.0", json!([{ "perm": "media:file" }]));
+    m["requires"] = json!(["kind:codecBackends"]);
+    m["contributes"] = json!({ "codecBackends": [{
+        "id": "av",
+        "decode": [{ "codec": "h264", "profiles": ["high"], "bitDepths": [8], "chroma": ["yuv420"] }],
+        "demux": ["mp4"],
+        "priority": 0,
+        "bitExact": false,
+        "seekCost": "keyframe",
+        "licence": licence,
+    }]});
+    m
+}
 
-    let fx = Fx::new();
-    let mut c = ctx(fin_plugin_api::SourceClass::Registry);
+/// The plan context with `kind:codecBackends` (Task 31 announces it).
+fn codec_ctx(source: fin_plugin_api::SourceClass) -> fin_plugin_api::ValidateCtx<'static> {
+    let mut c = ctx(source);
     c.features
-        .insert(fin_plugin_api::FeatureId::parse("kind:workflows").unwrap());
-    c.features
-        .insert(fin_plugin_api::FeatureId::parse("kind:profiles").unwrap());
-    let mut files = default_files();
-    files.push((
-        "i18n/en.json",
-        br#"{"wf.title": "Workflow", "prof.title": "Profile"}"#.to_vec(),
-    ));
+        .insert(fin_plugin_api::FeatureId::parse("kind:codecBackends").unwrap());
+    c
+}
 
-    let wf = |name: &str, step_cmd: &str| {
-        json!({
-            "name": name,
-            "title": "wf.title",
-            "params": { "type": "object", "additionalProperties": false },
-            "steps": [{ "run": step_cmd, "args": {} }]
-        })
+/// Adds a TUF registry as `id` to the store's server data, as `fin plugin registry add` does.
+fn add_registry(fx: &Fx, reg: &support::tuf::Reg, id: &str) {
+    use fin_registry::registry::{Registry, RegistryConfig, RootSource};
+    let sha = fin_registry::tuf::sha256_hex(&reg.b.first_root_bytes().unwrap());
+    let cfg = RegistryConfig {
+        id: id.into(),
+        path: reg.repo.clone(),
+        root_sha256: sha.clone(),
     };
-    let pack_with_wfs = |version: &str, wfs: serde_json::Value| {
-        let mut m = content("@acme/wf-pack", version);
-        m["hostApi"] = json!("^1.6");
-        m["messages"] = json!("i18n");
-        m["locales"] = json!(["en"]);
-        if wfs.as_array().is_some_and(|a| !a.is_empty()) {
-            m["requires"] = json!(["kind:captionStyles", "kind:workflows"]);
-            m["contributes"]["workflows"] = wfs;
-        } else {
-            m["requires"] = json!(["kind:captionStyles"]);
-        }
-        m
-    };
+    Registry::add(fx.plugins(), cfg, RootSource::Sha256(sha)).unwrap();
+}
 
-    // First install with two workflows: behaviour_changing is true, workflow_diff lists added.
-    let v1 = pack_with_wfs(
-        "1.0.0",
-        json!([
-            wf("auto-cut", "project.status"),
-            wf("keep-me", "project.status")
-        ]),
-    );
-    let t1 = fx.target(&v1, &files);
-    let req1 = PlanRequest {
-        id: "@acme/wf-pack".into(),
+/// Plans `m` from registry `registry_id`.
+fn plan_codec(
+    fx: &Fx,
+    m: &serde_json::Value,
+    registry_id: &str,
+) -> Result<fin_registry::plan::InstallPlan, fin_registry::RegistryError> {
+    let mut t = fx.target(m, &default_files());
+    t.registry_id = registry_id.into();
+    // As the TUF client hands it over: the root of the registry that verified it.
+    t.root_sha256 =
+        fin_registry::registry::Registry::added_root(fx.plugins(), registry_id).unwrap_or_default();
+    let req = PlanRequest {
+        id: t.custom.id.clone(),
         ..Default::default()
     };
-    let plan1 = fx
-        .plan_with(PlanInput::Registry(Box::new(t1)), &req1, &c)
-        .unwrap();
-    assert!(plan1.behaviour_changing);
-    assert!(!plan1.agent_facing);
-    assert_eq!(
-        plan1.workflow_diff,
-        Some(WorkflowDiff {
-            added: vec!["auto-cut".into(), "keep-me".into()],
-            changed: Vec::new(),
-            removed: Vec::new(),
-            installed_unknown: false,
-        })
-    );
-
-    // Stage the installed v1 manifest on disk under fx.store so update plans diff against it.
-    let inst_rel = "store/@acme/wf-pack/1.0.0-a";
-    let inst_dir = fx.store.base().join(inst_rel);
-    std::fs::create_dir_all(&inst_dir).unwrap();
-    std::fs::write(
-        inst_dir.join(fin_plugin_api::MANIFEST_FILE),
-        serde_json::to_vec(&v1).unwrap(),
+    fx.plan_with(
+        PlanInput::Registry(Box::new(t)),
+        &req,
+        &codec_ctx(fin_plugin_api::SourceClass::Registry),
     )
-    .unwrap();
-    let installed = InstalledPlugin {
-        id: "@acme/wf-pack".into(),
-        version: "1.0.0".into(),
-        kind: fin_plugin_api::PluginKind::Content,
-        source: SourceKind::Registry,
-        registry_id: Some("team".into()),
-        permissions: Vec::new(),
-        tree_hash: plan1.tree_hash.clone(),
-        target_sha256: plan1.target_sha256.clone(),
-        dir: inst_rel.into(),
-        commands: Vec::new(),
-    };
+}
 
-    let update_req = PlanRequest {
-        id: "@acme/wf-pack".into(),
-        update: true,
-        installed: Some(installed.clone()),
-        ..Default::default()
-    };
+/// Every way a copyleft codec backend could hide: a copyleft id in any form, under `OR` or
+/// `AND`, a case variant or an unknown id (classed by its worst term), behind a permissive
+/// manifest `license`.
+const COPYLEFT_TRICKS: &[&str] = &[
+    "GPL-3.0-only",
+    "GPL-2.0-or-later",
+    "LGPL-2.1+",
+    "AGPL-3.0-only",
+    "MIT OR GPL-3.0-only",
+    "(MIT AND GPL-2.0-only)",
+    "(MIT OR Apache-2.0) AND LGPL-2.1-only",
+    "gpl-3.0-only",
+    "LicenseRef-ffmpeg",
+    "",
+];
 
-    // Update with identical workflows: still behaviour_changing, workflow_diff is None.
-    let v_same = pack_with_wfs(
-        "1.0.1",
-        json!([
-            wf("auto-cut", "project.status"),
-            wf("keep-me", "project.status")
-        ]),
-    );
-    let plan_same = fx
-        .plan_with(
-            PlanInput::Registry(Box::new(fx.target(&v_same, &files))),
-            &update_req,
-            &c,
-        )
-        .unwrap();
-    assert!(plan_same.behaviour_changing);
-    assert_eq!(plan_same.workflow_diff, None);
-
-    // Update changing one workflow's step, adding one, removing one.
-    let v_diff = pack_with_wfs(
-        "1.1.0",
-        json!([
-            wf("auto-cut", "fonts.status"),
-            wf("brand-new", "project.status"),
-        ]),
-    );
-    let plan_diff = fx
-        .plan_with(
-            PlanInput::Registry(Box::new(fx.target(&v_diff, &files))),
-            &update_req,
-            &c,
-        )
-        .unwrap();
-    assert!(plan_diff.behaviour_changing);
-    assert_eq!(
-        plan_diff.workflow_diff,
-        Some(WorkflowDiff {
-            added: vec!["brand-new".into()],
-            changed: vec!["auto-cut".into()],
-            removed: vec!["keep-me".into()],
-            installed_unknown: false,
-        })
-    );
-    assert_ne!(plan_same.digest, plan_diff.digest);
-
-    // Update removing all workflows: behaviour_changing is false, but workflow_diff shows removals.
-    let v_removed = pack_with_wfs("1.2.0", json!([]));
-    let plan_removed = fx
-        .plan_with(
-            PlanInput::Registry(Box::new(fx.target(&v_removed, &files))),
-            &update_req,
-            &c,
-        )
-        .unwrap();
-    assert!(!plan_removed.behaviour_changing);
-    assert_eq!(
-        plan_removed.workflow_diff,
-        Some(WorkflowDiff {
-            added: Vec::new(),
-            changed: Vec::new(),
-            removed: vec!["auto-cut".into(), "keep-me".into()],
-            installed_unknown: false,
-        })
-    );
-
-    // Another behaviour-changing kind (profiles) also marks behaviour_changing with no workflow_diff.
-    let mut prof = content("@acme/prof-pack", "1.0.0");
-    prof["hostApi"] = json!("^1.6");
-    prof["messages"] = json!("i18n");
-    prof["locales"] = json!(["en"]);
-    prof["requires"] = json!(["kind:captionStyles", "kind:profiles"]);
-    prof["contributes"]["profiles"] = json!([{
-        "name": "fast",
-        "title": "prof.title",
-        "values": {}
-    }]);
-    let plan_prof = fx
-        .plan_with(
-            PlanInput::Registry(Box::new(fx.target(&prof, &files))),
-            &PlanRequest {
-                id: "@acme/prof-pack".into(),
-                ..Default::default()
-            },
-            &c,
-        )
-        .unwrap();
-    assert!(plan_prof.behaviour_changing);
-    assert_eq!(plan_prof.workflow_diff, None);
+#[test]
+fn copyleft_backend_needs_acknowledgement() {
+    use fin_registry::plan::Accept;
+    let reg = support::tuf::Reg::new(None);
+    for spdx in COPYLEFT_TRICKS {
+        let fx = Fx::new();
+        add_registry(&fx, &reg, "team");
+        let plan = plan_codec(&fx, &codec_plugin(spdx), "team").unwrap();
+        // The manifest's licence is MIT; the plan is copyleft because of its backend, and shows it.
+        assert_eq!(plan.licence.spdx, "MIT", "{spdx}");
+        assert_eq!(plan.licence.class, LicenceClass::Copyleft, "{spdx}");
+        let v = serde_json::to_value(&plan).unwrap();
+        assert_eq!(
+            v["licence"]["backends"][0]["id"],
+            json!("av"),
+            "{spdx}: {v:#}"
+        );
+        assert_eq!(v["licence"]["backends"][0]["spdx"], json!(spdx), "{spdx}");
+        assert!(
+            codes(&plan).contains(&"copyleft"),
+            "{spdx}: {:?}",
+            codes(&plan)
+        );
+        // Approving without the copyleft acknowledgement is refused.
+        let no = Accept {
+            copyleft: false,
+            third_party_code: true,
+        };
+        let e = fx
+            .store
+            .commit(&plan.plan_id, &plan.digest, &no, NOW)
+            .unwrap_err();
+        assert_eq!(e.code, "COPYLEFT_NOT_ACCEPTED", "{spdx}: {e:?}");
+        let yes = Accept {
+            copyleft: true,
+            third_party_code: true,
+        };
+        fx.store
+            .commit(&plan.plan_id, &plan.digest, &yes, NOW)
+            .unwrap();
+    }
+    // A permissive backend under a permissive manifest needs no acknowledgement, from any
+    // registry; its licence is still shown.
+    let fx = Fx::new();
+    let plan = plan_codec(&fx, &codec_plugin("BSD-3-Clause OR MIT"), "elsewhere").unwrap();
+    assert_eq!(plan.licence.class, LicenceClass::Permissive);
+    let v = serde_json::to_value(&plan).unwrap();
+    assert_eq!(v["licence"]["backends"][0]["class"], json!("permissive"));
+    assert!(!codes(&plan).contains(&"copyleft"));
 }
 
 #[test]
-fn unreadable_installed_manifest_fails_closed() {
+fn copyleft_backend_only_from_owner_registry() {
+    let reg = support::tuf::Reg::new(None);
     let fx = Fx::new();
-    let files = default_files();
-
-    // Installed manifest missing on disk (e.g. `storeMissing` row): updating to a version with no
-    // workflows must fail closed rather than treating prior workflows as empty.
-    let missing_installed = InstalledPlugin {
-        id: "@acme/pack".into(),
-        version: "1.0.0".into(),
-        kind: fin_plugin_api::PluginKind::Content,
-        source: SourceKind::Registry,
-        registry_id: Some("team".into()),
-        permissions: Vec::new(),
-        tree_hash: "0".repeat(64),
-        target_sha256: None,
-        dir: "store/@acme/pack/1.0.0-missing".into(),
-        commands: Vec::new(),
-    };
-    let v2 = content("@acme/pack", "1.1.0");
-    let plan_missing = fx
-        .plan(
-            PlanInput::Registry(Box::new(fx.target(&v2, &files))),
-            &PlanRequest {
-                id: "@acme/pack".into(),
-                update: true,
-                installed: Some(missing_installed),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    assert!(
-        plan_missing.behaviour_changing,
-        "missing installed manifest must mark update behaviour_changing"
-    );
-    assert_eq!(
-        plan_missing.workflow_diff,
-        Some(fin_registry::plan::WorkflowDiff {
-            installed_unknown: true,
-            ..Default::default()
-        }),
-        "missing installed manifest must populate workflow_diff.installed_unknown"
-    );
-
-    // Corrupt (unparseable JSON) installed manifest also fails closed.
-    let corrupt_rel = "store/@acme/pack/1.0.0-corrupt";
-    let corrupt_dir = fx.store.base().join(corrupt_rel);
-    std::fs::create_dir_all(&corrupt_dir).unwrap();
+    add_registry(&fx, &reg, "team");
+    let m = codec_plugin("GPL-2.0-or-later");
+    assert!(plan_codec(&fx, &m, "team").is_ok());
+    // A registry id the owner never added, spoofed spellings of the added one, and a config
+    // whose own id is not its folder's.
+    std::fs::create_dir_all(fx.plugins().join("registries/forged")).unwrap();
     std::fs::write(
-        corrupt_dir.join(fin_plugin_api::MANIFEST_FILE),
-        b"{not valid json",
+        fx.plugins().join("registries/forged/registry.json"),
+        serde_json::to_vec(&json!({
+            "id": "team", "kind": "local", "path": reg.repo,
+            "trust": { "rootSha256": "00".repeat(32) },
+        }))
+        .unwrap(),
     )
     .unwrap();
-    let corrupt_installed = InstalledPlugin {
-        id: "@acme/pack".into(),
-        version: "1.0.0".into(),
-        kind: fin_plugin_api::PluginKind::Content,
-        source: SourceKind::Registry,
-        registry_id: Some("team".into()),
-        permissions: Vec::new(),
-        tree_hash: "0".repeat(64),
-        target_sha256: None,
-        dir: corrupt_rel.into(),
-        commands: Vec::new(),
-    };
-    let plan_corrupt = fx
-        .plan(
-            PlanInput::Registry(Box::new(fx.target(&v2, &files))),
-            &PlanRequest {
-                id: "@acme/pack".into(),
-                update: true,
-                installed: Some(corrupt_installed),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    assert!(
-        plan_corrupt.behaviour_changing,
-        "corrupt installed manifest must mark update behaviour_changing"
-    );
-    assert_eq!(
-        plan_corrupt.workflow_diff,
-        Some(fin_registry::plan::WorkflowDiff {
-            installed_unknown: true,
-            ..Default::default()
-        }),
-        "corrupt installed manifest must populate workflow_diff.installed_unknown"
-    );
-
-    // Valid JSON that is not a full manifest of this plugin also fails closed, never "no
-    // workflows": `{}`, one missing a required field, one carrying workflows but no `version`,
-    // and a valid manifest of another plugin.
-    let mut no_version = content("@acme/pack", "1.0.0");
-    no_version.as_object_mut().unwrap().remove("version");
-    let mut wf_no_version = no_version.clone();
-    wf_no_version["contributes"]["workflows"] = json!([{
-        "name": "auto-cut",
-        "title": "wf.title",
-        "params": { "type": "object", "additionalProperties": false },
-        "steps": [{ "run": "project.status", "args": {} }]
-    }]);
-    let other_id = content("@acme/other", "1.0.0");
-    // A complete manifest of this plugin whose workflows sit under a key install refuses
-    // (`contributes.workflow`): unsupported, so unknown rather than "no workflows".
-    let mut typo_key = content("@acme/pack", "1.0.0");
-    typo_key["contributes"]["workflow"] = json!([{
-        "name": "auto-cut",
-        "title": "wf.title",
-        "params": { "type": "object", "additionalProperties": false },
-        "steps": [{ "run": "project.status", "args": {} }]
-    }]);
-    // Manifests that parse but that install refuses on grounds of the manifest alone, on any
-    // host and from any source: `plan_ok`'s manifest below with build metadata in its version,
-    // and one naming a workflow twice.
-    let build_metadata = content("@acme/pack", "1.0.0+local");
-    let wf = json!({
-        "name": "auto-cut",
-        "title": "wf.title",
-        "params": { "type": "object", "additionalProperties": false },
-        "steps": [{ "run": "project.status", "args": {} }]
-    });
-    let mut duplicate_workflow = content("@acme/pack", "1.0.0");
-    duplicate_workflow["contributes"]["workflows"] = json!([wf.clone(), wf]);
-    for (label, doc) in [
-        ("empty", json!({})),
-        ("buildMetadata", build_metadata),
-        ("duplicateWorkflow", duplicate_workflow),
-        ("unsupportedContributesKey", typo_key),
-        ("noVersion", no_version),
-        ("workflowsNoVersion", wf_no_version),
-        ("otherPlugin", other_id),
+    for id in [
+        "other",
+        "Team",
+        "TEAM",
+        "team ",
+        " team",
+        "team/",
+        "../team",
+        "registries/team",
+        "",
+        "forged",
     ] {
-        let rel = format!("store/@acme/pack/1.0.0-{label}");
-        let dir = fx.store.base().join(&rel);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join(fin_plugin_api::MANIFEST_FILE),
-            serde_json::to_vec(&doc).unwrap(),
-        )
-        .unwrap();
-        let installed = InstalledPlugin {
-            id: "@acme/pack".into(),
-            version: "1.0.0".into(),
-            kind: fin_plugin_api::PluginKind::Content,
-            source: SourceKind::Registry,
-            registry_id: Some("team".into()),
-            permissions: Vec::new(),
-            tree_hash: "0".repeat(64),
-            target_sha256: None,
-            dir: rel.clone(),
-            commands: Vec::new(),
-        };
-        let plan = fx
-            .plan(
-                PlanInput::Registry(Box::new(fx.target(&v2, &files))),
-                &PlanRequest {
-                    id: "@acme/pack".into(),
-                    update: true,
-                    installed: Some(installed),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-        assert!(
-            plan.behaviour_changing,
-            "{label}: must be behaviour_changing"
-        );
+        let e = plan_codec(&fx, &m, id).unwrap_err();
+        assert_eq!(e.code, "PLUGIN_MANIFEST_INVALID", "{id:?}: {e:?}");
+        assert_eq!(e.reason(), Some("copyleftCodecSource"), "{id:?}: {e:?}");
         assert_eq!(
-            plan.workflow_diff,
-            Some(fin_registry::plan::WorkflowDiff {
-                installed_unknown: true,
-                ..Default::default()
-            }),
-            "{label}: must be installed_unknown"
+            e.details["path"],
+            json!("/contributes/codecBackends/0/licence"),
+            "{id:?}"
         );
     }
+    // Every trick is held to the same rule.
+    for spdx in COPYLEFT_TRICKS {
+        let e = plan_codec(&fx, &codec_plugin(spdx), "other").unwrap_err();
+        assert_eq!(e.reason(), Some("copyleftCodecSource"), "{spdx}: {e:?}");
+    }
+    // A bundled copy is refused at validation: no registry, and no one to acknowledge it.
+    let src = fx.bundled(&m, &default_files());
+    let req = PlanRequest {
+        id: "@acme/codecs".into(),
+        ..Default::default()
+    };
+    let e = fx
+        .plan_with(src, &req, &codec_ctx(fin_plugin_api::SourceClass::Bundled))
+        .unwrap_err();
+    let all = serde_json::to_string(&e.details).unwrap();
+    assert!(all.contains("copyleftCodecSource"), "{e:?}");
+    // A permissive backend comes from any registry.
+    assert!(plan_codec(&fx, &codec_plugin("MIT"), "other").is_ok());
+}
 
-    // The installed manifest that is a full manifest of this plugin with no workflows compares
-    // as an empty set: no workflow diff, and the update is not held for it.
-    let ok_rel = "store/@acme/pack/1.0.0-ok";
-    let ok_dir = fx.store.base().join(ok_rel);
-    std::fs::create_dir_all(&ok_dir).unwrap();
-    std::fs::write(
-        ok_dir.join(fin_plugin_api::MANIFEST_FILE),
-        serde_json::to_vec(&content("@acme/pack", "1.0.0")).unwrap(),
-    )
-    .unwrap();
-    let plan_ok = fx
-        .plan(
-            PlanInput::Registry(Box::new(fx.target(&v2, &files))),
-            &PlanRequest {
-                id: "@acme/pack".into(),
-                update: true,
-                installed: Some(InstalledPlugin {
-                    id: "@acme/pack".into(),
-                    version: "1.0.0".into(),
-                    kind: fin_plugin_api::PluginKind::Content,
-                    source: SourceKind::Registry,
-                    registry_id: Some("team".into()),
-                    permissions: Vec::new(),
-                    tree_hash: "0".repeat(64),
-                    target_sha256: None,
-                    dir: ok_rel.into(),
-                    commands: Vec::new(),
-                }),
-                ..Default::default()
-            },
+const BOTH: fin_registry::plan::Accept = fin_registry::plan::Accept {
+    copyleft: true,
+    third_party_code: true,
+};
+
+/// Review of 5b7e5bcb4, blocker 1: the native commit re-checks the registry a copyleft codec
+/// plan came from. Removed after the plan, the commit is refused even with both
+/// acknowledgements and the plan's own digest.
+#[test]
+fn copyleft_codec_commit_refused_after_registry_removed() {
+    use fin_registry::registry::Registry;
+    let reg = support::tuf::Reg::new(None);
+    let fx = Fx::new();
+    add_registry(&fx, &reg, "team");
+    let plan = plan_codec(&fx, &codec_plugin("GPL-3.0-only"), "team").unwrap();
+    Registry::remove(fx.plugins(), "team").unwrap();
+    let e = fx
+        .store
+        .commit(&plan.plan_id, &plan.digest, &BOTH, NOW)
+        .unwrap_err();
+    assert_eq!(e.reason(), Some("copyleftCodecSource"), "{e:?}");
+    assert!(fx.store.installed_manifests().is_empty());
+}
+
+/// Blocker 1, second case: another registry added later under the same id (another trust root)
+/// is not the one the plan was made against.
+#[test]
+fn copyleft_codec_commit_refused_after_registry_replaced() {
+    use fin_registry::registry::Registry;
+    let first = support::tuf::Reg::new(None);
+    let second = support::tuf::Reg::new(None);
+    let fx = Fx::new();
+    add_registry(&fx, &first, "team");
+    let plan = plan_codec(&fx, &codec_plugin("GPL-3.0-only"), "team").unwrap();
+    Registry::remove(fx.plugins(), "team").unwrap();
+    add_registry(&fx, &second, "team");
+    let e = fx
+        .store
+        .commit(&plan.plan_id, &plan.digest, &BOTH, NOW)
+        .unwrap_err();
+    assert_eq!(e.reason(), Some("copyleftCodecSource"), "{e:?}");
+    assert!(fx.store.installed_manifests().is_empty());
+    // A permissive codec plan is not tied to its registry.
+    let fx = Fx::new();
+    let plan = plan_codec(&fx, &codec_plugin("MIT"), "elsewhere").unwrap();
+    fx.store
+        .commit(&plan.plan_id, &plan.digest, &BOTH, NOW)
+        .unwrap();
+}
+
+/// Blocker 2: declining a plan made copyleft by a backend names the backend's licence and id,
+/// not the manifest's.
+#[test]
+fn copyleft_refusal_names_the_backend() {
+    let reg = support::tuf::Reg::new(None);
+    let fx = Fx::new();
+    add_registry(&fx, &reg, "team");
+    let plan = plan_codec(&fx, &codec_plugin("GPL-3.0-only"), "team").unwrap();
+    let no = fin_registry::plan::Accept {
+        copyleft: false,
+        third_party_code: true,
+    };
+    let e = fx
+        .store
+        .commit(&plan.plan_id, &plan.digest, &no, NOW)
+        .unwrap_err();
+    assert_eq!(e.code, "COPYLEFT_NOT_ACCEPTED");
+    assert_eq!(e.details["spdx"], json!("GPL-3.0-only"), "{e:?}");
+    assert_eq!(e.details["backend"], json!("av"), "{e:?}");
+    // A plugin copyleft by its own licence still names that one, with no backend.
+    let mut m = codec_plugin("MIT");
+    m["license"] = json!("GPL-2.0-only");
+    let plan = plan_codec(&fx, &m, "team").unwrap();
+    let e = fx
+        .store
+        .commit(&plan.plan_id, &plan.digest, &no, NOW)
+        .unwrap_err();
+    assert_eq!(e.details["spdx"], json!("GPL-2.0-only"), "{e:?}");
+    assert!(e.details.get("backend").is_none(), "{e:?}");
+}
+
+/// An update whose backend moves from MIT to GPL needs the copyleft acknowledgement again.
+#[test]
+fn codec_backend_update_to_gpl_needs_acknowledgement() {
+    let reg = support::tuf::Reg::new(None);
+    let fx = Fx::new();
+    add_registry(&fx, &reg, "team");
+    let v1 = plan_codec(&fx, &codec_plugin("MIT"), "team").unwrap();
+    let no = fin_registry::plan::Accept {
+        copyleft: false,
+        third_party_code: true,
+    };
+    let installed = fx.store.commit(&v1.plan_id, &v1.digest, &no, NOW).unwrap();
+    let mut m = codec_plugin("GPL-3.0-only");
+    m["version"] = json!("1.1.0");
+    let mut t = fx.target(&m, &default_files());
+    t.registry_id = "team".into();
+    t.root_sha256 = fin_registry::registry::Registry::added_root(fx.plugins(), "team").unwrap();
+    let req = PlanRequest {
+        id: "@acme/codecs".into(),
+        update: true,
+        installed: Some(installed),
+        ..Default::default()
+    };
+    let v2 = fx
+        .plan_with(
+            PlanInput::Registry(Box::new(t)),
+            &req,
+            &codec_ctx(fin_plugin_api::SourceClass::Registry),
         )
         .unwrap();
-    assert!(!plan_ok.behaviour_changing);
-    assert_eq!(plan_ok.workflow_diff, None);
+    assert_eq!(v2.action, PlanAction::Update);
+    assert_eq!(v2.licence.class, LicenceClass::Copyleft);
+    let e = fx
+        .store
+        .commit(&v2.plan_id, &v2.digest, &no, NOW)
+        .unwrap_err();
+    assert_eq!(e.code, "COPYLEFT_NOT_ACCEPTED", "{e:?}");
+    fx.store
+        .commit(&v2.plan_id, &v2.digest, &BOTH, NOW)
+        .unwrap();
+}
+
+/// Re-review of fe26f356c: the root a copyleft codec plan records is the one that verified the
+/// package. A registry replaced under the same id between verification and planning (root A
+/// verified, B added since) refuses the plan rather than recording B.
+#[test]
+fn copyleft_codec_plan_refused_when_registry_replaced_after_verification() {
+    use fin_registry::registry::Registry;
+    let first = support::tuf::Reg::new(None);
+    let second = support::tuf::Reg::new(None);
+    let fx = Fx::new();
+    add_registry(&fx, &first, "team");
+    let mut t = fx.target(&codec_plugin("GPL-3.0-only"), &default_files());
+    t.registry_id = "team".into();
+    t.root_sha256 = Registry::added_root(fx.plugins(), "team").unwrap();
+    // The replacement lands after the TUF client verified the target under A.
+    Registry::remove(fx.plugins(), "team").unwrap();
+    add_registry(&fx, &second, "team");
+    let req = PlanRequest {
+        id: "@acme/codecs".into(),
+        ..Default::default()
+    };
+    let e = fx
+        .plan_with(
+            PlanInput::Registry(Box::new(t.clone())),
+            &req,
+            &codec_ctx(fin_plugin_api::SourceClass::Registry),
+        )
+        .unwrap_err();
+    assert_eq!(e.reason(), Some("copyleftCodecSource"), "{e:?}");
+    // With the registry that verified it back in place, it plans and records A's root.
+    Registry::remove(fx.plugins(), "team").unwrap();
+    add_registry(&fx, &first, "team");
+    let plan = fx
+        .plan_with(
+            PlanInput::Registry(Box::new(t.clone())),
+            &req,
+            &codec_ctx(fin_plugin_api::SourceClass::Registry),
+        )
+        .unwrap();
+    assert_eq!(
+        plan.source.registry_root_sha256.as_deref(),
+        Some(t.root_sha256.as_str())
+    );
 }

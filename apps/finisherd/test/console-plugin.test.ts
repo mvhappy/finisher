@@ -1,8 +1,8 @@
 // The console's `plugin` and `registry` commands (plan 8A Task 12b): the install flow (plan →
 // printed with its risks → `y` → install with a challenge code the console fetches itself), the typed id for
 // third-party code, a registry's root typed back (never trusted on first use), updates that show
-// what they widen, downgrades, ambiguity questions, and the terminal gate. Real server (child
-// process), real registries built by `fin-node`'s test hooks, and a scripted person.
+// what they widen, downgrades, ambiguity questions, and the terminal gate. A real server (in
+// this process), real registries built by `fin-node`'s test hooks, and a scripted person.
 import { spawn } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,10 +10,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Listing, VersionInfo } from "@finisher/core-types";
 import { testHooks } from "@finisher/fin-node";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { runConsole } from "../src/console/main.ts";
 import { infoLines, listingLines } from "../src/console/plugin-render.ts";
 import type { Prompt } from "../src/console/prompt.ts";
+import { AgentServer } from "./support/agent-server.ts";
 import { person } from "./support/person.ts";
 import { type RunningServer, startServer } from "./support/ndjson-client.ts";
 import { currentSandboxStatus } from "../src/sandbox/status.ts";
@@ -29,10 +30,14 @@ const code = (version: string, permissions: object[] = [{ perm: "project:read" }
 
 let tmp: string;
 let serverData: string;
-let server: RunningServer | undefined;
+let server: RunningServer | AgentServer | undefined;
 let built = 0;
 
+/** The server's own switches: a test server never takes them from the environment the tests run in. */
+const SERVER_SWITCHES = ["DO_NOT_TRACK", "FIN_DIAGNOSTICS", "FIN_TRAINING", "FIN_SERVER_DATA"] as const;
+
 beforeEach(() => {
+  for (const k of SERVER_SWITCHES) vi.stubEnv(k, undefined);
   tmp = mkdtempSync(join(tmpdir(), "fd-cp-"));
   serverData = join(tmp, "server-data");
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
@@ -41,6 +46,7 @@ beforeEach(() => {
 afterEach(async () => {
   await server?.stop();
   server = undefined;
+  vi.unstubAllEnvs();
   rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
@@ -88,7 +94,23 @@ function spawned(argv: string[]): Promise<{ code: number | null; out: string; er
   });
 }
 
-const start = async () => (server = await startServer(serverData, 20_000, env()));
+/**
+ * A fresh server in this process (its own server data, socket and console key): these tests check
+ * the console's commands against a server, not the server's process, and a spawned one costs ~1
+ * CPU-s to load the server graph per test. The terminal gate's children are consoles, not servers:
+ * they reach this one through its socket. On Windows the server is spawned: it takes native state
+ * the process keeps after its stop (the ACL broker's handles, the token's and threads' DACLs).
+ */
+async function start(): Promise<void> {
+  if (process.platform === "win32") {
+    server = await startServer(serverData, 20_000, env());
+    return;
+  }
+  const s = new AgentServer(serverData);
+  s.likeSpawned = true;
+  server = s;
+  await s.start();
+}
 
 /** Adds `reg` as `team` by its root's hash; nothing else. */
 async function addTeam(reg: Built, id = "team"): Promise<void> {
@@ -173,7 +195,7 @@ describe("plugin search", () => {
       "  not installable here: needs host API ^2.0 (this host 1.6.0)",
     ]);
     const lines = listingLines({ ...base, incompatible: { wanted: "^1.0", host: "1.6.0", missing: ["call:media.frames", "call:x\u001b[2J"] } });
-    expect(lines[1]).toBe("  not installable here: requires call:media.frames, call:x[2J, which this host lacks (host API ^1.0, this host 1.6.0)");
+    expect(lines[1]).toBe("  not installable here: requires call:media.frames, call:x\\u{1b}[2J, which this host lacks (host API ^1.0, this host 1.6.0)");
   });
 
   // #481: a platform the plan refuses (`platformExcluded`, the `PLUGIN_PLATFORM` details): its
@@ -188,7 +210,7 @@ describe("plugin search", () => {
     expect(both.slice(1)).toEqual(["  not installable here: needs host API ^2.0 (this host 1.6.0)", "  not installable here: runs on darwin-arm64 (this host linux-x64)"]);
     // Hostile spellings go through `safe()`.
     const odd = listingLines({ ...base, platformExcluded: { platforms: ["x\u001b[2J" as never], platform: "y\u001b[2J" as never } });
-    expect(odd[1]).toBe("  not installable here: runs on x[2J (this host y[2J)");
+    expect(odd[1]).toBe("  not installable here: runs on x\\u{1b}[2J (this host y\\u{1b}[2J)");
   });
 
   // #535: a Node range the plan refuses (`nodeExcluded`, the `PLUGIN_NODE_VERSION` details): its
@@ -212,7 +234,7 @@ describe("plugin search", () => {
     ]);
     // Hostile spellings go through `safe()`.
     const odd = listingLines({ ...base, nodeExcluded: { wanted: "x\u001b[2J", node: "y\u001b[2J" } });
-    expect(odd[1]).toBe("  not installable here: needs Node x[2J (this host y[2J)");
+    expect(odd[1]).toBe("  not installable here: needs Node x\\u{1b}[2J (this host y\\u{1b}[2J)");
   });
 
   // #652: signed metadata this host does not understand (`needsNewerHost`, the
@@ -221,7 +243,7 @@ describe("plugin search", () => {
     const base: Listing = { registryId: "team", id: "@acme/glue", latest: "2.0.0", versions: ["2.0.0"], kind: "theme", license: "MIT" };
     expect(listingLines({ ...base, needsNewerHost: { keys: ["embargo", "kind\u001b[2J"] } })).toEqual([
       "@acme/glue 2.0.0  theme  MIT  registry team",
-      "  not installable here: needs a newer Finisher (does not understand embargo, kind[2J)",
+      "  not installable here: needs a newer Finisher (does not understand embargo, kind\\u{1b}[2J)",
     ]);
     const v: VersionInfo = { version: "2.0.0", yanked: false, kind: "code", hostApi: "^1.0", platforms: [], license: "MIT", permissionsDigest: "d", manifestSha256: "s", bytesUnpacked: 10, target: "acme/glue/2.0.0.finpkg", length: 10, sha256: "s" };
     const lines = infoLines("@acme/glue", undefined, [{ registryId: "team", id: "@acme/glue", versions: [v, { ...v, needsNewerHost: { keys: ["embargo"] } }], advisories: [] }]);

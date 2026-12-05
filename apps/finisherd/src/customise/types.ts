@@ -40,6 +40,8 @@ export interface SnapshotPack {
   readonly titles?: Readonly<Partial<Record<AliasKind, Readonly<Record<string, string>>>>>;
   readonly settings: ReadonlyArray<SettingContribution>;
   readonly profiles: ReadonlyArray<ProfileContribution>;
+  /** The contribution kinds its manifest contributes (ContributionKind keys; Task 11c's `forbid.kinds`). */
+  readonly kinds?: ReadonlyArray<string>;
 }
 
 /** A profile switched on in `profiles.active` (§4.7), in the person's order: later entries win. */
@@ -103,6 +105,12 @@ export interface Snapshot {
   /** The person's saved prompts in `settings.json` (`agents.savedPrompts`), by name. */
   readonly savedPrompts?: ReadonlyArray<string>;
   readonly activeProfiles: ReadonlyArray<ActiveProfile>;
+  /**
+   * The contribution kinds of installed plugins `packs` leaves out (switched off on the server, or
+   * revoked), by id: `managed`'s kind terms name them too (Task 11c review). Read only while
+   * `managed` forbids a kind; one whose facts do not read has none.
+   */
+  readonly offKinds?: Readonly<Record<string, ReadonlyArray<string>>>;
 }
 
 /**

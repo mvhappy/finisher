@@ -55,6 +55,11 @@ pub struct InstallPlan {
     /// `net` or `secrets`. Not part of the digest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_access: Option<super::AgentAccess>,
+    /// What the package's roles, saved prompts and skills say and let an agent do (8J Task 14),
+    /// with the text diff of every agent-facing file on an update. Absent when the package
+    /// contributes none and an update removes none. Part of the digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_content: Option<super::AgentContent>,
     /// `package::tree_hash` of the staged tree; re-checked at commit.
     pub tree_hash: String,
     /// The signed target's SHA-256, for registry plans.
@@ -90,6 +95,11 @@ pub struct PlanSource {
     pub kind: SourceKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registry_id: Option<String>,
+    /// The pinned root (SHA-256) of the registry a plan with a copyleft codec backend came
+    /// from (plan 8H Task 27): the commit installs only while that same registry is added under
+    /// `registryId`, not one removed since or another added under the id. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry_root_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -135,9 +145,25 @@ impl WorkflowDiff {
     }
 }
 
+/// The manifest's licence, and its codec backends' own (plan 8H Task 27). `class` is the
+/// manifest's, raised to `copyleft` when a backend's licence is held to the copyleft rules
+/// (`fin_plugin_api::licence::codec_needs_copyleft_rules`), so approving needs the copyleft
+/// acknowledgement.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PlanLicence {
+    pub spdx: String,
+    pub class: LicenceClass,
+    /// Each codec backend's licence, in manifest order; absent when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub backends: Vec<PlanBackendLicence>,
+}
+
+/// A codec backend's licence, classed by its worst term (`classify_worst`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlanBackendLicence {
+    pub id: String,
     pub spdx: String,
     pub class: LicenceClass,
 }
@@ -153,7 +179,8 @@ pub struct PlanModel {
 }
 
 /// A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the
-/// registry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,
+/// registry), `lookalikeId {similar}`, `copyleft {spdx, class, backends?}` (`backends`: the codec
+/// backends held to the copyleft rules, each `{id, spdx, class}`, 8H Task 27), `licenceUnknown {spdx}`,
 /// `modelLicence {model, license}` (a model off pl §18.2's list),
 /// `registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version
 /// runs that the planned one neither names nor lists as an alias, #550), `commandsRetired
@@ -162,7 +189,10 @@ pub struct PlanModel {
 /// minor, fc §3.14), `lowContrast {theme, roles, pairs}` (a theme whose resolved tokens fall
 /// below WCAG AA, fc §5.6; `pairs` lists each failing `{role, against, ratio, required}`),
 /// `uiOnlySole {command}` (a `ui`-only command when the manifest exposes no
-/// analyzer, slot or agent-callable read command, fc §5.15).
+/// analyzer, slot or agent-callable read command, fc §5.15), `blockingHooks {handlers}` (each
+/// handler that can refuse an action, `[{event, handler, onTimeout}]`, with the policy a failure
+/// follows: `block` or `allow`, fc §4.6, §9) and `addsAgentContext {events}` (the events whose
+/// handlers may answer `context`, which the host puts in front of an agent, fc §6.3).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PlanWarning {
@@ -209,6 +239,11 @@ pub struct InstalledPlugin {
     /// returns.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<String>,
+    /// Whether the commit that returned it created its store directory: `false` when a
+    /// verified copy of the same tree was already there (a reinstall, a refill, a tree kept
+    /// for a pin), which a rollback of that commit must leave. `false` outside a commit.
+    #[serde(default)]
+    pub created: bool,
 }
 
 /// What a person accepted with an approval, beyond the permissions (spec §5.3).

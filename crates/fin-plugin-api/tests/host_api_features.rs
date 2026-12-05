@@ -16,7 +16,7 @@ use fin_plugin_api::features::{
 };
 use fin_plugin_api::protocol::HostMethod;
 use fin_plugin_api::protocol::calls::{RESERVED_METHODS, reserved_method};
-use fin_plugin_api::{ContributionKind, SourceClass};
+use fin_plugin_api::{ContributionKind, SourceClass, Stability};
 use serde_json::{Value, json};
 use support::{MemFiles, check, check_with, ctx, fixture, reasons, set};
 
@@ -168,7 +168,9 @@ fn every_consumed_kind_and_served_method_has_one_id() {
 
 #[test]
 fn the_host_announces_the_built_rows() {
-    // Ten kinds (8J Task 9's `roles`, Task 10's `prompts`, Task 11's `skills` and 8L Task 7's `fileCommands` among them), seven fields, nine methods (8C Task 16's four among them) and the model bump 1.5 was taken for (7G Task 9).
+    // Ten kinds (8J Task 9's `roles`, Task 10's `prompts`, Task 11's `skills` and 8L Task 7's
+    // `fileCommands` among them) and 8K's fourteen UI kinds, seven fields, twelve methods (8C Task
+    // 16's four and 8K Task 9's three among them) and the model bump 1.5 was taken for (7G Task 9).
     assert_eq!(
         host_features(),
         ids(&[
@@ -185,6 +187,21 @@ fn the_host_announces_the_built_rows() {
             "kind:skills",
             // 8L Task 7: file commands (the publish direction's field waits for Task 10).
             "kind:fileCommands",
+            // 8K Task 7: every `ui.*` kind but `ui.panels` (Task 17's).
+            "kind:ui.surfaces",
+            "kind:ui.inspectors",
+            "kind:ui.overlays",
+            "kind:ui.railItems",
+            "kind:ui.menus",
+            "kind:ui.keybindings",
+            "kind:ui.keymaps",
+            "kind:ui.themes",
+            "kind:ui.layouts",
+            "kind:ui.handles",
+            "kind:ui.tools",
+            "kind:ui.overlays.clip",
+            "kind:ui.editors",
+            "kind:ui.surfaces.cards",
             "field:hooks[].onTimeout",
             "field:formatTemplates[].video.encoder",
             "field:analyzers[].artifact.qualified",
@@ -208,6 +225,10 @@ fn the_host_announces_the_built_rows() {
             "call:analysis.get",
             "call:analysis.find",
             "call:job.submit",
+            // 8K Task 9: the plugin UI host calls.
+            "call:ui.state.set",
+            "call:ui.notify",
+            "call:ui.reveal",
             "model:asset.update",
             "model:asset.location",
             "model:asset.contentHash",
@@ -290,6 +311,21 @@ fn host_features_equal_the_legacy_baseline() {
         "field:ui.surfaces[].revealable",
         // 8J Task 9: a pack's roles, reached only through `requires`.
         "kind:roles",
+        // 8K Task 7: every `ui.*` kind but `ui.panels` (Task 17's).
+        "kind:ui.surfaces",
+        "kind:ui.inspectors",
+        "kind:ui.overlays",
+        "kind:ui.railItems",
+        "kind:ui.menus",
+        "kind:ui.keybindings",
+        "kind:ui.keymaps",
+        "kind:ui.themes",
+        "kind:ui.layouts",
+        "kind:ui.handles",
+        "kind:ui.tools",
+        "kind:ui.overlays.clip",
+        "kind:ui.editors",
+        "kind:ui.surfaces.cards",
     ]);
     let kinds_and_fields: BTreeSet<FeatureId> = host
         .iter()
@@ -348,21 +384,26 @@ fn consumable_answers_from_the_feature_set() {
         consumable(&legacy_features(1)),
         [K::FontCatalogs, K::CaptionStyles, K::Commands]
     );
-    assert_eq!(
-        consumable(&host_features()),
-        [
-            K::FontCatalogs,
-            K::CaptionStyles,
-            K::Commands,
-            K::Hooks,
-            K::Skills,
-            K::Prompts,
-            K::Roles,
-            K::Analyzers,
-            K::FormatTemplates,
-            K::FileCommands
-        ]
-    );
+    // The legacy kinds, 8J's agent content, 8L's file commands and the `ui.*` kinds 8K Task 7
+    // serves (every one but `ui.panels`), in the kind table's order.
+    let before_ui = [
+        K::FontCatalogs,
+        K::CaptionStyles,
+        K::Commands,
+        K::Hooks,
+        K::Skills,
+        K::Prompts,
+        K::Roles,
+        K::Analyzers,
+        K::FormatTemplates,
+        K::FileCommands,
+    ];
+    let host: Vec<_> = ContributionKind::ALL
+        .into_iter()
+        .filter(|k| before_ui.contains(k) || (k.key().starts_with("ui.") && *k != K::UiPanels))
+        .collect();
+    assert_eq!(host.len(), 24);
+    assert_eq!(consumable(&host_features()), host);
     // Calls, fields and unknown ids consume nothing.
     assert!(consumable(&ids(&["call:log", "field:hooks[].onTimeout", "kind:nope"])).is_empty());
     assert_eq!(consumable(&ids(&["kind:skills"])), [K::Skills]);
@@ -694,6 +735,55 @@ fn an_unconsumed_kind_names_its_feature() {
     assert!(r.contains(&"featureUndeclared".to_string()), "{r:?}");
 }
 
+#[test]
+fn ui_kinds_consumable_but_panels() {
+    // 8K Task 7 serves every `ui.*` kind but `ui.panels` (Task 17's): each has its `kind:` row in
+    // the host's table, and a pack contributing one (listed in `preview` and required) validates.
+    // `ui.panels` stays typed and pending, refused with its own id.
+    let host = host_features();
+    let ui = ContributionKind::ALL
+        .into_iter()
+        .filter(|k| k.key().starts_with("ui."));
+    for kind in ui {
+        let key = kind.key();
+        let id = Feature::Kind(kind).id();
+        assert_eq!(kind.stability(), Stability::Preview, "{key}");
+        let v = set(
+            fixture("content-pack"),
+            "/contributes/ui",
+            support::ui_contributes(key),
+        );
+        let v = set(v, "/preview", json!([key]));
+        let v = requiring(
+            v,
+            &[
+                "kind:fontCatalogs",
+                "kind:captionStyles",
+                id.as_str(),
+                "field:preview",
+            ],
+        );
+        if kind == ContributionKind::UiPanels {
+            assert!(!host.contains(&id));
+            assert!(
+                PENDING_FEATURES
+                    .iter()
+                    .any(|(f, batch)| *f == Feature::Kind(kind) && *batch == "8K Task 17")
+            );
+            let errs = check(&v).unwrap_err();
+            let e = errs
+                .iter()
+                .find(|e| e.code == "PLUGIN_CONTRIBUTION_UNSUPPORTED")
+                .unwrap_or_else(|| panic!("{errs:?}"));
+            assert_eq!(e.details["kind"], json!(key));
+            assert_eq!(e.details["feature"], json!(id.as_str()));
+        } else {
+            assert!(host.contains(&id), "{key}");
+            assert!(check(&v).is_ok(), "{key}: {:?}", check(&v));
+        }
+    }
+}
+
 // --- Legacy manifests (no `requires`): as before ------------------------------------------------
 
 #[test]
@@ -803,15 +893,21 @@ fn the_highest_minor_used_decides() {
 fn the_legacy_table_matches_consumable() {
     // Every kind the legacy baseline adds after 1.0 is in the table at the minor that adds it,
     // and every kind in the table is consumed from that minor and not before. A kind added after
-    // the freeze (8J Task 9's `roles`, Task 10's `prompts`, Task 11's `skills`, 8L Task 7's
-    // `fileCommands`) has no row: a
-    // manifest reaches it only through `requires`.
-    let post_freeze = [
-        ContributionKind::Roles,
-        ContributionKind::Prompts,
-        ContributionKind::Skills,
-        ContributionKind::FileCommands,
-    ];
+    // the freeze (8J Task 9's `roles`, Task 10's `prompts`, Task 11's `skills`, 8K Task 7's
+    // `ui.*` kinds but `ui.panels`, 8L Task 7's `fileCommands`) has no row: a manifest reaches it
+    // only through `requires`.
+    let post_freeze: Vec<_> = ContributionKind::ALL
+        .into_iter()
+        .filter(|k| {
+            matches!(
+                k,
+                ContributionKind::Roles
+                    | ContributionKind::Prompts
+                    | ContributionKind::Skills
+                    | ContributionKind::FileCommands
+            ) || (k.key().starts_with("ui.") && *k != ContributionKind::UiPanels)
+        })
+        .collect();
     let host = fin_plugin_api::HOST_API.1;
     for kind in ContributionKind::ALL {
         let first = (0..=host).find(|m| consumable(&legacy_features(*m)).contains(&kind));

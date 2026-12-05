@@ -1,5 +1,5 @@
 // The agent session store (7A-2 Task 3b; plan 7A Decisions 1–4, spec §3.2–3.4): the only
-// module that touches the `agent` chain's tables. Importing it registers the chain (`main.ts`
+// module that touches the `agent` chain's tables. Importing it registers the chain (`server.ts`
 // imports it before it opens the control store).
 //
 // - A session's status changes only through `session.ts`'s `next`, its effects inside
@@ -35,7 +35,7 @@ import { DbLedger, type SessionBranchState, SessionReviews, SessionRoleRecords, 
 import { storedForm, ToolCallSource } from "./tool-call.ts";
 export type { Appended, Applied, NewApproval, NewNode, NewSession, OutboxEffect, OutboxItem, Recovery, RunStart, SessionQuery } from "./store-rows.ts";
 export type { SessionBranchState, SessionTx, SessionTryRow, TxOutcome } from "./store-tables.ts";
-registerChain("agent", [...AGENT_MIGRATIONS], { formatVersion: 24, minReaderVersion: 23 });
+registerChain("agent", [...AGENT_MIGRATIONS], { formatVersion: 25, minReaderVersion: 25 });
 
 const DAY_MS = 86_400_000;
 /** `agents.retentionDays` default (Decision 4). */

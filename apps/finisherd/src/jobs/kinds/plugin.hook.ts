@@ -5,6 +5,8 @@
 // `start.extra` is the job's `PluginContext`. Never submittable by RPC (sp8b Decision 6: no
 // `rpc`), and its end fires no `JobDone` (`hooks/jobs.ts`).
 //
+// A handler stopped after its job was queued (`source.stopped`) fails the attempt before it starts.
+//
 // The kind carries the server's plugin hook source (`source`): the hook engine's plugin layer
 // finds it through the job engine's kind registry (`pluginHooksOf`, `startAgentReviews`), so the
 // plugin host that registered the kind is the one whose handlers run.
@@ -47,11 +49,17 @@ export function pluginHookKind(d: HookKindDeps): PluginHookKind {
     // Checked before every attempt, restarts included (#439): a job a host built before #439
     // queued (its row persisted) may name the project's folder; it never reaches the plugin.
     prepareEachAttempt: true,
-    prepare: (ctx) =>
-      hasProjectDir(ctx.job.params) ? Effect.fail(finError("PLUGIN_PROTOCOL", "a hook request names the project's folder, which a plugin never receives", { reason: "hookRequestDir" })) : Effect.try({
+    // A handler stopped since the job was queued (8I Task 11b review: `managed`, a person's off) never starts.
+    prepare: (ctx) => {
+      if (hasProjectDir(ctx.job.params)) return Effect.fail(finError("PLUGIN_PROTOCOL", "a hook request names the project's folder, which a plugin never receives", { reason: "hookRequestDir" }));
+      const context = Effect.try({
         try: () => ({ extra: d.contextOf(ctx.job, { timeoutS: d.source.timeoutOf(ctx.job.via?.plugin ?? "", ctx.job.params.request.event, ctx.job.params.handler) }) }),
         catch: toFinError,
-      }),
+      });
+      // Before the server installed its stops (a recovered job at start), this waits for them.
+      const stopped = d.source.stopped?.(ctx.job.via?.plugin ?? "", ctx.job.project);
+      return stopped === undefined ? context : Effect.flatMap(stopped, (e) => (e === undefined ? context : Effect.fail(e)));
+    },
     source: d.source,
   };
 }

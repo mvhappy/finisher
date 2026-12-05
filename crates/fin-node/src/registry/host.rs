@@ -15,6 +15,9 @@ use fin_plugin_api::{
     ValidateCtx, host_api, validate,
 };
 use fin_registry::Store;
+use fin_registry::package::{LinkFreeDirFiles, named_link};
+
+use super::manifest_read::{ManifestFile, manifest_file};
 use fin_registry::plan::{CatalogClash, DirFiles, PlanHost, ValidationReport};
 use serde_json::json;
 
@@ -45,6 +48,11 @@ impl ContentChecks for Checks {
             .map_err(|e| format!("{}: {}", e.code, e.message))
     }
 
+    /// 8H Task 2: a pack's `.cube` file through the real parser (`fin_media`'s `parse_cube`).
+    fn lut_cube(&self, bytes: &[u8]) -> Result<(), String> {
+        fin_media::colour::lut_cube::check_cube_file(bytes)
+    }
+
     fn font_families(&self) -> Vec<String> {
         FontCatalog::builtin().families()
     }
@@ -62,6 +70,7 @@ impl StoreChecks {
     }
 
     pub(crate) fn from_plugins_dir(plugins_dir: &Path) -> Self {
+        // A pack whose manifest is a link lends no fonts (`installed_manifests_in` skips it).
         let others = Store::installed_manifests_in(plugins_dir)
             .into_iter()
             .filter(|(_, m)| m.kind == PluginKind::Content)
@@ -86,6 +95,10 @@ impl ContentChecks for StoreChecks {
         Checks.format_template(bytes)
     }
 
+    fn lut_cube(&self, bytes: &[u8]) -> Result<(), String> {
+        Checks.lut_cube(bytes)
+    }
+
     fn font_families(&self) -> Vec<String> {
         self.families.clone()
     }
@@ -99,7 +112,7 @@ fn parse_catalog(bytes: &[u8]) -> Option<FontCatalog> {
 /// The font catalogs of the installed pack `m` in `dir`, in manifest order.
 fn pack_catalogs(dir: &Path, m: &Manifest) -> Vec<FontCatalog> {
     use fin_plugin_api::PackageFiles;
-    let files = DirFiles(dir);
+    let files = LinkFreeDirFiles(dir);
     m.contributes
         .font_catalogs
         .iter()
@@ -139,52 +152,68 @@ pub(crate) fn plugins_dir_for_validate(root: &Path, server_data: Option<&str>) -
 }
 
 /// Validates an unpacked plugin directory using installed packs' font catalogs when a store is
-/// available (`server_data` or a store path), matching `plan()`'s [`StoreChecks`] rule.
-pub(crate) fn validate_dir(
+/// available (`server_data` or a store path), matching `plan()`'s [`StoreChecks`] rule; a
+/// manifest that is there but cannot be read is an error (`validateManifest` rejects it with
+/// `IO_ERROR`, 8I Task 7).
+pub(crate) fn validate_dir_read(
     root: &Path,
     source: SourceClass,
     node: Option<semver::Version>,
     server_data: Option<&str>,
-) -> ValidationReport {
+) -> std::io::Result<ValidationReport> {
     let store_checks = plugins_dir_for_validate(root, server_data)
         .map(|plugins| StoreChecks::from_plugins_dir(&plugins));
     let checks: &dyn ContentChecks = match &store_checks {
         Some(sc) => sc,
         None => &Checks,
     };
-    validate_dir_with(root, &ctx_with(source, node, checks))
+    validate_read(root, &ctx_with(source, node, checks))
 }
 
-pub(crate) fn validate_dir_with(root: &Path, ctx: &ValidateCtx) -> ValidationReport {
-    match std::fs::read(root.join(MANIFEST_FILE)) {
-        Err(_) => ValidationReport {
+fn refused(root: &Path, reason: &str, message: String) -> ValidationReport {
+    ValidationReport {
+        ok: false,
+        manifest: None,
+        errors: vec![fin_plugin_api::Invalid {
+            code: "PLUGIN_MANIFEST_INVALID".into(),
+            message: format!("{}: {message}", root.display()),
+            details: json!({ "path": "", "reason": reason })
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+        }],
+    }
+}
+
+/// `root`'s package validated through no link below it: its manifest read once and never
+/// through a link ([`manifest_file`]), its files through [`LinkFreeDirFiles`]. Every caller
+/// validates an installed, a developer's or a person's package in place, where a file or a
+/// folder on its path swapped for a link would bring content from outside the package under
+/// its identity (the nightly audit, 8K Task 7). A link the package never names is left alone
+/// (a developer's `node_modules`); a named file reached through one is `fileMissing` with the
+/// linked part in `details.link` and a message saying to build or copy it into the package.
+pub(crate) fn validate_read(root: &Path, ctx: &ValidateCtx) -> std::io::Result<ValidationReport> {
+    let bytes = match manifest_file(root)? {
+        ManifestFile::Missing => {
+            return Ok(refused(root, "missing", format!("no {MANIFEST_FILE}")));
+        }
+        ManifestFile::Link => {
+            return Ok(refused(root, "link", format!("{MANIFEST_FILE} is a link")));
+        }
+        ManifestFile::Bytes(b) => b,
+    };
+    Ok(match validate(&bytes, &LinkFreeDirFiles(root), ctx) {
+        Ok(m) => ValidationReport {
+            ok: true,
+            manifest: Some(m),
+            errors: Vec::new(),
+        },
+        Err(errors) => ValidationReport {
             ok: false,
             manifest: None,
-            errors: vec![fin_plugin_api::Invalid {
-                code: "PLUGIN_MANIFEST_INVALID".into(),
-                message: format!("{}: no {MANIFEST_FILE}", root.display()),
-                details: json!({ "path": "", "reason": "missing" })
-                    .as_object()
-                    .cloned()
-                    .unwrap_or_default(),
-            }],
+            errors: errors.into_iter().map(|e| named_link(root, e)).collect(),
         },
-        Ok(bytes) => {
-            let files = DirFiles(root);
-            match validate(&bytes, &files, ctx) {
-                Ok(m) => ValidationReport {
-                    ok: true,
-                    manifest: Some(m),
-                    errors: Vec::new(),
-                },
-                Err(errors) => ValidationReport {
-                    ok: false,
-                    manifest: None,
-                    errors,
-                },
-            }
-        }
-    }
+    })
 }
 
 /// The first of `mine` that does not merge into `base` after the ones before it.
@@ -291,9 +320,13 @@ pub(crate) fn staged_catalog_clash(
     clash(&installed_catalog(others), &mine)
 }
 
+/// `dir`'s manifest, read as validation reads it ([`manifest_file`]: no link, the exact name), so
+/// a pack validation calls missing never counts elsewhere (its catalogs at commit, its content).
 pub(super) fn read_manifest(dir: &Path) -> Option<Manifest> {
-    let bytes = std::fs::read(dir.join(fin_plugin_api::MANIFEST_FILE)).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    match manifest_file(dir) {
+        Ok(ManifestFile::Bytes(bytes)) => serde_json::from_slice(&bytes).ok(),
+        _ => None,
+    }
 }
 
 /// `base/<rel>` for a `store/…` package directory, `/`-separated with no `.` or `..` part.

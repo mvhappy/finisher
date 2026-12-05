@@ -91,7 +91,7 @@ function warn(ctx: CommandContext, warnings: ReadonlyArray<{ code: string; messa
 }
 
 export function sessionLine(s: Session): string {
-  const parts = [s.id, s.status, s.role, s.mode, `${s.provider}/${s.model}`, `project ${s.projectId}`];
+  const parts = [s.id, s.status, s.roleId ?? s.role, s.mode, `${s.provider}/${s.model}`, `project ${s.projectId}`];
   if (s.rootBranch !== undefined) parts.push(`branch ${s.rootBranch}`);
   if (s.title !== undefined) parts.push(JSON.stringify(safe(s.title)));
   return parts.join("  ");
@@ -255,6 +255,8 @@ async function show(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<n
   }
   const s = r.sessionInfo;
   ctx.output.out(sessionLine(s));
+  if (s.roleId !== undefined) ctx.output.out(`role: ${safe(s.roleId)}${s.roleSha256 === undefined ? "" : `@${s.roleSha256.slice(0, 12)}`}`);
+  if (s.promptId !== undefined) ctx.output.out(`prompt: ${safe(s.promptId)}${s.promptSha256 === undefined ? "" : `@${s.promptSha256.slice(0, 12)}`}`);
   if (s.statusReason !== undefined) ctx.output.out(`reason: ${safe(s.statusReason)}`);
   ctx.output.out(`usage: ${s.usage.input} in, ${s.usage.output} out, ${(s.usage.moneyMicros / 1_000_000).toFixed(4)} USD${s.usage.costBasis === undefined ? "" : ` (${s.usage.costBasis})`}`);
   for (const run of r.runs) ctx.output.out(`run ${run.id}  ${run.status}  ${run.trigger}${run.stopReason === undefined ? "" : `  ${safe(run.stopReason)}`}`);
@@ -283,10 +285,34 @@ async function control(ctx: CommandContext, verb: "interrupt" | "resume" | "end"
   const prompt = verb === "resume" ? rest.slice(1).join("\n\n") : "";
   const resend = verb === "resume" && has(ctx.args, "resend-returned") ? { resendReturned: true } : {};
   const id = idOf(verb, prompt === "" ? rest : rest.slice(0, 1));
-  const r = await withConnection(ctx, (c) => call<{ sessionInfo: Session; runInfo?: Run }>(c, `agent.session.${verb}`, { sessionId: id, ...(prompt.trim() === "" ? {} : { prompt }), ...resend }));
-  if (has(ctx.args, "json")) ctx.output.out(JSON.stringify(r.runInfo === undefined ? { sessionInfo: r.sessionInfo } : r));
-  else ctx.output.out(`${sessionLine(r.sessionInfo)}${verb === "end" && r.sessionInfo.rootBranch !== undefined ? "  (its branch stays)" : ""}${r.runInfo === undefined ? "" : `\nRun ${r.runInfo.id} started. Follow it with: finisherd agent watch ${id}`}`);
+  const r = await withConnection(ctx, (c) => call<ControlAnswer>(c, `agent.session.${verb}`, { sessionId: id, ...(prompt.trim() === "" ? {} : { prompt }), ...resend }));
+  if (has(ctx.args, "json")) ctx.output.out(JSON.stringify(r.runInfo === undefined && r.notice === undefined ? { sessionInfo: r.sessionInfo } : r));
+  else {
+    const line = sessionControlLine(r, verb);
+    if (line.err !== undefined) ctx.output.err(line.err);
+    ctx.output.out(line.out);
+  }
   return 0;
+}
+
+interface ControlAnswer {
+  readonly sessionInfo: Session;
+  readonly runInfo?: Run;
+  readonly notice?: string;
+  readonly roleChange?: { readonly pinned: boolean; readonly available: boolean };
+}
+
+/** What `agent interrupt|resume|end` prints: the session line, and a `roleChanged` notice saying what the session now runs (8J Task 12). */
+export function sessionControlLine(r: ControlAnswer, verb: "interrupt" | "resume" | "end"): { out: string; err?: string } {
+  const s = r.sessionInfo;
+  const out = `${sessionLine(s)}${verb === "end" && s.rootBranch !== undefined ? "  (its branch stays)" : ""}${r.runInfo === undefined ? "" : `\nRun ${r.runInfo.id} started. Follow it with: finisherd agent watch ${s.id}`}`;
+  if (r.notice !== "roleChanged") return { out };
+  const change = r.roleChange;
+  const why =
+    change?.available === false ? "its role is no longer available (its pack was removed, disabled or revoked), so every call is denied"
+    : change?.pinned === true ? "its role definition changed since it started; it keeps the definition it started with (tools, rules, prompt and spawn roles)"
+    : "its role definition changed since it started; it started before definitions were pinned, so it now runs the updated definition (rules, prompt and spawn roles; its tools stay as recorded)";
+  return { out, err: `finisherd: notice: roleChanged: ${why}` };
 }
 
 /** `agent rollback <id> --to-run <seq>` (7B Task 8): the session back to the end of that run. */
@@ -461,11 +487,11 @@ export interface ProviderLine {
   readonly planType?: string;
   readonly enabled?: boolean;
   readonly warnings?: ReadonlyArray<{ readonly code: string; readonly message: string; readonly fix?: string }>;
-  readonly error?: { readonly code: string; readonly message: string };
+  readonly error?: { readonly code: string; readonly message: string; readonly fix?: string };
 }
 
 /**
- * One harness in `agent providers`' text: its line, then each sign-in warning and its fix
+ * One harness in `agent providers`' text: its line, its problem's fix, then each sign-in warning and its fix
  * (`accountUnidentified`, 7E Owner Q7a). The sign-in method and plan type are one word each;
  * no label or e-mail is ever on the wire to print.
  */
@@ -474,6 +500,8 @@ export function providerLine(p: ProviderLine): string[] {
   const signed = p.harness === "builtin" || p.signedIn === undefined || p.signedIn === null ? "" : p.signedIn ? `  signed in${how.length === 0 ? "" : ` (${how.join(", ")})`}` : "  not signed in";
   return [
     `${p.harness}  ${p.detected ? "available" : "not available"}${p.version === undefined ? "" : `  ${safe(p.version)}`}${signed}${p.enabled === false ? "  off" : ""}${p.error === undefined ? "" : `  ${p.error.code}: ${safe(p.error.message)}`}`,
+    // The problem's fix (#831: the repair of a Codex install without its code-mode host).
+    ...(p.error?.fix === undefined ? [] : [`  fix: ${safe(p.error.fix)}`]),
     ...(p.warnings ?? []).flatMap((w) => [`  warning: ${safe(w.code)}: ${safe(w.message)}`, ...(w.fix === undefined ? [] : [`  fix: ${safe(w.fix)}`])]),
   ];
 }

@@ -4,6 +4,7 @@
 // connects or asks.
 import type { InstallPlan, Listing, Permission, PluginInfo } from "@finisher/core-types";
 import type { BundledAsksMore, InstalledRow, PendingUpdate, RegistryEntry } from "@finisher/contracts";
+import { agentContentLines, HOOK_WARNINGS, hookLines } from "./plugin-agent-content.ts";
 import { safe } from "./safe.ts";
 import { whatItIs } from "../plugins/provenance.ts";
 
@@ -37,8 +38,11 @@ const bytesText = (n: number): string => (!Number.isFinite(n) ? "?" : n < 1024 ?
 const quieter = (w: { code: string; details?: Record<string, unknown> }): string => {
   const d = w.details ?? {};
   switch (w.code) {
-    case "copyleft":
-      return `Licence: ${asText(d.spdx)} (${asText(d.class)}); installing it means accepting its terms (add --accept-copyleft)`;
+    case "copyleft": {
+      const backends = Array.isArray(d.backends) ? (d.backends as { id?: unknown; spdx?: unknown }[]) : [];
+      const of = backends.length === 0 ? "" : ` through codec backend${backends.length === 1 ? "" : "s"} ${backends.map((b) => `${safe(b.id)} (${safe(b.spdx)})`).join(", ")}`;
+      return `Licence: ${asText(d.spdx)} (${asText(d.class)})${of}; installing it means accepting its terms (add --accept-copyleft)`;
+    }
     case "licenceUnknown":
       return `Licence: ${asText(d.spdx)} is not a licence Finisher recognises`;
     case "lookalikeId":
@@ -99,6 +103,7 @@ export function renderPlan(plan: InstallPlan): Rendered {
   lines.push(`${verb} ${safe(plugin.id)} ${move}${from}`);
   lines.push(`  ${plugin.kind === "code" ? "a code plugin" : "a content pack"} by ${safe(plugin.publisher)}, ${bytesText(plan.bytes)} unpacked`);
   lines.push(`  Licence: ${safe(plan.licence.spdx)} (${safe(plan.licence.class)})`);
+  for (const b of plan.licence.backends ?? []) lines.push(`  Codec backend ${safe(b.id)}: ${safe(b.spdx)} (${safe(b.class)})`);
   lines.push(`  Risk: ${safe(plan.risk)}`);
   if (plan.permissions.length === 0) lines.push("Permissions: none");
   else {
@@ -107,12 +112,14 @@ export function renderPlan(plan: InstallPlan): Rendered {
   }
   lines.push(...diffLines(plan));
   for (const m of plan.models ?? []) lines.push(`Model: ${safe(m.id)} (${bytesText(m.bytes)}, ${safe(m.licence)})`);
-  const rest = warnings.filter((w) => !(w.code in LOUD));
+  const rest = warnings.filter((w) => !(w.code in LOUD) && !HOOK_WARNINGS.has(w.code));
   if (rest.length > 0) {
     lines.push("Also:");
     for (const w of rest) lines.push(`  ${quieter(w)}`);
   }
   if (plan.registryStaleDays != null && !rest.some((w) => w.code === "registryStale")) lines.push(`  Its registry's data is ${safe(plan.registryStaleDays)} days past its expiry`);
+  lines.push(...hookLines(plan), ...agentContentLines(plan));
+  if (plan.agentFacing === true && plan.action === "update") lines.push("Agent-facing: an update of this plugin is never installed without your approval.");
   lines.push(...agentLines(plan));
   lines.push(`Plan ${safe(plan.planId)} expires ${new Date(plan.expiresAt).toISOString()}`);
   return { lines, thirdPartyCode: warnings.some((w) => w.code === "thirdPartyCode"), copyleft: warnings.some((w) => w.code === "copyleft") };

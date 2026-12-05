@@ -121,6 +121,13 @@ export type PluginNotEnabledBy = "server" | "managed" | "profile" | "projectFile
  */
 export type NetworkUnfilteredReason = "filterMissing" | "statusUnreadable";
 /**
+ * Why a surface that exists is refused (`UI_SURFACE_UNKNOWN`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UiSurfaceReason".
+ */
+export type UiSurfaceReason = "notRevealable";
+/**
  * What [`PendingFull`] counts.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -761,7 +768,10 @@ export interface ErrorDetails {
   TX_TOO_LARGE: TxTooLarge;
   UI_AGENT_PARITY: UiAgentParity;
   UI_LABEL_MISSING: UiLabelMissing;
+  UI_RATE_LIMITED: UiRateLimited;
   UI_SPACE_UNKNOWN: UiSpaceUnknown;
+  UI_STATE_INVALID: UiStateInvalid;
+  UI_SURFACE_UNKNOWN: UiSurfaceUnknown;
   UI_TOOL_GESTURE_UNSUPPORTED: UiToolGestureUnsupported;
   UNAUTHENTICATED: Unauthenticated;
   UNBOUND_PLACEHOLDER: UnboundPlaceholder;
@@ -2335,12 +2345,14 @@ export interface ControlDbTooNew {
 }
 /**
  * `COPYLEFT_NOT_ACCEPTED` (8A Task 9b): a plan approved without accepting its copyleft
- * licence (`spdx`).
+ * licence (`spdx`): the manifest's own, or (plan 8H Task 27) the codec `backend` whose licence
+ * made the plan copyleft.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "CopyleftNotAccepted".
  */
 export interface CopyleftNotAccepted {
+  backend?: string | null;
   spdx: string;
 }
 /**
@@ -6204,7 +6216,9 @@ export interface PluginHostTooOld {
 }
 /**
  * `PLUGIN_MANIFEST_INVALID` (8A Tasks 2–3): a manifest or package that breaks a rule, at JSON
- * pointer `path` for `reason`; the rest name what the rule is about. Every key is optional: the
+ * pointer `path` for `reason` (8H's pack shaders add `stageAbi`, `stageSource`,
+ * `stageBinding`, `stagePasses`, `stageTextures`, `stageUniform` and `stageBounds`, and its
+ * media files `fileUnreadable`); the rest name what the rule is about. Every key is optional: the
  * host's own refusals (a command's args schema that does not compile, a store folder's manifest
  * gone) carry only some, `fin-node`'s args compile carries none when the schema is not JSON.
  *
@@ -6222,6 +6236,7 @@ export interface PluginManifestInvalid {
    * The licence's class (`fin-plugin-api::LicenceClass`).
    */
   class?: string | null;
+  column?: number | null;
   /**
    * The UI contributions' keys (plan 8K Tasks 2–3): the command a binding or tool names
    * (`commandUnknown`, `argUnknown`, `argPointer`, `fieldKind`, `fieldRange`, `toolGeometry`)
@@ -6266,6 +6281,11 @@ export interface PluginManifestInvalid {
    */
   kinds?: string[] | null;
   license?: string | null;
+  /**
+   * A pack shader's problem (8H Task 3: `stageSource`, `stageBinding`) at a 1-based `line`
+   * and `column` of its WGSL `file`, as `naga` reports it; a stage pass's `entry`.
+   */
+  line?: number | null;
   max?: number | null;
   /**
    * A file command's media type that is not in the host's table (`mediaType`) or is listed
@@ -6339,15 +6359,18 @@ export interface PluginNodeVersion {
 /**
  * `PLUGIN_NOT_ENABLED_FOR_PROJECT` (fc §4.6, 8I Task 4): a call to a command, surface or content
  * of `plugin` in project `projectId`, where `by` does not enable it (the first term, in the
- * order of [`PluginNotEnabledBy`], that narrows it out); pins and renders are untouched.
+ * order of [`PluginNotEnabledBy`], that narrows it out); pins and renders are untouched. A call
+ * that names no project has no `projectId`: only `managed` narrows it (8I Task 11b). `kind`: the
+ * contribution kind `managed` forbids, served from no pack (8I Task 11c).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "PluginNotEnabledForProject".
  */
 export interface PluginNotEnabledForProject {
   by: PluginNotEnabledBy;
+  kind?: string | null;
   plugin: string;
-  projectId: string;
+  projectId?: string | null;
 }
 /**
  * `PLUGIN_NOT_FOUND`: no such plugin, version, command or package. A registry lists no `id`
@@ -6472,6 +6495,10 @@ export interface PluginTimeout {
    */
   reason?: string | null;
   signal?: string | null;
+  /**
+   * A surface's render (`plugin.ui`, 8K Task 8): the surface's id, with `name` `<plugin>:<surface>`.
+   */
+  surface?: string | null;
   timeoutS?: number | null;
 }
 /**
@@ -6983,8 +7010,9 @@ export interface ProviderRateLimited {
  * (a CLI) or `provider` (`local`, `openrouter`); a model server's base URL (`preset`,
  * `protocol`) or answer (`status`); a process that would not run (`cause`, `syscall`, `name`,
  * `exitCode`); a CLI home that reaches a session's folders (`folder`, `at`, a home variable's
- * `name`); Codex's exec-policy allows (`count`, `files`); Claude Code's auto mode (`reported`,
- * `version`) or Git Bash (`gitBash`); a failed turn's facts.
+ * `name`); Codex's exec-policy allows (`count`, `files`); Codex's code-mode host (`at`, the path
+ * checked; for a mismatch the `version` Codex reports and the one its install `reported`, #831);
+ * Claude Code's auto mode (`reported`, `version`) or Git Bash (`gitBash`); a failed turn's facts.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "ProviderUnavailable".
@@ -8739,6 +8767,25 @@ export interface UiLabelMissing {
   surface: string;
 }
 /**
+ * `UI_RATE_LIMITED` (fc §6.4, §9; 8K Task 9): a plugin's `ui.state.set` passed 4 a second for one
+ * surface, or its `ui.notify` and `ui.reveal` passed their shared budget (1 per 10 s, 6 a minute).
+ * The call is dropped and counted; `retryAfterMs` says when one would be taken.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UiRateLimited".
+ */
+export interface UiRateLimited {
+  /**
+   * The host call (`ui.state.set`, `ui.notify`, `ui.reveal`) or RPC (`plugin.ui.reveal`).
+   */
+  method: string;
+  /**
+   * The plugin's id.
+   */
+  plugin: string;
+  retryAfterMs: number;
+}
+/**
  * `UI_SPACE_UNKNOWN` (fc §5.12; 8K Task 3): a handle, tool or overlay names a coordinate space
  * outside the closed table (`canvas item source time itemTime track`), at JSON pointer `path`.
  *
@@ -8752,6 +8799,56 @@ export interface UiSpaceUnknown {
   plugin?: string | null;
   problems?: ManifestProblem[] | null;
   space: string;
+}
+/**
+ * `UI_STATE_INVALID` (fc §5.4; 8K Task 8): the state document a `plugin.ui` render answered is
+ * outside its surface's declared `state` schema, or over 64 KiB serialised (one problem, `path`
+ * empty, `reason: size`). Nothing is cached or shown. The render's answer (people only) carries
+ * every problem; the failed job's error, which any `jobs.read` caller sees, keeps each problem's
+ * `reason` alone, its `path` and `message` empty (they name the document's keys and values).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UiStateInvalid".
+ */
+export interface UiStateInvalid {
+  /**
+   * The plugin's id.
+   */
+  plugin: string;
+  problems: UiStateProblem[];
+  /**
+   * The surface's id.
+   */
+  surface: string;
+}
+/**
+ * One way a state document misses its schema: where (an RFC 6901 pointer into the document),
+ * why (the schema subset's reason) and a message; never the value itself.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UiStateProblem".
+ */
+export interface UiStateProblem {
+  message: string;
+  path: string;
+  reason: string;
+}
+/**
+ * `UI_SURFACE_UNKNOWN` (fc §5.4; 8K Task 8, the first to raise it): a request names a surface
+ * the plugin's installed version does not declare (a status item or pane, by `id`; for
+ * `ui.notify` a toast). `reason: notRevealable` (8K Task 9, fc §5.15): a reveal, or the open of
+ * one, names a surface that does not declare `revealable: true` (any more).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UiSurfaceUnknown".
+ */
+export interface UiSurfaceUnknown {
+  /**
+   * The plugin's id.
+   */
+  plugin: string;
+  reason?: UiSurfaceReason | null;
+  surface: string;
 }
 /**
  * `UI_TOOL_GESTURE_UNSUPPORTED` (fc §5.12; 8K Task 3): a client that does not draw a tool's
@@ -10042,6 +10139,7 @@ export const ControlDbTooNewSchema = Schema.Struct({
 });
 export const controlDbTooNewMatches: Same<typeof ControlDbTooNewSchema.Type, ControlDbTooNew> = true;
 export const CopyleftNotAcceptedSchema = Schema.Struct({
+  backend: Schema.optionalKey(Schema.NullOr(Schema.String)),
   spdx: Schema.String,
 });
 export const copyleftNotAcceptedMatches: Same<typeof CopyleftNotAcceptedSchema.Type, CopyleftNotAccepted> = true;
@@ -12190,6 +12288,7 @@ export const PluginManifestInvalidSchema = Schema.Struct({
   at: Schema.optionalKey(Schema.NullOr(Schema.String)),
   bytes: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   class: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  column: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   command: Schema.optionalKey(Schema.NullOr(Schema.String)),
   count: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -12207,6 +12306,7 @@ export const PluginManifestInvalidSchema = Schema.Struct({
   kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
   kinds: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
   license: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   max: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   mediaType: Schema.optionalKey(Schema.NullOr(Schema.String)),
   method: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -12247,8 +12347,9 @@ export const PluginNotEnabledBySchema = Schema.Literals(["server", "managed", "p
 export const pluginNotEnabledByMatches: Same<typeof PluginNotEnabledBySchema.Type, PluginNotEnabledBy> = true;
 export const PluginNotEnabledForProjectSchema = Schema.Struct({
   by: PluginNotEnabledBySchema,
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
   plugin: Schema.String,
-  projectId: Schema.String,
+  projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const pluginNotEnabledForProjectMatches: Same<typeof PluginNotEnabledForProjectSchema.Type, PluginNotEnabledForProject> = true;
 export const PluginNotFoundSchema = Schema.Struct({
@@ -12312,6 +12413,7 @@ export const PluginTimeoutSchema = Schema.Struct({
   name: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   signal: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  surface: Schema.optionalKey(Schema.NullOr(Schema.String)),
   timeoutS: Schema.optionalKey(Schema.NullOr(Schema.Number)),
 });
 export const pluginTimeoutMatches: Same<typeof PluginTimeoutSchema.Type, PluginTimeout> = true;
@@ -13555,6 +13657,12 @@ export const UiLabelMissingSchema = Schema.Struct({
   surface: Schema.String,
 });
 export const uiLabelMissingMatches: Same<typeof UiLabelMissingSchema.Type, UiLabelMissing> = true;
+export const UiRateLimitedSchema = Schema.Struct({
+  method: Schema.String,
+  plugin: Schema.String,
+  retryAfterMs: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const uiRateLimitedMatches: Same<typeof UiRateLimitedSchema.Type, UiRateLimited> = true;
 export const UiSpaceUnknownSchema = Schema.Struct({
   dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
   errors: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
@@ -13564,6 +13672,26 @@ export const UiSpaceUnknownSchema = Schema.Struct({
   space: Schema.String,
 });
 export const uiSpaceUnknownMatches: Same<typeof UiSpaceUnknownSchema.Type, UiSpaceUnknown> = true;
+export const UiStateProblemSchema = Schema.Struct({
+  message: Schema.String,
+  path: Schema.String,
+  reason: Schema.String,
+});
+export const uiStateProblemMatches: Same<typeof UiStateProblemSchema.Type, UiStateProblem> = true;
+export const UiStateInvalidSchema = Schema.Struct({
+  plugin: Schema.String,
+  problems: Schema.mutable(Schema.Array(UiStateProblemSchema)),
+  surface: Schema.String,
+});
+export const uiStateInvalidMatches: Same<typeof UiStateInvalidSchema.Type, UiStateInvalid> = true;
+export const UiSurfaceReasonSchema = Schema.Literal("notRevealable");
+export const uiSurfaceReasonMatches: Same<typeof UiSurfaceReasonSchema.Type, UiSurfaceReason> = true;
+export const UiSurfaceUnknownSchema = Schema.Struct({
+  plugin: Schema.String,
+  reason: Schema.optionalKey(Schema.NullOr(UiSurfaceReasonSchema)),
+  surface: Schema.String,
+});
+export const uiSurfaceUnknownMatches: Same<typeof UiSurfaceUnknownSchema.Type, UiSurfaceUnknown> = true;
 export const UiToolGestureUnsupportedSchema = Schema.Struct({
   gesture: Schema.String,
   plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -14202,7 +14330,10 @@ export const ERROR_DETAILS_SCHEMA = {
   TX_TOO_LARGE: TxTooLargeSchema,
   UI_AGENT_PARITY: UiAgentParitySchema,
   UI_LABEL_MISSING: UiLabelMissingSchema,
+  UI_RATE_LIMITED: UiRateLimitedSchema,
   UI_SPACE_UNKNOWN: UiSpaceUnknownSchema,
+  UI_STATE_INVALID: UiStateInvalidSchema,
+  UI_SURFACE_UNKNOWN: UiSurfaceUnknownSchema,
   UI_TOOL_GESTURE_UNSUPPORTED: UiToolGestureUnsupportedSchema,
   UNAUTHENTICATED: UnauthenticatedSchema,
   UNBOUND_PLACEHOLDER: UnboundPlaceholderSchema,

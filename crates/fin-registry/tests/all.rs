@@ -23,6 +23,10 @@ mod package;
 mod plan;
 #[path = "plan_agent_access.rs"]
 mod plan_agent_access;
+#[path = "plan_agent_content.rs"]
+mod plan_agent_content;
+#[path = "plan_workflows.rs"]
+mod plan_workflows;
 #[path = "registry.rs"]
 mod registry;
 #[path = "search_node.rs"]
@@ -31,6 +35,8 @@ mod search_node;
 mod search_requires;
 #[path = "store.rs"]
 mod store;
+#[path = "store_tree.rs"]
+mod store_tree;
 mod support;
 #[path = "tuf_attacks.rs"]
 mod tuf_attacks;

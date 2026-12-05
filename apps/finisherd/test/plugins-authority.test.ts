@@ -613,7 +613,7 @@ describe("holder liveness (review of #310)", () => {
     mkdirSync(s.dir("cred-mcp-LATER"), { recursive: true });
     host.watch({ credentials: creds });
     expect(existsSync(s.dir("cred-mcp-LATER"))).toBe(true);
-    // A warning: the server log's level that is shown (`main.ts` turns `info` into `debug`).
+    // A warning: the server log's level that is shown (`server.ts` turns `info` into `debug`).
     expect(logs.filter(([, m]) => m.includes("ended holders"))).toEqual([["warning", "removed 1 plugin data directory of ended holders (3.0 MiB)"]]);
   });
   test("a credential minted for an ended tree (a resumed child) lives again: its data is handed out and not removed", async () => {

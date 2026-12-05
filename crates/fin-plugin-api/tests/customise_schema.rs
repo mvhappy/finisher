@@ -48,8 +48,18 @@ fn pack(key: &str, list: Value) -> Value {
     )
 }
 
+/// `v` validated requiring every kind it contributes (the host consumes kinds added after 1.6,
+/// so a manifest using them lists them).
 fn check(v: &Value) -> Result<Manifest, Vec<Invalid>> {
-    check_with(v, &files(), &consuming())
+    let mut v = v.clone();
+    let kinds: Vec<String> = v["contributes"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(|k| format!("kind:{k}"))
+        .collect();
+    v["requires"] = json!(kinds);
+    check_with(&v, &files(), &consuming())
 }
 
 fn errors(v: &Value) -> Vec<Invalid> {
@@ -562,7 +572,7 @@ fn behaviour_changing_kinds() {
     for key in ["settings", "skills", "ui.themes", "nope"] {
         assert!(!behaviour_changing_key(key), "{key}");
     }
-    assert_eq!(ContributionKind::ALL.len(), 45);
+    assert_eq!(ContributionKind::ALL.len(), 46);
     for (k, key) in [
         (ContributionKind::Settings, "settings"),
         (ContributionKind::Profiles, "profiles"),

@@ -23,7 +23,8 @@
 //    `VIEW_BYTES`; `log` goes to the server log (`log.ts`); `net.fetch` and `net.read` go to
 //    the egress broker (`egress.ts`, Task 8) with the job's approved `net` origins;
 //    `media.pcm`, `analysis.get|find` go to `calls-analysis.ts` and `job.submit` to
-//    `job-submit.ts` (8C Task 16), with the narrowed rights.
+//    `job-submit.ts` (8C Task 16), with the narrowed rights; `ui.state.set`, `ui.notify` and
+//    `ui.reveal` to the UI service (`plugins/ui/host-calls.ts`, 8K Task 9).
 // Every call of a plugin job, answered or refused, is counted for `plugin.stats` (`stats.ts`,
 // Task 15) while the journal records: its method family, time, error code and bytes.
 import { randomBytes } from "node:crypto";
@@ -42,6 +43,7 @@ import { authorizeMethod, type ReachDeps } from "./reach.ts";
 import { type LiveInvoker, narrowRights, PENDING_METHODS, type ServedMethod } from "./rights.ts";
 import { type AnalysisCall, type AnalysisCallDeps, makeAnalysisCalls } from "./calls-analysis.ts";
 import { type JobSubmitDeps, makeJobSubmits } from "./job-submit.ts";
+import type { UiHostCalls } from "../ui/host-calls.ts";
 
 /** A snapshot page's bytes before base64: its base64 and the envelope fit 5C's 1 MiB line. */
 export const PAGE_BYTES = 768_000;
@@ -74,6 +76,8 @@ export interface HostCallsDeps {
   readonly stats?: PluginStatsRecorder;
   /** The known roots of a project's text (`PluginHost.rootsOf`, #697); `hostRoots()` without it. */
   readonly rootsOf?: (projectId: string) => readonly string[];
+  /** The UI host calls (8K Task 9, set by the UI service); without them those calls are `PLUGIN_RUNTIME_UNAVAILABLE`. */
+  readonly ui?: () => UiHostCalls | undefined;
 }
 
 /**
@@ -267,7 +271,7 @@ export function makeHostCalls(h: HostCallsDeps) {
         case "net.fetch": {
           // The approved origins are the job's `net` grants (narrowing keeps grants as they are).
           const origins = (ctx.rights?.grants ?? []).flatMap((g) => (g.perm === "net" ? g.origins : []));
-          const call = { jobId: job.id, plugin, origins };
+          const call = { jobId: job.id, plugin, origins, kind: job.kind };
           return yield* Effect.tryPromise({ try: () => h.egress.fetch(call, params as unknown as NetFetch), catch: (e) => toFinError(e) });
         }
         case "net.read":
@@ -279,6 +283,13 @@ export function makeHostCalls(h: HostCallsDeps) {
         case "job.submit": {
           const c = analysisCall(deps, ctx, narrowed, branch);
           return yield* submits.act(deps.jobs, { ...job, ...(ctx.host === undefined ? {} : { host: ctx.host }) }, ctx.owner, narrowed, params as unknown as JobSubmit, (fp) => analysisCalls.reaches(deps.analysis, c, fp), analysisCalls.admit);
+        }
+        case "ui.state.set":
+        case "ui.notify":
+        case "ui.reveal": {
+          const ui = h.ui?.();
+          if (ui === undefined) return yield* Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not serve plugin UI calls", { method }));
+          return yield* ui.act(ctx, narrowed, method, params, branch);
         }
       }
     });

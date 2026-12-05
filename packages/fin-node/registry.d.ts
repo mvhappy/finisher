@@ -37,15 +37,31 @@ export declare class Registry {
    * applies to: `[{ id, version, advisory }]` JSON.
    */
   revocations(id: string, installedJson: string): Promise<string>;
-  /** Deletes a version from the store (and the plugin's data with `purgeData`). */
-  removePlugin(id: string, version: string, purgeData: boolean): Promise<void>;
+  /**
+   * Deletes the one store folder `dir` (as `control.db` records it) when it is a folder of `id`
+   * `version` holding the tree `treeHash` (the raw full tree hash), and nothing else: another
+   * folder of the same tree or another tree of the version stays (8H Task 8). The plugin's data
+   * goes too with `purgeData`. Rejects with `PLUGIN_NOT_INSTALLED` when `dir` is no such folder
+   * and `purgeData` is false; with `purgeData` it resolves, the data deleted, even when the
+   * folder is gone. A `version` that does not parse (empty, as `installedDirs` lists a folder
+   * whose version it could not read) removes only a full-hash-named folder, whose name carries
+   * `treeHash`; with `dir` empty too, `purgeData` purges the data alone.
+   */
+  removeTree(id: string, version: string, treeHash: string, dir: string, purgeData: boolean): Promise<void>;
   /** Deletes expired and broken plans; resolves to how many. */
   sweep(): Promise<number>;
   /**
-   * Every version directory in the store, readable or not: `[{ id, version, dir }]` JSON, with
-   * `dir` as `control.db` records it (`store/@<publisher>/<name>/<version>-<hash12>`).
+   * Every version directory in the store, readable or not: `[{ id, version, treeHash, dir }]`
+   * JSON, with `dir` as `control.db` records it (`store/@<publisher>/<name>/<version>-<treeHash>`,
+   * or `-<hash12>` for a tree installed before 8H) and `treeHash` the tree's full hash (`null`
+   * when an old-style directory's files cannot be read).
    */
   installedDirs(): Promise<string>;
+  /**
+   * Whether plugin `id` has data a purge would delete (a removal that failed half way left it);
+   * rejects with `IO_ERROR` when that cannot be told (a folder on the way cannot be searched).
+   */
+  pluginDataExists(id: string): Promise<boolean>;
   /**
    * The contributions of the installed content pack in `dir` (as `control.db` records it):
    * `{ id, version, fontCatalogs: [text], captionStyles: [{ name, title?, style }] }` JSON,
@@ -160,7 +176,10 @@ export declare class Registry {
  * `bundled`, `dev` or `local`, a person's own pack; optional `serverData` to include installed
  * packs' font catalogs, matching `Registry.plan`); resolves to the `ValidationReport` JSON (no
  * manifest file: a report `{reason: missing}`). Rejects with `IO_ERROR` when the manifest is there
- * but cannot be read, so a transient error is never reported as a missing manifest.
+ * but cannot be read, so a transient error is never reported as a missing manifest. The package
+ * is read through no link below `dir`: a linked manifest is `{reason: link}`, and a file the
+ * manifest names that is reached through a link is `fileMissing` with `details.link`, the linked
+ * part (build or copy it into the package); a link the manifest never names is left alone.
  */
 export declare function validateManifest(
   dir: string,

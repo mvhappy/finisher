@@ -100,8 +100,13 @@ export function heldWaits(fake: ReturnType<typeof fakeCheckEngine>) {
   const waits: { readonly id: string; readonly expire: () => void }[] = [];
   const engine: CheckEngine = {
     ...fake.engine,
-    wait: (ids) =>
-      Effect.flatMap(
+    // Delegate dynamically so `fake.pauseAll(...)` changes after construction are visible.
+    get pausedAll() {
+      return fake.engine.pausedAll === true;
+    },
+    wait: (ids) => {
+      fake.calls.wait += 1;
+      return Effect.flatMap(
         Effect.promise(() => {
           const job = fake.jobs.find((j) => j.id === ids[0]) as FakeJob;
           let w!: (typeof waits)[number];
@@ -112,7 +117,8 @@ export function heldWaits(fake: ReturnType<typeof fakeCheckEngine>) {
           }).finally(() => waits.splice(waits.indexOf(w), 1));
         }),
         (done) => (done === undefined ? Effect.fail(finError("WAIT_TIMEOUT", "the test ran the wait out")) : Effect.succeed([done])),
-      ),
+      );
+    },
   };
   return {
     engine,

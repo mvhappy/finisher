@@ -148,18 +148,28 @@ fn covers(entry: &str, root: &str) -> bool {
 }
 
 /// The schema's entries that are neither frozen nor covered: a frozen path is never covered by a
-/// kind id (a first-release kind's new field needs its own `field:` id).
+/// kind id (a first-release kind's new field needs its own `field:` id). A field that only holds
+/// covered roots (`contributes.ui`, the object of the `ui.*` kinds' keys) is covered by them: it
+/// contributes nothing itself, and each key under it needs its own id.
 fn unlisted(
     entries: &BTreeSet<String>,
     frozen: &BTreeSet<String>,
     roots: &BTreeSet<String>,
 ) -> Vec<String> {
+    let live: Vec<&String> = roots.iter().filter(|r| !frozen.contains(*r)).collect();
     entries
         .iter()
         .filter(|e| !frozen.contains(*e))
-        .filter(|e| !roots.iter().any(|r| !frozen.contains(r) && covers(e, r)))
+        .filter(|e| !live.iter().any(|r| covers(e, r)))
+        .filter(|e| e.contains('=') || !live.iter().any(|r| holds(e, r)))
         .cloned()
         .collect()
+}
+
+/// Whether field `entry` strictly contains `root` (`contributes.ui` holds `contributes.ui.themes`).
+fn holds(entry: &str, root: &str) -> bool {
+    root.strip_prefix(entry)
+        .is_some_and(|rest| rest.starts_with('.'))
 }
 
 /// The fixture's entries: a path per line, or `<path>=<v>|<v>…` for its frozen values.
@@ -385,5 +395,47 @@ fn slots_are_after_the_freeze_and_covered_by_their_kind_id() {
         unlisted(&entries, &frozen, &none)
             .iter()
             .any(|e| e == "contributes.slots")
+    );
+}
+
+#[test]
+fn codec_backends_are_after_the_freeze_and_mux_is_reserved() {
+    // `codecBackends` (plan 8H Task 27) is typed ahead of the host serving it: its fields are not
+    // in the first release, and `kind:codecBackends` (a `PENDING_FEATURES` row until Task 31)
+    // covers them. `mux` is reserved (judge ruling 15): never in the schema, so nothing covers or
+    // advertises it, and its id is in no table a manifest could be admitted by.
+    let entries = manifest_entries();
+    let frozen = frozen();
+    let codecs: Vec<&String> = entries
+        .iter()
+        .filter(|e| e.starts_with("contributes.codecBackends"))
+        .collect();
+    for want in [
+        "contributes.codecBackends[].decode[].bitDepths",
+        "contributes.codecBackends[].seekCost",
+        "contributes.codecBackends[].licence",
+        "contributes.codecBackends[].seekCost=keyframe",
+    ] {
+        assert!(
+            codecs.iter().any(|e| e.as_str() == want),
+            "{want}: {codecs:?}"
+        );
+    }
+    assert!(codecs.iter().all(|e| !frozen.contains(*e)), "{codecs:?}");
+    assert!(
+        !entries.iter().any(|e| e.contains(".mux")),
+        "mux is in the manifest schema"
+    );
+    let roots = covered_roots(DERIVED_FIELDS, &all_features());
+    assert!(roots.contains("contributes.codecBackends"));
+    assert!(unlisted(&entries, &frozen, &roots).is_empty());
+    let mux = fin_plugin_api::features::CODEC_MUX;
+    assert!(!all_features().contains(&mux) && !DERIVED_FIELDS.contains(&mux));
+    // Without the kind id, they would be unlisted.
+    let none = covered_roots(DERIVED_FIELDS, &[]);
+    assert!(
+        unlisted(&entries, &frozen, &none)
+            .iter()
+            .any(|e| e == "contributes.codecBackends")
     );
 }

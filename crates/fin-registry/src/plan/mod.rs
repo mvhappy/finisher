@@ -6,10 +6,13 @@
 //! `plan.json` is written, so the sweeper never sees half a plan. Plans live 10 minutes
 //! ([`PLAN_TTL_MS`]).
 
+mod agent_content;
 mod agents;
-mod checks;
+pub(crate) mod checks;
+mod hooks;
 mod names;
 mod stage;
+mod textdiff;
 mod types;
 
 use std::path::{Path, PathBuf};
@@ -27,12 +30,16 @@ use crate::error::RegistryError;
 use crate::store::Store;
 use crate::target::VerifiedTarget;
 
+pub use agent_content::{
+    AgentContent, DiffWithheld, DiffWithheldReason, MAX_DIFF_BYTES, PlanPrompt, PlanRole, PlanSkill,
+};
 pub use agents::{AgentAccess, AgentsBase, holds_egress, widens};
 pub use checks::lookalike;
 pub use fin_plugin_api::command_history::NameSet;
 pub use types::{
-    Accept, InstallPlan, InstalledPlugin, PlanAction, PlanLicence, PlanModel, PlanPlugin,
-    PlanSource, PlanWarning, PlannedPermission, SourceKind, ValidationReport, WorkflowDiff,
+    Accept, InstallPlan, InstalledPlugin, PlanAction, PlanBackendLicence, PlanLicence, PlanModel,
+    PlanPlugin, PlanSource, PlanWarning, PlannedPermission, SourceKind, ValidationReport,
+    WorkflowDiff,
 };
 
 /// How long a plan can be approved.
@@ -193,12 +200,13 @@ fn build(
         ));
     }
     let bytes: u64 = unpacked.files.values().map(|f| f.size).sum();
-    let (source, stale, mut registry_warnings, target_sha256) = match src {
+    let (mut source, stale, mut registry_warnings, target_sha256) = match src {
         PlanInput::Registry(t) => {
             checks::custom_matches(&t.custom, &manifest, &unpacked.manifest, bytes)?;
             let source = PlanSource {
                 kind: SourceKind::Registry,
                 registry_id: Some(t.registry_id.clone()),
+                registry_root_sha256: None,
             };
             let mut w = t.warnings.clone();
             if t.custom.yanked {
@@ -210,11 +218,16 @@ fn build(
             let source = PlanSource {
                 kind: SourceKind::Bundled,
                 registry_id: None,
+                registry_root_sha256: None,
             };
             (source, None, Vec::new(), None)
         }
     };
     checks::catalog_merge(&manifest, &files, id, host)?;
+    if let PlanInput::Registry(t) = src {
+        source.registry_root_sha256 =
+            checks::codec_registry(&manifest, &t.registry_id, &t.root_sha256, base)?;
+    }
     let (action, from, old_perms) = checks::action(&manifest, req)?;
     names::check(&manifest, req, (action, source.kind), base)?;
 
@@ -224,10 +237,7 @@ fn build(
     if third_party_code {
         risk = Risk::High;
     }
-    let licence = PlanLicence {
-        spdx: manifest.license.clone(),
-        class: classify(&manifest.license),
-    };
+    let licence = checks::plan_licence(&manifest, classify(&manifest.license));
     let mut warnings = Vec::new();
     if third_party_code {
         // Whether the `plugin` profile confines it on this host (plan 7C Task 7; spec §3.1).
@@ -262,11 +272,24 @@ fn build(
     if let Some(installed) = &req.installed {
         warnings.extend(checks::command_warnings(&manifest, &installed.commands));
     }
+    warnings.extend(hooks::warnings(&manifest));
     if let Some(days) = stale.filter(|d| *d > 0) {
         warnings.push(PlanWarning::new("registryStale", json!({ "days": days })));
     }
     let workflow_diff = checks::workflow_diff(&manifest, req.installed.as_ref(), base);
     let installed_workflows_unknown = workflow_diff.as_ref().is_some_and(|d| d.installed_unknown);
+    let old_tree = req.installed.as_ref().map(|i| base.join(&i.dir));
+    let agent_content = agent_content::build(
+        &manifest,
+        &files,
+        req.installed
+            .as_ref()
+            .zip(old_tree.as_deref())
+            .map(|(i, root)| agent_content::Installed {
+                root,
+                version: &i.version,
+            }),
+    );
     let mut plan = InstallPlan {
         plan_id: plan_id.to_string(),
         digest: String::new(),
@@ -291,10 +314,13 @@ fn build(
         models: models(&manifest),
         warnings,
         registry_stale_days: stale,
-        agent_facing: manifest.agent_facing() || req.test_agent_facing,
+        agent_facing: manifest.agent_facing()
+            || req.test_agent_facing
+            || agent_content.as_ref().is_some_and(|c| c.diff_too_large),
         behaviour_changing: manifest.behaviour_changing() || installed_workflows_unknown,
         workflow_diff,
         agent_access: agents::agent_access(&manifest.permissions, req.agents.as_ref()),
+        agent_content,
         tree_hash: unpacked.tree_hash.clone(),
         target_sha256,
         expires_at: now.saturating_add(PLAN_TTL_MS),
@@ -350,7 +376,8 @@ pub fn is_plan_id(s: &str) -> bool {
 }
 
 /// BLAKE3 (hex) of the plan's canonical JSON with `digest` empty and without `agentAccess`: the
-/// digest binds what the package is, not the person's record (8J Decision 4).
+/// digest binds what the package is (its `agentContent` too, 8J Task 14), not the person's record
+/// (8J Decision 4).
 pub fn plan_digest(plan: &InstallPlan) -> String {
     let mut p = plan.clone();
     p.digest = String::new();

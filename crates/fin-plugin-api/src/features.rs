@@ -366,7 +366,7 @@ pub fn feature_summary(f: Feature) -> Option<&'static str> {
 }
 
 /// Every feature this host has (first-class §3's Feature column for its built rows): the seven
-/// kinds it consumes, the seven fields, the nine methods it serves, the model step of host API
+/// kinds it consumed before 8K and the fourteen UI kinds 8K Task 7 serves (all but `ui.panels`), the seven fields, the nine methods it serves, the model step of host API
 /// 1.5 (`asset.update`, model schema 8, 7G Task 9) and model schema 9's and 10's members. It is the one availability set: what a
 /// manifest's `requires` is validated against ([`host_features`]) and what the host announces
 /// (`PluginContext.features`, through `fin-node`'s `pluginHostFeatures`). A batch adds its row
@@ -400,6 +400,22 @@ pub const HOST_FEATURES: &[Feature] = &[
     COMMAND_ICON,
     COMMAND_INPUT,
     UI_SURFACE_REVEALABLE,
+    // 8K Task 7: every `ui.*` kind but `ui.panels` (pending, Task 17), served as data by
+    // `plugin.ui.contributions`.
+    Feature::Kind(ContributionKind::UiSurfaces),
+    Feature::Kind(ContributionKind::UiInspectors),
+    Feature::Kind(ContributionKind::UiOverlays),
+    Feature::Kind(ContributionKind::UiRailItems),
+    Feature::Kind(ContributionKind::UiMenus),
+    Feature::Kind(ContributionKind::UiKeybindings),
+    Feature::Kind(ContributionKind::UiKeymaps),
+    Feature::Kind(ContributionKind::UiThemes),
+    Feature::Kind(ContributionKind::UiLayouts),
+    Feature::Kind(ContributionKind::UiHandles),
+    Feature::Kind(ContributionKind::UiTools),
+    Feature::Kind(ContributionKind::UiOverlaysClip),
+    Feature::Kind(ContributionKind::UiEditors),
+    Feature::Kind(ContributionKind::UiSurfacesCards),
     Feature::Call(HostMethod::ProjectSnapshot),
     Feature::Call(HostMethod::ProjectView),
     Feature::Call(HostMethod::NetFetch),
@@ -410,6 +426,10 @@ pub const HOST_FEATURES: &[Feature] = &[
     Feature::Call(HostMethod::AnalysisGet),
     Feature::Call(HostMethod::AnalysisFind),
     Feature::Call(HostMethod::JobSubmit),
+    // 8K Task 9: the plugin UI host calls.
+    Feature::Call(HostMethod::UiStateSet),
+    Feature::Call(HostMethod::UiNotify),
+    Feature::Call(HostMethod::UiReveal),
     Feature::Model("asset.update"),
     // Model schema 9 (arch D40, D47): an asset's `location` (`AssetLocation`, `AssetRoot`) in
     // place of `path` on `asset.add` and `asset.update`, its `contentHash`, the `asset.hash`
@@ -453,7 +473,23 @@ pub const HOST_FEATURES: &[Feature] = &[
 pub const PENDING_FEATURES: &[(Feature, &str)] = &[
     // Slots (8H Task 11 types them; Task 13 serves `slot.set` and `slot.remove` and consumes them).
     (Feature::Kind(ContributionKind::Slots), "8H Task 13"),
+    // Codec backends (8H Task 27 types and checks them; Task 31 lists them in the capability
+    // report and consumes them).
+    (Feature::Kind(ContributionKind::CodecBackends), "8H Task 31"),
+    // Panels (8K Task 6 types them; Task 17 serves panel instances and consumes them).
+    (Feature::Kind(ContributionKind::UiPanels), "8K Task 17"),
 ];
+
+/// A codec backend's `mux` (judge ruling 15): reserved, with no consumer. Muxing is in Rust
+/// (arch §12), media §6.5 defines no `mux.*` protocol and the built-in muxers cover every v1
+/// template, so validation refuses the field as `muxUnsupported` and the id is in neither
+/// [`HOST_FEATURES`] nor [`PENDING_FEATURES`]: a manifest requiring it is `PLUGIN_HOST_API
+/// {missing}` on every host until a batch gives it a consumer.
+pub const CODEC_MUX: Feature = Feature::Field("codecBackends[].mux");
+
+/// `(feature, why)`: ids held back from every table so no one takes them for something else,
+/// and never advertised while they have no consumer.
+pub const RESERVED_FEATURES: &[(Feature, &str)] = &[(CODEC_MUX, "judge ruling 15: no consumer")];
 
 /// Whether `m` is a typed method the host does not serve yet ([`PENDING_FEATURES`]).
 pub fn pending_method(m: HostMethod) -> bool {

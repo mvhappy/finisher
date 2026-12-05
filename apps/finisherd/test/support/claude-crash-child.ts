@@ -16,7 +16,7 @@ import type { Session } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { AgentCore } from "../../src/agent/core.ts";
-import { serve, StderrLogger } from "../../src/main.ts";
+import { serve, StderrLogger } from "../../src/server.ts";
 import { setSandboxStatusSource } from "../../src/sandbox/status.ts";
 import { addAsset, commit, connectProved, ok, type ServerInfo, tx } from "./ndjson-client.ts";
 import { deadline } from "./hang-guard.ts";
