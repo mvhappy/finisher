@@ -717,9 +717,14 @@ can declare one.
   refused exactly as any other value is, so a refusal never says whether a value is the stored one. Two
   documents with the same keys in another order are two values. Writes are not otherwise limited in rate, so
   the client saves when an edit settles, not while it is under way.
-- **What a refusal says.** The `user` layer is a key of the server's settings file. When that file stands in the
-  way of a write (it does not read, cannot be written, or is full), a holder of `settings.admin` is told its
-  path and why. A caller without the scope is told only that the write failed, with the same code.
+- **What a refusal says.** The `user` layer is a key of the server's settings file. A holder of
+  `settings.admin` is told every failure of a write whole: the file's path and why. A caller without the scope
+  is told nothing of the file by default. It is told whole only the refusals made from its own request: a value
+  of the wrong kind or over the cap, a locked key, a project named for the `user` layer, a busy queue. When the
+  file stands in the way (it does not read, cannot be written, or is full) it gets the same code in fixed
+  words. Any other failure is answered `INTERNAL` in fixed words. What is withheld is written to the server's
+  log with the code, the key and the caller's id, never the value, so whoever administers the server can see
+  why the write failed.
 - **A known limit.** The `user` layer is one document a server, not one a person. Every paired device shares
   these values: a device reads what another wrote, a write replaces the whole value, and the last write wins.
   With one owner a server this is the intended behaviour. Storage per person is not built.

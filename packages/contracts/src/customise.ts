@@ -138,7 +138,10 @@ export { inlineValueBytes } from "./inline-value.ts";
  * file and is audited, and nothing limits its rate, so a client saves when an edit settles, not
  * while it is under way. When that file stands in the way of a write, a caller without
  * `settings.admin` gets the refusal's code (`SETTINGS_INVALID`, `SETTINGS_WRITE_FAILED`,
- * `INVALID_REQUEST {reason: fileFull}`, `INTERNAL`) and never the file's path or what it holds.
+ * `INVALID_REQUEST {reason: fileFull}`, `INTERNAL`) and never the file's path or what it holds:
+ * the server's log has those. Such a caller is told whole only the refusals made from the request
+ * itself (`INVALID_REQUEST {reason: invalidValue | notForLayer | busy}`,
+ * `CUSTOMISE_VALUE_TOO_LARGE`, `CUSTOMISE_LOCKED`); any other failure is `INTERNAL` in fixed words.
  *
  * `ui.arrangements` (a document): check it against the client's own schema before use, and bound
  * how many arrangements, tabs and splits are built from it. Never merge it with `Object.assign`
