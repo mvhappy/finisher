@@ -2,8 +2,12 @@
 
 > **For agentic workers:** every task is test-first: write the failing tests named in the task, run them and see
 > them fail for the stated reason, then build. Steps use checkbox (`- [ ]`) syntax. Every implementer, fixer and
-> reviewer on this plan runs on **Fable** (owner 2026-12-05, spec O21). No task starts before the owner approves
-> this plan.
+> reviewer on this plan runs on **Fable** (owner 2026-12-05, spec O21), on the `claude-oleh` account.
+>
+> **Approved by the owner on 2026-12-05,** with P1 to P12 as recommended and P7 answered: the MacBook the work
+> runs on. The owner's execution rules of the same day: subagents drive the tasks, one implementer and one
+> reviewer a task; agents, builds and tests run on that MacBook only; the land queue is the one thing that runs
+> elsewhere; and the test practice below holds for every task.
 
 **Goal:** the client and the desktop app of the approved design. After this plan:
 
@@ -159,15 +163,41 @@ Drag on the timeline and preview is the plan's own gesture layer (Task 36); no d
 - **Tests:** no wall-clock waits (`check-test-waits.mjs`); every helper that starts `finisherd` pins
   `FIN_SECRETS=file`; browser outputs and downloaded tools go under the cache root, never the checkout.
 - **The skew seam** is not renamed or moved; a task that must touch it moves the pin in the same change.
-- **Where things run.**
-  - Rust and full gates run on the build hosts through `heavy`.
-  - Client and desktop logic tests run on Linux in the land queue: headless Chromium and the Linux Electron
-    builds, as the client gates do. Budget rows run there with loose bounds on software rendering.
-  - **Mac run.** A task marked so also has acceptance tests that need macOS. It lands through the queue on its
-    Linux tests; its issue closes only when `pnpm desktop:accept <task>` (added by Task 12a) has passed on the Mac
-    of P7 and the run's log is attached to the issue. Desktop GUI runs take one lock, one run at a time. A
-    task whose budget row has a strict bound is a Mac run for that row. Until P7 is answered, Mac-run issues stay open with that one line.
+- **Where things run (owner 2026-12-05).**
+  - Every implementer, fixer and reviewer works on the MacBook of P7. Builds and tests run there through
+    `heavy`, one Rust build at a time. The land queue (its presubmit and runner) is the only thing on the build
+    hosts.
+  - The queue runs the client and desktop logic tests on Linux: headless Chromium and the Linux Electron builds,
+    as the client gates do. Budget rows run there with loose bounds on software rendering.
+  - **Mac run.** A task marked so also has acceptance tests that need macOS. Its implementer runs
+    `pnpm desktop:accept <task>` (added by Task 12a) on the MacBook before the task is reviewed, and the run's
+    log is attached to the issue. Desktop GUI runs take one lock, one run at a time. A task whose budget row has
+    a strict bound is a Mac run for that row.
   - The Linux Electron run keeps the per-OS seams honest; it is not a supported product (O17).
+- **Test practice (owner 2026-12-05: fast to iterate, no garbage tests).**
+  - **The cheapest level that can fail for the reason.** Pure logic is a `.test.ts` with no server and no DOM.
+    Component behaviour is a `.test.tsx` in the DOM project, found by role and accessible name. A real browser
+    (Playwright) is for what a DOM double cannot show: layout, canvas, pointer gestures, focus order, axe and
+    pictures. macOS behaviour is a Mac run. A behaviour is tested at one level, not copied to the next.
+  - **A test names one behaviour and fails when it breaks.** The implementer's report holds the red run and why
+    it failed; the reviewer refuses a test that would still pass with the behaviour removed.
+  - **Refused:** a test without an assertion; one that only asserts a double received what the test gave it; a
+    snapshot of a rendered tree or a large object (Task 20 is the one place for pictures); a test of a library
+    or of the type system; an assertion on class names, DOM structure or private state where a role or an output
+    exists; an assertion inside a condition; `.only`; a `.skip` without an issue; a method in shipped code that
+    only tests call; a double of the repository's own module where the real one is cheap.
+  - **Doubles sit at the boundary only:** the wire (the preview package's `ws-server` double), the desktop
+    bridge (one fake), the clock. Test data comes from builders in the package's `test/support`, not from a
+    literal blob in each test.
+  - **Quiet output.** A warning or an error on the console fails a DOM test (React's `act` and key warnings
+    included).
+  - **Fast to iterate.** The client's tests never pay for a native build: they run in projects without the node
+    project's `globalSetup` (Task 2). `pnpm test:client` runs them all and `pnpm test:client --changed` only
+    those a change reaches; a file or a name filter narrows further. The budget at M0's end, on the MacBook: the
+    whole of `pnpm test:client` under 30 s and one DOM test under 300 ms. Playwright shares one built client and
+    one server a worker and has a `@smoke` set under two minutes; the full set runs once before review.
+  - An implementer runs the tests of what it changed while it works and the task's full set once before it
+    reports; the full gates run once per landing, in the queue.
 - **Security review:** a second Fable reviewer, briefed on the invariants, for Tasks 11 to 16, 18, 18a, 32, 46,
   48, 53, 55, 58, 62, 65, 67, 69 to 75, 77 to 80 (79a included) and 82 to 84.
 - **Batching:** tasks of one milestone and one pane land together where the lane rules allow; nothing on the M1
@@ -192,7 +222,8 @@ Drag on the timeline and preview is the plan's own gesture layer (Task 36); no d
 
 ## Decisions this plan asks the owner to approve
 
-These change tooling, process or scope, so approving the plan approves them.
+These change tooling, process or scope, so approving the plan approves them. **All twelve are approved as
+recommended (owner 2026-12-05).**
 
 | # | Decision | Recommendation |
 |---|---|---|
@@ -202,7 +233,7 @@ These change tooling, process or scope, so approving the plan approves them.
 | P4 | Desktop code in the Linux queue | **Yes**, as a test target only. |
 | P5 | T3's desktop | **Reference, not a fork** (arch D23); arch §17's wording is corrected in Task 87. |
 | P6 | Who may write a personal interface value (arrangements, interface language) | **Any person's device**, through a narrower rule than `settings.admin`, for keys marked personal in the key table (Task 46). |
-| P7 | Which Mac runs the Mac-run tests, strict budgets and packaging | The reference Mac is the place the brief names, and it is off. **The owner names the Mac** (outside tracked files) before Task 12's issue can close. |
+| P7 | Which Mac runs the Mac-run tests, strict budgets and packaging | **Answered (owner 2026-12-05): the MacBook the work runs on.** It runs every agent, build and test of this plan; see "Where things run". |
 | P8 | The rail entries of spec §5.8. The contract lets a rail item open a host-drawn browser of four kinds only (styles, templates, effects, presets); a content pack has no commands and no state, so it cannot draw its own. No bundled plugin owns Text and Lottie or Audio, and Lottie templates are sub-project 11's. | **Build the four host-drawn browsers in the client (Task 60). Ship the entries that have content today: Captions (`@finisher/captions-basic`, styles) and Templates (`@finisher/formats`, its format templates); Effects when 8H's plugin lands (Task 61a); Generate with 8G (Task 62). Text and Lottie, and Audio, get no rail entry in this sub-project:** text is added by a kernel action and edited in the preview and inspector (Task 40), audio files live in Media (Task 37). Their entries come with sub-project 11's Lottie templates and presets. This amends spec §1 item 4 and §5.8. The alternative is two new browser kinds, a contract change on fc and 8K's lane. |
 | P9 | What runs on the packaged app | **A smoke without agents** (first run, home, new project, import, preview, export, quit) plus the desktop acceptance tests. The scripted provider needs a test-hooks build, which is never packaged; the full M1 run stays on development builds. |
 | P10 | The rename gate (#541) before a release tag exists | **Build it now, switched by the tag:** with no tag the pre-release rule (`ALIAS_BEFORE_FIRST_RELEASE`) stays; from the first tag the comparison runs. Sub-project 11 cuts the tag. |
@@ -210,6 +241,9 @@ These change tooling, process or scope, so approving the plan approves them.
 | P12 | fc §5.4's two open questions (spec §6.4, risk 6): do surfaces receive `ClientContext`, and do host context and `context.get` take its shape, the visible range included | **Yes to both.** fc already says the host attaches the viewer's `ClientContext` to a command run from a surface. The sp9 lead tells 8K's lane and records it in fc before Task 53 starts. |
 
 ## Milestones and lanes
+
+A lane below is a line of work in its own worktree, driven by the sp9 lead with one Fable implementer at a time
+and a fresh Fable reviewer after each task (owner 2026-12-05); it is not a standing lane thread.
 
 | Milestone | Tasks | Order |
 |---|---|---|
@@ -252,9 +286,21 @@ These change tooling, process or scope, so approving the plan approves them.
   passes today).
 - [ ] A second vitest project with a DOM environment for `*.test.tsx` (P2); the node project and its
   `globalSetup` unchanged; the DOM project does not build the fin-node addon.
+- [ ] A third project, `client`, for the `.test.ts` files of `packages/{ui,i18n,client-core}`, `apps/client`
+  and `apps/desktop`: node environment, no `globalSetup`, so none of them waits for a native build
+  (`client_projects_start_no_global_setup`, which fails while one of these files is collected by the node
+  project).
+- [ ] The test practice as settings on the two client projects, each with a fixture that fails for it: a test
+  with no assertion fails (`expect.requireAssertions`); `.only` fails the run; doubles, stubbed globals and
+  environment values are restored after each test; a console warning or error fails a DOM test; a test slower
+  than 300 ms is reported.
+- [ ] Root scripts `test:client` (both client projects) and `test:client:watch`; `--changed` and a file or name
+  filter pass through.
+- [ ] `docs/engineering/testing-client.md`: the test practice of this plan's Global Constraints as the standing
+  rule for client and desktop code, with the commands, in under 60 lines; AGENTS.md gains one line that names it.
 - [ ] `land-plan.mjs` selects the new globs by changed package, with test rows.
-- [ ] **Done when** both fixture tests run under `pnpm test` and every extended scanner has a failing-then-passing
-  `.tsx` row.
+- [ ] **Done when** both fixture tests run under `pnpm test` and under `pnpm test:client`, the latter with no
+  native build, and every extended scanner has a failing-then-passing `.tsx` row.
 
 ### Task 3: `packages/i18n` (O18, X3) — M0
 
