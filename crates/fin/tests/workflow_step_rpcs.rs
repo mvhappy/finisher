@@ -255,7 +255,10 @@ fn cases(cmd: &str) -> Option<Vec<(Vec<&'static str>, Value)>> {
             &["plugin", "enable", "@acme/tool"],
             json!({"id": "@acme/tool"}),
         )],
-        "plugin.info" => vec![c(&["plugin", "info", "@acme/tool"], json!({"id": "@acme/tool"}))],
+        "plugin.info" => vec![c(
+            &["plugin", "info", "@acme/tool"],
+            json!({"id": "@acme/tool"}),
+        )],
         "plugin.ls" => vec![c(&["plugin", "ls"], json!({}))],
         "plugin.rm" => vec![
             c(&["plugin", "rm", "@acme/tool"], json!({"id": "@acme/tool"})),
