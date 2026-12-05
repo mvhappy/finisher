@@ -21,8 +21,8 @@
 //    one-use 128-bit token, `CONFIRM_TOKEN_TTL_MS`, bound to the reference (or instance), the
 //    plugin, command and the resolved arguments (the run uses the token's), the record's revision and
 //    generation, the principal and the connection. A second `act` is challenged again, and its
-//    token ends every earlier unconfirmed one of the same reference (or panel instance), whatever
-//    its arguments: one open token per write;
+//    token ends every earlier unconfirmed one of the same reference (through the same panel
+//    instance, if any), whatever its arguments: one open token per write;
 // 4. **the run**: `plugin.command.run`'s own (`command-run.ts`), as the principal on its
 //    connection, at the record's revision (`seenRev`) and generation, held to the plugin version
 //    and grants the record names (`pinned`: another is `ended`), with the record's
@@ -225,14 +225,14 @@ export function makeUiGate(d: GateDeps) {
         ),
       );
 
-  /** Step 3: a new token for `r`'s write of `args` on `c` (every earlier unconfirmed one of the reference or instance ends), or why not. */
+  /** Step 3: a new token for `r`'s write of `args` on `c` (every earlier unconfirmed one of the reference, through the same instance, ends), or why not. */
   const challenge = (c: Caller, r: ActionRecord, entry: CommandEntry, args: Record<string, unknown>, instance: string | undefined): FinError => {
     prune();
     const who = whoOf(c.principal);
     for (const t of [...(byConn.get(c.conn) ?? [])]) {
       const k = tokens.get(t)!;
-      const same = instance === undefined ? k.instance === undefined && k.ref === r.ref : k.instance === instance;
-      if (k.answer === undefined && k.who === who && same) forget(t);
+      // The same write: its reference, through the same instance or none (a panel's other command is another write).
+      if (k.answer === undefined && k.who === who && k.ref === r.ref && k.instance === instance) forget(t);
     }
     const wait = room(c.conn);
     if (wait !== undefined) return finError("UI_RATE_LIMITED", `this connection has ${TOKENS_PER_CONNECTION} confirmed writes still answering; try again in ${Math.ceil(wait / 1000)} s`, { plugin: r.plugin.id, method: "plugin.ui.act", retryAfterMs: wait });

@@ -264,8 +264,36 @@ describe("the gate's tokens", () => {
     const confirm = (r: string, token: string) => runExit(gate.confirm(caller, { actionRef: r, token }));
     /** Until `n` runs have reached the command (a confirmed run starts in its own fiber). */
     const ran = async (n: number): Promise<void> => void (await until(() => runs.length >= n));
-    return { gate, ref, challenge, confirm, runs, ran, caller, advance: (ms: number) => void (now += ms) };
+    /** A panel instance's references, one per command (Task 17 mints these when it opens one). */
+    const instance = (id: string, commands: ReadonlyArray<string>) =>
+      void refs.mint({ ...base, site: { kind: "instance", instance: id } }, commands.map((command) => ({ pointer: "/surfaces/panels/0", items: [], command, args: {}, inputs: [] })));
+    const challengeIn = async (id: string, command: string): Promise<string> => {
+      const e = errorOf(await runExit(gate.actInstance(caller, id, { command })));
+      expect(e?.code).toBe("UI_CONFIRMATION_REQUIRED");
+      return (e!.details as { token: string }).token;
+    };
+    const confirmIn = (id: string, token: string) => runExit(gate.confirm(caller, { instance: id, token }));
+    return { gate, ref, challenge, confirm, instance, challengeIn, confirmIn, runs, ran, caller, advance: (ms: number) => void (now += ms) };
   }
+
+  test("a panel instance: a challenge ends the earlier unconfirmed token of the same command only, never another command's", async () => {
+    const g = gateRig();
+    g.instance("i-1", ["write", "other"]);
+    const first = await g.challengeIn("i-1", "write");
+    const other = await g.challengeIn("i-1", "other");
+    const last = await g.challengeIn("i-1", "write");
+    expect(g.gate.sizes().tokens).toBe(2);
+    expect(errorOf(await g.confirmIn("i-1", first))).toMatchObject({ code: "UI_CONFIRMATION_INVALID", details: { reason: "unknown" } });
+    // The other command's confirmation, which the person may be looking at, still runs.
+    const done = g.confirmIn("i-1", other);
+    await g.ran(1);
+    g.runs[0]!();
+    expect(Exit.isSuccess(await done)).toBe(true);
+    const kept = g.confirmIn("i-1", last);
+    await g.ran(2);
+    g.runs[1]!();
+    expect(Exit.isSuccess(await kept)).toBe(true);
+  });
 
   test("a new challenge of a reference ends every earlier unconfirmed token of it, whatever its arguments; another reference's stands", async () => {
     const g = gateRig();
