@@ -4,7 +4,7 @@
 // The server's is the authority; the page's reads generated data and must say the same.
 // The two read different things: the server a decoded payload, the page the one it is about to
 // send. One payload serves both here, which is sound only where the members a rule reads are the
-// same on both sides: a row holds that for every member the cases set.
+// same on both sides: a row holds that for every member a rule's functions read, recorded as they run.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -16,7 +16,7 @@ import { STREAM_RPCS } from "../packages/contracts/src/stream-rpcs.ts";
 import { mayCall, PRINCIPAL_KINDS, requiredScopes, RPC_RULES, SCOPES, STREAM_TAGS } from "../packages/contracts/src/page/index.ts";
 
 // effect is the contracts' dependency, not the root's.
-const { SchemaAST } = createRequire(new URL("../packages/contracts/package.json", import.meta.url))("effect");
+const { Schema, SchemaAST } = createRequire(new URL("../packages/contracts/package.json", import.meta.url))("effect");
 
 const TAGS = Object.keys(RPC_SCOPES);
 const call = (payload = {}, facts = {}) => ({ payload, facts });
@@ -79,22 +79,35 @@ test("every rule that reads its payload or the facts has calls here that change 
   assert.deepEqual(CONSTANT.map((tag) => [tag, RPC_SCOPES[tag].escalate.length]), CONSTANT.map((tag) => [tag, 0]));
 });
 
-/** The type of each member of `tag`'s payload by name, on one side of its schema (`SchemaAST.toEncoded`: the wire; `toType`: decoded). */
+/** Each member of `tag`'s payload by name, on one side of its schema (`SchemaAST.toEncoded`: the wire; `toType`: decoded): whether it may be missing, and its type. */
 function payloadMembers(tag, side) {
   const ast = side(FEATURE_RPCS.find((rpc) => rpc._tag === tag).payloadSchema.ast);
   assert.equal(ast._tag, "Objects", `${tag}'s payload is an object`);
-  return new Map(ast.propertySignatures.map(({ name, type }) => [name, typeOf({ ast: type }, `${tag}.${String(name)}`, { modelTypes: { has: () => true } })]));
+  return new Map(ast.propertySignatures.map(({ name, type }) => [name, `${type.context?.isOptional ? "?" : ""}: ${typeOf(Schema.make(type), `${tag}.${String(name)}`, { modelTypes: { has: () => true } })}`]));
 }
 
-test("each payload member a case sets is the same on the wire and decoded, so the page's rule reads what the server's does", () => {
+/** The payload members `tag`'s rule functions read over its calls: each call's payload is given through a Proxy that records the names asked for. */
+function membersRead(tag) {
+  const read = new Set();
+  const note = (key) => typeof key === "string" && read.add(key);
+  const recording = (payload) => new Proxy(payload, { get: (target, key) => (note(key), target[key]), has: (target, key) => (note(key), key in target) });
+  for (const { payload, facts } of casesOf(tag)) {
+    RPC_SCOPES[tag].escalate?.(recording(payload), facts);
+    RPC_SCOPES[tag].deviceOnly?.(recording(payload));
+  }
+  return [...read];
+}
+
+test("each payload member a rule reads is the same on the wire and decoded, type and whether it may be missing, so the page's rule reads what the server's does", () => {
   const differ = [];
-  for (const [tag, cases] of Object.entries(CASES)) {
+  const read = Object.fromEntries(TAGS.filter(hasFunction).map((tag) => [tag, membersRead(tag)]));
+  for (const [tag, keys] of Object.entries(read)) {
     const [wire, decoded] = [payloadMembers(tag, SchemaAST.toEncoded), payloadMembers(tag, SchemaAST.toType)];
-    for (const key of new Set(cases.flatMap((c) => Object.keys(c.payload)))) {
-      if (wire.get(key) === undefined || wire.get(key) !== decoded.get(key)) differ.push(`${tag}.${key}: ${wire.get(key)} on the wire, ${decoded.get(key)} decoded`);
-    }
+    for (const key of keys) if (wire.get(key) === undefined || wire.get(key) !== decoded.get(key)) differ.push(`${tag}.${key}${wire.get(key)} on the wire, ${decoded.get(key)} decoded`);
   }
   assert.deepEqual(differ, []);
+  // The recording sees the reads: a rule known to read one member, one known to read several, one that reads only facts.
+  assert.deepEqual([read["asset.reprobe"], read["diagnostics.consent"], read["jobs.cancel"]], [["deep"], ["purpose", "value"], []]);
 });
 
 test("the page's requiredScopes is the server's for every rule and call", () => {
