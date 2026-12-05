@@ -126,8 +126,8 @@ export async function testEngine(
  * one by its `/proc/<pid>/stat` state. A killed grandchild is reparented and stays a zombie until
  * init reaps it, which a loaded machine delays; `kill(pid, 0)` still succeeds on a zombie.
  *
- * A process counts as gone only on one of those proofs. A stat that vanishes (ENOENT) is confirmed
- * by `kill` (ESRCH), and any other read error (EACCES, EIO) throws: it says nothing about the
+ * A process counts as gone only on one of those proofs. A stat that vanishes (ENOENT) or has no
+ * task behind it any more (ESRCH) is confirmed by `kill` (ESRCH), and any other read error (EACCES, EIO) throws: it says nothing about the
  * process, so it is never read as "gone".
  */
 export function processGone(pid: number): boolean {
