@@ -32,15 +32,20 @@
 // 6. each render job's outcome reaches `onRender` (the journal's `plugin.ui` row: the surface,
 //    hashed by the journal, never the context or the state);
 // 7. a state is kept with where it was made (`StateAt`, plan 8K Task 10): the head its ask was
-//    given (`at`, read before the ask, so at or before every read of the job; the replaced asks
-//    get the latest's), and `renderAt` answers it with the state, a kept one's too, so its
-//    actions are minted there (`actions.ts`), never at a head read after it.
+//    given (`at`, read before the ask, so at or before every host read of the job; a warm
+//    process may still hold what an earlier job read at an older snapshot; the replaced asks get
+//    the latest's), and `renderAt` answers it with the state, a kept one's too, so its actions
+//    are minted there (`actions.ts`), never at a head read after it. An ask given a head is
+//    answered from a kept state only if it was made at that head or later in the same history
+//    generation (`servable`): one made where nothing says, at an older revision, or before a
+//    rewind renders again, so the next render after a commit or rewind has live actions.
 // The kind never reaches the network: no `net.fetch` (`EGRESS_DENIED {reason: surfaceJob}`,
 // `host/egress.ts`), no `job.submit` (`host/job-submit.ts`), and its end fires no `JobDone`.
 import { type FinError, type JobView, type Principal, TERMINAL_JOB_STATES } from "@finisher/contracts";
 import type { JobRights, Pane, Permission, PluginUiRenderRequest, PluginUiRenderResult, RevealArg, StatusItem, UiContributions, UiRender } from "@finisher/core-types";
 import { pluginUiRenderContext } from "@finisher/fin-node";
 import { Effect } from "effect";
+import { canonicalJson } from "../../agent/approvals.ts";
 import { finError, toFinError } from "../../errors.ts";
 import type { JobEngine } from "../../jobs/api.ts";
 import { UI_KIND, UI_RENDER_TIMEOUT_S } from "../../jobs/kinds/plugin.ui.ts";
@@ -52,7 +57,7 @@ import { whatItIs } from "../provenance.ts";
 import type { InstalledFull } from "../tables.ts";
 import type { ReadUi } from "./contributions.ts";
 import type { UiDocuments, UiJobHost } from "./documents.ts";
-import { makeUiStates, type StateAt, stateKey, surfaceDigest, type UiStateKeyParts, type UiStates, viewerKey } from "./state.ts";
+import { type KeptState, makeUiStates, type StateAt, stateKey, surfaceDigest, type UiStateKeyParts, type UiStates, viewerKey } from "./state.ts";
 
 /** A reveal's arguments: name → an id or ids (`fin_plugin_api` `RevealArgs`). */
 type RevealArgs = Readonly<Record<string, RevealArg>>;
@@ -162,6 +167,10 @@ export const pluginChanged = (plugin: string, surface: string): FinError =>
   finError("CONFLICT", `${plugin} changed while its surface ${surface} was being revealed; nothing was shown`, { reason: "pluginChanged", name: `plugin:${plugin}/reveal:${surface}`, why: "its installed version or files changed since the reveal was checked" }, "Reveal it again.");
 
 const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(Effect.result(e));
+
+/** Whether `kept` may answer an ask given the head `at` (point 7); an ask given none takes any. */
+export const servable = (kept: KeptState, at: StateAt | undefined): boolean =>
+  at === undefined || (kept.at !== undefined && kept.at.rev >= at.rev && canonicalJson(kept.at.generation ?? null) === canonicalJson(at.generation ?? null));
 
 export function makeUiRender(d: UiRenderDeps) {
   const clock = d.clock ?? Date.now;
@@ -361,7 +370,7 @@ export function makeUiRender(d: UiRenderDeps) {
     };
     // Answered meanwhile (an earlier render of the same context): no job.
     const had = states.has(ask.key) ? states.kept(ask.key) : undefined;
-    if (had !== undefined) {
+    if (had !== undefined && servable(had, ask.at)) {
       slot.next = undefined;
       answer({ ok: true, state: had.state, at: had.at });
       return idle(vk, slot);
@@ -430,7 +439,7 @@ export function makeUiRender(d: UiRenderDeps) {
       // A reveal's ids are part of what it renders: kept apart from the same context without them.
       const key = stateKey(parts, opts.args === undefined ? context : { ...context, "#reveal": opts.args });
       const had = states.has(key) ? states.kept(key) : undefined;
-      if (had !== undefined) return { out: { documentJson: JSON.stringify(had.state) }, at: had.at };
+      if (had !== undefined && servable(had, opts.at)) return { out: { documentJson: JSON.stringify(had.state) }, at: had.at };
       // Only the latest context's state is served (fc §5.4): another context's goes.
       const asked = states.supersede(key);
       const r = yield* Effect.promise(() => schedule({ principal, row, surface, rights, parts, context, args: opts.args, key, asked, at: opts.at }));

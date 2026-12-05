@@ -11,6 +11,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type FinError, type JobView, type Principal, PluginCommandRunPayload, PluginUiActPayload, PluginUiConfirmPayload, type Session } from "@finisher/contracts";
 import type { CommittedTx, PluginCommandRunResult, PluginUiActions, PluginUiCard, PluginUiEditList, PluginUiRenderResult, PluginUiStreamItem, UiActionRef } from "@finisher/core-types";
+import { pluginUiMissingIds } from "@finisher/fin-node";
 import { Effect, Exit, Schema } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { chainOf } from "../src/chain/chain.ts";
@@ -19,16 +20,15 @@ import { finError } from "../src/errors.ts";
 import { keyTmpDir } from "../src/plugins/host/keys.ts";
 import type { InstalledFull } from "../src/plugins/tables.ts";
 import { actHandlers } from "../src/plugins/ui/act-rpc.ts";
+import { missingIds } from "../src/plugins/ui/action-bind.ts";
 import { ACTION_RENDERS_KEPT } from "../src/plugins/ui/action-ref.ts";
-import { type Caller, CONFIRM_TOKEN_TTL_MS, EXPIRED_KEPT_MS, TOKENS_PER_CONNECTION } from "../src/plugins/ui/confirm.ts";
+import { type Caller, CONFIRM_TOKEN_TTL_MS, EXPIRED_KEPT_MS } from "../src/plugins/ui/confirm.ts";
 import { makeUiEdits } from "../src/plugins/ui/edit-record.ts";
 import { uiHandlers } from "../src/plugins/ui/rpc.ts";
 import { makeUiService, type UiService } from "../src/plugins/ui/service.ts";
 import { CONSOLE } from "../src/principal.ts";
 import { until } from "./support/jobs.ts";
 import { addAsset, insert, tx } from "./support/ndjson-client.ts";
-import { pluginUiMissingIds } from "@finisher/fin-node";
-import { missingIds } from "../src/plugins/ui/action-bind.ts";
 import { type CommandRig, commandRig, errorOf, type RigParts, value } from "./support/plugin-command-rig.ts";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "plugins", "probe");
@@ -215,6 +215,8 @@ const tokenOf = (e: FinError | undefined): string => {
   return (e!.details as { token: string }).token;
 };
 const challenged = async (r: Rig, client: number, ref: string, inputs?: Record<string, unknown>) => tokenOf(errorOf(await r.act(client, ref, inputs)));
+/** How many render jobs ran. */
+const uiJobs = (r: Rig): number => r.engine.list({ limit: 100 }).jobs.filter((j) => j.kind === "plugin.ui").length;
 
 describe("surface writes are host-confirmed", () => {
   test("surface_write_needs_confirmation", async () => {
@@ -339,50 +341,19 @@ describe("surface writes are host-confirmed", () => {
     expect(errorOf(await r.confirm(2, { actionRef: a.actionRef, token }))).toMatchObject({ code: "UI_CONFIRMATION_INVALID", details: { reason: "unknown" } });
   });
 
-  test("tokens are bounded per connection and dropped with it", async () => {
+  test("tokens: one open per reference whatever its inputs, and dropped with the connection (the bound: plugin-ui-mint)", async () => {
     const r = await rig();
-    const a = at(await r.render(), BUTTON);
-    // Each another write (its title): one token per write.
+    const out = await r.render();
+    const [a, row] = [at(out, BUTTON), at(out, ROW, [0])];
     const first = await challenged(r, 2, a.actionRef, { "/title": "first" });
-    for (let i = 0; i < TOKENS_PER_CONNECTION; i++) await challenged(r, 2, a.actionRef, { "/title": `t${i}` });
-    expect(r.ui.gate!.sizes().tokens).toBe(TOKENS_PER_CONNECTION);
-    expect(errorOf(await r.confirm(2, { actionRef: a.actionRef, token: first }))).toMatchObject({ details: { reason: "unknown" } });
-    r.connections.close(2);
-    expect(r.ui.gate!.sizes()).toEqual({ tokens: 0, connections: 0 });
-  });
-});
-
-describe("tokens: one per write, and the bound keeps a confirmed run", () => {
-  test("a new challenge of the same write ends the earlier unconfirmed token", async () => {
-    const r = await rig();
-    const a = at(await r.render(), BUTTON);
-    const first = await challenged(r, 2, a.actionRef);
-    const second = await challenged(r, 2, a.actionRef);
-    const titled = await challenged(r, 2, a.actionRef, { "/title": "x" });
-    expect(r.ui.gate!.sizes().tokens).toBe(2);
+    const second = await challenged(r, 2, a.actionRef, { "/title": "second" });
+    await challenged(r, 2, row.actionRef);
+    expect(r.ui.gate!.sizes()).toEqual({ tokens: 2, connections: 1 });
     expect(errorOf(await r.confirm(2, { actionRef: a.actionRef, token: first }))).toMatchObject({ code: "UI_CONFIRMATION_INVALID", details: { reason: "unknown" } });
     expect(value(await r.confirm(2, { actionRef: a.actionRef, token: second }))).toMatchObject({ outcome: "accepted" });
-    expect(errorOf(await r.confirm(2, { actionRef: a.actionRef, token: titled }))?.code).not.toBe("UI_CONFIRMATION_INVALID");
-  });
-
-  test("past the bound the oldest unconfirmed token goes, never one whose run is going", async () => {
-    const r = await rig();
-    r.setState(r.doc(5, { waitFor: "go" }));
-    const a = at(await r.render(), BUTTON);
-    const held = await challenged(r, 2, a.actionRef);
-    const running = r.confirm(2, { actionRef: a.actionRef, token: held });
-    const job = await until(() => r.jobs().find((j) => j.state === "running"));
-    r.setState(r.doc(5));
-    const b = at(await r.render(), BUTTON);
-    const open: string[] = [];
-    for (let i = 0; i < TOKENS_PER_CONNECTION; i++) open.push(await challenged(r, 2, b.actionRef, { "/title": `t${i}` }));
-    expect(r.ui.gate!.sizes().tokens).toBe(TOKENS_PER_CONNECTION);
-    expect(errorOf(await r.confirm(2, { actionRef: b.actionRef, token: open[0]! }))).toMatchObject({ details: { reason: "unknown" } });
-    // The held run's token is still there: a retry joins it.
-    const again = r.confirm(2, { actionRef: a.actionRef, token: held });
-    writeFileSync(join(keyTmpDir(r.serverData, r.host.warmKeyOf(job)), "go"), "");
-    expect(value(await again).txId).toBe(value(await running).txId);
-    expect(r.jobs()).toHaveLength(1);
+    expect(r.jobs()[0]!.params).toMatchObject({ args: { title: "second" } });
+    r.connections.close(2);
+    expect(r.ui.gate!.sizes()).toEqual({ tokens: 0, connections: 0 });
   });
 });
 
@@ -686,33 +657,56 @@ describe("the action reference check runs first", () => {
     expect(await r.head()).toBe(read + 1);
   });
 
-  test("a kept state answers a same-context render after another's commit: its references are its revision's", async () => {
+  test("same context: an overlapping commit by another conflicts, then a render again runs (its kept state is older than the head)", async () => {
     const r = await rig();
     await r.allow();
     const same = { context: { "selection.count": 1000 } };
     const read = await r.head();
     at(await r.render(2, same), BUTTON);
+    // Unchanged branch: the kept state answers, with no job.
+    const jobs = uiJobs(r);
+    const before = at(await r.render(2, same), BUTTON);
+    expect(uiJobs(r)).toBe(jobs);
     await r.commit(tx("t-other", read, [insert(5, 2, r.ids["$a"])]));
-    // No job: the state made at `read` answers.
-    const jobs = r.engine.list({ limit: 100 }).jobs.length;
-    const again = await r.render(2, same);
-    expect(r.engine.list({ limit: 100 }).jobs.length).toBe(jobs);
-    expect(value(await r.act(2, at(again, BUTTON).actionRef))).toMatchObject({ outcome: "conflict", details: { seen: { seenRev: read, head: read + 1 } } });
-    expect(await r.head()).toBe(read + 1);
+    expect(value(await r.act(2, before.actionRef))).toMatchObject({ outcome: "conflict", details: { seen: { seenRev: read, head: read + 1 } } });
+    const again = at(await r.render(2, same), BUTTON);
+    expect(uiJobs(r)).toBe(jobs + 1);
+    expect(value(await r.act(2, again.actionRef))).toMatchObject({ outcome: "accepted" });
+    expect(await r.head()).toBe(read + 2);
   });
 
-  test("a state a command set: its references are the command's revision's", async () => {
+  test("same context: after a rewind the references end, and a render again runs", async () => {
+    const r = await rig();
+    await r.allow();
+    const same = { context: { "selection.count": 1001 } };
+    const before = at(await r.render(2, same), BUTTON);
+    const head = await r.head();
+    await r.rewind(head);
+    expect(errorOf(await r.act(2, before.actionRef))).toMatchObject({ code: "UI_ACTION_REF_INVALID", details: { reason: "ended" } });
+    const again = at(await r.render(2, same), BUTTON);
+    expect(value(await r.act(2, again.actionRef))).toMatchObject({ outcome: "accepted" });
+  });
+
+  test("a state a command set answers at the command's revision; once the branch moved, a render again", async () => {
     const r = await rig();
     await r.allow();
     const same = { context: { "selection.count": 2000 } };
     at(await r.render(2, same), BUTTON);
-    const read = await r.head();
-    const set = { method: "ui.state.set", params: { surface: "takes", documentJson: JSON.stringify(r.doc(5)) } };
+    const put = r.doc(5, { rows: [{ n: 7 }] });
+    const set = { method: "ui.state.set", params: { surface: "takes", documentJson: JSON.stringify(put) } };
     expect(value(await r.call("plugin.command.run", { projectId: r.projectId, name: `plugin:${ID}/put`, args: { op: "command", calls: JSON.stringify([set]) } }, 2))).toMatchObject({ outcome: "data", data: [{ status: null }] });
-    await r.commit(tx("t-other", read, [insert(5, 2, r.ids["$a"])]));
+    const read = await r.head();
+    const jobs = uiJobs(r);
     const out = await r.render(2, same);
-    expect(JSON.parse(out.documentJson!)).toEqual(r.doc(5));
+    expect(JSON.parse(out.documentJson!)).toEqual(put);
+    expect(uiJobs(r)).toBe(jobs);
+    await r.commit(tx("t-other", read, [insert(5, 2, r.ids["$a"])]));
+    expect(value(await r.act(2, at(out, ROW, [0]).actionRef))).toMatchObject({ outcome: "data", data: { args: { n: 7 } } });
     expect(value(await r.act(2, at(out, BUTTON).actionRef))).toMatchObject({ outcome: "conflict", details: { seen: { seenRev: read, head: read + 1 } } });
+    // Older than the head now: rendered again (the plugin's own state, not the one it set).
+    const again = await r.render(2, same);
+    expect(JSON.parse(again.documentJson!)).toEqual(r.doc(5, { rows: [{ n: 1 }, { n: 2 }] }));
+    expect(value(await r.act(2, at(again, BUTTON).actionRef))).toMatchObject({ outcome: "accepted" });
   });
 
   test("a card's references are its run's revision's", async () => {
@@ -724,6 +718,12 @@ describe("the action reference check runs first", () => {
     const job = r.jobs().find((j) => (j.params as { command?: string }).command === "look")!;
     const card = value(await r.call<PluginUiCard>("plugin.ui.card", { projectId: r.projectId, job: job.id }, 2));
     expect(value(await r.act(2, at(card, "/surfaces/cards/0/tree/0/command").actionRef))).toMatchObject({ outcome: "conflict", details: { seen: { seenRev: read, head: read + 1 } } });
+    // The run recorded its generation: after a rewind, however far the branch grows again, its card has no references.
+    await r.rewind(await r.head());
+    await r.commit(tx("t-regrow", await r.head(), [addAsset("$z", "media/z.mov")]));
+    const after = value(await r.call<PluginUiCard>("plugin.ui.card", { projectId: r.projectId, job: job.id }, 2));
+    expect(after.actions).toEqual([]);
+    expect(JSON.parse(after.documentJson)).toMatchObject({ op: "echo", next: "command" });
   });
 
   test("an input's ids are looked up in the snapshot as fin-core lists them", async () => {

@@ -19,10 +19,10 @@
 //    a plugin without the project's surfaces-edit record, is refused with
 //    `UI_CONFIRMATION_REQUIRED {plugin, command, title, args, token, origin, via}`: a new
 //    one-use 128-bit token, `CONFIRM_TOKEN_TTL_MS`, bound to the reference (or instance), the
-//    plugin, command and the digest of the resolved arguments, the record's revision and
+//    plugin, command and the resolved arguments (the run uses the token's), the record's revision and
 //    generation, the principal and the connection. A second `act` is challenged again, and its
-//    token ends the earlier unconfirmed one of the same write (reference or instance, and
-//    arguments' digest): one open token per write;
+//    token ends every earlier unconfirmed one of the same reference (or panel instance), whatever
+//    its arguments: one open token per write;
 // 4. **the run**: `plugin.command.run`'s own (`command-run.ts`), as the principal on its
 //    connection, at the record's revision (`seenRev`) and generation, held to the plugin version
 //    and grants the record names (`pinned`: another is `ended`), with the record's
@@ -37,10 +37,10 @@
 // A connection's close drops its tokens and interrupts their runs. Tokens are bounded:
 // `TOKENS_PER_CONNECTION`, the oldest unconfirmed going first for a new one; a confirmed token
 // whose run is going, or whose answer a retry still joins (its life), never goes: with no other
-// to drop, the challenge is refused `UI_RATE_LIMITED {retryAfterMs}`, nothing reserved. An
+// to drop, the challenge is refused `UI_RATE_LIMITED {retryAfterMs}` (at least a second), nothing reserved. An
 // expired one is forgotten `EXPIRED_KEPT_MS` after its life, once its run has ended. An input's
 // ids are looked up in the snapshot's own objects (`missingIds`), nothing serialized.
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type { FinError, Principal } from "@finisher/contracts";
 import type { PluginCommandRunRequest, PluginCommandRunResult } from "@finisher/core-types";
 import { Effect, Exit, Fiber } from "effect";
@@ -58,6 +58,8 @@ export const CONFIRM_TOKEN_TTL_MS = 60_000;
 export const TOKENS_PER_CONNECTION = 32;
 /** How long an expired token still answers `expired` before it is forgotten (`unknown`). */
 export const EXPIRED_KEPT_MS = 60_000;
+/** The least `retryAfterMs` of a challenge refused for want of room. */
+export const RETRY_FLOOR_MS = 1_000;
 
 type Result = PluginCommandRunResult;
 type Problem = { readonly path: string; readonly reason: string; readonly message: string };
@@ -90,7 +92,6 @@ interface Token {
   readonly instance?: string;
   readonly plugin: string;
   readonly command: string;
-  readonly digest: string;
   readonly args: Readonly<Record<string, unknown>>;
   readonly rev: number;
   readonly generation: string;
@@ -115,10 +116,9 @@ const inputInvalid = (name: string, problems: ReadonlyArray<Problem>): FinError 
   finError("UI_INPUT_INVALID", `the input ${name} does not fit its action; nothing ran`, { name, problems: [...problems] });
 
 const whoOf = (p: Pick<Principal, "kind" | "id">): string => `${p.kind}:${p.id}`;
-/** JSON with sorted keys (the arguments' digest; a generation's identity). */
+/** JSON with sorted keys (a generation's identity). */
 const stable = (v: unknown): string =>
   v === null || typeof v !== "object" ? JSON.stringify(v) ?? "null" : Array.isArray(v) ? `[${v.map(stable).join(",")}]` : `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable((v as Record<string, unknown>)[k])}`).join(",")}}`;
-const digestOf = (v: unknown): string => createHash("sha256").update(stable(v)).digest("hex");
 /** Where the write was started, for display (`via`). */
 const viaOf = (r: ActionRecord): string =>
   r.source.kind === "menus" ? `menus:${r.pointer}` : r.source.kind === "card" ? `card:${r.source.job}` : r.source.kind === "instance" ? `panel:${r.command}` : `${r.source.kind}:${r.source.id}`;
@@ -153,7 +153,8 @@ export function makeUiGate(d: GateDeps) {
     const now = clock();
     const drop = list.find((t) => tokens.get(t)?.answer === undefined) ?? list.find((t) => !holding(tokens.get(t)!, now));
     if (drop !== undefined) return (forget(drop), undefined);
-    return Math.max(1, Math.min(...list.map((t) => tokens.get(t)!.expiresAt - now)));
+    // A run past its token's life frees it when it ends, which no clock says: a second at least.
+    return Math.max(RETRY_FLOOR_MS, Math.min(...list.map((t) => tokens.get(t)!.expiresAt - now)));
   };
 
   /** Step 1 (module docs): the live record `ref` names for `c`, still valid now, or why not. */
@@ -224,19 +225,19 @@ export function makeUiGate(d: GateDeps) {
         ),
       );
 
-  /** Step 3: a new token for `r`'s write of `args` on `c` (the earlier unconfirmed one of the same write ends), or why not. */
+  /** Step 3: a new token for `r`'s write of `args` on `c` (every earlier unconfirmed one of the reference or instance ends), or why not. */
   const challenge = (c: Caller, r: ActionRecord, entry: CommandEntry, args: Record<string, unknown>, instance: string | undefined): FinError => {
     prune();
     const who = whoOf(c.principal);
-    const digest = digestOf(args);
     for (const t of [...(byConn.get(c.conn) ?? [])]) {
       const k = tokens.get(t)!;
-      if (k.answer === undefined && k.who === who && k.ref === r.ref && k.instance === instance && k.digest === digest) forget(t);
+      const same = instance === undefined ? k.instance === undefined && k.ref === r.ref : k.instance === instance;
+      if (k.answer === undefined && k.who === who && same) forget(t);
     }
     const wait = room(c.conn);
     if (wait !== undefined) return finError("UI_RATE_LIMITED", `this connection has ${TOKENS_PER_CONNECTION} confirmed writes still answering; try again in ${Math.ceil(wait / 1000)} s`, { plugin: r.plugin.id, method: "plugin.ui.act", retryAfterMs: wait });
     const token = mintToken();
-    tokens.set(token, { conn: c.conn, who, ref: r.ref, ...(instance === undefined ? {} : { instance }), plugin: r.plugin.id, command: r.command, digest, args, rev: r.rev, generation: stable(r.generation ?? null), expiresAt: clock() + CONFIRM_TOKEN_TTL_MS });
+    tokens.set(token, { conn: c.conn, who, ref: r.ref, ...(instance === undefined ? {} : { instance }), plugin: r.plugin.id, command: r.command, args, rev: r.rev, generation: stable(r.generation ?? null), expiresAt: clock() + CONFIRM_TOKEN_TTL_MS });
     const list = byConn.get(c.conn) ?? [];
     byConn.set(c.conn, list);
     list.push(token);

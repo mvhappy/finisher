@@ -17,11 +17,10 @@
 //   other is `NOT_FOUND`, as for an unknown job), on the branch it ran on, with the plugin's
 //   version that ran it; its result is the card's state, checked against the card's schema
 //   (`UI_STATE_INVALID`), and the references' origin is whoever ran the command: a person, or an
-//   agent through the card (fc §5.15: always confirmed). They are minted at the run's revision
-//   (`CommandRun.rev`, the snapshot its result was made from) in the head's generation; a head
-//   below that revision was rewound past the run, and mints none. (A job does not record its
-//   generation: a rewind after the run whose new history reached the run's revision again is
-//   judged in the new history.)
+//   agent through the card (fc §5.15: always confirmed). They are minted where its result was
+//   made: the run's revision and history generation (`CommandRun.rev` and `generation`, the
+//   snapshot the host read at submit); a run that names no generation, or whose generation the
+//   branch has left (a rewind since), mints none: its buttons could only ever end.
 import type { FinError, Principal } from "@finisher/contracts";
 import type { CommandRun, Pane, PluginUiActions, PluginUiActionsRequest, PluginUiCard, PluginUiCardRequest, PluginUiRenderRequest, PluginUiRenderResult, StatusItem, UiContributions } from "@finisher/core-types";
 import { Effect } from "effect";
@@ -156,10 +155,10 @@ export function makeActionMint(d: ActionMintDeps) {
         const origin: ActionOrigin = originOf(job.owner) === "person" ? { kind: "person" } : { kind: "agent", via: "card" };
         const ctx: BindContext = { projectId: req.projectId, branch: head.branch, client: {} };
         const documentJson = JSON.stringify(out.value ?? null);
-        // Rewound past the run: its result's arguments are of a history that is gone (module docs).
-        if (head.rev < params.rev) return { plugin: row.id, command: params.command, documentJson, actions: [] };
+        // Made in a history the branch has left, or nothing says which: no references (module docs).
+        if (params.generation == null || canonicalJson(params.generation) !== canonicalJson(head.generation ?? null)) return { plugin: row.id, command: params.command, documentJson, actions: [] };
         const specs = treeActions(row.id, `/surfaces/cards/${i}/tree`, card.tree, out.value, ctx);
-        const actions = d.refs.mint({ conn: v.conn, principal: who(v.principal), origin, plugin: pluginOf(row), source: { kind: "card", job: req.job }, projectId: req.projectId, branch: head.branch, rev: params.rev, generation: head.generation, ...(req.clientContext == null ? {} : { clientContext: req.clientContext }) }, specs);
+        const actions = d.refs.mint({ conn: v.conn, principal: who(v.principal), origin, plugin: pluginOf(row), source: { kind: "card", job: req.job }, projectId: req.projectId, branch: head.branch, rev: Math.min(params.rev, head.rev), generation: head.generation, ...(req.clientContext == null ? {} : { clientContext: req.clientContext }) }, specs);
         return { plugin: row.id, command: params.command, documentJson, actions };
       });
     },

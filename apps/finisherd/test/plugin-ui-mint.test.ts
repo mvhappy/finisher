@@ -14,7 +14,8 @@ import type { InstalledFull } from "../src/plugins/tables.ts";
 import { missingIds, treeActions, withPointer } from "../src/plugins/ui/action-bind.ts";
 import { type ActionRecord, makeActionRefs } from "../src/plugins/ui/action-ref.ts";
 import { makeActionMint, seenOf } from "../src/plugins/ui/actions.ts";
-import { type Caller, CONFIRM_TOKEN_TTL_MS, makeUiGate, TOKENS_PER_CONNECTION } from "../src/plugins/ui/confirm.ts";
+import { type Caller, CONFIRM_TOKEN_TTL_MS, makeUiGate, RETRY_FLOOR_MS, TOKENS_PER_CONNECTION } from "../src/plugins/ui/confirm.ts";
+import { servable } from "../src/plugins/ui/render.ts";
 
 const ID = "@test/probe";
 const ROW = { id: ID, version: "1.0.0", treeHash: "t1", enabled: true, state: "active", kind: "code" } as unknown as InstalledFull;
@@ -36,7 +37,7 @@ const okOf = <A>(e: Exit.Exit<A, FinError>): A => {
   throw new Error(`expected success, got ${JSON.stringify(errorOf(e))}`);
 };
 
-/** A `look` run of `owner` that succeeded with `value`, on branch `br-main` at rev 5. */
+/** A `look` run of `owner` that succeeded with `value`, on branch `br-main` at rev 5 in `GEN`. */
 const lookJob = (over: Partial<JobView> & { readonly params?: object } = {}): JobView =>
   ({
     id: "01J0000000000000000000000J",
@@ -45,7 +46,7 @@ const lookJob = (over: Partial<JobView> & { readonly params?: object } = {}): Jo
     project: "p1",
     owner: { kind: "device", id: PERSON.id },
     via: { plugin: `${ID}@1.0.0` },
-    params: { command: "look", args: {}, project: "p1", branch: "br-main", rev: 5 },
+    params: { command: "look", args: {}, project: "p1", branch: "br-main", rev: 5, generation: GEN },
     result: { kind: "data", value: { out: "w" } },
     ...over,
   }) as unknown as JobView;
@@ -83,11 +84,15 @@ describe("a card's references and refusals", () => {
     expect(live(m.refs, got.actions[0]!.actionRef)).toMatchObject({ rev: 5, generation: GEN, branch: "br-main", args: { out: "w" }, origin: { kind: "person" } });
   });
 
-  test("a head below the run's revision was rewound past it: the card, with no references", async () => {
-    const m = mintRig({ job: lookJob(), head: { rev: 4 } });
-    const card = await ask(m);
-    expect(Exit.isSuccess(card) && card.value.actions).toEqual([]);
-    expect(m.refs.sizes().live).toBe(0);
+  test("a run in a history the branch has left, or naming no generation: the card, with no references", async () => {
+    const regrown = mintRig({ job: lookJob(), head: { rev: 9, generation: { incarnation: "i1", n: 1 } } });
+    const params = { command: "look", args: {}, project: "p1", branch: "br-main", rev: 5 };
+    for (const m of [regrown, mintRig({ job: lookJob({ params } as never), head: { rev: 9 } })]) {
+      const card = await ask(m);
+      expect(Exit.isSuccess(card) && card.value.actions).toEqual([]);
+      expect(Exit.isSuccess(card) && JSON.parse(card.value.documentJson)).toEqual({ out: "w" });
+      expect(m.refs.sizes().live).toBe(0);
+    }
   });
 
   test("another person's job without jobs.read is NOT_FOUND, as an unknown one; with it, the card", async () => {
@@ -121,7 +126,7 @@ describe("a card's references and refusals", () => {
 
   test("a result that does not fit the card's state is UI_STATE_INVALID; a command with no card UI_SURFACE_UNKNOWN", async () => {
     expect(errorOf(await ask(mintRig({ job: lookJob(), problems: true })))).toMatchObject({ code: "UI_STATE_INVALID", details: { plugin: ID, surface: "card:look", problems: [{ path: "/out", reason: "required" }] } });
-    const other = lookJob({ params: { command: "write", args: {}, project: "p1", branch: "br-main", rev: 5 } } as never);
+    const other = lookJob({ params: { command: "write", args: {}, project: "p1", branch: "br-main", rev: 5, generation: GEN } } as never);
     expect(errorOf(await ask(mintRig({ job: other })))).toMatchObject({ code: "UI_SURFACE_UNKNOWN", details: { surface: "card:write" } });
   });
 });
@@ -155,6 +160,20 @@ describe("a surface's references are minted where its state was made", () => {
     expect(given).toEqual({ rev: 9, generation: GEN });
     expect(out.actions).toBeUndefined();
     expect(m.refs.sizes().live).toBe(0);
+  });
+});
+
+describe("a kept state answers an ask given a head only when made there or later, in its generation", () => {
+  test("servable", () => {
+    const at = { rev: 7, generation: GEN };
+    expect(servable({ state: 1, at }, at)).toBe(true);
+    expect(servable({ state: 1, at: { rev: 8, generation: { n: 0, incarnation: "i1" } } }, at)).toBe(true);
+    // Older (a commit since), made where nothing says (a put by a job that read no snapshot), before a rewind.
+    expect(servable({ state: 1, at: { rev: 6, generation: GEN } }, at)).toBe(false);
+    expect(servable({ state: 1 }, at)).toBe(false);
+    expect(servable({ state: 1, at: { rev: 9, generation: { incarnation: "i1", n: 1 } } }, at)).toBe(false);
+    // An ask given no head (no references to mint) takes any.
+    expect(servable({ state: 1 }, undefined)).toBe(true);
   });
 });
 
@@ -249,28 +268,29 @@ describe("the gate's tokens", () => {
     return { gate, ref, challenge, confirm, runs, ran, caller, advance: (ms: number) => void (now += ms) };
   }
 
-  test("a new challenge of the same write ends the earlier unconfirmed token; another write's stands", async () => {
+  test("a new challenge of a reference ends every earlier unconfirmed token of it, whatever its arguments; another reference's stands", async () => {
     const g = gateRig();
-    const a = g.ref(0);
+    const [a, b] = [g.ref(0), g.ref(1)];
+    const other = await g.challenge(b);
     const first = await g.challenge(a);
-    const second = await g.challenge(a);
     const titled = await g.challenge(a, "x");
+    const last = await g.challenge(a, "y");
     expect(g.gate.sizes().tokens).toBe(2);
-    expect(errorOf(await g.confirm(a, first))).toMatchObject({ code: "UI_CONFIRMATION_INVALID", details: { reason: "unknown" } });
+    for (const t of [first, titled]) expect(errorOf(await g.confirm(a, t))).toMatchObject({ code: "UI_CONFIRMATION_INVALID", details: { reason: "unknown" } });
     // A confirmed token is never ended by a challenge: a retry joins its run.
-    const running = g.confirm(a, second);
+    const running = g.confirm(a, last);
     await g.ran(1);
-    await g.challenge(a);
-    const again = g.confirm(a, second);
+    await g.challenge(a, "z");
+    const again = g.confirm(a, last);
     g.runs[0]!();
     expect(Exit.isSuccess(await running)).toBe(true);
     expect(okOf(await again)).toEqual(okOf(await running));
     expect(g.runs).toHaveLength(1);
-    // The other write's token still runs.
-    const other = g.confirm(a, titled);
+    // The other reference's token still runs.
+    const done = g.confirm(b, other);
     await g.ran(2);
     g.runs[1]!();
-    expect(Exit.isSuccess(await other)).toBe(true);
+    expect(Exit.isSuccess(await done)).toBe(true);
   });
 
   test("past the bound the oldest unconfirmed goes, never a running or answering one; with none to drop, UI_RATE_LIMITED", async () => {
@@ -281,19 +301,23 @@ describe("the gate's tokens", () => {
       const token = await g.challenge(ref);
       held.push({ ref, token, answer: g.confirm(ref, token) });
     }
-    const b = g.ref(100);
-    const open = await g.challenge(b, "t0");
+    const [b, c] = [g.ref(100), g.ref(104)];
+    const open = await g.challenge(b);
     expect(g.gate.sizes().tokens).toBe(TOKENS_PER_CONNECTION);
-    // A 33rd: the one unconfirmed token goes.
-    const next = await g.challenge(b, "t1");
+    // A 33rd, of another reference: the one unconfirmed token goes.
+    const next = await g.challenge(c);
     expect(errorOf(await g.confirm(b, open))).toMatchObject({ details: { reason: "unknown" } });
     // Confirm it too: now every token holds a run, and a challenge reserves nothing.
-    held.push({ ref: b, token: next, answer: g.confirm(b, next) });
+    held.push({ ref: c, token: next, answer: g.confirm(c, next) });
     await g.ran(TOKENS_PER_CONNECTION);
     const refused = errorOf(await runExit(g.gate.act(g.caller, g.ref(101))));
     expect(refused).toMatchObject({ code: "UI_RATE_LIMITED", details: { plugin: ID, method: "plugin.ui.act" } });
-    expect((refused!.details as { retryAfterMs: number }).retryAfterMs).toBeGreaterThan(0);
+    expect((refused!.details as { retryAfterMs: number }).retryAfterMs).toBe(CONFIRM_TOKEN_TTL_MS);
     expect(g.gate.sizes().tokens).toBe(TOKENS_PER_CONNECTION);
+    // Runs going past their tokens' life: when one ends no clock says, so a second at the least.
+    g.advance(CONFIRM_TOKEN_TTL_MS + 5);
+    expect(errorOf(await runExit(g.gate.act(g.caller, g.ref(105))))).toMatchObject({ code: "UI_RATE_LIMITED", details: { retryAfterMs: RETRY_FLOOR_MS } });
+    g.advance(-(CONFIRM_TOKEN_TTL_MS + 5));
     // The runs end: their answers are joined for their life, then they may go.
     for (const r of g.runs) r();
     for (const h of held) expect(okOf(await g.confirm(h.ref, h.token))).toEqual(okOf(await h.answer));

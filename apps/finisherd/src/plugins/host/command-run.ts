@@ -228,7 +228,8 @@ export function makeCommandRun(d: CommandRunDeps) {
       return yield* Effect.acquireUseRelease(
         Effect.sync(() => d.host.calls.hold(req.projectId, branch, pin)),
         (held) => Effect.gen(function* () {
-          const params: CommandRun = { command: e.info.command, args, project: req.projectId, branch, rev: pin.rev, snapshot: held.id, ...(req.clientContext == null ? {} : { clientContext: req.clientContext }) };
+          // The pin's generation goes with the run: a card on its result is minted in it (8K Task 10).
+          const params: CommandRun = { command: e.info.command, args, project: req.projectId, branch, rev: pin.rev, snapshot: held.id, ...(pin.generation == null ? {} : { generation: pin.generation as NonNullable<CommandRun["generation"]> }), ...(req.clientContext == null ? {} : { clientContext: req.clientContext }) };
           const { job, out } = yield* runJob(principal, e, params, rights, decided);
           // A read-only command's transaction is refused before fin-core applies anything.
           if (!e.info.writes && (out as { kind?: unknown } | null)?.kind === "tx") return yield* Effect.fail(readOnly(e.info.name));
