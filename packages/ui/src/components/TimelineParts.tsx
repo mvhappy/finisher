@@ -8,6 +8,13 @@ import { Waveform } from "./Waveform.tsx";
 
 export type TrackKind = "video" | "audio" | "caption";
 
+/** The fill of a clip no agent touched, by the kind of its track: one grey here, three colours a plugin theme can set. */
+const KIND_FILL: Record<TrackKind, string> = {
+  video: "bg-clip-video",
+  audio: "bg-clip-audio",
+  caption: "bg-clip-caption",
+};
+
 export type TimelineClipData = {
   id: string;
   /** The clip's name, or for a caption the words it shows. */
@@ -127,7 +134,7 @@ export function TimelineClip({ clip, kind, box, fps, label, onSelect, className,
     "@container absolute inset-y-1 flex flex-col overflow-hidden rounded-[0.1875rem] border text-start text-ink",
     touched
       ? "border-(color:--hue)/70 bg-[color-mix(in_oklch,var(--hue)_16%,var(--color-room-800))]"
-      : "border-line-strong/70 bg-room-700",
+      : cn("border-line-strong/70", KIND_FILL[kind]),
     onSelect !== undefined && (touched ? "hover:border-(color:--hue)" : "hover:border-ink-muted"),
     clip.selected === true && "z-[1] ring-2 ring-master ring-inset",
     className,
@@ -251,7 +258,7 @@ export function Playhead({ frame, duration, scale, label, onSeek, className, sty
   return (
     <div
       className={cn(
-        "pointer-events-none absolute inset-y-0 z-[4] w-px bg-master [translate:var(--playhead-x)] rtl:[translate:calc(var(--playhead-x)*-1)]",
+        "pointer-events-none absolute inset-y-0 z-[4] w-px bg-playhead [translate:var(--playhead-x)] rtl:[translate:calc(var(--playhead-x)*-1)]",
         className,
       )}
       style={{ "--playhead-x": `${framesToPx(frame, scale)}px`, ...style } as CSSProperties}
@@ -274,7 +281,7 @@ export function Playhead({ frame, duration, scale, label, onSeek, className, sty
             }
           : { "aria-hidden": true })}
       >
-        <span aria-hidden="true" className="block size-full bg-master [clip-path:polygon(0_0,100%_0,100%_55%,50%_100%,0_55%)]" />
+        <span aria-hidden="true" className="block size-full bg-playhead [clip-path:polygon(0_0,100%_0,100%_55%,50%_100%,0_55%)]" />
       </div>
     </div>
   );

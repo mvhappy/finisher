@@ -203,7 +203,7 @@ export function Composer({ label, placeholder, sendLabel, name = "message", disa
   return (
     <form
       className={cn(
-        "flex items-end gap-2 rounded-panel border border-line bg-room-950 p-1.5 ps-3 focus-within:border-master",
+        "flex items-end gap-2 rounded-panel border border-line bg-room-950 p-1.5 ps-3 focus-within:border-focus",
         className,
       )}
       {...rest}

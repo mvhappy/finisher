@@ -44,19 +44,11 @@
   --color-ink-ghost: oklch(0.46 0.008 265);
 
   /*
-   * Text by job, so a component names the job and the contrast is checked once
-   * here. A switched-off control reads at 4.5:1 on its own fill and on the
-   * surfaces a control sits on; a field's help and a read-only field's text
-   * can sit on any room surface.
+   * A switched-off control: its text reads at 4.5:1 on its own fill and on the
+   * surfaces a control sits on.
    */
   --color-ink-disabled: oklch(0.68 0.008 265);
   --color-fill-disabled: var(--color-room-700);
-  --color-hint: var(--color-ink-muted);
-  --color-ink-readonly: var(--color-ink-muted);
-
-  /* A field is a well to type into; one that cannot be edited is flat. */
-  --color-field: var(--color-room-950);
-  --color-field-readonly: transparent;
 
   /* Master: edge-code amber. The person's cut, the primary action. */
   --color-master: oklch(0.83 0.155 82);
@@ -72,28 +64,48 @@
   --color-branch-violet: oklch(0.72 0.155 290);
   --color-branch-red: oklch(0.71 0.185 28);
 
-  /* States reuse the branch hues so the palette stays one system. */
+  /* States reuse the branch hues so the palette stays one system. Danger is with the shell's own, below. */
   --color-ok: var(--color-branch-green);
   --color-warn: var(--color-master);
-  --color-danger: var(--color-branch-red);
   --color-info: var(--color-branch-cyan);
+
+  /*
+   * Roles a plugin theme can set apart (`src/theme/fc-token-map.ts`). Each has
+   * its own property and starts as one of the colours above.
+   */
+  --color-heading: var(--color-ink);
+  --color-hover: var(--color-room-700);
+  --color-playhead: var(--color-master);
+  --color-clip-video: var(--color-room-700);
+  --color-clip-audio: var(--color-room-700);
+  --color-clip-caption: var(--color-room-700);
+
+  /*
+   * The shell's own: trust dialogs, attribution chrome, destructive actions
+   * and the focus ring. No theme sets these, so none of them points at a
+   * colour a theme can set: each is written out, here and in high contrast.
+   * Danger is the red of the branch hues; its line and its wash are that red
+   * at an alpha. The focus ring is the master amber.
+   */
+  --color-trust-bg: oklch(0.22 0.006 265);
+  --color-trust-fg: oklch(0.96 0.012 95);
+  --color-trust-border: oklch(0.32 0.007 265);
+  --color-attribution-bg: oklch(0.245 0.006 265);
+  --color-attribution-fg: oklch(0.76 0.01 95);
+  --color-attribution-border: oklch(0.27 0.006 265);
+  --color-danger: oklch(0.71 0.185 28);
   --color-danger-line: oklch(0.71 0.185 28 / 0.5);
   --color-danger-wash: oklch(0.71 0.185 28 / 0.1);
-
-  /* Focus: the ring on every control and the edge of a focused field. */
-  --color-focus: var(--color-master);
+  --color-focus: oklch(0.83 0.155 82);
 
   /* Type. Archivo carries everything; its width axis is the expressive one. */
   /*
-   * Archivo is Latin only. After the system face come fallbacks by script, a
-   * macOS, a Windows and a Noto face each: Chinese, Japanese and Korean, then
-   * Arabic, Hebrew and Devanagari. Cyrillic and Greek are in the system face.
+   * Archivo is Latin only. After the system face come fallbacks by script (the
+   * parts are in `:root` below): Chinese, Japanese and Korean in the order the
+   * language asks for, then Arabic, Hebrew and Devanagari. Cyrillic and Greek
+   * are in the system face.
    */
-  --font-sans:
-    "Archivo Variable", "Archivo Fallback", ui-sans-serif, system-ui, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC",
-    "Hiragino Sans", "Yu Gothic", "Noto Sans CJK JP", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR",
-    "Geeza Pro", "Segoe UI", "Noto Sans Arabic", "Arial Hebrew", "Noto Sans Hebrew", "Kohinoor Devanagari", "Nirmala UI",
-    "Noto Sans Devanagari", sans-serif;
+  --font-sans: var(--font-latin), var(--font-cjk), var(--font-scripts), sans-serif;
   --font-mono: "Martian Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
   --text-2xs: 0.6875rem;
@@ -227,16 +239,31 @@
   --header-h: 3.75rem;
 
   /*
-   * Density. Control heights, the gap between controls and the padding inside
-   * a panel; `data-density="compact"` tightens them. The small control stays
-   * at or above the 24 px minimum target (WCAG 2.5.8) at every density.
+   * The fallback faces of `--font-sans`, a macOS, a Windows and a Noto face
+   * for each script. Han is one script drawn differently by language, so the
+   * order of the four East Asian groups follows `lang` (below); without one,
+   * Simplified Chinese leads.
+   */
+  --font-latin: "Archivo Variable", "Archivo Fallback", ui-sans-serif, system-ui;
+  --font-hans: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC";
+  --font-hant: "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC";
+  --font-ja: "Hiragino Sans", "Yu Gothic", "Noto Sans CJK JP";
+  --font-ko: "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR";
+  --font-scripts:
+    "Geeza Pro", "Segoe UI", "Noto Sans Arabic", "Arial Hebrew", "Noto Sans Hebrew", "Kohinoor Devanagari", "Nirmala UI",
+    "Noto Sans Devanagari";
+  --font-cjk: var(--font-hans), var(--font-hant), var(--font-ja), var(--font-ko);
+
+  /*
+   * Density. `--density-scale` sizes the controls, the gap between them and
+   * the padding inside a panel (the block below); `data-density="compact"`
+   * lowers it. No control goes under `--control-floor`: the 24 px minimum
+   * target (WCAG 2.5.8), and 40 px under a finger.
    */
   --density-scale: 1;
   --density-gap: 0.5rem;
   --density-padding: 0.75rem;
-  --control-sm: 2rem;
-  --control-md: 2.5rem;
-  --control-lg: 3rem;
+  --control-floor: 1.5rem;
 
   /* How far the focus ring stands off its control. */
   --focus-offset: 2px;
@@ -258,13 +285,53 @@
   --track-head-w: 4.5rem;
 }
 
+/*
+ * Sizes worked out from the density. They are set again on the element that
+ * carries a density, because a custom property is computed where it is
+ * declared: set on the root alone, they would keep the root's scale inside.
+ */
+:root,
+[data-density="compact"] {
+  --control-sm: max(var(--control-floor), calc(2rem * var(--density-scale)));
+  --control-md: max(var(--control-floor), calc(2.5rem * var(--density-scale)));
+  --control-lg: max(var(--control-floor), calc(3rem * var(--density-scale)));
+  --control-gap: calc(var(--density-gap) * var(--density-scale));
+  --panel-padding: calc(var(--density-padding) * var(--density-scale));
+}
+
 [data-density="compact"] {
   --density-scale: 0.8;
-  --density-gap: 0.375rem;
-  --density-padding: 0.5rem;
-  --control-sm: 1.5rem;
-  --control-md: 2rem;
-  --control-lg: 2.5rem;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --control-floor: 2.5rem;
+  }
+}
+
+/*
+ * Han by language. `--font-sans` is set again for the same reason as the
+ * sizes above; base.css applies it to an element that carries `lang`.
+ */
+:lang(zh),
+:lang(ja),
+:lang(ko) {
+  --font-sans: var(--font-latin), var(--font-cjk), var(--font-scripts), sans-serif;
+}
+:lang(zh) {
+  --font-cjk: var(--font-hans), var(--font-hant), var(--font-ja), var(--font-ko);
+}
+:lang(zh-Hant),
+:lang(zh-TW),
+:lang(zh-HK),
+:lang(zh-MO) {
+  --font-cjk: var(--font-hant), var(--font-hans), var(--font-ja), var(--font-ko);
+}
+:lang(ja) {
+  --font-cjk: var(--font-ja), var(--font-hans), var(--font-hant), var(--font-ko);
+}
+:lang(ko) {
+  --font-cjk: var(--font-ko), var(--font-ja), var(--font-hans), var(--font-hant);
 }
 
 /*
@@ -287,6 +354,7 @@
   --color-master: oklch(0.87 0.15 85);
   --color-master-bright: oklch(0.92 0.14 90);
   --color-master-dim: oklch(0.72 0.13 80);
+  --color-master-wash: oklch(0.87 0.15 85 / 0.12);
   --color-on-master: oklch(0.16 0.03 80);
 
   --color-branch-cyan: oklch(0.86 0.11 205);
@@ -294,9 +362,16 @@
   --color-branch-green: oklch(0.86 0.15 150);
   --color-branch-violet: oklch(0.8 0.12 290);
   --color-branch-red: oklch(0.79 0.13 28);
+
+  /* The shell's own, written out as in the default theme. Their surfaces stay. */
+  --color-trust-fg: oklch(0.99 0.006 95);
+  --color-trust-border: oklch(0.52 0.008 265);
+  --color-attribution-fg: oklch(0.9 0.008 95);
+  --color-attribution-border: oklch(0.42 0.007 265);
+  --color-danger: oklch(0.79 0.13 28);
   --color-danger-line: oklch(0.79 0.13 28 / 0.8);
   --color-danger-wash: oklch(0.79 0.13 28 / 0.16);
 
   /* The ring is leader white here: amber sits too close to the brighter lines. */
-  --color-focus: var(--color-ink);
+  --color-focus: oklch(0.99 0.006 95);
 }

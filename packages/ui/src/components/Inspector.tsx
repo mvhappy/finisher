@@ -16,7 +16,7 @@ export type InspectorSectionProps = Omit<HTMLAttributes<HTMLElement>, "title"> &
 export function InspectorSection({ title, actions, className, children, ...rest }: InspectorSectionProps) {
   const id = useId();
   return (
-    <section aria-labelledby={id} className={cn("grid gap-1.5 border-b border-line-soft p-3 last:border-b-0", className)} {...rest}>
+    <section aria-labelledby={id} className={cn("grid gap-1.5 border-b border-line-soft p-(--panel-padding) last:border-b-0", className)} {...rest}>
       <div className="flex min-h-7 items-center gap-2">
         <h3 id={id} className="type-label text-ink">
           {title}
@@ -35,7 +35,7 @@ type Touched = {
   touchedLabel?: string | undefined;
 };
 
-const ROW = "grid min-h-8 grid-cols-[minmax(0,5fr)_minmax(0,6fr)] items-center gap-2 pointer-coarse:min-h-10";
+const ROW = "grid min-h-8 grid-cols-[minmax(0,5fr)_minmax(0,6fr)] items-center gap-(--control-gap) pointer-coarse:min-h-10";
 const LABEL = "type-ui flex min-w-0 items-center gap-1.5 text-ink-muted";
 
 function Mark({ hue, touchedLabel }: Touched) {
@@ -94,7 +94,7 @@ export function InspectorNumber({ label, unit, hue, touchedLabel, className, id,
           <Icon name="adjust" className="size-4" />
         </Base.ScrubAreaCursor>
       </Base.ScrubArea>
-      <Base.Group className="flex h-8 min-w-0 items-center pointer-coarse:h-10 rounded-control border border-line bg-room-950 transition-colors duration-quick hover:border-line-strong focus-within:border-master data-disabled:opacity-45">
+      <Base.Group className="flex h-8 min-w-0 items-center pointer-coarse:h-10 rounded-control border border-line bg-room-950 transition-colors duration-quick hover:border-line-strong focus-within:border-focus data-disabled:opacity-45">
         <Base.Input className="type-code h-full w-full min-w-0 rounded-control bg-transparent px-2 text-ink outline-none" />
         {unit !== undefined ? <span className="type-code pe-2 text-[0.6875rem] text-ink-faint">{unit}</span> : null}
       </Base.Group>

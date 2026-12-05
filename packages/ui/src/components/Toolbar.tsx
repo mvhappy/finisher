@@ -58,7 +58,7 @@ export function IconButton({
           TOUCH_SIZE,
           variant === "primary"
             ? "bg-master text-on-master hover:bg-master-bright"
-            : "text-ink-muted hover:bg-room-700 hover:text-ink aria-pressed:bg-master-wash aria-pressed:text-master",
+            : "text-ink-muted hover:bg-hover hover:text-ink aria-pressed:bg-master-wash aria-pressed:text-master",
           className,
         )}
         {...rest}

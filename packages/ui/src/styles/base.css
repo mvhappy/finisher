@@ -35,6 +35,15 @@
     text-rendering: optimizeLegibility;
   }
 
+  /*
+   * Han takes the faces of its language (tokens.css sets `--font-sans` by
+   * `lang`). No specificity, so `code` and the other monospace elements keep
+   * their face.
+   */
+  :where([lang]) {
+    font-family: var(--font-sans);
+  }
+
   ::selection {
     background: var(--color-master);
     color: var(--color-on-master);

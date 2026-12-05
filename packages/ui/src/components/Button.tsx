@@ -32,8 +32,8 @@ const VARIANT: Record<ButtonVariant, string> = {
 };
 
 const SIZE: Record<ButtonSize, string> = {
-  // Heights follow the density. Under a finger the small size grows to 40 px tall.
-  sm: "h-(--control-sm) px-3 text-xs pointer-coarse:h-10",
+  // Heights follow the density and never go under the stylesheet's floor: 24 px, and 40 px under a finger.
+  sm: "h-(--control-sm) px-3 text-xs",
   md: "h-(--control-md) px-4 text-sm",
   lg: "h-(--control-lg) px-6 text-base",
 };

@@ -45,7 +45,7 @@ export function DialogContent({ className, children, closeLabel, ...rest }: Dial
           <Base.Close
             aria-label={closeLabel}
             className={cn(
-              "absolute end-3 top-3 grid size-8 place-items-center rounded-control text-ink-muted transition-colors duration-quick hover:bg-room-700 hover:text-ink",
+              "absolute end-3 top-3 grid size-8 place-items-center rounded-control text-ink-muted transition-colors duration-quick hover:bg-hover hover:text-ink",
               TOUCH_SIZE,
               "pointer-coarse:end-2 pointer-coarse:top-2",
             )}

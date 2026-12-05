@@ -1,15 +1,22 @@
 import { describe, expect, it } from "vitest";
+import { parseOklch } from "../lib/color.ts";
 import type { TokenScope } from "../lib/tokens.ts";
-import { colors, px, ratio, ROOMS, token } from "../../test/support/stylesheet.ts";
+import { colors, families, px, ratio, ROOMS, token } from "../../test/support/stylesheet.ts";
 
 /** WCAG 2.2: 1.4.3 text (AA), 1.4.6 text (AAA), 1.4.11 marks that show a state, 2.5.8 target size in CSS px. */
 const AA_TEXT = 4.5;
 const AAA_TEXT = 7;
 const AA_MARK = 3;
 const MIN_TARGET_PX = 24;
+/** This package's own floor for a control under a finger (README, "Touch"). */
+const TOUCH_TARGET_PX = 40;
 
 const HIGH: TokenScope = { contrast: "high" };
+const THEMES: TokenScope[] = [{}, HIGH];
 const DENSITIES: TokenScope[] = [{}, { density: "compact" }];
+const CONTROLS = ["--control-sm", "--control-md", "--control-lg"];
+/** The surfaces a control sits on. */
+const CONTROL_SURFACES = ["room-950", "room-900", "room-850", "room-800"];
 
 /**
  * Colour tokens that never draw text that must be read: surfaces, fills, lines,
@@ -17,48 +24,42 @@ const DENSITIES: TokenScope[] = [{}, { density: "compact" }];
  * its own fill). Every other colour token is a text role.
  */
 const NOT_TEXT =
-  /^(transparent|current|screen|room-\d+|field(-readonly)?|fill-disabled|line(-soft|-strong)?|ink-ghost|master-(bright|dim|wash)|on-master|danger-(wash|line)|focus)$/;
+  /^(transparent|current|screen|room-\d+|hover|clip-(video|audio|caption)|playhead|fill-disabled|line(-soft|-strong)?|ink-ghost|master-(bright|dim|wash)|on-master|danger-(wash|line)|(trust|attribution)-(bg|border)|focus)$/;
 
 function textRoles(scope: TokenScope): string[] {
   return Object.keys(colors(scope)).filter((name) => !NOT_TEXT.test(name));
 }
 
+const say = (scope: TokenScope, what: string): string => `${what} ${JSON.stringify(scope)}`;
+
 describe("the recorded defects", () => {
   it("disabled_button_text_meets_aa_on_its_fill_and_on_the_surfaces_a_button_sits_on", () => {
-    for (const bg of ["fill-disabled", "room-950", "room-900", "room-850", "room-800"]) {
-      expect(ratio("ink-disabled", bg), bg).toBeGreaterThanOrEqual(AA_TEXT);
+    for (const theme of THEMES) {
+      for (const bg of ["fill-disabled", ...CONTROL_SURFACES]) {
+        expect(ratio("ink-disabled", bg, theme), say(theme, bg)).toBeGreaterThanOrEqual(AA_TEXT);
+      }
     }
   });
 
-  it("field_hint_meets_aa_on_every_room_surface", () => {
-    for (const bg of ROOMS) expect(ratio("hint", bg), bg).toBeGreaterThanOrEqual(AA_TEXT);
-  });
-
-  it("field_focus_colour_stands_out_from_the_field_and_from_its_resting_and_hover_borders", () => {
-    for (const against of ["field", "line", "line-strong"]) {
-      expect(ratio("focus", against), against).toBeGreaterThanOrEqual(AA_MARK);
-    }
-  });
-
-  it("read_only_field_has_no_well_and_its_text_meets_aa_on_every_room_surface", () => {
-    expect(token("--color-field-readonly")).not.toBe(token("--color-field"));
-    for (const bg of ROOMS) expect(ratio("ink-readonly", bg), bg).toBeGreaterThanOrEqual(AA_TEXT);
-  });
-
-  it("small_button_is_at_least_the_minimum_target_size_at_every_density", () => {
+  it("every_control_size_is_at_least_40_px_under_a_coarse_pointer_and_24_px_otherwise_at_every_density", () => {
     for (const density of DENSITIES) {
-      expect(px("--control-sm", density), JSON.stringify(density)).toBeGreaterThanOrEqual(MIN_TARGET_PX);
+      for (const name of CONTROLS) {
+        expect(px(name, { ...density, pointer: "coarse" }), say(density, `${name} coarse`)).toBeGreaterThanOrEqual(TOUCH_TARGET_PX);
+        expect(px(name, density), say(density, name)).toBeGreaterThanOrEqual(MIN_TARGET_PX);
+      }
     }
   });
 });
 
 describe("density", () => {
-  it("compact_density_tightens_controls_gaps_and_padding", () => {
-    const compact: TokenScope = { density: "compact" };
-    for (const name of ["--control-sm", "--control-md", "--control-lg", "--density-gap", "--density-padding"]) {
-      expect(px(name, compact), name).toBeLessThan(px(name));
+  const compact: TokenScope = { density: "compact" };
+
+  it("compact_density_scales_controls_gaps_and_padding_by_the_density_scale", () => {
+    const scale = Number(token("--density-scale", compact));
+    expect(scale).toBeLessThan(Number(token("--density-scale")));
+    for (const name of [...CONTROLS, "--control-gap", "--panel-padding"]) {
+      expect(px(name, compact), name).toBeCloseTo(px(name) * scale, 6);
     }
-    expect(Number(token("--density-scale", compact))).toBeLessThan(Number(token("--density-scale")));
   });
 
   it("controls_keep_their_order_of_size_at_every_density", () => {
@@ -69,11 +70,40 @@ describe("density", () => {
   });
 });
 
-describe("the high-contrast dark variant", () => {
-  it("high_contrast_changes_the_text_colours", () => {
-    expect(token("--color-ink", HIGH)).not.toBe(token("--color-ink"));
+describe("focus", () => {
+  it("focus_ring_stands_out_from_every_surface_a_control_sits_on_in_both_themes", () => {
+    for (const theme of THEMES) {
+      for (const bg of CONTROL_SURFACES) expect(ratio("focus", bg, theme), say(theme, bg)).toBeGreaterThanOrEqual(AA_MARK);
+    }
+  });
+});
+
+describe("the shell's own colours", () => {
+  it("trust_dialog_and_attribution_text_meets_aa_on_its_own_surface_in_both_themes", () => {
+    for (const theme of THEMES) {
+      for (const role of ["trust", "attribution"]) {
+        expect(ratio(`${role}-fg`, `${role}-bg`, theme), say(theme, role)).toBeGreaterThanOrEqual(AA_TEXT);
+      }
+    }
   });
 
+  it("a_wash_and_a_line_are_their_colour_at_an_alpha_in_both_themes", () => {
+    const pairs = [
+      ["master-wash", "master"],
+      ["danger-wash", "danger"],
+      ["danger-line", "danger"],
+    ] as const;
+    for (const theme of THEMES) {
+      for (const [tint, solid] of pairs) {
+        const tinted = parseOklch(token(`--color-${tint}`, theme));
+        expect(tinted?.alpha, say(theme, tint)).toBeLessThan(1);
+        expect({ ...tinted, alpha: 1 }, say(theme, tint)).toEqual(parseOklch(token(`--color-${solid}`, theme)));
+      }
+    }
+  });
+});
+
+describe("the high-contrast dark variant", () => {
   it("high_contrast_every_text_role_meets_aa_on_every_room_surface", () => {
     const roles = textRoles(HIGH);
     expect(roles).toContain("ink-faint");
@@ -83,7 +113,7 @@ describe("the high-contrast dark variant", () => {
   });
 
   it("high_contrast_reading_text_meets_aaa_on_every_room_surface", () => {
-    for (const fg of ["ink", "ink-muted", "hint", "ink-readonly"]) {
+    for (const fg of ["ink", "ink-muted", "heading"]) {
       for (const bg of ROOMS) expect(ratio(fg, bg, HIGH), `${fg} on ${bg}`).toBeGreaterThanOrEqual(AAA_TEXT);
     }
   });
@@ -94,45 +124,63 @@ describe("the high-contrast dark variant", () => {
     }
   });
 
-  it("high_contrast_text_on_the_primary_action_and_on_a_disabled_fill_meets_aa", () => {
+  it("high_contrast_text_on_the_primary_action_meets_aa", () => {
     expect(ratio("on-master", "master", HIGH)).toBeGreaterThanOrEqual(AA_TEXT);
     expect(ratio("on-master", "master-bright", HIGH)).toBeGreaterThanOrEqual(AA_TEXT);
-    expect(ratio("ink-disabled", "fill-disabled", HIGH)).toBeGreaterThanOrEqual(AA_TEXT);
   });
 
-  it("high_contrast_control_borders_and_the_focus_colour_stand_out_from_every_surface_a_control_sits_on", () => {
-    for (const bg of ["room-950", "room-900", "room-850", "room-800"]) {
-      expect(ratio("line-strong", bg, HIGH), bg).toBeGreaterThanOrEqual(AA_MARK);
-      expect(ratio("focus", bg, HIGH), bg).toBeGreaterThanOrEqual(AA_MARK);
-    }
+  it("high_contrast_control_borders_stand_out_from_every_surface_a_control_sits_on_and_the_focus_ring_from_them", () => {
+    for (const bg of CONTROL_SURFACES) expect(ratio("line-strong", bg, HIGH), bg).toBeGreaterThanOrEqual(AA_MARK);
     expect(ratio("focus", "line-strong", HIGH)).toBeGreaterThanOrEqual(AA_MARK);
   });
 });
 
 describe("the interface font stack", () => {
-  /** System faces that cover a script, by platform: macOS and iOS, Windows, then the Noto face Linux and Android carry. */
-  const FACES: Record<string, string[]> = {
-    cjk: [
-      "PingFang SC", "PingFang TC", "Hiragino Sans", "Apple SD Gothic Neo", "Microsoft YaHei", "Microsoft JhengHei",
-      "Yu Gothic", "Meiryo", "Malgun Gothic", "Noto Sans CJK SC", "Noto Sans CJK JP", "Noto Sans CJK KR",
-    ],
-    arabic: ["Geeza Pro", "SF Arabic", "Segoe UI", "Noto Sans Arabic", "Noto Naskh Arabic"],
-    hebrew: ["Arial Hebrew", "SF Hebrew", "Segoe UI", "Noto Sans Hebrew"],
-    devanagari: ["Kohinoor Devanagari", "Devanagari Sangam MN", "Nirmala UI", "Noto Sans Devanagari"],
+  /** The faces that carry a script on macOS and iOS, on Windows, and the Noto face Linux and Android carry. */
+  const FACES: Record<string, Record<"apple" | "windows" | "noto", string[]>> = {
+    "chinese, simplified": { apple: ["PingFang SC"], windows: ["Microsoft YaHei"], noto: ["Noto Sans CJK SC"] },
+    "chinese, traditional": { apple: ["PingFang TC"], windows: ["Microsoft JhengHei"], noto: ["Noto Sans CJK TC"] },
+    japanese: { apple: ["Hiragino Sans"], windows: ["Yu Gothic", "Meiryo"], noto: ["Noto Sans CJK JP"] },
+    korean: { apple: ["Apple SD Gothic Neo"], windows: ["Malgun Gothic"], noto: ["Noto Sans CJK KR"] },
+    arabic: { apple: ["Geeza Pro", "SF Arabic"], windows: ["Segoe UI"], noto: ["Noto Sans Arabic", "Noto Naskh Arabic"] },
+    hebrew: { apple: ["Arial Hebrew", "SF Hebrew"], windows: ["Segoe UI"], noto: ["Noto Sans Hebrew"] },
+    devanagari: {
+      apple: ["Kohinoor Devanagari", "Devanagari Sangam MN"],
+      windows: ["Nirmala UI"],
+      noto: ["Noto Sans Devanagari"],
+    },
   };
+  const facesOf = (script: string): string[] => Object.values(FACES[script] ?? {}).flat();
+  /** Every face above that draws Han: the Chinese, Japanese and Korean ones. */
+  const HAN = ["chinese, simplified", "chinese, traditional", "japanese", "korean"].flatMap(facesOf);
 
   it("font_stack_names_a_fallback_for_cjk_arabic_hebrew_devanagari", () => {
-    const stack = token("--font-sans")
-      .split(",")
-      .map((family) => family.trim().replace(/^"|"$/g, ""));
-    for (const [script, faces] of Object.entries(FACES)) {
-      expect(
-        stack.filter((family) => faces.includes(family)),
-        script,
-      ).not.toEqual([]);
+    const stack = families("--font-sans");
+    for (const [script, platforms] of Object.entries(FACES)) {
+      for (const [platform, faces] of Object.entries(platforms)) {
+        expect(
+          stack.filter((family) => faces.includes(family)),
+          `${script}, ${platform}`,
+        ).not.toEqual([]);
+      }
     }
     // The brand face leads and a generic family ends the stack, so a missing glyph never leaves the system.
     expect(stack[0]).toBe("Archivo Variable");
     expect(stack.at(-1)).toBe("sans-serif");
+  });
+
+  it("han_text_takes_the_faces_of_its_own_language_first", () => {
+    const first = (lang?: string): string | undefined =>
+      families("--font-sans", lang === undefined ? {} : { lang }).find((family) => HAN.includes(family));
+    for (const [lang, script] of [
+      ["ja", "japanese"],
+      ["ko-KR", "korean"],
+      ["zh-CN", "chinese, simplified"],
+      ["zh-Hant", "chinese, traditional"],
+      ["zh-TW", "chinese, traditional"],
+      ["zh-HK", "chinese, traditional"],
+    ] as const) {
+      expect(facesOf(script), lang).toContain(first(lang));
+    }
   });
 });

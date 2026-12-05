@@ -90,7 +90,7 @@ export function BranchBar({ label, branches, current, onSelect, className, child
                   type="button"
                   aria-pressed={selected}
                   onClick={() => onSelect(branch.name)}
-                  className={cn(shell, "group/branch transition-colors duration-quick ease-out hover:bg-room-700 focus-visible:rounded-full", FOCUS_INK, TOUCH_AREA)}
+                  className={cn(shell, "group/branch transition-colors duration-quick ease-out hover:bg-hover focus-visible:rounded-full", FOCUS_INK, TOUCH_AREA)}
                 >
                   {body}
                 </button>
