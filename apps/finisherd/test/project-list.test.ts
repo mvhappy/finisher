@@ -317,6 +317,29 @@ describe("posters and durations in project.list", () => {
     expect((await frameJobs(c, a.id)).map((j) => j.state)).toEqual(["succeeded"]);
   });
 
+  test("a_poster_frame_job_does_not_reopen_a_closed_project", async () => {
+    const s = await startClocked();
+    const c = await as();
+    const a = await create(c, "Alpha");
+    const asset = await cut(c, a.id);
+    s.time.advance(POSTER_QUIET_MS);
+    // A first poster, so the capability answer the next one waits for is there already.
+    if ((await withPoster(c, a.id)) === undefined) return;
+    // Dispatch is held: the next poster's frame job is submitted and stays queued, not yet prepared.
+    await Effect.runPromise(s.jobEngine!.pause({ all: true }));
+    ok(await commit(c, a.id, tx(txId(2), 1, [insert(0, 1, asset)])));
+    s.time.advance(POSTER_QUIET_MS);
+    await until(async () => (await frameJobs(c, a.id)).some((j) => j.state === "queued"));
+    ok(await c.call("project.close", { projectId: a.id }));
+    await Effect.runPromise(s.jobEngine!.resume({ all: true }));
+    // The job's prepare finds the project closed and gives up: it is not opened again.
+    const ended = await until(async () => {
+      const [job] = await frameJobs(c, a.id);
+      return job !== undefined && job.state !== "queued" && job.state !== "running" && job;
+    });
+    expect([ended.state, ended.error?.code, (await entryOf(c, a.id)).open]).toEqual(["failed", "ENGINE_CLOSED", false]);
+  });
+
   test("a_commit_on_another_branch_changes_neither", async () => {
     const s = await startClocked();
     const c = await as();

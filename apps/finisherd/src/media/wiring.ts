@@ -54,7 +54,7 @@ import { MEDIA_FRAMES } from "../jobs/kinds/media.frames.ts";
 import { MEDIA_LOOK } from "../jobs/kinds/media.look.ts";
 import type { ProxyKindDeps } from "../jobs/kinds/media.proxy.ts";
 import { MEDIA_THUMBS } from "../jobs/kinds/media.thumbs.ts";
-import { MEDIA_PREVIEW_FRAMES } from "../jobs/kinds/media.previewFrames.ts";
+import { MEDIA_PREVIEW_FRAMES, WHILE_OPEN } from "../jobs/kinds/media.previewFrames.ts";
 import { evalFrameVia, makePreviewFramesService, type PreviewFramesService } from "./preview-frames.ts";
 import { makePreviewRetry, type PreviewRetry } from "./preview-retry.ts";
 import { type LookTemplateJobs, makeLookTemplateJobs, templateJobEnded } from "./template-size-wait.ts";
@@ -462,7 +462,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       let posterFrames: PreviewFramesService | undefined;
       const framesWhileOpen = (): PreviewFramesService => {
         const open = projects.whileOpen;
-        return (posterFrames ??= makePreviewFramesService({ registry: { ensure: () => Effect.void, resolveBranch: (_id, branch) => Effect.succeed(branch), snapshot: open.snapshot }, evalFrame: evalFrameVia(open.onBranch), engine, capabilities, cache: () => mediaCache.cache, ...(previewRetry === undefined ? {} : { retry: previewRetry }) }));
+        return (posterFrames ??= makePreviewFramesService({ registry: { ensure: () => Effect.void, resolveBranch: (_id, branch) => Effect.succeed(branch), snapshot: open.snapshot }, evalFrame: evalFrameVia(open.onBranch), host: WHILE_OPEN, engine, capabilities, cache: () => mediaCache.cache, ...(previewRetry === undefined ? {} : { retry: previewRetry }) }));
       };
       posters = makePosters({ registry: projects, previewFrames: { request: (owner, req) => framesWhileOpen().request(owner, req) }, owner: MEDIA_SYSTEM_OWNER, now: clock });
       for (const id of opened) (posters.opened(id), void fileWorkOnce(id));
