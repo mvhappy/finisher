@@ -4,6 +4,7 @@
 // generator wrote a type the schema does not have, and the constant below stops compiling, naming
 // the RPCs.
 // - Every RPC has its two types, and no other tag has any.
+// - The error is exactly the encoded type of the schema the RPCs fail with.
 // - A payload is exactly its schema's encoded type.
 // - An answer is assignable to its schema's encoded type with arrays read-only (the page's are
 //   always read-only): no member has a type the schema does not give it. The other direction is
@@ -12,7 +13,9 @@
 //   by design. The generator's rules are held on fixtures (scripts/page-contracts-generate.test.mjs).
 import type { Schema } from "effect";
 import type { Rpc, RpcGroup } from "effect/rpc";
+import type { FinError } from "../errors.ts";
 import type { FinRpcs } from "../rpc.ts";
+import type { WireError } from "./generated/error-details.ts";
 import type { RpcPayloads, RpcSuccesses, RpcTag } from "./generated/rpc.ts";
 
 type Rpcs = RpcGroup.Rpcs<typeof FinRpcs>;
@@ -36,6 +39,10 @@ type SuccessesDiffer = { [T in Exclude<RpcTag, KeptList>]: [RpcSuccesses[T]] ext
 /** `true` when no tag differs; else the tags, which `true` is not. */
 type None<Tags> = [Tags] extends [never] ? true : Tags;
 
+type ErrorWire = (typeof FinError)["Encoded"];
+type ErrorDiffers = [WireError] extends [ErrorWire] ? ([ErrorWire] extends [WireError] ? never : "WireError") : "WireError";
+
 export const everyRpcIsTyped: None<TagsDiffer> = true;
+export const errorIsTheSchema: None<ErrorDiffers> = true;
 export const payloadsAreTheSchemas: None<PayloadsDiffer> = true;
 export const successesFitTheSchemas: None<SuccessesDiffer> = true;

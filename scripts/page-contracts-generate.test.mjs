@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { errorDetailsFile, sharedError } from "../packages/contracts/scripts/generate-page.mjs";
 import { typeOf } from "../packages/contracts/scripts/page/emit-type.mjs";
 import { sliceDeclarations, sliceRules } from "../packages/contracts/scripts/page/rule-source.mjs";
 import { stored } from "../packages/contracts/src/generated/schemas.ts";
@@ -160,6 +161,22 @@ test("a stored record named for no model type is refused: its type would resolve
 
 test("a kept value whose stored side has no wire form is refused too", () => {
   refused(S.Struct({ v: kept(S.Struct({ at: S.Date })) }), "a declared type with no encoding at fixture.rpc payload.v.at");
+});
+
+// --- the error an RPC fails with
+
+class Failed extends S.TaggedError()("Failed", { code: S.String, details: S.Unknown, fix: S.optional(S.String) }) {}
+
+test("the error the RPCs fail with is written once, by its wire side", () => {
+  const file = errorDetailsFile({ codes: [], schemas: {}, error: Failed });
+  assert.ok(file.includes(lines("export type WireError = {", '  readonly _tag: "Failed";', "  readonly code: string;", "  readonly details: unknown;", "  readonly fix?: string | undefined;", "};")), file);
+});
+
+test("the RPCs' one error is the schema each that can fail names; one that names another is refused by its tag", () => {
+  class Other extends S.TaggedError()("Other", { code: S.String }) {}
+  const rpc = (tag, errorSchema) => ({ _tag: tag, errorSchema });
+  assert.equal(sharedError([rpc("a.never", S.Never), rpc("a.get", Failed), rpc("a.set", Failed)]), Failed);
+  assert.throws(() => sharedError([rpc("a.get", Failed), rpc("a.odd", Other)]), { message: 'PAGE_ERROR_NOT_SHARED "a.odd" fails with another error than the RPCs before it: the page has one error type' });
 });
 
 // --- a rule's functions, from their source

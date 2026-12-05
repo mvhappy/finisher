@@ -4,7 +4,8 @@
 // (scripts/check-client-imports.mjs):
 //   @finisher/contracts/page                 RPC payloads and answers by tag, the stream tags, the
 //                                            rules and `mayCall`, node and approval kinds,
-//                                            `ClientContext`, error classes and details
+//                                            `ClientContext`, the error an RPC fails with, error
+//                                            classes and details
 //   @finisher/contracts/page/ui-expr         the `when` expression evaluator
 //   @finisher/contracts/page/ui-keys         chords, host actions, keybinding resolution and dispatch
 //   @finisher/contracts/page/ui-tables       the UI tables (theme tokens, slots, limits)
@@ -20,4 +21,4 @@ export { APPROVAL_KINDS, NODE_KINDS } from "./generated/kinds.ts";
 export type { ApprovalKind, KnownApprovalKind, KnownNodeKind, NodeKind } from "./generated/kinds.ts";
 export { CLIENT_ID_MAX, CLIENT_SELECTION_MAX, type ClientContext } from "./generated/client-context.ts";
 export { ERROR_CLASS, type ErrorClass, type ErrorCode } from "../generated/error-class.ts";
-export type { ErrorDetails } from "./generated/error-details.ts";
+export type { ErrorDetails, WireError } from "./generated/error-details.ts";

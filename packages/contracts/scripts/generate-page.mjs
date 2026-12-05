@@ -5,7 +5,7 @@
 //                     `mayCall` reads it (src/page/may-call.ts), and the stream tags
 //   kinds.ts          the node and approval kinds
 //   client-context.ts `ClientContext` and its limits
-//   error-details.ts  each error code's details
+//   error-details.ts  the error an RPC fails with, and each error code's details
 // Types come from the schemas' encoded side (page/emit-type.mjs); a rule's functions and the
 // facts they read come from their source text (page/rule-source.mjs). A construct that cannot be
 // written faithfully stops the run by name: nothing is approximated.
@@ -129,10 +129,33 @@ export const CLIENT_ID_MAX = ${text(idMax)};
 `;
 }
 
-/** error-details.ts: `codes` are every code; `schemas` the typed codes' details. An untyped code's details are any object. */
-export function errorDetailsFile({ codes, schemas }) {
+/**
+ * The one schema every RPC that can fail fails with (`undefined` when none can). The page has one
+ * error type, so an RPC that names another schema is refused by its tag.
+ */
+export function sharedError(rpcs) {
+  let shared;
+  for (const rpc of rpcs) {
+    if (rpc.errorSchema.ast._tag === "Never") continue;
+    shared ??= rpc.errorSchema;
+    if (rpc.errorSchema !== shared) throw new Error(`PAGE_ERROR_NOT_SHARED ${text(rpc._tag)} fails with another error than the RPCs before it: the page has one error type`);
+  }
+  return shared;
+}
+
+/**
+ * error-details.ts: `codes` are every code; `schemas` the typed codes' details (an untyped code's
+ * details are any object); `error` the schema the RPCs fail with (`sharedError`).
+ */
+export function errorDetailsFile({ codes, schemas, error }) {
   const untyped = "{\n  readonly [key: string]: unknown;\n}";
   return head(`
+/**
+ * An error as the wire carries it (src/errors.ts). \`code\` is open: a newer server or a plugin
+ * may send one this build does not know. \`details\` are \`ErrorDetails[code]\` for a code it does.
+ */
+export type WireError = ${error === undefined ? "never" : typeOf(error, "the RPCs' error")};
+
 /** Each code's details, by code, as the wire carries them (an untyped code's are any object). */
 export interface ErrorDetails {
 ${members(codes.map((code) => [code, Object.hasOwn(schemas, code) ? typeOf(schemas[code], `${code} details`) : untyped]))}}
@@ -169,7 +192,7 @@ export async function generate(pkg) {
     }),
     [`${DIR}/kinds.ts`]: kindsFile({ nodeKinds: KnownNodeKind.literals, approvalKinds: ApprovalKindSchema.literals }),
     [`${DIR}/client-context.ts`]: clientContextFile({ schema: context.ClientContext, selectionMax: context.CLIENT_SELECTION_MAX, idMax: context.CLIENT_ID_MAX }),
-    [`${DIR}/error-details.ts`]: errorDetailsFile({ codes: Object.keys(errors.ERROR_CLASS), schemas: errors.ERROR_DETAILS_SCHEMA }),
+    [`${DIR}/error-details.ts`]: errorDetailsFile({ codes: Object.keys(errors.ERROR_CLASS), schemas: errors.ERROR_DETAILS_SCHEMA, error: sharedError(index.FEATURE_RPCS) }),
   };
 }
 

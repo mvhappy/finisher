@@ -1,6 +1,19 @@
 // Generated from the contracts' schemas and rules by packages/contracts/scripts/generate-page.mjs.
 // Do not edit by hand: change the contract and run `pnpm regen`.
 
+/**
+ * An error as the wire carries it (src/errors.ts). `code` is open: a newer server or a plugin
+ * may send one this build does not know. `details` are `ErrorDetails[code]` for a code it does.
+ */
+export type WireError = {
+  readonly _tag: "FinError";
+  readonly code: string;
+  readonly message: string;
+  readonly details: unknown;
+  readonly fix?: string | undefined;
+  readonly class?: string | undefined;
+};
+
 /** Each code's details, by code, as the wire carries them (an untyped code's are any object). */
 export interface ErrorDetails {
   ACCOUNT_CONFIRM_STALE: {
