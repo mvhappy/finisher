@@ -12,6 +12,7 @@
 - Running: t3code child "e child: #823 row 1 Linux" (unit e823-row1b, split per stage, nextest; queued in heavy since 00:56 CET; scratch branch e-823-row1-linux, delete after). Stage 11 (nextest --workspace) green 06:00-06:55 CET: 9510 passed, 0 failed, 23 skipped; the earlier lease_store_branch failure did not recur after L4 freed t3code /dev/shm (tests had fallen back to fsync on disk). Doctests and later stages queued. Post its table on #823.
 - Linux row 2 done (23085): iGPU 1.04x vs >= 1.5x, profiled (CPU/GPU serialized per frame), spec §14 note added; owner question 23086 (rec: hold v1, fix via Task 36 + render-thread pipelining, re-measure on the iGPU host). e-gpu-pci-row (narrow sandbox fix, c3e9657f9) lands first: NOT queued, the pc-worker child's land submit was denied by its permission classifier (orch 23119); worktree e-gpu-pci-gates on pc-worker left for the submit.
 - Linux row 6 done (23092): Mac and Windows av1-web decode on Linux, 0 below T5; H.264 n/a on Linux by design. Row 6 complete.
+- #1113 (Task 36) claimed (orch 23230): Opus child on t3code 'e impl: #1113 GPU NV12 conversion and pad for exports', branch e-1113-gpu-nv12 stacked on e-823-macos; then Task 37 (#1115), re-measure row 2 on worker2 from its tarball.
 
 ## Next step
 1. Row 2 owner decision applied (spec §14 v1 >= 1.0x Linux iGPU; plan Task 37 pipelining). Post the record on #823.
