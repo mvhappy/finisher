@@ -711,6 +711,9 @@ can declare one.
   `ui.locale` is a well-formed language tag of at most 64 bytes; unset, the client follows the system. The
   server reads nothing else into either value, so the client checks what it reads back: an arrangement against
   its own schema, and a tag against the languages it ships, falling back when none matches.
+- **What a write costs.** A write of the value the layer already holds changes nothing: the file is not
+  rewritten and no audit row is added. Two documents with the same keys in another order are two values. Writes
+  are not otherwise limited in rate, so the client saves when an edit settles, not while it is under way.
 - **A known limit.** The `user` layer is one document a server, not one a person. Every paired device shares
   these values: a device reads what another wrote, a write replaces the whole value, and the last write wins.
   With one owner a server this is the intended behaviour. Storage per person is not built.

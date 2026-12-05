@@ -4,7 +4,7 @@
 // denial audit) to the handler as the server wires it (`customise/rpc.ts`), over real layer files
 // (`support/customise-rig.ts`).
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type FinError, inlineValueBytes, type Principal, ruleOf, SCOPES } from "@finisher/contracts";
 import { Effect } from "effect";
@@ -289,6 +289,43 @@ describe("customise.set: personal keys", () => {
     const c = chained(device());
     await c.set({ layer: "user", key: "ui.locale", value: "pt-BR" });
     expect(c.audited).toEqual([{ kind: "customise.set", principal: { kind: "device", id: paired.id }, outcome: "ok", details: { rpc: "customise.set", layer: "user", key: "ui.locale" } }]);
+  });
+
+  test("a_personal_write_of_the_stored_value_writes_nothing_and_audits_nothing", async () => {
+    const c = chained(device());
+    const payload = { layer: "user", key: "ui.arrangements", value: ARRANGEMENTS } as const;
+    const first = await c.set(payload);
+    // A write replaces the file (temp, then rename), so the file's inode tells a write from none.
+    const written = statSync(settings()).ino;
+    expect(await c.set({ ...payload, value: structuredClone(ARRANGEMENTS) })).toEqual(first);
+    expect(statSync(settings()).ino).toBe(written);
+    expect(kinds(c)).toEqual(["customise.set"]);
+  });
+
+  test("removing_a_personal_key_that_is_not_set_writes_nothing_and_audits_nothing", async () => {
+    const c = chained(device());
+    expect(await c.set({ layer: "user", key: "ui.locale", value: null })).toEqual({ layer: "user", key: "ui.locale", removed: true });
+    expect(existsSync(settings())).toBe(false);
+    expect(c.audited).toEqual([]);
+  });
+
+  test("a_personal_document_with_its_keys_in_another_order_is_another_value", async () => {
+    // The order of a document's keys is the client's to mean something by (its arrangements' order).
+    const c = chained(device());
+    await c.set({ layer: "user", key: "ui.arrangements", value: { Edit: {}, Review: {} } });
+    await c.set({ layer: "user", key: "ui.arrangements", value: { Review: {}, Edit: {} } });
+    expect(Object.keys(userValues()?.["ui.arrangements"] as object)).toEqual(["Review", "Edit"]);
+    expect(kinds(c)).toEqual(["customise.set", "customise.set"]);
+  });
+
+  test("a_repeated_write_of_another_key_is_still_written_and_audited", async () => {
+    // Only a personal key's repeat is dropped: every other write is recorded as it was.
+    const set = () => run(rig.direct["customise.set"]({ layer: "user", key: "ui.theme", value: "@acme/brand:night" }, person));
+    await set();
+    const written = statSync(settings()).ino;
+    await set();
+    expect(statSync(settings()).ino).not.toBe(written);
+    expect(rig.audited.map((a) => a.kind)).toEqual(["customise.set", "customise.set"]);
   });
 
   test("a_personal_value_reads_back_to_a_person_and_never_to_an_agent", async () => {

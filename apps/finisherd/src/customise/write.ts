@@ -49,7 +49,7 @@ import type { SnapshotPack } from "./types.ts";
 type Raw = Record<string, unknown>;
 
 /** `settings-write.ts` `patchSection` with a function patch and a size cap (passed in: it loads the native module through `config.ts`). */
-export type PatchSection = (serverData: string, section: string, patch: (current: Readonly<Raw>) => Readonly<Raw>, check?: (merged: Raw | undefined, file: string) => void, maxBytes?: number) => unknown;
+export type PatchSection = (serverData: string, section: string, patch: (current: Readonly<Raw>) => Readonly<Raw> | undefined, check?: (merged: Raw | undefined, file: string) => void, maxBytes?: number) => unknown;
 
 /** The path worker's read and write of the project file (tests call `path-files.ts` directly). */
 export interface ProjectFileIo {
@@ -70,6 +70,11 @@ export interface WriterDeps {
 export interface Written {
   readonly customiseHash?: string;
   readonly trustMoved?: boolean;
+  /**
+   * Nothing was written: a personal key was set to the value the layer already holds (or removed
+   * where it is not set). Such a write is not committed, so it is not audited.
+   */
+  readonly unchanged?: true;
 }
 
 /** Writes waiting (or running) per target at most. */
@@ -272,7 +277,8 @@ export class LayerWriter {
       if (isUnknown(e)) run.unknown?.();
       throw e;
     }
-    run.commit?.(written);
+    // A personal key's repeat changed nothing: nothing to record (`#user`).
+    if (written.unchanged !== true) run.commit?.(written);
     return written;
   }
 
@@ -282,8 +288,7 @@ export class LayerWriter {
         this.#server(c);
         return {};
       case "user":
-        this.#user(c);
-        return {};
+        return this.#user(c);
       case "local":
         this.#local(c, projectId!, by);
         return {};
@@ -308,7 +313,15 @@ export class LayerWriter {
     replacePrivate(file, text);
   }
 
-  #user(c: Checked): void {
+  /**
+   * A personal key set to what the layer already holds is not written (`unchanged`): the one write
+   * a device without `settings.admin` may send would otherwise rewrite and fsync the shared file,
+   * and append an audit row, as often as it is repeated. Equal means the same JSON text, key order
+   * included (a document's order is the client's). Asked inside the write's own read, so no other
+   * write comes between the comparison and the decision. Every other key is written as before.
+   */
+  #user(c: Checked): Written {
+    let unchanged = false;
     this.#d.patchSection(
       this.#d.serverData,
       "customise",
@@ -316,11 +329,13 @@ export class LayerWriter {
         const next = edited(this.#readable(current, "settings.json customise"), c.target, c.value);
         // Only the field the edit touched (`null`: it removed it); every other one stays as read.
         const field = c.target.where;
-        return { [field]: next[field] ?? null };
+        unchanged = c.personal && JSON.stringify(next[field] ?? null) === JSON.stringify(current[field] ?? null);
+        return unchanged ? undefined : { [field]: next[field] ?? null };
       },
       (merged, file) => void this.#readable(merged ?? {}, file),
       CONFIG_FILE_MAX,
     );
+    return unchanged ? { unchanged: true } : {};
   }
 
   #local(c: Checked, projectId: string, by: string): void {

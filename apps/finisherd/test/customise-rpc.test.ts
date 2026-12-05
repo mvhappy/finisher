@@ -1038,7 +1038,7 @@ describe("customise RPCs: fourth-review fixes", () => {
     // A signal aborted before the call takes no slot at all.
     const ac = new AbortController();
     ac.abort();
-    await expect(writer.write({ layer: "project", target: { where: "values", key: "ui.theme" }, value: null, guarded: false, auditable: false }, P, [], "person:me", { signal: ac.signal, dir: join(projects, P) })).rejects.toMatchObject({ details: { reason: "cancelled" } });
+    await expect(writer.write({ layer: "project", target: { where: "values", key: "ui.theme" }, value: null, guarded: false, auditable: false, personal: false }, P, [], "person:me", { signal: ac.signal, dir: join(projects, P) })).rejects.toMatchObject({ details: { reason: "cancelled" } });
     expect(writer.waiting("project", P)).toBe(0);
     release();
     await held;

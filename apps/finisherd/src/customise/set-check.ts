@@ -61,6 +61,8 @@ export interface Checked {
   readonly guarded: boolean;
   /** The value may stand in an audit row (a boolean, a number or a ref; never a free string). */
   readonly auditable: boolean;
+  /** A personal key (its kernel row says so): a write of the value its layer already holds is not written again (`write.ts`). */
+  readonly personal: boolean;
 }
 
 const PROVIDER_PREFIX = "defaults.provider.";
@@ -110,7 +112,7 @@ function checkShape(s: Snapshot, ask: SetAsk, declared: ReadonlyArray<Pick<Snaps
     if (!isContentName(short)) throw invalid("key", "invalidAlias", key);
     if (layer === "project" && !row.projectSettable) throw notProjectSettable(key);
     if (!removing && !aliasOk(row.kind, short, value)) throw invalid("value", typeof value === "string" && refLooksLikePath(value) ? "pathValue" : "invalidValue", key);
-    return { layer, target: { where: "names", kind: row.kind, short }, value, guarded: row.guarded, auditable: !row.guarded };
+    return { layer, target: { where: "names", kind: row.kind, short }, value, guarded: row.guarded, auditable: !row.guarded, personal: false };
   }
 
   const locked = !removing && Object.hasOwn(s.managed.values ?? {}, key);
@@ -130,7 +132,7 @@ function checkShape(s: Snapshot, ask: SetAsk, declared: ReadonlyArray<Pick<Snaps
     }
     // A free string (or a secret's reference) is never an audit row's value.
     const auditable = setting.type === "bool" || setting.type === "int" || setting.type === "number" || setting.type === "enum";
-    return { layer, target: { where: "values", key }, value, guarded: false, auditable };
+    return { layer, target: { where: "values", key }, value, guarded: false, auditable, personal: false };
   }
 
   const row = kernelRow(s.kernel, key);
@@ -147,9 +149,9 @@ function checkShape(s: Snapshot, ask: SetAsk, declared: ReadonlyArray<Pick<Snaps
   if (key === PROFILES_ACTIVE) {
     if (layer === "server") throw invalid("layer", "outsideScope", key);
     if (!removing) for (const id of value as string[]) if (findProfile(s.packs, id) === undefined) throw finError("PROFILE_UNKNOWN", `no pack in reach defines the profile ${id}`, { id }, "install the pack that defines it, or name another profile");
-    return { layer, target: { where: "profiles" }, value, guarded: row.guarded, auditable: false };
+    return { layer, target: { where: "profiles" }, value, guarded: row.guarded, auditable: false, personal: false };
   }
-  return { layer, target: { where: "values", key }, value, guarded: row.guarded, auditable: !row.guarded && row.type.shape === "ref" };
+  return { layer, target: { where: "values", key }, value, guarded: row.guarded, auditable: !row.guarded && row.type.shape === "ref", personal: row.personal === true };
 }
 
 const lockedBy = (key: string): FinError => finError("CUSTOMISE_LOCKED", `${key} is fixed by the server's managed settings`, { key, by: "managed" }, "ask whoever manages this server to change managed-settings.json");
