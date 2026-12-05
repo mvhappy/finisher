@@ -20,7 +20,9 @@ use serde_json::json;
 
 mod parts;
 
-pub use parts::{own_part, split_timeline, split_track};
+pub use parts::{
+    own_part, same_own_part, same_timeline_part, same_track_part, split_timeline, split_track,
+};
 
 use crate::error::CoreError;
 use crate::model::{
