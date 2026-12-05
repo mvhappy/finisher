@@ -14,11 +14,12 @@ Land #870 (Windows media worker in the AppContainer cannot open its job's files;
 - Land: try 7 presubmit green (6h50m, mostly heavy-slot wait) but the queue rejected it for
   conflicts; merged origin/sp4c-edit-breadth (nextest.toml: took f's groups; fin-shm
   open/windows.rs: import union). Also fixed the server-ready eval flake (orch OK, no issue).
-  Try 8: unit l3-land-870h (log ~/.cache/l3-land-870h.log), LAND_CHECK_TIMEOUT=4h.
+  Try 8 green but rejected (fin-workers/Cargo.toml conflict: union of test-hooks features).
+  Try 9: unit l3-land-870i (log ~/.cache/l3-land-870i.log), LAND_CHECK_TIMEOUT=4h.
 - Child threads: none running (the Codex review child finished). Filed #1111 (gc flake).
 
 ## Next step
-1. Wait for l3-land-870h to end (`systemctl --user is-active l3-land-870h`); don't move the branch
+1. Wait for l3-land-870i to end (`systemctl --user is-active l3-land-870i`); don't move the branch
    meanwhile. If red on a test
    outside this diff that passes alone: merge origin/sp4c-edit-breadth, resubmit
    (`land submit --lane l3 --task 870`, in a detached unit: it outlives a 30-min tool limit).
