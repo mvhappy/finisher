@@ -350,10 +350,12 @@ disk() {
     if [ "$size" -gt "$max" ]; then
       echo "target dir: still ${size} GB: cargo clean (the next build is a cold one)"
       cargo clean -q || die "cargo clean of $dir failed: the machine needs its target dir cleaned by hand"
+      # cargo clean removes the target dir itself: made again, so df below measures its filesystem.
+      mkdir -p "$dir"
     fi
   fi
   for d in . "$dir"; do
-    gb=$(free_gb "$d")
+    gb=$(free_gb "$d") && [[ $gb =~ ^[0-9]+$ ]] || machine "df could not measure the free space where $d is: the machine needs a look; the landing itself is not at fault"
     [ "$gb" -ge "$need" ] || machine "the machine has only ${gb} GB free where $d is (need $need): free space on it (old target dirs, archive/ scratch); the landing itself is not at fault"
   done
   # The skew builds run in <target>/client-gates after the check's other builds have grown the
@@ -364,7 +366,8 @@ disk() {
     floor=${floor:-0}
     [[ $floor =~ ^[0-9]{1,6}$ && $growth =~ ^[0-9]{1,6}$ ]] || machine "FIN_SKEW_MIN_FREE_GB ($floor) and LAND_BUILD_GROWTH_GB ($growth) must be whole GB (at most 6 digits): fix the host's settings"
     floor=$((10#$floor)) growth=$((10#$growth))
-    cg=$(( floor + growth )) gb=$(free_gb "$dir")
+    cg=$(( floor + growth ))
+    gb=$(free_gb "$dir") && [[ $gb =~ ^[0-9]+$ ]] || machine "df could not measure the free space where $dir is: the machine needs a look; the landing itself is not at fault"
     [ "$gb" -ge "$cg" ] || machine "the machine has only ${gb} GB free at the target dir, needed ${cg} for a check with client gates (the skew builds' ${floor} after the check's builds grow it by about ${growth}, LAND_BUILD_GROWTH_GB): free space on it (old target dirs, archive/ scratch); the landing itself is not at fault"
     [ "$cg" -le "$need" ] || need=$cg
   fi
