@@ -1,7 +1,8 @@
 // check-i18n.mjs, the error ledger (sp9 spec X3): every code of the contracts' error list has
 // words a person can read, a message and a fix, or is named in scripts/i18n-error-ledger.json as
 // not yet worded. So a new code cannot be forgotten, and the ledger can only shrink:
-// - a code that neither the catalogue nor the ledger names fails (I18N_ERROR_UNWORDED);
+// - a code that neither the catalogue nor the ledger names fails (I18N_ERROR_UNWORDED), at the
+//   ledger's line it is written after;
 // - a code both name fails, and so does a ledger line that is no code, out of order or twice
 //   there (I18N_ERROR_LEDGER);
 // - a code's words are the two keys `error.<CODE>.message` and `error.<CODE>.fix`, both, and only
@@ -33,14 +34,6 @@ function worded(source) {
   return out;
 }
 
-/** Where a new code goes among the ledger's: `, after "X"`, `, before "Y"`, or nothing in an empty list. */
-function placeOf(code, ledger) {
-  const before = sorted(ledger).filter((c) => c < code).at(-1);
-  if (before !== undefined) return `, after ${JSON.stringify(before)}`;
-  const after = sorted(ledger).find((c) => c > code);
-  return after === undefined ? "" : `, before ${JSON.stringify(after)}`;
-}
-
 /** The findings, `{ path, line?, rule, what }`, and `ledger`: whether the tree has the file. `where` is each source key's place. */
 export function ledgerFindings(root, source, where) {
   const findings = [];
@@ -59,17 +52,25 @@ export function ledgerFindings(root, source, where) {
     }
   }
   const named = new Set(ledger);
-  const lineOf = (code) => {
-    const at = text.indexOf(JSON.stringify(code));
-    return at === -1 ? 1 : text.slice(0, at).split("\n").length;
+  const lineIn = (file, found) => (found === -1 ? 1 : file.slice(0, found).split("\n").length);
+  const lineOf = (code) => lineIn(text, text.indexOf(JSON.stringify(code)));
+  /** Where a new code goes among the ledger's: the line it is written after, and what to do there. */
+  const placeOf = (code) => {
+    const add = `add ${JSON.stringify(code)} to "codes"`;
+    const before = sorted(ledger).filter((c) => c < code).at(-1);
+    if (before !== undefined) return { line: lineOf(before), what: `${add} after this line, ${JSON.stringify(before)}` };
+    const after = sorted(ledger).find((c) => c > code);
+    if (after !== undefined) return { line: lineOf(after) - 1, what: `${add} after this line, before ${JSON.stringify(after)}` };
+    return { line: lineIn(text, text.indexOf('"codes"')), what: `${add} on this line` };
   };
 
+  const list = has ? "" : readFileSync(join(root, ERRORS), "utf8");
   for (const code of codes) {
     if (words.has(code) || named.has(code)) continue;
-    const what = has
-      ? `add ${JSON.stringify(code)} to "codes" in ${LEDGER}${placeOf(code, ledger)}`
-      : `write ${JSON.stringify(`error.${code}.message`)} and ${JSON.stringify(`error.${code}.fix`)} in ${WORDS}`;
-    findings.push({ path: ERRORS, rule: "I18N_ERROR_UNWORDED", what: `${code} has no words for a person: ${what}` });
+    const { line, what } = has
+      ? placeOf(code)
+      : { line: lineIn(list, list.search(new RegExp(`"code"\\s*:\\s*"${code}"`))), what: `write ${JSON.stringify(`error.${code}.message`)} and ${JSON.stringify(`error.${code}.fix`)} in ${WORDS}` };
+    findings.push({ path: has ? LEDGER : ERRORS, line, rule: "I18N_ERROR_UNWORDED", what: `${code} has no words for a person: ${what}` });
   }
   ledger.forEach((code, i) => {
     const ledgered = (what) => findings.push({ path: LEDGER, line: lineOf(code), rule: "I18N_ERROR_LEDGER", what });

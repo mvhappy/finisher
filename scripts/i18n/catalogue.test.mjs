@@ -103,10 +103,11 @@ test("an error code with its words, and one the ledger names, pass", () => {
   assert.deepEqual(findings({}, { messages: { ...MESSAGES, ...WORDS }, codes: ["JOB_FAILED", "JOB_LOST"], ledger: ["JOB_LOST"] }), []);
 });
 
-test("an error code that neither the catalogue nor the ledger names is refused, saying what to add and where", () => {
-  assert.deepEqual(findings({}, { codes: ["AUTH_DENIED", "JOB_FAILED", "JOB_LOST", "ZIP_BAD"], ledger: ["JOB_FAILED", "ZIP_BAD"] }), [
-    `${ERRORS}: I18N_ERROR_UNWORDED: AUTH_DENIED has no words for a person: add "AUTH_DENIED" to "codes" in ${LEDGER}, before "JOB_FAILED"`,
-    `${ERRORS}: I18N_ERROR_UNWORDED: JOB_LOST has no words for a person: add "JOB_LOST" to "codes" in ${LEDGER}, after "JOB_FAILED"`,
+test("an error code that neither the catalogue nor the ledger names is refused, at the ledger's line it goes after", () => {
+  assert.deepEqual(findings({}, { codes: ["AUTH_DENIED", "JOB_FAILED", "JOB_LOST", "ZIP_BAD", "ZIP_WORSE"], ledger: ["JOB_FAILED", "ZIP_BAD"] }), [
+    `${LEDGER}:2: I18N_ERROR_UNWORDED: AUTH_DENIED has no words for a person: add "AUTH_DENIED" to "codes" after this line, before "JOB_FAILED"`,
+    `${LEDGER}:3: I18N_ERROR_UNWORDED: JOB_LOST has no words for a person: add "JOB_LOST" to "codes" after this line, "JOB_FAILED"`,
+    `${LEDGER}:4: I18N_ERROR_UNWORDED: ZIP_WORSE has no words for a person: add "ZIP_WORSE" to "codes" after this line, "ZIP_BAD"`,
   ]);
 });
 
@@ -116,7 +117,7 @@ test("the closing line of an unworded code names the other way out: its words", 
   assert.equal(
     gate.out,
     [
-      `${ERRORS}: I18N_ERROR_UNWORDED: JOB_LOST has no words for a person: add "JOB_LOST" to "codes" in ${LEDGER}`,
+      `${LEDGER}:2: I18N_ERROR_UNWORDED: JOB_LOST has no words for a person: add "JOB_LOST" to "codes" on this line`,
       `I18N_ERROR_UNWORDED: a new error code goes into ${LEDGER} in the commit that adds it to ${ERRORS} (the codes are sorted, one a line; \`node scripts/check-i18n.mjs --write-ledger\` writes the file).` +
         ' The task that shows the code writes "error.<CODE>.message" and "error.<CODE>.fix" in packages/i18n/messages/en/errors-<feature>.json and deletes the ledger line.',
       "",
@@ -152,8 +153,8 @@ test("a code's words are shown by its code while running, so no source has to na
 
 test("without a ledger file every code needs its words, and the gate says only that", () => {
   assert.deepEqual(findings({}, { messages: { ...MESSAGES, ...WORDS }, codes: ["JOB_FAILED"] }), []);
-  assert.deepEqual(findings({}, { codes: ["JOB_FAILED"] }), [
-    `${ERRORS}: I18N_ERROR_UNWORDED: JOB_FAILED has no words for a person: write "error.JOB_FAILED.message" and "error.JOB_FAILED.fix" in packages/i18n/messages/en/errors-<feature>.json`,
+  assert.deepEqual(findings({}, { codes: ["AUTH_DENIED", "JOB_FAILED"], messages: { ...MESSAGES, "error.AUTH_DENIED.message": entry("No."), "error.AUTH_DENIED.fix": entry("Sign in.") } }), [
+    `${ERRORS}:10: I18N_ERROR_UNWORDED: JOB_FAILED has no words for a person: write "error.JOB_FAILED.message" and "error.JOB_FAILED.fix" in packages/i18n/messages/en/errors-<feature>.json`,
   ]);
 });
 
