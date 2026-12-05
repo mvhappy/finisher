@@ -414,6 +414,10 @@ pub const HOST_FEATURES: &[Feature] = &[
     Feature::Call(HostMethod::AnalysisGet),
     Feature::Call(HostMethod::AnalysisFind),
     Feature::Call(HostMethod::JobSubmit),
+    // 8K Task 9: the plugin UI host calls.
+    Feature::Call(HostMethod::UiStateSet),
+    Feature::Call(HostMethod::UiNotify),
+    Feature::Call(HostMethod::UiReveal),
     Feature::Model("asset.update"),
     // Model schema 9 (arch D40, D47): an asset's `location` (`AssetLocation`, `AssetRoot`) in
     // place of `path` on `asset.add` and `asset.update`, its `contentHash`, the `asset.hash`

@@ -75,6 +75,8 @@ mod stage_abi_validate;
 #[path = "stage_abi_view.rs"]
 mod stage_abi_view;
 mod support;
+#[path = "ui_calls.rs"]
+mod ui_calls;
 #[path = "ui_editors_cards.rs"]
 mod ui_editors_cards;
 #[path = "ui_expr.rs"]

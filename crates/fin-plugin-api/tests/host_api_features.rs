@@ -169,8 +169,8 @@ fn every_consumed_kind_and_served_method_has_one_id() {
 #[test]
 fn the_host_announces_the_built_rows() {
     // Ten kinds (8J Task 9's `roles`, Task 10's `prompts`, Task 11's `skills` and 8L Task 7's
-    // `fileCommands` among them) and 8K's fourteen UI kinds, seven fields, nine methods (8C Task
-    // 16's four among them) and the model bump 1.5 was taken for (7G Task 9).
+    // `fileCommands` among them) and 8K's fourteen UI kinds, seven fields, twelve methods (8C Task
+    // 16's four and 8K Task 9's three among them) and the model bump 1.5 was taken for (7G Task 9).
     assert_eq!(
         host_features(),
         ids(&[
@@ -225,6 +225,10 @@ fn the_host_announces_the_built_rows() {
             "call:analysis.get",
             "call:analysis.find",
             "call:job.submit",
+            // 8K Task 9: the plugin UI host calls.
+            "call:ui.state.set",
+            "call:ui.notify",
+            "call:ui.reveal",
             "model:asset.update",
             "model:asset.location",
             "model:asset.contentHash",
