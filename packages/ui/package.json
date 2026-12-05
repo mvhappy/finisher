@@ -11,7 +11,8 @@
     ".": "./src/index.ts",
     "./tokens.css": "./src/styles/tokens.css",
     "./base.css": "./src/styles/base.css",
-    "./timecode": "./src/lib/timecode.ts"
+    "./timecode": "./src/lib/timecode.ts",
+    "./fc-token-map": "./src/theme/fc-token-map.ts"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",
@@ -22,6 +23,7 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@finisher/contracts": "workspace:*",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "react": "19.3.1",
