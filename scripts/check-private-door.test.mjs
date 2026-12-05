@@ -241,6 +241,24 @@ test("client_tsx_and_client_packages_read", () => {
   assert.ok(allowed.includes("PRIVATE_DOOR packages/client-core/src/plugins.ts: P5: a client path is never allowed a plugin id or BUNDLED_PLUGINS (fc §14.0 answer 6)"), allowed.join("\n"));
 });
 
+test("client_ui_package_read", () => {
+  // The design system ships in the client: a component may not name a bundled plugin.
+  const bad = 'const a = "@finisher/speech";\n';
+  const out = run({ "packages/ui/src/components/PluginBadge.tsx": bad, "packages/ui/src/lib/brands.ts": bad, "packages/ui/src/components/PluginBadge.test.tsx": bad, "packages/ui/scripts/build.mjs": bad });
+  assert.deepEqual(out.map((v) => v.split(": ").slice(0, 2).join(": ")), ["PRIVATE_DOOR packages/ui/src/components/PluginBadge.tsx:1: P5", "PRIVATE_DOOR packages/ui/src/lib/brands.ts:1: P5"]);
+  const allowed = run({ "packages/ui/src/lib/brands.ts": bad }, [entry({ path: "packages/ui/src/lib/brands.ts", rule: "P5" })]);
+  assert.ok(allowed.includes("PRIVATE_DOOR packages/ui/src/lib/brands.ts: P5: a client path is never allowed a plugin id or BUNDLED_PLUGINS (fc §14.0 answer 6)"), allowed.join("\n"));
+});
+
+test("client_i18n_package_read", () => {
+  // The catalogues ship in the client too, their code as their messages' loader.
+  const bad = 'const a = "@finisher/speech";\n';
+  const out = run({ "packages/i18n/src/format.ts": bad, "packages/i18n/src/Trans.tsx": bad, "packages/i18n/src/format.test.ts": bad, "packages/i18n/test/support/catalogue.ts": bad });
+  assert.deepEqual(out.map((v) => v.split(": ").slice(0, 2).join(": ")), ["PRIVATE_DOOR packages/i18n/src/Trans.tsx:1: P5", "PRIVATE_DOOR packages/i18n/src/format.ts:1: P5"]);
+  const allowed = run({ "packages/i18n/src/format.ts": bad }, [entry({ path: "packages/i18n/src/format.ts", rule: "P5" })]);
+  assert.ok(allowed.includes("PRIVATE_DOOR packages/i18n/src/format.ts: P5: a client path is never allowed a plugin id or BUNDLED_PLUGINS (fc §14.0 answer 6)"), allowed.join("\n"));
+});
+
 test("rows_match_spec_table", () => {
   const root = repo({});
   try {

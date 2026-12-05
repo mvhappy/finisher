@@ -15,7 +15,7 @@
 // A client path is never allowed P5 or P6, and an entry that tries is itself refused.
 //
 // Read: `.ts`, `.tsx`, `.mts`, `.mjs`, `.js`, `.jsx` (and `.json` under a `src/`) in host and client code
-// (the client: the console, the preview, `packages/client-core` and every app but finisherd), and
+// (the client: the console, the preview, `packages/{client-core,ui,i18n}` and every app but finisherd), and
 // `.rs` in every crate's `src/` and `build.rs` but plugin code (`fin-analyze`, `fin-plugin-sdk`);
 // `crates/fin` is client code. Comments are stripped (string-aware), and tests, test-only Rust
 // (`#[cfg(test)]`, the `testing` and `test-hooks` features, and the modules they gate), regen's
@@ -36,7 +36,7 @@ export const SPEC = "docs/specs/2026-11-15-plugins-first-class-design.md";
 export const ALLOW = "scripts/private-door-allow.json";
 export const BUNDLED = "resources/plugins/bundled";
 const HOST = [/^apps\/finisherd\/src\//, /^packages\/contracts\/src\//, /^packages\/core-types\/src\//, /^packages\/fin-node\/[^/]+\.(?:d\.ts|c?js|mjs)$/];
-const CLIENT = [/^apps\/finisherd\/src\/console\//, /^packages\/preview\/src\//, /^packages\/client-core\/src\//, /^apps\/(?!finisherd\/)[^/]+\//, /^crates\/fin\/src\//];
+const CLIENT = [/^apps\/finisherd\/src\/console\//, /^packages\/preview\/src\//, /^packages\/(?:client-core|ui|i18n)\/src\//, /^apps\/(?!finisherd\/)[^/]+\//, /^crates\/fin\/src\//];
 /** Host Rust: every crate's `src/` and `build.rs` but plugin code and the client (`crates/fin`, read as a client). */
 const HOST_RUST = /^crates\/(?!fin-analyze\/|fin-plugin-sdk\/|fin\/)[^/]+\/(?:src\/.*|build\.rs)$/;
 /** fin-core's diagnostics name tables map a bundled id to the name an event may carry and authorise nothing (fc §2.4). */
