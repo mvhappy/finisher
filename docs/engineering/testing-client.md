@@ -40,8 +40,10 @@ Doubles sit at the boundary only: the wire, the desktop bridge, the clock. Test 
 builders in the package's `test/support`.
 No wall-clock waits (`scripts/check-test-waits.mjs`): use fake timers or an injected clock. In a
 `.tsx` file the gate also counts Testing Library's `waitFor`, `findBy*`, `findAllBy*` and
-`waitForElementToBeRemoved` (a real-time deadline). Render, then flush with `act` and fake
-timers, or await the promise the code under test returns; query with `getBy*` and `queryBy*`.
+`waitForElementToBeRemoved` (a real-time deadline). Render, then flush inside `act`: advance fake
+timers there, or await there the promise the code under test returns
+(`await act(async () => { await saved; })`). Awaited outside `act`, the state update the promise
+brings is React's `act` warning, which fails the test. Then query with `getBy*` and `queryBy*`.
 
 ## Commands
 

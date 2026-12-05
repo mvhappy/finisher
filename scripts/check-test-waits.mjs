@@ -133,7 +133,7 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
         " or mark a wait that is the test's point `// wall-clock: <why>`",
     );
     if (res.violations.some((v) => /^[^:]+\.tsx:/.test(v))) {
-      violations.push("check-test-waits: in a component test, flush with act and fake timers or await the promise the code returns, then query with getBy* or queryBy* (docs/engineering/testing-client.md)");
+      violations.push("check-test-waits: in a component test, flush inside act (advance fake timers there, or await there the promise the code returns), then query with getBy* or queryBy* (docs/engineering/testing-client.md)");
     }
   }
   report(violations);
