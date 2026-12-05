@@ -24,7 +24,7 @@ export function logicalValue(property, value) {
 }
 
 /** A value cut at the spaces (or at `separator`) outside its parentheses. */
-function pieces(value, separator = /\s/) {
+export function pieces(value, separator = /\s/) {
   const out = [];
   let depth = 0;
   let piece = "";

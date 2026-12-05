@@ -3,9 +3,9 @@
 // Every string is read as classes. A style is read in these places and no other:
 // - the object of a `style` attribute, also through a condition, and `style={name}` followed to
 //   a `const` of the same file;
-// - in any of these places, an object written among the arguments of a call
-//   (`merge(base, { left: 0 })`): a name given to the call is not followed, since a function may
-//   turn a box into a style;
+// - in any of these places, an object among the arguments of a call, written there or named from
+//   a `const` of the same file (`merge(base, { left: 0 })`, `toStyle(box)`): the function's result
+//   is the style, so what the file gives it by a side's name is read as one;
 // - an object annotated with, or that `satisfies`, `CSSProperties`;
 // - what follows the first argument of `Object.assign(<x>.style, ...)`;
 // - the first argument of `<x>.style.setProperty`, with its value;
@@ -16,12 +16,15 @@
 // (`{ paddingLeft: 12 }`), what is destructured from a computed style.
 //
 // The escape, for a position that is physical by nature (pixels of the viewport or of a video
-// frame): an object written directly as an argument of `physicalStyle(...)` is not read. The call
-// is that helper when it is made by the bare name `physicalStyle` in a file that imports that
-// name, not renamed, from `@finisher/ui` or from the helper's own file. An object built elsewhere
-// and given to it by name is read, so the escape stands where the sides are written.
+// frame): in an object written directly as an argument of `physicalStyle(...)` a property that
+// names a side is not refused. A side written as a value there (`textAlign: "left"`, a `float`)
+// still is: that is layout, not a position. The call is that helper when it is made by the bare
+// name `physicalStyle` in a file that imports that name as a value (not as a type), not renamed,
+// from `@finisher/ui` or from the helper's own file, and not under a function's own constant or
+// parameter of that name. An object built elsewhere and given to it by name is read, so the
+// escape stands where the sides are written.
 import { posix } from "node:path";
-import { nameOf, parseSource, unwrap, walk as visit } from "../i18n/source.mjs";
+import { nameOf, parseSource, scopesDeclaring, unwrap, walk as visit } from "../i18n/source.mjs";
 import { logicalProperty, logicalShorthand, logicalTransition, logicalValue } from "./properties.mjs";
 import { cssFindings } from "./stylesheet.mjs";
 import { utilitiesIn } from "./utilities.mjs";
@@ -46,10 +49,11 @@ const isCall = (node) => node?.type === "CallExpression" || node?.type === "Opti
 /** Whether a call is made by the bare name `physicalStyle`: not `styles.physicalStyle(...)`, not `myPhysicalStyle(...)`. */
 const isPhysicalCall = (node) => unwrap(node.callee).type === "Identifier" && unwrap(node.callee).name === PHYSICAL;
 
-/** Whether an import declaration of the file at `path` brings in the helper under its own name. */
+/** Whether an import declaration of the file at `path` brings in the helper, as a value, under its own name. */
 const importsPhysical = (node, path) =>
+  node.importKind !== "type" &&
   (node.source.value === PHYSICAL_PACKAGE || posix.join(posix.dirname(path), node.source.value) === PHYSICAL_FILE) &&
-  node.specifiers.some((s) => s.type === "ImportSpecifier" && nameOf(s.imported) === PHYSICAL && s.local.name === PHYSICAL);
+  node.specifiers.some((s) => s.type === "ImportSpecifier" && s.importKind !== "type" && nameOf(s.imported) === PHYSICAL && s.local.name === PHYSICAL);
 
 /** Whether `node` is `<x>.style`. */
 const isStyleOf = (node) => (node?.type === "MemberExpression" || node?.type === "OptionalMemberExpression") && nameOf(node.property, node.computed) === "style";
@@ -61,13 +65,14 @@ export function sourceFindings(text, path) {
   const ast = parseSource(text, path);
 
   const constants = new Map();
-  /** The objects written at a call by the bare name `physicalStyle`, and whether the file imports the helper. */
+  /** The objects written at a call by the bare name `physicalStyle` that no function's own name hides, and whether the file imports the helper. */
   const physical = [];
   let imported = false;
+  const hidden = [...scopesDeclaring(ast, PHYSICAL)].filter((scope) => scope.type !== "Program");
   visit(ast, (node, above) => {
     if (node.type === "VariableDeclarator" && node.id.type === "Identifier" && node.init !== null && above.at(-1).kind === "const") constants.set(node.id.name, [...(constants.get(node.id.name) ?? []), node.init]);
     else if (node.type === "ImportDeclaration") imported ||= importsPhysical(node, path);
-    else if (isCall(node) && isPhysicalCall(node)) physical.push(...node.arguments.map(unwrap).filter((a) => a?.type === "ObjectExpression"));
+    else if (isCall(node) && isPhysicalCall(node) && !hidden.some((scope) => above.includes(scope))) physical.push(...node.arguments.map(unwrap).filter((a) => a?.type === "ObjectExpression"));
   });
 
   /** What a value is written as: its text, with the source of a template's expressions in their places; undefined when it is not written. */
@@ -78,24 +83,29 @@ export function sourceFindings(text, path) {
     return at.quasis.map((q, i) => (q.value.cooked ?? q.value.raw) + (i < at.expressions.length ? `\${${text.slice(at.expressions[i].start, at.expressions[i].end).replace(/\s+/g, "")}}` : "")).join("");
   };
 
-  /** A style property by its name, and by its value where the value is a side. `name` is camel case as an object writes it, or `css`: CSS's own, as `setProperty` takes it. */
-  const property = (node, name, value, { css: asCss = false } = {}) => {
+  /**
+   * A style property by its name, and by its value where the value is a side. `name` is camel case as an object writes it, or `css`: CSS's own,
+   * as `setProperty` takes it. `placed`: at the helper's call, where only a side written as a value is refused.
+   */
+  const property = (node, name, value, { css: asCss = false, placed = false } = {}) => {
     const css = asCss ? name : kebab(name);
     const same = (logical) => (asCss ? logical : camel(logical));
-    const logical = logicalProperty(css);
-    if (logical !== null) add(node, name, same(logical));
     const given = written(value);
     const found = `${name}: "${given}"`;
     const side = logicalValue(css, given);
     if (side !== null) add(node, found, `${name}: "${side}"`);
+    if (placed) return;
+    const logical = logicalProperty(css);
+    if (logical !== null) add(node, name, same(logical));
     const moved = logicalTransition(css, given);
     if (moved !== null) add(node, found, `${name}: "${moved}"`);
     const pairs = logicalShorthand(css, given);
     if (pairs !== null) add(node, found, pairs.map(([p, v]) => `${same(p)}: "${v}"`).join(", "));
   };
 
-  /** The objects that are not read again: those already read, and from the start those written at a call to the helper. */
-  const read = new Set(imported ? physical : []);
+  /** The objects written at a call to the helper, and those already read, which are not read again. */
+  const placed = new Set(imported ? physical : []);
+  const read = new Set();
   /** Reads the style a value is: an object, either side of a condition, or the file's constant of that name. */
   const style = (value, followed = new Set()) => {
     const at = unwrap(value);
@@ -104,19 +114,18 @@ export function sourceFindings(text, path) {
     else if (at.type === "ConditionalExpression") [at.consequent, at.alternate].forEach((side) => style(side, followed));
     else if (at.type === "LogicalExpression") [at.left, at.right].forEach((side) => style(side, followed));
     else if (at.type === "Identifier" && !followed.has(at.name)) for (const init of constants.get(at.name) ?? []) style(init, new Set([...followed, at.name]));
-    // A call: what is written at it. Only the helper's own argument is followed by its name.
-    else if (isCall(at)) {
-      const follows = imported && isPhysicalCall(at);
-      for (const argument of at.arguments) if (follows || unwrap(argument)?.type !== "Identifier") style(argument, followed);
-    }
+    // A call: what it is given, written there or under a name of the file.
+    else if (isCall(at)) for (const argument of at.arguments) style(argument, followed);
     else if (at.type === "ObjectExpression" && !read.has(at)) {
       read.add(at);
       for (const p of at.properties) {
         const name = p.type === "ObjectProperty" ? nameOf(p.key, p.computed) : undefined;
-        if (name !== undefined) property(p, name, p.value);
+        if (name !== undefined) property(p, name, p.value, { placed: placed.has(at) });
       }
     }
   };
+  // The helper's argument is a style by its place, wherever the call stands.
+  for (const object of placed) style(object);
 
   visit(ast, (node) => {
     if (node.type === "StringLiteral") for (const u of utilitiesIn(node.value)) add(node, u.found, u.instead, u.at + 1);

@@ -42,7 +42,9 @@ const HINT = [
     ' an ltr: or rtl: variant on a utility (in @apply too: "@apply ltr:left-0 rtl:left-0"), or a [dir="rtl"] or :dir(rtl) selector in a stylesheet; to centre, "inset-x-0 mx-auto" names no side.',
   'LOGICAL_CSS: every string of a source file is read as classes, so a string that only looks like one ("left-1" as an id) takes another name.' +
     " A style has two ways out: for layout, the logical property the finding names; for a position measured in pixels of the viewport or of a video frame, which does not mirror," +
-    " the object written at a call to physicalStyle of @finisher/ui: style={physicalStyle({ left: x, top: y })}.",
+    " the object written at a call to physicalStyle of @finisher/ui: style={physicalStyle({ left: x, top: y })}." +
+    " An object among the arguments of any other call in a style is read as a style, written there or named from a const of the file:" +
+    " give a function that makes a style what was measured (toStyle(rect)), not an object that names sides.",
 ];
 
 /** The gate's lines for the tree at `root`: one per finding, then what to do instead. */

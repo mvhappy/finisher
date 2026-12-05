@@ -41,6 +41,45 @@ export function walk(node, visit, above = []) {
   above.pop();
 }
 
+const FUNCTION = /^(Function(Declaration|Expression)|ArrowFunctionExpression|ObjectMethod|Class(Private)?Method)$/;
+const BLOCK = /^(Program|BlockStatement|StaticBlock|For(In|Of)?Statement|SwitchStatement|CatchClause)$/;
+
+/** The names a binding pattern declares: an identifier, or what a destructuring takes out. */
+function declared(pattern) {
+  if (pattern === null || pattern === undefined) return [];
+  if (pattern.type === "Identifier") return [pattern.name];
+  if (pattern.type === "ObjectPattern") return pattern.properties.flatMap((p) => declared(p.type === "RestElement" ? p.argument : p.value));
+  if (pattern.type === "ArrayPattern") return pattern.elements.flatMap(declared);
+  if (pattern.type === "AssignmentPattern") return declared(pattern.left);
+  if (pattern.type === "RestElement") return declared(pattern.argument);
+  return pattern.type === "TSParameterProperty" ? declared(pattern.parameter) : [];
+}
+
+/**
+ * The scopes of a file that declare `name` as a value: the program for an import (not one of a
+ * type) or a declaration of the file, a function for its parameter or its own constant, a block.
+ * A bare `name(...)` under one of them calls that declaration, not the global of that name.
+ */
+export function scopesDeclaring(ast, name) {
+  const scopes = new Set();
+  walk(ast, (node, above) => {
+    const inside = (kind) => above.findLast((n) => FUNCTION.test(n.type) || n.type === "Program" || (kind !== "var" && BLOCK.test(n.type)));
+    if (node.type === "ImportDeclaration") {
+      if (node.importKind !== "type" && node.specifiers.some((s) => s.importKind !== "type" && s.local.name === name)) scopes.add(inside());
+    } else if (node.type === "VariableDeclarator") {
+      if (declared(node.id).includes(name)) scopes.add(inside(above.at(-1).kind));
+    } else if (node.type === "CatchClause") {
+      if (declared(node.param).includes(name)) scopes.add(node);
+    } else if (node.type === "ClassDeclaration") {
+      if (node.id?.name === name) scopes.add(inside());
+    } else if (FUNCTION.test(node.type)) {
+      if (node.params.flatMap(declared).includes(name) || (node.type === "FunctionExpression" && node.id?.name === name)) scopes.add(node);
+      if (node.type === "FunctionDeclaration" && node.id?.name === name) scopes.add(inside());
+    }
+  });
+  return scopes;
+}
+
 /** The name of a property key, a JSX attribute or a member's property; undefined when it is computed. */
 export function nameOf(key, computed = false) {
   if (key === null || key === undefined) return undefined;

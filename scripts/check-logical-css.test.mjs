@@ -152,9 +152,39 @@ test("a call is physicalStyle only by that bare name, imported from the design s
   assert.deepEqual(refused('import { physicalStyle as p } from "@finisher/ui";', "export const B = () => <i style={p({ left: 0 })} />;"), ["2: left -> insetInlineStart", "3: left -> insetInlineStart"], "the helper under another name");
 });
 
-test("a name given to another call in a style is not followed: a box a function turns into a style is no style", () => {
-  const text = ["const box = { left: rect.left, right: rect.right };", "export const A = () => <i style={toStyle(box)} />;"].join("\n");
-  assert.deepEqual(found(text), []);
+test("an object given to a call in a style is read the same written there or named from a const of the file; what the file does not write is not", () => {
+  const text = [
+    "const box = { left: rect.left, right: rect.right };",
+    "export const A = () => <i style={toStyle(box)} />;",
+    "export const B = () => <i style={toStyle({ left: rect.left })} />;",
+    "export const C = ({ rect }) => <i style={toStyle(rect, rect.left)} />;",
+  ].join("\n");
+  assert.deepEqual(found(text), ["1: left -> insetInlineStart", "1: right -> insetInlineEnd", "3: left -> insetInlineStart"]);
+});
+
+test("an import of physicalStyle as a type is not the helper: the object at a call by that name is read", () => {
+  const use = "export const A = () => <i style={physicalStyle({ left: 1 })} />;";
+  assert.deepEqual(found(['import type { physicalStyle } from "@finisher/ui";', use].join("\n")), ["2: left -> insetInlineStart"]);
+  assert.deepEqual(found(['import { cn, type physicalStyle } from "@finisher/ui";', use].join("\n")), ["2: left -> insetInlineStart"]);
+});
+
+test("under a function's own physicalStyle, a constant or a parameter, a call by that name is not the helper, in a file that imports it too", () => {
+  const text = [
+    'import { physicalStyle } from "@finisher/ui";',
+    "export const A = () => { const physicalStyle = (style) => style; return <i style={physicalStyle({ left: 1 })} />; };",
+    "export const B = ({ physicalStyle }) => <i style={physicalStyle({ right: 2 })} />;",
+    "export const C = () => <i style={physicalStyle({ left: 3 })} />;",
+  ].join("\n");
+  assert.deepEqual(found(text), ["2: left -> insetInlineStart", "3: right -> insetInlineEnd"]);
+});
+
+test("physicalStyle exempts the names of sides, not a side written as a value: an alignment or a float to a side is layout, wherever the call stands", () => {
+  const text = [
+    'import { physicalStyle } from "@finisher/ui";',
+    'export const A = ({ x }) => <i style={physicalStyle({ left: x, textAlign: "left", float: "right", clear: "left" })} />;',
+    'const at = physicalStyle({ right: 0, justifyContent: "right" });',
+  ].join("\n");
+  assert.deepEqual(found(text), ['2: textAlign: "left" -> textAlign: "start"', '2: float: "right" -> float: "inline-end"', '2: clear: "left" -> clear: "inline-start"', '3: justifyContent: "right" -> justifyContent: "end"']);
 });
 
 test("a stylesheet's physical properties and values are refused; custom properties, comments and logical ones pass", () => {
@@ -249,6 +279,19 @@ test("a rule that is not under [dir] or :dir() is read, also beside one that is 
   assert.deepEqual(css(text), ["1: left -> inset-inline-start", "4: right -> inset-inline-end", "6: margin-left -> margin-inline-start"]);
 });
 
+test("a declaration is read to its semicolon: a four-value inset whose value starts on the next line is refused, on its property's line", () => {
+  assert.deepEqual(css(".a {\n  inset:\n    0 auto 0 0;\n}"), ["2: inset: 0 auto 0 0 -> inset-block: 0 0; inset-inline: 0 auto"]);
+});
+
+test("a transition list written one item a line is read whole: the physical property in it is refused", () => {
+  assert.deepEqual(css(".a {\n  color: red;\n  transition:\n    opacity 1s,\n    left 1s;\n}"), ["3: transition: opacity 1s, left 1s -> transition: opacity 1s, inset-inline-start 1s"]);
+});
+
+test("the [dir] escape holds only when every selector of a rule's list carries a direction", () => {
+  const text = ['[dir="rtl"] .a,', ".b { left: 0; }", '[dir="rtl"] .c,', ".d:dir(ltr) { right: 0; }"].join("\n");
+  assert.deepEqual(css(text), ["2: left -> inset-inline-start"]);
+});
+
 test("tripwire: every named spacing value of the design system's tokens is one the gate reads after a physical utility", () => {
   // A token `--spacing-gutter` makes `ml-gutter` a utility, and the gate reads only the values it knows.
   const tokens = readFileSync(new URL("../packages/ui/src/styles/tokens.css", import.meta.url), "utf8");
@@ -261,7 +304,9 @@ const CLOSING = [
     ' an ltr: or rtl: variant on a utility (in @apply too: "@apply ltr:left-0 rtl:left-0"), or a [dir="rtl"] or :dir(rtl) selector in a stylesheet; to centre, "inset-x-0 mx-auto" names no side.',
   'LOGICAL_CSS: every string of a source file is read as classes, so a string that only looks like one ("left-1" as an id) takes another name.' +
     " A style has two ways out: for layout, the logical property the finding names; for a position measured in pixels of the viewport or of a video frame, which does not mirror," +
-    ' the object written at a call to physicalStyle of @finisher/ui: style={physicalStyle({ left: x, top: y })}.',
+    " the object written at a call to physicalStyle of @finisher/ui: style={physicalStyle({ left: x, top: y })}." +
+    " An object among the arguments of any other call in a style is read as a style, written there or named from a const of the file:" +
+    " give a function that makes a style what was measured (toStyle(rect)), not an object that names sides.",
 ];
 
 const CLEAN = { "packages/ui/src/components/A.tsx": 'export const A = () => <div className="ms-2 text-start" />;\n' };
