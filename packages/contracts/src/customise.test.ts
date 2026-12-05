@@ -60,6 +60,12 @@ describe("customise.set: the personal payload", () => {
     expect(mayCall({ kind: "console", human: true, subject: "owner", scopes }, "customise.set", payload)).toBe(false);
     for (const kind of ["agent", "mcp", "plugin", "local"] as const) expect(mayCall({ kind, human: false, scopes: defaultScopes("console") }, "customise.set", payload), kind).toBe(false);
   });
+
+  it("mayCall waives nothing for a device's principal that carries a subject and is not a person's", () => {
+    // The one predicate (`isPersonsOwnDevice`) asks `human` as well as the subject.
+    const notHuman = { kind: "device", human: false, subject: "owner", scopes: defaultScopes("console").filter((x) => x !== "settings.admin") } as const;
+    expect(mayCall(notHuman, "customise.set", { layer: "user", key: "ui.locale", value: "de" })).toBe(false);
+  });
 });
 
 // The one measure of an inline value's size: the server's check and a client's pre-check both call it.
