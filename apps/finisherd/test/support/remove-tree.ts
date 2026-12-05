@@ -7,7 +7,8 @@ import { rmSync } from "node:fs";
 
 const RETRYABLE = new Set(["EPERM", "EACCES", "EBUSY", "ENOTEMPTY"]);
 const PAUSE_MS = 100;
-/** 30 s in all: under the hooks' 60 s timeout, far past any handle that is only closing. */
+/** 30 s in all: far past any handle that is only closing, under the default 60 s hook timeout (not
+ * `FIN_STRICT_TIMING`'s 10 s, which runs on Linux, where this never retries). */
 const ATTEMPTS = 300;
 
 /** Removes `dir` (recursive, missing is fine), retried on Windows while a handle in it closes; else its error. */
