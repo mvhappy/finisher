@@ -549,6 +549,10 @@ export const APPROVALS = new Map([
         "OUTPUT_UNTYPED (root) at rpc:media.frames (root)",
         "OUTPUT_UNTYPED (root) at rpc:media.previewFrames (root)",
         "OUTPUT_UNTYPED (root) at rpc:plugin.command.run (root)",
+        // Ruling orch/Fable 2026-12-05 (#919, #833): a surface write answers `plugin.command.run`'s
+        // very result (8K plan Task 10; first-class spec §5.9), pinned with it.
+        "OUTPUT_UNTYPED (root) at rpc:plugin.ui.act (root)",
+        "OUTPUT_UNTYPED (root) at rpc:plugin.ui.confirm (root)",
         "OUTPUT_UNTYPED (root) at rpc:plugin.plan (root)",
         "OUTPUT_UNTYPED (root) at plugin:<id>/<command> (root)",
       ],
