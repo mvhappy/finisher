@@ -41,10 +41,15 @@ pub(crate) fn is_console_host(pid: u32) -> bool {
     let Some(want) = console_host_path() else {
         return false;
     };
+    image_of(pid).is_some_and(|image| image.to_lowercase() == want)
+}
+
+/// The image path `pid` runs, if it can be queried.
+pub(crate) fn image_of(pid: u32) -> Option<String> {
     // SAFETY: opens a process by id for a query; closed below.
     let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if h.is_null() {
-        return false;
+        return None;
     }
     let mut buf = [0u16; 1024];
     let mut len = buf.len() as u32;
@@ -53,7 +58,7 @@ pub(crate) fn is_console_host(pid: u32) -> bool {
         unsafe { QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len) };
     // SAFETY: closed once.
     unsafe { CloseHandle(h) };
-    ok != 0 && String::from_utf16_lossy(&buf[..len as usize]).to_lowercase() == want
+    (ok != 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
 }
 
 /// The ids of the Job's live processes (the first 256).

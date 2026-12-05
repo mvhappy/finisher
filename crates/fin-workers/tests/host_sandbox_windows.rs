@@ -36,6 +36,9 @@ use fin_sandbox::windows::{acl, appcontainer};
 use host_support::{BIN, TestHost, bin_dir, host_with};
 use serde_json::{Value, json};
 
+/// The tests grant and revoke ACEs on the one `fin-workers.exe` and make fixed-name AppContainer
+/// profiles: one at a time in this process, and across processes (cargo-nextest) through
+/// `.config/nextest.toml`'s `win-sandbox-acl` group.
 static SERIAL: Mutex<()> = Mutex::new(());
 
 /// The forced-ready hook, the same value in every test of this binary.

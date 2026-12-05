@@ -2,7 +2,7 @@
 //! created by the job host in its AppContainer, through `PlatformCommand.attributes`
 //! (`PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES`: the container SID and the plan's
 //! capabilities) and `PlatformCommand.desktop` (a private desktop per container, kept for the
-//! spawner's life). The host keeps its own `HANDLE_LIST` and parent broker, places the process
+//! spawner's life). The host keeps its own parent broker (nothing is inherited), places the process
 //! in its Jobs before it runs, and the leaf Job gets the container UI limits. A worker still
 //! gets its self-sandbox request, which on Windows checks its token (fail closed); its leaf
 //! allows one active process (S9 point 4: every `CreateProcess` from inside then fails with

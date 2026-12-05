@@ -24344,6 +24344,20 @@
         "home": {
           "type": "string"
         },
+        "jobRead": {
+          "description": "A helper's files of its job read, one rule per file (a codec helper's source and its\nrequest ring; `spawner/grants/helper.rs`). Linux only, as the worker profile's helper.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "jobWrite": {
+          "description": "A helper's files of its job written (a codec helper's reply ring).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "memoryBytes": {
           "description": "The manifest's declared memory need (default 2 GiB, at most 16 GiB; sp8 §3.3).",
           "format": "uint64",

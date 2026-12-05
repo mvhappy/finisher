@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { KnownPresenceItem, type PresenceItem } from "@finisher/contracts";
 import { Effect, Fiber, Schema } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { serve, StderrLogger } from "../src/main.ts";
+import { serve, StderrLogger } from "../src/server.ts";
 import { confirmed, connectProved, credentialClient, type Exit, type NdjsonClient, ok, type ServerInfo } from "./support/ndjson-client.ts";
 import { connectWs, connectWsAs, type WsClient } from "./support/ws-client.ts";
 

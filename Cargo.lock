@@ -1238,6 +1238,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "fin-codec-echo"
+version = "0.1.0"
+dependencies = [
+ "fin-plugin-sdk",
+]
+
+[[package]]
 name = "fin-codecs"
 version = "0.0.0"
 dependencies = [
@@ -1616,6 +1623,7 @@ dependencies = [
  "blake3",
  "fin-core",
  "fin-fonts",
+ "fin-jobhost",
  "fin-jobs",
  "fin-media",
  "fin-plugin-api",
@@ -1628,6 +1636,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1885,6 +1894,7 @@ dependencies = [
  "blake3",
  "fin-audio",
  "fin-captions",
+ "fin-codec-echo",
  "fin-codecs",
  "fin-compositor",
  "fin-container",
@@ -1896,6 +1906,7 @@ dependencies = [
  "fin-jobs",
  "fin-library",
  "fin-media",
+ "fin-plugin-api",
  "fin-probe",
  "fin-sandbox",
  "fin-shm",

@@ -1,7 +1,7 @@
 // Customisation's place in the server (8I Task 7): the `customise` chain (registered by importing
-// `store.ts`, before the control store opens: `main.ts` imports this module), the layer sources over
+// `store.ts`, before the control store opens: `server.ts` imports this module), the layer sources over
 // this server data, and the person's two packs served beside installed ones (`plugin.content.get`).
-// `main.ts` makes one call here once the plugin registries are served and provides what it returns
+// `server.ts` makes one call here once the plugin registries are served and provides what it returns
 // as `CustomiseTag` to the handlers: the RPCs that read the snapshot (Task 10), and the project
 // file's trust (Task 8: `agent.rules.list` and `agent.project.trust`, over `projectFiles`), and the
 // layer writer `customise.set` uses (Task 10, `write.ts`), and what each project offers (Task 11a,

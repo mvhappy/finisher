@@ -1,4 +1,4 @@
-// The agent runtime as `main.ts` builds it (plan 7A Task 12; the 6b, 8b, 10 and 6b-fix notes):
+// The agent runtime as `server.ts` builds it (plan 7A Task 12; the 6b, 8b, 10 and 6b-fix notes):
 // after the core and the project registry, before the transports serve.
 //
 // - Settings: `agents.*` (`settings.ts`); the catalogue with the owner's `agents.models` and
@@ -151,7 +151,7 @@ export interface AgentRuntimeParts {
   readonly packContent: KindGated;
   /** Every enabled pack's roles, by qualified id (8J Task 9). */
   readonly roleCatalogue: RoleCatalogue;
-  /** Reads the enabled packs' content and checks it as a build would: `main.ts` calls it once the plugins are settled at start, and a throw stops the start. */
+  /** Reads the enabled packs' content and checks it as a build would: `server.ts` calls it once the plugins are settled at start, and a throw stops the start. */
   readonly checkPackContent: () => void;
   /** Durable approvals for agents' asks (7B Task 4) and the key of their `argsHash`. */
   readonly approvals: AgentApprovals;

@@ -1,0 +1,11 @@
+{
+  "selection.kinds": ["item"],
+  "selection.count": 2,
+  "selection.ids": ["adj1", "adj2"],
+  "playhead": 1.0,
+  "project.id": "p1",
+  "branch.id": "main",
+  "jobs.media.render.progress": 0.5,
+  "artifact.scenes.present": true,
+  "settings.mode": "fast"
+}

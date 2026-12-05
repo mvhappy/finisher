@@ -16,8 +16,8 @@
 //! - **no drift over an hour** at 29.97 fps (`ntsc_hour_no_drift`, run with `FIN_LONG_TESTS=1`;
 //!   `FIN_LONG_TEST_SECS` shortens it);
 //! - **`mixDigest` pinned** for a project of PCM sources only (WAV and FLAC): A0-exact, so equal
-//!   on every OS given the same decoded sources (Linux x86_64's value here; Task 22 records
-//!   the other OSes).
+//!   on every OS given the same decoded sources (one value, measured equal on Linux x86_64,
+//!   macOS arm64 and Windows x86_64 by 6E Task 22).
 //!
 //! The 10 min A/V range also runs only with `FIN_LONG_TESTS=1`; without it the same check runs
 //! over three pairs in 6 s. Each row prints its measurements (`A1 <row>: …`).
@@ -530,11 +530,12 @@ fn ntsc_hour_no_drift() {
 /// `mixDigest` (BLAKE3 over the post-limiter `f32` handed to the encoder) of a programme of PCM
 /// sources only: a 24-bit WAV and a 16-bit FLAC overlapping on two tracks, normalised to
 /// −14 LUFS by `av1-web`. The mix is A0-exact given the same decoded sources, so the value is
-/// pinned; it is Linux x86_64's (the test's own rebuild of pass 2 gives the same digest, so the
-/// value is the mix, not an artefact of the worker); Task 22 records it on the other OSes.
+/// pinned (the test's own rebuild of pass 2 gives the same digest, so the value is the mix, not an
+/// artefact of the worker). 6E Task 22 measured the same value on Linux x86_64, macOS arm64 and
+/// Windows x86_64, so one pin covers all three; another target only prints its digest.
 #[test]
 fn mix_digest_equal_for_pcm_sources() {
-    const LINUX_X86_64: &str = "f4636d184dc31345235827d5ccd58ff5d2833d029f645f32f6923d76f7e7025e";
+    const PINNED: &str = "f4636d184dc31345235827d5ccd58ff5d2833d029f645f32f6923d76f7e7025e";
     if !gpu_or_skip("mix_digest_equal_for_pcm_sources") {
         return;
     }
@@ -565,10 +566,15 @@ fn mix_digest_equal_for_pcm_sources() {
     let mix = pass2(&p, &params, &sources(&p), &report);
     assert_eq!(mix.len(), 128_000);
     eprintln!("A1 mix_digest: {}", report.digests.mix);
-    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        assert_eq!(report.digests.mix, LINUX_X86_64);
+    let measured = cfg!(any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(windows, target_arch = "x86_64"),
+    ));
+    if measured {
+        assert_eq!(report.digests.mix, PINNED);
     } else {
-        eprintln!("mix_digest_equal_for_pcm_sources: no pinned value for this OS yet (Task 22)");
+        eprintln!("mix_digest_equal_for_pcm_sources: no measured value for this target yet");
     }
 }
 

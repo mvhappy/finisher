@@ -21,6 +21,8 @@ use std::sync::{Arc, mpsc};
 pub use fin_jobs::WorkerMsg;
 pub use fin_jobs::msg_worker::Hello;
 
+#[cfg(any(windows, test))]
+mod bat_line;
 mod commands;
 mod domain;
 mod exit;
@@ -30,6 +32,7 @@ pub mod held_paths;
 mod host;
 mod memory;
 mod proc;
+mod resolve;
 #[cfg(target_os = "macos")]
 pub mod seatbelt_mark;
 mod spawn_threads;
@@ -39,6 +42,7 @@ mod test_hooks;
 #[cfg(test)]
 mod tests;
 mod timers;
+mod tree;
 pub mod wire;
 mod wire_caps;
 mod writer;
@@ -60,10 +64,12 @@ pub use commands::{Done, SpawnDone};
 pub use exit::{ExitInfo, ExitReason, KillReason};
 pub use host::Host;
 pub use memory::MemoryRule;
+pub use resolve::resolve_program;
 pub use spawner::{
     JobLimits, PathGrant, PlatformCommand, ProcessLimits, Profile, ProfileCaps, ProfileState,
     Program, Qos, Role, SpawnError, SpawnRequest, Spawner, UiLimits, Unsandboxed,
 };
+pub use tree::{ProcessTree, TreeCommand};
 
 /// The host's timers, in milliseconds (Decisions 18, 19, 19a, 20). Tests shorten them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

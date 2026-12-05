@@ -65,8 +65,9 @@ const explain = (req: ProviderRequest, s = session()) => Effect.runPromise(provi
 /** A codex request (a CLI harness: `finalAsk`, as `provider-requests.ts` derives it). */
 const cli = (tool: string, input: unknown, more: Partial<ProviderRequest> = {}): ProviderRequest => ({ tool, input, finalAsk: true, ...more });
 const READ = cli("Read", { file_path: "/data/notes.md" });
-// Its card names the path as resolved (on Windows on the current drive, spelled with `/`, #485).
-const NAME = `tool:Read(${cardPath(resolve("/data/notes.md"))})`;
+// Its card names the path as resolved (on Windows on the drive of the workspace it opens from,
+// spelled with `/`, #485, #228: the temp folder's, not the checkout's).
+const NAME = `tool:Read(${cardPath(resolve(tmpdir(), "/data/notes.md"))})`;
 
 /** A remembered allow, as `remember.ts` writes one: the local rule and its record. */
 const remembered = (command: string, o: { projectId?: string; sessionId?: string } = {}) =>

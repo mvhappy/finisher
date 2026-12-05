@@ -2,9 +2,9 @@
 //! `CreateProcessAsUserW` with a spawner's token) and
 //! `CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT |
 //! EXTENDED_STARTUPINFO_PRESENT` plus its QoS priority class, an explicit environment block,
-//! the host's broker as its parent (`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`, `broker.rs`) and
-//! `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` naming its three pipe ends, copied into the broker for
-//! the call only. Without a broker there is no spawn (`noBroker`); an outer Job's
+//! the host's broker as its parent (`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`, `broker.rs`) and its
+//! three pipe ends, copied into the broker for the call only and named as its standard handles;
+//! no handle is inherited. Without a broker there is no spawn (`noBroker`); an outer Job's
 //! active-process limit refuses it as `processLimit`. The suspended process is then placed in
 //! its Jobs (host → group →
 //! leaf) and only then resumed: none of its code runs outside them. A failure at any step
@@ -16,6 +16,7 @@ use std::mem::{size_of, zeroed};
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
 
 use windows_sys::Win32::Foundation::{ERROR_NOT_ENOUGH_QUOTA, HANDLE};
+use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::System::Threading::{
     BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT,
     CreateProcessAsUserW, CreateProcessW, DeleteProcThreadAttributeList,
@@ -29,7 +30,7 @@ use super::broker::InBroker;
 use super::env_block::{command_line, env_block, wide};
 use super::{KILLED_EXIT_CODE, OsProc, SpawnCtx, Spawned, check, owned, raw};
 use crate::domain::Placement;
-use crate::spawner::{PlatformCommand, Qos};
+use crate::spawner::{PlatformCommand, Qos, WinAttribute};
 
 /// The child's ends of its three pipes.
 pub(crate) struct ChildStdio<'a> {
@@ -136,18 +137,49 @@ impl Drop for AttrList {
 /// The reason a spawn an outer Job's active-process limit refused is reported with.
 pub(crate) const PROCESS_LIMIT: &str = "processLimit";
 
-/// Creates `cmd` suspended with `stdio` as its only inherited handles: copies in `broker`,
-/// its parent, inheritable there for the call only.
-pub(crate) fn spawn_suspended(
-    cmd: &PlatformCommand,
-    stdio: ChildStdio<'_>,
-    flags: PROCESS_CREATION_FLAGS,
+/// One suspended creation's inputs besides the broker and the child's three pipe ends. The
+/// strings are NUL-terminated (`line` writable, as `CreateProcessW` requires); `flags` gets
+/// `CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT |
+/// EXTENDED_STARTUPINFO_PRESENT` added.
+pub(crate) struct Creation<'a> {
+    pub app: &'a [u16],
+    pub line: &'a mut [u16],
+    pub env: &'a [u16],
+    pub cwd: &'a [u16],
+    pub flags: PROCESS_CREATION_FLAGS,
+    /// A spawner's own attributes (never the handle list or the parent).
+    pub attributes: &'a [WinAttribute],
+    /// `CreateProcessAsUserW` with this token; `None`: `CreateProcessW`.
+    pub token: Option<HANDLE>,
+    /// The process's and its thread's security attributes (null: the token's default).
+    pub sa: *const SECURITY_ATTRIBUTES,
+    /// `STARTUPINFO.lpDesktop`, NUL-terminated.
+    pub desktop: Option<&'a [u16]>,
+}
+
+/// A process [`create_in_broker`] made, still suspended: the handles `CreateProcessW` gave the
+/// caller (full access, whoever its parent is) and its pid.
+pub(crate) struct Created {
+    pub process: OwnedHandle,
+    pub thread: OwnedHandle,
+    pub pid: u32,
+}
+
+/// Creates a process suspended with `stdio` (stdin, stdout, stderr) as its standard handles:
+/// they are copied into `broker` (not inheritable) for the call only, `broker` is its parent
+/// (`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`), and the copies are named in `STARTUPINFO`, from
+/// which Windows duplicates them out of the parent's table into the child's. Nothing is
+/// inherited (`bInheritHandles` is false, no handle list): an inherited copy would be a second
+/// one the child never uses, holding each pipe open until it exits. No handle anywhere is ever
+/// inheritable.
+pub(crate) fn create_in_broker(
+    c: Creation<'_>,
+    stdio: [HANDLE; 3],
     broker: HANDLE,
-) -> io::Result<SuspendedProcess> {
+) -> io::Result<Created> {
     let handle_list = PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize;
     let parent_attr = PROC_THREAD_ATTRIBUTE_PARENT_PROCESS as usize;
-    if cmd
-        .attributes
+    if c.attributes
         .iter()
         .any(|a| a.attribute == handle_list || a.attribute == parent_attr)
     {
@@ -156,34 +188,16 @@ pub(crate) fn spawn_suspended(
             "a spawner may not set PROC_THREAD_ATTRIBUTE_HANDLE_LIST or _PARENT_PROCESS",
         ));
     }
-    let app = wide(cmd.program.as_os_str())?;
-    let mut line = command_line(&cmd.program, &cmd.args)?;
-    let env = env_block(&cmd.env)?;
-    let cwd = wide(cmd.cwd.as_os_str())?;
-    let desktop = cmd.desktop.as_deref().map(wide).transpose()?;
-    let dacl = cmd
-        .dacl
-        .as_deref()
-        .map(super::process_dacl::Descriptor::parse)
-        .transpose()?;
-    let sa = dacl.as_ref().map(|d| d.attributes());
-    let sa_ptr = sa.as_ref().map_or(std::ptr::null(), |a| a as *const _);
-    let ours: [HANDLE; 3] = [raw(stdio.stdin), raw(stdio.stdout), raw(stdio.stderr)];
     // Dropped after the call: the broker's copies close.
-    let in_broker = InBroker::new(broker, &ours)?;
+    let in_broker = InBroker::new(broker, &stdio)?;
     let handles: [HANDLE; 3] = [
         in_broker.handles[0],
         in_broker.handles[1],
         in_broker.handles[2],
     ];
-    let mut list = AttrList::new(2 + cmd.attributes.len() as u32)?;
+    let mut list = AttrList::new(1 + c.attributes.len() as u32)?;
     list.set(parent_attr, (&raw const broker).cast(), size_of::<HANDLE>())?;
-    list.set(
-        handle_list,
-        handles.as_ptr().cast(),
-        size_of::<[HANDLE; 3]>(),
-    )?;
-    for a in &cmd.attributes {
+    for a in c.attributes {
         if a.size > a.value.len() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -199,11 +213,11 @@ pub(crate) fn spawn_suspended(
     si.StartupInfo.hStdInput = handles[0];
     si.StartupInfo.hStdOutput = handles[1];
     si.StartupInfo.hStdError = handles[2];
-    if let Some(d) = &desktop {
+    if let Some(d) = c.desktop {
         si.StartupInfo.lpDesktop = d.as_ptr().cast_mut();
     }
     si.lpAttributeList = list.ptr();
-    let flags = flags
+    let flags = c.flags
         | CREATE_SUSPENDED
         | CREATE_NO_WINDOW
         | CREATE_UNICODE_ENVIRONMENT
@@ -212,48 +226,94 @@ pub(crate) fn spawn_suspended(
     let mut pi: PROCESS_INFORMATION = unsafe { zeroed() };
     let ok = {
         // SAFETY: every pointer is valid and NUL-terminated where it must be, `line` is
-        // writable, the attribute list and the handles it names outlive the call.
+        // writable, the attribute list and the broker's copies outlive the call. Nothing is
+        // inherited: the standard handles are duplicated from the broker.
         unsafe {
-            match &cmd.token {
+            match c.token {
                 Some(token) => CreateProcessAsUserW(
-                    raw(token),
-                    app.as_ptr(),
-                    line.as_mut_ptr(),
-                    sa_ptr,
-                    sa_ptr,
-                    1,
+                    token,
+                    c.app.as_ptr(),
+                    c.line.as_mut_ptr(),
+                    c.sa,
+                    c.sa,
+                    0,
                     flags,
-                    env.as_ptr().cast(),
-                    cwd.as_ptr(),
+                    c.env.as_ptr().cast(),
+                    c.cwd.as_ptr(),
                     &si.StartupInfo,
                     &mut pi,
                 ),
                 None => CreateProcessW(
-                    app.as_ptr(),
-                    line.as_mut_ptr(),
-                    sa_ptr,
-                    sa_ptr,
-                    1,
+                    c.app.as_ptr(),
+                    c.line.as_mut_ptr(),
+                    c.sa,
+                    c.sa,
+                    0,
                     flags,
-                    env.as_ptr().cast(),
-                    cwd.as_ptr(),
+                    c.env.as_ptr().cast(),
+                    c.cwd.as_ptr(),
                     &si.StartupInfo,
                     &mut pi,
                 ),
             }
         }
     };
+    // The call's own error, read before anything else can overwrite it.
+    let failed = check(ok).err();
     drop(in_broker);
-    if let Err(e) = check(ok) {
+    drop(list);
+    if let Some(e) = failed {
         if e.raw_os_error() == Some(ERROR_NOT_ENOUGH_QUOTA as i32) {
             return Err(crate::Refusal::io(PROCESS_LIMIT, e.to_string()));
         }
         return Err(e);
     }
-    let sp = SuspendedProcess {
-        process: Some(owned(pi.hProcess)?),
+    Ok(Created {
+        process: owned(pi.hProcess)?,
         thread: owned(pi.hThread)?,
         pid: pi.dwProcessId,
+    })
+}
+
+/// Creates `cmd` suspended with `stdio` as its standard handles, through `broker`
+/// ([`create_in_broker`]).
+pub(crate) fn spawn_suspended(
+    cmd: &PlatformCommand,
+    stdio: ChildStdio<'_>,
+    flags: PROCESS_CREATION_FLAGS,
+    broker: HANDLE,
+) -> io::Result<SuspendedProcess> {
+    let app = wide(cmd.program.as_os_str())?;
+    let mut line = command_line(&cmd.program, &cmd.args)?;
+    let env = env_block(&cmd.env)?;
+    let cwd = wide(cmd.cwd.as_os_str())?;
+    let desktop = cmd.desktop.as_deref().map(wide).transpose()?;
+    let dacl = cmd
+        .dacl
+        .as_deref()
+        .map(super::process_dacl::Descriptor::parse)
+        .transpose()?;
+    let sa = dacl.as_ref().map(|d| d.attributes());
+    let sa_ptr = sa.as_ref().map_or(std::ptr::null(), |a| a as *const _);
+    let created = create_in_broker(
+        Creation {
+            app: &app,
+            line: &mut line,
+            env: &env,
+            cwd: &cwd,
+            flags,
+            attributes: &cmd.attributes,
+            token: cmd.token.as_ref().map(raw),
+            sa: sa_ptr,
+            desktop: desktop.as_deref(),
+        },
+        [raw(stdio.stdin), raw(stdio.stdout), raw(stdio.stderr)],
+        broker,
+    )?;
+    let sp = SuspendedProcess {
+        process: Some(created.process),
+        thread: created.thread,
+        pid: created.pid,
     };
     // Before it runs (dropped on failure: terminated).
     if let Some(d) = &dacl {

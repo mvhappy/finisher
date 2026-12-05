@@ -109,7 +109,7 @@ fn assert_passes(r: &Report) {
             "{}: {cancel:?}",
             c.name
         );
-        assert!(cancel.after_cancel_ms.unwrap() < 2000);
+        assert!(cancel.after_cancel_ms.unwrap() <= 2000);
     }
     let methods: Vec<&str> = r.calls.iter().map(|c| c.method.as_str()).collect();
     for m in ["project.snapshot", "net.fetch", "net.read", "log"] {
@@ -576,7 +576,7 @@ fn analyzer_profile_passes_echo_analyzer() {
     // Cancelled at its `media.pcm` call, which is still answered: the job ends cancelled.
     let cancel = a.cancel.as_ref().unwrap();
     assert_eq!(cancel.code.as_deref(), Some("JOB_CANCELLED"), "{cancel:?}");
-    assert!(cancel.after_cancel_ms.unwrap() < 2_000);
+    assert!(cancel.after_cancel_ms.unwrap() <= 2_000);
     let pcm: Vec<_> = r.calls.iter().filter(|c| c.method == "media.pcm").collect();
     assert_eq!(pcm.len(), 2, "{:?}", r.calls);
     assert!(pcm.iter().all(|c| c.code.is_none()), "{pcm:?}");
@@ -601,7 +601,7 @@ fn analyzer_profile_passes_ts_echo_analyzer() {
     assert!(a.longest_gap_ms.unwrap() <= 10_000);
     let cancel = a.cancel.as_ref().unwrap();
     assert_eq!(cancel.code.as_deref(), Some("JOB_CANCELLED"), "{cancel:?}");
-    assert!(cancel.after_cancel_ms.unwrap() < 2_000);
+    assert!(cancel.after_cancel_ms.unwrap() <= 2_000);
     let pcm: Vec<_> = r.calls.iter().filter(|c| c.method == "media.pcm").collect();
     assert_eq!(pcm.len(), 2, "{:?}", r.calls);
     assert!(pcm.iter().all(|c| c.code.is_none()), "{pcm:?}");

@@ -2,8 +2,12 @@
 //! program its runtime runs on this host (spec §3.2): a `native` plugin's executable for this
 //! platform, or a `node` plugin's bundled `.mjs` under Node's permission flags.
 
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::sync::mpsc;
+use std::time::Duration;
+
+use fin_jobhost::{ProcessTree, TreeCommand};
 
 use fin_plugin_api::{
     Manifest, PackageFiles, Platform, PluginKind, Runtime, StructuralChecks, ValidateCtx, host_api,
@@ -95,7 +99,7 @@ pub fn host_platform() -> Option<Platform> {
 }
 
 /// The executables the raw manifest's runtime names (before it is validated).
-fn raw_executables(bytes: &[u8]) -> Vec<String> {
+pub(crate) fn raw_executables(bytes: &[u8]) -> Vec<String> {
     let v: Value = serde_json::from_slice(bytes).unwrap_or(Value::Null);
     v.pointer("/runtime/exec")
         .and_then(Value::as_object)
@@ -106,6 +110,47 @@ fn raw_executables(bytes: &[u8]) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Resolves a code plugin's executable or Node runtime from its validated `manifest`.
+pub(crate) fn resolve_program(
+    dir: &Path,
+    manifest: &Manifest,
+    exec: Option<&Path>,
+    node: Option<&Path>,
+) -> Result<Program, HarnessError> {
+    if manifest.kind != PluginKind::Code {
+        return Err(HarnessError::new(
+            "PLUGIN_RUNTIME_UNAVAILABLE",
+            format!(
+                "{} is a content plugin: it runs no code to test",
+                manifest.id
+            ),
+        )
+        .with("reason", "notCode"));
+    }
+    match &manifest.runtime {
+        Some(Runtime::Native { exec: by_platform }) => native(dir, by_platform, exec),
+        Some(Runtime::Node { main, node: need }) => {
+            let main = dir.join(main);
+            if !main.is_file() {
+                return Err(HarnessError::new(
+                    "PLUGIN_RUNTIME_UNAVAILABLE",
+                    format!("the runtime's main file {} is missing", main.display()),
+                )
+                .with("reason", "noMain")
+                .fix("build the plugin's bundle first"));
+            }
+            let node = node.map_or_else(|| PathBuf::from("node"), Path::to_path_buf);
+            let node = check_node(&node, need)?;
+            Ok(Program::Node { node, main })
+        }
+        None => Err(HarnessError::new(
+            "PLUGIN_RUNTIME_UNAVAILABLE",
+            "the manifest names no runtime",
+        )
+        .with("reason", "noRuntime")),
+    }
 }
 
 /// Reads and validates `dir`'s manifest and resolves its program. `exec` replaces a native
@@ -141,40 +186,7 @@ pub fn load(dir: &Path, exec: Option<&Path>, node: Option<&Path>) -> Result<Plug
         )
         .with("problems", json!(problems))
     })?;
-    if manifest.kind != PluginKind::Code {
-        return Err(HarnessError::new(
-            "PLUGIN_RUNTIME_UNAVAILABLE",
-            format!(
-                "{} is a content plugin: it runs no code to test",
-                manifest.id
-            ),
-        )
-        .with("reason", "notCode"));
-    }
-    let program = match &manifest.runtime {
-        Some(Runtime::Native { exec: by_platform }) => native(&dir, by_platform, exec)?,
-        Some(Runtime::Node { main, node: need }) => {
-            let main = dir.join(main);
-            if !main.is_file() {
-                return Err(HarnessError::new(
-                    "PLUGIN_RUNTIME_UNAVAILABLE",
-                    format!("the runtime's main file {} is missing", main.display()),
-                )
-                .with("reason", "noMain")
-                .fix("build the plugin's bundle first"));
-            }
-            let node = node.map_or_else(|| PathBuf::from("node"), Path::to_path_buf);
-            check_node(&node, need)?;
-            Program::Node { node, main }
-        }
-        None => {
-            return Err(HarnessError::new(
-                "PLUGIN_RUNTIME_UNAVAILABLE",
-                "the manifest names no runtime",
-            )
-            .with("reason", "noRuntime"));
-        }
-    };
+    let program = resolve_program(&dir, &manifest, exec, node)?;
     Ok(Plugin {
         manifest,
         dir,
@@ -221,19 +233,37 @@ fn native(
     Ok(Program::Native { exe })
 }
 
-/// Node runs and its version satisfies the manifest's `runtime.node`.
-fn check_node(node: &Path, need: &semver::VersionReq) -> Result<(), HarnessError> {
+/// How long `node --version` may take.
+const VERSION_WAIT: Duration = Duration::from_secs(10);
+/// The most of its output read.
+const VERSION_BYTES: u64 = 4096;
+
+/// Node's absolute path, once it runs and its version satisfies the manifest's
+/// `runtime.node`. The path is found once, with [`fin_jobhost::resolve_program`] (a bare name on
+/// `PATH`, never in the current directory), and is the file both validated here and spawned
+/// later, so a different `node` (one in the working directory, say) can never run in its place.
+/// The version probe starts through [`ProcessTree`], as the plugin does, so it runs that exact
+/// pathname: std's `Command` would try a `.exe` sibling first on Windows (`node.cmd.exe` before
+/// `node.cmd`).
+fn check_node(node: &Path, need: &semver::VersionReq) -> Result<PathBuf, HarnessError> {
     let unavailable = |reason: &str, message: String| {
         HarnessError::new("PLUGIN_RUNTIME_UNAVAILABLE", message)
             .with("runtime", "node")
             .with("reason", reason)
             .with("need", need.to_string())
     };
-    let out = Command::new(node).arg("--version").output().map_err(|e| {
+    let not_found = |e: std::io::Error| {
         unavailable("notFound", format!("{} does not run: {e}", node.display()))
             .fix("install Node or pass its path with --node")
+    };
+    let node = fin_jobhost::resolve_program(node).map_err(not_found)?;
+    let text = probe_version(&node, VERSION_WAIT).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::InvalidData {
+            unavailable("version", format!("cannot read Node's version: {e}"))
+        } else {
+            not_found(e)
+        }
     })?;
-    let text = String::from_utf8_lossy(&out.stdout);
     let version = semver::Version::parse(text.trim().trim_start_matches('v')).map_err(|_| {
         unavailable(
             "version",
@@ -247,5 +277,59 @@ fn check_node(node: &Path, need: &semver::VersionReq) -> Result<(), HarnessError
         )
         .with("found", version.to_string()));
     }
-    Ok(())
+    Ok(node)
 }
+
+/// `<node> --version`'s stdout, started as a plugin is started (a [`TreeCommand`] with the
+/// plugin's base environment, in a kill domain of its own) and read for at most `wait`; the
+/// process and anything it started are then killed and reaped. Its stderr stays open and is
+/// read and discarded (a shim that writes a startup diagnostic there must not die on a closed
+/// pipe). Stdout longer than [`VERSION_BYTES`] is not a version: an error, never cut short.
+fn probe_version(node: &Path, wait: Duration) -> io::Result<String> {
+    let cmd = TreeCommand {
+        program: node.to_path_buf(),
+        args: vec!["--version".into()],
+        env: crate::process::base_env(),
+        cwd: std::env::temp_dir(),
+    };
+    let mut tree = ProcessTree::spawn(&cmd)?;
+    drop(tree.take_stdin());
+    if let Some(mut stderr) = tree.take_stderr() {
+        // Ends at EOF: the process's exit, or the kill below.
+        std::thread::spawn(move || io::copy(&mut stderr, &mut io::sink()));
+    }
+    let stdout = tree
+        .take_stdout()
+        .ok_or_else(|| io::Error::other("no stdout"))?;
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let r = stdout
+            .take(VERSION_BYTES + 1)
+            .read_to_end(&mut buf)
+            .and_then(|_| {
+                if buf.len() as u64 > VERSION_BYTES {
+                    Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("--version wrote more than {VERSION_BYTES} bytes"),
+                    ))
+                } else {
+                    Ok(buf)
+                }
+            });
+        let _ = tx.send(r);
+    });
+    let read = rx.recv_timeout(wait);
+    // Ends it (and its descendants) whether or not it answered; the reader thread then sees EOF.
+    let _ = tree.kill();
+    match read {
+        Ok(r) => r.map(|b| String::from_utf8_lossy(&b).into_owned()),
+        Err(_) => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("no answer to --version within {wait:?}"),
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests;

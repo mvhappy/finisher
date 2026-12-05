@@ -82,7 +82,7 @@ const call = (port: number, path: string, headers: Record<string, string> = {}, 
 
 const remotePolicy = (port: () => number): ListenerPolicy => ({ name: "remote", hosts: () => [`127.0.0.1:${port()}`], origins: () => [], maxUnauthenticated: 16 });
 
-/** A listener whose raw routes are the media wiring's (as `main.ts` builds it), with `harness`. */
+/** A listener whose raw routes are the media wiring's (as `server.ts` builds it), with `harness`. */
 type Get = ((path: string, headers?: Record<string, string>, method?: string) => Promise<Got>) & { readonly port: number };
 
 async function listen(

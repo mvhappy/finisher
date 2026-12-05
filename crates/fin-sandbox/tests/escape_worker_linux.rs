@@ -30,6 +30,8 @@ impl Tree {
             ("srv/jobs/j1/in/h.bin", "h"),
             ("srv/jobs/j1/out/mine.bin", "0"),
             ("srv/jobs/j1/out/other.bin", "0"),
+            ("srv/jobs/j1/out/codec-h1.requests", "q"),
+            ("srv/jobs/j1/out/codec-h1.replies", "r"),
             ("srv/jobs/j1/helpers/h2/tmp/secret", "s"),
             ("srv/jobs/j2/in/manifest.json", "{}"),
             ("srv/jobs/w1/jobs/j3/in/manifest.json", "{}"),
@@ -107,6 +109,23 @@ impl Tree {
                 read: vec![self.p("srv/jobs/j1/in/h.bin")],
                 write: vec![self.p("srv/jobs/j1/out/mine.bin")],
             },
+        }
+    }
+
+    /// Codec helper `h1` of job `j1` (plan 8H Task 28): reads its source and its request ring,
+    /// writes its reply ring.
+    fn codec_helper(&self) -> WorkerInput {
+        WorkerInput {
+            scope: WorkerScope::Helper {
+                job_dir: self.p("srv/jobs/j1"),
+                helper_dir: self.p("srv/jobs/j1/helpers/h1"),
+                read: vec![
+                    self.p("srv/jobs/j1/in/h.bin"),
+                    self.p("srv/jobs/j1/out/codec-h1.requests"),
+                ],
+                write: vec![self.p("srv/jobs/j1/out/codec-h1.replies")],
+            },
+            ..self.helper()
         }
     }
 
@@ -472,4 +491,37 @@ fn self_apply_refuses_what_it_cannot_build() {
         args: serde_json::to_value(&outside).unwrap(),
     };
     assert!(fin_sandbox::self_apply::policy(&req).is_err());
+}
+
+#[test]
+fn a_codec_helper_reads_its_request_ring_and_never_writes_it() {
+    check(
+        "a_codec_helper_reads_its_request_ring_and_never_writes_it",
+        Tree::codec_helper,
+        &[
+            (&["read", "$T/srv/jobs/j1/out/codec-h1.requests"], ALLOW),
+            (&["write", "$T/srv/jobs/j1/out/codec-h1.requests"], DENY),
+            (&["truncate", "$T/srv/jobs/j1/out/codec-h1.requests"], DENY),
+            (&["read", "$T/srv/jobs/j1/out/codec-h1.replies"], ALLOW),
+            (&["write", "$T/srv/jobs/j1/out/codec-h1.replies"], ALLOW),
+            (&["read", "$T/srv/jobs/j1/out/other.bin"], DENY),
+        ],
+    );
+    if landlock_or_skip("a_codec_helper_reads_its_request_ring_and_never_writes_it").is_none() {
+        return;
+    }
+    // A reply ring that is another name of the request ring (a hard link) would make the request
+    // ring writable: the start is refused.
+    let tree = Tree::new();
+    let replies = tree.p("srv/jobs/j1/out/codec-h1.replies");
+    std::fs::remove_file(&replies).unwrap();
+    std::fs::hard_link(tree.p("srv/jobs/j1/out/codec-h1.requests"), &replies).unwrap();
+    match tree.attempt(
+        &tree.codec_helper(),
+        &["read", "$T/srv/jobs/j1/in/h.bin"],
+        false,
+    ) {
+        Outcome::Apply(e) => assert!(e.contains("hard links"), "{e}"),
+        other => panic!("a hard-linked ring: {other:?}"),
+    }
 }

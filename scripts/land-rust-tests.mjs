@@ -18,6 +18,7 @@
 // LAND_RUST_RUNNER=cargo keeps the binary runner above. A missing nextest falls back to it.
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { diskWarning, shmRoom } from "./land-tmpfs.mjs";
 import { dirname, join, posix, relative, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hasNextest, nextestRerun, nextestRun, recordFailed, reusePaths, runnerChoice, writeReuseMetadata } from "./land-nextest.mjs";
@@ -63,6 +64,25 @@ export function builtExamples(lines, names = REQUIRED_EXAMPLES) {
     if (m.reason === "compiler-artifact" && m.executable && m.target?.kind?.includes("example") && names.includes(m.target.name)) built.set(m.target.name, m.executable);
   }
   return built;
+}
+
+/** scripts/tmpfs-test-runner.sh's floor: with less free in /dev/shm, the tests' temp dirs stay on the disk. */
+export const TMPFS_FLOOR_MIB = 512;
+
+/**
+ * A warning when this check's Rust tests will keep their temp dirs on the disk although the
+ * tmpfs runner would have moved them (Linux, no TMPDIR or FIN_TEST_TMPDIR chosen, and /dev/shm
+ * a tmpfs that is not writable or is short of the runner's floor), else null. It is read once, at
+ * the start: the runner checks again for each binary, so a /dev/shm that fills mid-run goes
+ * unreported. On a disk the store tests' fsyncs can make the step several times slower, so the log
+ * says why (a full /dev/shm once stalled a host).
+ */
+export function tmpfsWarning({ env = process.env, ...probe } = {}) {
+  if (env.FIN_TEST_TMPDIR || env.TMPDIR) return null;
+  const room = shmRoom(probe);
+  if (room === null || (room.writable && room.freeMiB >= TMPFS_FLOOR_MIB)) return null;
+  // The runner does not look at noexec: only room and writability decide for it.
+  return diskWarning("land-rust-tests", { ...room, noexec: false }, TMPFS_FLOOR_MIB, "scripts/tmpfs-test-runner.sh");
 }
 
 /** The runner .cargo/config.toml gives this OS (`[target.'cfg(target_os = "…")'] runner = "…"`), or null. */
@@ -192,6 +212,8 @@ async function run(crates, jobs) {
   const choice = runnerChoice(process.env, () => hasNextest());
   if (choice.note) console.log(choice.note);
   if (choice.runner === "none") return 2;
+  const tmpfs = tmpfsWarning();
+  if (tmpfs) console.log(tmpfs);
   if (choice.runner === "nextest") {
     const has = crates.filter((c) => !missing.includes(c));
     if (has.length === 0) {

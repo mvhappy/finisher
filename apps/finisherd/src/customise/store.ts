@@ -1,5 +1,5 @@
 // The `customise` chain's store (8I Task 7, Decision 5): the only module that touches its tables.
-// Importing it registers the chain (`customise/wiring.ts`, imported by `main.ts` before the
+// Importing it registers the chain (`customise/wiring.ts`, imported by `server.ts` before the
 // control store opens). Task 7 reads and writes the `local` layer; pins (Task 13) and evidence
 // (Task 15) add their own methods over the same chain.
 

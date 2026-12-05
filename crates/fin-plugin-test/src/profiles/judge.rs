@@ -276,6 +276,8 @@ mod tests {
             ms: 1,
             after_cancel_ms: None,
             cancel_ignored: false,
+            cancel_unsent: false,
+            cancel_tried: false,
             progress: Vec::new(),
         };
         let mut out = Vec::new();
@@ -329,6 +331,8 @@ mod tests {
             ms: 1,
             after_cancel_ms: None,
             cancel_ignored: false,
+            cancel_unsent: false,
+            cancel_tried: false,
             progress: Vec::new(),
         };
         let mut out = Vec::new();
@@ -374,6 +378,8 @@ mod tests {
             ms: 1,
             after_cancel_ms: None,
             cancel_ignored: false,
+            cancel_unsent: false,
+            cancel_tried: false,
             progress: Vec::new(),
         };
         let mut out = Vec::new();

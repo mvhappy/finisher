@@ -12,6 +12,8 @@
 //!   no project folder, #439) and result;
 //! - [`calls`]: the plugin → host calls (`call {id, method, params}` → `reply`) of host API 1.1,
 //!   and [`calls_analysis`]: 8C's (`media.pcm`, `analysis.get|find`, `job.submit`);
+//! - [`codec`]: the process codec backend's `codec.*` and `demux.*` requests and replies, which
+//!   travel through two `fin-shm` rings in the job directory, never the envelope (8H Task 28);
 //! - [`AnalyzeRun`] and [`AnalyzeResult`] ([`analyze`]): an `analyze` v1 job's params and
 //!   result (8C; its params are the engine's, so they refuse unknown fields);
 //! - [`FileRun`] and [`FileResult`] ([`file`]): a `plugin.file` v1 job's params and answer (8L:
@@ -34,6 +36,7 @@
 pub mod analyze;
 pub mod calls;
 pub mod calls_analysis;
+pub mod codec;
 pub mod command;
 pub mod context;
 pub mod errors;
@@ -52,6 +55,11 @@ pub use analyze::{
     ModelPath, output_name_ok,
 };
 pub use calls::HostMethod;
+pub use codec::{
+    CODEC_PROTOCOL, CodecCaps, CodecFrames, CodecKind, CodecOpen, CodecOutput, CodecPackets,
+    CodecRequest, CodecSession, CodecStream, DemuxOpen, DemuxRead, DemuxStream, FrameFormat,
+    FrameInfo, PacketInfo, ReplyHeader, RequestHeader, TimeBase,
+};
 pub use command::{CommandOut, CommandRun};
 pub use context::{CallLimits, PluginContext, PluginRefFull, RuntimeInfo};
 pub use errors::PluginError;

@@ -1,4 +1,4 @@
-// What `serve` (`main.ts`) takes: the server data and the tests' seams. Kept apart so `main.ts`
+// What `serve` (`server.ts`) takes: the server data and the tests' seams. Kept apart so `server.ts`
 // stays within its size limit.
 import type { ServerInfo } from "./config.ts";
 import type { ListenerRules } from "./connections.ts";

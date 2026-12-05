@@ -56,7 +56,7 @@ describe("job.submit of a plugin's own analyzer", () => {
   });
 
   test("forbidden_at_start: an announced offer is waited for, never skipped (8I Task 11c review B2)", async () => {
-    // `main.ts` announces the offer before the stages start and installs it after: meanwhile a
+    // `server.ts` announces the offer before the stages start and installs it after: meanwhile a
     // submit (and the stage's sync, a queued analysis's prepare: the same `analyzerRefusal`) waits.
     awaitAnalyzerOffer();
     let settled = false;
@@ -87,7 +87,7 @@ describe("job.submit of a plugin's own analyzer", () => {
   });
 
   test("a closed server's offer is uninstalled: the next server announces and waits for its own (8I review)", async () => {
-    // The first server installs its offer and closes (`Customise.close`, from `main.ts`).
+    // The first server installs its offer and closes (`Customise.close`, from `server.ts`).
     const first = awaitAnalyzerOffer();
     const closeFirst = setAnalyzerOffer((projectId) => Effect.succeed((id: string) => kindRefused(projectId, id, "analyzers")));
     first();

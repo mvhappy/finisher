@@ -14,7 +14,7 @@ import type { AgentCore } from "../src/agent/core.ts";
 import { sessionAuthor } from "../src/agent/reach.ts";
 import type { AgentRuntimeParts } from "../src/agent/wiring.ts";
 import { controlDbPath } from "../src/control/db.ts";
-import { serve, StderrLogger } from "../src/main.ts";
+import { serve, StderrLogger } from "../src/server.ts";
 import type { StartedReviews } from "../src/reviews/service.ts";
 import { addAsset, commit, connectProved, credentialClient, type MintedFile, type NdjsonClient, ok, proveMinted, type ServerInfo, tx } from "./support/ndjson-client.ts";
 import { open, useRegistry } from "./support/agent-open.ts";
