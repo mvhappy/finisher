@@ -27,11 +27,12 @@ const SEEKS: usize = 8;
 const DRAIN_READS: usize = 64;
 
 /// Codes that mean the backend broke rather than refused: a crash, a hang, a protocol break,
-/// a panic, an internal error.
+/// output the host refuses (a frame of the wrong size), a panic, an internal error.
 const BROKEN: &[&str] = &[
     "WORKER_CRASHED",
     "WORKER_HUNG",
     "PLUGIN_PROTOCOL",
+    "PLUGIN_OUTPUT_INVALID",
     "INTERNAL",
 ];
 

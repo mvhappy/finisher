@@ -7,6 +7,7 @@ mod builtin;
 #[path = "codec_profile/fakes.rs"]
 mod fakes;
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use fin_codec_echo::Echo;
@@ -14,11 +15,12 @@ use fin_media::backend::VendorClass;
 use fin_plugin_api::manifest::{CodecBackendContribution, SeekCost};
 use fin_plugin_sdk::codec::CodecHelper;
 use fin_plugin_test::Finding;
-use fin_plugin_test::Profile;
 use fin_plugin_test::profiles::codec::process::{self, PluginSubject};
 use fin_plugin_test::profiles::codec::{Outcome, check, run_backends};
+use fin_plugin_test::{Options, Profile};
 
 use fakes::{Faults, PastSlot, Raw, declared, raw_set};
+use serde_json::json;
 
 /// The raw decoder with `faults`, declaring `bit_exact` and `seek`, over the raw fixture.
 fn raw(faults: Faults, bit_exact: bool, seek: SeekCost) -> Outcome {
@@ -49,41 +51,57 @@ fn echo() -> process::Launch {
     process::in_process(|| CodecHelper::new(fin_codec_echo::HELPER_ID, Echo))
 }
 
-fn helper_run(entry: CodecBackendContribution, launch: fn() -> process::Launch) -> Outcome {
-    run_backends(&[entry], &mut || launch())
+fn helper_run(entry: CodecBackendContribution, mut launch: fn() -> process::Launch) -> Outcome {
+    run_backends(&[entry], &mut launch)
 }
 
+/// Every built-in decoder on the fixtures it decodes. A platform decoder that lists a fixture's
+/// codec and does not open it here (hosted runners lack the OS's codecs) is a notice under
+/// `FIN_REQUIRE_PLATFORM_CODECS=0` (ci.yml) and a failure under `=1`, as is one no fixture
+/// reaches; whatever opens must pass.
 #[test]
 fn codec_profile_passes_builtin_decoders() {
     let require = std::env::var("FIN_REQUIRE_PLATFORM_CODECS").as_deref() == Ok("1");
     let mut sources = vec![builtin::av1()];
     sources.extend(builtin::vp9());
-    let fixtures: Vec<_> = sources.iter().map(|s| s.fixture.clone()).collect();
+    match builtin::h264() {
+        Ok(s) => sources.push(s),
+        Err(e) => println!("notice: no H.264 fixture (the OS has no H.264 encoder): {e}"),
+    }
     let probe = fin_codecs::probe::backends();
     let mut tested = Vec::new();
     for backend in probe.decoders() {
         let name = backend.entry().name;
+        let software = backend.entry().class == VendorClass::Software;
         let mut subject = builtin::Builtin::new(backend.clone(), true);
-        let mine: Vec<_> = sources
-            .iter()
-            .filter(|s| subject.add(&s.track, &s.fixture))
-            .map(|s| s.fixture.clone())
-            .collect();
+        let mut mine = Vec::new();
+        for s in &sources {
+            if !subject.add(&s.track, &s.fixture) {
+                continue;
+            }
+            if let Err(e) = subject.opens(&s.track)
+                && !software
+            {
+                let what = format!("{name} lists {} and does not open it", s.fixture.name);
+                assert!(!require, "{what}: {e:?}");
+                println!(
+                    "notice: {what} (FIN_REQUIRE_PLATFORM_CODECS=0): {}",
+                    e.message
+                );
+                continue;
+            }
+            mine.push(s.fixture.clone());
+        }
         if mine.is_empty() {
+            assert!(
+                software || !require,
+                "{name}: no fixture reaches this platform decoder"
+            );
             println!("{name}: decodes none of the fixtures; skipped");
             continue;
         }
-        let declared = subject.declared(&fixtures);
+        let declared = subject.declared(&mine);
         let out = check(&mut subject, &declared, &mine);
-        let software = backend.entry().class == VendorClass::Software;
-        if !out.findings.is_empty() && !software && !require {
-            // Hosted runners lack the OS's codecs (FIN_REQUIRE_PLATFORM_CODECS=0, ci.yml).
-            println!(
-                "notice: {name} (platform) failed the codec profile: {:#?}",
-                out.findings
-            );
-            continue;
-        }
         assert!(out.findings.is_empty(), "{name}: {:#?}", out.findings);
         println!(
             "{name}: passed on {:?}; skipped {:?}",
@@ -103,6 +121,30 @@ fn codec_profile_passes_builtin_decoders() {
         tested.contains(&"libvpx"),
         "libvpx was not tested: {tested:?}"
     );
+}
+
+/// The real executable through `fin_plugin_test::run`, as `fin-plugin test --profile codec`
+/// runs it: the echo plugin's own binary, started by `process::program` in its kill domain.
+#[test]
+fn codec_profile_runs_the_plugin_executable() {
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().unwrap().parent().unwrap();
+    let mut cargo = std::process::Command::new(env!("CARGO"));
+    cargo.args(["build", "-p", "fin-codec-echo", "--bin", "codec-echo"]);
+    if !cfg!(debug_assertions) {
+        cargo.arg("--release");
+    }
+    assert!(cargo.status().unwrap().success(), "build codec-echo");
+    let bin = dir.join(format!("codec-echo{}", std::env::consts::EXE_SUFFIX));
+    let opts = Options {
+        profile: Profile::Codec,
+        exec: Some(bin),
+        ..Options::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/codec-echo"))
+    };
+    let report = fin_plugin_test::run(&opts).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(report.ok, "{:#?}", report.findings);
+    assert_eq!(report.profile, "codec");
+    assert_eq!(report.fixture["fixtures"], json!(["echo: hevc-320x180"]));
 }
 
 #[test]
@@ -280,7 +322,8 @@ fn ring_rule_breach_fails() {
         "{ring:#?}"
     );
     assert!(
-        ring.iter().any(|f| f.message.contains("past its slot")),
+        ring.iter()
+            .any(|f| f.message.contains("over the slot size")),
         "{ring:#?}"
     );
     // Nothing else is blamed on it as a decode failure.

@@ -139,6 +139,7 @@ export const CI_STEPS = {
   "fin-fetch's tests": "plan: rust fin-fetch",
   "fin-registry's test hooks": "plan: rust fin-registry",
   "Plugin conformance": "plan: plugin conformance",
+  "Codec conformance": "skip: a subset of the plugin conformance line (fin-plugin-test's tests), named in CI only for its log",
   "Codecs and platform codecs": "plan: rust fin-codecs",
   "Audio codecs": "skip: a subset of the fin-codecs line, named in CI only for its log",
   "Encode golden of this machine class": "skip: informational, asserts nothing without FIN_ENCODE_GOLDEN=1",

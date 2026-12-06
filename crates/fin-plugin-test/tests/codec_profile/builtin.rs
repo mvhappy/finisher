@@ -3,7 +3,9 @@
 //! decodes. AV1 is generated (frame-id pictures through SVT-AV1, a key frame every 4 frames;
 //! its T3 reference is dav1d's decode); VP9 has no encoder in Finisher, so its fixtures are the
 //! committed libvpx conformance vectors (`fin-codecs/tests/data/vp9/`), identified and
-//! T3-checked by libvpx's own per-frame MD5.
+//! T3-checked by libvpx's own per-frame MD5. H.264, the platform decoders' codec, is generated
+//! with the OS's encoder where there is one (none on Linux); there is no reference to check it
+//! at T3 against.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::Cursor;
@@ -16,7 +18,7 @@ use fin_container::{Demuxer, Limits, VideoTrack};
 use fin_core::CoreError;
 use fin_jobs::JobError;
 use fin_jobs::worker::CancelToken;
-use fin_media::{PixelFormat, Size};
+use fin_media::{PixelFormat, Size, VideoCodec};
 use fin_plugin_api::manifest::{CodecBackendCaps, CodecChroma, SeekCost};
 use fin_plugin_test::profiles::codec::fixtures::{FRAMES, GOP, HEIGHT, WIDTH, blake3_hex};
 use fin_plugin_test::profiles::codec::{
@@ -84,15 +86,35 @@ fn md5_hex(data: &[u8]) -> String {
         .collect()
 }
 
-/// The generated AV1 fixture, its T3 reference dav1d's decode.
-pub fn av1() -> Source {
-    let spec = ClipSpec {
+/// A generated clip of `codec`: the frame-id pictures, a key frame every [`GOP`].
+fn clip(codec: VideoCodec) -> Result<Vec<u8>, CoreError> {
+    pattern_clip(&ClipSpec {
+        codec,
         frames: FRAMES,
         keyint: GOP,
         size: Size::new(WIDTH, HEIGHT),
         ..ClipSpec::default()
+    })
+}
+
+/// The generated H.264 fixture, made with the OS's encoder (`CODEC_UNAVAILABLE` where there
+/// is none).
+pub fn h264() -> Result<Source, CoreError> {
+    let (track, packets, name) = demux(format!("h264-{WIDTH}x{HEIGHT}"), clip(VideoCodec::H264)?);
+    let fixture = Fixture {
+        name,
+        stream: stream("h264", track.coded),
+        extradata: Vec::new(),
+        packets,
+        ids: Ids::Pattern,
+        reference: None,
     };
-    let mp4 = pattern_clip(&spec).expect("SVT-AV1 encodes the fixture");
+    Ok(Source { fixture, track })
+}
+
+/// The generated AV1 fixture, its T3 reference dav1d's decode.
+pub fn av1() -> Source {
+    let mp4 = clip(VideoCodec::Av1).expect("SVT-AV1 encodes the fixture");
     let (track, packets, name) = demux(format!("av1-{WIDTH}x{HEIGHT}"), mp4);
     let mut fixture = Fixture {
         name,
@@ -171,6 +193,15 @@ impl Builtin {
             bit_exact,
             tracks: HashMap::new(),
         }
+    }
+
+    /// Whether the backend opens a decoder of `track` here (a platform decoder may list a
+    /// codec the machine has no decoder of).
+    pub fn opens(&self, track: &Arc<VideoTrack>) -> Result<(), JobError> {
+        self.backend
+            .open(&DecoderConfig::shared(track))
+            .map(drop)
+            .map_err(job)
     }
 
     /// Takes `fixture` (and its variants) when the backend decodes its track.

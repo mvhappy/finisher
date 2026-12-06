@@ -11,12 +11,12 @@
 
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use fin_jobhost::{ProcessTree, TreeCommand};
 use fin_jobs::codec::{self, Decoded as Line, MAX_LINE};
 use fin_jobs::worker::{CancelToken, Channel};
 use fin_jobs::{Attach, Dirs, FileGrant, FileMode, HelperKind, HostMsg, JobError, WorkerMsg};
@@ -54,15 +54,21 @@ pub trait End: Send {
 /// Starts a helper (again after a stop).
 pub type Launch = Box<dyn FnMut() -> std::io::Result<HelperIo>>;
 
-struct ChildEnd(Child);
+/// A plugin executable's process tree, and the private directory it runs in.
+struct ChildEnd {
+    tree: ProcessTree,
+    _tmp: tempfile::TempDir,
+}
 
 impl End for ChildEnd {
     fn wait_exit(&mut self, within: Duration) -> Option<i32> {
         // wall-clock: a deadline on the helper's exit, which has no event to block on.
         let until = Instant::now() + within;
         loop {
-            if let Ok(Some(s)) = self.0.try_wait() {
-                return Some(s.code().unwrap_or(-1));
+            match self.tree.try_wait() {
+                Ok(Some(s)) => return Some(s.code().unwrap_or(-1)),
+                Err(_) => return None,
+                Ok(None) => {}
             }
             if Instant::now() >= until {
                 return None;
@@ -72,29 +78,45 @@ impl End for ChildEnd {
     }
 
     fn kill(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.tree.kill();
     }
 }
 
-/// The plugin's executable, with the environment allow-list of the harness's plugin processes
-/// and nothing else.
+impl Drop for ChildEnd {
+    /// The tree (the helper and anything it started) ends before its directory is removed.
+    fn drop(&mut self) {
+        let _ = self.tree.kill();
+    }
+}
+
+/// The plugin's executable as the harness runs a plugin process (`crate::process`): in a
+/// kill domain of its own (`ProcessTree`), with the environment allow-list and nothing else,
+/// its working directory and `TMPDIR`/`TEMP`/`TMP` a private directory of its own. Its stderr
+/// is drained and dropped.
 pub fn program(exe: PathBuf) -> Launch {
     Box::new(move || {
-        let mut child = Command::new(&exe)
-            .env_clear()
-            .envs(crate::process::base_env())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
+        let tmp = tempfile::tempdir()?;
+        let dir = std::fs::canonicalize(tmp.path())?;
+        let temp = ["TMPDIR", "TEMP", "TMP"];
+        let mut env = crate::process::base_env();
+        env.retain(|(k, _)| !temp.contains(&k.to_string_lossy().as_ref()));
+        env.extend(temp.map(|k| (k.into(), dir.clone().into_os_string())));
+        let mut tree = ProcessTree::spawn(&TreeCommand {
+            program: exe.clone(),
+            args: Vec::new(),
+            env,
+            cwd: dir,
+        })?;
         let missing = || std::io::Error::other("no pipe");
-        let to = Box::new(child.stdin.take().ok_or_else(missing)?);
-        let from = Box::new(child.stdout.take().ok_or_else(missing)?);
+        let to = Box::new(tree.take_stdin().ok_or_else(missing)?);
+        let from = Box::new(tree.take_stdout().ok_or_else(missing)?);
+        if let Some(mut err) = tree.take_stderr() {
+            std::thread::spawn(move || std::io::copy(&mut err, &mut std::io::sink()));
+        }
         Ok(HelperIo {
             to,
             from,
-            end: Box::new(ChildEnd(child)),
+            end: Box::new(ChildEnd { tree, _tmp: tmp }),
         })
     })
 }
@@ -172,7 +194,7 @@ struct Live {
     /// Set by a session whose helper broke: the next `open` starts another.
     broken: Arc<AtomicBool>,
     _messages: Receiver<WorkerMsg>,
-    audit: rings::Audit,
+    audit: Arc<Mutex<rings::Audit>>,
 }
 
 impl Live {
@@ -261,7 +283,11 @@ impl PluginSubject {
             end: io.end,
             broken: Arc::default(),
             _messages: messages,
-            audit: rings::Audit::new(&root, &id, self.opts.slot_bytes),
+            audit: Arc::new(Mutex::new(rings::Audit::new(
+                &root,
+                &id,
+                self.opts.slot_bytes,
+            ))),
         };
         let attach = attach(&root, &id, self.opts.slot_bytes);
         live.send(&HostMsg::Attach(attach)).map_err(start_failed)?;
@@ -324,7 +350,9 @@ impl PluginSubject {
         let link = client::CodecPlugin::connect(&live.root, &live.id, opts, CancelToken::new())?;
         let mut config = Map::new();
         config.insert("gop".into(), Value::from(GOP));
-        let mut enc = link.encoder(s, &[], config)?;
+        let enc = link.encoder(s, &[], config);
+        note(&live.audit);
+        let mut enc = enc?;
         let frames: Vec<client::Frame> = raw_frames(s)
             .into_iter()
             .map(|f| client::Frame {
@@ -360,16 +388,18 @@ impl Subject for PluginSubject {
         let live = self.live()?;
         let broken = Arc::clone(&live.broken);
         let link = client::CodecPlugin::connect(&live.root, &live.id, opts, cancel.clone())?;
-        let dec = link
-            .decoder(&fixture.stream, &fixture.extradata, Map::new())
-            .map_err(|e| mark(&broken, e))?;
+        let dec = link.decoder(&fixture.stream, &fixture.extradata, Map::new());
+        // The client's epoch, from the request it published (the audit's "no reply to a
+        // request never asked").
+        note(&live.audit);
+        let dec = dec.map_err(|e| mark(&broken, e))?;
         Ok(Box::new(PluginSession { dec, broken }))
     }
 
     fn audit(&mut self) -> Vec<Finding> {
         let mut out = std::mem::take(&mut self.pending);
         if let Some(l) = self.live.as_mut() {
-            out.extend(l.audit.check());
+            out.extend(audit_of(&l.audit));
         }
         out
     }
@@ -378,12 +408,13 @@ impl Subject for PluginSubject {
         let Some(mut live) = self.live.take() else {
             return Ok(());
         };
-        self.pending.extend(live.audit.check());
         let sent = live.send(&HostMsg::Shutdown {});
         let code = live.end.wait_exit(STOP_WAIT);
         if code.is_none() {
             live.end.kill();
         }
+        // Once it has exited: what it left in the rings is final.
+        self.pending.extend(audit_of(&live.audit));
         match (sent, code) {
             (Ok(()), Some(0)) => Ok(()),
             (_, code) => Err(JobError::new(
@@ -405,6 +436,16 @@ impl Drop for PluginSubject {
     }
 }
 
+fn note(audit: &Mutex<rings::Audit>) {
+    if let Ok(mut a) = audit.lock() {
+        a.note();
+    }
+}
+
+fn audit_of(audit: &Mutex<rings::Audit>) -> Vec<Finding> {
+    audit.lock().map(|mut a| a.check()).unwrap_or_default()
+}
+
 /// Marks the helper broken on an error that leaves it unusable.
 fn mark(broken: &AtomicBool, e: JobError) -> JobError {
     let root = e
@@ -423,7 +464,7 @@ fn mark(broken: &AtomicBool, e: JobError) -> JobError {
 }
 
 struct PluginSession {
-    dec: client::PluginDecoder,
+    dec: client::decode::PluginDecoder,
     broken: Arc<AtomicBool>,
 }
 
@@ -501,9 +542,10 @@ fn job_dir(id: &str, slot_bytes: u64) -> std::io::Result<(tempfile::TempDir, Pat
     Ok((dir, root))
 }
 
-/// `dir` canonical, as the host's job directories are (fin-shm refuses a link in a path).
+/// `dir` canonical, as the host's job directories are (fin-shm refuses a link in a path, and a
+/// Windows temp such as `C:\Users\RUNNER~1` names a link-free path only once resolved).
 fn plugin_root(dir: &Path) -> std::io::Result<PathBuf> {
-    crate::plugin::absolute(dir).map_err(|e| std::io::Error::other(e.message))
+    std::fs::canonicalize(dir)
 }
 
 fn job_file(root: &Path, name: &str) -> PathBuf {

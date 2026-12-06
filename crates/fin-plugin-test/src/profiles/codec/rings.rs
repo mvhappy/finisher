@@ -1,38 +1,54 @@
 //! `fin-shm`'s ring rules as the codec helper must keep them (spec §3.4; media §13.5), audited
-//! from the host's side of the job directory after every check. The client refuses what it
-//! reads that breaks them (`SHM_REFUSED`); the audit also sees what it never read:
+//! from the host's side of the job directory after every check (and once more after the helper
+//! exits). The client refuses what it reads that breaks them (`SHM_REFUSED`); the audit also
+//! sees what it never read:
 //! - **no write outside the ring**: each ring file keeps its size, its one link and its
-//!   header, and `out/` holds nothing but the two rings;
+//!   header (once written, never zeroed), and `out/` holds nothing but the two rings;
 //! - **nothing past a slot**: every finished slot's length is within the slot size;
-//! - **no read past the published head**: the reply answers the request published in the
-//!   request ring, never one after it;
+//! - **no read past the published head**: a reply answers a request the request ring
+//!   published, of an epoch a client of these rings had, never one after it;
 //! - **slots released in order**: a reply slot's sequence only grows.
 //!
-//! Each breach is a `ring` finding, `SHM_REFUSED {reason}` as the host refuses it.
+//! Slots are read as `fin-shm` reads them (`RingReader::open_untrusted`, a sequence lock per
+//! slot): one being written is read again, and one still busy after that is left for the
+//! next audit, never taken for empty. Each breach, and each failure to read a ring, is a `ring`
+//! finding, `SHM_REFUSED {reason}` as the host refuses it.
 
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::collections::BTreeSet;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use fin_core::CoreError;
 use fin_plugin_api::protocol::codec::{
-    REPLY_SLOT, REPLY_SLOTS, REQUEST_SLOT, ReplyHeader, RequestHeader, decode_message,
-    reply_ring_name, request_ring_name,
+    REPLY_SLOT, REPLY_SLOTS, REQUEST_SLOT, REQUEST_SLOTS, ReplyHeader, RequestHeader,
+    decode_message, reply_ring_name, request_ring_name,
 };
-use fin_shm::{HEADER_BYTES, RingSpec, encode_header};
-use serde_json::json;
+use fin_shm::{HEADER_BYTES, RingReader, RingSpec, SlotState};
+use serde_json::{Value, json};
 
 use super::finding;
 use crate::Finding;
+
+/// Reads of a busy slot before it is left for the next audit.
+const BUSY_READS: u32 = 50;
 
 /// One ring as the audit reads it.
 struct Ring {
     name: &'static str,
     path: PathBuf,
     spec: RingSpec,
+    /// Its header has been written: it is never zero again.
+    written: bool,
 }
 
-/// A slot as read: `(seq, len, payload)` when finished and within its slot.
-type Slot = Option<(u64, Vec<u8>)>;
+/// A slot as read.
+enum Slot {
+    Empty,
+    Ready(u64, Vec<u8>),
+    /// Still being written after [`BUSY_READS`] reads.
+    Busy,
+}
 
 /// The audit of one helper's rings.
 pub(super) struct Audit {
@@ -41,6 +57,8 @@ pub(super) struct Audit {
     request: Ring,
     reply: Ring,
     last_seq: [u64; REPLY_SLOTS as usize],
+    /// Every request `(epoch, id)` the request ring has published, as far as seen.
+    epochs: BTreeSet<u64>,
 }
 
 fn breach(reason: &str, message: String) -> Finding {
@@ -53,26 +71,41 @@ fn breach(reason: &str, message: String) -> Finding {
     )
 }
 
+fn header_of<H: serde::de::DeserializeOwned>(slot: &Slot) -> Option<H> {
+    match slot {
+        Slot::Ready(_, p) => decode_message::<H>(p).ok().map(|h| h.0),
+        _ => None,
+    }
+}
+
 impl Audit {
     pub(super) fn new(root: &Path, id: &str, slot_bytes: u64) -> Audit {
         let path = |name: &str| name.split('/').fold(root.to_path_buf(), |p, s| p.join(s));
-        let spec = |slots| RingSpec { slot_bytes, slots };
+        let ring = |name: &'static str, file: &str, slots| Ring {
+            name,
+            path: path(file),
+            spec: RingSpec { slot_bytes, slots },
+            written: false,
+        };
         let (req, rep) = (request_ring_name(id), reply_ring_name(id));
         let file = |n: &str| n.rsplit('/').next().unwrap_or_default().to_owned();
         Audit {
             out: root.join("out"),
             files: [file(&req), file(&rep)],
-            request: Ring {
-                name: "request",
-                path: path(&req),
-                spec: spec(fin_plugin_api::protocol::codec::REQUEST_SLOTS),
-            },
-            reply: Ring {
-                name: "reply",
-                path: path(&rep),
-                spec: spec(REPLY_SLOTS),
-            },
+            request: ring("request", &req, REQUEST_SLOTS),
+            reply: ring("reply", &rep, REPLY_SLOTS),
             last_seq: [0; REPLY_SLOTS as usize],
+            epochs: BTreeSet::new(),
+        }
+    }
+
+    /// Notes the request the client just published (its epoch): called after every request.
+    pub(super) fn note(&mut self) {
+        let mut ignored = Vec::new();
+        if let Some(slots) = read_ring(&mut self.request, &mut ignored)
+            && let Some(h) = slots.first().and_then(header_of::<RequestHeader>)
+        {
+            self.epochs.insert(h.epoch);
         }
     }
 
@@ -81,13 +114,17 @@ impl Audit {
         let mut out = Vec::new();
         self.outside(&mut out);
         // The reply first: whatever it answers was published before the request is read.
-        let reply = read_ring(&self.reply, &mut out);
-        let request = read_ring(&self.request, &mut out);
+        let reply = read_ring(&mut self.reply, &mut out);
+        let request = read_ring(&mut self.request, &mut out);
         let (Some(request), Some(reply)) = (request, reply) else {
             return out;
         };
         for (i, slot) in reply.iter().enumerate() {
-            let seq = slot.as_ref().map_or(0, |s| s.0);
+            let seq = match slot {
+                Slot::Busy => continue,
+                Slot::Empty => 0,
+                Slot::Ready(seq, _) => *seq,
+            };
             if seq < self.last_seq[i] {
                 out.push(breach(
                     "protocol",
@@ -99,24 +136,30 @@ impl Audit {
             }
             self.last_seq[i] = self.last_seq[i].max(seq);
         }
-        let asked = request[REQUEST_SLOT as usize].as_ref().and_then(|(_, p)| {
-            decode_message::<RequestHeader>(p)
-                .ok()
-                .map(|h| (h.0.epoch, h.0.id))
-        });
-        let answered = reply[REPLY_SLOT as usize].as_ref().and_then(|(_, p)| {
-            decode_message::<ReplyHeader>(p)
-                .ok()
-                .map(|h| (h.0.epoch, h.0.id))
-        });
-        if let (Some((e1, asked)), Some((e2, answered))) = (asked, answered)
-            && e1 == e2
-            && answered > asked
-        {
+        let asked = &request[REQUEST_SLOT as usize];
+        if let Some(h) = header_of::<RequestHeader>(asked) {
+            self.epochs.insert(h.epoch);
+        }
+        let Some(answered) = header_of::<ReplyHeader>(&reply[REPLY_SLOT as usize]) else {
+            return out;
+        };
+        let what = match (asked, header_of::<RequestHeader>(asked)) {
+            (Slot::Empty, _) => Some("no request was published".to_owned()),
+            (_, Some(a)) if a.epoch == answered.epoch && answered.id > a.id => Some(format!(
+                "the published request is {}: no read past the published head",
+                a.id
+            )),
+            _ if !self.epochs.contains(&answered.epoch) => {
+                Some("no client of these rings had its epoch".to_owned())
+            }
+            _ => None,
+        };
+        if let Some(what) = what {
             out.push(breach(
                 "protocol",
                 format!(
-                    "a reply to request {answered}, past the published request {asked}: no read past the published head"
+                    "a reply to request {} of epoch {}, but {what}",
+                    answered.id, answered.epoch
                 ),
             ));
         }
@@ -125,95 +168,128 @@ impl Audit {
 
     /// `out/` holds the two rings and nothing else.
     fn outside(&self, out: &mut Vec<Finding>) {
-        let Ok(entries) = std::fs::read_dir(&self.out) else {
-            out.push(breach("outside", "the job's out/ is gone".into()));
-            return;
+        let entries = match std::fs::read_dir(&self.out) {
+            Ok(e) => e,
+            Err(e) => {
+                out.push(breach("io", format!("the job's out/ does not read: {e}")));
+                return;
+            }
         };
-        for e in entries.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if !self.files.contains(&name) {
-                out.push(breach(
-                    "outside",
-                    format!("out/{name} is not a ring: a write outside the rings"),
-                ));
+        for e in entries {
+            match e {
+                Ok(e) => {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    if !self.files.contains(&name) {
+                        out.push(breach(
+                            "outside",
+                            format!("out/{name} is not a ring: a write outside the rings"),
+                        ));
+                    }
+                }
+                Err(e) => out.push(breach("io", format!("the job's out/ does not list: {e}"))),
             }
         }
     }
 }
 
-/// Every slot of `ring`, or `None` (with its breach) when the file itself breaks a rule.
-fn read_ring(ring: &Ring, out: &mut Vec<Finding>) -> Option<Vec<Slot>> {
+/// `fin-shm`'s refusal as a finding: its reason, its message.
+fn refused(ring: &Ring, e: &CoreError) -> Finding {
+    let reason = e
+        .details
+        .get("reason")
+        .and_then(Value::as_str)
+        .unwrap_or("io");
+    breach(reason, format!("the {} ring: {}", ring.name, e.message))
+}
+
+/// Every slot of `ring`, or `None` (with its finding) when the file breaks a rule or does not
+/// read. A ring whose header is still zero has not been written: every slot must be empty.
+fn read_ring(ring: &mut Ring, out: &mut Vec<Finding>) -> Option<Vec<Slot>> {
     let fail =
         |reason: &str, what: String| breach(reason, format!("the {} ring {what}", ring.name));
-    let Some(layout) = ring.spec.layout().ok() else {
+    let Ok(layout) = ring.spec.layout() else {
         out.push(fail("overCap", "has no layout".into()));
         return None;
     };
-    let meta = match std::fs::symlink_metadata(&ring.path) {
-        Ok(m) => m,
-        Err(_) => {
-            out.push(fail("changed", "is gone".into()));
+    let mut header = [0u8; HEADER_BYTES as usize];
+    let read = std::fs::File::open(&ring.path).and_then(|mut f| f.read_exact(&mut header));
+    if let Err(e) = read {
+        out.push(fail("io", format!("does not read: {e}")));
+        return None;
+    }
+    if header.iter().all(|b| *b == 0) {
+        if ring.written {
+            out.push(fail(
+                "header",
+                "header was zeroed after it was written".into(),
+            ));
+            return None;
+        }
+        return unwritten(ring, layout.seq_offset(0), out);
+    }
+    ring.written = true;
+    let mut reader = match RingReader::open_untrusted(&ring.path, layout.file_bytes) {
+        Ok(r) => r,
+        Err(e) => {
+            out.push(refused(ring, &e));
             return None;
         }
     };
-    if !meta.file_type().is_file() {
-        out.push(fail("changed", "is no longer a regular file".into()));
-        return None;
-    }
-    if meta.len() != layout.file_bytes {
-        let what = format!(
-            "is {} bytes, not its {}: a write outside the ring",
-            meta.len(),
-            layout.file_bytes
-        );
-        out.push(fail("changed", what));
-        return None;
-    }
-    if links(&meta) != 1 {
-        out.push(fail("hardLinked", format!("has {} links", links(&meta))));
-        return None;
-    }
-    let mut file = File::open(&ring.path).ok()?;
-    let mut head = vec![0u8; layout.data_offset as usize];
-    file.read_exact(&mut head).ok()?;
-    let header = &head[..HEADER_BYTES as usize];
-    if header.iter().any(|b| *b != 0) && header != encode_header(&ring.spec) {
-        out.push(fail("header", "header was rewritten".into()));
+    if reader.spec() != ring.spec {
+        out.push(fail(
+            "header",
+            "header was rewritten to another ring".into(),
+        ));
         return None;
     }
     let mut slots = Vec::new();
     for i in 0..ring.spec.slots {
-        let at = layout.seq_offset(i) as usize;
-        let word = |o: usize| u64::from_le_bytes(head[o..o + 8].try_into().unwrap_or([0; 8]));
-        let (seq, len) = (word(at), word(at + 8));
-        if seq == 0 || seq & 1 == 1 {
-            slots.push(None);
-            continue;
-        }
-        if len > ring.spec.slot_bytes {
-            let what = format!(
-                "slot {i} says it holds {len} bytes, past its slot of {}",
-                ring.spec.slot_bytes
-            );
-            out.push(fail("protocol", what));
-            slots.push(None);
-            continue;
-        }
-        let mut payload = vec![0u8; len as usize];
-        let read = file
-            .seek(SeekFrom::Start(layout.slot_offset(i)))
-            .and_then(|_| file.read_exact(&mut payload));
-        slots.push(read.ok().map(|_| (seq, payload)));
+        slots.push(match read_slot(&mut reader, i) {
+            Ok(s) => s,
+            Err(e) => {
+                out.push(refused(ring, &e));
+                return None;
+            }
+        });
     }
     Some(slots)
 }
 
-#[cfg(unix)]
-fn links(meta: &std::fs::Metadata) -> u64 {
-    std::os::unix::fs::MetadataExt::nlink(meta)
+/// A slot as `fin-shm` reads it, read again while it is being written.
+fn read_slot(reader: &mut RingReader, i: u32) -> Result<Slot, CoreError> {
+    let mut buf = Vec::new();
+    for _ in 0..BUSY_READS {
+        match reader.read_slot(i, &mut buf)? {
+            SlotState::Empty => return Ok(Slot::Empty),
+            SlotState::Ready { seq, .. } => return Ok(Slot::Ready(seq, std::mem::take(&mut buf))),
+            // wall-clock: a writer mid-slot (the liveness counter) is done within microseconds.
+            SlotState::Busy => std::thread::sleep(Duration::from_millis(1)),
+        }
+    }
+    Ok(Slot::Busy)
 }
 
-#[cfg(not(unix))]
-fn links(_meta: &std::fs::Metadata) -> u64 {
-    1
+/// The slots of a ring whose header is zero: a slot's sequence before the header is a write
+/// the writer's open never made.
+fn unwritten(ring: &Ring, table: u64, out: &mut Vec<Finding>) -> Option<Vec<Slot>> {
+    let mut bytes = vec![0u8; 16 * ring.spec.slots as usize];
+    let read = std::fs::File::open(&ring.path).and_then(|mut f| {
+        std::io::Seek::seek(&mut f, std::io::SeekFrom::Start(table))?;
+        f.read_exact(&mut bytes)
+    });
+    if let Err(e) = read {
+        out.push(breach(
+            "io",
+            format!("the {} ring does not read: {e}", ring.name),
+        ));
+        return None;
+    }
+    if bytes.iter().any(|b| *b != 0) {
+        out.push(breach(
+            "header",
+            format!("the {} ring has slots written under no header", ring.name),
+        ));
+        return None;
+    }
+    Some((0..ring.spec.slots).map(|_| Slot::Empty).collect())
 }

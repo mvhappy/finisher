@@ -37,9 +37,11 @@ pub fn frame_id(data: &[u8], stream: &CodecStream) -> Option<u32> {
         FrameFormat::Gray8 | FrameFormat::Yuv420p | FrameFormat::Nv12 => read_id_y(data, w, h),
         FrameFormat::Yuv420p10 => {
             let y: Vec<u8> = data
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .take(luma)
-                .map(|s| (u16::from_le_bytes([s[0], s[1]]) >> 2).min(255) as u8)
+                .map(|s| (u16::from_le_bytes(*s) >> 2).min(255) as u8)
                 .collect();
             read_id_y(&y, w, h)
         }
@@ -73,7 +75,7 @@ pub fn raw_frames(stream: &CodecStream) -> Vec<Frame> {
                     bytes: data.len() as u32,
                     pts: i64::from(i),
                     duration: 1,
-                    keyframe: i % GOP == 0,
+                    keyframe: i.is_multiple_of(GOP),
                 },
                 data,
             }
@@ -135,7 +137,7 @@ pub fn corrupt(fixture: &Fixture) -> Fixture {
     for (i, p) in out.packets.iter_mut().enumerate().skip(1) {
         let from = if i == mid { 0 } else { p.data.len() / 8 };
         for (k, b) in p.data.iter_mut().enumerate().skip(from) {
-            if i == mid || k % 5 == 0 {
+            if i == mid || k.is_multiple_of(5) {
                 x = next(x);
                 *b ^= (x >> 24) as u8 | 1;
             }
