@@ -56,6 +56,12 @@ function declared(pattern) {
 }
 
 /**
+ * The scope a declaration made under `above` belongs to: the nearest function or the program, or,
+ * for all but a `var` (`kind`), the nearest block.
+ */
+export const scopeOf = (above, kind) => above.findLast((n) => FUNCTION.test(n.type) || n.type === "Program" || (kind !== "var" && BLOCK.test(n.type)));
+
+/**
  * The scopes of a file that declare `name` as a value: the program for an import (not one of a
  * type) or a declaration of the file, a function for its parameter or its own constant, a block.
  * A bare `name(...)` under one of them calls that declaration, not the global of that name.
@@ -63,7 +69,7 @@ function declared(pattern) {
 export function scopesDeclaring(ast, name) {
   const scopes = new Set();
   walk(ast, (node, above) => {
-    const inside = (kind) => above.findLast((n) => FUNCTION.test(n.type) || n.type === "Program" || (kind !== "var" && BLOCK.test(n.type)));
+    const inside = (kind) => scopeOf(above, kind);
     if (node.type === "ImportDeclaration") {
       if (node.importKind !== "type" && node.specifiers.some((s) => s.importKind !== "type" && s.local.name === name)) scopes.add(inside());
     } else if (node.type === "VariableDeclarator") {

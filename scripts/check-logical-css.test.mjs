@@ -162,6 +162,22 @@ test("an object given to a call in a style is read the same written there or nam
   assert.deepEqual(found(text), ["1: left -> insetInlineStart", "1: right -> insetInlineEnd", "3: left -> insetInlineStart"]);
 });
 
+test("a name a function over the use declares is not the file's constant: a prop or a parameter of that name is not followed to it", () => {
+  const prop = ["const box = { left: 0, right: 0 };", "export const hit = (x) => x > box.left;", "export const A = ({ box }) => <i style={toStyle(box)} />;"].join("\n");
+  assert.deepEqual(found(prop), []);
+  const other = ["function draw() { const pad = { left: 12 }; return pad; }", "export const A = ({ pad }) => <i style={trackStyle(pad)} />;"].join("\n");
+  assert.deepEqual(found(other), []);
+});
+
+test("a function's own constant is read where a style under that function is given it, and not under another function", () => {
+  const text = [
+    "export const A = () => { const at = { left: 0 }; return <i style={toStyle(at)} />; };",
+    "function draw() { const pad = { right: 12 }; return pad; }",
+    "export const B = () => <i style={toStyle(pad)} />;",
+  ].join("\n");
+  assert.deepEqual(found(text), ["1: left -> insetInlineStart"]);
+});
+
 test("an import of physicalStyle as a type is not the helper: the object at a call by that name is read", () => {
   const use = "export const A = () => <i style={physicalStyle({ left: 1 })} />;";
   assert.deepEqual(found(['import type { physicalStyle } from "@finisher/ui";', use].join("\n")), ["2: left -> insetInlineStart"]);
@@ -353,6 +369,19 @@ test("the gate fails with the file, the line, the rule and what to write instead
 test("a physical side in a style is refused, and the closing line names both ways out: a logical property for layout, physicalStyle for a measured position", () => {
   const out = violations(fixtureRoot({ "apps/client/src/overlay.tsx": "export const A = ({ x }) => <i style={{ left: x }} />;\n" }));
   assert.deepEqual(out, ['apps/client/src/overlay.tsx:1: LOGICAL_CSS: "left" is physical: write "insetInlineStart"', ...CLOSING]);
+});
+
+test("a constant refused for the call it is given to says which: the finding names the call and its line, the nearest one", () => {
+  const out = violations(
+    fixtureRoot({
+      "apps/client/src/overlay.tsx": "const box = { left: 0 };\nexport const A = () => <i style={toStyle(box)} />;\n",
+      "apps/client/src/rows.tsx": "const options = { right: 8 };\nconst rows = lib.useRows(options);\nexport const B = () => <i style={rowStyle(rows)} />;\n",
+    }),
+  );
+  assert.deepEqual(out.slice(0, 2), [
+    'apps/client/src/overlay.tsx:1: LOGICAL_CSS: "left" is physical: write "insetInlineStart" (a style because line 2 gives it to toStyle(...))',
+    'apps/client/src/rows.tsx:1: LOGICAL_CSS: "right" is physical: write "insetInlineEnd" (a style because line 2 gives it to lib.useRows(...))',
+  ]);
 });
 
 test("a file that does not parse fails the gate by its name and line, not with a stack, and is told where the scanner's syntax is listed", () => {

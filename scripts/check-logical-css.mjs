@@ -59,7 +59,9 @@ export function violations(root) {
       for (const f of css ? cssFindings(text) : sourceFindings(text, path)) {
         // Half an inset is the centring idiom, and beside a translate its logical twin is off centre when mirrored.
         const centre = /(?:left|right)-1\/2!?$/.test(f.found) ? ", or centre without a side (below)" : "";
-        out.push(`${path}:${f.line}: LOGICAL_CSS: "${f.found}" is physical: write "${f.instead}"${centre}`);
+        // A constant far from any style says which call made it one.
+        const reached = f.reached === undefined ? "" : ` (a style because line ${f.reached.line} gives it to ${f.reached.call})`;
+        out.push(`${path}:${f.line}: LOGICAL_CSS: "${f.found}" is physical: write "${f.instead}"${centre}${reached}`);
       }
     } catch (e) {
       if (!(e instanceof SyntaxError)) throw e;
