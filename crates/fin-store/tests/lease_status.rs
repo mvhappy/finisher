@@ -90,6 +90,9 @@ fn ro(reason: ReadOnlyReason, scope: &str) -> Option<BranchReadOnly> {
 }
 
 struct Two {
+    /// Keep it bound (`e: _env` at least): a pattern's `..` drops it at the end of the `let`,
+    /// and with it the temp dir, which deletes the project folder under the live stores; a
+    /// fence pass then reads a held record missing and the lease is lost (#1215).
     e: Env,
     a: Store,
     b: Store,
@@ -123,7 +126,13 @@ fn two_servers() -> Two {
 
 #[test]
 fn lease_held_is_the_branchs_reason_not_the_projects() {
-    let Two { a, b, side, .. } = two_servers();
+    let Two {
+        e: _env,
+        a,
+        b,
+        side,
+        ..
+    } = two_servers();
     // B: `main` is held by A; `side` is B's.
     assert_eq!(b.read_only(), None, "no project reason");
     assert_eq!(b.read_only_for(MAIN), Some(ReadOnlyReason::LeaseHeld));
@@ -140,7 +149,13 @@ fn lease_held_is_the_branchs_reason_not_the_projects() {
 
 #[test]
 fn status_publishes_leases_and_the_beat_and_the_projects_read_only() {
-    let Two { a, b, side, .. } = two_servers();
+    let Two {
+        e: _env,
+        a,
+        b,
+        side,
+        ..
+    } = two_servers();
     // `status.leases` is `lease_states().leases`, `status.beat` its beat (Task 12, the wire
     // change); `status.readOnly` is the project's reason alone: a lease's is its branch's.
     let sb = b.status();
@@ -209,11 +224,11 @@ fn a_change_of_leases_is_one_status_event() {
 #[test]
 fn lease_held_names_the_branch_and_its_holders_device_hash() {
     let Two {
+        e: _env,
         a,
         b,
         side,
         refusals: (on_main, on_side),
-        ..
     } = two_servers();
     for (err, branch, holder, project) in [
         (&on_main, MAIN, a.device_hash_for_test(), b.project_id()),
