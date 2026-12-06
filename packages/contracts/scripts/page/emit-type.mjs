@@ -43,8 +43,12 @@
 // A default has no mark of its own in the tree (its link is a transformation like any other), so
 // it is known by what it does: the member may be left out on the wire and is always there as
 // decoded. An `Option` read from such a key (`OptionFromOptionalKey`, `OptionFromOptional`) does
-// the same and is no default: its decoded side declares itself an `Option`, and it is written by
-// the key's own type.
+// the same and is no default. It is known by its shape, and written by the key's own type: the
+// decoded side declares itself an `Option`, and its one link ends at the key that may be left out,
+// where no `Option` stands. A default on a member decoded as an `Option` has another shape (a
+// second link, an `Option` at the key, or a required member between) and is refused as a default.
+// So are two shapes the tree does not tell from one: an `Option` of an `Option` read from such a
+// key, and such an `Option` encoded on by a link of its own.
 import { Schema, SchemaTransformation } from "effect";
 import { KEPT_TYPED } from "../../src/kept.ts";
 
@@ -66,6 +70,12 @@ const REDACTED = "effect/schema/Redacted";
 /** How an `Option` declares itself: the decoded side of `OptionFromOptionalKey` and `OptionFromOptional`. */
 const OPTION = "effect/schema/Option";
 const isOption = (ast) => ast._tag === "Declaration" && ast.annotations?.representation?.id === OPTION;
+/** Whether the member `ast` types is an `Option` read from a key that may be left out: one link, to that key, with no `Option` there. */
+function isOptionFromOptional(ast) {
+  if (!isOption(ast) || ast.encoding?.length !== 1) return false;
+  const key = ast.encoding[0].to;
+  return key.context?.isOptional === true && !isOption(key) && !(key._tag === "Union" && key.types.some(isOption));
+}
 /** Whether `ast` is the codec's "any JSON value", where it sends what it is given. */
 const isJson = (ast) => ast._tag === "Declaration" && ast.annotations?.representation?.id === "effect/schema/Json";
 
@@ -112,8 +122,8 @@ function objects(ast, where, options) {
     if (typeof name === "symbol") refuse("a member named by a symbol", where);
     const key = IDENTIFIER.test(String(name)) ? String(name) : JSON.stringify(String(name));
     const leftOut = optional(type, options);
-    // Required as decoded and optional on the wire: an `Option` is none for the missing key, and anything else a default filled in.
-    if (!options.kept && leftOut && type.context?.isOptional !== true && !isOption(type)) refuse("a member with a decoding default", `${where}.${String(name)}`);
+    // Required as decoded and optional on the wire: an `Option` read from the key is none when it is missing, and anything else a default filled in.
+    if (!options.kept && leftOut && type.context?.isOptional !== true && !isOptionFromOptional(type)) refuse("a member with a decoding default", `${where}.${String(name)}`);
     const required = options.sent && !options.kept && !leftOut;
     return `  readonly ${key}${leftOut ? "?" : ""}: ${nest(emit(type, `${where}.${String(name)}`, options, options.kept || (options.sent && leftOut), false, required))};`;
   });

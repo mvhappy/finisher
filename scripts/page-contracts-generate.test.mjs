@@ -16,7 +16,7 @@ import { strictStruct } from "../packages/contracts/src/strict.ts";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 // effect is the contracts' dependency, not the root's: the same module the generator loads.
 const contracts = createRequire(join(ROOT, "packages/contracts/package.json"));
-const { Effect, Schema, SchemaTransformation } = contracts("effect");
+const { Effect, Option, Schema, SchemaTransformation } = contracts("effect");
 const { RpcSchema } = contracts("effect/rpc");
 
 const S = Schema;
@@ -231,6 +231,28 @@ test("a member with a decoding default is refused: its type would say a null no 
   refused(schema, "a member with a decoding default at fixture.rpc payload.a");
   assert.throws(() => typeOf(schema, "fixture.rpc payload", { sent: true }), { message: "PAGE_TYPE_UNSUPPORTED a member with a decoding default at fixture.rpc payload.a" });
 });
+
+// A default on a member decoded as an Option is a default still, whichever of its links holds it.
+const none = Effect.succeed(Option.none());
+const noneEncoded = Effect.succeed({ _tag: "None" });
+const orDefault = SchemaTransformation.transform({ decode: Option.some, encode: Option.getOrElse(() => "d") });
+const OPTION_DEFAULTS = [
+  ["withDecodingDefault", S.Option(S.String).pipe(S.withDecodingDefault(noneEncoded))],
+  ["withDecodingDefaultKey", S.Option(S.String).pipe(S.withDecodingDefaultKey(noneEncoded))],
+  ["withDecodingDefaultType", S.Option(S.String).pipe(S.withDecodingDefaultType(none))],
+  ["withDecodingDefaultTypeKey", S.Option(S.String).pipe(S.withDecodingDefaultTypeKey(none))],
+  ["a default of null under an Option read from null", S.OptionFromNullOr(S.String).pipe(S.withDecodingDefault(Effect.succeed(null)))],
+  ["a default on top of OptionFromOptionalKey", S.OptionFromOptionalKey(S.String).pipe(S.withDecodingDefaultTypeKey(Effect.succeed(Option.some("d"))))],
+  ["an Option made from a member with a default", S.String.pipe(S.withDecodingDefault(Effect.succeed("d")), S.decodeTo(S.Option(S.String), orDefault))],
+  ["OptionFromOptionalKey encoded on to a key with a default", S.OptionFromOptionalKey(S.Number).pipe(S.encodeTo(S.Number.pipe(S.withDecodingDefaultKey(Effect.succeed(7)))))],
+];
+for (const [name, member] of OPTION_DEFAULTS) {
+  test(`a decoding default on a member decoded as an Option is refused, not taken for an Option read from a missing key: ${name}`, () => {
+    const schema = S.Struct({ a: member });
+    refused(schema, "a member with a decoding default at fixture.rpc payload.a");
+    assert.throws(() => typeOf(schema, "fixture.rpc payload", { sent: true }), { message: "PAGE_TYPE_UNSUPPORTED a member with a decoding default at fixture.rpc payload.a" });
+  });
+}
 
 test("an Option read from a key that may be missing is no decoding default: it is written by the key's own type, as the wire carries it", () => {
   const sent = { sent: true };
