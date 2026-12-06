@@ -3,8 +3,9 @@
 //!
 //! [`Mirror`] is a client store in miniature: it holds the flat entities, and follows the session
 //! by the protocol alone (read the changed ids again, an id that does not come back is gone,
-//! move every other item of a shifted track). Each step checks it against the full read, so a
-//! report that leaves anything out fails here.
+//! move every other item of a shifted track, keep the project's own part unless the take says it
+//! changed). Each step checks it against the full read, so a report that leaves anything out
+//! fails here.
 #![cfg(not(target_arch = "wasm32"))]
 
 mod pending_support;
@@ -15,7 +16,8 @@ use fin_core::patch::{Flat, PatchKind, flatten, unflatten};
 use fin_core::{
     Applied, AssetAdd, CommittedTx, CoreError, DeleteMode, Edge, EntityKind, FontFormat, FontPin,
     FontPinOp, FontSource, InsertMode, ItemBody, ItemDelete, ItemInsert, ItemTrim, MemIds, Op,
-    Project, Rational, SCHEMA_VERSION, TrimMode, Tx, VideoInfo, apply_tx, font_key, new_project,
+    Project, ProjectSetContentLanguage, Rational, SCHEMA_VERSION, TrimMode, Tx, VideoInfo,
+    apply_tx, font_key, new_project,
 };
 use fin_wasm::core::changes::{self, CHANGES_MAX, Changes, Entities, Ids, TrackShift};
 use fin_wasm::core::session::Session;
@@ -231,7 +233,12 @@ impl Mirror {
             for k in &read {
                 self.entities.remove(k);
             }
+            // Every read carries the project's own part; a store takes it when the take says so.
+            let held = self.project.take();
             self.load(&s.entities_by_ids(&changes.changed));
+            if !changes.project {
+                self.project = held;
+            }
         }
         let all = serde_json::to_value(s.entities()).unwrap();
         assert_eq!(self.project, all["project"], "the project's own part");
@@ -840,4 +847,165 @@ fn ids_that_do_not_decode_are_invalid_format() {
         assert_eq!(e.code, "INVALID_FORMAT", "{bad}: {e:?}");
         assert_eq!(e.details["what"], "ids", "{bad}: {e:?}");
     }
+}
+
+/// `project.setContentLanguage`: `tag`, or unset.
+fn language(tag: Option<&str>) -> Op {
+    ProjectSetContentLanguage {
+        language: tag.map(Into::into),
+    }
+    .into()
+}
+
+/// A take that says the project's own part changed, and names nothing to read by id.
+fn project_alone() -> Changes {
+    Changes {
+        project: true,
+        ..Changes::default()
+    }
+}
+
+/// The content language a read by ids gives: it carries the project's own part, whatever it
+/// names.
+fn language_read(s: &Session) -> Option<String> {
+    s.entities_by_ids(&Ids::default()).project.content_language
+}
+
+#[test]
+fn a_committed_content_language_reports_the_project_alone() {
+    let mut server = Server::new();
+    let (mut s, mut m) = server.session();
+    let c = server.commit(vec![language(Some("uk"))]);
+    // The diff names the member by its key under the kind `project`: no entity to read by id.
+    let named: Vec<_> = c.diff.changes.iter().map(|x| (x.kind, &*x.id)).collect();
+    assert_eq!(named, [(EntityKind::Project, "contentLanguage")]);
+    apply(&mut s, &c);
+    assert_eq!(m.follow(&mut s), project_alone());
+}
+
+#[test]
+fn a_read_by_ids_carries_the_content_language() {
+    let mut server = Server::new();
+    let (mut s, _) = server.session();
+    assert_eq!(language_read(&s), None);
+    // What a store reads when a take says `project`: the part holds the member.
+    let c = server.commit(vec![language(Some("uk"))]);
+    apply(&mut s, &c);
+    assert_eq!(language_read(&s).as_deref(), Some("uk"));
+}
+
+#[test]
+fn another_authors_content_language_over_a_pending_tx_reports_the_project_alone() {
+    let mut server = Server::new();
+    let (mut s, mut m) = server.session();
+    // A pending trim: the record rebases it, and it is drawn before and after.
+    s.propose(&proposal("p1", &[trim("c3", -1, TrimMode::Overwrite)]))
+        .unwrap();
+    m.follow(&mut s);
+    let c = server.commit(vec![language(Some("uk"))]);
+    apply(&mut s, &c);
+    assert_eq!(s.pending().len(), 1);
+    assert_eq!(m.follow(&mut s), project_alone());
+}
+
+/// A content language `uk` proposed as `p1` and followed.
+fn pending_language(s: &mut Session, m: &mut Mirror) {
+    s.propose(&proposal("p1", &[language(Some("uk"))])).unwrap();
+    assert_eq!(m.follow(s), project_alone());
+}
+
+#[test]
+fn a_pending_content_language_reports_the_project_alone() {
+    let server = Server::new();
+    let (mut s, mut m) = server.session();
+    pending_language(&mut s, &mut m);
+    // The committed state holds none: the take is of the state the queue draws.
+    assert_eq!(s.project().content_language, None);
+}
+
+#[test]
+fn a_rebased_pending_content_language_is_not_reported_again() {
+    let mut server = Server::new();
+    let (mut s, mut m) = server.session();
+    pending_language(&mut s, &mut m);
+    // Another author's trim rebases it: the store holds the language it draws already.
+    let c = server.commit(vec![trim("c3", -1, TrimMode::Overwrite)]);
+    apply(&mut s, &c);
+    assert_eq!(s.pending().len(), 1);
+    assert_eq!(
+        m.follow(&mut s),
+        Changes {
+            changed: ids(&[(PatchKind::Item, "c3")]),
+            ..Changes::default()
+        }
+    );
+}
+
+#[test]
+fn another_authors_content_language_drops_a_pending_one_and_reports_the_project_again() {
+    let mut server = Server::new();
+    let (mut s, mut m) = server.session();
+    pending_language(&mut s, &mut m);
+    // The same member set by another author: the pending tx conflicts and is dropped, and the
+    // language the store holds for it is not the one drawn now.
+    let c = server.commit(vec![language(Some("de"))]);
+    apply(&mut s, &c);
+    assert_eq!(s.pending(), vec![]);
+    assert_eq!(m.follow(&mut s), project_alone());
+    assert_eq!(s.speculative().content_language.as_deref(), Some("de"));
+}
+
+#[test]
+fn a_withdrawn_content_language_reports_the_project_back() {
+    let server = Server::new();
+    let (mut s, mut m) = server.session();
+    pending_language(&mut s, &mut m);
+    s.withdraw("p1").unwrap();
+    assert_eq!(m.follow(&mut s), project_alone());
+    assert_eq!(s.speculative().content_language, None);
+}
+
+#[test]
+fn a_refused_content_language_reports_the_project_back() {
+    let server = Server::new();
+    let (mut s, mut m) = server.session();
+    pending_language(&mut s, &mut m);
+    s.mark_sent("p1").unwrap();
+    let refusal = CoreError::new("CONFLICT", "refused by the server");
+    s.reject("p1", refusal).unwrap();
+    assert_eq!(s.pending(), vec![]);
+    assert_eq!(m.follow(&mut s), project_alone());
+    assert_eq!(s.speculative().content_language, None);
+}
+
+#[test]
+fn an_unset_content_language_reports_the_project_alone() {
+    let mut server = Server::new();
+    server.commit(vec![language(Some("uk"))]);
+    let (mut s, mut m) = server.session();
+    // Unset is the member removed: the same entry, `updated`, and the same take.
+    let c = server.commit(vec![language(None)]);
+    assert_eq!(c.diff.changes[0].kind, EntityKind::Project);
+    apply(&mut s, &c);
+    assert_eq!(m.follow(&mut s), project_alone());
+    assert_eq!(s.speculative().content_language, None);
+}
+
+#[test]
+fn a_content_language_and_an_item_changed_between_two_takes_are_both_reported() {
+    let mut server = Server::new();
+    let (mut s, mut m) = server.session();
+    // The language first: the item's record after it must not take the project's flag back.
+    for op in [language(Some("uk")), trim("c1", -1, TrimMode::Overwrite)] {
+        let c = server.commit(vec![op]);
+        apply(&mut s, &c);
+    }
+    assert_eq!(
+        m.follow(&mut s),
+        Changes {
+            project: true,
+            changed: ids(&[(PatchKind::Item, "c1")]),
+            ..Changes::default()
+        }
+    );
 }

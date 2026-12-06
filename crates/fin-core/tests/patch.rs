@@ -396,12 +396,13 @@ fn same_parts_see_every_own_field_and_no_child() {
     type Edit<T> = (fn(&mut T), bool);
     let pre = base4c(&gen4c_shape());
 
-    let project: [Edit<Project>; 9] = [
+    let project: [Edit<Project>; 10] = [
         (|p| p.id.push('x'), false),
         (|p| p.name.push('x'), false),
         (|p| p.schema_version += 1, false),
         (|p| p.rate = secs(24), false),
         (|p| p.fonts = Default::default(), false),
+        (|p| p.content_language = Some("uk".into()), false),
         (|p| p.timelines[0].id.push('x'), false),
         (|p| p.timelines.clear(), false),
         (|p| p.timelines[0].tracks.clear(), true),
