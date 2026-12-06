@@ -120,7 +120,8 @@ element sets the scale to 0.8 for what is inside it. No control goes under
 `--control-floor` at any density: 24 px, the minimum target size, and 40 px
 under a coarse pointer. `Button`, `Input`, `Select`, a `Tab` and the field of
 an `InspectorNumber` take their heights from these (a tab is a medium control,
-the inspector's fields small ones), and the inspector its gap and padding.
+the inspector's fields small ones), and the inspector its gap, its padding and
+its rows' least height (a small control's).
 
 ## Plugin themes
 
