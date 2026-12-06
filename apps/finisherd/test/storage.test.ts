@@ -234,17 +234,47 @@ describe("engine events in the registry", () => {
   }
   const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
 
+  const failureOf = (exit: Exit.Exit<unknown, FinError>): FinError | undefined =>
+    Exit.isFailure(exit) ? (exit.cause.reasons.find((r) => r._tag === "Fail") as { error: FinError } | undefined)?.error : undefined;
+
   /** Runs `ops.subscribe` in the background, collecting revs; resolves with its exit. */
   function subscribe(r: ProjectRegistryShape, projectId: string, fromRev: number) {
     const revs: number[] = [];
+    const waiters: Array<{ count: number; resolve: () => void; reject: (err: Error) => void }> = [];
+    let done: Exit.Exit<unknown, FinError> | undefined;
+    const endedEarly = (count: number) => {
+      const err = done === undefined ? undefined : failureOf(done);
+      return new Error(`subscriber ended after ${revs.length} rev(s) (expected ${count}): ${err === undefined ? String(done) : JSON.stringify(err)}`);
+    };
     const fiber = Effect.runFork(
-      Stream.runForEach(r.subscribe(projectId, "main", fromRev), (c) => Effect.sync(() => revs.push(c.rev))),
+      Stream.runForEach(r.subscribe(projectId, "main", fromRev), (c) =>
+        Effect.sync(() => {
+          revs.push(c.rev);
+          for (let i = waiters.length - 1; i >= 0; i--) {
+            const w = waiters[i];
+            if (w !== undefined && revs.length >= w.count) {
+              waiters.splice(i, 1);
+              w.resolve();
+            }
+          }
+        }),
+      ),
     );
-    return { revs, exit: () => Effect.runPromise(Fiber.await(fiber)) };
+    const settled = Effect.runPromise(Fiber.await(fiber)).then((exit) => {
+      done = exit;
+      for (const w of waiters.splice(0)) w.reject(endedEarly(w.count));
+      return exit;
+    });
+    const waitRevs = (count: number): Promise<void> =>
+      revs.length >= count
+        ? Promise.resolve()
+        : done !== undefined
+          ? Promise.reject(endedEarly(count))
+          : new Promise<void>((resolve, reject) => {
+              waiters.push({ count, resolve, reject });
+            });
+    return { revs, waitRevs, exit: () => settled };
   }
-
-  const failureOf = (exit: Exit.Exit<unknown, FinError>): FinError | undefined =>
-    Exit.isFailure(exit) ? (exit.cause.reasons.find((r) => r._tag === "Fail") as { error: FinError } | undefined)?.error : undefined;
 
   test("ops.subscribe ends with HISTORY_REWOUND once history it reported is rewound", async () => {
     const r = await registry();
@@ -252,13 +282,20 @@ describe("engine events in the registry", () => {
     for (let i = 0; i < 3; i++) await run(r.commit(projectId, tx(`tx-${i}`, i, [addAsset(`$a${i}`)])));
     const saw = subscribe(r, projectId, 0);
     const behind = subscribe(r, projectId, 0);
-    await until(() => (saw.revs.length === 3 ? true : undefined), 5_000, "the backlog");
+    // Wait for both subscribers to report the backlog before emitting the synthetic rewind:
+    // emitRewoundForTest does not mutate the store, so a subscriber not yet attached or still
+    // reading its backlog would either miss the event or race the revs assertion below (#1244).
+    await Promise.all([saw.waitRevs(3), behind.waitRevs(3)]);
     r.engineOf(projectId)!.emitRewoundForTest("main", 2);
-    const e = failureOf(await saw.exit());
+    const [sawExit, behindExit] = await Promise.all([saw.exit(), behind.exit()]);
+    const e = failureOf(sawExit);
     expect(e?.code).toBe("HISTORY_REWOUND");
     expect(e?.details).toMatchObject({ branch: "main", rev: 2 });
+    expect(saw.revs).toEqual([1, 2, 3]);
     expect(behind.revs).toEqual([1, 2, 3]);
-    expect(failureOf(await behind.exit())?.code).toBe("HISTORY_REWOUND");
+    const b = failureOf(behindExit);
+    expect(b?.code).toBe("HISTORY_REWOUND");
+    expect(b?.details).toMatchObject({ branch: "main", rev: 2 });
   });
 
   test("a subscriber before the rewound revs carries on", async () => {
