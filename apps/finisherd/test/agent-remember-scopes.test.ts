@@ -10,7 +10,7 @@ import { join } from "node:path";
 import type { Approval, RememberScope, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { AgentApprovals, scopesOf, subjectOf } from "../src/agent/approvals.ts";
+import { AgentApprovals, scopesOf, subjectOf } from "../src/agent/approvals/index.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { hostPathOf, hostPathRule, hostPathsIn, inSessionWorkspace } from "../src/agent/host-paths.ts";
 import { PathWorker } from "../src/agent/path-worker.ts";

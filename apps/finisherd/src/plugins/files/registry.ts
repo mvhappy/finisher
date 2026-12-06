@@ -12,7 +12,7 @@ import type { FinError, Principal } from "@finisher/contracts";
 import type { FileCommandContribution, Permission, PluginFileInfo, PluginFileList } from "@finisher/core-types";
 import { blake3Hex, type PluginCommandArgs } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { canonicalJson } from "../../agent/approvals.ts";
+import { canonicalJson } from "../../agent/approvals/index.ts";
 import { finError } from "../../errors.ts";
 import { FILE_DEFAULT_TIMEOUT_S } from "../../jobs/kinds/plugin.file.ts";
 import { type CommandRegistry, commandName, parseCommandName } from "../host/commands.ts";

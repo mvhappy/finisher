@@ -11,7 +11,7 @@ import type { JobView } from "@finisher/contracts";
 import type { CommittedTx, PluginCommandList } from "@finisher/core-types";
 import { Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
-import { subjectOf } from "../src/agent/approvals.ts";
+import { subjectOf } from "../src/agent/approvals/index.ts";
 import { LOCAL } from "../src/principal.ts";
 import { addAsset, insert, tx } from "./support/ndjson-client.ts";
 import { commandRig, errorOf, value } from "./support/plugin-command-rig.ts";

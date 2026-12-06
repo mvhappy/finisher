@@ -11,7 +11,7 @@ import type { Approval, FinError, Node, Principal, Rule } from "@finisher/contra
 import { SCHEMA_VERSION } from "@finisher/core-types";
 import { Effect, Exit } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { AgentApprovals, agentAsk, approvalKey, ARGS_DISPLAY_MAX, argsHash, MAX_OPEN_PER_SERVER, MAX_OPEN_PER_SESSION, requestArgs, RULE_APPROVAL_TTL_MS, subjectOf } from "../src/agent/approvals.ts";
+import { AgentApprovals, agentAsk, approvalKey, ARGS_DISPLAY_MAX, argsHash, MAX_OPEN_PER_SERVER, MAX_OPEN_PER_SESSION, requestArgs, RULE_APPROVAL_TTL_MS, subjectOf } from "../src/agent/approvals/index.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { AgentStore, type NewSession } from "../src/agent/store.ts";
 import { gatewaySessions } from "../src/agent/wiring.ts";

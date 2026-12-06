@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import type { FinError, Node, Principal, Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { AgentApprovals, argsHash, subjectOf } from "../src/agent/approvals.ts";
+import { AgentApprovals, argsHash, subjectOf } from "../src/agent/approvals/index.ts";
 import { pendingApproval, waitingOnApprovals } from "../src/agent/builtin/approval-wait.ts";
 import { type ModelClient, type ModelResult, type ModelStreamEvent } from "../src/agent/builtin/compat.ts";
 import { BuiltinAdapter } from "../src/agent/builtin/loop.ts";

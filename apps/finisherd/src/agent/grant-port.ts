@@ -1,12 +1,12 @@
 // One-time grants and lift records for `commandRules` (sub-project 7B Task 5, Decision 10; #747),
-// over the cards `approvals.ts` writes: a grant is looked up by the hash of the card the same ask
+// over the cards `approvals/` writes: a grant is looked up by the hash of the card the same ask
 // would write (`cardOf`), so it covers exactly what the card showed.
 import { type FinError, isAgentSession } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { Ask, PolicyInput } from "../chain/policy.ts";
 import { ulid } from "../control/ulid.ts";
 import { actorFor } from "../diagnostics.ts";
-import { type AgentApprovals, type AskSessions, type CardAsk, cardOf } from "./approvals.ts";
+import { type AgentApprovals, type AskSessions, type CardAsk, cardOf } from "./approvals/index.ts";
 
 const plain = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 

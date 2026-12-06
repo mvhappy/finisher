@@ -28,12 +28,12 @@
 //   alone (`subject.rememberScopes`; `project` and `projectLocal` are refused `workspaceCard`,
 //   owner decision 2026-11-24, #592; a CLI card naming its host path there offers `session`
 //   alone too, refused `hostPath`, #672).
-// - **ask:** a `provider` card, written as a CLI request's is (`approvals.ts` `subjectOf`, rpc
+// - **ask:** a `provider` card, written as a CLI request's is (`approvals/` `subjectOf`, rpc
 //   `provider.request`, its `remember: false` cases), which moves the session to
 //   `waitingApproval`; the call waits on it as a `fin` call waits on a rule's card
 //   (`approval-wait.ts`, waits of `slice` ms). An allow consumes the card and the call runs; a
 //   deny or an expiry is `APPROVAL_DENIED` (exit 7). Identical calls pending at once share one
-//   card (`approvals.ts`), so one allow runs each of them. A card whose call sees it expire is
+//   card (`approvals/`), so one allow runs each of them. A card whose call sees it expire is
 //   expired then (`withdraw`; CLI cards have their own timers, `provider-requests.ts`), whether
 //   or not the run closed meanwhile (only an open row changes; #592), so the session leaves
 //   `waitingApproval` without waiting for the hourly sweep.
@@ -74,7 +74,7 @@ import { type Approval, type FinError, portableRootOf, type Session } from "@fin
 import { Cause, Effect, Exit } from "effect";
 import { exitCodeOf } from "@finisher/contracts/errors";
 import { finError } from "../../errors.ts";
-import { type Approvals, argsHash, requestArgs, subjectOf, WAIT_POLL_MS, type WaitOutcome } from "../approvals.ts";
+import { type Approvals, argsHash, requestArgs, subjectOf, WAIT_POLL_MS, type WaitOutcome } from "../approvals/index.ts";
 import type { Explained, ProviderPermissions } from "../permissions.ts";
 import { denyMessage } from "../provider-requests.ts";
 import { exactlyRememberable } from "../remember.ts";
@@ -174,7 +174,7 @@ const isWorkspaceTool = (tool: string) => (WORKSPACE_TOOLS as ReadonlyArray<stri
 
 /** `exec`, its workspace tool calls decided by the provider permissions first (module docs). */
 export function ruledWorkspaceTools(exec: ToolExecutor, d: WorkspaceRulesDeps): ToolExecutor {
-  /** The calls waiting on each card (identical calls share one: `approvals.ts`). */
+  /** The calls waiting on each card (identical calls share one: `approvals/`). */
   const waiters = new Map<string, number>();
   return {
     run: async (call: ToolCall, signal: AbortSignal) => {
@@ -247,7 +247,7 @@ function cardOf(call: ToolCall, x: Explained, rule: string, layer: NonNullable<E
   const never = named === undefined || x.remember === false || (!exactlyRememberable(x.command) && portable === undefined);
   // A decided name no rule can hold is remembered by its portable name alone: marked so `limitOf` refuses `session` as it lists (#763).
   const only = portable !== undefined && !never && !exactlyRememberable(x.command);
-  // Named relative to the workspace: offers `session` alone without that name (`approvals.ts` `scopesOf`, #592).
+  // Named relative to the workspace: offers `session` alone without that name (`approvals/` `scopesOf`, #592).
   return subjectOf({ command, tag: RPC, payload: input, rule, layer, ...(never ? { remember: false as const } : {}), ...(named?.workspace === undefined ? {} : { workspace: named.workspace }), ...(portable === undefined ? {} : { portable }), ...(only ? { portableOnly: true as const } : {}) });
 }
 

@@ -11,7 +11,7 @@
 // of any layer still wins and another layer's ask on the command still stands; an MCP or plugin
 // principal sees no command rules (`commandRules`), only this ask and the managed allow that lifts it. The ask is the chain's: a running session's
 // durable card (its arguments, and so its grant, the list), else `APPROVAL_REQUIRED`, as for any
-// rule ask of a principal with no active run (`approvals.ts` `agentAsk`).
+// rule ask of a principal with no active run (`approvals/` `agentAsk`).
 import type { Rule } from "@finisher/contracts";
 import { unknownWhereOf } from "./rules-unknown-where.ts";
 

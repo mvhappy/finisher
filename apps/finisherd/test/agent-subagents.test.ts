@@ -18,7 +18,7 @@ import { AgentJournal } from "../src/agent/journal.ts";
 import { AgentStore, type NewSession } from "../src/agent/store.ts";
 import type { AgentServeOptions } from "../src/agent/wiring.ts";
 import type { ToolOutcome } from "../src/agent/runtime-deps.ts";
-import { argsHash, subjectOf } from "../src/agent/approvals.ts";
+import { argsHash, subjectOf } from "../src/agent/approvals/index.ts";
 import { exitCodeOf } from "@finisher/contracts/errors";
 import { openControlStore } from "../src/control/db.ts";
 import { agentEntries, flush, openStores, P1 } from "./support/agent-journal.ts";

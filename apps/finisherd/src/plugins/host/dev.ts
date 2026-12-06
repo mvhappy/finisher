@@ -20,7 +20,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import type { Manifest, ValidationReport } from "@finisher/core-types";
 import { sandboxPluginPackageCheck, validateManifest } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { canonicalJson } from "../../agent/approvals.ts";
+import { canonicalJson } from "../../agent/approvals/index.ts";
 import type { Audit } from "../../control/audit.ts";
 import { safe } from "../../console/safe.ts";
 import { finError, finErrorRaw } from "../../errors.ts";

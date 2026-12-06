@@ -68,12 +68,12 @@
 //   other conditions hold for; an `allow` never fires (none decides; the gc lift skips it).
 // - **Outcomes.** `deny` is `RULE_DENIED {rule, layer}` (exit 7). `ask` names the command, rule
 //   and layer for the chain's ask: a session with an active run gets a durable card and
-//   `APPROVAL_PENDING` (exit 8, `approvals.ts`), anything else 5A's `APPROVAL_REQUIRED`.
+//   `APPROVAL_PENDING` (exit 8, `approvals/`), anything else 5A's `APPROVAL_REQUIRED`.
 //   A dry run (an RPC that takes `dryRun`, with it set: `fin --dry-run`) passes an `ask`, as
 //   it keeps nothing; a `deny` still refuses it. **A one-time grant** (7B Task 5, Decision 10:
 //   a person's `allow` answer of exactly this session, command and arguments, not yet used)
 //   lets an `ask` through once: it is consumed here, before the handler, and given back
-//   (`Outcome.undo`) when the handler fails without committing (`approvals.ts`).
+//   (`Outcome.undo`) when the handler fails without committing (`approvals/`).
 // - **Who.** Only `agent` and `mcp` principals (sp5 §4.4 gives people their own confirmation path; 8J Task 4b:
 //   an `mcp` client meets every layer but `role`, has no session and its id is never read as one), but a gc
 //   deletion asks every principal that is no person (`rules-gc.ts`, #731: a built-in managed ask). A

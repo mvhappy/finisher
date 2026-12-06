@@ -14,7 +14,7 @@ import { type Approval, type FinError, isAgentSession, type Principal, type Reme
 import { Effect } from "effect";
 import { approvalPending } from "../chain/fixes.ts";
 import { finError, toFinError } from "../errors.ts";
-import type { AgentApprovals } from "./approvals.ts";
+import type { AgentApprovals } from "./approvals/index.ts";
 import type { BudgetRaise, Runtime } from "./runtime.ts";
 import { approvalInReach, approvalNotFound, projectsFilter, sessionInReach } from "./session-access.ts";
 import type { AgentLookup } from "./store-lookup.ts";

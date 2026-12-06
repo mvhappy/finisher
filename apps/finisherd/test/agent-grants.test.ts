@@ -11,7 +11,7 @@ import { join } from "node:path";
 import type { Approval, FinError, ListedRule, Principal, Rule, Session } from "@finisher/contracts";
 import { Effect, Exit, Fiber } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { AgentApprovals, agentAsk, MAX_WAITS_PER_SESSION, WAIT_POLL_MS } from "../src/agent/approvals.ts";
+import { AgentApprovals, agentAsk, MAX_WAITS_PER_SESSION, WAIT_POLL_MS } from "../src/agent/approvals/index.ts";
 import { grantPort, idemOf } from "../src/agent/grant-port.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { rememberNow } from "../src/agent/remember.ts";

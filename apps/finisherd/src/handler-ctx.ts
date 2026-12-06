@@ -21,7 +21,7 @@ import { ConnectionRegistryTag, ConnectionsTag } from "./connections.ts";
 import { actorFor, type CallMeta, Diagnostics } from "./diagnostics.ts";
 import { cliLineage } from "./agent/cli-lineage.ts";
 import { finError, toFinError } from "./errors.ts";
-import { agentAsk as agentAskPort } from "./agent/approvals.ts";
+import { agentAsk as agentAskPort } from "./agent/approvals/index.ts";
 import { AgentCoreTag } from "./agent/core.ts";
 import type { PlaceDeps } from "./agent/workspace/place.ts";
 import { withOutcomes } from "./agent/outcomes.ts";

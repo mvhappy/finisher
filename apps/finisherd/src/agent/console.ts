@@ -15,7 +15,7 @@ import { type CommandContext, withConnection } from "../console/commands/context
 import { confirmed, proceed, requireTty, typeName } from "../console/confirm.ts";
 import { all, type Args, has, one, onlyFlags, usage } from "../console/format.ts";
 import { safe } from "../console/safe.ts";
-import { notRememberable } from "./approvals.ts";
+import { moneyText, notRememberable } from "./approvals/index.ts";
 import { rememberable, scopeRefused } from "./remember-scopes.ts";
 import { rawOf } from "./tool-call.ts";
 import { rootReach, workspaceReach } from "./workspace-wording.ts";
@@ -209,6 +209,24 @@ export function nodeLine(n: Omit<Node, "session">): string {
 export function answerHint(a: Approval): string {
   const daily = a.kind === "budget" && (a.subject as { kind?: unknown } | null)?.kind === "dailyMoney";
   return daily ? `the server's daily money budget is used up; it clears at 00:00 UTC, then finisherd agent resume ${a.session}` : `finisherd agent approve ${a.id} allow|deny`;
+}
+
+/**
+ * What a `plugin` card is about, for the approve question (8G Decision 5): what it pays for (the
+ * card's server-written text, else its plugin and entry) and, for a paid call, its estimate and
+ * the caller's ceiling, which is not a cap: a charge above it is still paid (Decision 8). "" for
+ * any other card.
+ */
+export function pluginSentence(a: { readonly kind: string; readonly subject?: unknown }): string {
+  if (a.kind !== "plugin") return ""; // kind-check: an approval's kind
+  const sub = (a.subject ?? {}) as { text?: unknown; plugin?: { id?: unknown; version?: unknown }; entry?: unknown; cost?: { estimateMicros?: unknown; maxCostMicros?: unknown; currency?: unknown; basis?: unknown } };
+  const what = typeof sub.text === "string" ? sub.text : `${String(sub.plugin?.id)} ${String(sub.plugin?.version)} ${String(sub.entry)}`;
+  const about = ` It is for: ${safe(what)}.`;
+  const c = sub.cost;
+  const micros = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+  if (c === undefined || !micros(c.estimateMicros) || !micros(c.maxCostMicros) || typeof c.currency !== "string" || !/^[A-Z]{3}$/.test(c.currency)) return about;
+  const basis = typeof c.basis === "string" ? ` (from the ${safe(c.basis)})` : "";
+  return `${about} Its estimate is ${moneyText(c.estimateMicros, c.currency)}${basis}; the caller's ceiling is ${moneyText(c.maxCostMicros, c.currency)}, and a provider's charge above it is still paid.`;
 }
 
 export function itemLine(i: WatchItem): string | undefined {
@@ -419,7 +437,7 @@ async function approve(ctx: CommandContext, rest: ReadonlyArray<string>): Promis
     // A scope the card does not offer (its `rememberScopes`, #672) is refused before the question, as the server would.
     const offered = (found.subject as { rememberScopes?: unknown } | null)?.rememberScopes;
     if (remember !== undefined && Array.isArray(offered) && !offered.includes(remember)) {
-      // As the server answers (`approvals.ts`): `notRememberable` under `remember: false`, else the
+      // As the server answers (`approvals/`): `notRememberable` under `remember: false`, else the
       // scope's refusal, none offered included (a command no rule can hold: `notExact`, #756).
       const e = !rememberable(found) ? notRememberable(found) : scopeRefused(found, remember);
       throw consoleError(e.code, `${e.message} (${String((e.details as { reason?: unknown } | undefined)?.reason)})`, e.details as Record<string, unknown>, e.fix);
@@ -429,8 +447,8 @@ async function approve(ctx: CommandContext, rest: ReadonlyArray<string>): Promis
     const by = raised.map(([k, v]) => `its ${k} budget by ${v}`).join(" and ");
     const what =
       decision === "deny"
-        ? `This denies approval ${id} (${found.kind}) of session ${found.session}.`
-        : `This allows approval ${id} (${found.kind}) of session ${found.session}${raise === undefined ? "" : `, raising ${by}`}${found.kind === "budget" ? ", and resumes the session" : ""}.`;
+        ? `This denies approval ${id} (${found.kind}) of session ${found.session}.${pluginSentence(found)}`
+        : `This allows approval ${id} (${found.kind}) of session ${found.session}${raise === undefined ? "" : `, raising ${by}`}${found.kind === "budget" ? ", and resumes the session" : ""}.${pluginSentence(found)}`;
     // At project, a portable card's rule is its portable name (#687 P1), what the file gets.
     const named = found.subject as { command?: unknown; portable?: unknown } | null;
     const ruleText = remember === "project" && typeof named?.portable === "string" ? named.portable : (named?.command ?? found.kind);

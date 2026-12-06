@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Rule } from "@finisher/contracts";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { scopesOf, subjectOf } from "../src/agent/approvals.ts";
+import { scopesOf, subjectOf } from "../src/agent/approvals/index.ts";
 import { hostEnv, type PathEnv } from "../src/agent/cli-kernel.ts";
 import { cardPortable, expandPortable, isPortable, originOf, portableAt, portableName, portableNameIn, portablePath } from "../src/agent/portable-names.ts";
 import { REMEMBERED_FILE } from "../src/agent/remembered-file.ts";

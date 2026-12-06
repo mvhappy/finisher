@@ -9,7 +9,7 @@
 //   no retry flag, so the message is all that says it.
 // - **Ask.** A request a rule marks `ask` opens a `provider` approval (the card's subject is
 //   the tool's name and input, written by the server; the same quotas and one-card-per-identical
-//   request as a rule's, `approvals.ts`), its node, and the session waits (`waitingApproval`);
+//   request as a rule's, `approvals/`), its node, and the session waits (`waitingApproval`);
 //   the provider's request stays unanswered meanwhile. A person's answer (`Runtime.approve`)
 //   settles it: the decision goes back through `respond` and is an `approval` node with `by:
 //   user`; an allowed card is consumed (it grants this request only). An expired card is a
@@ -62,13 +62,13 @@
 //   cannot hold, past 200 characters, a bare tool name), or when `permissions.ts` says no
 //   remembered allow could lift it (`Explained.remember`: a search, a file tool's path that does
 //   not normalise or whose `..` walk reaches another file, `path-rules.ts` "Lifts").
-//   `approvals.ts` refuses an answer with `remember` on it.
+//   `approvals/` refuses an answer with `remember` on it.
 // - `userInput` requests have no one to answer them yet: the provider is told to go on without.
 import type { Approval, FinError, Harness, ProviderEvent, Session } from "@finisher/contracts";
 import { Effect, Exit } from "effect";
 import type { RuntimeAnswer } from "./adapter.ts";
 import type { Clock } from "./clock.ts";
-import { argsHash, type AgentApprovals, requestArgs, subjectOf } from "./approvals.ts";
+import { argsHash, type AgentApprovals, requestArgs, subjectOf } from "./approvals/index.ts";
 import type { CliHomeRule } from "./cli-home.ts";
 import { type Explained, type ProviderPermissions, shellToolsOf, UNCONFINED_SHELL_RULE } from "./permissions.ts";
 import { exactlyRememberable } from "./remember.ts";

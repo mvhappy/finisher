@@ -11,7 +11,7 @@
 // (`builtin/workspace-names.ts` `decidedName`), so it lifts the next identical call. That name
 // holds `<project>/workspace/<session>/`, so it lifts nothing in another session: such a card
 // is remembered at `session` scope only, `project` and `projectLocal` refused (`INVALID_REQUEST
-// {reason: workspaceCard}`, `approvals.ts` `scopesOf`; owner decision 2026-11-24, #592). A card
+// {reason: workspaceCard}`, `approvals/` `scopesOf`; owner decision 2026-11-24, #592). A card
 // naming a host-absolute path (`host-paths.ts`; a text card holding a host-path token too) or a
 // shell text card is never written to the shared file: `project` is refused (`reason: hostPath | shellCard`; a host path in the session's
 // workspace offers `session` alone, as #592), so the file never holds one machine's paths, which
@@ -62,7 +62,7 @@ import type { Approval, ApprovalDecision, ListedRule, Principal, RememberScope, 
 import type { Audit } from "../control/audit.ts";
 import { ulid } from "../control/ulid.ts";
 import { finError } from "../errors.ts";
-import { notRememberable, type Remembered, rememberable, scopeRefused, scopesOf } from "./approvals.ts";
+import { notRememberable, type Remembered, rememberable, scopeRefused, scopesOf } from "./approvals/index.ts";
 import { auditRule } from "./audit-rule.ts";
 import { decidedName } from "./builtin/workspace-names.ts";
 import type { Clock } from "./clock.ts";
@@ -169,7 +169,7 @@ const rememberLate = () =>
  * workspace, that workspace's real path now (#530 review: never resolved on the loop); at
  * `project`, the card's portable name now. It writes nothing, so `agent.approval.answer` runs it
  * interruptibly and then writes and records the answer in one uninterruptible step
- * (`approvals.ts`; #717 review B1: an answer interrupted mid-lookup writes no rule).
+ * (`approvals/`; #717 review B1: an answer interrupted mid-lookup writes no rule).
  */
 export async function portableNowOf(d: RememberDeps, a: Approval, scope: RememberScope): Promise<AnswerNow | undefined> {
   const s = d.sessions.get(a.sessionId);
@@ -184,7 +184,7 @@ export async function portableNowOf(d: RememberDeps, a: Approval, scope: Remembe
   return { ...(portable === undefined ? {} : { portable }), ...ws, ...(file === undefined ? {} : { file }) };
 }
 
-/** `portableNowOf`, then `remember` and its write: a test helper (the answer path splits them, `approvals.ts`). */
+/** `portableNowOf`, then `remember` and its write: a test helper (the answer path splits them, `approvals/`). */
 export async function rememberNow(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal): Promise<Remembered> {
   const r = remember(d, a, decision, scope, by, await portableNowOf(d, a, scope));
   await r.write?.();
@@ -219,9 +219,9 @@ function cardEgress(subject: unknown, command: string): EgressBinding | undefine
 
 export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal, looked?: AnswerNow): Remembered {
   const portableNow = looked?.portable;
-  // A card no rule could lift offers no remember (plan 7D/7E auto modes AM-2; `approvals.ts` refuses first).
+  // A card no rule could lift offers no remember (plan 7D/7E auto modes AM-2; `approvals/` refuses first).
   if (!rememberable(a)) throw notRememberable(a);
-  // Only the scopes the card offers (module docs, #592, #672): `approvals.ts` refuses first.
+  // Only the scopes the card offers (module docs, #592, #672): `approvals/` refuses first.
   if (!scopesOf(a).includes(scope)) throw scopeRefused(a, scope);
   const command = commandOf(d, a, looked?.workspace);
   if (command === undefined && isObject(a.subject) && a.subject.workspace === "real") {

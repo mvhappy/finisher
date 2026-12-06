@@ -529,7 +529,7 @@ export class Runtime extends RuntimeEngine {
     });
   }
 
-  /** A card the chain opened (7B Task 4, `approvals.ts`): its `approval` node in the active run, then the watchers. */
+  /** A card the chain opened (7B Task 4, `approvals/`): its `approval` node in the active run, then the watchers. */
   async approvalOpened(s: Session, a: Approval, node: Record<string, unknown>): Promise<void> {
     const runId = this.store.activeRun(s.id);
     if (runId !== null) await this.append(approvalNode(s.id, runId, node));
