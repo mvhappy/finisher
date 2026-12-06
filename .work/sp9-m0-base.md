@@ -11,7 +11,7 @@ Cleanup in review.
 
 ## Next step
 
-- The lead reviews the cleanup (the report is in the sub-project's ledger), then pushes and lands the branch.
+- The lead reviews the cleanup, then pushes and lands the branch.
 
 ## Open items
 
@@ -30,6 +30,7 @@ Cleanup in review.
 
 ## Last verification
 
-- At the head of the cleanup: `pnpm test:client` 20 files, 158 passed; the changed script tests
-  (`node --test`) 521 passed; `node scripts/check-typecheck.mjs` exit 0; `pnpm regen` no drift;
-  `node scripts/check-generated-types.mjs` exit 0; `node scripts/gates.mjs --fast` all 39 passed.
+- After the fixes of the cleanup's review (`381ac216a`): `pnpm test:client` 20 files, 159 passed; the changed
+  script tests (`node --test`, 7 files) 193 passed; `node scripts/check-typecheck.mjs` exit 0; `pnpm regen`
+  no drift; `check-i18n`, `check-logical-css` and `check-test-waits` exit 0; `node scripts/gates.mjs --fast`
+  all 39 passed.
