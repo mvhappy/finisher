@@ -2,16 +2,19 @@
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ProjectListEntry } from "@finisher/contracts";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { JobView, ProjectListEntry } from "@finisher/contracts";
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { b64u, canonicalEndpoint, helloProof, proveMac, sameMac } from "../src/auth/crypto.ts";
 import { runConsole } from "../src/console/main.ts";
-import { confirmed, connectProved, hello, NdjsonClient, ok, type RunningServer, startServer } from "./support/ndjson-client.ts";
+import { addAsset, commit, confirmed, connectProved, hello, insert, NdjsonClient, ok, type RunningServer, startServer, tx } from "./support/ndjson-client.ts";
 import { Effect, Exit } from "effect";
 import type { FinError } from "@finisher/contracts";
 import { finError, finErrorRaw } from "../src/errors.ts";
+import { ProjectIndex } from "../src/project-index.ts";
 import { byIdAnswer } from "../src/project-list.ts";
+import { POSTER_QUIET_MS } from "../src/project-poster.ts";
 import { AgentServer } from "./support/agent-server.ts";
+import { until } from "./support/jobs.ts";
 import { DIR_LINK } from "./support/link-or-skip.ts";
 
 type Exit = Awaited<ReturnType<NdjsonClient["call"]>>;
@@ -167,6 +170,181 @@ describe("project.list", () => {
     expect((await list(limited)).map((r) => r.projectId)).toEqual([a.id]);
     const blind = await agentWith({ scopes: ["jobs.read"], projects: [a.id] });
     expect(codeOf(await blind.call("project.list", {}))).toBe("SCOPE_DENIED");
+  });
+});
+
+// #1148: the home screen's cards. While a project is open the server records its duration and,
+// once `main` has been quiet for `POSTER_QUIET_MS`, its poster (the first frame of its first
+// timeline, a `preview` cache entry; none for an empty timeline); the list reads what was
+// recorded and hands out the poster's capability URL. The server's timers are the test clock's,
+// so the quiet period ends when the test says (a spawned server, on Windows, ends it by itself).
+// The rows that need a drawn frame run on the software adapter on Linux (`FIN_GPU=software`:
+// lavapipe) and on the platform's own elsewhere (a Mac has no software one), as
+// `preview-frames.test.ts`; on a host without an adapter the server draws none, and they stop
+// after their duration assertions (`FIN_REQUIRE_GPU=1` fails instead). The recorder's own rules
+// (which branch, which order, a host without an adapter) are `project-poster.test.ts`'s.
+const GPU_REQUIRED = process.env.FIN_REQUIRE_GPU === "1";
+
+describe("posters and durations in project.list", () => {
+  beforeAll(() => {
+    if (process.platform === "linux") process.env.FIN_GPU ??= "software";
+  });
+
+  const entryOf = async (c: NdjsonClient, projectId: string) => (await list(c)).find((p) => p.projectId === projectId)!;
+  /** Ends the quiet period after a change of `main` (a spawned server's own clock ends it). */
+  const quiet = (): void => void (server instanceof AgentServer && server.time.advance(POSTER_QUIET_MS));
+  /** A server in this process on every platform, for the rows that move its clock step by step. */
+  async function startClocked(): Promise<AgentServer> {
+    const s = new AgentServer(serverData);
+    s.likeSpawned = true;
+    server = s;
+    await s.start();
+    return s;
+  }
+  /** The jobs that drew (or failed to draw) frames of the project, newest first. */
+  const frameJobs = async (c: NdjsonClient, projectId: string) =>
+    ok<{ jobs: JobView[] }>(await c.call("jobs.list", { project: projectId, kind: "media.previewFrames" })).jobs;
+  /**
+   * The project's entry once the server has recorded a poster for it (`than`: another than this
+   * one); `undefined` (the test stops) on a host without a GPU adapter, where it draws none.
+   */
+  async function withPoster(c: NdjsonClient, projectId: string, than?: string): Promise<ProjectListEntry | undefined> {
+    if (ok<{ gpu?: unknown }>(await c.call("media.capabilities", {})).gpu == null) {
+      if (GPU_REQUIRED) throw new Error("FIN_REQUIRE_GPU=1 but the worker has no GPU adapter");
+      console.warn("project.list posters: no GPU adapter here; set FIN_REQUIRE_GPU=1 to fail instead");
+      return undefined;
+    }
+    return until(async () => {
+      const e = await entryOf(c, projectId);
+      return e.poster !== undefined && e.poster !== than && e;
+    });
+  }
+  /** The project's entry once its recorded duration is `duration`. */
+  const withDuration = (c: NdjsonClient, projectId: string, duration: string) =>
+    until(async () => {
+      const e = await entryOf(c, projectId);
+      return e.duration === duration && e;
+    });
+  /** A made-up asset and a one-second clip of it from 1 s, on `main`: the first frame stays empty. */
+  async function cut(c: NdjsonClient, projectId: string): Promise<string> {
+    const first = tx(txId(1), 0, [addAsset(), insert(1, 1, "$a")]);
+    return ok<{ bindings: Record<string, string> }>(await commit(c, projectId, first)).bindings["$a"]!;
+  }
+  const txId = (n: number) => `01T${String(n).padStart(23, "0")}`;
+
+  test("entry_has_no_poster_until_the_project_was_opened", async () => {
+    await start();
+    const first = await as();
+    const a = await create(first, "Alpha");
+    await cut(first, a.id);
+    await server?.stop();
+    server = undefined;
+    // A server that knows the project from its index alone (a row an older server wrote).
+    serverData = join(tmp, "sd2");
+    const index = new ProjectIndex(serverData);
+    index.touch(a.id, a.dir, "Alpha");
+    index.close();
+    await start();
+    const c = await as();
+    const before = await entryOf(c, a.id);
+    expect(before).toMatchObject({ projectId: a.id, open: false, available: true });
+    expect("poster" in before || "duration" in before).toBe(false);
+
+    ok(await c.call("project.open", { projectId: a.id }));
+    quiet();
+    expect((await withDuration(c, a.id, "2")).duration).toBe("2");
+    const after = await withPoster(c, a.id);
+    if (after === undefined) return;
+    expect(after.poster).toMatch(/^\/media\/cap\/[A-Za-z0-9_-]{43}\/[^/]+\.webp$/);
+  });
+
+  test("poster_and_duration_update_on_commit_to_main", async () => {
+    await start();
+    const c = await as();
+    const a = await create(c, "Alpha");
+    const asset = await cut(c, a.id);
+    quiet();
+    const before = await withPoster(c, a.id);
+    if (before === undefined) return;
+    expect(before.duration).toBe("2");
+
+    // A clip inserted at the start (the first one moves a second on): another first frame, a longer timeline.
+    ok(await commit(c, a.id, tx(txId(2), 1, [insert(0, 1, asset)])));
+    quiet();
+    const after = await withPoster(c, a.id, before.poster);
+    expect(after?.duration).toBe("3");
+    const res = await fetch(`http://127.0.0.1:${server!.info.wsPort}${after?.poster}`);
+    expect([res.status, res.headers.get("content-type")]).toEqual([200, "image/webp"]);
+    expect((await res.arrayBuffer()).byteLength).toBeGreaterThan(0);
+  });
+
+  test("list_still_opens_nothing", async () => {
+    await start();
+    const c = await as();
+    const a = await create(c, "Alpha");
+    const b = await create(c, "Beta");
+    await cut(c, a.id);
+    await cut(c, b.id);
+    quiet();
+    await withDuration(c, a.id, "2");
+    await withDuration(c, b.id, "2");
+    const drawn = (await withPoster(c, a.id)) !== undefined && (await withPoster(c, b.id)) !== undefined;
+    await start();
+    const d = await as();
+    // The durations and posters are the recorded ones: no engine runs after either list.
+    const first = await list(d);
+    expect(first.map((p) => [p.projectId, p.open, p.duration])).toEqual([
+      [b.id, false, "2"],
+      [a.id, false, "2"],
+    ]);
+    expect((await list(d)).map((p) => [p.open, p.poster !== undefined])).toEqual([
+      [false, drawn],
+      [false, drawn],
+    ]);
+  });
+
+  test("poster_is_drawn_once_after_main_goes_quiet", async () => {
+    const s = await startClocked();
+    const c = await as();
+    const a = await create(c, "Alpha");
+    const b = await create(c, "Beta");
+    const asset = await cut(c, a.id);
+    await cut(c, b.id);
+    // A second into the quiet period both began, a stream of commits to Alpha: each another first frame.
+    s.time.advance(1000);
+    for (let n = 2; n <= 4; n++) ok(await commit(c, a.id, tx(txId(n), n - 1, [insert(0, 1, asset)])));
+    // Beta's period ends and its poster is drawn. Runs go in the order their periods end, so one
+    // of Alpha's would have gone first: its period began again with each commit, nothing was drawn.
+    s.time.advance(POSTER_QUIET_MS - 1000);
+    if ((await withPoster(c, b.id)) === undefined) return;
+    expect(await frameJobs(c, a.id)).toEqual([]);
+    // Alpha's `main` has been quiet now: one poster, of its last commit.
+    s.time.advance(1000);
+    expect((await withPoster(c, a.id))?.duration).toBe("5");
+    expect((await frameJobs(c, a.id)).map((j) => j.state)).toEqual(["succeeded"]);
+  });
+
+  test("a_poster_frame_job_does_not_reopen_a_closed_project", async () => {
+    const s = await startClocked();
+    const c = await as();
+    const a = await create(c, "Alpha");
+    const asset = await cut(c, a.id);
+    s.time.advance(POSTER_QUIET_MS);
+    // A first poster, so the capability answer the next one waits for is there already.
+    if ((await withPoster(c, a.id)) === undefined) return;
+    // Dispatch is held: the next poster's frame job is submitted and stays queued, not yet prepared.
+    await Effect.runPromise(s.jobEngine!.pause({ all: true }));
+    ok(await commit(c, a.id, tx(txId(2), 1, [insert(0, 1, asset)])));
+    s.time.advance(POSTER_QUIET_MS);
+    await until(async () => (await frameJobs(c, a.id)).some((j) => j.state === "queued"));
+    ok(await c.call("project.close", { projectId: a.id }));
+    await Effect.runPromise(s.jobEngine!.resume({ all: true }));
+    // The job's prepare finds the project closed and gives up: it is not opened again.
+    const ended = await until(async () => {
+      const [job] = await frameJobs(c, a.id);
+      return job !== undefined && job.state !== "queued" && job.state !== "running" && job;
+    });
+    expect([ended.state, ended.error?.code, (await entryOf(c, a.id)).open]).toEqual(["failed", "ENGINE_CLOSED", false]);
   });
 });
 
