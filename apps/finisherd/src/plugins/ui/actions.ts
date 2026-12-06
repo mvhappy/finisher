@@ -26,7 +26,7 @@
 import { type FinError, type Principal, samePrincipal } from "@finisher/contracts";
 import type { CommandRun, Pane, PluginUiActions, PluginUiActionsRequest, PluginUiCard, PluginUiCardRequest, PluginUiRenderRequest, PluginUiRenderResult, StatusItem, UiContributions } from "@finisher/core-types";
 import { Effect } from "effect";
-import { canonicalJson } from "../../agent/approvals.ts";
+import { canonicalJson } from "../../agent/approvals/index.ts";
 import { finError } from "../../errors.ts";
 import type { JobEngine } from "../../jobs/api.ts";
 import { COMMAND_KIND } from "../../jobs/kinds/plugin.command.ts";
