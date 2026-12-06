@@ -20,7 +20,7 @@ use fin_jobs::worker::CancelToken;
 use fin_media::backend::EncodePurpose;
 use fin_media::{ColourTags, Rotation, Size, VideoCodec};
 use fin_plugin_api::manifest::{CodecBackendCaps, CodecChroma};
-use fin_plugin_test::profiles::codec::bitstream;
+use fin_plugin_test::profiles::codec::bitstream::{self, Keys};
 use fin_plugin_test::profiles::codec::encode::{
     EncodeDeclared, EncodeSession, Encoder, decode_all,
 };
@@ -178,11 +178,11 @@ impl Encoder for BuiltinEncoder {
         ))
     }
 
-    fn bitstream_keys(&self, fixture: &Fixture) -> Option<Vec<bool>> {
-        let codec = &fixture.stream.codec;
-        (fixture.packets.iter())
-            .map(|p| bitstream::keyframe(codec, &p.data))
-            .collect()
+    /// Every built-in's codec is one the harness reads: a packet that does not read is a
+    /// finding, never a skipped check.
+    fn bitstream_keys(&self, fixture: &Fixture) -> Keys {
+        let packets: Vec<&[u8]> = fixture.packets.iter().map(|p| p.data.as_slice()).collect();
+        bitstream::keys(&fixture.stream.codec, &packets, true)
     }
 }
 
@@ -272,14 +272,14 @@ impl EncodeSession for BuiltinEncodeSession {
             if fed == Fed::Restart {
                 return Err(restarted());
             }
-            self.drain()?;
+            self.ended |= self.drain()?;
         }
         Ok(())
     }
 
     fn receive(&mut self) -> Result<(Vec<Packet>, bool), JobError> {
         if !self.ended && self.session.is_some() {
-            self.drain()?;
+            self.ended |= self.drain()?;
         }
         Ok((self.ready.drain(..).collect(), self.ended))
     }

@@ -3,29 +3,125 @@
 //! so are parsed, never a picture: AV1 (`KEY_FRAME` in a frame header OBU), H.264 (an IDR NAL
 //! unit) and HEVC (an IRAP NAL unit), as an MP4 sample carries them (length-prefixed NAL units,
 //! low-overhead OBUs) or in Annex B. The harness links no codec: this is a reader of headers.
+//!
+//! The NAL framing is decided for the whole stream, never packet by packet: a packet in 3-byte
+//! Annex B (`00 00 01 xx …`) also reads as one length-prefixed unit of 256–511 bytes whenever its
+//! size happens to match, and a length-prefixed packet of that size reads as Annex B. Each unit
+//! of a framing must be a valid NAL header (forbidden bit clear, a defined type; HEVC's base
+//! layer with a temporal id) with no start code inside it (emulation prevention keeps one out).
 
-/// Whether packet `data` of `codec` (`av1`, `h264`, `hevc`) holds a key frame; `None` for
-/// another codec or bytes that do not parse as one.
+/// What the headers of a stream's packets say.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Keys {
+    /// Packet `i` is a key frame where `keys[i]`.
+    Checked(Vec<bool>),
+    /// Not a codec read here, or (unless required) no packet reads as one: a plugin's own
+    /// payload under a codec's name.
+    Unsupported,
+    /// Some packets read and others do not, or a required read failed: why.
+    Malformed(String),
+}
+
+/// The key frames of `packets` (one stream of `codec`, `av1`, `h264` or `hevc`). With
+/// `required` (a built-in encoder's output, which must be the codec), a stream that does not
+/// read at all is [`Keys::Malformed`] too.
+pub fn keys(codec: &str, packets: &[&[u8]], required: bool) -> Keys {
+    let read: Vec<Option<bool>> = match codec {
+        "av1" => packets.iter().map(|p| av1(p)).collect(),
+        "h264" | "hevc" => {
+            let framed = [Framing::Length, Framing::AnnexB]
+                .into_iter()
+                .find_map(|f| {
+                    (packets.iter())
+                        .map(|p| nal_key(codec, f, p))
+                        .collect::<Option<Vec<bool>>>()
+                });
+            match framed {
+                Some(k) => return Keys::Checked(k),
+                // Neither framing reads every packet: per packet, for the message.
+                None => (packets.iter())
+                    .map(|p| {
+                        nal_key(codec, Framing::Length, p)
+                            .or_else(|| nal_key(codec, Framing::AnnexB, p))
+                    })
+                    .collect(),
+            }
+        }
+        _ => return Keys::Unsupported,
+    };
+    let bad: Vec<usize> = (read.iter().enumerate())
+        .filter(|(_, k)| k.is_none())
+        .map(|(i, _)| i)
+        .collect();
+    if bad.is_empty() {
+        return Keys::Checked(read.into_iter().map(|k| k.unwrap_or(false)).collect());
+    }
+    if bad.len() == read.len() && !required {
+        return Keys::Unsupported;
+    }
+    Keys::Malformed(format!(
+        "{} of {} packets do not read as {codec} (packets {:?})",
+        bad.len(),
+        read.len(),
+        &bad[..bad.len().min(8)]
+    ))
+}
+
+/// Whether one packet of `codec` holds a key frame, its NAL framing guessed from it alone
+/// (length-prefixed first); `None` for another codec or bytes that do not read. A stream's
+/// packets go through [`keys`], which decides the framing over all of them.
 pub fn keyframe(codec: &str, data: &[u8]) -> Option<bool> {
     match codec {
         "av1" => av1(data),
-        "h264" => {
-            nal_units(data).map(|n| n.iter().any(|u| u.first().is_some_and(|b| b & 0x1f == 5)))
+        "h264" | "hevc" => {
+            nal_key(codec, Framing::Length, data).or_else(|| nal_key(codec, Framing::AnnexB, data))
         }
-        "hevc" => nal_units(data).map(|n| {
-            n.iter().any(|u| {
-                u.first()
-                    .is_some_and(|b| (16..=21).contains(&((b >> 1) & 0x3f)))
-            })
-        }),
         _ => None,
     }
 }
 
-/// The NAL units of `data`: 4-byte big-endian length prefixes that cover it exactly, else
-/// Annex B start codes (`data` must start with one).
-fn nal_units(data: &[u8]) -> Option<Vec<&[u8]>> {
-    length_prefixed(data).or_else(|| annex_b(data))
+#[derive(Debug, Clone, Copy)]
+enum Framing {
+    Length,
+    AnnexB,
+}
+
+/// Whether `data`, framed so, is a key frame of `codec`; `None` unless every unit is valid.
+fn nal_key(codec: &str, framing: Framing, data: &[u8]) -> Option<bool> {
+    let units = match framing {
+        Framing::Length => length_prefixed(data)?,
+        Framing::AnnexB => annex_b(data)?,
+    };
+    let hevc = codec == "hevc";
+    if !units.iter().all(|u| valid_unit(u, hevc)) {
+        return None;
+    }
+    Some(units.iter().any(|u| {
+        if hevc {
+            (16..=21).contains(&((u[0] >> 1) & 0x3f))
+        } else {
+            u[0] & 0x1f == 5
+        }
+    }))
+}
+
+/// A NAL unit as an encoder writes one: its header's forbidden bit clear and its type defined
+/// (H.264 1–20; HEVC 0–40, on the base layer with a temporal id), no start code inside it.
+fn valid_unit(u: &[u8], hevc: bool) -> bool {
+    let Some(&h) = u.first() else {
+        return false;
+    };
+    if h & 0x80 != 0 || u.windows(3).any(|w| w == [0, 0, 1]) {
+        return false;
+    }
+    if !hevc {
+        return (1..=20).contains(&(h & 0x1f));
+    }
+    let Some(&h2) = u.get(1) else {
+        return false;
+    };
+    let layer = ((h & 1) << 5) | (h2 >> 3);
+    (h >> 1) & 0x3f <= 40 && layer == 0 && h2 & 0x07 != 0
 }
 
 fn length_prefixed(mut data: &[u8]) -> Option<Vec<&[u8]>> {
@@ -126,49 +222,5 @@ fn leb128(data: &[u8]) -> Option<(u64, usize)> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn obu(kind: u8, payload: &[u8]) -> Vec<u8> {
-        let mut v = vec![(kind << 3) | 0x02, payload.len() as u8];
-        v.extend_from_slice(payload);
-        v
-    }
-
-    #[test]
-    fn av1_key_and_inter_frames() {
-        let td = obu(2, &[]);
-        let seq = obu(OBU_SEQUENCE_HEADER, &[0x00, 0x00]);
-        let key = [td.clone(), seq, obu(OBU_FRAME, &[0x10, 0xaa])].concat();
-        let inter = [td.clone(), obu(OBU_FRAME, &[0x30, 0xaa])].concat();
-        let shown = [td, obu(OBU_FRAME_HEADER, &[0x80])].concat();
-        assert_eq!(keyframe("av1", &key), Some(true));
-        assert_eq!(keyframe("av1", &inter), Some(false));
-        assert_eq!(keyframe("av1", &shown), Some(false));
-        assert_eq!(keyframe("av1", &[0x80]), None);
-        // A reduced still-picture header makes every frame a key frame.
-        let still = [obu(OBU_SEQUENCE_HEADER, &[0x18]), obu(OBU_FRAME, &[0x30])].concat();
-        assert_eq!(keyframe("av1", &still), Some(true));
-    }
-
-    #[test]
-    fn h264_and_hevc_in_both_framings() {
-        let idr = [0, 0, 0, 3, 0x65, 1, 2];
-        let slice = [0, 0, 0, 2, 0x41, 9];
-        assert_eq!(
-            keyframe("h264", &[&[0, 0, 0, 2, 0x67, 1][..], &idr].concat()),
-            Some(true)
-        );
-        assert_eq!(keyframe("h264", &slice), Some(false));
-        assert_eq!(
-            keyframe("h264", &[0, 0, 0, 1, 0x65, 1, 0, 0, 1, 0x41]),
-            Some(true)
-        );
-        assert_eq!(keyframe("h264", &[0, 0, 1, 0x41, 3]), Some(false));
-        // IDR_W_RADL (19) and TRAIL_R (1).
-        assert_eq!(keyframe("hevc", &[0, 0, 0, 3, 19 << 1, 1, 7]), Some(true));
-        assert_eq!(keyframe("hevc", &[0, 0, 0, 3, 1 << 1, 1, 7]), Some(false));
-        assert_eq!(keyframe("hevc", &[7, 7, 7]), None);
-        assert_eq!(keyframe("raw", &[0, 0, 1, 0x65]), None);
-    }
-}
+#[path = "bitstream_tests.rs"]
+mod tests;

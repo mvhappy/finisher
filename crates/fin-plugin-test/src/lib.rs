@@ -11,7 +11,7 @@
 //!
 //! A conformance profile ([`profiles`]) runs a plugin through it and reports findings: the
 //! `command` profile in 8B, the `hook` profile in 7F, the `analyzer` profile in 8C, the `file`
-//! profile in 8L, the `codec` profile's decoder checks in 8H; `provider` and `matte` arrive with
+//! profile in 8L, the `codec` profile's decoder and encoder checks in 8H; `provider` and `matte` arrive with
 //! their batches (8G, 8H).
 //! `fin-plugin test` is its command line.
 
@@ -57,10 +57,12 @@ pub enum Profile {
     /// names an existing command, themes pass token and contrast checks, keybindings avoid
     /// reserved chords, and U7 agent parity and label lints hold.
     Ui,
-    /// Codec backends (8H Task 29, media §13.5): every declared decoder decodes the generated
-    /// fixtures to the right frame ids (T3 where it claims bit-exactness), seeks within its
-    /// declared cost, reports its capabilities truthfully, survives truncated and corrupt
-    /// input with typed errors, answers a cancel within 2 s and keeps `fin-shm`'s ring rules.
+    /// Codec backends (8H Tasks 29 and 30, media §13.5): every declared decoder decodes the
+    /// generated fixtures to the right frame ids (T3 where it claims bit-exactness), seeks
+    /// within its declared cost, reports its capabilities truthfully, survives truncated and
+    /// corrupt input with typed errors, answers a cancel within 2 s and keeps `fin-shm`'s ring
+    /// rules; every declared encoder round-trips within T5 with exact frame counts and the
+    /// requested GOP.
     Codec,
 }
 

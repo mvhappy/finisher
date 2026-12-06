@@ -238,7 +238,8 @@ pub fn run_backends(
         out.skipped
             .extend(one.skipped.into_iter().map(|s| format!("{}: {s}", b.id)));
     }
-    if out.fixtures.is_empty() && out.encoded.is_empty() {
+    // Nothing tested and nothing found (a backend that failed to open has its finding).
+    if out.fixtures.is_empty() && out.encoded.is_empty() && out.findings.is_empty() {
         out.findings.push(finding(
             "caps",
             "CODEC_NO_FIXTURE",

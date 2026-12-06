@@ -3,10 +3,13 @@
 //! forced) with a key frame every [`GOP`] frames (`config.gop`):
 //! - **count**: it gives exactly one packet per frame, each pts once, the last ones only after
 //!   the flush and the end only then (a dropped, repeated or lost-in-flush frame fails);
-//! - **gop**: its key frames are the requested ones, every [`GOP`]th frame and no other: by the
-//!   packets' flags, by the bitstream's own headers where the subject reads them
-//!   ([`Encoder::bitstream_keys`], [`super::bitstream`]), and by a fresh decoder starting at
-//!   each requested key frame and showing it;
+//! - **gop**: the requested GOP kept as the codecs' own tests hold it (`fin-codecs`'
+//!   `gop_is_closed_and_bounded`: the interval is a bound an OS encoder may come in under): the
+//!   first frame is a key frame, no run from a key frame to the next or to the end is longer
+//!   than [`GOP`], and not every frame is one; by the packets' flags, by the bitstream's own
+//!   headers, which must say the same ([`Encoder::bitstream_keys`], [`super::bitstream`]: a
+//!   stream that reads only in part is a finding), and closed: a fresh decoder started at each
+//!   key frame shows every frame up to the next, in order, at its id;
 //! - **roundTrip**: decoded by the reference decoder ([`Encoder::decode`]: a built-in's
 //!   `fin-codecs` decoder, a plugin's own decoder of the codec), every frame comes back once,
 //!   in order, carrying its frame id, within T5 of the picture sent (PSNR ≥ [`T5_PSNR`] dB over
@@ -24,6 +27,7 @@ use fin_media::quality::{psnr_nv12, ssim_luma};
 use fin_plugin_api::manifest::{CodecBackendCaps, CodecBackendContribution, CodecChroma};
 use serde_json::{Value, json};
 
+use super::bitstream::Keys;
 use super::checks::{
     DRAIN_READS, broken, decode, error_details, first, guarded, ring_breach, root_code,
 };
@@ -66,11 +70,11 @@ pub trait Encoder {
     /// when there is none for the codec.
     fn decode(&mut self, fixture: &Fixture) -> Result<Vec<Frame>, JobError>;
 
-    /// Which packets the bitstream itself marks as key frames, where the subject reads its
-    /// headers; `None` leaves the check to the flags and the decoder.
-    fn bitstream_keys(&self, fixture: &Fixture) -> Option<Vec<bool>> {
+    /// Which packets the bitstream itself marks as key frames ([`super::bitstream::keys`]; a plugin's
+    /// codec of its own is [`Keys::Unsupported`], the default).
+    fn bitstream_keys(&self, fixture: &Fixture) -> Keys {
         let _ = fixture;
-        None
+        Keys::Unsupported
     }
 
     /// Process-level findings since the last audit (a helper's ring rules).
@@ -88,10 +92,6 @@ pub trait EncodeSession {
     fn receive(&mut self) -> Result<(Vec<Packet>, bool), JobError>;
     /// The end of the input: what the session holds comes out, then the end.
     fn flush(&mut self) -> Result<(), JobError>;
-    /// The stream's extradata (an `avcC`), read once it ended.
-    fn extradata(&mut self) -> Vec<u8> {
-        Vec::new()
-    }
 }
 
 /// `subject` through the reference decoder `decoder` from a fresh session: the frames in
@@ -152,7 +152,6 @@ pub fn check_encoder(subject: &mut dyn Encoder, declared: &EncodeDeclared) -> Ou
 /// One encode: the packets in output order, the most frames held, an end before the flush.
 struct Encoded {
     packets: Vec<Packet>,
-    extradata: Vec<u8>,
     held: u64,
     delay: u32,
     early_end: bool,
@@ -176,10 +175,8 @@ fn encode(s: &mut dyn EncodeSession, frames: &[Frame]) -> Result<Encoded, JobErr
         idle = if got.is_empty() { idle + 1 } else { 0 };
         packets.extend(got);
         if eos {
-            let extradata = s.extradata();
             return Ok(Encoded {
                 packets,
-                extradata,
                 held,
                 delay,
                 early_end,
@@ -247,7 +244,7 @@ impl Run<'_> {
         let fixture = Fixture {
             name: name.clone(),
             stream: s.clone(),
-            extradata: e.extradata,
+            extradata: Vec::new(),
             packets: e.packets,
             ids: Ids::Pattern,
             reference: None,
@@ -313,12 +310,10 @@ impl Run<'_> {
         }
     }
 
-    /// The key frames are every [`GOP`]th frame's, by flag and by the bitstream; and a fresh
-    /// decoder shows each requested one from its packet on.
+    /// The GOP kept, by flag and by the bitstream, and closed: each key frame decodes alone.
     fn gop(&mut self, f: &Fixture) {
-        let n = i64::from(FRAMES);
-        let expected: Vec<i64> = (0..n).step_by(GOP as usize).collect();
-        let keys_of = |is_key: &dyn Fn(usize, &Packet) -> bool| -> Vec<i64> {
+        let n = FRAMES as usize;
+        let pts_of = |is_key: &dyn Fn(usize, &Packet) -> bool| -> Vec<i64> {
             let mut k: Vec<i64> = (f.packets.iter().enumerate())
                 .filter(|(i, p)| is_key(*i, p))
                 .map(|(_, p)| p.info.pts)
@@ -326,49 +321,90 @@ impl Run<'_> {
             k.sort_unstable();
             k
         };
-        let flagged = keys_of(&|_, p| p.info.keyframe);
-        let bitstream = self.subject.bitstream_keys(f).map(|b| {
-            let b = &b;
-            keys_of(&|i, _| b.get(i).copied().unwrap_or(false))
-        });
-        if flagged != expected || bitstream.as_ref().is_some_and(|b| *b != expected) {
+        let flagged = pts_of(&|_, p| p.info.keyframe);
+        let read = self.subject.bitstream_keys(f);
+        let bitstream = match &read {
+            Keys::Checked(b) => Some(pts_of(&|i, _| b.get(i).copied().unwrap_or(false))),
+            Keys::Unsupported => None,
+            Keys::Malformed(why) => {
+                self.push(finding(
+                    "gop",
+                    "CODEC_GOP_NOT_KEPT",
+                    Some(&f.name),
+                    format!("the bitstream's key frames do not read: {why}"),
+                    json!({ "codec": f.stream.codec }),
+                ));
+                None
+            }
+        };
+        let mut wrong = Vec::new();
+        for (what, keys) in [
+            ("flagged", Some(&flagged)),
+            ("bitstream", bitstream.as_ref()),
+        ] {
+            if let Some(keys) = keys
+                && let Some(why) = bounded(keys, n)
+            {
+                wrong.push(format!("{what}: {why}"));
+            }
+        }
+        if bitstream.as_ref().is_some_and(|b| *b != flagged) {
+            wrong.push("the packets' flags are not the bitstream's key frames".into());
+        }
+        if !wrong.is_empty() {
             self.push(finding(
                 "gop",
                 "CODEC_GOP_NOT_KEPT",
                 Some(&f.name),
                 format!(
-                    "a key frame every {GOP} frames was asked for: key frames {expected:?}; \
-                     flagged {flagged:?}, in the bitstream {bitstream:?}"
+                    "a key frame at most every {GOP} frames was asked for: {}",
+                    wrong.join("; ")
                 ),
-                json!({ "gop": GOP, "expected": expected, "flagged": flagged, "bitstream": bitstream }),
+                json!({ "gop": GOP, "flagged": flagged, "bitstream": bitstream }),
             ));
         }
-        self.keys_decode(f, &expected);
+        let mut keys = flagged;
+        keys.extend(bitstream.unwrap_or_default());
+        keys.sort_unstable();
+        keys.dedup();
+        self.keys_decode(f, &keys);
     }
 
-    /// Each requested key frame after the first, decoded from its packet on by a fresh session.
-    fn keys_decode(&mut self, f: &Fixture, expected: &[i64]) {
+    /// Each key frame after the first, decoded by a fresh session from its packet up to the
+    /// next key frame: every frame of that run, in order, at its id (a closed GOP).
+    fn keys_decode(&mut self, f: &Fixture, keys: &[i64]) {
         let mut not = Vec::new();
-        for &k in expected.iter().skip(1) {
+        for (j, &k) in keys.iter().enumerate().skip(1) {
             let Some(at) = f.packets.iter().position(|p| p.info.pts == k) else {
-                // A missing packet is `count`'s.
                 continue;
             };
-            let end = (at + GOP as usize).min(f.packets.len());
+            let next = keys.get(j + 1).copied().unwrap_or(i64::MAX);
+            let end = (f.packets.iter().skip(at + 1))
+                .position(|p| p.info.pts >= next)
+                .map_or(f.packets.len(), |e| at + 1 + e);
             let slice = Fixture {
                 name: format!("{}/from-{k}", f.name),
                 packets: f.packets[at..end].to_vec(),
                 reference: None,
                 ..f.clone()
             };
+            let mut want: Vec<i64> = slice.packets.iter().map(|p| p.info.pts).collect();
+            want.sort_unstable();
             match self.subject.decode(&slice) {
                 Err(e) if e.code == "CODEC_UNAVAILABLE" => return,
                 Err(e) => not.push(json!({ "frame": k, "error": e.code })),
                 Ok(frames) => {
-                    let shown = frames.iter().find(|fr| fr.info.pts == k);
-                    let id = shown.and_then(|fr| f.id_of(fr));
-                    if id != Some(k as u32) {
-                        not.push(json!({ "frame": k, "id": id }));
+                    let got: Vec<(i64, Option<u32>)> =
+                        frames.iter().map(|fr| (fr.info.pts, f.id_of(fr))).collect();
+                    let ok = got.len() == want.len()
+                        && got
+                            .iter()
+                            .zip(&want)
+                            .all(|(g, w)| g.0 == *w && u32::try_from(*w).ok() == g.1);
+                    if !ok {
+                        not.push(json!({ "frame": k, "want": want, "got": first(
+                            got.iter().map(|(p, id)| json!({ "pts": p, "id": id })).collect()
+                        ) }));
                     }
                 }
             }
@@ -379,7 +415,7 @@ impl Run<'_> {
                 "CODEC_GOP_NOT_KEPT",
                 Some(&f.name),
                 format!(
-                    "{} requested key frame(s) do not decode from their own packet on",
+                    "{} key frame(s) do not decode with their GOP from their own packet on",
                     not.len()
                 ),
                 json!({ "gop": GOP, "frames": first(not) }),
@@ -470,6 +506,28 @@ impl Run<'_> {
             json!({ "worst": first(below.into_iter().map(|(_, v)| v).collect()) }),
         ));
     }
+}
+
+/// Why `keys` (sorted pts of an `n`-frame stream) is not a closed GOP bounded by [`GOP`]: the
+/// first frame a key frame, no run to the next key frame or the end longer than [`GOP`], and
+/// (with [`GOP`] over 1) not every frame one.
+fn bounded(keys: &[i64], n: usize) -> Option<String> {
+    if keys.first() != Some(&0) {
+        return Some(format!("the first frame is not a key frame ({keys:?})"));
+    }
+    let mut bounds = keys.to_vec();
+    bounds.push(n as i64);
+    if let Some(w) = bounds.windows(2).find(|w| w[1] - w[0] > i64::from(GOP)) {
+        return Some(format!(
+            "{} frames from {} without a key frame ({keys:?})",
+            w[1] - w[0],
+            w[0]
+        ));
+    }
+    if GOP > 1 && keys.len() >= n {
+        return Some(format!("every frame is a key frame ({keys:?})"));
+    }
+    None
 }
 
 /// PSNR over every sample and luma SSIM of two tight 8-bit 4:2:0 frames of `size`; `None`

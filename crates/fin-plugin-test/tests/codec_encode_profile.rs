@@ -53,10 +53,28 @@ fn echo() -> process::Launch {
     process::in_process(|| CodecHelper::new(fin_codec_echo::HELPER_ID, Echo))
 }
 
-/// Every built-in encoder of AV1, H.264 and HEVC this machine lists. A platform encoder that
-/// does not open (hosted runners lack the OS's codecs) or has no decoder for its round trip is
-/// a notice under `FIN_REQUIRE_PLATFORM_CODECS=0` (ci.yml) and a failure under `=1`; SVT-AV1
-/// must open and round-trip everywhere; whatever opens must pass every check.
+/// Whether a gap in `class`'s coverage (it does not open, or has no decoder for its round trip)
+/// fails: always for our software encoder; for the OS's under `FIN_REQUIRE_PLATFORM_CODECS=1`
+/// (a reference host; ci.yml's hosted runners set 0 and get a notice); for a GPU vendor's MFT
+/// under `FIN_REQUIRE_HW_ENCODER=1` (#493: a listed hardware MFT may not open outside an
+/// interactive session, as `fin-codecs`' `mf_encode.rs` accepts).
+fn required(class: VendorClass) -> (bool, &'static str) {
+    let on = |k: &str| std::env::var(k).as_deref() == Ok("1");
+    match class {
+        VendorClass::Software => (true, "our software encoder"),
+        VendorClass::Gpu => (on("FIN_REQUIRE_HW_ENCODER"), "FIN_REQUIRE_HW_ENCODER"),
+        _ => (
+            on("FIN_REQUIRE_PLATFORM_CODECS"),
+            "FIN_REQUIRE_PLATFORM_CODECS",
+        ),
+    }
+}
+
+/// Every built-in encoder of AV1, H.264 and HEVC this machine lists, through every check; a gap
+/// in coverage is a failure or a notice by [`required`]. SVT-AV1 must open and round-trip
+/// everywhere, and under `FIN_REQUIRE_PLATFORM_CODECS=1` the OS's encoders must have run (not
+/// left out of the probe or listing no codec): VideoToolbox's H.264 and HEVC on macOS, Media
+/// Foundation's H.264 on Windows.
 #[test]
 fn codec_profile_passes_builtin_encoders() {
     let require = std::env::var("FIN_REQUIRE_PLATFORM_CODECS").as_deref() == Ok("1");
@@ -65,7 +83,7 @@ fn codec_profile_passes_builtin_encoders() {
     let mut tested = Vec::new();
     for backend in probe.encoders() {
         let name = backend.entry().name;
-        let software = backend.entry().class == VendorClass::Software;
+        let (must, flag) = required(backend.entry().class);
         for codec in encoders::CODECS {
             if !backend.encodes(codec.0, None) {
                 continue;
@@ -74,8 +92,8 @@ fn codec_profile_passes_builtin_encoders() {
                 encoders::BuiltinEncoder::new(backend.clone(), codec, probe.decoders());
             if let Err(e) = subject.opens(size) {
                 let what = format!("{name} lists {} and does not open it", codec.1);
-                assert!(!software && !require, "{what}: {e:?}");
-                println!("notice: {what} (FIN_REQUIRE_PLATFORM_CODECS=0): {e}");
+                assert!(!must, "{what} ({flag}): {e:?}");
+                println!("notice: {what} ({flag} not set): {e}");
                 continue;
             }
             let declared = subject.declared();
@@ -89,11 +107,8 @@ fn codec_profile_passes_builtin_encoders() {
             assert_eq!(out.encoded.len(), 1, "{name} {}: {out:?}", codec.1);
             if subject.decoded_by.is_empty() {
                 let what = format!("{name} {}: no decoder for the round trip", codec.1);
-                assert!(!software && !require, "{what}: {:?}", out.skipped);
-                println!(
-                    "notice: {what} (FIN_REQUIRE_PLATFORM_CODECS=0): {:?}",
-                    out.skipped
-                );
+                assert!(!must, "{what} ({flag}): {:?}", out.skipped);
+                println!("notice: {what} ({flag} not set): {:?}", out.skipped);
             } else {
                 assert!(out.skipped.is_empty(), "{name}: {:?}", out.skipped);
             }
@@ -108,6 +123,21 @@ fn codec_profile_passes_builtin_encoders() {
         tested.contains(&("svt-av1", "av1")),
         "SVT-AV1 was not tested: {tested:?}"
     );
+    let os: &[(&str, &str)] = if cfg!(target_os = "macos") {
+        &[("videotoolbox", "h264"), ("videotoolbox", "hevc")]
+    } else if cfg!(windows) {
+        &[("mf-ms", "h264")]
+    } else {
+        &[]
+    };
+    for want in os {
+        if tested.contains(want) {
+            continue;
+        }
+        let what = format!("the OS encoder {want:?} was not tested (tested: {tested:?})");
+        assert!(!require, "{what} (FIN_REQUIRE_PLATFORM_CODECS=1)");
+        println!("notice: {what}");
+    }
 }
 
 #[test]
@@ -189,6 +219,14 @@ fn encode_frame_count_exact() {
     let caps = of(&out, "caps");
     assert_eq!(caps.len(), 1, "{:#?}", out.findings);
     assert_eq!(caps[0].details["held"], json!(FRAMES));
+    // A stream that says it ended before the flush.
+    let out = rawd(Faults {
+        early_end: true,
+        ..Faults::default()
+    });
+    let count = of(&out, "count");
+    assert_eq!(count.len(), 1, "{:#?}", out.findings);
+    assert!(count[0].message.contains("before the flush"), "{count:#?}");
 }
 
 #[test]

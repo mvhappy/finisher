@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 use fin_jobs::JobError;
 use fin_jobs::worker::CancelToken;
 use fin_plugin_api::manifest::{CodecBackendCaps, CodecChroma};
+use fin_plugin_test::profiles::codec::bitstream::Keys;
 use fin_plugin_test::profiles::codec::encode::{EncodeDeclared, EncodeSession, Encoder};
 use fin_plugin_test::profiles::codec::{
     CodecCaps, CodecStream, Fixture, Frame, FrameInfo, Packet, PacketInfo,
@@ -30,6 +31,8 @@ pub struct Faults {
     pub reported_delay: u32,
     /// The flush ends the stream without the frames held.
     pub lose_held: bool,
+    /// The stream says it ended (`eos`) from the first read on, before the flush.
+    pub early_end: bool,
 }
 
 pub struct Rawd {
@@ -102,8 +105,8 @@ impl Encoder for Rawd {
         Ok(frames)
     }
 
-    fn bitstream_keys(&self, fixture: &Fixture) -> Option<Vec<bool>> {
-        Some(
+    fn bitstream_keys(&self, fixture: &Fixture) -> Keys {
+        Keys::Checked(
             fixture
                 .packets
                 .iter()
@@ -186,7 +189,10 @@ impl EncodeSession for RawdSession {
     }
 
     fn receive(&mut self) -> Result<(Vec<Packet>, bool), JobError> {
-        Ok((self.out.drain(..).collect(), self.ended))
+        Ok((
+            self.out.drain(..).collect(),
+            self.ended || self.faults.early_end,
+        ))
     }
 
     fn flush(&mut self) -> Result<(), JobError> {

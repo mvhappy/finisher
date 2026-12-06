@@ -9,6 +9,7 @@ use fin_jobs::JobError;
 use fin_jobs::worker::CancelToken;
 use serde_json::{Map, Value};
 
+use super::super::bitstream::{self, Keys};
 use super::super::encode::{EncodeSession, Encoder, decode_all};
 use super::super::{CodecCaps, CodecStream, Fixture, Frame, Packet, Subject};
 use super::{PluginSubject, client, mark};
@@ -48,6 +49,14 @@ impl Encoder for PluginSubject {
             ));
         }
         decode_all(self, fixture)
+    }
+
+    /// The headers of a codec the harness reads, where the payload reads as it: a plugin may
+    /// put a payload of its own under a codec's name (the echo backend's pictures), which reads
+    /// as nothing; a stream that reads only in part is malformed.
+    fn bitstream_keys(&self, fixture: &Fixture) -> Keys {
+        let packets: Vec<&[u8]> = fixture.packets.iter().map(|p| p.data.as_slice()).collect();
+        bitstream::keys(&fixture.stream.codec, &packets, false)
     }
 
     fn audit(&mut self) -> Vec<Finding> {
