@@ -474,6 +474,7 @@ pub fn run(backend: &dyn Backend, inv: &Invocation) -> Result<Value, CoreError> 
             dry_run: inv.dry_run.then_some(true),
             seen_rev,
             seen_generation,
+            client_context: None,
         };
         let payload = serde_json::to_value(&req)
             .map_err(|e| internal(format!("cannot encode the run: {e}"), json!({})))?;

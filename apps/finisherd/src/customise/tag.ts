@@ -21,6 +21,8 @@ export interface Customise {
   readonly packs: () => Promise<ReadonlyArray<SnapshotPack>>;
   /** `customise.set`'s layer writes (Task 10). */
   readonly writer: LayerWriter;
+  /** The server's log, at warning level (`customise.set` writes there what it withholds from a caller without `settings.admin`). */
+  readonly log: (message: string) => void;
   /** What each project offers (Task 11a): commands, content and analyzers ask it; hooks never do. */
   readonly enablement: Enablement;
   /** The person's own per-project switches (`plugin.project.set`). */

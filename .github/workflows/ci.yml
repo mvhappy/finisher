@@ -267,6 +267,9 @@ jobs:
           FIN_REQUIRE_FONTS: "1"
       - name: Gate tests
         if: ${{ !cancelled() }}
+        env:
+          # The test-hooks build the step above made: its gate tests fail rather than skip (scripts/e2e/fixture.mjs).
+          FIN_REQUIRE_TEST_HOOKS: "1"
         run: pnpm test:gates
       - name: End-to-end (fin → finisherd → WebSocket subscriber; the look, layers and render scenarios render on FIN_GPU)
         if: ${{ !cancelled() }}

@@ -11,6 +11,7 @@
 // (`jobs/kinds/media.listen.ts`).
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { ListenParams } from "@finisher/core-types";
+import { BUDGETS } from "@finisher/contracts/budgets";
 import { Effect } from "effect";
 import { finError, finErrorRaw } from "../errors.ts";
 import { MEDIA_LISTEN } from "../jobs/kinds/media.listen.ts";
@@ -18,8 +19,8 @@ import { type MediaRpcDeps, type Rat, type TimelineJson, extent, le, rational, s
 import type { HeadHost } from "./head-host.ts";
 import { listenWire } from "./wire-names.ts";
 
-/** How long `wait` waits for the job (an hour-long timeline decodes in about a minute). */
-export const LISTEN_WAIT_MS = 10 * 60_000;
+/** How long `wait` waits for the job (an hour-long timeline decodes in about a minute): the budget table's `serverLongWaitMs.listen`. */
+export const LISTEN_WAIT_MS = BUDGETS.serverLongWaitMs.listen;
 
 export interface ListenRequest {
   readonly projectId: string;

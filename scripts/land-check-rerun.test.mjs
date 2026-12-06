@@ -22,6 +22,7 @@ function setup() {
     "scripts/land-target-root.sh": here("land-target-root.sh"),
     "scripts/land-rust-tests.mjs": here("land-rust-tests.mjs"),
     "scripts/land-vitest.mjs": here("land-vitest.mjs"),
+    "scripts/land-tmpfs.mjs": here("land-tmpfs.mjs"),
     "scripts/land-nextest.mjs": here("land-nextest.mjs"),
     "scripts/land-blame.mjs": here("land-blame.mjs"),
     "scripts/land-plan.mjs": here("land-plan.mjs"),

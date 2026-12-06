@@ -11,7 +11,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use fin_core::CoreError;
-use fin_shm::hooks::{last_walk_start, pretend_contained};
+use fin_shm::hooks::{
+    DenyFinalPath, deny_dos_device_query, deny_final_path, deny_normalized_final_path,
+    last_walk_start, pretend_contained,
+};
 use fin_shm::{JobDir, checked_open, create_output};
 
 const CAP: u64 = 1 << 20;
@@ -74,6 +77,182 @@ fn a_contained_walk_starts_at_the_job_directory() {
     assert_eq!(last_walk_start(), Some(lower(&dir.root)));
     drop(create_output(&dir.output().join("o")).unwrap());
     assert_eq!(last_walk_start(), Some(lower(&dir.root)));
+}
+
+/// On GitHub's Windows runner the container opened its job directory but was refused the
+/// handle's normalised final path (#870, `SHM_REFUSED … its final path: Access is denied`).
+/// The path it was opened by still says where it is: the anchor resolves, a walk below it
+/// reads and writes, and a junction below it is still `link`.
+#[test]
+fn a_refused_normalised_final_path_still_anchors_and_checks() {
+    let (_t, root) = tmp();
+    let j = job(&root);
+    let elsewhere = root.join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    write(&elsewhere.join("g"), b"x");
+    deny_normalized_final_path(true);
+    let dir = contained(&j).unwrap();
+    assert_eq!(lower(&dir.root), lower(&std::fs::canonicalize(&j).unwrap()));
+    let f = checked_open(&dir.input().join("f"), CAP).unwrap();
+    assert_eq!(f.metadata().unwrap().len(), 3);
+    drop(create_output(&dir.output().join("o")).unwrap());
+    junction(&dir.root.join("link"), &elsewhere);
+    let through = dir.root.join("link").join("g");
+    assert_eq!(reason(&checked_open(&through, CAP).unwrap_err()), "link");
+    deny_normalized_final_path(false);
+}
+
+/// Next the runner's container was refused the name as opened too, both with the DOS volume
+/// name (#870, `normalised: Access is denied; as opened: Access is denied`): the mount
+/// manager's part. The NT device path, mapped to its drive letter, still says where the job
+/// directory is, and every check below and above the anchor holds.
+#[test]
+fn a_refused_dos_volume_name_still_anchors_and_checks() {
+    for which in [DenyFinalPath::DosVolume, DenyFinalPath::AllButOpenedNt] {
+        // The drive letters' lookup answered (a PC's desktop), or refused too (an AppContainer,
+        // measured on Windows 11): then the anchor teaches its letter's device.
+        for lookup_refused in [false, true] {
+            refused_and_checked(which, lookup_refused);
+        }
+    }
+}
+
+/// The anchor and the checks below and above it with the queries `which` refused.
+fn refused_and_checked(which: DenyFinalPath, lookup_refused: bool) {
+    let (_t, root) = tmp();
+    let j = job(&root);
+    let elsewhere = root.join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    write(&elsewhere.join("g"), b"x");
+    deny_final_path(which);
+    deny_dos_device_query(lookup_refused);
+    let dir = contained(&j).unwrap();
+    assert_eq!(
+        lower(&dir.root),
+        lower(&std::fs::canonicalize(&j).unwrap()),
+        "{which:?}"
+    );
+    let f = checked_open(&dir.input().join("f"), CAP).unwrap();
+    assert_eq!(f.metadata().unwrap().len(), 3);
+    drop(f);
+    drop(create_output(&dir.output().join("o")).unwrap());
+    junction(&dir.root.join("link"), &elsewhere);
+    let through = dir.root.join("link").join("g");
+    assert_eq!(
+        reason(&checked_open(&through, CAP).unwrap_err()),
+        "link",
+        "{which:?}"
+    );
+    // A link put above the anchor after it was recorded: the NT path shows it too.
+    let moved = root.join("jobs-moved");
+    std::fs::rename(root.join("jobs"), &moved).unwrap();
+    junction(&root.join("jobs"), &moved);
+    assert_eq!(
+        reason(&checked_open(&dir.input().join("f"), CAP).unwrap_err()),
+        "link",
+        "{which:?} {lookup_refused}"
+    );
+    deny_dos_device_query(false);
+    deny_final_path(DenyFinalPath::Nothing);
+}
+
+/// When every query is refused, the report names each one and what it answered, so one CI run
+/// tells the mount manager, a filter on the name query and a refused drive-letter lookup apart.
+#[test]
+fn every_refused_final_path_query_is_named() {
+    let (_t, root) = tmp();
+    let j = job(&root);
+    deny_final_path(DenyFinalPath::All);
+    let e = contained(&j).unwrap_err();
+    deny_final_path(DenyFinalPath::Nothing);
+    assert_eq!(reason(&e), "io", "{e:?}");
+    assert_eq!(e.details["cause"], "5", "{e:?}");
+    for step in [
+        "its final path: ",
+        "normalised/DOS: ",
+        "opened/DOS: ",
+        "normalised/NT: ",
+        "opened/NT: ",
+        "opened/NONE: ",
+        "drives: ",
+    ] {
+        assert!(e.message.contains(step), "{step} in {}", e.message);
+    }
+}
+
+/// A read by its full path outside any anchor (a cache entry), with the DOS volume name and the
+/// drive letters' lookup refused as in an AppContainer: `loose` is in a folder the anchor is
+/// not in.
+fn loose_read(root: &Path) -> Result<std::fs::File, CoreError> {
+    let loose = root.join("loose");
+    if !loose.exists() {
+        std::fs::create_dir(&loose).unwrap();
+        write(&loose.join("f"), b"abc");
+    }
+    pretend_contained(true);
+    let r = checked_open(&loose.join("f"), CAP);
+    pretend_contained(false);
+    r
+}
+
+/// Inside an AppContainer the drive letters' lookup is refused too: with no letter learned the
+/// NT path cannot be named, and the report says so; once the job directory taught it, the same
+/// read opens. What one thread learns (while a test refuses the lookup) no other sees.
+#[test]
+fn the_job_directory_teaches_its_drive_letter_when_the_lookup_is_refused() {
+    let (_t, root) = tmp();
+    let j = job(&root);
+    deny_final_path(DenyFinalPath::DosVolume);
+    deny_dos_device_query(true);
+    let e = loose_read(&root).unwrap_err();
+    assert_eq!(reason(&e), "io", "{e:?}");
+    assert_eq!(e.details["cause"], "5", "{e:?}");
+    for part in [
+        "normalised/NT: ok \\Device\\",
+        "QueryDosDevice: ",
+        "no drive letter was learned",
+    ] {
+        assert!(e.message.contains(part), "{part} in {}", e.message);
+    }
+    contained(&j).unwrap();
+    assert_eq!(loose_read(&root).unwrap().metadata().unwrap().len(), 3);
+    let other = root.clone();
+    let elsewhere = std::thread::spawn(move || {
+        deny_final_path(DenyFinalPath::DosVolume);
+        deny_dos_device_query(true);
+        loose_read(&other).map(drop)
+    });
+    assert!(elsewhere.join().unwrap().is_err(), "another thread saw it");
+    deny_dos_device_query(false);
+    deny_final_path(DenyFinalPath::Nothing);
+}
+
+/// The job directory reached through a link above it, with the drive letters' lookup refused:
+/// its NT path is not the path it was opened by, so it teaches nothing and is refused.
+#[test]
+fn a_link_above_the_job_directory_teaches_nothing() {
+    let (_t, root) = tmp();
+    let j = job(&root);
+    let moved = root.join("jobs-moved");
+    std::fs::rename(root.join("jobs"), &moved).unwrap();
+    junction(&root.join("jobs"), &moved);
+    deny_final_path(DenyFinalPath::DosVolume);
+    deny_dos_device_query(true);
+    let e = contained(&j).unwrap_err();
+    let after = loose_read(&root).unwrap_err();
+    deny_dos_device_query(false);
+    deny_final_path(DenyFinalPath::Nothing);
+    assert_eq!(reason(&e), "link", "{e:?}");
+    assert!(
+        e.message.contains("is not the path it was opened by"),
+        "{}",
+        e.message
+    );
+    assert!(
+        after.message.contains("no drive letter was learned"),
+        "{}",
+        after.message
+    );
 }
 
 #[test]

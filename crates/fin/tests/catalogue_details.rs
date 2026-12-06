@@ -8,7 +8,7 @@ use crate::support;
 use std::collections::BTreeSet;
 use std::process::{ExitStatus, Output};
 
-use fin_core::events::names::DETAIL_KEYS;
+use fin_core::events::names::{DETAIL_KEYS, SECRET_DETAIL_KEYS};
 use fin_core::{CoreError, Op, Rational, SCHEMA_VERSION, Tx};
 use fin_store::{MAIN, Store};
 use serde_json::{Value, json};
@@ -201,7 +201,7 @@ fn detail_keys_cover_the_catalogue() {
         let mut keys = BTreeSet::new();
         top_keys(&row["details"], defs, &mut keys);
         for key in keys {
-            if DETAIL_KEYS.get(&key).is_none() {
+            if DETAIL_KEYS.get(&key).is_none() && !SECRET_DETAIL_KEYS.contains(&key.as_str()) {
                 missing.push(format!("{}.{key}", row["code"].as_str().unwrap()));
             }
         }
@@ -210,6 +210,24 @@ fn detail_keys_cover_the_catalogue() {
         missing.is_empty(),
         "detail keys the journal would scrub to `other` (add them to fin-core's DETAIL_KEYS): {missing:?}"
     );
+}
+
+/// `UI_CONFIRMATION_REQUIRED.token` is a bearer secret: the catalogue declares it, and the journal
+/// takes it only as a secret key (written `redacted`), never as a key it keeps by name.
+#[test]
+fn a_confirmation_token_is_a_secret_detail_key() {
+    let catalogue = fin_errors::catalogue();
+    let row = catalogue["codes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["code"] == "UI_CONFIRMATION_REQUIRED")
+        .expect("the UI_CONFIRMATION_REQUIRED row");
+    let mut keys = BTreeSet::new();
+    top_keys(&row["details"], &catalogue["$defs"], &mut keys);
+    assert!(keys.contains("token"), "{keys:?}");
+    assert!(SECRET_DETAIL_KEYS.contains(&"token"));
+    assert!(DETAIL_KEYS.get("token").is_none());
 }
 
 fn stale_tx(id: &str, base_rev: u64, ops: Value) -> Tx {

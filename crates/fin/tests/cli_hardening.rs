@@ -1,8 +1,8 @@
 //! fin's client hardening (sub-project 5A Task 10, Decisions 36–37) against fake servers that
 //! speak just enough NDJSON: a frame cap (a server line over 16 MiB is `PROTOCOL_ERROR {max}`)
 //! and an overall deadline (`FIN_DEADLINE_S`: `SERVER_TIMEOUT {deadline}` once the run's time
-//! is up, however fast each single answer is). The deadline test is scaled down (decimal
-//! seconds) so it runs in under two seconds.
+//! is up, however fast each single answer is). The deadline test is scaled down (2 s) so it
+//! runs in a few seconds.
 
 use crate::support;
 
@@ -96,16 +96,22 @@ fn fin_frame_cap() {
 fn fin_overall_deadline() {
     let (_tmp, root) = real_tempdir();
     let sd = root.join("sd");
-    // Every answer takes 0.25 s and the run may take 0.4 s: each call alone is far within its
-    // 30 s timeout, but the second cannot finish in time.
-    let server = fake_server(&sd, |n, request| {
-        std::thread::sleep(Duration::from_millis(250));
+    // The first answer comes at once; the second is held until fin has exited (at most 10 s).
+    // Each call alone is far within its 30 s timeout, so only the run's 2 s deadline can end
+    // the wait. The deadline is long enough that process start, connect and the handshake
+    // finish well within it on a slow shared CI host, so `history.undo` is always sent.
+    let (done, held) = std::sync::mpsc::channel::<()>();
+    let held = std::sync::Mutex::new(held);
+    let server = fake_server(&sd, move |n, request| {
         Some(match n {
             1 => exit_line(
                 request,
                 json!({ "projectId": "01fixtureproject0000000000", "rev": 0 }),
             ),
-            _ => exit_line(request, json!({ "slow": true })),
+            _ => {
+                let _ = held.lock().unwrap().recv_timeout(Duration::from_secs(10));
+                exit_line(request, json!({ "slow": true }))
+            }
         })
     });
     let started = Instant::now();
@@ -114,11 +120,12 @@ fn fin_overall_deadline() {
         &sd,
         &root,
         &["undo", "--project", "film"],
-        &[("FIN_DEADLINE_S", "0.4".as_ref())],
+        &[("FIN_DEADLINE_S", "2".as_ref())],
     );
     let took = started.elapsed();
+    let _ = done.send(());
     assert_error(&run, 5, "SERVER_TIMEOUT");
-    assert_eq!(run.json["error"]["details"]["deadline"], 0.4);
+    assert_eq!(run.json["error"]["details"]["deadline"], 2.0);
     assert!(
         run.json["error"]["fix"]
             .as_str()
@@ -133,7 +140,9 @@ fn fin_overall_deadline() {
             .unwrap()
             .contains(&format!("--idem-key {key}"))
     );
-    assert!(took < Duration::from_secs(5), "{took:?}");
+    // Ended by the deadline, not by the held answer (10 s) or the call's own timeout (30 s).
+    assert!(took >= Duration::from_secs(2), "{took:?}");
+    assert!(took < Duration::from_secs(8), "{took:?}");
     assert_eq!(server.join().unwrap(), 2);
     // A bad value is a usage error before anything connects.
     let run = fin_env(

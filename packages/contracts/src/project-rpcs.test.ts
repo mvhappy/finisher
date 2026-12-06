@@ -14,6 +14,15 @@ test("project_list_entry: the fields, with name and dir optional", () => {
   expect(() => decode({ projects: [{ projectId: "01q", open: false, lastOpenedAt: 1 }] })).toThrow();
 });
 
+test("payload_decodes_with_and_without_the_new_fields", () => {
+  const decode = Schema.decodeUnknownSync(ProjectListSuccess);
+  const old = { projectId: "01q", open: false, available: true, lastOpenedAt: 1 };
+  const [withThem, without] = decode({ projects: [{ ...old, poster: "/media/cap/t/f.webp", duration: "1001/30" }, old] }).projects;
+  expect([withThem?.poster, withThem?.duration]).toEqual(["/media/cap/t/f.webp", "1001/30"]);
+  expect(without).toEqual(old);
+  expect(() => decode({ projects: [{ ...old, duration: 12 }] })).toThrow();
+});
+
 test("project_open_payload: by folder or by project id", () => {
   const decode = Schema.decodeUnknownSync(ProjectOpenPayload);
   expect(decode({ dir: "/p" }).dir).toBe("/p");

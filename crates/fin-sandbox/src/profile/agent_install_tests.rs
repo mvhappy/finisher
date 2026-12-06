@@ -6,6 +6,11 @@
 use super::*;
 use std::path::Path;
 
+/// A root absolute on this host: the refusals below are checked on every host.
+pub(super) fn root() -> PathBuf {
+    PathBuf::from(if cfg!(windows) { "C:\\r" } else { "/r" })
+}
+
 pub(super) fn input(root: &Path) -> AgentInput {
     let project = root.join("p");
     let data = root.join("data");
@@ -39,9 +44,10 @@ pub(super) fn standalone(home: &Path) -> PathBuf {
     )
 }
 
+#[cfg(unix)] // a macOS or Linux policy's device rules (`/dev/null`) are not absolute on Windows
 #[test]
 fn a_standalone_codex_in_the_denied_codex_home_is_granted_as_one_file() {
-    let root = PathBuf::from("/r");
+    let root = root();
     let home = root.join("home");
     let bin = standalone(&home);
     for os in [Os::Macos, Os::Linux] {
@@ -82,7 +88,7 @@ fn a_standalone_codex_in_the_denied_codex_home_is_granted_as_one_file() {
 
 #[test]
 fn only_a_file_inside_the_harnesss_own_home_is_a_hole() {
-    let root = PathBuf::from("/r");
+    let root = root();
     let home = root.join("home");
     let mut i = input(&root);
     // Another harness's install in `~/.codex`, Codex's in another denied path, the home itself,
@@ -139,7 +145,7 @@ fn windows_grants_no_file_inside_a_denied_home() {
 fn only_the_launched_program_is_a_hole() {
     // The hole is the spawn's own executable (`program`, which the launcher holds `argv[0]` to),
     // never another entry of the home: `auth.json` supplied as a toolchain is refused.
-    let root = PathBuf::from("/r");
+    let root = root();
     let home = root.join("home");
     let bin = standalone(&home);
     let auth = under(&home, ".codex/auth.json");
@@ -150,7 +156,7 @@ fn only_the_launched_program_is_a_hole() {
             (vec![sibling.clone()], Some(bin.clone())),
             (vec![bin.clone(), auth.clone()], Some(bin.clone())),
             (vec![bin.clone()], None),
-            (vec![bin.clone()], Some(root.join("usr/bin/codex"))),
+            (vec![bin.clone()], Some(under(&root, "usr/bin/codex"))),
         ] {
             let mut i = input(&root);
             i.toolchains = toolchains.clone();
@@ -281,7 +287,7 @@ fn a_dangling_codex_home_is_denied_at_its_missing_target() {
 fn a_secret_file_naming_the_codex_home_is_never_crossed() {
     // A deny entry of another kind (`secretFiles`) at the CLI home's own path: the path is not
     // the harness's alone, so neither the program's hole nor the home's lift crosses it.
-    let root = PathBuf::from("/r");
+    let root = root();
     let home = root.join("home");
     let bin = standalone(&home);
     for os in [Os::Macos, Os::Linux] {
@@ -344,7 +350,7 @@ fn the_deny_list_refuses_a_path_this_host_cannot_name() {
         "C:\\keys\\age.txt"
     };
     for bad in ["keys/age.txt", foreign] {
-        let mut i = input(&PathBuf::from(if cfg!(windows) { "C:\\r" } else { "/r" }));
+        let mut i = input(&root());
         i.secret_files = vec![PathBuf::from(bad)];
         let e = agent_deny_read(os, &i).unwrap_err().to_string();
         assert!(e.contains(bad), "{bad}: {e}");

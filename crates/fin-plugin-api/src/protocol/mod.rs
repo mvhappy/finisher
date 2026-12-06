@@ -47,6 +47,7 @@ pub mod hook;
 pub mod rights;
 pub mod rpc;
 pub mod ui;
+pub mod ui_act;
 pub mod ui_calls;
 
 pub use analyze::{
@@ -86,6 +87,13 @@ pub use rpc::{
 pub use ui::{
     PluginUiRenderRequest, PluginUiRenderResult, UI_KIND, UI_KIND_VERSION, UI_RENDER_GAP_MS,
     UI_RENDER_TIMEOUT_S, UiRender, UiRenderOut, render_context,
+};
+pub use ui_act::{
+    ACTION_RENDERS_KEPT, CONFIRM_TOKEN_TTL_MS, ClientContext, ClientSelected, ClientSelectedKind,
+    ClientVisible, MAX_ACTIONS_PER_RENDER, PluginUiActRequest, PluginUiActions,
+    PluginUiActionsRequest, PluginUiCard, PluginUiCardRequest, PluginUiConfirmRequest,
+    PluginUiEditList, PluginUiEditListRequest, PluginUiEditSetRequest, UiActionRef,
+    UiConfirmInstance, UiConfirmRef, UiEditRecord,
 };
 pub use ui_calls::{
     PluginUiRevealRequest, PluginUiStreamItem, PluginUiSubscribeRequest, RevealArg, RevealArgs,
