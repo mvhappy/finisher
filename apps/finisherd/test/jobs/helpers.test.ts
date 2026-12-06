@@ -74,7 +74,7 @@ describe("helpers", () => {
 
   test("a_helper_reads_the_files_its_spec_makes_read_only", async (ctx) => {
     // Confined only: unconfined, the spawner refuses a helper granted a ring (the next test),
-    // as on Windows until its worker row is ready (#870).
+    // as on Windows until its worker row is ready (#189).
     const reqs: JobSpawnRequest[] = [];
     const sent: Array<{ proc: number; msg: HostMsg }> = [];
     const t = await ringHelper(reqs, sent);
