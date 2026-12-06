@@ -177,8 +177,9 @@ fn other_user_cannot_open() {
         rx.recv_timeout(Duration::from_millis(300)).is_err(),
         "no connection was accepted"
     );
-    // The listener is still there for the user.
-    open(&n, CLIENT_ACCESS).expect("the user connects");
+    // The listener is still there for the user. The client is kept until it is reported: one
+    // that leaves before the loop issues its accept is never reported (`ERROR_NO_DATA`).
+    let _user = open(&n, CLIENT_ACCESS).expect("the user connects");
     connected(&rx);
     core.shutdown();
 }
@@ -320,7 +321,10 @@ fn max_connections_caps_instances() {
     assert_eq!(busy.raw_os_error(), Some(231), "ERROR_PIPE_BUSY: {busy}");
     core.close(a_id);
     drop(a);
-    open_waiting(&n, Duration::from_secs(5)).expect("an instance is free again");
+    // Kept open until reported: the loop makes the instance before it issues the accept, and a
+    // client that connects in between and leaves at once is never reported (`ERROR_NO_DATA`), so
+    // a dropped one timed out here when the loop thread was preempted in that gap.
+    let _c = open_waiting(&n, Duration::from_secs(5)).expect("an instance is free again");
     connected(&rx);
     core.shutdown();
 }
