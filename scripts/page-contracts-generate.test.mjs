@@ -62,8 +62,8 @@ test("what the page sends keeps undefined where JSON leaves the key out: an opti
 });
 
 test("a payload's required member that takes anything is anything but undefined, which JSON would leave out; elsewhere it stays unknown", () => {
-  const schema = S.Struct({ v: S.Unknown, o: S.optionalKey(S.Unknown), l: S.Array(S.Unknown), r: S.Record(S.String, S.Unknown), u: S.Union([S.String, S.Unknown]) });
-  const sent = lines("{", "  readonly v: {} | null;", "  readonly o?: unknown;", "  readonly l: ReadonlyArray<unknown>;", "  readonly r: {", "    readonly [key: string]: unknown;", "  };", "  readonly u: string | {} | null;", "}");
+  const schema = S.Struct({ v: S.Unknown, a: S.Any, o: S.optionalKey(S.Unknown), l: S.Array(S.Unknown), r: S.Record(S.String, S.Unknown), u: S.Union([S.String, S.Unknown]) });
+  const sent = lines("{", "  readonly v: {} | null;", "  readonly a: {} | null;", "  readonly o?: unknown;", "  readonly l: ReadonlyArray<unknown>;", "  readonly r: {", "    readonly [key: string]: unknown;", "  };", "  readonly u: string | {} | null;", "}");
   assert.equal(typeOf(schema, "fixture.rpc payload", { sent: true }), sent);
   assert.equal(typeOf(S.Struct({ v: S.Unknown })), lines("{", "  readonly v: unknown;", "}"));
   assert.equal(typeOf(strictStruct({ v: S.Unknown }), "fixture.rpc payload", { sent: true }), lines("{", "  readonly v: {} | null;", "}"));

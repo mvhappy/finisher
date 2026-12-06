@@ -12,8 +12,9 @@
 // `undefined`, also in an optional member, whose key may be absent as well. What the page sends
 // (a payload, `sent`) keeps `undefined` where JSON leaves the key out and the server accepts it
 // absent: an optional member and a record's value. Anywhere else a payload says `null` too.
-// A payload's required member that takes anything (`Schema.Unknown`) is written `{} | null`,
-// anything but `undefined`: JSON would leave the key out and the server refuses it missing.
+// A payload's required member that takes anything (`Schema.Unknown`, `Schema.Any`) is written
+// `{} | null`, anything but `undefined`: JSON would leave the key out and the server refuses it
+// missing.
 //
 // A number is written `number`. The codec sends a number no check holds finite as
 // `"NaN" | "Infinity" | "-Infinity"` when it is not; that is the server contract's to close (#1246).
@@ -190,7 +191,7 @@ function emit(ast, where, options, absent = false, tight = false, required = fal
       return anything;
     case "Any": {
       const typed = keptTyped(ast);
-      if (typed === undefined) return "unknown";
+      if (typed === undefined) return anything;
       options.found?.add("kept");
       return emit(typed.ast, where, { ...options, kept: true }, absent, tight);
     }
