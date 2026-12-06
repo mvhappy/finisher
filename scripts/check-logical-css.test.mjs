@@ -337,6 +337,33 @@ test("a comma inside quotes does not split a selector: the rule's one selector c
   assert.deepEqual(css('[dir="rtl"] [data-x="a,b"] { left: 0; }\n[dir="rtl"] [data-y=\'c,d\'] { right: 0; }'), []);
 });
 
+test("an escaped quote outside quotes opens none: the selector after it is still cut from the list, and read", () => {
+  const text = [String.raw`[dir=rtl] .it\'s, .c { left: 0; }`, String.raw`[dir=rtl] .a\"b, .d { right: 0; }`].join("\n");
+  assert.deepEqual(css(text), ["1: left -> inset-inline-start", "2: right -> inset-inline-end"]);
+});
+
+test("an escaped quote before a parenthesised list opens none either: a direction inside the list is not the selector's", () => {
+  assert.deepEqual(css(String.raw`.it\'s :is([dir=rtl] .a, .b) { left: 0; }`), ["1: left -> inset-inline-start"]);
+});
+
+test("an escaped comma cuts no selector and makes no list: the one selector carries its direction", () => {
+  const text = [String.raw`[dir=rtl] .a\,b { left: 0; }`, String.raw`:is([dir=rtl] .c\,d) { right: 0; }`].join("\n");
+  assert.deepEqual(css(text), []);
+});
+
+test("an escaped quote inside quotes does not end them: the comma after it is quoted still, and splits no selector", () => {
+  assert.deepEqual(css(String.raw`[dir="rtl"] [data-x="a\",\"b"] { left: 0; }`), []);
+});
+
+test("a comma inside quotes makes no list of a parenthesised selector: its direction is the selector's", () => {
+  assert.deepEqual(css(':is([dir="rtl"] [data-x="a,b"]) { left: 0; }'), []);
+});
+
+// The escaped quote outside the quotes ends what a wrong reading of the one inside would have left open.
+test("an escaped quote inside quotes in parentheses does not end them: the comma after it makes no list", () => {
+  assert.deepEqual(css(String.raw`:is([dir="rtl"] [data-x="a\",b"] .c\"d) { left: 0; }`), []);
+});
+
 test("tripwire: every named spacing value of the design system's tokens is one the gate reads after a physical utility", () => {
   // A token `--spacing-gutter` makes `ml-gutter` a utility, and the gate reads only the values it knows.
   const tokens = readFileSync(new URL("../packages/ui/src/styles/tokens.css", import.meta.url), "utf8");
@@ -392,15 +419,17 @@ test("a physical side in a style is refused, and the closing line names both way
   assert.deepEqual(out, ['apps/client/src/overlay.tsx:1: LOGICAL_CSS: "left" is physical: write "insetInlineStart"', ...CLOSING]);
 });
 
-test("a constant refused for the call it is given to says which: the finding names the call and its line, the nearest one", () => {
+test("a constant refused for the call it is given to says which: the finding names the call (a call, where its callee is no dotted name) and its line, the nearest one", () => {
   const out = violations(
     fixtureRoot({
       "apps/client/src/overlay.tsx": "const box = { left: 0 };\nexport const A = () => <i style={toStyle(box)} />;\n",
+      "apps/client/src/pick.tsx": "const box = { left: 0 };\nexport const C = () => <i style={styles[0](box)} />;\n",
       "apps/client/src/rows.tsx": "const options = { right: 8 };\nconst rows = lib.useRows(options);\nexport const B = () => <i style={rowStyle(rows)} />;\n",
     }),
   );
-  assert.deepEqual(out.slice(0, 2), [
+  assert.deepEqual(out.slice(0, 3), [
     'apps/client/src/overlay.tsx:1: LOGICAL_CSS: "left" is physical: write "insetInlineStart" (a style because line 2 gives it to toStyle(...))',
+    'apps/client/src/pick.tsx:1: LOGICAL_CSS: "left" is physical: write "insetInlineStart" (a style because line 2 gives it to a call)',
     'apps/client/src/rows.tsx:1: LOGICAL_CSS: "right" is physical: write "insetInlineEnd" (a style because line 2 gives it to lib.useRows(...))',
   ]);
 });

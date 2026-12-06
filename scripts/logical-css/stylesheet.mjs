@@ -5,7 +5,7 @@
 // every selector of the rule's list carries one, or the rule is read. The list is cut at its
 // commas outside parentheses and quotes, and a direction inside a parenthesised list with a comma
 // (`:is(a, b)`, `:where()`, `:not()`) is not one the selector carries: it holds for one of that
-// list only.
+// list only. An escaped character (`.it\'s`, `.a\,b`) is neither a quote nor a comma.
 import { logicalProperty, logicalShorthand, logicalTransition, logicalValue, pieces } from "./properties.mjs";
 import { utilitiesIn } from "./utilities.mjs";
 
@@ -36,9 +36,9 @@ function outsideLists(selector) {
   let quote = "";
   for (let i = 0; i < selector.length; i++) {
     const c = selector[i];
-    if (quote !== "") {
-      if (c === "\\") i++;
-      else if (c === quote) quote = "";
+    if (c === "\\") i++;
+    else if (quote !== "") {
+      if (c === quote) quote = "";
     } else if (c === '"' || c === "'") quote = c;
     else if (c === "(") open.push({ at: i, list: false });
     else if (c === "," && open.length > 0) open.at(-1).list = true;

@@ -30,7 +30,11 @@ export function logicalValue(property, value) {
   return null;
 }
 
-/** A value cut at the spaces (or at `separator`) outside its parentheses and its quotes. */
+/**
+ * A value cut at the spaces (or at `separator`) outside its parentheses and its quotes. A
+ * backslash takes the next character with it, in quotes and outside them: an escaped quote opens
+ * and ends none, an escaped separator cuts nothing.
+ */
 export function pieces(value, separator = /\s/) {
   const out = [];
   let depth = 0;
@@ -38,11 +42,14 @@ export function pieces(value, separator = /\s/) {
   let piece = "";
   for (let i = 0; i < value.length; i++) {
     const c = value[i];
+    if (c === "\\") {
+      piece += value.slice(i, i + 2);
+      i++;
+      continue;
+    }
     if (quote !== "") {
-      // An escaped character, a quote too, is taken with its backslash.
-      if (c === "\\" && i + 1 < value.length) piece += value[i++];
-      else if (c === quote) quote = "";
-      piece += value[i];
+      if (c === quote) quote = "";
+      piece += c;
       continue;
     }
     if (c === '"' || c === "'") quote = c;
