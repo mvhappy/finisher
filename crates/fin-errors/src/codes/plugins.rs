@@ -22,12 +22,15 @@ mod manifest;
 mod ui;
 #[path = "plugins/workers.rs"]
 mod workers;
+#[path = "plugins/workflows.rs"]
+mod workflows;
 
 pub use files::*;
 pub use lifecycle::*;
 pub use manifest::*;
 pub use ui::*;
 pub use workers::*;
+pub use workflows::*;
 
 const F: &str = "plugins";
 
@@ -65,6 +68,12 @@ pub const CODES: &[Entry] = &[
     // accept, or over the input limit.
     Entry::typed::<FileTypeRefused>(F, Validation),
     Entry::typed::<FileInputTooLarge>(F, Validation),
+    // Workflows (8L Task 11, fc §3.9, §9): unknown workflow, step failure, trigger not enabled
+    // or unable to run, and status warning for pinned content drift.
+    Entry::typed::<WorkflowUnknown>(F, Validation),
+    Entry::typed::<WorkflowStepFailed>(F, Conflict),
+    Entry::typed::<WorkflowNotEnabled>(F, Unavailable),
+    Entry::typed::<WorkflowChanged>(F, Unavailable),
     // Packages and manifests (8A Tasks 2–3): a manifest or package that breaks the rules
     // (`details.path`, `details.reason`), a contribution this host does not consume, an unsafe
     // or oversized package, a host API, platform or Node version it does not fit.

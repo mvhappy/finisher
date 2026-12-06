@@ -18,6 +18,7 @@ use super::id::PluginId;
 use super::media::{CodecBackendContribution, MediaContributions};
 use super::slots::SlotContribution;
 use super::ui::UiContributions;
+use super::workflows::{CommandOutput, WorkflowContribution};
 use crate::contribution::ContributionKind;
 use crate::protocol::{HookEvent, HookOnTimeout};
 use crate::schema_subset::SchemaSubset;
@@ -168,6 +169,15 @@ pub struct CommandContribution {
     )]
     #[schemars(with = "CommandInput")]
     pub input: Option<CommandInput>,
+    /// Typed id outputs read from `data` by JSON pointer for workflow steps (fc §3.9, plan 8L
+    /// Decision 10). Host feature `field:commands[].outputs`.
+    #[serde(
+        default,
+        deserialize_with = "super::ui::not_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Vec<CommandOutput>")]
+    pub outputs: Option<Vec<CommandOutput>>,
 }
 
 impl CommandContribution {
@@ -270,6 +280,9 @@ pub struct Contributes {
     /// The plugin's own slots (fc §3.7, plan 8H Task 11): `Some` whenever the key is present, as
     /// `hooks`; refused until the host announces `kind:slots` (8H Task 13).
     pub slots: Option<Vec<SlotContribution>>,
+    /// Declarative workflows (fc §3.9, plan 8L Task 11): `Some` whenever the key is present;
+    /// refused until the host announces `kind:workflows` (8L Task 14).
+    pub workflows: Option<Vec<WorkflowContribution>>,
     /// Codec backends (pl §10.1, plan 8H Task 27): `Some` whenever the key is present, as
     /// `hooks`; refused until the host announces `kind:codecBackends` (8H Task 31).
     pub codec_backends: Option<Vec<CodecBackendContribution>>,
@@ -337,6 +350,9 @@ impl Contributes {
         if self.slots.is_some() {
             v.push(ContributionKind::Slots);
         }
+        if self.workflows.is_some() {
+            v.push(ContributionKind::Workflows);
+        }
         if self.codec_backends.is_some() {
             v.push(ContributionKind::CodecBackends);
         }
@@ -399,6 +415,9 @@ impl Serialize for Contributes {
         if let Some(x) = &self.slots {
             m.serialize_entry(ContributionKind::Slots.key(), x)?;
         }
+        if let Some(x) = &self.workflows {
+            m.serialize_entry(ContributionKind::Workflows.key(), x)?;
+        }
         if let Some(x) = &self.codec_backends {
             m.serialize_entry(ContributionKind::CodecBackends.key(), x)?;
         }
@@ -430,6 +449,7 @@ impl<'de> Deserialize<'de> for Contributes {
                 "settings" => c.settings = Some(typed(&key, value)?),
                 "fileCommands" => c.file_commands = Some(typed(&key, value)?),
                 "slots" => c.slots = Some(typed(&key, value)?),
+                "workflows" => c.workflows = Some(typed(&key, value)?),
                 "codecBackends" => c.codec_backends = Some(typed(&key, value)?),
                 "profiles" => c.profiles = Some(typed(&key, value)?),
                 "suggestions" => c.suggestions = Some(typed(&key, value)?),

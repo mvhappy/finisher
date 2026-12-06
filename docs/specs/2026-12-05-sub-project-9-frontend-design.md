@@ -99,7 +99,7 @@ These are technical and were settled by the author. The plan may revise one with
 |---|---|---|
 | X1 | Three packages and two apps: `packages/ui` (to be landed from the website branch), `packages/i18n`, `packages/client-core`; `apps/client` and `apps/desktop`. | The website and the editor share `ui`; `client-core` has no React in it, so the companion layout, tests and a later mobile client reuse the stores. |
 | X2 | Vite builds the client; TanStack Router and Virtual; no global state library. | Arch §17 names the stack; the bundler is this sub-project's to choose. |
-| X3 | Messages are ICU, formatted at run time through one formatter for first-party and plugin catalogues; first-party keys are a generated type. The client's catalogue holds a message and a fix for every error code and reason, and a gate fails when the contracts' error list has a code the catalogue lacks. | Plugin catalogues and error codes arrive as data, so a compile-only library cannot serve them, and the server's own `fix` strings are English text the client may not show (arch §17.1). The library (Lingui's core is the candidate) is chosen by the plan's first task against the licence and age gates. This amends arch §17.1's "tree-shakable message functions" (§17). |
+| X3 | Messages are ICU, formatted at run time through one formatter for first-party and plugin catalogues; first-party keys are a generated type. The client's catalogue holds a message and a fix for every error code and reason, and a gate fails when the contracts' error list has a code the catalogue lacks. | Plugin catalogues and error codes arrive as data, so a compile-only library cannot serve them, and the server's own `fix` strings are English text the client may not show (arch §17.1). The library is `intl-messageformat` (BSD-3-Clause), measured against Lingui's core: both format plurals, select and nested arguments, load a catalogue they have never seen and use no `eval`, at 10.1 kB against 9.3 kB gzipped. It won on three counts: it installs 4 packages where Lingui's run-time path installs 34 (its core depends on its Babel macro plugin); a broken or incomplete message throws, so the formatter falls to the next language, where Lingui prints the raw message or drops the value; and its parser's typed tree serves the generated key types, the argument gate and the pseudo-locales. This amends arch §17.1's "tree-shakable message functions" (§17). |
 | X4 | Docking uses one MIT docking library under a zone model of our own; a secondary window is a child window of the same renderer. | One React tree, one store and one connection per project, wherever a pane sits. The candidate is `dockview`; the plan confirms it. |
 | X5 | The desktop app is built with `electron-builder`. Updates use `electron-updater`'s logic over a transport the main process owns, on Node's HTTP stack. | One tool covers the DMG now and the Windows and Linux packages later. Chromium's resolver refuses every name but loopback (fc §5.8), and the updater's own default transport is Chromium's, so it must be replaced, and a test holds that. |
 | X6 | **Each window has a front**: a loopback HTTP listener in the main process that serves the bundled client and forwards `/rpc` and media to that window's server, local or remote (§8.2). | The page, its socket and its media are then one origin, which the server's origin and resource policies and the preview engine's isolation need. The page only ever talks to loopback. Server verification happens in one place, and SSH forwarding is the same mechanism. |
@@ -651,7 +651,17 @@ checks that it appears in the language setting and renders, with no other change
 - **Choosing the language.** The interface language is a person's setting (Settings, Appearance), "follow the
   system" by default, resolved through a fallback chain (`pt-BR` to `pt` to `en`). The picker lists exactly the
   locales that have a catalogue, so it shows English alone at launch. A catalogue loads on demand; switching
-  needs no restart. It is separate from a project's content language (O19).
+  needs no restart. It is separate from a project's content language (O19). Catalogues are found by language,
+  script and region subtags, and the chain never crosses scripts: `zh-TW` reads `zh-Hant` and then English, never
+  a Simplified `zh`. CLDR's regional parents are not followed in v1, so `es-MX` does not read an `es-419`
+  catalogue.
+- **A missing or broken message.** A message that is missing from the shown language, or that cannot be
+  formatted, falls to the next language of the chain, for that key only. A raw key is never shown; where no
+  language has the message, nothing is shown. A fallback to another language is silent, since it is how a
+  partial translation works: a key a translation lacks is reported nowhere while running and by no gate today
+  (`check-i18n` reads a translation for unknown keys, syntax and arguments, not for the keys it lacks), and is
+  found as source-language text when that language is shown. Reported once to diagnostics are a key that no
+  language of the chain has, a message that is not ICU and one that cannot be formatted.
 - **Formatting.** Numbers, dates, durations, relative times, file sizes, lists and sorting go through `Intl`
   with the active locale. Timecode is locale-independent. No string is built by joining pieces.
 - **Layout.** Logical CSS properties everywhere and the document's direction set from the locale, so a

@@ -156,6 +156,17 @@ pub(crate) fn resolve_program(
 /// Reads and validates `dir`'s manifest and resolves its program. `exec` replaces a native
 /// plugin's executable for this platform; `node` is the Node a `node` plugin runs on.
 pub fn load(dir: &Path, exec: Option<&Path>, node: Option<&Path>) -> Result<Plugin, HarnessError> {
+    load_with(dir, exec, node, &[])
+}
+
+/// [`load`] as a host that also has the features `extra` (a profile that tests a kind before
+/// the host advertises it: `codec` and `kind:codecBackends`, which Task 31 advertises).
+pub fn load_with(
+    dir: &Path,
+    exec: Option<&Path>,
+    node: Option<&Path>,
+    extra: &[&str],
+) -> Result<Plugin, HarnessError> {
     let dir = absolute(dir)?;
     let path = dir.join(fin_plugin_api::MANIFEST_FILE);
     let bytes = std::fs::read(&path).map_err(|e| {
@@ -165,7 +176,7 @@ pub fn load(dir: &Path, exec: Option<&Path>, node: Option<&Path>) -> Result<Plug
     })?;
     let ctx = ValidateCtx {
         host_api: host_api(),
-        features: fin_plugin_api::host_features(),
+        features: features(extra)?,
         platform: None,
         source: fin_plugin_api::provenance::publishable(),
         node: None,
@@ -192,6 +203,19 @@ pub fn load(dir: &Path, exec: Option<&Path>, node: Option<&Path>) -> Result<Plug
         dir,
         program,
     })
+}
+
+/// The host's features and `extra`.
+fn features(
+    extra: &[&str],
+) -> Result<std::collections::BTreeSet<fin_plugin_api::FeatureId>, HarnessError> {
+    let mut all = fin_plugin_api::host_features();
+    for f in extra {
+        let id = fin_plugin_api::FeatureId::parse(f)
+            .map_err(|e| HarnessError::new("INTERNAL", format!("feature {f:?}: {e}")))?;
+        all.insert(id);
+    }
+    Ok(all)
 }
 
 fn native(

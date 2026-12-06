@@ -24,6 +24,7 @@
 //   for once its proxy was submitted or found, or it failed for good; a transient failure is
 //   tried again at the next open or commit.
 import { type FinError, type JobOwner, type JobView, type WireKeys, itemResultToWire } from "@finisher/contracts";
+import { BUDGETS } from "@finisher/contracts/budgets";
 import type { EntryMeta, ProxyParams, ProxyResult, ProxyStatus, ProxyTierStatus } from "@finisher/core-types";
 import { type MediaCache, mediaProxyPlan } from "@finisher/fin-node";
 import { mediaProbeWorker, workerBackedProbe } from "./probe-worker.ts";
@@ -44,8 +45,8 @@ import { hostOf, type SourceTables, sourceTables } from "./table-memory.ts";
 /** The stored `ProxyResult` as the answer names its keys (#571 item 18; contracts' `itemResultToWire`). */
 type ProxyResultWire = WireKeys<ProxyResult, { readonly decoder: "decoderName"; readonly size: "dimensions" }>;
 
-/** How long `media.proxy` waits for its job. */
-export const PROXY_WAIT_MS = 10 * 60_000;
+/** How long `media.proxy` waits for its job (and `media.thumbs` and `media.frames`): the budget table's `serverLongWaitMs.proxy`. */
+export const PROXY_WAIT_MS = BUDGETS.serverLongWaitMs.proxy;
 /** The owner of the proxies the server makes on its own (first use). */
 export const MEDIA_SYSTEM_OWNER: JobOwner = { kind: "system", id: "media" };
 

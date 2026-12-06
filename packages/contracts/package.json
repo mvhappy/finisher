@@ -16,6 +16,12 @@
     "./customise-keys": "./src/generated/customise-keys.ts",
     "./ui-tables": "./src/generated/ui-tables.ts",
     "./panel": "./src/panel/index.ts",
+    "./page": "./src/page/index.ts",
+    "./page/ui-expr": "./src/page/ui-expr.ts",
+    "./page/ui-keys": "./src/page/ui-keys.ts",
+    "./page/ui-tables": "./src/page/ui-tables.ts",
+    "./page/customise-keys": "./src/page/customise-keys.ts",
+    "./page/panel": "./src/page/panel.ts",
     "./errors.json": "./errors.json"
   },
   "engines": {

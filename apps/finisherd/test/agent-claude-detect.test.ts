@@ -46,6 +46,7 @@ import { provider } from "../src/secrets/console.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
 import { gitBashEnv } from "./support/git-bash-stub.ts";
 import { debugBin } from "./support/debug-bin.ts";
+import { ABSENT_HOME } from "./support/absent-home.ts";
 
 // Every path finisherd's own code hands `node:fs` (first two arguments), for the store spy.
 const spy = vi.hoisted(() => {
@@ -109,7 +110,7 @@ const cliHome = () => join(tmp, "claude-home");
 const parent = () =>
   WIN
     ? { Path: process.env.Path ?? process.env.PATH ?? "", SystemRoot: process.env.SystemRoot ?? "C:\\Windows", CLAUDE_CONFIG_DIR: cliHome() }
-    : { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: "/home/u", LANG: "C.UTF-8", CLAUDE_CONFIG_DIR: cliHome() };
+    : { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: ABSENT_HOME, LANG: "C.UTF-8", CLAUDE_CONFIG_DIR: cliHome() };
 
 function sandboxDeps(): SessionSandboxDeps {
   const data = join(tmp, "data");
@@ -216,19 +217,18 @@ describe("detection", () => {
     expect(e).toMatchObject({ code: "PROVIDER_PROTOCOL", details: { harness: "claudeCode", reason: "version" } });
     expect(await Effect.runPromise(claudeProviderInfo(deps(join(tmp, "garbled"))))).toMatchObject({ detected: true, problem: { code: "PROVIDER_PROTOCOL" } });
     if (WIN) return;
-    // A CLI that does not answer within the timeout is killed and is the same refusal.
+    // A CLI that does not answer within the timeout is killed and is the same refusal. It would
+    // sleep 10 min, far past the test's own timeout: an answer at all means detection did not wait
+    // it out (no wall-clock bound, which a loaded runner's speed decides), and its process is gone.
     const slow = join(tmp, "slow");
     mkdirSync(slow);
-    writeFileSync(join(slow, "claude"), "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
-    // A first, untimed detection keeps the host's directory answers (the trust check's, kept
-    // across checks), so the timed one is the search, the spawn and the kill: well under the
-    // CLI's 30 s, however slowly a loaded macOS host answers `dsmemberutil`. A failed detection
-    // keeps nothing of the CLI, so the second one spawns it again.
-    expect(await failure(detectClaude(deps(slow, { timeoutMs: 300 })))).toMatchObject({ code: "PROVIDER_PROTOCOL", details: { reason: "timeout" } });
-    const started = Date.now();
-    const t = await failure(detectClaude(deps(slow, { timeoutMs: 300 })));
+    const pidFile = join(slow, "pid");
+    writeFileSync(join(slow, "claude"), `#!/bin/sh\necho $$ > '${pidFile}'\nexec sleep 600\n`, { mode: 0o755 });
+    const t = await failure(detectClaude(deps(slow, { timeoutMs: 2_000 })));
     expect(t).toMatchObject({ code: "PROVIDER_PROTOCOL", details: { reason: "timeout", step: "--version" } });
-    expect(Date.now() - started).toBeLessThan(10_000);
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    expect(pid).toBeGreaterThan(0);
+    expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
   });
 
   test.skipIf(NO_FAKE)("detect_runs_on_the_cli_home", async () => {

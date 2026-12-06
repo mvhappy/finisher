@@ -28,7 +28,8 @@ libc = "0.2.191"
 # The no-reparse-point walk (`CreateFileW(FILE_FLAG_OPEN_REPARSE_POINT)` per segment), handle
 # facts and the handle-based rename of `commit_output` (a relative one through
 # `NtSetInformationFile`, #489); whether the process is in an AppContainer (the job-directory
-# anchor, #870: `OpenProcessToken`).
+# anchor, #870: `OpenProcessToken`); the system directory that vouches for a learned drive
+# letter (#870: `GetSystemDirectoryW`).
 windows-sys = { version = "0.61", features = [
     "Wdk_Foundation",
     "Wdk_Storage_FileSystem",
@@ -37,6 +38,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
 ] }
 

@@ -12,6 +12,7 @@ import type { JobOwner, JobView } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { until } from "./support/jobs.ts";
+import { DIR_LINK, tryFileLink } from "./support/link-or-skip.ts";
 import { toFinError } from "../src/errors.ts";
 import { SHADER_CACHE_DIR, ShaderCache, type ShaderCacheOptions } from "../src/media/shader-cache.ts";
 import { macosBuild, METAL_ARCHIVE, type MetalRecorder } from "../src/media/shader-cache-metal.ts";
@@ -203,15 +204,17 @@ describe("the Metal archive", () => {
       } else if (damage === "linked") {
         const elsewhere = realpathSync(mkdtempSync(join(work, "gen-")));
         writeFileSync(join(elsewhere, METAL_ARCHIVE), ARCHIVE);
+        chmodSync(join(root, gen, METAL_ARCHIVE), 0o644);
         rmSync(join(root, gen), { recursive: true, force: true });
-        symlinkSync(elsewhere, join(root, gen));
+        symlinkSync(elsewhere, join(root, gen), DIR_LINK);
       } else {
         const elsewhere = join(realpathSync(mkdtempSync(join(work, "arc-"))), METAL_ARCHIVE);
         writeFileSync(elsewhere, ARCHIVE);
         const file = join(root, gen, METAL_ARCHIVE);
         chmodSync(file, 0o644);
         rmSync(file);
-        symlinkSync(elsewhere, file);
+        // Windows without the file symlink privilege: the other two damages still ran.
+        if (!tryFileLink(elsewhere, file)) continue;
       }
       const rec = recorder();
       const after = bound({ serverData: sd }, rec);

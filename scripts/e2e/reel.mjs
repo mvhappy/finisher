@@ -189,10 +189,12 @@ export async function run() {
     }, 15_000);
     assertEqual(cached.files.map((file) => [file.entry, file.cache.kind]), [["inter", "cached"], ["hebrew", "cached"]], "fonts status");
     assertEqual(["inter-bold.ttf", "hebrew.ttf"].map((n) => fonts.hitsOf(n)), [1, 1], "one download per font");
-    // The timeout names what is left: a status line in the log is cut at 160 characters, so a
-    // warning that stays (seen on Windows only, run 46880310612) was never named.
+    // Font warnings only (`FONT_*`, `FONTS_*`): a host's other standing warnings stay, such as
+    // Windows' `SANDBOX_DISABLED {reason: profileNotReady}` for the worker, hook and agent rows.
+    // The timeout names what is left: a status line in the log is cut at 160 characters.
     let left = [];
-    await poll("no font warnings", () => (left = f(["status"]).warnings).length === 0 || undefined, 10_000, () => `: ${JSON.stringify(left)}`);
+    const fontWarnings = () => f(["status"]).warnings.filter((w) => /^FONTS?_/.test(w.code));
+    await poll("no font warnings", () => (left = fontWarnings()).length === 0 || undefined, 10_000, () => `: ${JSON.stringify(left)}`);
     const online = frames(f);
     assertEngines(online.plans, "online");
     const onlineCaptions = captionsOf(online.plans);

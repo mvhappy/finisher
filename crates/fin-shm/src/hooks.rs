@@ -4,15 +4,46 @@
 //! its walk holds a given folder (Windows: to set a mount point in place on it while empty),
 //! force the `link` + `unlink` fallback of a no-replace commit, watch a copy's cancel checks,
 //! throttle copies or fail their writes, and fail the full sync of a file (`F_FULLFSYNC`, Apple)
-//! and count the plain `fsync` that replaces it, and act as in an AppContainer (Windows: the job-directory anchor, #870). Per thread, except the
-//! throttle and the write fault (process-wide: a napi commit runs on a libuv pool thread its test
-//! cannot reach). Without the feature every hook is inert.
+//! and count the plain `fsync` that replaces it, and act as in an AppContainer (Windows: the
+//! job-directory anchor, #870) and refuse final-path queries or the drive letters' device query
+//! (Windows, as on a hosted runner's container, #870). Per thread, except the throttle and the
+//! write fault (process-wide: a napi commit runs on a libuv pool thread its test cannot reach)
+//! and the final-path refusal `DENY_FINAL_PATH_ENV` sets for a whole process (a worker in a
+//! real container, which its test cannot reach otherwise). Without the feature every hook is
+//! inert.
+
+/// Which final-path queries (`GetFinalPathNameByHandleW`) a test refuses with
+/// `ERROR_ACCESS_DENIED` (Windows, #870).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+pub enum DenyFinalPath {
+    /// None.
+    #[default]
+    Nothing,
+    /// The normalised name with the DOS volume name, as GitHub's Windows runner first showed.
+    Normalized,
+    /// Every query that names the volume through the mount manager (the DOS and GUID volume
+    /// names), normalised or as opened, as the runner's container showed next.
+    DosVolume,
+    /// Every query but the NT volume name as opened, the fallback's last step.
+    AllButOpenedNt,
+    /// Every query.
+    All,
+}
+
+/// The environment variable that refuses final-path queries in a whole process when the
+/// feature is on: `normalized`, `dos` or `all` ([`DenyFinalPath`]); a test sets it for a
+/// worker it spawns into a real AppContainer.
+#[cfg(feature = "test-hooks")]
+pub const DENY_FINAL_PATH_ENV: &str = "FIN_SHM_TEST_DENY_FINAL_PATH";
 
 #[cfg(feature = "test-hooks")]
 mod imp {
     use std::cell::RefCell;
     use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
     use std::time::Duration;
+
+    use super::DenyFinalPath;
 
     #[derive(Default)]
     struct State {
@@ -27,6 +58,8 @@ mod imp {
         full_sync_fault: i32,
         plain_syncs: u64,
         contained: bool,
+        deny_final: DenyFinalPath,
+        deny_dos_device: bool,
         walk_start: Option<String>,
     }
 
@@ -83,6 +116,52 @@ mod imp {
     #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn pretends_contained() -> bool {
         STATE.with(|s| s.borrow().contained)
+    }
+
+    /// From now on, on this thread, a normalised final-path query (`GetFinalPathNameByHandleW`
+    /// with `FILE_NAME_NORMALIZED`) fails with `ERROR_ACCESS_DENIED`, as it did for a contained
+    /// worker on GitHub's Windows runner while the job directory itself opened (#870).
+    pub fn deny_normalized_final_path(on: bool) {
+        deny_final_path(if on {
+            DenyFinalPath::Normalized
+        } else {
+            DenyFinalPath::Nothing
+        });
+    }
+
+    /// From now on, on this thread, the final-path queries `which` names fail with
+    /// `ERROR_ACCESS_DENIED` (#870).
+    pub fn deny_final_path(which: DenyFinalPath) {
+        STATE.with(|s| s.borrow_mut().deny_final = which);
+    }
+
+    /// This thread's refusal, else the process's (`DENY_FINAL_PATH_ENV`).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn final_path_denial() -> DenyFinalPath {
+        static ENV: std::sync::OnceLock<DenyFinalPath> = std::sync::OnceLock::new();
+        let here = STATE.with(|s| s.borrow().deny_final);
+        if here != DenyFinalPath::Nothing {
+            return here;
+        }
+        *ENV.get_or_init(
+            || match std::env::var(super::DENY_FINAL_PATH_ENV).as_deref() {
+                Ok("normalized") => DenyFinalPath::Normalized,
+                Ok("dos") => DenyFinalPath::DosVolume,
+                Ok("all") => DenyFinalPath::All,
+                _ => DenyFinalPath::Nothing,
+            },
+        )
+    }
+
+    /// From now on, on this thread, the query of the drive letters' devices
+    /// (`QueryDosDeviceW`) fails with `ERROR_ACCESS_DENIED` (#870).
+    pub fn deny_dos_device_query(on: bool) {
+        STATE.with(|s| s.borrow_mut().deny_dos_device = on);
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn denies_dos_device_query() -> bool {
+        STATE.with(|s| s.borrow().deny_dos_device)
     }
 
     /// The first folder the last walk on this thread opened, lower-cased (Windows: the volume
@@ -253,6 +332,16 @@ mod imp {
 
     #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn walk_started(_at: &[u16]) {}
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn final_path_denial() -> super::DenyFinalPath {
+        super::DenyFinalPath::Nothing
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn denies_dos_device_query() -> bool {
+        false
+    }
 
     #[cfg_attr(not(target_vendor = "apple"), allow(dead_code))]
     pub(crate) fn full_sync_fault() -> Option<std::io::Error> {

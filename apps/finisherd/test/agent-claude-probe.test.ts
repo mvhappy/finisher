@@ -19,6 +19,7 @@ import { openHostSandbox, type SessionSandbox, type SessionSandboxDeps } from ".
 import type { SandboxStatus } from "../src/sandbox/status.ts";
 import { debugBin } from "./support/debug-bin.ts";
 import { lateChild } from "./support/late-child.ts";
+import { ABSENT_HOME } from "./support/absent-home.ts";
 
 const WIN = process.platform === "win32";
 const FAKE = debugBin("fake-claude");
@@ -46,7 +47,7 @@ afterEach(() => {
 });
 
 const NOT_READY = (): SandboxStatus => ({ ...sandboxStatus(), agent: { kind: "disabled", reason: "profileNotReady" } });
-const parent = WIN ? { Path: process.env.Path ?? process.env.PATH ?? "", SystemRoot: process.env.SystemRoot ?? "C:\\Windows" } : { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: "/home/u", LANG: "C.UTF-8" };
+const parent = WIN ? { Path: process.env.Path ?? process.env.PATH ?? "", SystemRoot: process.env.SystemRoot ?? "C:\\Windows" } : { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: ABSENT_HOME, LANG: "C.UTF-8" };
 const VERSION = "2.1.321";
 const UNSIGNED = {
   auth: { loggedIn: false },

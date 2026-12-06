@@ -323,6 +323,7 @@ test("the default rows: stage order, the exporters, gen-registries per stage", a
       "cargo run",
       "cargo run",
       "node scripts/check-registry.mjs",
+      "node packages/i18n/scripts/generate.mjs",
     ],
   );
   assert.deepEqual(ROWS.find((r) => r.name === "plugin handbook").outputs, ["docs/plugins/host-features.md"]);

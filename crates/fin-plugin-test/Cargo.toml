@@ -45,6 +45,18 @@ regex-automata = { version = "0.4.18", default-features = false, features = ["st
 # (Windows, assigned before it runs), so a hung or crashed plugin's descendants always end with it.
 fin-jobhost = { path = "../fin-jobhost" }
 
+# The `codec` profile's tests (tests/codec_profile.rs, plan 8H Task 29): the built-in decoders it
+# runs against in CI (`fin-codecs`, with SVT-AV1 making the AV1 fixtures, `testing`), the
+# containers they are demuxed from, the echo backend and the SDK's helper runtime it runs in
+# process, and libvpx's per-frame MD5 for the committed VP9 conformance vectors. Dev-only: the
+# harness itself links no codec (scripts/check-crate-deps.mjs keeps dev-dependencies free).
+[dev-dependencies]
+fin-codecs = { path = "../fin-codecs", features = ["testing"] }
+fin-container = { path = "../fin-container" }
+fin-codec-echo = { path = "fixtures/codec-echo" }
+fin-plugin-sdk = { path = "../fin-plugin-sdk", features = ["files"] }
+md-5 = "0.10"
+
 # The Windows descendant test keeps the grandchild's process handle to see that very process end.
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }

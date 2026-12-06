@@ -142,3 +142,5 @@ mod rpc_contract;
 mod server_setup;
 mod support;
 mod tagged;
+#[path = "workflow_step_rpcs.rs"]
+mod workflow_step_rpcs;
