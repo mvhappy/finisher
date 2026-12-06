@@ -66,7 +66,7 @@ shown, and a file not named after a language is left out.
 A fallback for a missing key is silent: it is how a partial translation works. A key a
 translation lacks is reported nowhere while running and by no gate today (`check-i18n` reads a
 translation for unknown keys, syntax and arguments, not for the keys it lacks); it is found as
-English text when that language is shown. Every other problem is reported once through
+source-language text when that language is shown. Every other problem is reported once through
 `onProblem(namespace, key, locale, reason)` (`ProblemReason` lists the reasons): a key that no
 language of the chain has (`missing`), a message that is not ICU, one that cannot be formatted, a
 bad entry or file. The namespace is null for first-party messages.
