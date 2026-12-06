@@ -132,6 +132,9 @@ jobs:
         # (media_look.rs, media_diag.rs) run on lavapipe or WARP and fail rather than skip.
         run: cargo test --release --no-fail-fast
         env:
+          # Windows only: fin-compositor's `all` binary runs one test at a time, as WARP crashes
+          # with several of its devices in use in one process (spec 6 §5.2, #823).
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER: node ${{ github.workspace }}/scripts/ci-test-runner.mjs
           # fin's online and contract tests must run against a live finisherd, never skip.
           FIN_REQUIRE_SERVER: "1"
           # The real-font tests read the warmed cache and fail rather than skip without it.
