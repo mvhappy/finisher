@@ -303,29 +303,48 @@ function sleeper(): number {
   children.push(p);
   return p.pid!;
 }
-const commandPids = (c: Crashed): number[] => (JSON.parse(readFileSync(c.fake.observed, "utf8")) as { commandPids?: number[] }[]).flatMap((p) => p.commandPids ?? []);
-const SLOW = { steps: [{ command: { command: "sleep 600", run: true, itemId: "c1" } }] };
+const commandPids = (c: Crashed): number[] =>
+  existsSync(c.fake.observed) ? (JSON.parse(readFileSync(c.fake.observed, "utf8")) as { commandPids?: number[] }[]).flatMap((p) => p.commandPids ?? []) : [];
+// `: > started` signals `claude-crash-child.ts` only once the command has actually started beside
+// the stored `toolCall`; `exec` keeps `sleep 600` on the recorded pid (`commandPids`), so cleanup
+// kills the sleeper directly on macOS too.
+const SLOW = { steps: [{ command: { command: ": > started && exec sleep 600", run: true, itemId: "c1" } }] };
+
+type PidRecord = { v: 1; processes: { instance: string; pid: number; start: string | null }[] };
+
+/** Waits for `fake-codex` to flush the spawned command's pid to `observed.json` and registers its cleanup. */
+async function waitOrphan(c: Crashed): Promise<{ readonly pid: number; readonly start: string | null }> {
+  const pid = await until(() => commandPids(c)[0]);
+  const start = processStart(pid);
+  ctx.cleanups.push(async () => {
+    if (alive(pid, start)) process.kill(pid, "SIGKILL");
+  });
+  return { pid, start };
+}
+
+/** Reads `provider.pid` (written synchronously before handshake) and waits for the app server to exit on stdin EOF. */
+async function waitAppServerExit(c: Crashed): Promise<{ readonly file: string; readonly rec: PidRecord }> {
+  const file = join(c.serverData, "agents", c.sessionId, PROVIDER_PID);
+  const rec = JSON.parse(readFileSync(file, "utf8")) as PidRecord;
+  expect(rec.processes).toHaveLength(1);
+  const app = rec.processes[0]!;
+  await until(() => (sessions(c.fake.observed)[0]?.exit !== undefined && !alive(app.pid, app.start) ? true : undefined));
+  return { file, rec };
+}
 
 describe("crash and resume", () => {
   withFake("orphan_killed_at_boot: the command Codex left running is gone after the boot; a recycled pid is left alone; the resume runs one process", async () => {
-    const c = await crashAt({ turns: [SLOW, say("continued")] }, "toolCall");
+    const c = await crashAt({ turns: [SLOW, say("continued")] }, "started");
     // The app server exits at stdin's end (Task 0, as the fake); the command it ran outlives it.
-    const [orphan] = commandPids(c);
-    expect(orphan).toBeGreaterThan(0);
-    const orphanStart = processStart(orphan!);
-    ctx.cleanups.push(async () => {
-      if (alive(orphan!, orphanStart)) process.kill(orphan!, "SIGKILL");
-    });
-    await new Promise((res) => setTimeout(res, 300));
-    expect(alive(orphan!, orphanStart)).toBe(true);
+    const orphan = await waitOrphan(c);
+    expect(orphan.pid).toBeGreaterThan(0);
+    const { file, rec } = await waitAppServerExit(c);
+    expect(alive(orphan.pid, orphan.start)).toBe(true);
     const recycled = sleeper();
-    const file = join(c.serverData, "agents", c.sessionId, PROVIDER_PID);
-    const rec = JSON.parse(readFileSync(file, "utf8")) as { v: 1; processes: { pid: number }[] };
-    expect(rec.processes).toHaveLength(1);
     writeFileSync(file, JSON.stringify({ ...rec, processes: [...rec.processes, { instance: "01OLD", pid: recycled, start: "linux:1" }] }));
     const r = await reboot(c);
     // Recovery and the marker sweep ran in the boot, before the server listened.
-    if (LINUX) expect(alive(orphan!, orphanStart)).toBe(false);
+    if (LINUX) expect(alive(orphan.pid, orphan.start)).toBe(false);
     expect(alive(recycled, processStart(recycled))).toBe(true);
     expect(lastEnd(join(c.serverData, "agents", c.sessionId))).toBe("unseen");
     expect(store().get(c.sessionId)!.status).toBe("interrupted");
@@ -337,7 +356,8 @@ describe("crash and resume", () => {
 
   withFake("server_killed_mid_command: the open command gets the synthetic result and the next turn's note; a request for it again is declined", async () => {
     const again = { steps: [{ command: { command: "sleep 600", itemId: "c1", needs: "write" } }, { say: "done" }] };
-    const c = await crashAt({ turns: [SLOW, again] }, "toolCall");
+    const c = await crashAt({ turns: [SLOW, again] }, "started");
+    await waitOrphan(c);
     const r = await reboot(c);
     const call = nodes(c.sessionId).find((n) => n.kind === "toolCall")!;
     expect(call.providerId).toBe("c1");
@@ -363,12 +383,9 @@ describe("crash and resume", () => {
     // thread restores it (the script's explicit total, as the rollout does) and adds 100/10.
     const first = { steps: [{ usage: { last: { inputTokens: 1000, outputTokens: 100 } } }, ...SLOW.steps] };
     const resumed = { steps: [{ usage: { last: { inputTokens: 100, outputTokens: 10 }, total: { inputTokens: 1100, outputTokens: 110 } } }] };
-    const c = await crashAt({ turns: [first, resumed] }, "toolCall");
-    const [orphan] = commandPids(c);
-    const orphanStart = orphan === undefined ? null : processStart(orphan);
-    ctx.cleanups.push(async () => {
-      if (orphan !== undefined && alive(orphan, orphanStart)) process.kill(orphan, "SIGKILL");
-    });
+    const c = await crashAt({ turns: [first, resumed] }, "started");
+    await waitOrphan(c);
+    await waitAppServerExit(c);
     const r = await reboot(c);
     expect(lastEnd(join(c.serverData, "agents", c.sessionId))).toBe("unseen");
     ok(await r.local.call("agent.session.resume", { sessionId: c.sessionId }));
