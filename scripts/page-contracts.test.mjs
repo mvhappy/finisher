@@ -107,3 +107,19 @@ test("every page export is a file of the page entry, and the drift gate and rege
   const gate = readFileSync(join(ROOT, "scripts/check-generated-types.mjs"), "utf8");
   for (const path of row.outputs) assert.ok(gate.includes(`"${path}"`), `check-generated-types.mjs holds ${path}`);
 });
+
+test("the page measures an inline value with the server's function: the bytes of the indented JSON", async () => {
+  const page = await import("../packages/contracts/src/page/index.ts");
+  const server = await import("../packages/contracts/src/customise.ts");
+  assert.equal(page.inlineValueBytes, server.inlineValueBytes);
+  assert.equal(page.inlineValueBytes({ a: "\u00e9" }), Buffer.byteLength('{\n  "a": "\u00e9"\n}'));
+});
+
+test("the page asks whose device a person's own is with the server's predicate", async () => {
+  const page = await import("../packages/contracts/src/page/index.ts");
+  const { isPersonsOwnDevice } = await import("../packages/contracts/src/principal-is.ts");
+  assert.equal(page.isPersonsOwnDevice, isPersonsOwnDevice);
+  const own = { kind: "device", human: true, subject: "owner" };
+  const asked = [own, { ...own, human: false }, { kind: "device", human: true }, { ...own, kind: "console" }];
+  assert.deepEqual(asked.map(page.isPersonsOwnDevice), [true, false, false, false]);
+});

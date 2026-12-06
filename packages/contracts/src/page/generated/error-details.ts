@@ -880,6 +880,11 @@ export interface ErrorDetails {
   CUSTOMISE_NOT_PROJECT_SETTABLE: {
     readonly key: string;
   };
+  CUSTOMISE_VALUE_TOO_LARGE: {
+    readonly key: string;
+    readonly max: number;
+    readonly size: number;
+  };
   DB_CORRUPT: {
     readonly asset?: string | null;
     readonly fix?: string | null;

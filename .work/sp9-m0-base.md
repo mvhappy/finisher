@@ -15,9 +15,6 @@ Reviewed; waiting to land.
 
 ## Open items
 
-- `CUSTOMISE_VALUE_TOO_LARGE` needs its line in `scripts/i18n-error-ledger.json`, and the page entry
-  exports the cap's measure (`inlineValueBytes`) and the own-device predicate, with a row each, once branch
-  sp9-t46-personal-keys is in the tree.
 - #1246: a number no check holds finite is typed `number` in the page types; the server contract closes it.
 - The first Tailwind build (Task 10) checks what `bg-clip-video`, `bg-clip-audio` and `bg-clip-caption`
   compile to (a background colour, or `background-clip`); `tailwindcss` is not installed here yet.
@@ -30,7 +27,9 @@ Reviewed; waiting to land.
 
 ## Last verification
 
-- After the merge of integration with the project list's poster and duration (`a2bcbec1f`): the gate and
-  page-contract script tests (`node --test`, seven files) 221 passed; `pnpm test:client` 20 files, 159 passed;
-  `node scripts/check-typecheck.mjs` exit 0; `pnpm regen` no drift; `check-i18n`, `check-logical-css` and
-  `check-client-imports` exit 0; `node scripts/gates.mjs --fast` all 39 passed.
+- After the merge of integration with Task 46 (`9603a29a1`) and its runner fix: the ledger line for
+  `CUSTOMISE_VALUE_TOO_LARGE` written, the page entry exports `inlineValueBytes` and `isPersonsOwnDevice`
+  (two rows, each red against a copy); page-contract, i18n and error-ledger script tests 175 passed;
+  `pnpm test:client` 159 passed; `packages/contracts` vitest 330 passed, 1 skipped; type check exit 0;
+  `pnpm regen` then the drift gate exit 0; `check-client-imports` exit 0; `node scripts/gates.mjs --fast`
+  all 39 passed.
