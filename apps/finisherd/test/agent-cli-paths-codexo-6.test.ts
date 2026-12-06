@@ -78,9 +78,13 @@ for (const mode of [false,true]) {
   // does not reach into it. Confined it is outside the CLI home's own scope, never listed.
   expect(cliHomeVerdict(r,ws,"Write",{file_path:ordinary})).toBe(mode?"home":false);
   // Grown by someone else (the user), not the agent: the unconfined check still fails closed.
-  for(let i=0;i<=SCAN_BUDGET;i++) writeFileSync(join(memory,`ordinary-${i}`), "");
-  const inflated=hostEnv();
-  // The guard's own part of this test's time (Windows PC run at d1d1919e: 14-18 s in all, non-elevated).
+  // Under a test budget (#1010's `scanBudget`, as codexo-7 does): `SCAN_BUDGET`'s fifty thousand
+  // files took past a minute to create on GitHub's Windows runner. The overflow is the same code path.
+  const budget=2000;
+  expect(SCAN_BUDGET).toBeGreaterThan(budget);
+  for(let i=0;i<=budget;i++) writeFileSync(join(memory,`ordinary-${i}`), "");
+  const inflated={...hostEnv(),scanBudget:budget};
+  // The guard's own part of this test's time.
   const started=performance.now();
   expect(cliHomeVerdict(r,ws,"Read",{file_path:ordinary},inflated)).toBe(mode?"incomplete":false);
   console.log(JSON.stringify({ mode, s2InflatedReadMs: performance.now()-started }));
