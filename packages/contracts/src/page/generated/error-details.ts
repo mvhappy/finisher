@@ -1755,6 +1755,7 @@ export interface ErrorDetails {
     readonly baseRev?: number | null;
     readonly between?: ReadonlyArray<string> | null;
     readonly branch?: string | null;
+    readonly canonical?: string | null;
     readonly codePoint?: number | null;
     readonly count?: number | null;
     readonly effect?: string | null;
