@@ -19,8 +19,11 @@ use fin_jobs::worker::CancelToken;
 use fin_jobs::{Attach, CancelReason, Dirs, FileGrant, FileMode, HostMsg, JobError, WorkerMsg};
 use fin_plugin_api::manifest::CodecChroma;
 use fin_plugin_api::protocol::codec::{
-    CodecStream, FrameFormat, FrameInfo, PacketInfo, TimeBase, reply_ring_name, request_ring_name,
+    CodecCaps, CodecOutput, CodecStream, FrameFormat, FrameInfo, PacketInfo, REPLY_SLOT,
+    REQUEST_SLOT, ReplyHeader, RequestHeader, TimeBase, decode_message, encode_header,
+    encode_message, message_bytes, reply_ring_name, request_ring_name,
 };
+use fin_shm::{RingReader, RingWriter, SlotState};
 use serde_json::{Map, Value, json};
 
 #[path = "../src/media/codec_plugin/mod.rs"]
@@ -717,4 +720,70 @@ fn a_broken_link_answers_before_an_ended_session() {
     helper_failed(&a.send(&[]).expect_err("broken"), "WORKER_CRASHED");
     helper_failed(&a.flush().expect_err("broken"), "WORKER_CRASHED");
     helper_failed(&a.receive(0).expect_err("broken"), "WORKER_CRASHED");
+}
+
+#[test]
+fn crash_after_reply_without_liveness_uses_stale_not_start_grace() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap().join("job");
+    std::fs::create_dir_all(root.join("out")).unwrap();
+    let (req_spec, rep_spec) = ring_specs(SLOT);
+    let req_path = grant(&root, &request_ring_name(HELPER), FileMode::Read).path;
+    let rep_path = grant(&root, &reply_ring_name(HELPER), FileMode::ReadWrite).path;
+    let req_cap = req_spec.file_bytes().unwrap();
+    let rep_cap = rep_spec.file_bytes().unwrap();
+    zero_file(&req_path, req_cap);
+    zero_file(&rep_path, rep_cap);
+
+    let cancel = CancelToken::new();
+    let opts = Options {
+        slot_bytes: SLOT,
+        request_timeout: Duration::from_secs(30),
+        start_grace: Duration::from_secs(10),
+        stale: Duration::from_millis(150),
+    };
+    let link = CodecPlugin::connect(&root, HELPER, opts, cancel).unwrap();
+
+    // A helper that answers `codec.open` without ever writing `ALIVE_SLOT`, then exits.
+    let fake = std::thread::spawn(move || {
+        let mut writer = RingWriter::open_sized(&rep_path, rep_spec, rep_cap).unwrap();
+        let mut reader = RingReader::open_untrusted(&req_path, req_cap).unwrap();
+        let mut buf = Vec::new();
+        // wall-clock: deadline on the test's own codec.open request arriving in the ring.
+        let until = Instant::now() + WAIT;
+        loop {
+            if matches!(
+                reader.read_slot(REQUEST_SLOT, &mut buf).unwrap(),
+                SlotState::Ready { .. }
+            ) {
+                break;
+            }
+            assert!(Instant::now() < until, "request never arrived");
+            // wall-clock: polls the ring between deadline checks.
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let (req, _) = decode_message::<RequestHeader>(&buf).unwrap();
+        let reply = ReplyHeader {
+            epoch: req.epoch,
+            id: req.id,
+            result: Some(CodecOutput::Opened {
+                session: 1,
+                caps: CodecCaps::default(),
+            }),
+            error: None,
+        };
+        let json = encode_header(&reply).unwrap();
+        let len = message_bytes(&json, 0);
+        writer
+            .write_slot_with(REPLY_SLOT, len, |out| encode_message(&json, &[], out))
+            .unwrap();
+    });
+
+    let mut dec = link.decoder(&stream(), &[], config(json!({}))).unwrap();
+    fake.join().unwrap();
+    let t = Instant::now();
+    let e = dec.send(&[packet(0)]).expect_err("the fake helper stopped");
+    // wall-clock: stale (150 ms) governs after a reply, not start_grace (10 s).
+    assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+    helper_failed(&e, "WORKER_CRASHED");
 }
