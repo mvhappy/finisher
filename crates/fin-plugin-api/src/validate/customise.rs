@@ -17,9 +17,9 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
-use super::{Invalid, ValidateCtx};
+use super::Invalid;
 use crate::content_ref::is_content_name;
-use crate::contribution::{ContributionKind, consumable};
+use crate::contribution::ContributionKind;
 use crate::customise::{PrecedenceClass, alias_kind, check_alias, check_value, kernel_key};
 use crate::manifest::{
     CustomiseNames, CustomiseValues, Manifest, PluginFilter, PluginId, SettingContribution,
@@ -86,8 +86,7 @@ fn token(s: &str) -> String {
     s.replace('~', "~0").replace('/', "~1")
 }
 
-pub(super) fn check(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
-    let eaten = consumable(&ctx.features);
+pub(super) fn check(m: &Manifest, eaten: &[ContributionKind], out: &mut Vec<Invalid>) {
     let c = &m.contributes;
     if let Some(list) = &c.settings
         && eaten.contains(&ContributionKind::Settings)

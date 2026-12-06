@@ -30,7 +30,7 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-use super::super::{Invalid, ValidateCtx};
+use super::super::{Invalid, SourceClass};
 use super::keymap_graph;
 use super::tree::{esc, when};
 use crate::content_ref::is_content_name;
@@ -45,14 +45,17 @@ use crate::provenance;
 
 const UI: &str = "/contributes/ui";
 
+/// Without a source ([`crate::validate::check_manifest`]) the reserved-chord rule, which is the
+/// source's, is skipped.
 pub(super) fn check(
     m: &Manifest,
-    ctx: &ValidateCtx,
+    source: Option<SourceClass>,
     out: &mut Vec<Invalid>,
 ) -> BTreeSet<(String, Option<String>)> {
     let mut seen_chords = BTreeSet::new();
     // Only the person's own bindings may rebind a reserved chord (fc §2.3, §5.5).
-    let person_bindings = provenance::binds_reserved_chords(&m.id, ctx.source);
+    let person_bindings =
+        source.is_none_or(|source| provenance::binds_reserved_chords(&m.id, source));
     let Some(ui) = &m.contributes.ui else {
         return seen_chords;
     };
