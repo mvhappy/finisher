@@ -4,7 +4,7 @@
 Approvals of kind `plugin` (plan 8G Decision 5, OD3): server-written subject with cost, quota-counted, never rememberable (`remember: false` by type, OD3 (a)), grants one-time and exact by kind, estimate in the hash. 8L Task 10 (#943) and 8G Task 14 call `askPlugin(deps, principal, origin, card, idem)`; `Approvals.ask(s, "plugin", …)` takes only a subject and hash `pluginCardOf` wrote together.
 
 ## Status
-- Done, and the Opus review's items 1-10 fixed (origin check, volatile args, remember typed false, ceiling wording, approve question, token entries, plain-JSON args, validation order, Runtime.approve journal, spec). Item 11 (squash) rejected by L2.
+- Done; review 1 items 1-10 fixed (6dd17b8ad); re-check blocker (`fin`/`local` a person by subject + cleared origin, L2 decision) and optional items 1-5 fixed. Squash rejected by L2.
 
 ## Next step
 - L2 reviews and lands.
@@ -13,4 +13,4 @@ Approvals of kind `plugin` (plan 8G Decision 5, OD3): server-written subject wit
 None.
 
 ## Last verification
-vitest approvals-plugin 11/11 + 17 regression files (447 tests, one test bug fixed since, then the file alone 11/11); tsc 0; pnpm regen 0, no diff; gates --fast 36 passed; check-file-size, check-test-waits, check-principal-kind, cargo fmt --check 0.
+vitest approvals-plugin + 18 regression files (incl. agent-console): 19 files, 467 tests passed; tsc 0; gates --fast 36 passed; check-file-size, check-test-waits, check-principal-kind, cargo fmt --check 0; pnpm regen re-run pending at commit.

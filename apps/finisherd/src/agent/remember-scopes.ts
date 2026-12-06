@@ -21,8 +21,13 @@ export const NEVER_REMEMBERED: ReadonlySet<string> = new Set(["workspace.gc"]);
  */
 export const neverRemembered = (name: string): boolean => NEVER_REMEMBERED.has(name) || name.startsWith(UNRESOLVED_PLUGIN);
 
-/** Whether a card offers "remember": not when its server-written subject says `remember: false` (module docs), nor for a command or RPC `neverRemembered` names (a card stored before that rule too). */
-export const rememberable = (a: Pick<Approval, "subject">): boolean => {
+/**
+ * Whether a card offers "remember": not when its server-written subject says `remember: false`
+ * (module docs), nor for a command or RPC `neverRemembered` names (a card stored before that rule
+ * too), nor ever for a `plugin` card (8G OD3 (a), whatever its subject says).
+ */
+export const rememberable = (a: Pick<Approval, "subject"> & { readonly kind?: string }): boolean => {
+  if (a.kind === "plugin") return false; // kind-check: an approval's kind
   const s = a.subject as { remember?: unknown; rpc?: unknown; command?: unknown } | null;
   const never = (v: unknown) => typeof v === "string" && neverRemembered(v);
   return s?.remember !== false && !never(s?.rpc) && !never(s?.command);
@@ -112,7 +117,7 @@ export function limitOf(a: { readonly subject: unknown; readonly sessionId?: str
  * is the card's session; without it a path in the session's workspace is not recognised (only a
  * card about to be stored lacks it, and the store narrows what it serves, `withScopes`).
  */
-export function scopesOf(a: { readonly subject: unknown; readonly sessionId?: string }): readonly RememberScope[] {
+export function scopesOf(a: { readonly subject: unknown; readonly sessionId?: string; readonly kind?: string }): readonly RememberScope[] {
   return rememberable(a) ? limitOf(a).scopes : [];
 }
 
@@ -143,7 +148,7 @@ export const REMEMBERED_KINDS: ReadonlySet<string> = new Set(["rule", "provider"
  */
 export function withScopes(kind: string, subject: unknown, sessionId?: string): unknown {
   if (!REMEMBERED_KINDS.has(kind) || subject === null || typeof subject !== "object" || Array.isArray(subject)) return subject;
-  const offered = scopesOf({ subject, ...(sessionId === undefined ? {} : { sessionId }) });
+  const offered = scopesOf({ subject, kind, ...(sessionId === undefined ? {} : { sessionId }) });
   const stored = (subject as { rememberScopes?: unknown }).rememberScopes;
   if (!Array.isArray(stored)) return { ...subject, rememberScopes: offered };
   const kept = stored.filter((s) => offered.includes(s as RememberScope));

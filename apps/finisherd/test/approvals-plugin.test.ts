@@ -21,11 +21,16 @@ import { AgentStore, type NewSession } from "../src/agent/store.ts";
 import { ASKED_KINDS } from "../src/agent/store-approvals.ts";
 import type { AuditInput } from "../src/control/audit.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
+import { HOOK_MINTER } from "../src/hooks/credential.ts";
+import { CONSOLE, LOCAL } from "../src/principal.ts";
+import { rememberable, scopesOf } from "../src/agent/remember-scopes.ts";
 import { makeRuntime } from "./support/runtime-doubles.ts";
 
 const KEY = Buffer.alloc(32, 7);
-const person = (kind: "console" | "local" | "device", id: string): Principal => ({ kind, id, scopes: [], projects: "*", branches: "*", human: true }) as Principal;
-const PERSON = person("console", "owner");
+/** The server's own principals: `fin` (`local`, `human: false`, the owner's subject) and the console. */
+const PERSON = CONSOLE;
+/** A paired app's principal, as `device` credentials prove it (a person, the owner's subject). */
+const DEVICE = { kind: "device", id: "d1", scopes: [], projects: "*", branches: "*", human: true, subject: "owner" } as Principal;
 /** The chain's origin of a person at their own terminal (`personPresent`: no agent ancestor). */
 const PRESENT: AgentProcess = () => undefined;
 const COST = { estimateMicros: 120_000, currency: "USD", basis: "catalog", maxCostMicros: 500_000 } as const;
@@ -221,6 +226,11 @@ describe("approvals of kind plugin", () => {
     expect(() => pluginCardOf(paid({ remember: true as never, cost: undefined, command: "plugin:@finisher/fal/tidy", entry: "file:tidy" }), KEY)).toThrow(/never rememberable/);
     await expect(Effect.runPromise(askPlugin(deps(), agent(s), PRESENT, paid({ remember: true as never }), "i"))).rejects.toThrow(/never rememberable/);
     expect(store.approvals(s.id)).toHaveLength(1);
+    // Whatever a stored plugin card's subject says, it offers no remember.
+    const subject = { command: "plugin:@finisher/fal/tidy", rpc: "plugin.file.run" };
+    expect(rememberable({ kind: "plugin", subject })).toBe(false);
+    expect(scopesOf({ kind: "plugin", subject })).toEqual([]);
+    expect(rememberable({ kind: "rule", subject })).toBe(true);
   });
 
   test("plugin_grant_one_time_and_exact: an allow lets exactly that call through once; undo gives it back; a retry under a new idemKey is the same call", async () => {
@@ -258,6 +268,26 @@ describe("approvals of kind plugin", () => {
     const { hash } = pluginCardOf(paid(), KEY);
     expect(await Effect.runPromise(approvals.takeGrant(s.id, paid().command, hash, "late", "plugin"))).toBeUndefined();
     expect(pendingId(await run(agent(s), paid()))).not.toBe(id);
+  });
+
+  test("card_args_steady: nested idemKey and txId stay in the hash; the subject is a frozen deep copy the opener cannot change", async () => {
+    // Only the top-level volatile keys go: a nested one is the call's own data.
+    const nested = (k: string) => paid({ args: { model: "flux-schnell", params: { prompt: "p", idemKey: k, txId: k } } });
+    const [a, b] = [pluginCardOf(nested("a"), KEY), pluginCardOf(nested("b"), KEY)];
+    expect(a.hash).not.toBe(b.hash);
+    expect(a.subject.args).toEqual({ model: "flux-schnell", params: { prompt: "p", idemKey: "a", txId: "a" } });
+    // The opener changes its own object after the card is written: neither the card nor what is stored changes.
+    const s = await running();
+    const args = { model: "flux-schnell", params: { prompt: "a red bicycle", count: 1 } };
+    const { subject, hash } = pluginCardOf(paid({ args }), KEY);
+    args.params.prompt = "something else";
+    expect(Object.isFrozen(subject) && Object.isFrozen(subject.args) && Object.isFrozen((subject.args as typeof args).params)).toBe(true);
+    expect(() => {
+      (subject.args as typeof args).params.prompt = "x";
+    }).toThrow(TypeError);
+    const asked = await Effect.runPromise(approvals.ask(s, "plugin", subject, hash));
+    expect(store.approval(asked!.id)!.subject).toMatchObject({ args: { params: { prompt: "a red bicycle" } } });
+    expect(hash).toBe(pluginCardOf(paid(), KEY).hash);
   });
 
   test("rule_grant_never_satisfies_plugin_ask: grants are consumed by kind, and the kind is in the hash", async () => {
@@ -301,9 +331,14 @@ describe("approvals of kind plugin", () => {
     store.apply(idle.id, { kind: "ready" });
     expect(failure(await run(agent(store.get(idle.id)!), paid()))).toMatchObject({ code: "APPROVAL_REQUIRED" });
     expect(cardCount()).toBe(0);
-    for (const p of [PERSON, person("local", "local"), person("device", "d1")]) {
+    // `fin` from the owner's own terminal (OD1: `fin gen run` is a person's call) is a person
+    // although `LOCAL.human` is false; the console and the app are, by `personPresent`.
+    for (const p of [CONSOLE, LOCAL, DEVICE]) {
       expect(value(await run(p, paid()))).toEqual({ kind: "person" });
     }
+    // The server's own `local` principals carry no subject: never a person, wherever they call from.
+    expect(failure(await run(HOOK_MINTER, paid()))).toMatchObject({ code: "APPROVAL_REQUIRED" });
+    expect(cardCount()).toBe(0);
     // A person's call is checked as any other: a bad card is its opener's bug, refused first.
     await expect(Effect.runPromise(askPlugin(deps(), PERSON, PRESENT, paid({ entry: "net:x" }), "i"))).rejects.toThrow(/entry/);
   });
@@ -311,7 +346,7 @@ describe("approvals of kind plugin", () => {
   test("person_key_from_agent_process: console.key or local.key read by an agent's process, or no origin to ask, is no person: APPROVAL_REQUIRED, audited, no card", async () => {
     const s = await running();
     const fromAgent: AgentProcess = () => ({ session: s.id });
-    for (const p of [PERSON, person("local", "local"), person("device", "d1")]) {
+    for (const p of [CONSOLE, LOCAL, DEVICE]) {
       for (const origin of [fromAgent, undefined]) {
         // `askPlugin` itself: `run`'s default origin would stand in for `undefined`.
         const f = failure(await Effect.runPromiseExit(askPlugin(deps(), p, origin, paid(), `i-${++n}`)));
@@ -321,11 +356,13 @@ describe("approvals of kind plugin", () => {
     expect(cardCount()).toBe(0);
     expect(audit).toHaveLength(6);
     for (const e of audit) expect([e.kind, e.outcome, e.code, e.details]).toEqual(["auth.denied", "denied", "APPROVAL_REQUIRED", { rpc: "gen.run", rule: "ask" }]);
-    // Not even a grant a person allowed for the session lets a person's key through from the agent's process.
+    // With the session's card allowed, the person's key from its process still passes nothing and
+    // uses nothing: the grant stays for the agent's own call, which consumes it.
     const id = pendingId(await run(agent(s), paid()));
     await answer(id);
-    expect(failure(await run(PERSON, paid(), "k", fromAgent))).toMatchObject({ code: "APPROVAL_REQUIRED" });
+    for (const p of [CONSOLE, LOCAL]) expect(failure(await run(p, paid(), "k", fromAgent))).toMatchObject({ code: "APPROVAL_REQUIRED" });
     expect(value(await run(agent(s), paid()))).toMatchObject({ kind: "granted", approval: id });
+    expect(failure(await run(agent(s), paid()))).toMatchObject({ code: "APPROVAL_PENDING" });
   });
 
   test("plugin_card_audited_and_journaled: a pending row per card, a denied row without one, and agent.approval with kind plugin from Runtime.approve", async () => {

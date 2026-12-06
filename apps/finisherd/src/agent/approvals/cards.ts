@@ -305,8 +305,21 @@ function notPlainJson(v: unknown, depth = 0): string | undefined {
   return undefined;
 }
 
-/** `args` less their top-level volatile members (`VOLATILE`, as `requestArgs` drops them). */
-const steadyArgs = (args: unknown): unknown => (plain(args) ? Object.fromEntries(Object.entries(args).filter(([k]) => !VOLATILE.has(k))) : args);
+/**
+ * `args` less their top-level volatile members (`VOLATILE`, as `requestArgs` drops them; a nested
+ * `idemKey` is the call's own data and stays), as a deep copy: the opener's later changes to its
+ * own object never reach the card.
+ */
+const steadyArgs = (args: unknown): unknown => structuredClone(plain(args) ? Object.fromEntries(Object.entries(args).filter(([k]) => !VOLATILE.has(k))) : args);
+
+/** `v` and everything in it frozen (a card's subject is what its hash binds, never changed after). */
+function deepFreeze<T>(v: T): T {
+  if (v !== null && typeof v === "object" && !Object.isFrozen(v)) {
+    Object.freeze(v);
+    for (const x of Object.values(v)) deepFreeze(x);
+  }
+  return v;
+}
 
 /** The `plugin` subjects `pluginCardOf` wrote, with their hash: the only ones `Approvals.ask` takes for a `plugin` card. */
 const WRITTEN = new WeakMap<Subject, string>();
@@ -336,7 +349,7 @@ export function pluginCardOf(c: PluginCard, key: Buffer): { subject: Subject; ha
   const text = full.length > TEXT_MAX ? `${full.slice(0, TEXT_MAX - 1)}…` : full;
   const rules = [c.rule];
   const base = { command: c.command, rpc: c.rpc, branches, rule: c.rule, layer: c.layer, text, rules, ...(c.reason === undefined ? {} : { reason: c.reason }), plugin, entry: c.entry, ...(cost === undefined ? {} : { cost }), remember: false as const };
-  const subject: Subject = { ...base, rememberScopes: scopesOf({ subject: base }), ...shownArgs(args, json) };
+  const subject: Subject = deepFreeze({ ...base, rememberScopes: scopesOf({ subject: base }), ...shownArgs(args, json) });
   const bound = canonicalJson({ kind: "plugin", plugin, entry: c.entry, cost: cost ?? null, rules, layer: c.layer, remember: false });
   const hash = argsHash(key, { command: c.command, rpc: c.rpc, args, branches, bound });
   WRITTEN.set(subject, hash);

@@ -212,8 +212,8 @@ const Micros = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo
  * A paid call's cost on a `plugin` card's subject (`subject.cost`, 8G Decision 5): the estimate
  * and the ceiling its caller stated, in integer micros of an ISO 4217 currency, and how the
  * estimate was made (`catalog`, `plugin`). A `plugin` card's subject also names the plugin
- * (`plugin {id, version}`), its entry (`gen:<provider>/<model>`, `file:<command>`) and, when its
- * opener says so, `remember: false` (publish and every paid call, OD3).
+ * (`plugin {id, version}`), its entry (`gen:<provider>/<model>`, `file:<command>`) and always
+ * `remember: false` (OD3 (a): publish and every paid call are each one person's yes).
  */
 export const ApprovalCost = Schema.Struct({
   estimateMicros: Micros,
