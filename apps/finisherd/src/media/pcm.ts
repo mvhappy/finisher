@@ -23,6 +23,7 @@ import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { CommittedTx, EntryMeta, PcmParams, PcmResult } from "@finisher/core-types";
 import { type MediaCache, mediaPcmPlan, mediaVersions } from "@finisher/fin-node";
 import { mediaProbeWorker, workerBackedProbe } from "./probe-worker.ts";
+import { BUDGETS } from "@finisher/contracts/budgets";
 import { Effect } from "effect";
 import { retryBusy } from "../busy-retry.ts";
 import { attempt, finError, finErrorRaw } from "../errors.ts";
@@ -35,8 +36,8 @@ import { CONTENT_FAILURES, MEDIA_SYSTEM_OWNER, scrubPath } from "./proxy.ts";
 import { assetFile } from "./roots.ts";
 import { hostOf, type SourceTables, sourceTables } from "./table-memory.ts";
 
-/** How long `media.pcm` waits for its job. */
-export const PCM_WAIT_MS = 10 * 60_000;
+/** How long `media.pcm` waits for its job (and `media.waveform`, `WAVE_WAIT_MS`): the budget table's `serverLongWaitMs.pcm`. */
+export const PCM_WAIT_MS = BUDGETS.serverLongWaitMs.pcm;
 export const PCM16M_STAGE = "pcm16m";
 /** The `pcm16m` feed's rate (Hz, mono). */
 export const PCM16M_RATE = 16_000;

@@ -1,6 +1,7 @@
 // The timeout budget table (owner decision D4): finisherd's agent-facing waits and the built-in
 // fin tool's timeout are the table's (`packages/contracts/budgets.json`, which fin compiles in),
-// and each wait, with fin's slack, ends before the tool timeout.
+// and each wait, with fin's slack, ends before the tool timeout. The long waits other clients meet
+// (`serverLongWaitMs`) are the table's too, so a client that reads it cannot drift from finisherd.
 import { APPROVAL_WAIT_MAX_MS, SESSION_WAIT_MAX_MS } from "@finisher/contracts";
 import { BUDGETS } from "@finisher/contracts/budgets";
 import { describe, expect, test } from "vitest";
@@ -9,6 +10,10 @@ import { LOOK_WAIT_MS } from "../src/media/look.ts";
 import { PROBE_WAIT_MS } from "../src/media/probe-deep.ts";
 import { SVG_CHECK_WAIT_MS } from "../src/media/svg-check.ts";
 import { TEMPLATE_CHECK_WAIT_MS } from "../src/media/template-check.ts";
+import { LISTEN_WAIT_MS } from "../src/media/listen.ts";
+import { PCM_WAIT_MS } from "../src/media/pcm.ts";
+import { PROXY_WAIT_MS } from "../src/media/proxy.ts";
+import { WAVE_WAIT_MS } from "../src/media/wave.ts";
 
 describe("timeout budget table (D4)", () => {
   test("finisherd reads its waits from the table", () => {
@@ -22,6 +27,11 @@ describe("timeout budget table (D4)", () => {
       w.approval,
       w.agentWait,
     ]);
+  });
+
+  test("finisherd reads its long waits from the table (wave shares pcm's, thumbs and frames proxy's)", () => {
+    const l = BUDGETS.serverLongWaitMs;
+    expect([LISTEN_WAIT_MS, PROXY_WAIT_MS, PCM_WAIT_MS, WAVE_WAIT_MS]).toEqual([l.listen, l.proxy, l.pcm, l.pcm]);
   });
 
   test("every agent-facing wait plus fin's slack ends before the tool timeout", () => {
