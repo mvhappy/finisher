@@ -274,6 +274,7 @@ export interface ErrorDetails {
   CUSTOMISE_KEY_UNKNOWN: CustomiseKeyUnknown;
   CUSTOMISE_LOCKED: CustomiseLocked;
   CUSTOMISE_NOT_PROJECT_SETTABLE: CustomiseNotProjectSettable;
+  CUSTOMISE_VALUE_TOO_LARGE: CustomiseValueTooLarge;
   DB_CORRUPT: DbCorrupt;
   DB_ERROR: DbError;
   DB_IN_USE: DbInUse;
@@ -2469,6 +2470,19 @@ export interface CustomiseLocked {
  */
 export interface CustomiseNotProjectSettable {
   key: string;
+}
+/**
+ * `CUSTOMISE_VALUE_TOO_LARGE` (sub-project 9 Task 46): the value sent for the personal `key` is
+ * `size` bytes as JSON indented by two spaces, more than the `max` its key holds; nothing was
+ * written.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CustomiseValueTooLarge".
+ */
+export interface CustomiseValueTooLarge {
+  key: string;
+  max: number;
+  size: number;
 }
 /**
  * `DB_CORRUPT`: the database at `path` is damaged (`problem`) and nothing rebuilds it.
@@ -10245,6 +10259,12 @@ export const CustomiseNotProjectSettableSchema = Schema.Struct({
   key: Schema.String,
 });
 export const customiseNotProjectSettableMatches: Same<typeof CustomiseNotProjectSettableSchema.Type, CustomiseNotProjectSettable> = true;
+export const CustomiseValueTooLargeSchema = Schema.Struct({
+  key: Schema.String,
+  max: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  size: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const customiseValueTooLargeMatches: Same<typeof CustomiseValueTooLargeSchema.Type, CustomiseValueTooLarge> = true;
 export const DbCorruptSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -14077,6 +14097,7 @@ export const ERROR_DETAILS_SCHEMA = {
   CUSTOMISE_KEY_UNKNOWN: CustomiseKeyUnknownSchema,
   CUSTOMISE_LOCKED: CustomiseLockedSchema,
   CUSTOMISE_NOT_PROJECT_SETTABLE: CustomiseNotProjectSettableSchema,
+  CUSTOMISE_VALUE_TOO_LARGE: CustomiseValueTooLargeSchema,
   DB_CORRUPT: DbCorruptSchema,
   DB_ERROR: DbErrorSchema,
   DB_IN_USE: DbInUseSchema,

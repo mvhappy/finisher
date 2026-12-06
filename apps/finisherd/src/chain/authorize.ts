@@ -5,6 +5,10 @@
 //      own state, 7A's session driving): `SCOPE_DENIED` for anyone else, whatever scopes it holds;
 //   0. device-only payloads (training on, Decision 21): `CONSENT_UI_ONLY` for every other
 //      principal, the console too, before the human check;
+//   0b. the personal waiver (sub-project 9 plan decision P6, `waivedScopes`): for a payload its
+//      rule calls `personal`, sent by a person's own device, the rule's own scopes are not asked
+//      in steps 1 and 2. Nothing else changes: any other caller, and any other payload, is
+//      checked as before;
 //   1. human-only, over every scope the call needs: its refusal tells a person what to do,
 //      which `SCOPE_DENIED` does not. A person's principal is refused too when its connection's
 //      peer process descends from a live agent session's CLI process, or cannot be cleared
@@ -36,7 +40,7 @@ import {
 } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { AgentOrigin } from "../connections.ts";
-import { personPresent } from "../principal.ts";
+import { personPresent, personsOwnDevice } from "../principal.ts";
 import type { ChainHooks } from "./hooks.ts";
 import { agentProcess as agentProcessRefusal, consentUiOnly, humanOnly, outOfReach, pathNotAllowed, reachDenied, scopeDenied, wrongKind } from "./fixes.ts";
 import { canonicalKnown, unspellable } from "./canonical.ts";
@@ -58,6 +62,16 @@ function humanRefusal(tag: string, scope: Scope, principal: Principal, agentProc
   if (!principal.human) return humanOnly(tag, scope, principal);
   const origin = agentProcess?.();
   return personPresent(principal, () => origin) ? undefined : agentProcessRefusal(tag, scope, principal, origin!);
+}
+
+/**
+ * The scopes a call is not asked for (sub-project 9 plan decision P6): the rule's own, when the
+ * rule says the payload is `personal` (a personal customise key at the `user` layer, by the kernel
+ * key table) and the caller is a person's own device with the person present. For every other
+ * call, none. The only place a scope is waived.
+ */
+function waivedScopes(tag: FinRpcTag, payload: unknown, principal: Principal, agentProcess: AgentProcess | undefined): ReadonlyArray<Scope> {
+  return ruleOf(tag).personal?.(payload as never) === true && personsOwnDevice(principal, agentProcess) ? baseScopes(tag) : [];
 }
 
 /** One walk per request, however many checks ask (AM-Q6); the chain shares it with the handler. */
@@ -96,10 +110,12 @@ export function authorize(
     if (!isDevice(principal) && ruleOf(tag).deviceOnly?.(payload as never) === true) {
       return yield* Effect.fail(consentUiOnly(tag, principal));
     }
-    const human = requiredScopes(tag, payload, resolved.facts).find((s) => HUMAN_ONLY.has(s));
+    const waived = waivedScopes(tag, payload, principal, agentProcess);
+    const asked = (scopes: ReadonlyArray<Scope>) => scopes.filter((s) => !waived.includes(s));
+    const human = asked(requiredScopes(tag, payload, resolved.facts)).find((s) => HUMAN_ONLY.has(s));
     const refusal = human === undefined ? undefined : humanRefusal(tag, human, principal, agentProcess);
     if (refusal !== undefined) return yield* Effect.fail(refusal);
-    const refused = checkScopes(tag, baseScopes(tag), principal, agentProcess);
+    const refused = checkScopes(tag, asked(baseScopes(tag)), principal, agentProcess);
     if (refused !== undefined) return yield* Effect.fail(refused);
     if (principal.projects !== "*") {
       const allowed = principal.projects;

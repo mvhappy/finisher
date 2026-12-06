@@ -126,6 +126,11 @@ test("diagnostics_admin_guards_consent_purge_project_default_and_content (5A Tas
   expect(Object.keys(RPC_SCOPES).filter((t) => ruleOf(t as keyof typeof RPC_SCOPES).deviceOnly !== undefined)).toEqual(["diagnostics.consent"]);
 });
 
+test("customise.set is the only rule that waives its own scopes for a personal payload (sub-project 9 P6)", () => {
+  // A second rule that gained `personal` would have its scopes waived for every person's own device.
+  expect(Object.keys(RPC_SCOPES).filter((t) => ruleOf(t as keyof typeof RPC_SCOPES).personal !== undefined)).toEqual(["customise.set"]);
+});
+
 /** The payloads that escalate to a human-only scope (each rule's escalations, by hand). */
 const ESCALATING: Array<[keyof typeof RPC_SCOPES, unknown]> = [
   ["project.open", { dir: "/d", relocate: true }],
