@@ -13,4 +13,4 @@ Approvals of kind `plugin` (plan 8G Decision 5, OD3): server-written subject wit
 None.
 
 ## Last verification
-vitest approvals-plugin + 18 regression files (incl. agent-console): 19 files, 467 tests passed; tsc 0; gates --fast 36 passed; check-file-size, check-test-waits, check-principal-kind, cargo fmt --check 0; pnpm regen re-run pending at commit.
+vitest approvals-plugin + 18 regression files (incl. agent-console): 19 files, 467 tests passed; tsc 0; gates --fast 36 passed; check-file-size, check-test-waits, check-principal-kind, cargo fmt --check 0; pnpm regen 0, no diff at 4eea62879.
