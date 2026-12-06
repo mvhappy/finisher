@@ -117,7 +117,7 @@ fn the_pack_fixture_is_valid_and_round_trips() {
 
 #[test]
 fn generators_is_a_kind() {
-    assert_eq!(ContributionKind::ALL.len(), 45);
+    assert_eq!(ContributionKind::ALL.len(), 46);
     assert_eq!(ContributionKind::Generators.key(), "generators");
     assert_eq!(
         ContributionKind::from_key("generators"),

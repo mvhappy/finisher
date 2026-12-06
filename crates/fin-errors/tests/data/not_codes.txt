@@ -74,6 +74,7 @@ FIN_SERVER_DATA	crates/fin/src/endpoint.rs	an environment variable's name
 FIN_SESSION	apps/finisherd/src/agent/sandbox-env.ts	an environment variable's name
 FIN_SESSION_MARK	crates/fin-jobhost/src/seatbelt_mark.rs	an environment variable's name
 FIN_SESSION_MARK_NOT	crates/fin-jobhost/src/seatbelt_mark.rs	an environment variable's name
+FIN_SHM_TEST_DENY_FINAL_PATH	crates/fin-shm/src/hooks.rs	an environment variable's name
 FIN_TEST_ALONE	crates/fin-workers/src/test_alone.rs	an environment variable's name
 FIN_TEST_AUTH_GATE	crates/fin/src/auth.rs	an environment variable's name
 FIN_TEST_COMMIT_GATE	crates/fin/src/backend_hooks.rs	an environment variable's name

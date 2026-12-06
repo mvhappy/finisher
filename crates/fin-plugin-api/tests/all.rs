@@ -109,3 +109,11 @@ mod validate;
 mod validate_agent_content;
 #[path = "validate_command_text.rs"]
 mod validate_command_text;
+#[path = "validate_manifest_only.rs"]
+mod validate_manifest_only;
+#[path = "workflow_step_args.rs"]
+mod workflow_step_args;
+#[path = "workflow_steps.rs"]
+mod workflow_steps;
+#[path = "workflows.rs"]
+mod workflows;

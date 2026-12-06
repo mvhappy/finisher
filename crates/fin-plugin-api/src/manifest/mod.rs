@@ -10,6 +10,7 @@ pub mod media;
 mod runtime;
 mod slots;
 pub mod ui;
+mod workflows;
 
 use schemars::JsonSchema;
 use semver::{Version, VersionReq};
@@ -40,6 +41,10 @@ pub use media::{CodecBackendCaps, CodecBackendContribution, CodecChroma, SeekCos
 pub use runtime::{Platform, Runtime};
 pub use slots::{MAX_SLOT_BYTES, SlotContribution, SlotOn};
 pub use ui::{UiContributions, UiOverlays, UiSurfaces};
+pub use workflows::{
+    CommandOutput, MAX_COMMAND_OUTPUTS, MAX_WORKFLOW_STEPS, WorkflowContribution,
+    WorkflowFailPolicy, WorkflowStep, WorkflowStepOn, WorkflowTrigger, WorkflowTriggerBase,
+};
 
 use crate::contribution::ContributionKind;
 use crate::features::FeatureId;
@@ -214,5 +219,19 @@ impl Manifest {
     /// Whether any contribution steers agents (spec §4.2 medium risk; never auto-updated).
     pub fn agent_facing(&self) -> bool {
         self.contributes.kinds().iter().any(|k| k.agent_facing())
+    }
+
+    /// Whether any contribution is behaviour-changing content (fc §4.7 rule 1: profiles,
+    /// suggestions, ui.keymaps, qaProfiles, workflows; never auto-updated).
+    pub fn behaviour_changing(&self) -> bool {
+        self.contributes
+            .kinds()
+            .iter()
+            .any(|k| k.behaviour_changing())
+            || self
+                .contributes
+                .unsupported()
+                .iter()
+                .any(|k| crate::contribution::behaviour_changing_key(k))
     }
 }

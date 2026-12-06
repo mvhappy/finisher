@@ -30,6 +30,11 @@
 //!   elsewhere ([`models::licence_warnings`]). This is fc §2.3's licence-class row, the one
 //!   source-dependent licence site.
 //!
+//! [`check_manifest`] runs the same stages without the package's files, the host or the source:
+//! each check that consults one of them is skipped (with the rest of a stage that needs the
+//! files), so what it refuses install refuses anywhere (the registry reads an installed
+//! manifest through it).
+//!
 //! The parse stops at the first structural error (serde), unless the manifest's own `hostApi`
 //! and `requires`, read leniently, say this host cannot use it (`PLUGIN_HOST_API`, #742); the
 //! rule families then report every violation they find.
@@ -52,6 +57,7 @@ pub mod models;
 mod permissions;
 mod slots;
 pub mod ui;
+mod workflows;
 
 use std::collections::BTreeSet;
 
@@ -60,6 +66,7 @@ use semver::Version;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
+use crate::contribution::{ContributionKind, consumable};
 use crate::features::FeatureId;
 use crate::licence::{LicenceClass, classify};
 use crate::manifest::{Manifest, Platform};
@@ -218,6 +225,24 @@ impl Invalid {
     }
 }
 
+/// What a validation stage may consult besides the manifest: install has the package's files
+/// and the running host; [`check_manifest`] has neither.
+#[derive(Clone, Copy)]
+pub(crate) struct Host<'a> {
+    pub files: &'a dyn PackageFiles,
+    pub ctx: &'a ValidateCtx<'a>,
+}
+
+/// The contribution kinds whose own checks run: those the host consumes, or every kind for the
+/// manifest alone (a kind a host does not consume is refused there as unsupported, so a check
+/// of it refuses only what every host refuses).
+pub(crate) fn eaten(host: Option<Host>) -> Vec<ContributionKind> {
+    host.map_or_else(
+        || ContributionKind::ALL.to_vec(),
+        |h| consumable(&h.ctx.features),
+    )
+}
+
 /// Validates `manifest_json` (the bytes of `finisher-plugin.json`) against the package's
 /// files and the running host.
 pub fn validate(
@@ -225,6 +250,22 @@ pub fn validate(
     files: &dyn PackageFiles,
     ctx: &ValidateCtx,
 ) -> Result<Manifest, Vec<Invalid>> {
+    run(manifest_json, Some(Host { files, ctx }))
+}
+
+/// Install's validation without the package's files, the running host or the source: the
+/// stages of [`validate`] that run without them, by the same code (`run`). A check that
+/// consults the files, the host's API, features, platform, Node or font catalogs, or where the
+/// package comes from, is skipped, and so is the rest of a stage that needs the files (its
+/// manifest-only parts too: package-path grammar, locale tags and messages, command argument
+/// names), so this refuses a subset of what install does; per-kind checks run for every kind (see
+/// [`eaten`]). What this refuses, install refuses on every host and from every source: the
+/// registry reads an installed manifest through it (plan 8L Task 12).
+pub fn check_manifest(manifest_json: &[u8]) -> Result<Manifest, Vec<Invalid>> {
+    run(manifest_json, None)
+}
+
+fn run(manifest_json: &[u8], host: Option<Host>) -> Result<Manifest, Vec<Invalid>> {
     if manifest_json.len() > MAX_MANIFEST_BYTES {
         return Err(vec![Invalid::new(
             "MANIFEST_TOO_LARGE",
@@ -260,7 +301,7 @@ pub fn validate(
     // field it lacks, so the manifest's own `hostApi` and `requires` answer first. A manifest
     // that parses is checked as before (`kind`'s `PLUGIN_HOST_API` among the others).
     let manifest: Manifest = serde_json::from_str(text).map_err(|e| {
-        host_api::pre_read(text, ctx)
+        host.and_then(|h| host_api::pre_read(text, h.ctx))
             .map(|i| vec![i])
             .or_else(|| ui::labels::pre_read(text))
             .unwrap_or_else(|| {
@@ -280,19 +321,23 @@ pub fn validate(
         )]);
     }
     let mut out = Vec::new();
+    let ctx = host.map(|h| h.ctx);
+    let files = host.map(|h| h.files);
     kind::check(&manifest, ctx, &mut out);
-    host_api::check(&manifest, files, &ctx.features, &mut out);
+    host_api::check(&manifest, host, &mut out);
     permissions::check(&manifest, &mut out);
-    licence(&manifest, ctx, &mut out);
-    files::check(&manifest, files, &mut out);
-    messages::check(&manifest, files, &mut out);
-    content::check(&manifest, files, ctx, &mut out);
-    media::check(&manifest, files, ctx, &mut out);
-    customise::check(&manifest, ctx, &mut out);
+    licence(&manifest, ctx.map(|c| c.source), &mut out);
+    if let Some(files) = files {
+        files::check(&manifest, files, &mut out);
+        messages::check(&manifest, files, &mut out);
+    }
+    content::check(&manifest, host, &mut out);
+    media::check(&manifest, host, &mut out);
+    customise::check(&manifest, &eaten(host), &mut out);
     analyzers::check(&manifest, &mut out);
     slots::check(&manifest, &mut out);
     codecs::check(&manifest, ctx, &mut out);
-    ui::check(&manifest, files, ctx, &mut out);
+    ui::check(&manifest, host, &mut out);
     if out.is_empty() {
         Ok(manifest)
     } else {
@@ -300,9 +345,11 @@ pub fn validate(
     }
 }
 
-fn licence(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
+/// Without a source, only what every source refuses: the strict refusals are a bundled
+/// plugin's.
+fn licence(m: &Manifest, source: Option<SourceClass>, out: &mut Vec<Invalid>) {
     let class = classify(&m.license);
-    let strict = provenance::strict_licences(ctx.source);
+    let strict = source.is_some_and(provenance::strict_licences);
     let refuse = match class {
         LicenceClass::NonCommercial => Some("licenceNonCommercial"),
         LicenceClass::Unknown if strict => Some("licenceUnknown"),

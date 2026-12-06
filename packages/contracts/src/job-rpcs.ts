@@ -3,14 +3,15 @@
 // reach answers `JOB_NOT_FOUND`, exactly as an unknown id.
 import { Schema } from "effect";
 import { ChallengeField } from "./auth.ts";
+import { BUDGETS } from "./budgets.ts";
 import { JobStateSchema, JobViewSchema, PrioritySchema } from "./jobs.ts";
 
 /** At most this many jobs per `jobs.list` page (the store's cap). */
 export const JOB_LIST_MAX = 500;
 /** At most this many ids in one `jobs.wait` or `jobs.watch`. */
 export const JOB_IDS_MAX = 100;
-/** The longest `jobs.wait`, and its default. */
-export const JOB_WAIT_MAX_MS = 600_000;
+/** The longest `jobs.wait` (the budget table's `finWaitMaxMs`, the longest `fin wait --timeout`), and its default. */
+export const JOB_WAIT_MAX_MS = BUDGETS.finWaitMaxMs;
 export const JOB_WAIT_DEFAULT_MS = 60_000;
 /** Events a `jobs.watch` holds for a reader that falls behind; past it the stream ends `WATCH_LAGGING`. */
 export const WATCH_BUFFER = 256;

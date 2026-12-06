@@ -28,6 +28,15 @@ impl Reply {
     pub fn fail(code: &str, details: Value) -> Reply {
         Reply::Fail(code.to_string(), details)
     }
+
+    /// The success value this reply answers with, if it is a success.
+    fn success(&self) -> Option<&Value> {
+        match self {
+            Reply::Ok(v) => Some(v),
+            Reply::After(_, then) => then.success(),
+            Reply::Fail(..) | Reply::Never => None,
+        }
+    }
 }
 
 type Script = dyn Fn(&str, &Value) -> Reply + Send + Sync;
@@ -47,6 +56,8 @@ pub struct Scripted {
     /// A project folder (`finisher.project.json`) to run `fin` in.
     pub project: PathBuf,
     requests: Arc<Mutex<Vec<Value>>>,
+    /// `{tag, payload, reply?}` of each request the script answered, `reply` its success.
+    exchanges: Arc<Mutex<Vec<Value>>>,
 }
 
 /// An empty project at rev 1 as `snapshot.get` answers it.
@@ -62,7 +73,7 @@ pub fn empty_snapshot() -> Value {
 pub fn basics(tag: &str) -> Option<Reply> {
     match tag {
         "project.open" => Some(Reply::Ok(
-            json!({ "projectId": "01fakeproject0000000000000" }),
+            json!({ "projectId": "01fakeproject0000000000000", "rev": 1 }),
         )),
         "snapshot.get" => Some(Reply::Ok(empty_snapshot())),
         "tx.get" => Some(Reply::Ok(json!({ "kind": "unseen" }))),
@@ -114,11 +125,14 @@ impl Scripted {
         let name = socket.as_path().to_fs_name::<GenericFilePath>().unwrap();
         let listener = ListenerOptions::new().name(name).create_sync().unwrap();
         let requests = Arc::new(Mutex::new(Vec::new()));
+        let exchanges = Arc::new(Mutex::new(Vec::new()));
         let script: Arc<Script> = Arc::new(script);
         let seen = requests.clone();
+        let answered = exchanges.clone();
         std::thread::spawn(move || {
             for conn in listener.incoming().flatten() {
                 let (key, seen, script) = (key.clone(), seen.clone(), script.clone());
+                let answered = answered.clone();
                 let capabilities = capabilities.clone();
                 std::thread::spawn(move || {
                     let mut io = BufReader::new(conn);
@@ -138,7 +152,14 @@ impl Scripted {
                             let reply = if OWN.contains(&tag) {
                                 Reply::Ok(json!({}))
                             } else {
-                                script(tag, &frame["payload"])
+                                let reply = script(tag, &frame["payload"]);
+                                let mut exchange =
+                                    json!({ "tag": tag, "payload": frame["payload"] });
+                                if let Some(v) = reply.success() {
+                                    exchange["reply"] = v.clone();
+                                }
+                                answered.lock().unwrap().push(exchange);
+                                reply
                             };
                             exit(&frame["id"], &reply)
                         });
@@ -157,6 +178,7 @@ impl Scripted {
             sd,
             project,
             requests,
+            exchanges,
         }
     }
 
@@ -190,7 +212,45 @@ impl Scripted {
             .collect()
     }
 
+    /// `{tag, payload, reply?}` of each request the script answered so far, `fin`'s own left
+    /// out; `reply` is the success it answered with (absent for a failure or no answer).
+    pub fn exchanges(&self) -> Vec<Value> {
+        self.exchanges.lock().unwrap().clone()
+    }
+
     pub fn clear(&self) {
         self.requests.lock().unwrap().clear();
+        self.exchanges.lock().unwrap().clear();
     }
+}
+
+/// What is wrong with `exchanges` (as [`Scripted::exchanges`] records them) under the contract:
+/// each request decoded as finisherd decodes it and each success as `fin`'s client does, by the
+/// contract's own codecs (`support/rpc_contract.mjs`), no key beyond the contract's admitted.
+/// Needs Node and `pnpm install`: `Err` says what is missing, for [`super::skip_or_fail`].
+pub fn contract_problems(exchanges: &[Value]) -> Result<Vec<String>, String> {
+    let root = super::repo_root();
+    if !root.join("packages/contracts/node_modules").is_dir() {
+        return Err("packages/contracts/node_modules is missing (run `pnpm install`)".into());
+    }
+    let script = root.join("crates/fin/tests/support/rpc_contract.mjs");
+    let mut child = Command::new("node")
+        .arg(&script)
+        .arg(&root)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("`node` cannot run: {e}"))?;
+    let input = serde_json::to_vec(exchanges).unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let writer = std::thread::spawn(move || stdin.write_all(&input));
+    let out = child.wait_with_output().unwrap();
+    writer.join().unwrap().unwrap();
+    assert!(
+        out.status.success(),
+        "rpc_contract.mjs failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Ok(serde_json::from_slice(&out.stdout).unwrap())
 }

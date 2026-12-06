@@ -230,10 +230,17 @@ export function stagePlan(deps: PlanDeps, req: PluginPlanRequest, by: Asker, reg
   });
 }
 
-/** Whether a plan may install without a person approving it (Decision 23, spec §5.3). */
+/** Whether a plan may install without a person approving it (Decision 23, spec §5.3, fc §4.7). */
 export function autoUpdatable(plan: InstallPlan): boolean {
   const d = plan.diff;
   const widens = d.added.length > 0 || d.widened.length > 0 || d.riskUp;
+  const wf = plan.workflowDiff;
+  const workflowsChanged =
+    wf !== undefined &&
+    (wf.installedUnknown === true ||
+      (wf.added?.length ?? 0) > 0 ||
+      (wf.changed?.length ?? 0) > 0 ||
+      (wf.removed?.length ?? 0) > 0);
   const warned = plan.warnings?.some((w) => w.code === "thirdPartyCode" || w.code === "yanked" || w.code === "registryChanged" || (w.code === "advisory" && w.details?.action === "disable")) ?? false;
-  return plan.action === "update" && plan.plugin.kind === "content" && plan.agentFacing !== true && !widens && !warned && plan.licence.class === "permissive";
+  return plan.action === "update" && plan.plugin.kind === "content" && plan.agentFacing !== true && plan.behaviourChanging !== true && !workflowsChanged && !widens && !warned && plan.licence.class === "permissive";
 }
