@@ -27,7 +27,9 @@ USAGE:
         in out/ exactly the files it declares and has no network; `codec`: every declared decoder,
         through its helper, decodes generated fixtures to the right frames, seeks within its
         seekCost, reports its caps truthfully, survives truncated and corrupt input with typed
-        errors, stops within 2 s of a cancel and keeps the fin-shm ring rules). --exec: a native plugin's executable
+        errors, stops within 2 s of a cancel and keeps the fin-shm ring rules; every declared
+        encoder gives one packet per frame with a key frame at most every 4 frames, closed, and
+        round-trips within T5). --exec: a native plugin's executable
         when <dir> is a source tree; --node: the Node a `node` plugin runs on
   fin-plugin keygen <private.pem> [--public <public.pem>]
   fin-plugin registry <command> ...        (see `fin-plugin registry --help`)

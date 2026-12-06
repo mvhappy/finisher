@@ -27,11 +27,12 @@
     reason = "Task 31 calls the client; the tests drive it until then"
 )]
 
-// `pub(crate)`: the `codec` conformance profile (`fin-plugin-test`, Task 29), which includes
-// this module, names the decode session type (`decode::PluginDecoder`).
+// `pub(crate)`: the `codec` conformance profile (`fin-plugin-test`, Tasks 29 and 30), which
+// includes this module, names the session types (`decode::PluginDecoder`,
+// `encode::PluginEncoder`).
 pub(crate) mod decode;
 mod demux;
-mod encode;
+pub(crate) mod encode;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};

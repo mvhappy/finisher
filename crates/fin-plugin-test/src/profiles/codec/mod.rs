@@ -18,9 +18,15 @@
 //! ([`process::PluginSubject`]: the worker's own client over the two rings, the helper started
 //! as finisherd starts it), or a built-in decoder in process (the CI job's adapters over
 //! `fin-codecs`, `tests/codec_profile/builtin.rs`). [`check`] runs the checks; [`run`] is
-//! `fin-plugin test --profile codec`. Encoders are Task 30's.
+//! `fin-plugin test --profile codec`.
+//!
+//! Encoders ([`encode`], plan 8H Task 30) round-trip within T5 with exact frame counts and the
+//! requested GOP, checked from the bitstream's key frames; [`run`] checks every `encode` entry
+//! too, a plugin's own decoder of the codec its reference.
 
+pub mod bitstream;
 mod checks;
+pub mod encode;
 pub mod fixtures;
 pub mod process;
 mod rings;
@@ -170,13 +176,17 @@ pub struct Outcome {
     pub findings: Vec<Finding>,
     /// The fixtures decoded.
     pub fixtures: Vec<String>,
+    /// The streams encoded ([`encode::check_encoder`]).
+    pub encoded: Vec<String>,
     /// Fixtures or checks left out, and why.
     pub skipped: Vec<String>,
 }
 
 /// `fin-plugin test --profile codec`: every `codecBackends` entry that decodes, through the
 /// plugin's executable as a codec helper, on fixtures its own encoder makes from the generated
-/// pictures (the harness links no codec: a codec it cannot encode is skipped, and named).
+/// pictures (the harness links no codec: a codec it cannot encode is skipped, and named); and
+/// every entry that encodes, its own decoder of the codec the round trip's reference (none: the
+/// round trip is skipped, and named).
 pub fn run(plugin: &Plugin) -> Result<Report, HarnessError> {
     let Program::Native { exe } = &plugin.program else {
         return Err(HarnessError::new(
@@ -216,12 +226,25 @@ pub fn run_backends(
         out.skipped
             .extend(one.skipped.into_iter().map(|s| format!("{}: {s}", b.id)));
     }
-    if out.fixtures.is_empty() {
+    for b in backends.iter().filter(|b| !b.encode.is_empty()) {
+        let mut subject = process::PluginSubject::new(launch(), process::Options::default());
+        if !b.decode.is_empty() {
+            subject = subject.with_decoder(Declared::of(b));
+        }
+        let one = encode::check_encoder(&mut subject, &encode::EncodeDeclared::of(b));
+        out.findings.extend(one.findings);
+        out.encoded
+            .extend(one.encoded.into_iter().map(|f| format!("{}: {f}", b.id)));
+        out.skipped
+            .extend(one.skipped.into_iter().map(|s| format!("{}: {s}", b.id)));
+    }
+    // Nothing tested and nothing found (a backend that failed to open has its finding).
+    if out.fixtures.is_empty() && out.encoded.is_empty() && out.findings.is_empty() {
         out.findings.push(finding(
             "caps",
             "CODEC_NO_FIXTURE",
             None,
-            "no declared decoder could be tested: the harness makes a fixture with the backend's own encoder of the same codec",
+            "no declared decoder or encoder could be tested: the harness makes a decoder's fixture with the backend's own encoder of the same codec",
             json!({ "skipped": out.skipped }),
         ));
     }
@@ -237,6 +260,7 @@ fn report(plugin: &Plugin, out: Outcome) -> Report {
         fixture: json!({
             "source": "generated",
             "fixtures": out.fixtures,
+            "encoded": out.encoded,
             "skipped": out.skipped,
         }),
         commands: Vec::new(),
