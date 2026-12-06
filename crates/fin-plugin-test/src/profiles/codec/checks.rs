@@ -24,7 +24,7 @@ const CANCEL_AFTER: Duration = Duration::from_millis(20);
 /// Seek targets tried per fixture, at most.
 const SEEKS: usize = 8;
 /// Empty, unended reads after a flush before a session is taken as never ending.
-const DRAIN_READS: usize = 64;
+pub(super) const DRAIN_READS: usize = 64;
 
 /// Codes that mean the backend broke rather than refused: a crash, a hang, a protocol break,
 /// output the host refuses (a frame of the wrong size), a panic, an internal error.
@@ -37,7 +37,7 @@ const BROKEN: &[&str] = &[
 ];
 
 /// The code of the failure underneath `e` (a helper's own, inside `HELPER_FAILED`).
-fn root_code(e: &JobError) -> &str {
+pub(super) fn root_code(e: &JobError) -> &str {
     if e.code == "HELPER_FAILED"
         && let Some(c) = e.details.get("code").and_then(Value::as_str)
     {
@@ -47,22 +47,22 @@ fn root_code(e: &JobError) -> &str {
 }
 
 /// A typed refusal, as opposed to a broken backend or a ring breach.
-fn broken(e: &JobError) -> bool {
+pub(super) fn broken(e: &JobError) -> bool {
     BROKEN.contains(&root_code(e)) || e.code.is_empty() || ring_breach(e)
 }
 
 /// `SHM_REFUSED` for anything but the harness's own over-cap request: the backend wrote
 /// outside its ring or past a slot, linked or resized a ring file.
-fn ring_breach(e: &JobError) -> bool {
+pub(super) fn ring_breach(e: &JobError) -> bool {
     e.code == "SHM_REFUSED" && e.details.get("reason").and_then(Value::as_str) != Some("overCap")
 }
 
-fn error_details(e: &JobError) -> Value {
+pub(super) fn error_details(e: &JobError) -> Value {
     json!({ "error": { "code": e.code, "rootCode": root_code(e), "message": e.message } })
 }
 
 /// Runs `f` on the session, a panic as `WORKER_CRASHED` (a helper process that panics dies).
-fn guarded<T>(f: impl FnOnce() -> Result<T, JobError>) -> Result<T, JobError> {
+pub(super) fn guarded<T>(f: impl FnOnce() -> Result<T, JobError>) -> Result<T, JobError> {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| {
         Err(JobError::new(
             "WORKER_CRASHED",
@@ -72,13 +72,13 @@ fn guarded<T>(f: impl FnOnce() -> Result<T, JobError>) -> Result<T, JobError> {
 }
 
 /// A whole decode: the frames in output order and the most packets ever held.
-struct Decoded {
-    frames: Vec<Frame>,
+pub(super) struct Decoded {
+    pub(super) frames: Vec<Frame>,
     held: u64,
 }
 
 /// Feeds `packets` one at a time (draining after each), flushes, drains to the end.
-fn decode(s: &mut dyn Session, packets: &[Packet]) -> Result<Decoded, JobError> {
+pub(super) fn decode(s: &mut dyn Session, packets: &[Packet]) -> Result<Decoded, JobError> {
     let mut frames = Vec::new();
     let mut held = 0u64;
     for (i, p) in packets.iter().enumerate() {
@@ -515,6 +515,6 @@ fn cancelled(e: &JobError) -> bool {
 }
 
 /// The first few of a list (a finding's details stay small).
-fn first(v: Vec<Value>) -> Value {
+pub(super) fn first(v: Vec<Value>) -> Value {
     Value::Array(v.into_iter().take(4).collect())
 }

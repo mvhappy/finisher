@@ -31,6 +31,8 @@ use crate::Finding;
 /// The worker's codec client, compiled into the harness as it is into the worker.
 #[path = "../../../../fin-workers/src/media/codec_plugin/mod.rs"]
 mod client;
+/// The helper's encoders as the encoder profile's subject.
+mod encode;
 
 /// How long a helper has to say `hello`.
 const HELLO: Duration = Duration::from_secs(10);
@@ -217,6 +219,8 @@ pub struct PluginSubject {
     live: Option<Live>,
     /// Ring findings of helpers already stopped.
     pending: Vec<Finding>,
+    /// The backend's decoders, the encoder profile's reference ([`PluginSubject::with_decoder`]).
+    decoder: Option<super::Declared>,
 }
 
 fn start_failed(what: impl std::fmt::Display) -> JobError {
@@ -241,7 +245,15 @@ impl PluginSubject {
             opts,
             live: None,
             pending: Vec::new(),
+            decoder: None,
         }
+    }
+
+    /// Decodes the streams `decoder` covers, through the same helper, for the encoder profile's
+    /// round trip (an encoder's reference decoder is the backend's own).
+    pub fn with_decoder(mut self, decoder: super::Declared) -> PluginSubject {
+        self.decoder = Some(decoder);
+        self
     }
 
     /// The running helper, started (and attached) if there is none or it broke.
