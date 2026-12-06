@@ -274,6 +274,7 @@ export interface ErrorDetails {
   CUSTOMISE_KEY_UNKNOWN: CustomiseKeyUnknown;
   CUSTOMISE_LOCKED: CustomiseLocked;
   CUSTOMISE_NOT_PROJECT_SETTABLE: CustomiseNotProjectSettable;
+  CUSTOMISE_VALUE_TOO_LARGE: CustomiseValueTooLarge;
   DB_CORRUPT: DbCorrupt;
   DB_ERROR: DbError;
   DB_IN_USE: DbInUse;
@@ -841,6 +842,10 @@ export interface ErrorDetails {
   };
   WORKER_PROTOCOL_MISMATCH: WorkerProtocolMismatch;
   WORKER_UNAVAILABLE: WorkerUnavailable;
+  WORKFLOW_CHANGED: WorkflowChanged;
+  WORKFLOW_NOT_ENABLED: WorkflowNotEnabled;
+  WORKFLOW_STEP_FAILED: WorkflowStepFailed;
+  WORKFLOW_UNKNOWN: WorkflowUnknown;
   WORKSPACE_FULL: WorkspaceFull;
 }
 /**
@@ -2469,6 +2474,19 @@ export interface CustomiseLocked {
  */
 export interface CustomiseNotProjectSettable {
   key: string;
+}
+/**
+ * `CUSTOMISE_VALUE_TOO_LARGE` (sub-project 9 Task 46): the value sent for the personal `key` is
+ * `size` bytes as JSON indented by two spaces, more than the `max` its key holds; nothing was
+ * written.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CustomiseValueTooLarge".
+ */
+export interface CustomiseValueTooLarge {
+  key: string;
+  max: number;
+  size: number;
 }
 /**
  * `DB_CORRUPT`: the database at `path` is damaged (`problem`) and nothing rebuilds it.
@@ -9339,6 +9357,61 @@ export interface WorkerUnavailable {
   what?: string | null;
 }
 /**
+ * `WORKFLOW_CHANGED` (a status warning, fc §3.9, §9; plan 8L Task 11, Task 14): the enabled
+ * workflow `id` no longer matches its pinned content hash, so its triggers stopped firing until
+ * a person enables it again.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "WorkflowChanged".
+ */
+export interface WorkflowChanged {
+  /**
+   * Qualified workflow id whose content changed from its pin.
+   */
+  id: string;
+}
+/**
+ * `WORKFLOW_NOT_ENABLED` (fc §3.9, §9; plan 8L Task 11, Tasks 14–16): a workflow trigger is not
+ * enabled in the project, or cannot run because the enabler lost rights (`reason: enabler`) or
+ * read reach on the base (`reason: baseReach`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "WorkflowNotEnabled".
+ */
+export interface WorkflowNotEnabled {
+  reason?: string | null;
+}
+/**
+ * `WORKFLOW_STEP_FAILED` (fc §3.9, §9; plan 8L Task 11, Task 13): step `step` (0-based index)
+ * of a workflow failed with underlying error `code` (e.g. `APPROVAL_REQUIRED`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "WorkflowStepFailed".
+ */
+export interface WorkflowStepFailed {
+  /**
+   * Underlying error code returned by the step.
+   */
+  code: string;
+  /**
+   * 0-based index of the step that failed.
+   */
+  step: number;
+}
+/**
+ * `WORKFLOW_UNKNOWN` (fc §3.9, §9; plan 8L Task 11, Task 14): no installed, enabled pack defines
+ * the requested workflow.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "WorkflowUnknown".
+ */
+export interface WorkflowUnknown {
+  /**
+   * Qualified workflow id (`@publisher/name:<workflow>`), when given.
+   */
+  id?: string | null;
+}
+/**
  * `WORKSPACE_FULL`: the session's workspace would hold `used` bytes, past its `limit`.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -10247,6 +10320,12 @@ export const CustomiseNotProjectSettableSchema = Schema.Struct({
   key: Schema.String,
 });
 export const customiseNotProjectSettableMatches: Same<typeof CustomiseNotProjectSettableSchema.Type, CustomiseNotProjectSettable> = true;
+export const CustomiseValueTooLargeSchema = Schema.Struct({
+  key: Schema.String,
+  max: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  size: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const customiseValueTooLargeMatches: Same<typeof CustomiseValueTooLargeSchema.Type, CustomiseValueTooLarge> = true;
 export const DbCorruptSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -13990,6 +14069,23 @@ export const WorkerUnavailableSchema = Schema.Struct({
   what: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const workerUnavailableMatches: Same<typeof WorkerUnavailableSchema.Type, WorkerUnavailable> = true;
+export const WorkflowChangedSchema = Schema.Struct({
+  id: Schema.String,
+});
+export const workflowChangedMatches: Same<typeof WorkflowChangedSchema.Type, WorkflowChanged> = true;
+export const WorkflowNotEnabledSchema = Schema.Struct({
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const workflowNotEnabledMatches: Same<typeof WorkflowNotEnabledSchema.Type, WorkflowNotEnabled> = true;
+export const WorkflowStepFailedSchema = Schema.Struct({
+  code: Schema.String,
+  step: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const workflowStepFailedMatches: Same<typeof WorkflowStepFailedSchema.Type, WorkflowStepFailed> = true;
+export const WorkflowUnknownSchema = Schema.Struct({
+  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const workflowUnknownMatches: Same<typeof WorkflowUnknownSchema.Type, WorkflowUnknown> = true;
 export const WorkspaceFullSchema = Schema.Struct({
   limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   used: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
@@ -14080,6 +14176,7 @@ export const ERROR_DETAILS_SCHEMA = {
   CUSTOMISE_KEY_UNKNOWN: CustomiseKeyUnknownSchema,
   CUSTOMISE_LOCKED: CustomiseLockedSchema,
   CUSTOMISE_NOT_PROJECT_SETTABLE: CustomiseNotProjectSettableSchema,
+  CUSTOMISE_VALUE_TOO_LARGE: CustomiseValueTooLargeSchema,
   DB_CORRUPT: DbCorruptSchema,
   DB_ERROR: DbErrorSchema,
   DB_IN_USE: DbInUseSchema,
@@ -14431,5 +14528,9 @@ export const ERROR_DETAILS_SCHEMA = {
   WORKER_OOM: WorkerOomSchema,
   WORKER_PROTOCOL_MISMATCH: WorkerProtocolMismatchSchema,
   WORKER_UNAVAILABLE: WorkerUnavailableSchema,
+  WORKFLOW_CHANGED: WorkflowChangedSchema,
+  WORKFLOW_NOT_ENABLED: WorkflowNotEnabledSchema,
+  WORKFLOW_STEP_FAILED: WorkflowStepFailedSchema,
+  WORKFLOW_UNKNOWN: WorkflowUnknownSchema,
   WORKSPACE_FULL: WorkspaceFullSchema,
 } as const;

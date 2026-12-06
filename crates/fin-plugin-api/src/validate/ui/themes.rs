@@ -20,20 +20,16 @@ use crate::manifest::Manifest;
 use crate::manifest::ui::tokens::{
     TokenKind, TokenValue, TokenValueProblem, check_token_value, locked_token, token_role,
 };
-use crate::validate::{Invalid, PackageFiles, ValidateCtx};
+use crate::validate::{Host, Invalid, PackageFiles, ValidateCtx};
 
 const THEMES: &str = "/contributes/ui/themes";
 
-pub(super) fn check(
-    m: &Manifest,
-    files: &dyn PackageFiles,
-    ctx: &ValidateCtx,
-    out: &mut Vec<Invalid>,
-) {
+/// Without a host, font families are not checked (they are the host's and the package's).
+pub(super) fn check(m: &Manifest, host: Option<Host>, out: &mut Vec<Invalid>) {
     let Some(themes) = m.contributes.ui.as_ref().and_then(|u| u.themes.as_ref()) else {
         return;
     };
-    let font_families = available_font_families(m, files, ctx);
+    let font_families = host.map(|h| available_font_families(m, h.files, h.ctx));
     let mut seen: BTreeMap<&str, String> = BTreeMap::new();
     for (i, theme) in themes.iter().enumerate() {
         let at = format!("{THEMES}/{i}");
@@ -108,6 +104,7 @@ pub(super) fn check(
             }
             if role.kind == TokenKind::FontFamily
                 && let TokenValue::String(family) = value
+                && let Some(font_families) = &font_families
                 && !font_families.contains(family.as_str())
             {
                 out.push(

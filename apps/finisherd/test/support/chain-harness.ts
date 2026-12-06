@@ -18,6 +18,8 @@ export interface Harness {
   readonly seen: Seen[];
   readonly audited: AuditInput[];
   readonly audit: Audit;
+  /** The clients' connections (to give one a peer process, or the registry a lineage). */
+  readonly connections: Connections;
   call(client: number, tag: string, payload: unknown): Promise<Exit.Exit<unknown, FinError>>;
   /** The call as a running fiber (to interrupt it). */
   fork(client: number, tag: string, payload: unknown): Fiber.Fiber<unknown, FinError>;
@@ -52,6 +54,7 @@ export function chainHarness(
     seen,
     audited,
     audit,
+    connections,
     call: (client, tag, payload) => Effect.runPromiseExit(chained[tag]!(payload, { client: { id: client }, headers: {} }) as Effect.Effect<unknown, FinError>),
     fork: (client, tag, payload) => Effect.runFork(chained[tag]!(payload, { client: { id: client }, headers: {} }) as Effect.Effect<unknown, FinError>),
     challenge: (client) => issueChallenge(connections.get(client)!).code,

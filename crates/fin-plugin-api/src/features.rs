@@ -193,6 +193,13 @@ pub const TX_FLOOR: Feature = Feature::Wire("tx.minSchemaVersion");
 /// legacy row.
 pub const FILE_PUBLISH: Feature = Feature::Field("fileCommands[].direction.publish");
 
+/// A command's `outputs` (fc §3.9, plan 8L Task 12, Decision 10): typed id outputs (`branch |
+/// item | asset | job`) read from a plugin command's returned `data` by JSON pointer for workflow
+/// steps. Typed and derived now so a manifest setting it must `require` this id and is
+/// `PLUGIN_HOST_API {missing}` on a host that does not announce it (not in [`HOST_FEATURES`]
+/// until served). Added after the freeze: no legacy row.
+pub const COMMAND_OUTPUTS: Feature = Feature::Field("commands[].outputs");
+
 /// The `field:` ids validation derives from a manifest (`featureUndeclared`, `validate::host_api`):
 /// a manifest setting one must `require` it. A field id is only enforced from this list, so every
 /// `field:` id naming a manifest field or value is here (`tests/manifest_freeze.rs`, #742), and
@@ -210,6 +217,7 @@ pub const DERIVED_FIELDS: &[Feature] = &[
     COMMAND_CATEGORY,
     COMMAND_ICON,
     COMMAND_INPUT,
+    COMMAND_OUTPUTS,
     UI_SURFACE_REVEALABLE,
 ];
 
@@ -266,6 +274,10 @@ pub const FEATURE_SUMMARIES: &[(Feature, &str)] = &[
     (
         COMMAND_INPUT,
         "A command's `input` (`none` or `selection`): whether clients bind the current selection's ids into its arguments by name.",
+    ),
+    (
+        COMMAND_OUTPUTS,
+        "A command's `outputs`: typed id outputs (`branch`, `item`, `asset`, `job`) read from `data` by JSON pointer for workflow steps.",
     ),
     (
         UI_SURFACE_REVEALABLE,

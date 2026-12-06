@@ -1,15 +1,20 @@
 //! The plan's checks beyond manifest validation: the signed custom metadata, catalog ids, the
 //! action against the installed version, licence warnings and look-alike ids.
 
+use std::collections::BTreeMap;
+use std::path::Path;
+
 use fin_plugin_api::{
-    Invalid, LicenceClass, Manifest, PackageFiles, Permission, PluginId, classify_worst,
-    codec_needs_copyleft_rules,
+    Invalid, LicenceClass, MANIFEST_FILE, Manifest, PackageFiles, Permission, PluginId,
+    classify_worst, codec_needs_copyleft_rules,
 };
 use semver::{Version, VersionReq};
 use serde_json::{Value, json};
 use sha2::Digest;
 
-use super::types::{PlanAction, PlanBackendLicence, PlanLicence, PlanWarning};
+use super::types::{
+    InstalledPlugin, PlanAction, PlanBackendLicence, PlanLicence, PlanWarning, WorkflowDiff,
+};
 use super::{PlanHost, PlanRequest};
 use crate::error::RegistryError;
 use crate::target::{TargetCustom, node_range, permissions_digest, signed_requires};
@@ -235,6 +240,89 @@ pub(super) fn command_warnings(m: &Manifest, installed: &[String]) -> Vec<PlanWa
         .filter(|(_, n)| !n.is_empty())
         .map(|(code, n)| PlanWarning::new(code, json!({ "names": n })))
         .collect()
+}
+
+/// Workflows added, changed or removed compared with the installed version (fc §3.9, §4.7;
+/// plan 8L Task 11): reads the installed manifest from `base/<installed.dir>/finisher-plugin.json`
+/// when present, compares each workflow by name using its canonical JSON, and returns `None` when
+/// there is no difference. Fails closed (`installed_unknown: true`) when an installed manifest
+/// cannot be read or does not parse as a full manifest of the same plugin
+/// ([`read_installed_workflows`]), so removing the last workflow can never silently auto-update.
+pub(super) fn workflow_diff(
+    m: &Manifest,
+    installed: Option<&InstalledPlugin>,
+    base: &Path,
+) -> Option<WorkflowDiff> {
+    let new_map: BTreeMap<String, String> = m
+        .contributes
+        .workflows
+        .iter()
+        .flatten()
+        .map(|w| {
+            (
+                w.name.clone(),
+                super::canonical_json(&serde_json::to_value(w).unwrap_or(Value::Null)),
+            )
+        })
+        .collect();
+    let old_map = match installed {
+        None => BTreeMap::new(),
+        Some(inst) => {
+            match read_installed_workflows(&base.join(&inst.dir).join(MANIFEST_FILE), &m.id) {
+                Ok(map) => map,
+                Err(()) => {
+                    return Some(WorkflowDiff {
+                        installed_unknown: true,
+                        ..WorkflowDiff::default()
+                    });
+                }
+            }
+        }
+    };
+
+    let mut diff = WorkflowDiff::default();
+    for (name, new_json) in &new_map {
+        match old_map.get(name) {
+            None => diff.added.push(name.clone()),
+            Some(old_json) if old_json != new_json => diff.changed.push(name.clone()),
+            Some(_) => {}
+        }
+    }
+    for name in old_map.keys() {
+        if !new_map.contains_key(name) {
+            diff.removed.push(name.clone());
+        }
+    }
+    (!diff.is_empty()).then_some(diff)
+}
+
+/// The installed version's workflows by name (canonical JSON). The installed manifest must pass
+/// install's checks that run without the package's files ([`fin_plugin_api::check_manifest`]:
+/// the byte cap, UTF-8, the full [`Manifest`] type, `manifestVersion` 1, identity, kind,
+/// permissions, contributions, workflows, …), the same code install runs, and name the same
+/// plugin. Anything else is `Err` (unknown), never an empty set: a manifest install refuses,
+/// such as `{}` or a version with build metadata, would otherwise read as "no workflows" and let
+/// an update that drops them auto-install. The checks that need the host, the package's files or
+/// the source are not re-run: a host upgrade would hold every update.
+fn read_installed_workflows(
+    manifest_path: &Path,
+    id: &PluginId,
+) -> Result<BTreeMap<String, String>, ()> {
+    let bytes = std::fs::read(manifest_path).map_err(|_| ())?;
+    let installed = fin_plugin_api::check_manifest(&bytes).map_err(|_| ())?;
+    if installed.id != *id {
+        return Err(());
+    }
+    Ok(installed
+        .contributes
+        .workflows
+        .iter()
+        .flatten()
+        .map(|w| {
+            let canon = super::canonical_json(&serde_json::to_value(w).unwrap_or(Value::Null));
+            (w.name.clone(), canon)
+        })
+        .collect())
 }
 
 /// `previewApi {kinds}` (fc §3.14, §9; plan 8K Task 1): the preview kinds `m` contributes,

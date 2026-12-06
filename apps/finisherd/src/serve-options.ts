@@ -8,6 +8,7 @@ import type { AgentRuntimeParts, AgentServeOptions } from "./agent/wiring.ts";
 import type { DiagnosticsOptions } from "./diagnostics.ts";
 import type { FontsOptions } from "./fonts.ts";
 import type { JobEngineOptions } from "./jobs/layer.ts";
+import type { Timers } from "./jobs/timers.ts";
 import type { RemoteListener } from "./net/remote.ts";
 import type { ApprovedDevPlugin } from "./plugins/host/dev.ts";
 import type { EgressTestHooks } from "./plugins/host/egress.ts";
@@ -22,6 +23,8 @@ export interface ServeOptions {
   readonly diagnostics?: DiagnosticsOptions;
   /** Agent and MCP credentials (tests): the clock expiry reads and the sweep's period (60 s). */
   readonly credentials?: { readonly clock?: () => number; readonly sweepMs?: number };
+  /** The timers of the server's delays a test moves with its clock (default: the system's): a project's poster quiet period (#1148). */
+  readonly timers?: Timers;
   /** The agent runtime's shared pieces, handed to tests once built (7A-2). */
   readonly onAgentCore?: (core: AgentCore) => void;
   /** The agent runtime's options (tests: the fake harness's scripts) and its parts once booted. */

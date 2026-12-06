@@ -10,7 +10,9 @@
 //   the plan samples (handed over as `extra.planSamples`; the worker refuses a plan that differs,
 //   and a key it does not compute again, `PLAN_MISMATCH`), the passing SVG checks, the `1080`
 //   proxies the cache holds (pinned `job:<id>` for the job's life, released by the wiring's end
-//   hook) and what the capability report left out (`extra.avoid`).
+//   hook) and what the capability report left out (`extra.avoid`). A job submitted `WHILE_OPEN`
+//   (#1148, a `project.list` poster's frame) is prepared on the engine open now and fails
+//   `ENGINE_CLOSED` when there is none: it never brings back a project a person closed.
 // - `onSucceeded`: each frame's entry is committed by `MediaCache.commit` (its `meta.json` and
 //   file verified, the key recomputed) for the project that asked; the RPC answers the files.
 import { realpath } from "node:fs/promises";
@@ -43,7 +45,7 @@ export const PREVIEW_TIMEOUT_S = 10;
 
 export interface PreviewFramesKindDeps {
   readonly serverData: string;
-  readonly projects: Pick<ProjectRegistryShape, "prepareMediaJob"> & Partial<Pick<ProjectRegistryShape, "rootsOf">>;
+  readonly projects: Pick<ProjectRegistryShape, "prepareMediaJob"> & Partial<Pick<ProjectRegistryShape, "rootsOf" | "whileOpen">>;
   /** The media cache (`undefined` when it did not open: the commit is then `CACHE_IO`). */
   readonly cache: () => MediaCache | undefined;
   /** `<server-data>/jobs` (default: `join(serverData, "jobs")`). */
@@ -62,9 +64,17 @@ export interface PreviewFramesKindDeps {
   readonly looked?: { note(projectId: string): void };
 }
 
-/** `["media.previewFrames", project, keys]`: one job per set of entries. */
-export function previewFramesDedupe(p: PreviewFramesParams): string {
-  return JSON.stringify([MEDIA_PREVIEW_FRAMES, p.projectId ?? null, p.keys]);
+/**
+ * The submitter's state (`SubmitSpec.host`, never a client's) of a job prepared only while its
+ * project is open (#1148): between its submit and its prepare the project may have been closed,
+ * and the server's own frame must not open it again. `params.branch` is then a branch id.
+ */
+export const WHILE_OPEN = { whileOpen: true } as const;
+const whileOpen = (host: unknown): boolean => (host as { readonly whileOpen?: unknown } | null | undefined)?.whileOpen === true;
+
+/** `["media.previewFrames", project, keys]`: one job per set of entries (a `WHILE_OPEN` one apart: its prepare differs). */
+export function previewFramesDedupe(p: PreviewFramesParams, host?: unknown): string {
+  return JSON.stringify([MEDIA_PREVIEW_FRAMES, p.projectId ?? null, p.keys, ...(whileOpen(host) ? ["whileOpen"] : [])]);
 }
 
 const invalid = (field: string, why: string): FinError => finError("JOB_PARAMS_INVALID", `params.${field}: ${why}`, { field }, "ask for preview frames through media.previewFrames");
@@ -108,7 +118,9 @@ export function mediaPreviewFramesKind(deps: PreviewFramesKindDeps): KindSpec<Pr
         const inDir = join(dirs.job, "in");
         yield* Effect.tryPromise({ try: () => mkdirSafe(dirs.job, "in"), catch: toFinError });
         deps.looked?.note(projectId);
-        const done = yield* deps.projects.prepareMediaJob(projectId, p.branch, p.timeline, p.at.map(String), inDir, join(deps.serverData, "fonts"), undefined);
+        const projects = whileOpen(ctx.host) ? deps.projects.whileOpen : deps.projects;
+        if (projects === undefined) return yield* Effect.fail(invalid("projectId", "this server prepares no job for an open project only"));
+        const done = yield* projects.prepareMediaJob(projectId, p.branch, p.timeline, p.at.map(String), inDir, join(deps.serverData, "fonts"), undefined);
         const cache = deps.cache();
         if (cache !== undefined) yield* Effect.tryPromise({ try: () => cache.attachProxies(inDir, `job:${ctx.job.id}`, [projectId]), catch: toFinError });
         // Under the roots the prepare resolved under (#654); a registry without them: its current ones.

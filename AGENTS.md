@@ -11,6 +11,7 @@
 - Non-test source files ≤ 600 lines, tests ≤ 1500.
 - No cloud-only imports in this repository.
 - The spec is `docs/specs/2026-11-01-finisher-architecture-design.md`.
+- Client and desktop tests follow `docs/engineering/testing-client.md`; run them with `pnpm test:client`.
 - Spikes, evaluations, benchmarks and scratchpads live in `archive/` (git-ignored). Only durable conclusions go into the spec.
 - Evaluation data must be permissively licensed too: no NC or share-alike corpora. Committed media is allowed only for codec conformance vectors in `crates/fin-codecs/tests/data/vp9/`, listed in its `MANIFEST.json`, at most 256 KiB per file and 2 MiB in total.
 - Every dependency (a Rust crate or an npm package, new or updated) must be published ≥7 days before it's locked; run `pnpm check:dep-age` (or `check:crate-age` or `check:npm-age` alone) before merging dependency changes. The one exception: a version that fixes a published advisory may be younger if it is listed with that advisory in `scripts/dep-age-allow.json` and the commit cites it; remove the entry once the version is old enough (the check says so).

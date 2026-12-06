@@ -44,6 +44,7 @@ Entry fields:
 - `icon` (optional): Icon name from the host's closed icon table (fc §3.8). Host feature `field:commands[].icon`.
 - `input` (optional): Selection context a client may bind to arguments by name (`none` or `selection`; fc §3.8). Defaults to `none`. Host feature `field:commands[].input`.
 - `name` (required): `[a-z0-9][a-z0-9-]{0,63}`, unique in the plugin.
+- `outputs` (optional): Typed id outputs read from `data` by JSON pointer for workflow steps (fc §3.9, plan 8L Decision 10). Host feature `field:commands[].outputs`.
 - `timeoutS` (optional): Seconds, 1 to 60; 10 when absent.
 - `title` (required): A message key in the `en` catalogue.
 - `writes` (optional): Whether the command returns a transaction (`project.write` for the invoker).

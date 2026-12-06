@@ -6,6 +6,7 @@
 // Whatever cannot be established is not exclusive: the check then refuses group write.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { keptAnswers, MEMBERSHIP_KEEP_MS } from "./kept-answers.ts";
 
 /** What the check reads of the account database (tests: a fake one). */
 export interface AccountDb {
@@ -62,13 +63,35 @@ export function readDsclList(text: string): Map<number, string[]> {
 
 type Run = (cmd: string, args: readonly string[]) => string | undefined;
 
-const run: Run = (cmd, args) => {
-  try {
-    return execFileSync(cmd, args, { encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 16 * 1024 * 1024 });
-  } catch {
-    return undefined;
-  }
-};
+/**
+ * How long the account database's answer `out` is reused (`kept-answers.ts`): `MEMBERSHIP_KEEP_MS`
+ * when it is well formed for its command, else not at all, so a one-off odd answer (an empty
+ * `GroupMembership` read would say "no members") counts for one check only, as before.
+ */
+export function keepAccountAnswer(cmd: string, args: readonly string[], out: string): number {
+  const line = [cmd, ...args].join(" ");
+  if (/^dscl \. -list \/(Users|Groups) PrimaryGroupID$/.test(line)) return readDsclList(out).size > 0 ? MEMBERSHIP_KEEP_MS : 0;
+  if (cmd === "dscl" && args[1] === "-read" && args[3] === "GroupMembership") return /^GroupMembership:/m.test(out) ? MEMBERSHIP_KEEP_MS : 0;
+  if (cmd === "getent" && args[0] === "group" && args.length === 2) return readGroups(out).has(Number(args[1])) ? MEMBERSHIP_KEEP_MS : 0;
+  if (cmd === "getent" && args[0] === "passwd" && args.length === 1) return readPrimaries(out).size > 0 ? MEMBERSHIP_KEEP_MS : 0;
+  return 0;
+}
+
+/**
+ * The real runs. Each check builds a fresh `accountDb`, so their well-formed answers are kept
+ * across checks for `MEMBERSHIP_KEEP_MS` (`keepAccountAnswer`); a run that failed or answered
+ * oddly is not kept, and the next check asks again.
+ */
+const run: Run = keptAnswers(
+  (cmd, args) => {
+    try {
+      return execFileSync(cmd, args, { encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 16 * 1024 * 1024 });
+    } catch {
+      return undefined;
+    }
+  },
+  keepAccountAnswer,
+);
 
 const file = (p: string): string | undefined => {
   try {
