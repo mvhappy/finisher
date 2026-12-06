@@ -11,6 +11,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use fin_codec_echo::Echo;
+use fin_media::VideoCodec;
 use fin_media::backend::VendorClass;
 use fin_plugin_api::manifest::{CodecBackendContribution, SeekCost};
 use fin_plugin_sdk::codec::CodecHelper;
@@ -62,13 +63,29 @@ fn helper_run(entry: CodecBackendContribution, mut launch: fn() -> process::Laun
 #[test]
 fn codec_profile_passes_builtin_decoders() {
     let require = std::env::var("FIN_REQUIRE_PLATFORM_CODECS").as_deref() == Ok("1");
+    let probe = fin_codecs::probe::backends();
     let mut sources = vec![builtin::av1()];
     sources.extend(builtin::vp9());
     match builtin::h264() {
         Ok(s) => sources.push(s),
-        Err(e) => println!("notice: no H.264 fixture (the OS has no H.264 encoder): {e}"),
+        Err(e) if e.code == "CODEC_UNAVAILABLE" => {
+            let platform: Vec<&str> = probe
+                .decoders()
+                .iter()
+                .map(|b| b.entry())
+                .filter(|x| {
+                    x.class != VendorClass::Software && x.decode.contains(&VideoCodec::H264)
+                })
+                .map(|x| x.name)
+                .collect();
+            assert!(
+                !require || platform.is_empty(),
+                "no H.264 fixture for {platform:?} (FIN_REQUIRE_PLATFORM_CODECS=1): {e}"
+            );
+            println!("notice: no H.264 fixture (the OS has no H.264 encoder): {e}");
+        }
+        Err(e) => panic!("the H.264 fixture: {e} {}", e.details),
     }
-    let probe = fin_codecs::probe::backends();
     let mut tested = Vec::new();
     for backend in probe.decoders() {
         let name = backend.entry().name;

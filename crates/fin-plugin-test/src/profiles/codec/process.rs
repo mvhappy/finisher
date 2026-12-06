@@ -11,9 +11,9 @@
 
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use fin_jobhost::{ProcessTree, TreeCommand};
@@ -96,7 +96,10 @@ impl Drop for ChildEnd {
 pub fn program(exe: PathBuf) -> Launch {
     Box::new(move || {
         let tmp = tempfile::tempdir()?;
-        let dir = std::fs::canonicalize(tmp.path())?;
+        // Absolute (`plugin::absolute`), never Windows' verbatim `\\?\` form, which
+        // `CreateProcessW` refuses as a working directory.
+        let dir =
+            crate::plugin::absolute(tmp.path()).map_err(|e| std::io::Error::other(e.message))?;
         let temp = ["TMPDIR", "TEMP", "TMP"];
         let mut env = crate::process::base_env();
         env.retain(|(k, _)| !temp.contains(&k.to_string_lossy().as_ref()));
@@ -194,7 +197,7 @@ struct Live {
     /// Set by a session whose helper broke: the next `open` starts another.
     broken: Arc<AtomicBool>,
     _messages: Receiver<WorkerMsg>,
-    audit: Arc<Mutex<rings::Audit>>,
+    audit: rings::Audit,
 }
 
 impl Live {
@@ -283,11 +286,7 @@ impl PluginSubject {
             end: io.end,
             broken: Arc::default(),
             _messages: messages,
-            audit: Arc::new(Mutex::new(rings::Audit::new(
-                &root,
-                &id,
-                self.opts.slot_bytes,
-            ))),
+            audit: rings::Audit::new(&root, &id, self.opts.slot_bytes),
         };
         let attach = attach(&root, &id, self.opts.slot_bytes);
         live.send(&HostMsg::Attach(attach)).map_err(start_failed)?;
@@ -351,7 +350,7 @@ impl PluginSubject {
         let mut config = Map::new();
         config.insert("gop".into(), Value::from(GOP));
         let enc = link.encoder(s, &[], config);
-        note(&live.audit);
+        live.audit.note();
         let mut enc = enc?;
         let frames: Vec<client::Frame> = raw_frames(s)
             .into_iter()
@@ -391,7 +390,7 @@ impl Subject for PluginSubject {
         let dec = link.decoder(&fixture.stream, &fixture.extradata, Map::new());
         // The client's epoch, from the request it published (the audit's "no reply to a
         // request never asked").
-        note(&live.audit);
+        live.audit.note();
         let dec = dec.map_err(|e| mark(&broken, e))?;
         Ok(Box::new(PluginSession { dec, broken }))
     }
@@ -399,7 +398,7 @@ impl Subject for PluginSubject {
     fn audit(&mut self) -> Vec<Finding> {
         let mut out = std::mem::take(&mut self.pending);
         if let Some(l) = self.live.as_mut() {
-            out.extend(audit_of(&l.audit));
+            out.extend(l.audit.check());
         }
         out
     }
@@ -414,7 +413,7 @@ impl Subject for PluginSubject {
             live.end.kill();
         }
         // Once it has exited: what it left in the rings is final.
-        self.pending.extend(audit_of(&live.audit));
+        self.pending.extend(live.audit.check());
         match (sent, code) {
             (Ok(()), Some(0)) => Ok(()),
             (_, code) => Err(JobError::new(
@@ -434,16 +433,6 @@ impl Drop for PluginSubject {
             }
         }
     }
-}
-
-fn note(audit: &Mutex<rings::Audit>) {
-    if let Ok(mut a) = audit.lock() {
-        a.note();
-    }
-}
-
-fn audit_of(audit: &Mutex<rings::Audit>) -> Vec<Finding> {
-    audit.lock().map(|mut a| a.check()).unwrap_or_default()
 }
 
 /// Marks the helper broken on an error that leaves it unusable.

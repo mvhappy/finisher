@@ -15,7 +15,8 @@
 //! finding, `SHM_REFUSED {reason}` as the host refuses it.
 
 use std::collections::BTreeSet;
-use std::io::Read;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -24,7 +25,7 @@ use fin_plugin_api::protocol::codec::{
     REPLY_SLOT, REPLY_SLOTS, REQUEST_SLOT, REQUEST_SLOTS, ReplyHeader, RequestHeader,
     decode_message, reply_ring_name, request_ring_name,
 };
-use fin_shm::{HEADER_BYTES, RingReader, RingSpec, SlotState};
+use fin_shm::{HEADER_BYTES, RingReader, RingSpec, SLOT_ENTRY_BYTES, SlotState};
 use serde_json::{Value, json};
 
 use super::finding;
@@ -57,7 +58,7 @@ pub(super) struct Audit {
     request: Ring,
     reply: Ring,
     last_seq: [u64; REPLY_SLOTS as usize],
-    /// Every request `(epoch, id)` the request ring has published, as far as seen.
+    /// The epoch of every request the request ring has published, as far as seen.
     epochs: BTreeSet<u64>,
 }
 
@@ -203,7 +204,10 @@ fn refused(ring: &Ring, e: &CoreError) -> Finding {
 }
 
 /// Every slot of `ring`, or `None` (with its finding) when the file breaks a rule or does not
-/// read. A ring whose header is still zero has not been written: every slot must be empty.
+/// read. The file is opened once, with `fin-shm`'s checks (no link in its path, one link, a
+/// regular file within the ring's size) and its exact size. A ring whose header is still zero
+/// has not been written: its slot table, read through the same handle, must be zero too,
+/// unless the writer wrote the header meanwhile (it is read again before that is a breach).
 fn read_ring(ring: &mut Ring, out: &mut Vec<Finding>) -> Option<Vec<Slot>> {
     let fail =
         |reason: &str, what: String| breach(reason, format!("the {} ring {what}", ring.name));
@@ -211,13 +215,41 @@ fn read_ring(ring: &mut Ring, out: &mut Vec<Finding>) -> Option<Vec<Slot>> {
         out.push(fail("overCap", "has no layout".into()));
         return None;
     };
-    let mut header = [0u8; HEADER_BYTES as usize];
-    let read = std::fs::File::open(&ring.path).and_then(|mut f| f.read_exact(&mut header));
-    if let Err(e) = read {
-        out.push(fail("io", format!("does not read: {e}")));
-        return None;
+    let file = match fin_shm::checked_open(&ring.path, layout.file_bytes) {
+        Ok(f) => f,
+        Err(e) => {
+            out.push(refused(ring, &e));
+            return None;
+        }
+    };
+    match file.metadata() {
+        Ok(m) if m.len() == layout.file_bytes => {}
+        Ok(m) => {
+            let what = format!(
+                "is {} bytes, not its {}: a write outside the ring",
+                m.len(),
+                layout.file_bytes
+            );
+            out.push(fail("sizeMismatch", what));
+            return None;
+        }
+        Err(e) => {
+            out.push(fail("io", format!("does not read: {e}")));
+            return None;
+        }
     }
-    if header.iter().all(|b| *b == 0) {
+    let zero = |at: u64, len: usize, out: &mut Vec<Finding>| -> Option<bool> {
+        let mut bytes = vec![0u8; len];
+        match read_at(&file, at, &mut bytes) {
+            Ok(()) => Some(bytes.iter().all(|b| *b == 0)),
+            Err(e) => {
+                out.push(fail("io", format!("does not read: {e}")));
+                None
+            }
+        }
+    };
+    let header = HEADER_BYTES as usize;
+    if zero(0, header, out)? {
         if ring.written {
             out.push(fail(
                 "header",
@@ -225,7 +257,15 @@ fn read_ring(ring: &mut Ring, out: &mut Vec<Finding>) -> Option<Vec<Slot>> {
             ));
             return None;
         }
-        return unwritten(ring, layout.seq_offset(0), out);
+        let table = SLOT_ENTRY_BYTES as usize * ring.spec.slots as usize;
+        if zero(layout.seq_offset(0), table, out)? {
+            return Some((0..ring.spec.slots).map(|_| Slot::Empty).collect());
+        }
+        if zero(0, header, out)? {
+            out.push(fail("header", "has slots written under no header".into()));
+            return None;
+        }
+        // The writer opened the ring between the two reads: read it as written.
     }
     ring.written = true;
     let mut reader = match RingReader::open_untrusted(&ring.path, layout.file_bytes) {
@@ -269,27 +309,8 @@ fn read_slot(reader: &mut RingReader, i: u32) -> Result<Slot, CoreError> {
     Ok(Slot::Busy)
 }
 
-/// The slots of a ring whose header is zero: a slot's sequence before the header is a write
-/// the writer's open never made.
-fn unwritten(ring: &Ring, table: u64, out: &mut Vec<Finding>) -> Option<Vec<Slot>> {
-    let mut bytes = vec![0u8; 16 * ring.spec.slots as usize];
-    let read = std::fs::File::open(&ring.path).and_then(|mut f| {
-        std::io::Seek::seek(&mut f, std::io::SeekFrom::Start(table))?;
-        f.read_exact(&mut bytes)
-    });
-    if let Err(e) = read {
-        out.push(breach(
-            "io",
-            format!("the {} ring does not read: {e}", ring.name),
-        ));
-        return None;
-    }
-    if bytes.iter().any(|b| *b != 0) {
-        out.push(breach(
-            "header",
-            format!("the {} ring has slots written under no header", ring.name),
-        ));
-        return None;
-    }
-    Some((0..ring.spec.slots).map(|_| Slot::Empty).collect())
+/// `buf.len()` bytes of `file` at `at`, through the one handle (`&File` reads and seeks).
+fn read_at(mut file: &File, at: u64, buf: &mut [u8]) -> std::io::Result<()> {
+    file.seek(SeekFrom::Start(at))?;
+    file.read_exact(buf)
 }
