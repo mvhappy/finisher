@@ -2,7 +2,7 @@
 // own and its escalations), whether it writes through the store's guard, and whether a person
 // must confirm it. Split from `scopes.ts`, which keeps the vocabulary and the rules.
 import type { PrincipalKind } from "./auth.ts";
-import { isDevice, RULE_WHO } from "./principal-is.ts";
+import { isDevice, isPersonsOwnDevice, RULE_WHO } from "./principal-is.ts";
 import { type FinRpcTag, HUMAN_ONLY, RPC_SCOPES, type RpcRule, type RuleFacts, type Scope } from "./scopes.ts";
 
 /** The RPCs that write through the store's guard: exactly the rules with `writes`. */
@@ -70,13 +70,14 @@ export function requiredScopes(tag: FinRpcTag, payload: unknown, facts: RuleFact
  * Whether `principal` may call `tag` with `payload` (arch D53), so that a client asks this
  * instead of reading `kind`. It mirrors the chain's checks in their order: who the rule admits
  * (`only`); a device-only payload from any other principal; a human-only scope needs a human;
- * every scope the call needs held. A UI hint only: it cannot see the chain's later checks (a
+ * every scope the call needs held, less the rule's own for a `personal` payload from a person's
+ * device. A UI hint only: it cannot see the chain's later checks (a
  * parent's own children, reach, command rules, whether a person is present), and the chain
  * stays the authority. Without `facts` it also misses the escalations that read resolved facts
  * (`RuleFacts`, e.g. a protected target).
  */
 export function mayCall(
-  principal: { readonly kind: PrincipalKind; readonly human: boolean; readonly scopes: ReadonlyArray<Scope> },
+  principal: { readonly kind: PrincipalKind; readonly human: boolean; readonly scopes: ReadonlyArray<Scope>; readonly subject?: string | undefined },
   tag: FinRpcTag,
   payload: unknown = {},
   facts: RuleFacts = {},
@@ -84,7 +85,9 @@ export function mayCall(
   const r = ruleOf(tag);
   if (r.only !== undefined && !RULE_WHO[r.only].test(principal)) return false;
   if (!isDevice(principal) && r.deviceOnly?.(payload as never) === true) return false;
-  const required = requiredScopes(tag, payload, facts);
+  // A client's view of the personal waiver; the server's chain also asks that the person is present.
+  const waived = r.personal?.(payload as never) === true && isPersonsOwnDevice(principal) ? r.scopes : [];
+  const required = requiredScopes(tag, payload, facts).filter((s) => !waived.includes(s));
   // person-check: a client's view: not a person at all; the server's chain asks presence
   if (!principal.human && required.some((s) => HUMAN_ONLY.has(s))) return false;
   return required.every((s) => principal.scopes.includes(s));

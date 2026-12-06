@@ -2331,7 +2331,20 @@ export type KeyValueType =
     }
   | {
       shape: "provider";
+    }
+  | {
+      maxBytes: number;
+      maxDepth: number;
+      of: InlineKind;
+      shape: "inline";
     };
+/**
+ * What an inline value is. The server checks this much and reads nothing else into it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "InlineKind".
+ */
+export type InlineKind = "document" | "languageTag";
 /**
  * A generation modality (sub-project 8 spec §9.1's `providers[].modalities`).
  *
@@ -10201,6 +10214,11 @@ export interface KernelKey {
    */
   name: string;
   param?: KeyParam;
+  /**
+   * Whether it is a person's own interface value (sp9 P6): set in the `user` layer only, by
+   * that person's device without `settings.admin`. Never project-settable ([`checked`]).
+   */
+  personal: boolean;
   /**
    * Whether a trusted project file may set it (§4.3).
    */

@@ -4,8 +4,8 @@ import { Schema } from "effect";
 import { AuditEntrySchema, AuditKindSchema } from "./audit.ts";
 import { EnvStateSchema, type ProtocolRange, ProtocolRangeSchema, RouteSchema } from "./devices.ts";
 import { HookEvent, HookLayer } from "./hooks.ts";
-import { SubjectIdSchema } from "./principal-is.ts";
 import { HUMAN_ONLY, SCOPES, type Scope, ScopeSchema } from "./scope-names.ts";
+import { SubjectIdSchema } from "./subject.ts";
 import { wildcardList } from "./wire-shapes.ts";
 
 export const PrincipalKind = Schema.Literals(["anonymous", "local", "console", "device", "agent", "mcp", "plugin"]);

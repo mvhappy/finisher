@@ -12586,6 +12586,21 @@
       ],
       "type": "object"
     },
+    "InlineKind": {
+      "description": "What an inline value is. The server checks this much and reads nothing else into it.",
+      "oneOf": [
+        {
+          "const": "document",
+          "description": "A JSON object of the client's own (a person's named arrangements, sp9 §6.1).",
+          "type": "string"
+        },
+        {
+          "const": "languageTag",
+          "description": "A well-formed language tag ([`is_language_tag`]), such as `pt-BR`, stored as sent: not\ncanonical in case, and not known to name a language anyone ships.",
+          "type": "string"
+        }
+      ]
+    },
     "InputBinding": {
       "description": "`in/inputs.local.json` (module docs): each name's place where the worker runs.",
       "properties": {
@@ -15151,6 +15166,10 @@
         "param": {
           "$ref": "#/$defs/KeyParam"
         },
+        "personal": {
+          "description": "Whether it is a person's own interface value (sp9 P6): set in the `user` layer only, by\nthat person's device without `settings.admin`. Never project-settable ([`checked`]).",
+          "type": "boolean"
+        },
         "projectSettable": {
           "description": "Whether a trusted project file may set it (§4.3).",
           "type": "boolean"
@@ -15166,6 +15185,7 @@
         "projectSettable",
         "agentVisible",
         "guarded",
+        "personal",
         "default",
         "consumer"
       ],
@@ -15291,6 +15311,35 @@
           },
           "required": [
             "shape"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A personal key's value, kept inline in the layer, at most `max_bytes` and nested at most\n`max_depth` deep (a scalar is 0, `{}` is 1). A document's bytes are counted as JSON\nindented by two spaces, in UTF-8 (the form the layer's file holds it in; the layer's\nwriter and readers measure it). A language tag's are the tag's own\n([`LANGUAGE_TAG_MAX_BYTES`], which [`is_language_tag`] asks).",
+          "properties": {
+            "maxBytes": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxDepth": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "of": {
+              "$ref": "#/$defs/InlineKind"
+            },
+            "shape": {
+              "const": "inline",
+              "type": "string"
+            }
+          },
+          "required": [
+            "shape",
+            "of",
+            "maxBytes",
+            "maxDepth"
           ],
           "type": "object"
         }
@@ -37735,6 +37784,7 @@
         "default": null,
         "guarded": true,
         "name": "defaults.agent.role",
+        "personal": false,
         "projectSettable": false,
         "type": {
           "of": "role",
@@ -37748,6 +37798,7 @@
         "default": null,
         "guarded": false,
         "name": "defaults.captions.style",
+        "personal": false,
         "projectSettable": true,
         "type": {
           "of": "captionStyle",
@@ -37761,6 +37812,7 @@
         "default": null,
         "guarded": false,
         "name": "defaults.export.template",
+        "personal": false,
         "projectSettable": true,
         "type": {
           "of": "formatTemplate",
@@ -37775,6 +37827,7 @@
         "guarded": true,
         "name": "defaults.provider.<capability>",
         "param": "capability",
+        "personal": false,
         "projectSettable": false,
         "type": {
           "shape": "provider"
@@ -37787,6 +37840,7 @@
         "default": null,
         "guarded": true,
         "name": "defaults.qa.profile",
+        "personal": false,
         "projectSettable": false,
         "type": {
           "of": "qaProfile",
@@ -37800,6 +37854,7 @@
         "default": [],
         "guarded": true,
         "name": "profiles.active",
+        "personal": false,
         "projectSettable": false,
         "type": {
           "of": "profile",
@@ -37809,10 +37864,27 @@
       {
         "agentVisible": false,
         "class": "V",
+        "consumer": "sub-project 9 (the client's named arrangements)",
+        "default": null,
+        "guarded": false,
+        "name": "ui.arrangements",
+        "personal": true,
+        "projectSettable": false,
+        "type": {
+          "maxBytes": 32768,
+          "maxDepth": 16,
+          "of": "document",
+          "shape": "inline"
+        }
+      },
+      {
+        "agentVisible": false,
+        "class": "V",
         "consumer": "8K (pinned by 8I Task 13)",
         "default": null,
         "guarded": true,
         "name": "ui.keymap",
+        "personal": false,
         "projectSettable": false,
         "type": {
           "of": "keymap",
@@ -37826,6 +37898,7 @@
         "default": null,
         "guarded": false,
         "name": "ui.layout",
+        "personal": false,
         "projectSettable": true,
         "type": {
           "of": "layout",
@@ -37835,10 +37908,27 @@
       {
         "agentVisible": false,
         "class": "V",
+        "consumer": "sub-project 9 (the interface language; unset follows the system)",
+        "default": null,
+        "guarded": false,
+        "name": "ui.locale",
+        "personal": true,
+        "projectSettable": false,
+        "type": {
+          "maxBytes": 64,
+          "maxDepth": 0,
+          "of": "languageTag",
+          "shape": "inline"
+        }
+      },
+      {
+        "agentVisible": false,
+        "class": "V",
         "consumer": "8K / sub-project 9",
         "default": null,
         "guarded": false,
         "name": "ui.theme",
+        "personal": false,
         "projectSettable": true,
         "type": {
           "of": "theme",

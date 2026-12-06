@@ -5,27 +5,32 @@
 The closed table of kernel keys and alias kinds a customisation layer may set (first-class spec
 §4.3; [the spec](../specs/2026-11-15-plugins-first-class-design.md)). A key a layer sets that is not
 here is ignored on read and refused on write. A project file sets only project-settable keys and
-aliases; guarded keys and aliases are watched for edits made outside `customise.set`.
+aliases; guarded keys and aliases are watched for edits made outside `customise.set`. A personal
+key is a person's own interface value: it lives in the `user` layer only, that person's device
+writes it without `settings.admin`, and no project, profile, plugin or agent sets it.
 
 ## Kernel keys
 
-| Key | Type | Class | Project-settable | Agent-visible | Guarded | Default | Consumer |
-|---|---|---|---|---|---|---|---|
-| `defaults.agent.role` | ref `role` | V | no | no | **yes** | unset | 8J |
-| `defaults.captions.style` | ref `captionStyle` | V | yes | yes | no | unset | 8I (Task 16) |
-| `defaults.export.template` | ref `formatTemplate` | V | yes | yes | no | unset | 8I (Task 16) |
-| `defaults.provider.<capability>` | provider | V | no | yes | **yes** | unset | 8I for transcribe:&lt;language&gt; (Task 16); 8G for generate:&lt;modality&gt; |
-| `defaults.qa.profile` | ref `qaProfile` | V | no | yes | **yes** | unset | sub-project 10 |
-| `profiles.active` | list of ref `profile` | V | no | no | **yes** | `[]` | 8I (Task 13) |
-| `ui.keymap` | ref `keymap` | V | no | no | **yes** | unset | 8K (pinned by 8I Task 13) |
-| `ui.layout` | ref `layout` | V | yes | no | no | unset | 8K / sub-project 9 |
-| `ui.theme` | ref `theme` | V | yes | no | no | unset | 8K / sub-project 9 |
+| Key | Type | Class | Project-settable | Agent-visible | Guarded | Personal | Default | Consumer |
+|---|---|---|---|---|---|---|---|---|
+| `defaults.agent.role` | ref `role` | V | no | no | **yes** | no | unset | 8J |
+| `defaults.captions.style` | ref `captionStyle` | V | yes | yes | no | no | unset | 8I (Task 16) |
+| `defaults.export.template` | ref `formatTemplate` | V | yes | yes | no | no | unset | 8I (Task 16) |
+| `defaults.provider.<capability>` | provider | V | no | yes | **yes** | no | unset | 8I for transcribe:&lt;language&gt; (Task 16); 8G for generate:&lt;modality&gt; |
+| `defaults.qa.profile` | ref `qaProfile` | V | no | yes | **yes** | no | unset | sub-project 10 |
+| `profiles.active` | list of ref `profile` | V | no | no | **yes** | no | `[]` | 8I (Task 13) |
+| `ui.arrangements` | inline document, at most 32768 bytes (UTF-8, as JSON indented by two spaces) and 16 levels | V | no | no | no | **yes** | unset | sub-project 9 (the client's named arrangements) |
+| `ui.keymap` | ref `keymap` | V | no | no | **yes** | no | unset | 8K (pinned by 8I Task 13) |
+| `ui.layout` | ref `layout` | V | yes | no | no | no | unset | 8K / sub-project 9 |
+| `ui.locale` | inline language tag, at most 64 bytes | V | no | no | no | **yes** | unset | sub-project 9 (the interface language; unset follows the system) |
+| `ui.theme` | ref `theme` | V | yes | no | no | no | unset | 8K / sub-project 9 |
 
 A `ref` value is a qualified id (`@publisher/pack:name`) or a kernel or bundled bare name, never a
 path; a built-in caption style is spelled `preset:<name>`. An alias target is a qualified id (or
 `preset:<name>` for a caption style), never a bare name. For a `generate:<modality>` capability
 the provider value is `{provider, model}`, where `model` is the provider catalogue's opaque,
-non-empty model id.
+non-empty model id. An inline value is kept in the layer as it was sent: a document is a JSON
+object the server does not read into, a language tag is a well-formed RFC 5646 tag (`pt-BR`).
 
 ## Alias kinds
 
