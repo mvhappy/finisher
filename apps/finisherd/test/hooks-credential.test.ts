@@ -340,17 +340,22 @@ describe("bounds and scope of an ending (review of Task 5)", () => {
     const creds = r.server.agents.hookWiring.credentials!;
     const h1 = r.server.agents.hooks.hooks(r.projectId).find((h) => h.id === "reader")!;
     creds.forRun(h1, r.projectId);
+    const olderIds = hookCreds(r).map((c) => c.id);
     userHooks(r.serverData, [hook("reader", "UserPrompt", fin("view"), { fin: true, timeoutS: 30 })]);
     const h2 = r.server.agents.hooks.hooks(r.projectId).find((h) => h.id === "reader")!;
     const path2 = creds.forRun(h2, r.projectId);
+    // Told apart by which mint made it, not by list order: two mints in one millisecond tie on
+    // `createdAt`, and the list breaks that tie on the ids' random part.
+    const newer = hookCreds(r).find((c) => !olderIds.includes(c.id))!.id;
     // A run that resolved the old configuration before the change uses (or mints) its own.
     const path1 = creds.forRun(h1, r.projectId);
     expect(path1).not.toBe(path2);
-    const byKey = hookCreds(r);
-    expect(byKey.filter((c) => c.status === "live")).toHaveLength(2);
+    expect(hookCreds(r).filter((c) => c.status === "live")).toHaveLength(2);
     // The next resolution ends the old key only.
     await fire(r, "PreCommand");
-    expect(hookCreds(r).map((c) => [c.id === byKey[0]!.id ? "newer" : "older", c.status])).toEqual([["newer", "live"], ["older", "revoked"]]);
+    const after = hookCreds(r);
+    expect(after).toHaveLength(2);
+    expect(Object.fromEntries(after.map((c) => [c.id === newer ? "newer" : "older", c.status]))).toEqual({ newer: "live", older: "revoked" });
   });
 });
 
