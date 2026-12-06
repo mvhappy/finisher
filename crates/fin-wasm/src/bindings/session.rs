@@ -11,6 +11,8 @@
 //! and `speculativeHash` the queue's. A drag (Task 6): `setTransient` and `clearTransient` over
 //! [`crate::core::transient`], drawn by frames and audio after the queue, never sent, queued or
 //! reported, and in neither hash.
+//! Reads for a client store (sub-project 9 Task 6): `takeChanges`, `entitiesJson` and
+//! `entitiesJsonByIds` over [`crate::core::changes`], of the state the queue draws.
 
 use fin_core::{CoreError, Rational};
 use serde::Serialize;
@@ -291,5 +293,31 @@ impl Session {
     #[wasm_bindgen(js_name = takeEvents)]
     pub fn take_events(&mut self) -> String {
         json_of(&self.0.take_events())
+    }
+
+    /// What changed in the state the queue draws since the last call, as JSON `{all, project,
+    /// changed, shifts}`: read `changed` (ids by kind) again with `entitiesJsonByIds`, an id
+    /// that does not come back being gone, and move every other item on a shift's `track`
+    /// starting at or after `from` by `by`, the shifts in order. `project`: the project's own
+    /// part changed. `all` (the first call, and past 4096 entries): read `entitiesJson` instead.
+    #[wasm_bindgen(js_name = takeChanges)]
+    pub fn take_changes(&mut self) -> String {
+        json_of(&self.0.take_changes())
+    }
+
+    /// The project as a store keeps it, as JSON `{project, entities}`: its own part, and every
+    /// asset, bin, style, timeline, track and item as `patches.subscribe` upserts one.
+    #[wasm_bindgen(js_name = entitiesJson)]
+    pub fn entities_json(&self) -> String {
+        json_of(&self.0.entities())
+    }
+
+    /// `entitiesJson` of the entities `idsJson` names alone: ids by kind (`SessionIdsToRead`),
+    /// as `takeChanges` gives them in `changed`, a kind left out naming none. An id nothing
+    /// holds gives nothing. Throws `INVALID_FORMAT`.
+    #[wasm_bindgen(js_name = entitiesJsonByIds)]
+    pub fn entities_json_by_ids(&self, ids_json: &str) -> Result<String, JsValue> {
+        let ids = crate::core::changes::ids(ids_json).map_err(|e| throw(&e))?;
+        Ok(json_of(&self.0.entities_by_ids(&ids)))
     }
 }

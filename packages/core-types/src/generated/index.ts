@@ -1888,12 +1888,25 @@ export type CommandAliasState = "live" | "retired";
  */
 export type CommandAudience = "agent" | "ui";
 /**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommandClientSelectedKind".
+ */
+export type CommandClientSelectedKind = "item" | "track" | "asset" | "marker" | "transition";
+/**
  * What selection context a client may bind into a command's arguments by name (fc §3.8).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "CommandInput".
  */
 export type CommandInput = "none" | "selection";
+/**
+ * The typed id kind a workflow step output may carry (fc §3.9, plan 8L Decision 10): only
+ * server-resolved ids flow between steps, never free text or arbitrary plugin data.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "OutputIdKind".
+ */
+export type OutputIdKind = "branch" | "item" | "asset" | "job";
 /**
  * What a command returns, at most one envelope line (1 MiB). `tx` is committed by the host
  * under the invoker with `baseRev = rev` and `via` set by the host only; plugins propose,
@@ -2281,7 +2294,8 @@ export type ContributionKind =
   | "generators"
   | "settings"
   | "profiles"
-  | "suggestions";
+  | "suggestions"
+  | "workflows";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ProjectId".
@@ -2326,7 +2340,20 @@ export type KeyValueType =
     }
   | {
       shape: "provider";
+    }
+  | {
+      maxBytes: number;
+      maxDepth: number;
+      of: InlineKind;
+      shape: "inline";
     };
+/**
+ * What an inline value is. The server checks this much and reads nothing else into it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "InlineKind".
+ */
+export type InlineKind = "document" | "languageTag";
 /**
  * A generation modality (sub-project 8 spec §9.1's `providers[].modalities`).
  *
@@ -3925,6 +3952,14 @@ export type PluginHold = "net" | "secrets";
  */
 export type Severity = "low" | "medium" | "high" | "critical";
 /**
+ * `plugin.ui.confirm {actionRef | instance, token}` (the shell's connection only): runs the
+ * write the token binds, once.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginUiConfirmRequest".
+ */
+export type PluginUiConfirmRequest = UiConfirmRef | UiConfirmInstance;
+/**
  * Why a surface was left out of the answer.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -4363,6 +4398,52 @@ export type WorkerScope =
        */
       write?: string[];
     };
+/**
+ * A workflow argument expression (fc §3.9, Decision 9): a JSON literal (no `${...}`/`{{...}}` templates or nested `$`-prefixed keys), `{"$ref": "params.<name>" | "steps.<i>.<output>"}`, or a flat comparison `{"$eq"|"$ne"|"$lt"|"$le"|"$gt"|"$ge": [a, b]}` of two atoms.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WorkflowExpr".
+ */
+export type WorkflowExpr = unknown;
+/**
+ * Which branch a triggered workflow run branches from (plan 8L Decision 13).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WorkflowTriggerBase".
+ */
+export type WorkflowTriggerBase = "event" | "main";
+/**
+ * Closed operator keys of a workflow expression object (Decision 9).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WorkflowExprOp".
+ */
+export type WorkflowExprOp = "$ref" | "$eq" | "$ne" | "$lt" | "$le" | "$gt" | "$ge";
+/**
+ * What is wrong with a workflow expression at static validation.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WorkflowExprProblem".
+ */
+export type WorkflowExprProblem =
+  | "template"
+  | "operator"
+  | "shape"
+  | "depth"
+  | "nodes"
+  | "nestedComparison"
+  | "ref"
+  | "unknownParam"
+  | "stepOrder"
+  | "unknownOutput"
+  | "typeMismatch";
+/**
+ * What happens when a workflow step fails (`on.fail`, default `stop`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WorkflowFailPolicy".
+ */
+export type WorkflowFailPolicy = "stop" | "continue";
 
 export interface FinCore {
   [k: string]: unknown;
@@ -9013,6 +9094,49 @@ export interface CommandCall {
   name: string;
 }
 /**
+ * What a person's editor shows when a command runs (arch D50's `ClientContext`): ids only,
+ * never names or paths; times are the model's rationals, in timeline time. Unknown fields are
+ * dropped (arch D39). The plugin reads it as context; it never names the command's target,
+ * which its arguments do.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommandClientContext".
+ */
+export interface CommandClientContext {
+  /**
+   * The branch id the ids were read on.
+   */
+  branch?: string;
+  playhead?: string;
+  /**
+   * The revision the ids were read at.
+   */
+  rev?: number;
+  selection?: CommandClientSelected[];
+  timeline?: string;
+  visible?: CommandClientVisible;
+}
+/**
+ * One selected entity.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommandClientSelected".
+ */
+export interface CommandClientSelected {
+  id: string;
+  kind: CommandClientSelectedKind;
+}
+/**
+ * The visible range of the timeline.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommandClientVisible".
+ */
+export interface CommandClientVisible {
+  from: string;
+  to: string;
+}
+/**
  * A plugin command: runs as `plugin:<id>/<name>` through a `plugin.command` job, takes
  * arguments checked against its `args` schema, and may return a transaction.
  *
@@ -9050,6 +9174,11 @@ export interface CommandContribution {
    */
   name: string;
   /**
+   * Typed id outputs read from `data` by JSON pointer for workflow steps (fc §3.9, plan 8L
+   * Decision 10). Host feature `field:commands[].outputs`.
+   */
+  outputs?: CommandOutput[];
+  /**
    * Seconds, 1 to 60; 10 when absent.
    */
   timeoutS?: number;
@@ -9061,6 +9190,28 @@ export interface CommandContribution {
    * Whether the command returns a transaction (`project.write` for the invoker).
    */
   writes?: boolean;
+}
+/**
+ * One declared typed-id output of a plugin command (`commands[].outputs[]`, fc §3.9, plan 8L
+ * Decision 10): read from the command's returned `data` at RFC 6901 JSON pointer `pointer`,
+ * then resolved and reach-checked by the server before flowing into later workflow steps.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommandOutput".
+ */
+export interface CommandOutput {
+  /**
+   * Typed id kind (`branch | item | asset | job`) that the value at `pointer` must resolve to.
+   */
+  id: OutputIdKind;
+  /**
+   * `[a-z][a-zA-Z0-9_-]{0,63}`, unique within the command.
+   */
+  name: string;
+  /**
+   * RFC 6901 JSON pointer into the command's `data` (e.g. `"/clipId"`, or `""` for the root when `data` is a bare id).
+   */
+  pointer: string;
 }
 /**
  * A live alias's notice (`deprecated: {command, use}`, `fin`'s shape): `command` the full
@@ -9090,9 +9241,20 @@ export interface CommandRun {
   args: unknown;
   branch: string;
   /**
+   * What the invoker's editor showed (arch D50): the caller's own for `plugin.command.run`,
+   * the viewer's at render for a surface write (plan 8K Task 10). Context only.
+   */
+  clientContext?: CommandClientContext;
+  /**
    * The command's name in the manifest (not the `plugin:<id>/` registry name).
    */
   command: string;
+  /**
+   * The history generation of the snapshot the host read at submit (host bookkeeping, never
+   * given to the plugin): a card on the run's result mints its actions at `rev` in it, and
+   * none in another or without it (plan 8K Task 10).
+   */
+  generation?: SeenGeneration;
   project: string;
   rev: number;
   /**
@@ -9101,6 +9263,18 @@ export interface CommandRun {
    * rebuild that reaches `rev` again in a newer history is never served from an older one.
    */
   snapshot?: string;
+}
+/**
+ * A branch generation as `plugin.command.run`'s `seenGeneration` carries it: the database's
+ * incarnation and the branch's rewind count in it (fin-store's `Generation`, read alike: a
+ * key it does not know is left out).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SeenGeneration".
+ */
+export interface SeenGeneration {
+  incarnation: string;
+  n: number;
 }
 /**
  * `tx.commit`'s answer as fin-node serves it: the [`CommittedTx`], and on a plan (`dryRun:
@@ -10122,6 +10296,11 @@ export interface KernelKey {
    */
   name: string;
   param?: KeyParam;
+  /**
+   * Whether it is a person's own interface value (sp9 P6): set in the `user` layer only, by
+   * that person's device without `settings.admin`. Never project-settable ([`checked`]).
+   */
+  personal: boolean;
   /**
    * Whether a trusted project file may set it (§4.3).
    */
@@ -12971,6 +13150,12 @@ export interface InstallPlan {
    */
   agentFacing?: boolean;
   /**
+   * The package contributes behaviour-changing content (fc §4.7 rule 1: profiles,
+   * suggestions, ui.keymaps, qaProfiles, workflows): an update of it never installs
+   * without a person's approval, as for [`Self::agent_facing`].
+   */
+  behaviourChanging?: boolean;
+  /**
    * Unpacked bytes.
    */
   bytes: number;
@@ -13011,6 +13196,11 @@ export interface InstallPlan {
    * `thirdPartyCode` first when present (spec §3.1), then the others.
    */
   warnings?: PlanWarning[];
+  /**
+   * Workflows added, changed or removed compared with the installed version (fc §3.9,
+   * §4.7): absent when there is no workflow difference.
+   */
+  workflowDiff?: WorkflowDiff;
 }
 /**
  * What an update changes in a plugin's grants. Order inside lists never matters.
@@ -13151,6 +13341,24 @@ export interface PlanWarning {
   details?: {
     [k: string]: unknown;
   };
+}
+/**
+ * Workflows added, changed or removed compared with the installed version (fc §3.9, §4.7;
+ * plan 8L Task 11): each list holds sorted workflow names, and `installed_unknown` is true when
+ * the installed manifest could not be read to compare against (fail closed).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WorkflowDiff".
+ */
+export interface WorkflowDiff {
+  added?: string[];
+  changed?: string[];
+  /**
+   * True when the installed manifest could not be read to compare workflows (fail closed:
+   * holds auto-update and warns in the rendered plan).
+   */
+  installedUnknown?: boolean;
+  removed?: string[];
 }
 /**
  * The installed version a plan is made against (from `control.db` in `finisherd`), and what a
@@ -15417,7 +15625,9 @@ export interface PluginCommandList {
   digest: string;
 }
 /**
- * `plugin.command.run`'s request.
+ * `plugin.command.run`'s request: the ordinary path of the console, agents and `fin`. It never
+ * carries an action reference, gesture inputs or a confirmation token (`deny_unknown_fields`
+ * refuses them): a surface write is `plugin.ui.act` (plan 8K Task 10).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "PluginCommandRunRequest".
@@ -15428,6 +15638,12 @@ export interface PluginCommandRunRequest {
    * A branch name, id or `name#id`; `main` when absent.
    */
   branch?: string;
+  /**
+   * What the caller's editor shows (arch D50), handed to the plugin with the run
+   * ([`CommandRun::client_context`](super::CommandRun)). Context only: it names no target, and
+   * a surface write never sends one here (its record holds the viewer's, plan 8K Task 10).
+   */
+  clientContext?: CommandClientContext;
   /**
    * Validate the returned transaction against the snapshot the plugin saw; commit nothing.
    */
@@ -15448,18 +15664,6 @@ export interface PluginCommandRunRequest {
    * for an `agent` or `mcp` invoker the server uses the cursor it keeps and ignores this.
    */
   seenRev?: number;
-}
-/**
- * A branch generation as `plugin.command.run`'s `seenGeneration` carries it: the database's
- * incarnation and the branch's rewind count in it (fin-store's `Generation`, read alike: a
- * key it does not know is left out).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "SeenGeneration".
- */
-export interface SeenGeneration {
-  incarnation: string;
-  n: number;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -16003,6 +16207,110 @@ export interface UiContributions1 {
   tools?: Tool[];
 }
 /**
+ * `plugin.ui.act {actionRef, inputs?}`: runs the action `actionRef` names, as the server's
+ * record of it says, with the gesture inputs it declares. No `via`, arguments, project, branch,
+ * instance or card: they come from the record.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginUiActRequest".
+ */
+export interface PluginUiActRequest {
+  actionRef: string;
+  inputs?: {
+    [k: string]: unknown;
+  };
+}
+/**
+ * The references `plugin.ui.actions` minted.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginUiActions".
+ */
+export interface PluginUiActions {
+  actions: UiActionRef[];
+}
+/**
+ * One action of a rendered surface and its reference: `pointer` is the JSON pointer of the element
+ * (a button, drop, tool's commit, menu entry, keybinding or card button) in the plugin's
+ * `contributes.ui`, `items` the item index of each list it sits in, outermost first. `inputs`
+ * names the gesture inputs a write from it may send (a field's pointer into the command's
+ * arguments, a tool's geometry, a menu entry's or tool's context-bound argument, a drop's
+ * `drop`); nothing else is accepted.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiActionRef".
+ */
+export interface UiActionRef {
+  actionRef: string;
+  /**
+   * The plugin's command it runs, by its manifest name.
+   */
+  command: string;
+  inputs?: string[];
+  items?: number[];
+  pointer: string;
+}
+/**
+ * `plugin.ui.actions {projectId, branch?, plugin, clientContext?}`: references for the
+ * plugin's menu entries, tools' commits and keybindings on that branch, for this connection.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginUiActionsRequest".
+ */
+export interface PluginUiActionsRequest {
+  branch?: string;
+  clientContext?: CommandClientContext;
+  plugin: string;
+  projectId: string;
+}
+/**
+ * A conversation card: the plugin, its command, the result as JSON text and its buttons'
+ * references.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginUiCard".
+ */
+export interface PluginUiCard {
+  actions: UiActionRef[];
+  command: string;
+  documentJson: string;
+  plugin: string;
+}
+/**
+ * `plugin.ui.card {projectId, branch?, job, clientContext?}`: the conversation card of a command
+ * run (`job`, a `plugin.command` job whose command has a card), its result as the card's state
+ * document and references for its buttons, minted with the origin of whoever ran the command.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginUiCardRequest".
+ */
+export interface PluginUiCardRequest {
+  branch?: string;
+  clientContext?: CommandClientContext;
+  job: string;
+  projectId: string;
+}
+/**
+ * A confirmation of a write from an action reference.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiConfirmRef".
+ */
+export interface UiConfirmRef {
+  actionRef: string;
+  token: string;
+}
+/**
+ * A confirmation of a write from a panel instance (plan 8K Task 17's).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiConfirmInstance".
+ */
+export interface UiConfirmInstance {
+  instance: string;
+  token: string;
+}
+/**
  * `plugin.ui.contributions {projectId}`'s answer.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -16046,6 +16354,47 @@ export interface UiSkipped {
   tool?: string;
 }
 /**
+ * The project's surfaces-edit records.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginUiEditList".
+ */
+export interface PluginUiEditList {
+  records: UiEditRecord[];
+}
+/**
+ * One plugin whose surfaces may edit the project unconfirmed: who allowed it, and when (ms).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiEditRecord".
+ */
+export interface UiEditRecord {
+  plugin: string;
+  setAt: number;
+  setBy: string;
+}
+/**
+ * `plugin.ui.edit.list {projectId}` (a person's).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginUiEditListRequest".
+ */
+export interface PluginUiEditListRequest {
+  projectId: string;
+}
+/**
+ * `plugin.ui.edit.set {projectId, plugin, allow}` (a person's): "let this plugin's surfaces
+ * edit this project", set or cleared.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginUiEditSetRequest".
+ */
+export interface PluginUiEditSetRequest {
+  allow: boolean;
+  plugin: string;
+  projectId: string;
+}
+/**
  * `plugin.ui.render` (a person's client, when a surface becomes visible or a declared
  * dependency changes): `plugin`'s `surface` on `projectId`'s `branch` (`main` when absent), with
  * the host context the client holds (`context`, path → value; the server keeps only what the
@@ -16056,6 +16405,11 @@ export interface UiSkipped {
  */
 export interface PluginUiRenderRequest {
   branch?: string;
+  /**
+   * What the client's editor shows (arch D50): kept in the record of each action the render
+   * mints and handed to the command a write from it runs (plan 8K Task 10).
+   */
+  clientContext?: CommandClientContext;
   context?: {
     [k: string]: unknown;
   };
@@ -16086,6 +16440,11 @@ export interface PluginUiRenderRequest {
  * via the `definition` "PluginUiRenderResult".
  */
 export interface PluginUiRenderResult {
+  /**
+   * A reference for each action of the surface's tree as rendered (plan 8K Task 10): a write
+   * from it is `plugin.ui.act` of its reference. Omitted when the tree has none.
+   */
+  actions?: UiActionRef[];
   documentJson?: string;
 }
 /**
@@ -17803,6 +18162,81 @@ export interface SelfSandbox {
   profile: string;
 }
 /**
+ * What changed in the session's state since a client store last took its changes.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SessionChanges".
+ */
+export interface SessionChanges {
+  /**
+   * Read everything; the other fields are empty.
+   */
+  all: boolean;
+  /**
+   * The entities to read again; one that is not read back is gone.
+   */
+  changed: SessionIds;
+  /**
+   * The project's own part changed.
+   */
+  project: boolean;
+  /**
+   * The shifts of every other item, in order.
+   */
+  shifts: SessionShift[];
+}
+/**
+ * Entity ids by kind: the entities a take of the session's changes names, and the ones to read.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SessionIds".
+ */
+export interface SessionIds {
+  asset: string[];
+  bin: string[];
+  item: string[];
+  style: string[];
+  timeline: string[];
+  track: string[];
+}
+/**
+ * Every item on `track` starting at or after `from` moved by `by`, unless the take names it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SessionShift".
+ */
+export interface SessionShift {
+  by: Rational;
+  from: Rational;
+  track: string;
+}
+/**
+ * The project's own part and entities of it, by kind (asset, bin, style, timeline, track, item)
+ * and then by id.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SessionEntities".
+ */
+export interface SessionEntities {
+  entities: Upsert[];
+  project: PatchProject;
+}
+/**
+ * The ids [`Session::entities_by_ids`] is asked for, by kind: a kind left out names none, so
+ * what a take gives in `changed` ([`Ids`]) is one as it is.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SessionIdsToRead".
+ */
+export interface SessionIdsToRead {
+  asset?: string[];
+  bin?: string[];
+  item?: string[];
+  style?: string[];
+  timeline?: string[];
+  track?: string[];
+}
+/**
  * A record kept in quarantine ([`TxStatus::SetAside`](crate::TxStatus)). `reason`:
  * `SUPERSEDED`, `DIVERGED_TAIL`, `SALVAGED`, `MISSING_FROM_FOLDER`, `STALE_EPOCH`,
  * `MALFORMED`, `CONFLICT_COPY`, `ID_COLLISION`, `IMPORTED`; `origin`: `local`, `folder`,
@@ -19363,6 +19797,89 @@ export interface WorkerInput {
    * A private temporary directory (read and write).
    */
   tmp: string;
+}
+/**
+ * One declarative workflow contribution (`contributes.workflows[]`, fc §3.9).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WorkflowContribution".
+ */
+export interface WorkflowContribution {
+  /**
+   * `[a-z0-9][a-z0-9-]{0,63}`, unique in the pack.
+   */
+  name: string;
+  params: SchemaSubset;
+  /**
+   * Ordered sequence of 1 to 32 steps.
+   */
+  steps: WorkflowStep[];
+  /**
+   * A message key in the `en` catalogue.
+   */
+  title: string;
+  /**
+   * Optional automation triggers (human-enabled per project).
+   */
+  triggers?: WorkflowTrigger[];
+}
+/**
+ * One step of a workflow: a server-side kernel command or one of the same plugin's `commands`,
+ * with arguments in the closed JSON expression form.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WorkflowStep".
+ */
+export interface WorkflowStep {
+  /**
+   * Arguments keyed by name; each value is a closed [`WorkflowExpr`].
+   */
+  args?: {
+    [k: string]: WorkflowExpr;
+  };
+  /**
+   * Failure handling (`on.fail: stop | continue`); absent means `stop`.
+   */
+  on?: WorkflowStepOn;
+  /**
+   * Server-side kernel command id or `plugin:<same id>/<command>`.
+   */
+  run: string;
+}
+/**
+ * Step error-handling options (`steps[].on`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WorkflowStepOn".
+ */
+export interface WorkflowStepOn {
+  /**
+   * What happens when a workflow step fails (`on.fail`, default `stop`).
+   */
+  fail?: "stop" | "continue";
+}
+/**
+ * One trigger on a workflow (`triggers[]`, fc §3.9, Decision 13): human-enabled per project,
+ * pinned with `{id, sha256}`, running on a new branch under `local:automation`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "WorkflowTrigger".
+ */
+export interface WorkflowTrigger {
+  /**
+   * Base branch policy (`event` default, or `main`; Decision 13).
+   */
+  base?: WorkflowTriggerBase;
+  /**
+   * Event that fires the workflow (`JobDone`, `BranchReady`, or `PostRender`).
+   */
+  event: HookEvent;
+  /**
+   * Optional equality filter on server-resolved event fields (e.g. `{"kind": "media.proxy"}`).
+   */
+  match?: {
+    [k: string]: unknown;
+  };
 }
 /**
  * The branches a write may change, by branch id (`br<n>`, `main`). The default guards

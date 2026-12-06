@@ -164,6 +164,7 @@ export function customiseWiring(d: CustomiseWiringDeps): Customise {
     projectFiles,
     packs: async () => (await sources.build()).snapshot.packs,
     writer,
+    log: d.log,
     enablement,
     people,
     ...(recommendations === undefined ? {} : { recommendations }),

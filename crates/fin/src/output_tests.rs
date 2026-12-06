@@ -162,6 +162,11 @@ fn exit_codes_follow_the_contract() {
         ("PLUGIN_BUNDLED_MISMATCH", 7),
         ("COPYLEFT_NOT_ACCEPTED", 7),
         ("THIRD_PARTY_CODE_NOT_ACCEPTED", 7),
+        // Workflows (8L Task 11, fc §3.9, §9).
+        ("WORKFLOW_UNKNOWN", 3),
+        ("WORKFLOW_STEP_FAILED", 4),
+        ("WORKFLOW_NOT_ENABLED", 5),
+        ("WORKFLOW_CHANGED", 5),
     ] {
         assert_eq!(exit_code(code, None), exit, "{code}");
     }

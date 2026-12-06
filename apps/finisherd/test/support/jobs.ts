@@ -126,8 +126,8 @@ export async function testEngine(
  * one by its `/proc/<pid>/stat` state. A killed grandchild is reparented and stays a zombie until
  * init reaps it, which a loaded machine delays; `kill(pid, 0)` still succeeds on a zombie.
  *
- * A process counts as gone only on one of those proofs. A stat that vanishes (ENOENT) is confirmed
- * by `kill` (ESRCH), and any other read error (EACCES, EIO) throws: it says nothing about the
+ * A process counts as gone only on one of those proofs. A stat that vanishes (ENOENT) or has no
+ * task behind it any more (ESRCH) is confirmed by `kill` (ESRCH), and any other read error (EACCES, EIO) throws: it says nothing about the
  * process, so it is never read as "gone".
  */
 export function processGone(pid: number): boolean {
@@ -142,8 +142,10 @@ export function processGoneWith(pid: number, readStat: (path: string) => string,
   try {
     stat = readStat(`/proc/${pid}/stat`);
   } catch (e) {
-    // The entry went between the two calls: only `kill` can say whether the process did.
-    if ((e as { code?: string }).code === "ENOENT") return killSaysNoSuchProcess(pid);
+    // The entry went between the two calls (ENOENT), or the read found no task behind it (ESRCH: the
+    // process was released while its entry was open): only `kill` can say whether the process did.
+    const code = (e as { code?: string }).code;
+    if (code === "ENOENT" || code === "ESRCH") return killSaysNoSuchProcess(pid);
     throw e;
   }
   const state = stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3);

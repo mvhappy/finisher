@@ -22,12 +22,15 @@ mod manifest;
 mod ui;
 #[path = "plugins/workers.rs"]
 mod workers;
+#[path = "plugins/workflows.rs"]
+mod workflows;
 
 pub use files::*;
 pub use lifecycle::*;
 pub use manifest::*;
 pub use ui::*;
 pub use workers::*;
+pub use workflows::*;
 
 const F: &str = "plugins";
 
@@ -65,6 +68,12 @@ pub const CODES: &[Entry] = &[
     // accept, or over the input limit.
     Entry::typed::<FileTypeRefused>(F, Validation),
     Entry::typed::<FileInputTooLarge>(F, Validation),
+    // Workflows (8L Task 11, fc §3.9, §9): unknown workflow, step failure, trigger not enabled
+    // or unable to run, and status warning for pinned content drift.
+    Entry::typed::<WorkflowUnknown>(F, Validation),
+    Entry::typed::<WorkflowStepFailed>(F, Conflict),
+    Entry::typed::<WorkflowNotEnabled>(F, Unavailable),
+    Entry::typed::<WorkflowChanged>(F, Unavailable),
     // Packages and manifests (8A Tasks 2–3): a manifest or package that breaks the rules
     // (`details.path`, `details.reason`), a contribution this host does not consume, an unsafe
     // or oversized package, a host API, platform or Node version it does not fit.
@@ -93,6 +102,14 @@ pub const CODES: &[Entry] = &[
     // The host calls' budgets (8K Task 9, fc §6.4): `ui.state.set` 4 a second a surface, and
     // `ui.notify` with `ui.reveal` 1 per 10 s and 6 a minute a plugin; the excess is dropped.
     Entry::typed::<UiRateLimited>(F, Unavailable),
+    // Surface writes (8K Task 10, fc §5.4, §5.14): a write the host asks a person to confirm
+    // (the client draws it and confirms with the token), a token that cannot be confirmed, an
+    // action reference that is missing, unknown, ended or another connection's, and a gesture
+    // input the action does not declare or outside its schema.
+    Entry::typed::<UiConfirmationRequired>(F, Pending),
+    Entry::typed::<UiConfirmationInvalid>(F, Conflict),
+    Entry::typed::<UiActionRefInvalid>(F, Conflict),
+    Entry::typed::<UiInputInvalid>(F, Validation),
     // The lifecycle (8A Task 9b): a plan gone or expired, or no longer what is installed;
     // nothing installed under that id; that version already installed; an older version
     // without `--allow-downgrade`; a bundled plugin (it updates with the app).

@@ -38,6 +38,9 @@ export default defineConfig({
     include: ["packages/*/src/**/*.test.ts", "packages/*/test/**/*.test.ts", "apps/*/test/**/*.test.ts"],
     // cli-homes first: its cleanup is registered even when a build in the setups after it fails.
     globalSetup: ["apps/finisherd/test/support/cli-homes.ts", "packages/fin-node/test/build.ts", "apps/finisherd/test/support/fresh-bins.ts"],
+    // A test that signals its own process group is refused and fails, naming itself, instead of
+    // ending the run with no report (#1107).
+    setupFiles: ["apps/finisherd/test/support/own-group-kill-guard.ts"],
     env: {
       // fin-node tests load the `test-hooks` build, never the production binary.
       FIN_NODE_BINARY_DIR: fileURLToPath(new URL("packages/fin-node/test/native/", import.meta.url)),

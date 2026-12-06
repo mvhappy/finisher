@@ -173,6 +173,14 @@ export interface RuleFor<R extends Rpc.Any> {
    */
   readonly only?: RuleWho;
   /**
+   * True for a payload a person's own device may send without the rule's own `scopes`
+   * (sub-project 9 plan decision P6: a personal customise key at the `user` layer). The chain
+   * waives those scopes, and only those, for a principal its `personsOwnDevice` admits
+   * (`apps/finisherd/src/principal.ts`); every other caller is checked as if this were unset.
+   * Reach, escalations and every later stage still apply.
+   */
+  readonly personal?: (payload: Rpc.Payload<R>) => boolean;
+  /**
    * True for a payload only a `device` may send (the app's onboarding question: training on).
    * Every other principal is `CONSENT_UI_ONLY`, before the human-only check (Decision 21).
    */

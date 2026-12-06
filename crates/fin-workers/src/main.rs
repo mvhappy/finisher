@@ -52,7 +52,8 @@ fn hang_scale() -> u32 {
 
 /// #982: `FIN_TEST_HANG_SCALE=<n>` (at least 1) multiplies the encoder and decoder sessions' hang
 /// deadlines (`ENCODER_HUNG`, `DECODER_HUNG`), so a test's worker on a loaded host is not cut by
-/// the product's wall-clock watchdog (Decision 20).
+/// the product's wall-clock watchdog (Decision 20). Never a VM gate check's: that is a fixed
+/// 8 s at any scale (`fin_codecs::vm_gate_check_deadline`, #228).
 /// Read only in a `test-hooks` build: a release worker keeps the product's deadline.
 /// The largest test scale: with the QoS scale (20 at most) it keeps every deadline an `Instant`
 /// can be moved by.

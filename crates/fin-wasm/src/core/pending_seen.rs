@@ -150,13 +150,14 @@ impl Pending {
                 // the frame moves to the head, the rest are rebased past its form inverted
                 // (not `remove`, module docs; `judged_head_drop_keeps_what_the_store_commits`).
                 self.write_over_head(committed, rev);
-                let tx_id = self.entries[0].tx_id.clone();
+                let (tx_id, ord) = (self.entries[0].tx_id.clone(), self.entries[0].ord);
                 self.events.push(Event::Dropped {
                     tx_id,
                     error,
                     because: None,
                 });
                 self.drop_dependants(0);
+                self.offer(ord, true);
                 self.replace_head(committed, rev, None);
             } else {
                 self.remove(i, Some((error, None)));

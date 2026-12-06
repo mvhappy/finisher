@@ -59,7 +59,7 @@ fn profile_ok(s: &str) -> bool {
     (1..=64).contains(&s.chars().count()) && s.chars().all(|c| c.is_ascii_graphic())
 }
 
-pub(super) fn check(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
+pub(super) fn check(m: &Manifest, ctx: Option<&ValidateCtx>, out: &mut Vec<Invalid>) {
     let Some(backends) = &m.contributes.codec_backends else {
         return;
     };
@@ -193,13 +193,19 @@ fn caps(c: &CodecBackendCaps, at: &str, out: &mut Vec<Invalid>) {
     }
 }
 
-fn licence(id: &str, spdx: &str, path: &str, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
+/// Without a source ([`super::check_manifest`]) only what every source refuses: a
+/// non-commercial licence.
+fn licence(id: &str, spdx: &str, path: &str, ctx: Option<&ValidateCtx>, out: &mut Vec<Invalid>) {
     let class = classify_worst(spdx);
+    let source = ctx.map(|c| c.source);
     let reason = if class == LicenceClass::NonCommercial {
         Some("licenceNonCommercial")
-    } else if codec_needs_copyleft_rules(spdx) && !provenance::copyleft_codec_admitted(ctx.source) {
+    } else if codec_needs_copyleft_rules(spdx)
+        && source.is_some_and(|s| !provenance::copyleft_codec_admitted(s))
+    {
         Some("copyleftCodecSource")
-    } else if class == LicenceClass::WeakCopyleft && provenance::strict_licences(ctx.source) {
+    } else if class == LicenceClass::WeakCopyleft && source.is_some_and(provenance::strict_licences)
+    {
         Some("licenceCopyleft")
     } else {
         None

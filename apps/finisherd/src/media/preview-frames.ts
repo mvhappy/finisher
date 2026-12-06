@@ -95,6 +95,8 @@ export interface PreviewFramesDeps {
   readonly cache: () => MediaCache | undefined;
   /** Entries whose template waited for a check, drawn again once it is decided (#238 review B1, F5). */
   readonly retry?: Pick<PreviewRetry, "redraw">;
+  /** The submitter's state of each job (`SubmitSpec.host`): `WHILE_OPEN` for a registry that opens no project (#1148). */
+  readonly host?: unknown;
   /** The deadline's length (tests); default the look's budget. */
   readonly waitMs?: number;
 }
@@ -231,7 +233,8 @@ export function makePreviewFramesService(deps: PreviewFramesDeps): PreviewFrames
         planSamples: [],
         ...(todo[0]?.layers == null ? {} : { layers: [...todo[0].layers] }),
       };
-      const job = yield* deps.engine.submit(owner, { kind: MEDIA_PREVIEW_FRAMES, params, project: req.projectId });
+      const host = deps.host === undefined ? {} : { host: deps.host };
+      const job = yield* deps.engine.submit(owner, { kind: MEDIA_PREVIEW_FRAMES, params, project: req.projectId, ...host });
       if (!MAKING.has(job.state) && job.state !== "succeeded") return yield* Effect.fail(errorOf(job));
       const [done] = yield* deps.engine.wait([job.id], { timeoutMs: waitLeft(deadline) }).pipe(
         Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the frames are still being drawn: ask again") : e)),

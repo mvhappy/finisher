@@ -242,6 +242,8 @@ impl<'a> FakeHost<'a> {
                     branch: "main".into(),
                     rev: snapshot.rev,
                     snapshot: Some(format!("held-{id}")),
+                    generation: None,
+                    client_context: None,
                 };
                 let params = serde_json::to_value(run).expect("a command run serialises");
                 (COMMAND_KIND, COMMAND_KIND_VERSION, params)

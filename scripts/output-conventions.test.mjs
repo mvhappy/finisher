@@ -372,7 +372,17 @@ test("a whole answer that says nothing of its type is a finding (#740 review B2)
   // the committed approval's places are the ones it was given for: every allow-list entry naming it is no addition
   const allow = JSON.parse(readFileSync(join(ROOT, "scripts/output-conventions-allow.json"), "utf8"));
   const given = allow.filter((e) => e.approved === "#740");
-  assert.equal(given.length, 11);
+  const placesOf = (e) => e.at.map((at) => `${e.rule} ${e.key} at ${at}`);
+  // each place the approval lists has its entry, and no entry is beyond them
+  assert.deepEqual(given.flatMap(placesOf).sort(), [...APPROVALS.get("#740").places].sort());
+  // the ruling of 2026-12-05 (#919): the surface writes answer `plugin.command.run`'s very result, pinned with it
+  for (const place of ["OUTPUT_UNTYPED (root) at rpc:plugin.ui.act (root)", "OUTPUT_UNTYPED (root) at rpc:plugin.ui.confirm (root)"]) {
+    const [entry, ...more] = given.filter((e) => placesOf(e).includes(place));
+    assert.equal(more.length, 0, place);
+    assert.match(entry?.reason ?? "", /#919/, place);
+  }
+  assert.ok(given.some((e) => placesOf(e).includes("OUTPUT_UNTYPED (root) at rpc:plugin.command.run (root)")));
+  assert.equal(given.length, 13);
   assert.deepEqual(exceptionsAdded("[]", JSON.stringify(given)), []);
 });
 
