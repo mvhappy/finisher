@@ -18065,6 +18065,81 @@ export interface SelfSandbox {
   profile: string;
 }
 /**
+ * What changed in the session's state since a client store last took its changes.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SessionChanges".
+ */
+export interface SessionChanges {
+  /**
+   * Read everything; the other fields are empty.
+   */
+  all: boolean;
+  /**
+   * The entities to read again; one that is not read back is gone.
+   */
+  changed: SessionIds;
+  /**
+   * The project's own part changed.
+   */
+  project: boolean;
+  /**
+   * The shifts of every other item, in order.
+   */
+  shifts: SessionShift[];
+}
+/**
+ * Entity ids by kind: the entities a take of the session's changes names, and the ones to read.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SessionIds".
+ */
+export interface SessionIds {
+  asset: string[];
+  bin: string[];
+  item: string[];
+  style: string[];
+  timeline: string[];
+  track: string[];
+}
+/**
+ * Every item on `track` starting at or after `from` moved by `by`, unless the take names it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SessionShift".
+ */
+export interface SessionShift {
+  by: Rational;
+  from: Rational;
+  track: string;
+}
+/**
+ * The project's own part and entities of it, by kind (asset, bin, style, timeline, track, item)
+ * and then by id.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SessionEntities".
+ */
+export interface SessionEntities {
+  entities: Upsert[];
+  project: PatchProject;
+}
+/**
+ * The ids [`Session::entities_by_ids`] is asked for, by kind: a kind left out names none, so
+ * what a take gives in `changed` ([`Ids`]) is one as it is.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SessionIdsToRead".
+ */
+export interface SessionIdsToRead {
+  asset?: string[];
+  bin?: string[];
+  item?: string[];
+  style?: string[];
+  timeline?: string[];
+  track?: string[];
+}
+/**
  * A record kept in quarantine ([`TxStatus::SetAside`](crate::TxStatus)). `reason`:
  * `SUPERSEDED`, `DIVERGED_TAIL`, `SALVAGED`, `MISSING_FROM_FOLDER`, `STALE_EPOCH`,
  * `MALFORMED`, `CONFLICT_COPY`, `ID_COLLISION`, `IMPORTED`; `origin`: `local`, `folder`,

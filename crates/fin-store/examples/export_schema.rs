@@ -35,7 +35,7 @@
 //! the library indexer's wire types of `fin-library` (`RawRel`, `Expect`, `ScanEntry`,
 //! `DirDone`, `ScanBatch`, `KnownDir`, `VolumeIdentity`, `RootState`, `Placeholder`, the
 //! `library` family's params, results and calls; sub-project 5D), and fin-core's analysis
-//! types (`analysis::register_schemas`: `ArtifactRef`, the recipe, the transcript, marks, word ranges and their echo; 8C), and the pending queue's wire shapes of `fin-wasm` (`PendingEvent`, `PendingRow`, `PendingSendForm`, `PendingProposed`; arch D50, #321).
+//! types (`analysis::register_schemas`: `ArtifactRef`, the recipe, the transcript, marks, word ranges and their echo; 8C), and the pending queue's wire shapes of `fin-wasm` (`PendingEvent`, `PendingRow`, `PendingSendForm`, `PendingProposed`; arch D50, #321) with its session's reads for a client store (`SessionChanges`, `SessionEntities`; sub-project 9).
 //! The root also carries the kernel key table of `fin-plugin-api`'s `customise` as `x-customise`
 //! (8I Task 1), which the `customise-keys` mirror emitter reads, and its closed UI tables as `x-ui`
 //! (8K Task 2), which the `ui-tables` mirror emitter reads, and the panel tables as `x-panel` (8K
@@ -89,6 +89,10 @@ fn main() {
         g.subschema_for::<fin_wasm::core::pending::Row>();
         g.subschema_for::<fin_wasm::core::pending::SendForm>();
         g.subschema_for::<fin_wasm::core::pending::Proposed>();
+        // Sub-project 9 Task 6: the session's reads for a client store.
+        g.subschema_for::<fin_wasm::core::changes::Changes>();
+        g.subschema_for::<fin_wasm::core::changes::Entities>();
+        g.subschema_for::<fin_wasm::core::changes::IdsToRead>();
         g.subschema_for::<fin_core::params::EffectDomain>();
         g.subschema_for::<fin_core::Fit>();
         g.subschema_for::<fin_core::FrameBlend>();

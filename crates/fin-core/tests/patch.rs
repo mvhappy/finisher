@@ -386,3 +386,82 @@ fn project_part_carries_the_timeline_order_and_pins() {
         assert!(part.get(absent).is_none(), "{absent}: {part}");
     }
 }
+
+/// Each own field of a project, a timeline and a track changed alone: the comparisons that
+/// build nothing see it, as the parts built do; a change of the children alone is none.
+#[test]
+fn same_parts_see_every_own_field_and_no_child() {
+    use fin_core::{Timeline, Track, TrackKind};
+    /// An edit of a part, and whether the part's own fields are the same after it.
+    type Edit<T> = (fn(&mut T), bool);
+    let pre = base4c(&gen4c_shape());
+
+    let project: [Edit<Project>; 9] = [
+        (|p| p.id.push('x'), false),
+        (|p| p.name.push('x'), false),
+        (|p| p.schema_version += 1, false),
+        (|p| p.rate = secs(24), false),
+        (|p| p.fonts = Default::default(), false),
+        (|p| p.timelines[0].id.push('x'), false),
+        (|p| p.timelines.clear(), false),
+        (|p| p.timelines[0].tracks.clear(), true),
+        (
+            |p| (p.assets.clear(), p.bins.clear(), p.styles.clear()).0,
+            true,
+        ),
+    ];
+    for (n, (edit, same)) in project.iter().enumerate() {
+        let mut post = pre.clone();
+        edit(&mut post);
+        assert_eq!(patch::same_own_part(&pre, &post), *same, "project {n}");
+        let built = patch::own_part(&pre) == patch::own_part(&post);
+        assert_eq!(built, *same, "project {n}, built");
+    }
+
+    let timeline: [Edit<Timeline>; 6] = [
+        (|t| t.id.push('x'), false),
+        (|t| t.name.push('x'), false),
+        (|t| t.rate = secs(24), false),
+        (|t| t.resolution.width += 2, false),
+        (|t| t.markers.push(marker()), false),
+        (|t| t.tracks.clear(), true),
+    ];
+    for (n, (edit, same)) in timeline.iter().enumerate() {
+        let (a, mut b) = (&pre.timelines[0], pre.timelines[0].clone());
+        edit(&mut b);
+        assert_eq!(patch::same_timeline_part(a, &b), *same, "timeline {n}");
+        let built = patch::split_timeline(a).0 == patch::split_timeline(&b).0;
+        assert_eq!(built, *same, "timeline {n}, built");
+    }
+
+    fn other(kind: TrackKind) -> TrackKind {
+        match kind {
+            TrackKind::Audio => TrackKind::Video,
+            _ => TrackKind::Audio,
+        }
+    }
+    let track: [Edit<Track>; 9] = [
+        (|t| t.id.push('x'), false),
+        (|t| t.kind = other(t.kind), false),
+        (|t| t.name.push('x'), false),
+        (|t| t.mute = !t.mute, false),
+        (|t| t.solo = !t.solo, false),
+        (|t| t.lock = !t.lock, false),
+        (|t| t.gain += 1.0, false),
+        (|t| t.transitions.clear(), false),
+        (|t| t.items.clear(), true),
+    ];
+    let a = &pre.timelines[0].tracks[0];
+    assert!(!a.transitions.is_empty() && !a.items.is_empty());
+    for (n, (edit, same)) in track.iter().enumerate() {
+        let mut b = a.clone();
+        edit(&mut b);
+        assert_eq!(patch::same_track_part(a, &b), *same, "track {n}");
+        let built = patch::split_track(a).0 == patch::split_track(&b).0;
+        assert_eq!(built, *same, "track {n}, built");
+    }
+}
+
+fn marker() -> fin_core::Marker {
+    serde_json::from_value(json!({ "id": "m9", "at": "1", "label": "here" })).unwrap()
+}

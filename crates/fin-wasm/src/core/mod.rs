@@ -1,17 +1,23 @@
 //! Plain Rust: the session, the sampling rules and the verdicts, with no JS types, so they run
 //! and are tested natively and reproduce the committed hashes on wasm32 (Decision 2).
 
+/// Reads for a client store: the entities and what changed (sub-project 9 Task 6).
+pub mod changes;
+mod changes_compare;
+mod changes_trail;
 pub mod pending;
 mod pending_exact;
 mod pending_names;
 mod pending_rebase;
 mod pending_refs;
+mod pending_report;
 mod pending_resolve;
 mod pending_seen;
 mod pending_send;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod pending_tests;
 pub mod session;
+mod session_writable;
 mod tolerant;
 pub mod transient;
 
