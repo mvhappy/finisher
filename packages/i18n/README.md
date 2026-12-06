@@ -122,11 +122,13 @@ a finding; each code has its way out:
   side is meant in both directions, say so: `ltr:left-0 rtl:left-0`, or a `[dir="rtl"]` or
   `:dir(rtl)` rule in a stylesheet. A string that only looks like a class takes another name.
   A position measured in pixels of the viewport or of a video frame does not mirror: write it at
-  the call, `style={physicalStyle({ left: x, top: y })}` (`@finisher/ui`); never for layout, and
-  a side written as a value there (`textAlign: "left"`, a `float`) is still refused. An object
-  given to any other function in a style is read as a style, written at the call or named from a
-  `const` of the file: give a function that makes a style what was measured (`toStyle(rect)`),
-  not an object that names sides.
+  the call, `style={physicalStyle({ left: x, top: y })}` (`@finisher/ui`). Only `left`, `right`,
+  `top`, `bottom`, `inset` and a transition of them pass there: a side of margin, padding or
+  border (`marginLeft`, `margin: "0 1px 0 2px"`, `transition: "margin-left 1s"`) is layout and is
+  refused there as anywhere, and so is a side written as a value (`textAlign: "left"`, a `float`).
+  An object given to any other function in a style is read as a style, written at the call or
+  named from a `const` in reach of it (the finding names the call): give a function that makes a
+  style what was measured (`toStyle(rect)`), not an object that names sides.
 
 ## Tests
 
