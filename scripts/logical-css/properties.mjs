@@ -12,6 +12,13 @@ export function logicalProperty(name) {
   return null;
 }
 
+/**
+ * Whether a property places a box where it was measured: `left`, `right` and the `inset`
+ * shorthand (`top` and `bottom` are read by no rule). A side of margin, padding or border is
+ * layout.
+ */
+export const isPosition = (name) => name === "left" || name === "right" || name === "inset";
+
 /** The properties whose value may be a side, with how the logical value is written. */
 const SIDED = /^(text-align|text-align-last|justify-content|justify-items|justify-self)$/;
 
@@ -81,12 +88,15 @@ export function logicalShorthand(property, value) {
   ];
 }
 
-/** The value of a `transition` or `transition-property` with each physical property it names made logical, or null when it names none. */
-export function logicalTransition(property, value) {
+/**
+ * The value of a `transition` or `transition-property` with each physical property it names made
+ * logical, or null when it names none. `logicalOf` says which properties are physical there.
+ */
+export function logicalTransition(property, value, logicalOf = logicalProperty) {
   if (value === undefined || (property !== "transition" && property !== "transition-property")) return null;
   let changed = false;
   const out = value.replace(/[a-z-]+/g, (word, at) => {
-    const logical = /[\w(-]/.test(value[at - 1] ?? " ") ? null : logicalProperty(word);
+    const logical = /[\w(-]/.test(value[at - 1] ?? " ") ? null : logicalOf(word);
     if (logical === null) return word;
     changed = true;
     return logical;

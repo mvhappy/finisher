@@ -110,12 +110,12 @@ test("an object that is no style is not read: a box's numbers, a constant for dr
   assert.deepEqual(found(text), []);
 });
 
-test("escape: a position that is physical on purpose is written at a call to physicalStyle, and the object written there is not read", () => {
+test("escape: a position that is physical on purpose is written at a call to physicalStyle, and its sides, its inset and a transition of them pass there", () => {
   const text = [
     'import { cn, physicalStyle } from "@finisher/ui";',
     "export const A = ({ x, y }) => <i style={physicalStyle({ left: x, top: y })} />;",
     "export const B = ({ on, x }) => <i style={on ? physicalStyle({ right: x } satisfies CSSProperties) : undefined} />;",
-    "const at: CSSProperties = physicalStyle({ left: rect.left, marginLeft: 1 });",
+    'const at: CSSProperties = physicalStyle({ left: rect.left, top: rect.top, inset: "0 auto 0 0", transition: "left 1s, top 1s" });',
     "Object.assign(el.style, physicalStyle({ left: x }));",
   ].join("\n");
   assert.deepEqual(found(text, "apps/client/src/overlay.tsx"), []);
@@ -194,7 +194,27 @@ test("under a function's own physicalStyle, a constant or a parameter, a call by
   assert.deepEqual(found(text), ["2: left -> insetInlineStart", "3: right -> insetInlineEnd"]);
 });
 
-test("physicalStyle exempts the names of sides, not a side written as a value: an alignment or a float to a side is layout, wherever the call stands", () => {
+test("physicalStyle is for positions: a side of margin, padding or border, their four-value shorthands and their transitions are layout, refused there as anywhere", () => {
+  const text = [
+    'import { physicalStyle } from "@finisher/ui";',
+    "const at: CSSProperties = physicalStyle({ left: rect.left, marginLeft: 1, paddingRight: 2, borderLeftWidth: 1, borderTopLeftRadius: 2 });",
+    'export const A = () => <i style={physicalStyle({ inset: "0 auto 0 0", margin: "0 1px 0 2px", padding: "0 1px 0 2px", borderWidth: "0 1px 0 0", borderRadius: "4px 0 0 4px" })} />;',
+    'export const B = () => <i style={physicalStyle({ right: 0, transition: "left 1s, margin-left 1s" })} />;',
+  ].join("\n");
+  assert.deepEqual(found(text), [
+    "2: marginLeft -> marginInlineStart",
+    "2: paddingRight -> paddingInlineEnd",
+    "2: borderLeftWidth -> borderInlineStartWidth",
+    "2: borderTopLeftRadius -> borderStartStartRadius",
+    '3: margin: "0 1px 0 2px" -> marginBlock: "0 0", marginInline: "2px 1px"',
+    '3: padding: "0 1px 0 2px" -> paddingBlock: "0 0", paddingInline: "2px 1px"',
+    '3: borderWidth: "0 1px 0 0" -> borderBlockWidth: "0 0", borderInlineWidth: "0 1px"',
+    '3: borderRadius: "4px 0 0 4px" -> borderStartStartRadius: "4px", borderStartEndRadius: "0", borderEndEndRadius: "0", borderEndStartRadius: "4px"',
+    '4: transition: "left 1s, margin-left 1s" -> transition: "left 1s, margin-inline-start 1s"',
+  ]);
+});
+
+test("physicalStyle exempts a position's own names, not a side written as a value: an alignment or a float to a side is layout, wherever the call stands", () => {
   const text = [
     'import { physicalStyle } from "@finisher/ui";',
     'export const A = ({ x }) => <i style={physicalStyle({ left: x, textAlign: "left", float: "right", clear: "left" })} />;',
@@ -330,6 +350,7 @@ const CLOSING = [
   'LOGICAL_CSS: every string of a source file is read as classes, so a string that only looks like one ("left-1" as an id) takes another name.' +
     " A style has two ways out: for layout, the logical property the finding names; for a position measured in pixels of the viewport or of a video frame, which does not mirror," +
     " the object written at a call to physicalStyle of @finisher/ui: style={physicalStyle({ left: x, top: y })}." +
+    " Only left, right, top, bottom, inset and a transition of them pass there: a side of margin, padding or border is layout." +
     " An object among the arguments of any other call in a style is read as a style, written there or named from a const of the file:" +
     " give a function that makes a style what was measured (toStyle(rect)), not an object that names sides.",
 ];

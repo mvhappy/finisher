@@ -20,16 +20,18 @@
 // the file's constant, and another function's own constant is not in reach.
 //
 // The escape, for a position that is physical by nature (pixels of the viewport or of a video
-// frame): in an object written directly as an argument of `physicalStyle(...)` a property that
-// names a side is not refused. A side written as a value there (`textAlign: "left"`, a `float`)
-// still is: that is layout, not a position. The call is that helper when it is made by the bare
+// frame): in an object written directly as an argument of `physicalStyle(...)` a position's own
+// names are not refused: `left` and `right` (`top` and `bottom` never are), the `inset` shorthand
+// and a transition of those. Everything else there is layout and is refused as anywhere: a side
+// of margin, padding or border, their four-value shorthands and their transitions, and a side
+// written as a value (`textAlign: "left"`, a `float`). The call is that helper when it is made by the bare
 // name `physicalStyle` in a file that imports that name as a value (not as a type), not renamed,
 // from `@finisher/ui` or from the helper's own file, and not under a function's own constant or
 // parameter of that name. An object built elsewhere and given to it by name is read, so the
 // escape stands where the sides are written.
 import { posix } from "node:path";
 import { nameOf, parseSource, scopeOf, scopesDeclaring, unwrap, walk as visit } from "../i18n/source.mjs";
-import { logicalProperty, logicalShorthand, logicalTransition, logicalValue } from "./properties.mjs";
+import { isPosition, logicalProperty, logicalShorthand, logicalTransition, logicalValue } from "./properties.mjs";
 import { cssFindings } from "./stylesheet.mjs";
 import { utilitiesIn } from "./utilities.mjs";
 
@@ -58,6 +60,9 @@ const importsPhysical = (node, path) =>
   node.importKind !== "type" &&
   (node.source.value === PHYSICAL_PACKAGE || posix.join(posix.dirname(path), node.source.value) === PHYSICAL_FILE) &&
   node.specifiers.some((s) => s.type === "ImportSpecifier" && s.importKind !== "type" && nameOf(s.imported) === PHYSICAL && s.local.name === PHYSICAL);
+
+/** A property at the helper's call: a position's own name is not physical there, any other is as anywhere. */
+const logicalPlaced = (name) => (isPosition(name) ? null : logicalProperty(name));
 
 /** Whether `node` is `<x>.style`. */
 const isStyleOf = (node) => (node?.type === "MemberExpression" || node?.type === "OptionalMemberExpression") && nameOf(node.property, node.computed) === "style";
@@ -108,7 +113,7 @@ export function sourceFindings(text, path) {
 
   /**
    * A style property by its name, and by its value where the value is a side. `name` is camel case as an object writes it, or `css`: CSS's own,
-   * as `setProperty` takes it. `placed`: at the helper's call, where only a side written as a value is refused. `reached`: the call that makes the object a style.
+   * as `setProperty` takes it. `placed`: at the helper's call, where a position's own names pass. `reached`: the call that makes the object a style.
    */
   const property = (node, name, value, { css: asCss = false, placed = false, reached } = {}) => {
     const css = asCss ? name : kebab(name);
@@ -116,14 +121,14 @@ export function sourceFindings(text, path) {
     const given = written(value);
     const found = `${name}: "${given}"`;
     const put = (what, instead) => add(node, what, instead, 0, 0, reached);
+    const logicalOf = placed ? logicalPlaced : logicalProperty;
     const side = logicalValue(css, given);
     if (side !== null) put(found, `${name}: "${side}"`);
-    if (placed) return;
-    const logical = logicalProperty(css);
+    const logical = logicalOf(css);
     if (logical !== null) put(name, same(logical));
-    const moved = logicalTransition(css, given);
+    const moved = logicalTransition(css, given, logicalOf);
     if (moved !== null) put(found, `${name}: "${moved}"`);
-    const pairs = logicalShorthand(css, given);
+    const pairs = placed && isPosition(css) ? null : logicalShorthand(css, given);
     if (pairs !== null) put(found, pairs.map(([p, v]) => `${same(p)}: "${v}"`).join(", "));
   };
 
