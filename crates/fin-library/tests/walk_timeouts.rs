@@ -84,15 +84,16 @@ fn entry_timeout_marks_dir_unreadable_not_missing() {
 fn every_thread_stuck_is_offline() {
     let mut spec = tree();
     for i in 0..3 {
-        spec["children"][i]["readDelayMs"] = json!(3_000);
+        spec["children"][i]["readDelayMs"] = json!(6_000);
     }
     let mut o = opts(2);
-    o.timing = timing(5_000, 200);
+    // The root's own quick read must not time out: only the stuck children make it offline.
+    o.timing = timing(5_000, 1_000);
     let t = Instant::now();
     let (r, _) = run(fake(&spec), full(1, None), &o);
     assert!(matches!(offline(&r), Some(RootState::Timeout)), "{r:?}");
     assert!(
-        t.elapsed() < Duration::from_millis(2_000),
+        t.elapsed() < Duration::from_millis(4_000),
         "waited {:?}",
         t.elapsed()
     );
