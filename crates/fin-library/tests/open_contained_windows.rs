@@ -11,7 +11,7 @@ mod win_support;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fin_library::open::{between_leaf_opens, pretend_contained};
+use fin_library::open::{between_leaf_opens, deny_dos_final_path, nt_placed, pretend_contained};
 use fin_library::{Expect, OpenError, RawRel, open_for_read};
 use win_support::{err, expect_of, junction, read, rel, run, skip, tempdir};
 
@@ -182,11 +182,27 @@ fn a_folder_swapped_for_a_junction_between_the_two_opens_is_refused() {
     assert!(matches!(got, OpenError::NameSurrogate), "{got:?}");
 }
 
-/// Makes `dir` (new, empty) case-sensitive; `false` where this Windows cannot.
+/// Makes `dir` (new, empty) case-sensitive: `false` where this Windows cannot, or where two
+/// names differing only in case still collide in it (on some hosts `setCaseSensitiveInfo`
+/// succeeds and a sibling of another case does not: #870's Windows 11 run, `mklink /J A a` →
+/// "file already exists"). Any other failure of the probe fails the test.
 fn case_sensitive(dir: &Path) -> bool {
     fs::create_dir(dir).unwrap();
     let d = dir.to_str().unwrap();
-    run("fsutil.exe", &["file", "setCaseSensitiveInfo", d, "enable"]).is_some()
+    if run("fsutil.exe", &["file", "setCaseSensitiveInfo", d, "enable"]).is_none() {
+        return false;
+    }
+    fs::create_dir(dir.join("probe")).unwrap();
+    let coexist = match fs::create_dir(dir.join("PROBE")) {
+        Ok(()) => {
+            fs::remove_dir(dir.join("PROBE")).unwrap();
+            true
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
+        Err(e) => panic!("{}: {e}", dir.join("PROBE").display()),
+    };
+    fs::remove_dir(dir.join("probe")).unwrap();
+    coexist
 }
 
 #[test]
@@ -196,7 +212,7 @@ fn a_junction_to_a_sibling_of_another_case_is_refused_without_an_id() {
     if !case_sensitive(&root.join("cs")) {
         return skip(
             "a_junction_to_a_sibling_of_another_case_is_refused_without_an_id",
-            "fsutil setCaseSensitiveInfo is not available",
+            "no case-sensitive folder here (fsutil setCaseSensitiveInfo, or names differing in case collide)",
         );
     }
     fs::create_dir(root.join("cs/a")).unwrap();
@@ -227,4 +243,23 @@ fn a_path_spelled_in_another_case_opens_with_an_id() {
     let lower = PathBuf::from(format!("{}{}", s[..1].to_lowercase(), &s[1..]));
     let f = contained(&lower, &r, &no_id(&root, &r)).unwrap();
     assert_eq!(read(f), b"sub");
+}
+
+/// GitHub's Windows runner refused a contained worker the final path with the DOS volume name
+/// (#870): every check above holds with the NT final path under the requested volume part.
+#[test]
+fn every_contained_check_holds_with_the_dos_volume_name_refused() {
+    deny_dos_final_path(true);
+    let before = nt_placed();
+    a_plain_source_opens_by_its_full_path();
+    a_source_behind_a_junction_above_it_is_refused();
+    a_source_that_is_itself_a_link_is_refused();
+    a_contained_open_refuses_as_the_walk_does();
+    a_file_swapped_between_the_two_opens_is_refused();
+    a_folder_swapped_for_a_junction_between_the_two_opens_is_refused();
+    a_junction_to_a_sibling_of_another_case_is_refused_without_an_id();
+    a_path_spelled_in_another_case_opens_with_an_id();
+    let placed = nt_placed() - before;
+    deny_dos_final_path(false);
+    assert!(placed > 0, "no open was placed by its NT final path");
 }

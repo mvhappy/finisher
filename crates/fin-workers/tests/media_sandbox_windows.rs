@@ -19,7 +19,9 @@ mod media_support;
 mod support;
 
 use std::ffi::OsString;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use container_support::{FILE_READ_DATA, FILE_WRITE_DATA, Granted, access, container_of, token_of};
@@ -40,6 +42,106 @@ use support::{End, Job, no_calls, spawn_with};
 /// profiles: one at a time in this process, and across processes (cargo-nextest) through
 /// `.config/nextest.toml`'s `win-sandbox-acl` group.
 static SERIAL: Mutex<()> = Mutex::new(());
+
+/// More environment for the confined worker, set by a test under `SERIAL`.
+static WORKER_ENV: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// `TMP` and `TEMP` (what `std::env::temp_dir`, and so `tempfile`, reads) set for one test and
+/// put back on drop.
+struct TempEnv(Vec<(&'static str, Option<OsString>)>);
+
+impl TempEnv {
+    fn set(to: &Path) -> TempEnv {
+        let keys = ["TMP", "TEMP"];
+        let old = keys.iter().map(|k| (*k, std::env::var_os(k))).collect();
+        for k in keys {
+            // SAFETY: the tests of this binary run one at a time (`SERIAL`, held by the caller).
+            unsafe { std::env::set_var(k, to) };
+        }
+        TempEnv(old)
+    }
+}
+
+impl Drop for TempEnv {
+    fn drop(&mut self) {
+        for (k, v) in &self.0 {
+            // SAFETY: as in `set`.
+            unsafe {
+                match v {
+                    Some(v) => std::env::set_var(k, v),
+                    None => std::env::remove_var(k),
+                }
+            }
+        }
+    }
+}
+
+/// The temp folder in its long form for this test: what server data, jobs and sources are made
+/// in. `finisherd` hands a worker every path as the file system spells it (`canonicalServerData`,
+/// the native real path); a hosted runner's `TEMP` is the 8.3 `C:\Users\RUNNER~1\…`. A contained
+/// worker handed that spelling fails: `fin-library` refuses a source whose final path is not the
+/// path it was handed (`link`, by design). The same rule as the TS tests' `longTmpdir` (#228).
+fn long_temp() -> TempEnv {
+    let real = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+    let s = real
+        .to_str()
+        .expect("a UTF-16 temp path that is valid Unicode");
+    // `CreateProcessW` refuses a verbatim working directory: the drive form, as Node spells it.
+    let plain = s
+        .strip_prefix(r"\\?\")
+        .filter(|p| !p.starts_with(r"UNC\"))
+        .unwrap_or(s);
+    TempEnv::set(Path::new(plain))
+}
+
+/// `path` through its 8.3 aliases (`GetShortPathNameW`), when its own name has one.
+fn short_path(path: &Path) -> Option<PathBuf> {
+    let w: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut buf = vec![0u16; 1024];
+    // SAFETY: a NUL-terminated input and an output buffer of its length.
+    let n = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetShortPathNameW(
+            w.as_ptr(),
+            buf.as_mut_ptr(),
+            buf.len() as u32,
+        )
+    } as usize;
+    if n == 0 || n >= buf.len() {
+        return None;
+    }
+    let short = PathBuf::from(OsString::from_wide(&buf[..n]));
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+    (name(&short) != name(path)).then_some(short)
+}
+
+/// A folder in the temp folder whose 8.3 alias is not its name, and the path through that alias:
+/// a hosted runner's `TEMP` (`C:\Users\RUNNER~1\…`, #870) on any PC. Where the volume makes no
+/// 8.3 names, the folder is given one (`fsutil file setshortname`, in an elevated shell);
+/// failing both, the test fails saying how to enable them: it never passes untested.
+fn aliased_temp() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::Builder::new()
+        .prefix("fin-8dot3-alias-")
+        .tempdir()
+        .unwrap();
+    if let Some(short) = short_path(dir.path()) {
+        return (dir, short);
+    }
+    let name = format!("F{:05X}~1", std::process::id() & 0xF_FFFF);
+    let set = Command::new("fsutil")
+        .args(["file", "setshortname"])
+        .arg(dir.path())
+        .arg(&name)
+        .output();
+    if let Some(short) = short_path(dir.path()) {
+        return (dir, short);
+    }
+    panic!(
+        "{} has no 8.3 alias: 8.3 names are off on its volume, and `fsutil file setshortname` \
+         failed ({set:?}). Enable them (elevated: `fsutil 8dot3name set <drive>: 0`) or run \
+         the test from an elevated shell.",
+        dir.path().display()
+    );
+}
 
 /// Server data with a protected owner-only DACL (nothing inherited by a container), a key and
 /// another job. Paths in Windows' own form (never `canonicalize`'s `\\?\` one).
@@ -110,6 +212,11 @@ fn media_request(job: &Job, reads: &[PathBuf]) -> SpawnRequest {
         .map(|(k, v)| (OsString::from(k), OsString::from(v)))
         .collect();
     env.push((OsString::from("TMPDIR"), job.path("tmp").into_os_string()));
+    let more = WORKER_ENV.lock().unwrap_or_else(|e| e.into_inner());
+    env.extend(
+        more.iter()
+            .map(|(k, v)| (OsString::from(k), OsString::from(v))),
+    );
     SpawnRequest {
         role: Role::Worker,
         profile: Profile::Worker,
@@ -272,6 +379,7 @@ fn look_and_thumbs_run_in_the_media_container_with_identical_bytes() {
         return;
     }
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let _temp = long_temp();
     let fx = Fixture::new();
     let look = serde_json::to_value(fx.params(&[r("0"), r("1")])).unwrap();
     same_bytes(&fx, None, "media.look", look);
@@ -307,5 +415,68 @@ fn look_and_thumbs_run_in_the_media_container_with_identical_bytes() {
             "media.thumbs",
             serde_json::to_value(&t).unwrap(),
         );
+    }
+}
+
+/// A hosted runner's `TEMP` on any PC: the temp folder reached through an 8.3 alias. The harness
+/// takes its long form (`long_temp`), as `finisherd` takes server data's, so the contained worker
+/// is handed no alias; without it the run failed (on a Windows 11 PC, a source refused as a
+/// link, `ORIGINALS_MISSING`).
+#[test]
+fn look_runs_in_the_media_container_when_temp_is_an_8dot3_alias() {
+    let test = "look_runs_in_the_media_container_when_temp_is_an_8dot3_alias";
+    if !gpu_or_skip(test) {
+        return;
+    }
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let (_dir, short) = aliased_temp();
+    let _alias = TempEnv::set(&short);
+    let _temp = long_temp();
+    let long = std::env::temp_dir();
+    assert!(!long.starts_with(&short), "{}", long.display());
+    let fx = Fixture::new();
+    let look = serde_json::to_value(fx.params(&[r("0"), r("1")])).unwrap();
+    same_bytes(&fx, None, "media.look", look);
+}
+
+/// The runner's container was refused every final-path query that names the volume by its
+/// drive letter (#870, run 47194406821). With those refused in the worker itself
+/// (`fin_shm::hooks::DENY_FINAL_PATH_ENV`, `FIN_LIBRARY_TEST_DENY_DOS_FINAL_PATH`), inside the
+/// real container (which is refused the drive letters' lookup too), it anchors its job
+/// directory through the NT path and the letter the job directory teaches, opens its sources
+/// by their NT final paths, and its bytes are an unconfined run's.
+#[test]
+fn look_runs_in_the_media_container_when_the_dos_volume_name_is_refused() {
+    let test = "look_runs_in_the_media_container_when_the_dos_volume_name_is_refused";
+    if !gpu_or_skip(test) {
+        return;
+    }
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let _temp = long_temp();
+    let fx = Fixture::new();
+    let look = serde_json::to_value(fx.params(&[r("0"), r("1")])).unwrap();
+    let _env = WorkerEnv::set(&[
+        (fin_shm::hooks::DENY_FINAL_PATH_ENV, "dos"),
+        ("FIN_LIBRARY_TEST_DENY_DOS_FINAL_PATH", "1"),
+    ]);
+    same_bytes(&fx, None, "media.look", look);
+}
+
+/// `WORKER_ENV` holds `key=value` until dropped.
+struct WorkerEnv;
+
+impl WorkerEnv {
+    fn set(pairs: &[(&str, &str)]) -> WorkerEnv {
+        *WORKER_ENV.lock().unwrap_or_else(|e| e.into_inner()) = pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        WorkerEnv
+    }
+}
+
+impl Drop for WorkerEnv {
+    fn drop(&mut self) {
+        WORKER_ENV.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 }

@@ -31,6 +31,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
+use super::final_path::final_path_learning;
 use super::{create_file, final_path, info, join, split};
 use crate::checks::{Fail, Kind, Reason};
 
@@ -124,6 +125,15 @@ fn open_dir(full: &[u16]) -> Result<(OwnedHandle, (u64, u64)), Fail> {
     }
 }
 
+/// `f`, the failed final-path query of the job directory, saying so: an open that fails keeps
+/// its own message, so a report tells the two apart (#870).
+fn unresolved(f: Fail) -> Fail {
+    Fail {
+        message: format!("its final path: {}", f.message),
+        ..f
+    }
+}
+
 /// The job directory `root`, opened itself (never its parent) and recorded as an anchor:
 /// answers its final path (verbatim, `\\?\…`), as `canonicalize` of the parent would have
 /// resolved the host's own links above it. A reparse point at `root` is refused.
@@ -134,7 +144,7 @@ pub(crate) fn record(root: &Path) -> Result<PathBuf, Fail> {
     }
     let full = segments.iter().fold(volume, |acc, s| join(&acc, s));
     let (h, id) = open_dir(&full)?;
-    let canonical = final_path(&h)?;
+    let canonical = final_path_learning(&h, &full).map_err(unresolved)?;
     let k = key(&canonical);
     let mut anchors = ANCHORS.lock().unwrap_or_else(|e| e.into_inner());
     anchors.retain(|a| a.key != k);
