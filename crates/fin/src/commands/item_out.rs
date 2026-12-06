@@ -365,6 +365,14 @@ resolved! {
         pub value: Option<fin_core::ParamValue>,
     }
 
+    /// `project.set`: `value` as given (`null` for `--reset`).
+    ProjectSet {
+        pub path: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
+        pub value: Option<String>,
+    }
+
     /// `timeline.remove`.
     TimelineRemove {
         pub timeline: String,

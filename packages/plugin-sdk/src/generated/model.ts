@@ -5,10 +5,10 @@
  */
 
 /** The fin-core model schema this SDK's ops and types are written in (core-types' `SCHEMA_VERSION`). */
-export const MODEL_SCHEMA = 14;
+export const MODEL_SCHEMA = 15;
 
 /**
  * The oldest model schema that reads ops of `MODEL_SCHEMA` (fin-core's `floor_for`, #720), stamped as
  * `minSchemaVersion` beside it; `undefined` when it is `MODEL_SCHEMA` itself (after a breaking step).
  */
-export const MODEL_FLOOR: number | undefined = undefined;
+export const MODEL_FLOOR: number | undefined = 14;

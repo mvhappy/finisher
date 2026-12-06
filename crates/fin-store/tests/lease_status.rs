@@ -90,6 +90,9 @@ fn ro(reason: ReadOnlyReason, scope: &str) -> Option<BranchReadOnly> {
 }
 
 struct Two {
+    /// Keep it bound (`e: _env` at least): a pattern's `..` drops it at the end of the `let`,
+    /// and with it the temp dir, which deletes the project folder under the live stores; a
+    /// fence pass then reads a held record missing and the lease is lost (#1215).
     e: Env,
     a: Store,
     b: Store,
@@ -123,7 +126,13 @@ fn two_servers() -> Two {
 
 #[test]
 fn lease_held_is_the_branchs_reason_not_the_projects() {
-    let Two { a, b, side, .. } = two_servers();
+    let Two {
+        e: _env,
+        a,
+        b,
+        side,
+        ..
+    } = two_servers();
     // B: `main` is held by A; `side` is B's.
     assert_eq!(b.read_only(), None, "no project reason");
     assert_eq!(b.read_only_for(MAIN), Some(ReadOnlyReason::LeaseHeld));
@@ -140,7 +149,13 @@ fn lease_held_is_the_branchs_reason_not_the_projects() {
 
 #[test]
 fn status_publishes_leases_and_the_beat_and_the_projects_read_only() {
-    let Two { a, b, side, .. } = two_servers();
+    let Two {
+        e: _env,
+        a,
+        b,
+        side,
+        ..
+    } = two_servers();
     // `status.leases` is `lease_states().leases`, `status.beat` its beat (Task 12, the wire
     // change); `status.readOnly` is the project's reason alone: a lease's is its branch's.
     let sb = b.status();
@@ -209,11 +224,11 @@ fn a_change_of_leases_is_one_status_event() {
 #[test]
 fn lease_held_names_the_branch_and_its_holders_device_hash() {
     let Two {
+        e: _env,
         a,
         b,
         side,
         refusals: (on_main, on_side),
-        ..
     } = two_servers();
     for (err, branch, holder, project) in [
         (&on_main, MAIN, a.device_hash_for_test(), b.project_id()),
@@ -313,9 +328,14 @@ fn a_beat_alone_sends_no_status_event() {
     }
     let mut seen = 0;
     let mut ages = std::collections::BTreeSet::new();
+    let tables = integration_support::tables(&[&a, &b]);
     for i in 0..4 {
         // A beats (every 5 s); B tries `main` again (refused), so its view of A's age moves on.
-        e.advance_held(&a, 6);
+        // Stepped: each beat thread judges every second, so A beats on the second it is due and
+        // B's view, 6 s apart, ages differently each round. A plain advance outruns a thread
+        // whose 2 ms wait is a timer tick (~15.6 ms on Windows): A then beat at each round's
+        // last second, right before B looked, and every age read 0.
+        e.advance_stepped(&tables, 6);
         seen += statuses(e.poll(&mut a));
         let err = try_once(&mut b, &format!("r{i}"), MAIN, vec![asset("/m/r.mov")]).unwrap_err();
         assert_eq!(err.details["reason"], "LEASE_HELD", "{err:?}");

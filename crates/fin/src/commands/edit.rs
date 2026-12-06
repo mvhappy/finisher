@@ -16,6 +16,7 @@ use super::marker::{self, MarkerCmd};
 use super::mask::{self, MaskCmd};
 use super::media::{self, GraphicCmd, ImageCmd};
 use super::param::{self, ParamCmd};
+use super::project_set;
 use super::style::{self, StyleCmd};
 use super::timeline::{self, TimelineCmd};
 use super::track::{self, TrackCmd};
@@ -44,6 +45,8 @@ pub enum Edit {
     Transcript(TranscriptCmd),
     Style(StyleCmd),
     Font(FontEdit),
+    /// Sub-project 9 O19: a setting of the project itself.
+    Project(project_set::SetArgs),
 }
 
 impl Edit {
@@ -67,6 +70,7 @@ impl Edit {
             Edit::Transcript(c) => transcript::name(c),
             Edit::Style(c) => style::name(c),
             Edit::Font(c) => fonts::edit_name(c),
+            Edit::Project(_) => "project.set",
         }
     }
 
@@ -90,6 +94,7 @@ impl Edit {
             Edit::Transcript(c) => json!(c),
             Edit::Style(c) => json!(c),
             Edit::Font(c) => json!(c),
+            Edit::Project(a) => json!(a),
         }
     }
 
@@ -113,6 +118,7 @@ impl Edit {
             Edit::Transcript(c) => transcript::plan(b, c, suffix),
             Edit::Style(c) => style::plan(b, c, suffix),
             Edit::Font(c) => fonts::plan(b, c),
+            Edit::Project(a) => project_set::plan(b, a),
         }
     }
 }

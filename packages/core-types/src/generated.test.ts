@@ -32,8 +32,8 @@ test("item ops carry their payload and tag (plan 4C Task 7)", () => {
   expect(block("ItemRestore")).toMatch(/item: Item;/);
   expect(block("ItemRestore")).toMatch(/mode: DeleteMode;/);
   expect(block("AssetAdd")).toMatch(/kind\?: (AssetKind|"media" \| "image" \| "svg" \| "lottieTemplate" \| "font" \| "lut" \| "matte");/);
-  // 4C adds kinds task by task (`effect`, ...) after these.
-  expect(ts).toMatch(/export type EntityKind =\s*"asset" \| "track" \| "timeline" \| "item" \| "transition"( \| "\w+")*;/);
+  // 4C adds kinds task by task (`effect`, ...) after these; with `project` the union is one member a line.
+  expect(ts).toMatch(/export type EntityKind =\s*(\| )?"asset"\s*\| "track"\s*\| "timeline"\s*\| "item"\s*\| "transition"(\s*\| "\w+")*;/);
   // The clip.* aliases stay accepted from clients.
   for (const op of ["clip.insert", "clip.trim", "clip.delete"]) {
     expect(ts).toContain(`op: "${op}";`);

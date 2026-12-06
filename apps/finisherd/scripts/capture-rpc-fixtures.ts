@@ -36,7 +36,9 @@ const FIXTURE_INCARNATION = "01fixtureincarnation000000";
 const FIXTURE_CHALLENGE = "0FIXTURECHALLENGE0";
 const FIXTURE_TAG = "fxtg";
 
-const tmp = mkdtempSync(join(tmpdir(), "finisherd-fixtures-"));
+// macOS's default TMPDIR (`/var/folders/…`) is too deep for the server's Unix socket under it
+// (`SOCKET_PATH_TOO_LONG`), so the fixtures' server data lives under `/tmp` there.
+const tmp = mkdtempSync(join(process.platform === "darwin" ? "/tmp" : tmpdir(), "finisherd-fixtures-"));
 let server: RunningServer | undefined;
 let projectId = "";
 let incarnation = "";

@@ -25,19 +25,31 @@ fn golden(name: &str) -> Value {
 #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn the_step_to_13_is_breaking_and_the_floor_is_the_version() {
-    assert_eq!(SCHEMA_VERSION, 14);
+    assert_eq!(SCHEMA_VERSION, 15);
     assert_eq!(step_class(12), Some(StepClass::Breaking));
-    assert_eq!(MIN_READER_SCHEMA, SCHEMA_VERSION);
+    // The floor is the breaking 13 → 14's; the additive 14 → 15 kept it.
+    assert_eq!(MIN_READER_SCHEMA, 14);
+}
+
+/// The frozen v14 golden `name`, then the additive 14 → 15 (the content language, sub-project 9
+/// O19), an identity that only stamps the version (the record's intent's too).
+fn current(name: &str) -> Value {
+    let mut v = golden(name);
+    v["schemaVersion"] = json!(SCHEMA_VERSION);
+    if v.get("intent").is_some() {
+        v["intent"]["schemaVersion"] = json!(SCHEMA_VERSION);
+    }
+    v
 }
 
 #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn a_v12_merge_record_upcasts_to_the_v13_golden() {
     let got = upcast_record(golden("record_v12_merge.json")).unwrap();
-    assert_eq!((got.schema_version, got.upcast_from), (14, Some(12)));
+    assert_eq!((got.schema_version, got.upcast_from), (15, Some(12)));
     let bytes: Value = serde_json::from_slice(&encode_record(&got)).unwrap();
-    // Then the 13 → 14 identity (`item.relink`) stamps the version.
-    assert_eq!(bytes, golden("record_v14_merge.json"));
+    // Then the 13 → 14 (`item.relink`) and 14 → 15 identities stamp the version.
+    assert_eq!(bytes, current("record_v14_merge.json"));
 }
 
 #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
@@ -46,7 +58,7 @@ fn a_v12_snapshot_upcasts_to_the_v13_golden() {
     let got = upcast_snapshot(golden("snapshot_v12.json")).unwrap();
     assert_eq!(
         serde_json::to_value(&got).unwrap(),
-        golden("snapshot_v14.json")
+        current("snapshot_v14.json")
     );
 }
 
@@ -73,5 +85,5 @@ fn an_older_record_without_a_merge_keeps_its_ops() {
     for at in ["/intent/ops", "/resolved", "/inverse"] {
         assert_eq!(bytes.pointer(at), stored.pointer(at), "{at}");
     }
-    assert_eq!(bytes["schemaVersion"], json!(14));
+    assert_eq!(bytes["schemaVersion"], json!(15));
 }

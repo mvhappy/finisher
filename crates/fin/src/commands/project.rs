@@ -1,4 +1,5 @@
-//! `fin project create|open|list|status|takeover|verify|rebuild|compact|recover|acknowledge`.
+//! `fin project create|open|list|status|takeover|verify|rebuild|compact|recover|acknowledge`
+//! (`fin project set`, an edit, is `project_set.rs`).
 //! All need the server, except `create --dry-run` (validated locally) and `rebuild` while no
 //! server runs (done in-process). `open` only registers the folder (or, `--id`, the folder the
 //! server recorded for a listed project, arch D50) with the server: it is not a write, so
@@ -27,6 +28,8 @@ pub enum ProjectCmd {
     Compact(NoArgs),
     Recover(RecoverArgs),
     Acknowledge(AcknowledgeArgs),
+    /// An edit, taken as a write (`project_set.rs`).
+    Set(super::project_set::SetArgs),
 }
 
 /// No input besides the global flags.
@@ -343,6 +346,7 @@ pub fn storage(backend: &dyn Backend, g: &Globals, cmd: &ProjectCmd) -> Result<V
         ProjectCmd::Create(_) | ProjectCmd::Open(_) | ProjectCmd::List(_) => {
             unreachable!("handled by create/open/list")
         }
+        ProjectCmd::Set(_) => unreachable!("a write: taken by Write::from_cmd"),
     })
 }
 

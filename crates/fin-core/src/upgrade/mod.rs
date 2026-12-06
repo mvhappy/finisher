@@ -35,6 +35,8 @@
 //! decision OD2d) is breaking (the op changes the asset of an item older readers know), with the
 //! shared identity as its record and snapshot steps; the client-op step from 13
 //! ([`client_ops_v13`]) refuses a client's `item.relink` (new in 14), and the floor is 14.
+//! Version 15 (the project's `contentLanguage` and `project.setContentLanguage`, sub-project 9
+//! O19) is additive: the shared identity, and the floor stays 14.
 //! Adding version
 //! `n + 1` means bumping `SCHEMA_VERSION` and appending a `Step { from: n, class, .. }` to each
 //! table in [`steps`], with a golden test (frozen old shape in, expected new shape out). The
@@ -223,8 +225,9 @@ mod tests {
     /// A schema bump decides whether its step is an identity for client txs: the table names
     /// every step from 2 up to 7, 8 → 9 is left out on purpose (a client-op step reads it,
     /// plan arch-schema9 Task 8 point 6), and 9 → 10 (additive, #316), 10 → 11 and 11 → 12
-    /// (additive, #314) are in, and 12 → 13 is left out (a client-op step refuses a merge,
-    /// #728); a new step fails
+    /// (additive, #314) are in, 12 → 13 and 13 → 14 are left out (a client-op step refuses a
+    /// merge, #728, and an `item.relink`), and 14 → 15 (additive, sub-project 9 O19) is in; a
+    /// new step fails
     /// here until it is decided. The test-only skew step past the real ones (#317) is decided
     /// by its own tests in [`super::steps`] and [`super::client_ops`].
     #[test]
@@ -235,14 +238,16 @@ mod tests {
             .copied()
             .filter(|&v| v < real)
             .collect();
-        assert_eq!(real_rows, [2, 3, 4, 5, 6, 7, 9, 10, 11]);
-        assert_eq!(real, 14, "decide the step from {}", real - 1);
+        assert_eq!(real_rows, [2, 3, 4, 5, 6, 7, 9, 10, 11, 14]);
+        assert_eq!(real, 15, "decide the step from {}", real - 1);
         assert!(!client_tx_upgrades(1) && !client_tx_upgrades(SCHEMA_VERSION));
-        // No older tx is one at 14: every schema below crosses the non-identity step from 13
-        // (no client at 13 wrote an `item.relink`, 6E Task 28), those below 13 the one from 12
-        // (a client's `caption.merge` there kept a source, #728), and those below 9 the one
-        // from 8 as well.
-        assert!((1..real).all(|v| !client_tx_upgrades(v)));
+        // A tx at 14 is one at 15. No older tx is: every schema below 14 crosses the
+        // non-identity step from 13 (no client at 13 wrote an `item.relink`, 6E Task 28), those
+        // below 13 the one from 12 (a client's `caption.merge` there kept a source, #728), and
+        // those below 9 the one from 8 as well.
+        #[cfg(not(feature = "test-skew-breaking"))]
+        assert!(client_tx_upgrades(14));
+        assert!((1..14).all(|v| !client_tx_upgrades(v)));
         assert!(!client_tx_upgrades(SCHEMA_VERSION + 1));
     }
 

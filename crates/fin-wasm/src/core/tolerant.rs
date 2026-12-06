@@ -104,3 +104,37 @@ fn unread(input: &Value, decoded: &Value) -> bool {
         _ => false,
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// A newer item's diff is read entry by entry: one of a kind this build does not know is
+    /// left out, and the entries around it are kept in their order.
+    #[test]
+    fn a_diff_entry_of_an_unknown_kind_is_left_out_and_the_rest_kept() {
+        let next = SCHEMA_VERSION + 1;
+        let item = json!({
+            "rev": 1,
+            RECORD_FLOOR_KEY: SCHEMA_VERSION,
+            "tx": { "txId": "n1", "author": "other", "branch": "main", "baseRev": 0,
+                    "schemaVersion": next, "ops": [] },
+            "bindings": {},
+            "diff": { "changes": [
+                { "kind": "marker", "id": "m1", "change": "added", "op": 0 },
+                { "kind": "hologram", "id": "x1", "change": "added", "op": 0 },
+                { "kind": "marker", "id": "m2", "change": "added", "op": 0 } ], "shifts": [] },
+        });
+        let read = read(item, next).unwrap_or_else(|e| panic!("{e:?}"));
+        let kept: Vec<&str> = read
+            .committed
+            .diff
+            .changes
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect();
+        assert_eq!(kept, ["m1", "m2"]);
+    }
+}

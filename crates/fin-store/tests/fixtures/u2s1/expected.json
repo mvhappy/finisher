@@ -66,7 +66,7 @@
         "id": "01m890f8r4avhp4g9rvb1sc80s",
         "name": "Demo",
         "rate": "30",
-        "schemaVersion": 14,
+        "schemaVersion": 15,
         "timelines": [
           {
             "id": "tl1",
@@ -144,7 +144,7 @@
         "id": "01m890f8r4avhp4g9rvb1sc80s",
         "name": "Demo",
         "rate": "30",
-        "schemaVersion": 14,
+        "schemaVersion": 15,
         "timelines": [
           {
             "id": "tl1",
@@ -230,7 +230,7 @@
         "id": "01m890f8r4avhp4g9rvb1sc80s",
         "name": "Demo",
         "rate": "30",
-        "schemaVersion": 14,
+        "schemaVersion": 15,
         "timelines": [
           {
             "id": "tl1",
@@ -300,7 +300,7 @@
         "id": "01m890f8r4avhp4g9rvb1sc80s",
         "name": "Demo",
         "rate": "30",
-        "schemaVersion": 14,
+        "schemaVersion": 15,
         "timelines": [
           {
             "id": "tl1",

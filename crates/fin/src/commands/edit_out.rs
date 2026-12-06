@@ -233,6 +233,7 @@ steps! {
     TimelineAdd TimelineAddCmd "timeline.add" => i::TimelineAdd,
     TimelineSet TimelineSetCmd "timeline.set" => i::TimelineSet,
     TimelineRemove TimelineRemoveCmd "timeline.remove" => i::TimelineRemove,
+    ProjectSet ProjectSetCmd "project.set" => i::ProjectSet,
     MarkerAdd MarkerAddCmd "marker.add" => i::MarkerAdd,
     MarkerSet MarkerSetCmd "marker.set" => i::MarkerSet,
     MarkerRemove MarkerRemoveCmd "marker.remove" => i::MarkerRemove,

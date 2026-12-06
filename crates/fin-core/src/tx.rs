@@ -94,6 +94,8 @@ pub enum EntityKind {
     Style,
     // A font pin, `font/<key>` (plan 4C Decisions 20 and 29).
     Font,
+    // A member of the project itself, named by its key (`contentLanguage`, sub-project 9 O19).
+    Project,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

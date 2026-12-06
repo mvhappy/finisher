@@ -49,6 +49,7 @@ export interface Opts {
   readonly modelSet?: { readonly models: ReadonlyArray<Record<string, unknown>>; readonly languages?: ReadonlyArray<string> };
   /** Whether the server holds evidence for an ask (default: yes). */
   readonly evidence?: (ask: ReachAsk) => boolean;
+  /** The first project's content language, in its model JSON (`Project.contentLanguage`). */
   readonly contentLanguage?: string;
   readonly feedState?: "ready" | "making";
   /** How long a waiting feed takes to be made (default: at once). */
@@ -80,7 +81,10 @@ export async function runRig(o: Opts = {}) {
   uninstall.push(setAnalyzerSource(() => [row]));
   const analyses = analysesOver(rig.cache, rig.serverData, () => {});
   const projects: Record<string, unknown> = {
-    [P1]: project({ a1: { kind: "media", fingerprint: FP, duration: "10" }, still: { kind: "image", fingerprint: `fp2:${"9".repeat(64)}` } }),
+    [P1]: {
+      ...project({ a1: { kind: "media", fingerprint: FP, duration: "10" }, still: { kind: "image", fingerprint: `fp2:${"9".repeat(64)}` } }),
+      ...(o.contentLanguage === undefined ? {} : { contentLanguage: o.contentLanguage }),
+    },
     [P2]: project({ a1: { kind: "media", fingerprint: FP, duration: "10" } }),
   };
   const calls: string[] = [];
@@ -125,7 +129,6 @@ export async function runRig(o: Opts = {}) {
           },
         }
       : {}),
-    ...(o.contentLanguage === undefined ? {} : { contentLanguageOf: () => o.contentLanguage }),
     making,
     ...(o.waitMs === undefined ? {} : { waitMs: o.waitMs }),
     ...(o.journal === undefined ? {} : { journal: o.journal }),

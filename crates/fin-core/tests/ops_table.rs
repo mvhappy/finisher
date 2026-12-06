@@ -495,6 +495,13 @@ fn every_variant() -> Vec<Op> {
         }
         .into(),
     );
+    // Schema 15 (sub-project 9 O19): the content language.
+    ops.push(
+        fin_core::ProjectSetContentLanguage {
+            language: Some("pt-BR".into()),
+        }
+        .into(),
+    );
     // The test-only synthetic op (#317).
     #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
     ops.push(
@@ -571,7 +578,8 @@ fn every_variant() -> Vec<Op> {
             | Op::MaskUpdate(_)
             | Op::MaskMove(_)
             | Op::MaskDrop(_)
-            | Op::ItemRelink(_) => {}
+            | Op::ItemRelink(_)
+            | Op::ProjectSetContentLanguage(_) => {}
             #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
             Op::SkewProbe(_) => {}
         }

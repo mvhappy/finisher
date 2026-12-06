@@ -169,25 +169,27 @@ fn replaying_a_newer_intent_is_newer_format() {
     apply_committed(&project(), &r.intent, &r.bindings).unwrap();
 }
 
-/// The breaking 13 → 14 (`item.relink`, 6E Task 28), as 12 → 13 (#728) before it, keeps the
-/// floor at the version, so a record written now carries none (it carried 11 at 12, after the additive 11 → 12, #314, and 9 at 10,
-/// after the additive 9 → 10, #316); an older version's floor is not this code's to write. The
+/// The breaking 13 → 14 (`item.relink`, 6E Task 28) raised the floor to 14, and the additive
+/// 14 → 15 (the content language, sub-project 9 O19) keeps it there, so a record written now
+/// carries 14 right after `schemaVersion` (as it carried 11 at 12, after the additive 11 → 12,
+/// #314, and 9 at 10, after the additive 9 → 10, #316); a record at the floor carries none, and
+/// an older version's floor is not this code's to write. The
 /// project JSON never holds one: a snapshot's floor is beside it (`SNAPSHOT_FLOOR_KEY`, in the
 /// store's row or a `.fsnap` header).
 #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn the_floor_is_omitted_while_it_equals_the_version() {
-    assert_eq!((MIN_READER_SCHEMA, S), (14, 14));
-    assert_eq!((floor_for(S), floor_for(S - 1)), (None, None));
+    assert_eq!((MIN_READER_SCHEMA, S), (14, 15));
+    assert_eq!((floor_for(S), floor_for(S - 1)), (Some(14), None));
     let r = sample();
-    assert_eq!(r.min_schema_version, None);
+    assert_eq!(r.min_schema_version, Some(14));
     let text = String::from_utf8(encode_record(&r)).unwrap();
     assert!(
-        text.contains("\"schemaVersion\":14,\"parentHash\"") && !text.contains("minSchemaVersion"),
+        text.contains("\"schemaVersion\":15,\"minSchemaVersion\":14,\"parentHash\""),
         "{text}"
     );
-    // So a reader at 13 refuses what this code writes as breaking (the floor read as the
-    // version).
+    // So a reader at 13 refuses what this code writes as breaking (the floor is above it),
+    // though 14 → 15 alone was additive.
     let e = newer_format(
         "record",
         r.schema_version,
@@ -196,7 +198,7 @@ fn the_floor_is_omitted_while_it_equals_the_version() {
     );
     assert_eq!(
         e.details,
-        json!({ "kind": "record", "schemaVersion": 14, "minSchemaVersion": 14, "supported": 13,
+        json!({ "kind": "record", "schemaVersion": 15, "minSchemaVersion": 14, "supported": 13,
                 "class": "breaking" })
     );
     let snap = serde_json::to_string(&project()).unwrap();

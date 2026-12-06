@@ -1588,6 +1588,9 @@
               "$ref": "#/$defs/Edit_TimelineRemoveCmd"
             },
             {
+              "$ref": "#/$defs/Edit_ProjectSetCmd"
+            },
+            {
               "$ref": "#/$defs/Edit_MarkerAddCmd"
             },
             {
@@ -5125,6 +5128,58 @@
           ],
           "type": "object"
         },
+        "Edit_ProjectSetCmd": {
+          "description": "An `apply` edit's result: [`Line`] numbered by the edit's `index`.",
+          "properties": {
+            "cmd": {
+              "$ref": "#/$defs/ProjectSetCmd"
+            },
+            "deprecated": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Deprecated"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "index": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "resolved": {
+              "description": "`project.set`: `value` as given (`null` for `--reset`).",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "path",
+                "value"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "index",
+            "cmd",
+            "resolved"
+          ],
+          "type": "object"
+        },
         "Edit_StyleAddCmd": {
           "description": "An `apply` edit's result: [`Line`] numbered by the edit's `index`.",
           "properties": {
@@ -6102,7 +6157,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -6744,6 +6800,13 @@
             "fontSource"
           ],
           "type": "object"
+        },
+        "ProjectSetCmd": {
+          "description": "A step's `cmd`: `project.set`.",
+          "enum": [
+            "project.set"
+          ],
+          "type": "string"
         },
         "Rational": {
           "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
@@ -7928,7 +7991,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -8631,7 +8695,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -9454,7 +9519,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -10549,7 +10615,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -11097,6 +11164,9 @@
               "$ref": "#/$defs/Line_TimelineRemoveCmd"
             },
             {
+              "$ref": "#/$defs/Line_ProjectSetCmd"
+            },
+            {
               "$ref": "#/$defs/Line_MarkerAddCmd"
             },
             {
@@ -11475,7 +11545,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -14804,6 +14875,58 @@
           ],
           "type": "object"
         },
+        "Line_ProjectSetCmd": {
+          "description": "A `batch` line's result: its number, its command's current name and its part;\n`deprecated` when the line named the command by a live alias.",
+          "properties": {
+            "cmd": {
+              "$ref": "#/$defs/ProjectSetCmd"
+            },
+            "deprecated": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Deprecated"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "line": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "resolved": {
+              "description": "`project.set`: `value` as given (`null` for `--reset`).",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "path",
+                "value"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "line",
+            "cmd",
+            "resolved"
+          ],
+          "type": "object"
+        },
         "Line_StyleAddCmd": {
           "description": "A `batch` line's result: its number, its command's current name and its part;\n`deprecated` when the line named the command by a live alias.",
           "properties": {
@@ -16020,6 +16143,13 @@
           ],
           "type": "object"
         },
+        "ProjectSetCmd": {
+          "description": "A step's `cmd`: `project.set`.",
+          "enum": [
+            "project.set"
+          ],
+          "type": "string"
+        },
         "Rational": {
           "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
           "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
@@ -16807,7 +16937,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -17286,7 +17417,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -17571,7 +17703,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -18573,7 +18706,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -19275,7 +19409,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -19763,7 +19898,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -20360,7 +20496,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -20814,7 +20951,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -21262,7 +21400,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -21958,7 +22097,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -22253,7 +22393,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -22710,7 +22851,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -28602,6 +28744,20 @@
               "type": "object"
             },
             {
+              "$ref": "#/$defs/ProjectSetContentLanguage",
+              "description": "Sets the project's content language, or returns it to unset (schema 15).",
+              "properties": {
+                "op": {
+                  "const": "project.setContentLanguage",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
               "description": "Client alias of `item.insert` of a clip in ripple mode.",
               "properties": {
                 "asset": {
@@ -29430,6 +29586,20 @@
           "pattern": "^[0-7][0-9a-hjkmnp-tv-z]{25}$",
           "type": "string",
           "x-fin-class": "meta"
+        },
+        "ProjectSetContentLanguage": {
+          "description": "`project.setContentLanguage`: the project's content language is `language`.",
+          "properties": {
+            "language": {
+              "description": "A BCP 47 tag in canonical case (`en`, `pt-BR`); absent returns the project to unset.",
+              "maxLength": 64,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
         },
         "Provenance": {
           "description": "A session's provenance, as the agent-trace store stamps it on every content entry that is\nnot a session or a turn (those carry the same fields flat).",
@@ -31453,7 +31623,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -32032,7 +32203,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -32323,7 +32495,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -35303,7 +35476,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -35667,7 +35841,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -36342,7 +36517,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -36613,7 +36789,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -37468,7 +37645,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -37833,7 +38011,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -38132,7 +38311,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -38515,7 +38695,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -38800,7 +38981,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -39115,7 +39297,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -39412,7 +39595,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -39709,7 +39893,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -40052,7 +40237,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -40385,7 +40571,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -44233,7 +44420,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -44544,7 +44732,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -48369,7 +48558,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -51388,6 +51578,20 @@
               "type": "object"
             },
             {
+              "$ref": "#/$defs/ProjectSetContentLanguage",
+              "description": "Sets the project's content language, or returns it to unset (schema 15).",
+              "properties": {
+                "op": {
+                  "const": "project.setContentLanguage",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
               "description": "Client alias of `item.insert` of a clip in ripple mode.",
               "properties": {
                 "asset": {
@@ -51521,6 +51725,20 @@
             }
           ],
           "description": "A parameter value: finite numbers round-trip bit for bit through stored JSON (serde_json's\n`float_roundtrip`). Times, rationals, colours (`#rrggbb[aa]`) and enum values are text; an\nasset reference is `{\"asset\": id}`, so every id a value carries is found without the\nregistry (plan 4C Decision 24)."
+        },
+        "ProjectSetContentLanguage": {
+          "description": "`project.setContentLanguage`: the project's content language is `language`.",
+          "properties": {
+            "language": {
+              "description": "A BCP 47 tag in canonical case (`en`, `pt-BR`); absent returns the project to unset.",
+              "maxLength": 64,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
         },
         "Rational": {
           "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
@@ -53347,7 +53565,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -53666,7 +53885,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -53937,7 +54157,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -54275,7 +54496,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -54734,7 +54956,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -55335,7 +55558,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -55626,7 +55850,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -55897,7 +56122,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -56200,7 +56426,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -59203,7 +59430,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -64249,6 +64477,20 @@
               "type": "object"
             },
             {
+              "$ref": "#/$defs/ProjectSetContentLanguage",
+              "description": "Sets the project's content language, or returns it to unset (schema 15).",
+              "properties": {
+                "op": {
+                  "const": "project.setContentLanguage",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
               "description": "Client alias of `item.insert` of a clip in ripple mode.",
               "properties": {
                 "asset": {
@@ -64428,6 +64670,20 @@
           "required": [
             "outcome"
           ],
+          "type": "object"
+        },
+        "ProjectSetContentLanguage": {
+          "description": "`project.setContentLanguage`: the project's content language is `language`.",
+          "properties": {
+            "language": {
+              "description": "A BCP 47 tag in canonical case (`en`, `pt-BR`); absent returns the project to unset.",
+              "maxLength": 64,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
           "type": "object"
         },
         "Rational": {
@@ -69651,6 +69907,13 @@
               },
               "type": "object"
             },
+            "contentLanguage": {
+              "description": "The language of the project's speech and captions (not of the interface), a canonical\nBCP 47 tag; absent while none is set (schema 15, `project.setContentLanguage`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "fonts": {
               "$ref": "#/$defs/Fonts"
             },
@@ -70911,6 +71174,292 @@
       ],
       "title": "project.recover",
       "type": "object"
+    },
+    "project.set": {
+      "$defs": {
+        "Change": {
+          "description": "One entity an op changed (plan 4C Decision 4). `op`: the index of the op in its transaction\nthat made the change. The optional fields are omitted on the wire when absent (never\n`null`):\n- `track`: for an item, the track it is on (after the op; for a removed item, the track it\n  was taken off), so a footprint and replay's track check see the tracks of ops that record\n  no shift (a lift, a strict or overwrite trim, a roll, a slip, a split); none for assets;\n- `edge`: the edge an `updated` change moved, if that is all it did to the entity;\n- `path`: the parameter an `updated` change set (a registry path), if that is all it did;\n- `by`: the content offset of a start-edge move: every item-relative time of the entity\n  moved by it (plan 4C Decision 13).",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/Rational"
+            },
+            "change": {
+              "$ref": "#/$defs/ChangeKind"
+            },
+            "edge": {
+              "$ref": "#/$defs/Edge"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/EntityKind"
+            },
+            "op": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "path": {
+              "type": "string"
+            },
+            "timeline": {
+              "type": "string"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "change",
+            "op"
+          ],
+          "type": "object"
+        },
+        "ChangeKind": {
+          "enum": [
+            "added",
+            "removed",
+            "updated"
+          ],
+          "type": "string"
+        },
+        "Diff": {
+          "description": "What a write changed (`fin_core`'s `Diff`): its changes and shifts, op by op (`fin_core`'s\n`Change` and `Shift`, stored types: the stored boundary, #740).",
+          "properties": {
+            "changes": {
+              "items": {
+                "$ref": "#/$defs/Change"
+              },
+              "type": "array",
+              "x-stored": true
+            },
+            "shifts": {
+              "items": {
+                "$ref": "#/$defs/Shift"
+              },
+              "type": "array",
+              "x-stored": true
+            }
+          },
+          "required": [
+            "changes",
+            "shifts"
+          ],
+          "type": "object"
+        },
+        "Edge": {
+          "description": "Which edge of an item a trim moves.",
+          "enum": [
+            "start",
+            "end"
+          ],
+          "type": "string"
+        },
+        "EntityKind": {
+          "enum": [
+            "asset",
+            "track",
+            "timeline",
+            "item",
+            "transition",
+            "link",
+            "marker",
+            "bin",
+            "effect",
+            "style",
+            "font",
+            "project"
+          ],
+          "type": "string"
+        },
+        "Rational": {
+          "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
+          "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
+          "type": "string"
+        },
+        "Shift": {
+          "description": "Items on `track` at or after `from` moved by `by` (ripple), recorded by op `op` of the\ntransaction.",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/Rational"
+            },
+            "from": {
+              "$ref": "#/$defs/Rational"
+            },
+            "op": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "from",
+            "by",
+            "op"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One write command's answer: the commit, or with `--dry-run` the plan.",
+      "oneOf": [
+        {
+          "description": "A committed write: `rev` the record's. `bindings` maps each placeholder (`$clip`) to the\nid the commit minted.",
+          "properties": {
+            "bindings": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            },
+            "diff": {
+              "$ref": "#/$defs/Diff"
+            },
+            "kind": {
+              "const": "committed",
+              "type": "string"
+            },
+            "resolved": {
+              "description": "`project.set`: `value` as given (`null` for `--reset`).",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "path",
+                "value"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "rev",
+            "txId",
+            "bindings",
+            "diff",
+            "resolved"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A planned write (`--dry-run`, or offline): the ids a commit would mint.",
+          "properties": {
+            "bindings": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            },
+            "diff": {
+              "$ref": "#/$defs/Diff"
+            },
+            "dryRun": {
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "planned",
+              "type": "string"
+            },
+            "resolved": {
+              "description": "`project.set`: `value` as given (`null` for `--reset`).",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "path",
+                "value"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "dryRun",
+            "txId",
+            "bindings",
+            "diff",
+            "resolved"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "project.set"
     },
     "project.status": {
       "$defs": {
@@ -77914,7 +78463,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -80838,6 +81388,20 @@
               "type": "object"
             },
             {
+              "$ref": "#/$defs/ProjectSetContentLanguage",
+              "description": "Sets the project's content language, or returns it to unset (schema 15).",
+              "properties": {
+                "op": {
+                  "const": "project.setContentLanguage",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
               "description": "Client alias of `item.insert` of a clip in ripple mode.",
               "properties": {
                 "asset": {
@@ -81015,6 +81579,20 @@
             "conflict"
           ],
           "type": "string"
+        },
+        "ProjectSetContentLanguage": {
+          "description": "`project.setContentLanguage`: the project's content language is `language`.",
+          "properties": {
+            "language": {
+              "description": "A BCP 47 tag in canonical case (`en`, `pt-BR`); absent returns the project to unset.",
+              "maxLength": 64,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
         },
         "Rational": {
           "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
@@ -85152,7 +85730,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -86043,7 +86622,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -86471,7 +87051,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -87014,7 +87595,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -87321,7 +87903,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -87592,7 +88175,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -87930,7 +88514,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -88446,7 +89031,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -88729,7 +89315,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -89026,7 +89613,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -89393,7 +89981,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -89929,7 +90518,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -90761,7 +91351,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
@@ -91032,7 +91623,8 @@
             "bin",
             "effect",
             "style",
-            "font"
+            "font",
+            "project"
           ],
           "type": "string"
         },
