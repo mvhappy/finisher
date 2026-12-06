@@ -203,7 +203,8 @@ impl Pending {
         let applied =
             apply_in(&self.frame().project, &tx, ApplyEnv::measuring(m)).map_err(failed)?;
         self.distribute(&applied.bindings, None);
-        self.speculative = Some(applied.project);
+        self.draw(Some(applied.project), &applied.diff.shifts);
+        self.offer(self.entries[n - 1].ord, false);
         Ok(())
     }
 
@@ -246,7 +247,7 @@ impl Pending {
         self.predict_exact(committed, m);
         let held = loop {
             if self.entries.is_empty() {
-                self.speculative = None;
+                self.draw(None, &[]);
                 self.frame = None;
                 self.records.clear();
                 self.exact = None;
@@ -331,7 +332,7 @@ impl Pending {
             e.bindings = None;
         }
         self.entries[0].state = State::SentUnpredicted;
-        self.speculative = None;
+        self.draw(None, &[]);
     }
 
     /// The concat from the frame to the head: the state drawn and each entry's part. An error
@@ -355,7 +356,7 @@ impl Pending {
         match out {
             Ok((applied, ops)) => {
                 self.distribute(&applied.bindings, ops.as_deref());
-                self.speculative = Some(applied.project);
+                self.draw(Some(applied.project), &applied.diff.shifts);
                 Ok(())
             }
             Err(e) => {
@@ -368,7 +369,7 @@ impl Pending {
     /// Removes entry `i` (reported `dropped` with `why`; a withdraw has none) and every entry
     /// that names an entity of a removed one, and rebases the rest as if they had never been.
     pub(crate) fn remove(&mut self, i: usize, why: Option<(CoreError, Option<String>)>) {
-        let tx_id = self.entries[i].tx_id.clone();
+        let (tx_id, ord) = (self.entries[i].tx_id.clone(), self.entries[i].ord);
         if let Some((error, because)) = why {
             self.events.push(Event::Dropped {
                 tx_id: tx_id.clone(),
@@ -377,24 +378,28 @@ impl Pending {
             });
         }
         self.drop_dependants(i);
+        self.offer(ord, true);
         self.excise(&tx_id);
     }
 
     /// Drops (and excises, latest first) every entry after `i` that names an entity of entry
-    /// `i` or of another one dropped so.
+    /// `i` or of another one dropped so. Each offers its shifts undone as it goes
+    /// ([`Pending::offer`]); the caller offers entry `i`'s after them.
     pub(crate) fn drop_dependants(&mut self, i: usize) {
-        let mut gone = vec![self.entries[i].tx_id.clone()];
+        let mut gone = vec![(self.entries[i].tx_id.clone(), self.entries[i].ord)];
         for e in &self.entries[i + 1..] {
-            if let Some(r) = e.refs.iter().find(|r| gone.contains(&r.tx_id)) {
+            let dropped = |tx_id: &str| gone.iter().any(|(t, _)| t == tx_id);
+            if let Some(r) = e.refs.iter().find(|r| dropped(&r.tx_id)) {
                 self.events.push(Event::Dropped {
                     tx_id: e.tx_id.clone(),
                     error: not_found(&r.tx_id, Some(&r.placeholder), "is gone"),
                     because: Some(r.tx_id.clone()),
                 });
-                gone.push(e.tx_id.clone());
+                gone.push((e.tx_id.clone(), e.ord));
             }
         }
-        for tx_id in gone.into_iter().skip(1).rev() {
+        for (tx_id, ord) in gone.into_iter().skip(1).rev() {
+            self.offer(ord, true);
             self.excise(&tx_id);
         }
     }
