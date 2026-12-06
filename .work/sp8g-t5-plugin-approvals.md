@@ -1,10 +1,10 @@
 # sp8g-t5-plugin-approvals (8G Task 5, #1220)
 
 ## Goal
-Approvals of kind `plugin` (plan 8G Decision 5, OD3): server-written subject with cost, quota-counted, `remember: false` from the opener, grants one-time and exact by kind, estimate in the hash. 8L Task 10 (#943) uses `askPlugin` / `Approvals.ask(s, "plugin", …)`.
+Approvals of kind `plugin` (plan 8G Decision 5, OD3): server-written subject with cost, quota-counted, never rememberable (`remember: false` by type, OD3 (a)), grants one-time and exact by kind, estimate in the hash. 8L Task 10 (#943) and 8G Task 14 call `askPlugin(deps, principal, origin, card, idem)`; `Approvals.ask(s, "plugin", …)` takes only a subject and hash `pluginCardOf` wrote together.
 
 ## Status
-- Done: refactor split, plugin kind, console cost sentence, D53 predicate fix, spec §7.3 as built. The plan's 9 tests and the regression set pass.
+- Done, and the Opus review's items 1-10 fixed (origin check, volatile args, remember typed false, ceiling wording, approve question, token entries, plain-JSON args, validation order, Runtime.approve journal, spec). Item 11 (squash) rejected by L2.
 
 ## Next step
 - L2 reviews and lands.
@@ -13,4 +13,4 @@ Approvals of kind `plugin` (plan 8G Decision 5, OD3): server-written subject wit
 None.
 
 ## Last verification
-vitest 18 files / 445 tests passed (approvals-plugin + approval, budget, provider, rules regression set); tsc 0; check-file-size 0; check-test-waits 0; cargo fmt --check 0; check-principal-kind 0; refactor commit d1ef1d2f2 alone: 14 files / 379 tests passed; pnpm regen 0, no diff; gates --fast 36 passed.
+vitest approvals-plugin 11/11 + 17 regression files (447 tests, one test bug fixed since, then the file alone 11/11); tsc 0; pnpm regen 0, no diff; gates --fast 36 passed; check-file-size, check-test-waits, check-principal-kind, cargo fmt --check 0.

@@ -129,7 +129,10 @@ export function scopeRefused(a: Pick<Approval, "id" | "subject">, scope: Remembe
   return finError("INVALID_REQUEST", `approval ${a.id} ${what}: it can be remembered for ${scopes.join(" or ")} only, not ${scope}`, { field: "remember", reason, approval: a.id, scope }, `answer with remember ${scopes.join(" or ")}, or without remember`);
 }
 
-/** The card kinds a person's answer may remember as a rule (`plugin`: 8G Decision 5, unless its opener said `remember: false`). */
+/**
+ * The card kinds an answer with `remember` is judged for (`notRememberable`, not `notARuleApproval`):
+ * a `plugin` card (8G Decision 5) is always `remember: false` (OD3 (a)), so it is refused as such.
+ */
 export const REMEMBERED_KINDS: ReadonlySet<string> = new Set(["rule", "provider", "plugin"]);
 
 /**

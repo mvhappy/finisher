@@ -2,19 +2,25 @@
 // 8G Task 5, Decision 5, OD3; agent spec §7.3; fc §3.11, pl §9.2 step 1): what 8L's publish and
 // 8G's paid calls run before they send anything.
 //
-// - **Who.** A person's call (`local`, `console`, `device`) needs no card (pl §9.2 step 1:
-//   `{kind: "person"}`). An agent session's call consumes a one-time grant of exactly its card
-//   (`(sessionId, plugin, command, argsHash)`, `pluginCardOf`) when a person allowed one, and goes
+// - **Who.** A person's call needs no card (pl §9.2 step 1: `{kind: "person"}`): a `local`,
+//   `console` or `device` principal whose person is present (`personPresent`: the connection's
+//   peer process is no agent session's CLI's descendant, AM-Q6). A person's key used from an
+//   agent's process (an agent that read `console.key` or `local.key`), or a call with no origin
+//   to ask (outside the chain), is no person: `APPROVAL_REQUIRED`, no card (fail closed; a paid
+//   RPC is not human-only, so the chain's own origin check never ran for it). An agent session's call consumes a one-time grant of exactly its card
+//   (`(sessionId, kind, command, argsHash)`, `pluginCardOf`) when a person allowed one, and goes
 //   ahead (`{kind: "granted", approval, undo}`: run `undo` when the call fails before it sent or
 //   spent anything, so the same call can use the grant again). Else, in a run, it opens the card
 //   (or answers the identical open one) and fails `APPROVAL_PENDING` (exit 8, wait and repeat).
-//   **Anyone else** — an agent credential with no session (minted at the console), a session with
+//   **Anyone else** — that person's key from an agent's process, an agent credential with no session (minted at the console), a session with
 //   no run to wait in, an MCP client, a plugin principal — fails `APPROVAL_REQUIRED` (exit 7) and
 //   nothing holds the request (fail closed: no card could be answered for it).
-// - **Audit.** As the chain's ask stage does (`chain.ts` `deny`): an `auth.denied` row per
-//   refusal, `pending` with the card's id for `APPROVAL_PENDING` (one row per card), `denied` for
+// - **Audit.** Like the chain's ask stage (`chain.ts` `deny`), less its `transport`, which a
+//   handler does not know: an `auth.denied` row per refusal, `pending` with the card's id for `APPROVAL_PENDING` (one row per card), `denied` for
 //   `APPROVAL_REQUIRED`; details `{rpc, rule: "ask", approval?}` only (never the plugin, the
 //   arguments or the cost). An `APPROVAL_LIMIT` is the quotas' (`ask.ts`), audited the same.
+// - **Order.** The card is written (and a bad one refused, a bug in its opener) before anything
+//   else, a person's call included, so an opener's bug shows in every caller's tests.
 // - **Journal.** The card's answer or expiry is `agent.approval` with `kind: plugin`, written by
 //   the runtime as every card's (`Runtime.approve`).
 import { type FinError, isAgentSession, isConsole, isDevice, isLocalCli, type Principal } from "@finisher/contracts";
@@ -22,13 +28,18 @@ import { Effect } from "effect";
 import { approvalPending } from "../../chain/fixes.ts";
 import type { AuditInput } from "../../control/audit.ts";
 import { ulid } from "../../control/ulid.ts";
+import type { AgentProcess } from "../../chain/authorize.ts";
 import { finError } from "../../errors.ts";
+import { personPresent } from "../../principal.ts";
 import type { AskSessions } from "./ask.ts";
 import { type PluginCard, pluginCardOf } from "./cards.ts";
 import type { AgentApprovals } from "./index.ts";
 
-/** Whether `p`'s own call needs no card: a person's, through `fin`, the console or the app (pl §9.2 step 1). */
-const byPerson = (p: Principal): boolean => isLocalCli(p) || isConsole(p) || isDevice(p);
+/**
+ * Whether `p`'s own call needs no card (module docs): a person's principal, through `fin`, the
+ * console or the app, whose person is present. No origin to ask is not present (fail closed).
+ */
+const personCalls = (p: Principal, origin: AgentProcess | undefined): boolean => (isLocalCli(p) || isConsole(p) || isDevice(p)) && origin !== undefined && personPresent(p, origin);
 
 export interface PluginAskDeps {
   readonly approvals: Pick<AgentApprovals, "ask" | "takeGrant" | "restoreGrant">;
@@ -54,10 +65,11 @@ function noCard(c: PluginCard): FinError {
 }
 
 /**
- * The `plugin` card's decision for `principal`'s call (module docs). `idem` is the call's
- * idempotency key (`grant-port.ts` `idemOf`), recorded with the grant it consumes.
+ * The `plugin` card's decision for `principal`'s call (module docs). `origin` is the chain's
+ * (`ChainOptions.origin`, as `askerOf` reads it); `idem` the call's idempotency key
+ * (`grant-port.ts` `idemOf`), recorded with the grant it consumes.
  */
-export function askPlugin(d: PluginAskDeps, principal: Principal, card: PluginCard, idem: string): Effect.Effect<PluginApproval, FinError> {
+export function askPlugin(d: PluginAskDeps, principal: Principal, origin: AgentProcess | undefined, card: PluginCard, idem: string): Effect.Effect<PluginApproval, FinError> {
   const audited = (e: FinError): Effect.Effect<never, FinError> => {
     const approval = e.code === "APPROVAL_PENDING" ? (e.details as { approval?: unknown }).approval : undefined;
     d.audit?.append({
@@ -70,8 +82,8 @@ export function askPlugin(d: PluginAskDeps, principal: Principal, card: PluginCa
     return Effect.fail(e);
   };
   return Effect.gen(function* () {
-    if (byPerson(principal)) return { kind: "person" } as const;
     const { subject, hash } = yield* Effect.try({ try: () => pluginCardOf(card, d.key), catch: (e) => e }).pipe(Effect.orDie);
+    if (personCalls(principal, origin)) return { kind: "person" } as const;
     const s = isAgentSession(principal) ? d.sessions.get(principal.id) : undefined;
     if (s === undefined) return yield* audited(noCard(card));
     const granted = yield* d.approvals.takeGrant(s.id, card.command, hash, idem, "plugin");

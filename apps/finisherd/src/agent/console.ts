@@ -212,15 +212,21 @@ export function answerHint(a: Approval): string {
 }
 
 /**
- * What a `plugin` card's paid call may spend, for the approve question (8G Decision 5): its
- * subject's `cost`, as the card's own text shows it; "" for any other card or one without a cost.
+ * What a `plugin` card is about, for the approve question (8G Decision 5): what it pays for (the
+ * card's server-written text, else its plugin and entry) and, for a paid call, its estimate and
+ * the caller's ceiling, which is not a cap: a charge above it is still paid (Decision 8). "" for
+ * any other card.
  */
-export function costSentence(a: { readonly kind: string; readonly subject?: unknown }): string {
+export function pluginSentence(a: { readonly kind: string; readonly subject?: unknown }): string {
   if (a.kind !== "plugin") return ""; // kind-check: an approval's kind
-  const c = (a.subject as { cost?: { estimateMicros?: unknown; maxCostMicros?: unknown; currency?: unknown; basis?: unknown } } | null)?.cost;
+  const sub = (a.subject ?? {}) as { text?: unknown; plugin?: { id?: unknown; version?: unknown }; entry?: unknown; cost?: { estimateMicros?: unknown; maxCostMicros?: unknown; currency?: unknown; basis?: unknown } };
+  const what = typeof sub.text === "string" ? sub.text : `${String(sub.plugin?.id)} ${String(sub.plugin?.version)} ${String(sub.entry)}`;
+  const about = ` It is for: ${safe(what)}.`;
+  const c = sub.cost;
   const micros = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
-  if (c === undefined || !micros(c.estimateMicros) || !micros(c.maxCostMicros) || typeof c.currency !== "string" || !/^[A-Z]{3}$/.test(c.currency)) return "";
-  return ` The call may spend up to ${moneyText(c.maxCostMicros, c.currency)} (estimate ${moneyText(c.estimateMicros, c.currency)}${typeof c.basis === "string" ? `, from the ${safe(c.basis)}` : ""}).`;
+  if (c === undefined || !micros(c.estimateMicros) || !micros(c.maxCostMicros) || typeof c.currency !== "string" || !/^[A-Z]{3}$/.test(c.currency)) return about;
+  const basis = typeof c.basis === "string" ? ` (from the ${safe(c.basis)})` : "";
+  return `${about} Its estimate is ${moneyText(c.estimateMicros, c.currency)}${basis}; the caller's ceiling is ${moneyText(c.maxCostMicros, c.currency)}, and a provider's charge above it is still paid.`;
 }
 
 export function itemLine(i: WatchItem): string | undefined {
@@ -441,8 +447,8 @@ async function approve(ctx: CommandContext, rest: ReadonlyArray<string>): Promis
     const by = raised.map(([k, v]) => `its ${k} budget by ${v}`).join(" and ");
     const what =
       decision === "deny"
-        ? `This denies approval ${id} (${found.kind}) of session ${found.session}.`
-        : `This allows approval ${id} (${found.kind}) of session ${found.session}${raise === undefined ? "" : `, raising ${by}`}${found.kind === "budget" ? ", and resumes the session" : ""}.${costSentence(found)}`;
+        ? `This denies approval ${id} (${found.kind}) of session ${found.session}.${pluginSentence(found)}`
+        : `This allows approval ${id} (${found.kind}) of session ${found.session}${raise === undefined ? "" : `, raising ${by}`}${found.kind === "budget" ? ", and resumes the session" : ""}.${pluginSentence(found)}`;
     // At project, a portable card's rule is its portable name (#687 P1), what the file gets.
     const named = found.subject as { command?: unknown; portable?: unknown } | null;
     const ruleText = remember === "project" && typeof named?.portable === "string" ? named.portable : (named?.command ?? found.kind);

@@ -28,7 +28,7 @@ import type { AgentAsk } from "../../chain/chain.ts";
 import { approvalPending } from "../../chain/fixes.ts";
 import { finError, toFinError } from "../../errors.ts";
 import type { AskedKind, OpenApprovals } from "../store-approvals.ts";
-import { type CardAsk, cardOf, isPluginSubject, type Subject } from "./cards.ts";
+import { type CardAsk, cardOf, isPluginCard, type Subject } from "./cards.ts";
 import type { Approvals, ApprovalsDeps } from "./index.ts";
 
 /** How long a person has to answer a rule or provider card (spec §7.3). */
@@ -68,7 +68,7 @@ type AskDeps = Pick<ApprovalsDeps, "control" | "store" | "clock" | "opened">;
  * stored.
  */
 export function askCard(d: AskDeps, open: OpenApprovals, s: Session, kind: AskedKind, subject: Subject, hash: string): Effect.Effect<AskResult, FinError> {
-  if (kind === "plugin" && !isPluginSubject(subject)) return Effect.die(new Error("a plugin card's subject is written by pluginCardOf"));
+  if (kind === "plugin" && !isPluginCard(subject, hash)) return Effect.die(new Error("a plugin card's subject and hash are written by pluginCardOf"));
   return Effect.flatMap(
     Effect.try({ try: () => askIn(d, open, s, kind, subject, hash), catch: toFinError }),
     (r): Effect.Effect<AskResult> => {

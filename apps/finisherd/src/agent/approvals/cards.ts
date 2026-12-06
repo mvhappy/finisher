@@ -39,13 +39,15 @@
 //   call that leaves the machine or spends (8L's publish, 8G's paid calls), written by the code
 //   that opens it, never from the agent's words: the rule name (`plugin:<id>/gen:<model>`,
 //   `plugin:<id>/<cmd>`), the RPC, the plugin's id and version, the entry (`gen:<provider>/<model>`
-//   or `file:<command>`), the resolved arguments (the opener leaves out what changes on every
-//   retry, as `requestArgs` does), and for a paid call `cost {estimateMicros, currency, basis,
-//   maxCostMicros}` (`ApprovalCost`: integer micros, ISO 4217), shown in its `text`. The opener
-//   states `remember` every time (no default): `false` for publish and every paid call (OD3), so
-//   each is one person's yes. Its hash binds, besides the arguments, the kind, the plugin and
-//   version, the entry, the cost, the rule and layer and `remember`: another estimate or ceiling
-//   is another card, and no `rule` card's grant (whose hash binds none of these) can match one.
+//   or `file:<command>`, token characters only), the resolved arguments (plain JSON; their
+//   top-level volatile members dropped, as `requestArgs` drops them), and for a paid call `cost
+//   {estimateMicros, currency, basis, maxCostMicros}` (`ApprovalCost`: integer micros, ISO 4217),
+//   shown in its `text` as the estimate and the caller's ceiling (not a cap: a charge above it is
+//   still paid, Decision 8). It is never rememberable (`remember: false`, OD3 (a)): each one is a
+//   person's yes. Its hash binds, besides the arguments, the kind, the plugin and version, the
+//   entry, the cost, the rule and layer and `remember`: another estimate or ceiling is another
+//   card, and no `rule` card's grant (whose hash binds none of these) can match one.
+//   `Approvals.ask(s, "plugin", …)` takes only a subject and hash `pluginCardOf` wrote together.
 import { createHmac, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { ApprovalCost, type Escalation, type FinError, FinRpcs, type FinRpcTag, type RememberScope, type RuleLayer } from "@finisher/contracts";
@@ -247,20 +249,32 @@ export interface PluginCard {
   readonly plugin: { readonly id: string; readonly version: string };
   /** `gen:<provider>/<model>` or `file:<command>`. */
   readonly entry: string;
-  /** The resolved arguments, without what changes on every retry (an `idemKey`). */
+  /**
+   * The resolved arguments: plain JSON only (no `Map`, `Set`, `Date`, class instance, function,
+   * `bigint` or non-finite number, which would hash as something else). Their top-level `txId`,
+   * `author`, `idemKey`, `argsHash` and `challenge` are dropped, as `requestArgs` drops them from a
+   * rule card's: a retry under a new key is the same call.
+   */
   readonly args: unknown;
   readonly branches?: readonly string[];
   /** A paid call's estimate and ceiling; none for a call that spends nothing (a publish). */
   readonly cost?: ApprovalCost | undefined;
-  /** Whether a person's answer may be remembered as a rule; `false` for publish and every paid call (OD3). */
-  readonly remember: boolean;
+  /**
+   * Never rememberable, stated by the opener (OD3 (a): publish and every paid call are each one
+   * person's yes). Typed `false` until OD3's option (b), a cost-bounded rememberable rule, is
+   * designed (agent §7.2): that work widens it deliberately, never an opener by omission.
+   */
+  readonly remember: false;
   /** Why it asked, in the server's words. */
   readonly reason?: string;
 }
 
 const PLUGIN_ID = /^@[a-z0-9][a-z0-9-]{0,63}\/[a-z0-9][a-z0-9-]{0,63}$/;
 const VERSION = /^[0-9A-Za-z.+-]{1,64}$/;
-const ENTRY = /^(?:gen|file):\S{1,256}$/;
+/** A token of an entry or a command's tail: printable ASCII ids (`fal-ai/flux/schnell`, `anthropic/claude-sonnet-5.5:free`), never a control, bidi or space character. */
+const TOKEN = "[A-Za-z0-9._~@/:+-]{1,256}";
+const ENTRY = new RegExp(`^(?:gen|file):${TOKEN}$`);
+const COMMAND_TAIL = new RegExp(`^${TOKEN}$`);
 const decodeCost = Schema.decodeUnknownExit(ApprovalCost);
 
 /** `micros` of `currency` as a person reads it: `0.12 USD` (at least two decimals, never a float's rounding). */
@@ -269,6 +283,34 @@ export function moneyText(micros: number, currency: string): string {
   return `${Math.floor(micros / 1_000_000)}.${frac.padEnd(2, "0")} ${currency}`;
 }
 
+/** Why `v` is not plain JSON (module docs: it would hash as something else), or undefined. */
+function notPlainJson(v: unknown, depth = 0): string | undefined {
+  if (depth > 64) return "nested too deep";
+  if (v === null || typeof v === "string" || typeof v === "boolean") return undefined;
+  if (typeof v === "number") return Number.isFinite(v) ? undefined : "a non-finite number";
+  if (Array.isArray(v)) {
+    for (const x of v) {
+      const why = x === undefined ? "an undefined array member" : notPlainJson(x, depth + 1);
+      if (why !== undefined) return why;
+    }
+    return undefined;
+  }
+  if (typeof v !== "object") return `a ${typeof v}`;
+  const proto = Object.getPrototypeOf(v);
+  if (proto !== Object.prototype && proto !== null) return `a ${(v as { constructor?: { name?: string } }).constructor?.name ?? "non-plain"} object`;
+  for (const x of Object.values(v)) {
+    const why = x === undefined ? undefined : notPlainJson(x, depth + 1);
+    if (why !== undefined) return why;
+  }
+  return undefined;
+}
+
+/** `args` less their top-level volatile members (`VOLATILE`, as `requestArgs` drops them). */
+const steadyArgs = (args: unknown): unknown => (plain(args) ? Object.fromEntries(Object.entries(args).filter(([k]) => !VOLATILE.has(k))) : args);
+
+/** The `plugin` subjects `pluginCardOf` wrote, with their hash: the only ones `Approvals.ask` takes for a `plugin` card. */
+const WRITTEN = new WeakMap<Subject, string>();
+
 /**
  * A `plugin` card and its hash (module docs). Throws on a member the server could not have
  * meant (a cost that is not integer micros of an ISO 4217 currency, an entry that is neither
@@ -276,22 +318,30 @@ export function moneyText(micros: number, currency: string): string {
  */
 export function pluginCardOf(c: PluginCard, key: Buffer): { subject: Subject; hash: string } {
   if (!PLUGIN_ID.test(c.plugin.id) || !VERSION.test(c.plugin.version)) throw new Error(`a plugin card names a plugin id and version (${c.plugin.id})`);
-  if (!c.command.startsWith(`plugin:${c.plugin.id}/`) || /\s/.test(c.command)) throw new Error(`a plugin card's command names its plugin: plugin:${c.plugin.id}/<entry>`);
+  const prefix = `plugin:${c.plugin.id}/`;
+  if (!c.command.startsWith(prefix) || !COMMAND_TAIL.test(c.command.slice(prefix.length))) throw new Error(`a plugin card's command names its plugin: plugin:${c.plugin.id}/<entry>`);
   if (!ENTRY.test(c.entry)) throw new Error("a plugin card's entry is gen:<provider>/<model> or file:<command>");
   if (c.cost !== undefined && decodeCost(c.cost, { onExcessProperty: "error" })._tag !== "Success") throw new Error("a plugin card's cost is integer micros of an ISO 4217 currency");
+  if ((c.remember as boolean) !== false) throw new Error(`a plugin card is never rememberable (OD3)${c.cost === undefined ? "" : ": a paid call is each one person's yes"}`);
+  const notJson = notPlainJson(c.args);
+  if (notJson !== undefined) throw new Error(`a plugin card's arguments are plain JSON (${notJson})`);
+  const args = steadyArgs(c.args);
   const plugin = { id: c.plugin.id, version: c.plugin.version };
   const cost = c.cost === undefined ? undefined : { estimateMicros: c.cost.estimateMicros, currency: c.cost.currency, basis: c.cost.basis, maxCostMicros: c.cost.maxCostMicros };
   const branches = [...(c.branches ?? [])];
-  const json = canonicalJson(c.args);
-  const priced = cost === undefined ? "" : `; estimate ${moneyText(cost.estimateMicros, cost.currency)}, at most ${moneyText(cost.maxCostMicros, cost.currency)}`;
+  const json = canonicalJson(args);
+  // The ceiling is the caller's, not a cap on the charge: a provider's charge above it is still paid (Decision 8).
+  const priced = cost === undefined ? "" : `; estimate ${moneyText(cost.estimateMicros, cost.currency)}, caller's ceiling ${moneyText(cost.maxCostMicros, cost.currency)}`;
   const full = `${c.command} by ${plugin.id} ${plugin.version} (${c.entry}${priced}) ${json.slice(0, TEXT_MAX)}${branches.length === 0 ? "" : ` on ${branches.join(", ")}`}`;
   const text = full.length > TEXT_MAX ? `${full.slice(0, TEXT_MAX - 1)}…` : full;
   const rules = [c.rule];
-  const base = { command: c.command, rpc: c.rpc, branches, rule: c.rule, layer: c.layer, text, rules, ...(c.reason === undefined ? {} : { reason: c.reason }), plugin, entry: c.entry, ...(cost === undefined ? {} : { cost }), ...(c.remember ? {} : { remember: false as const }) };
-  const subject: Subject = { ...base, rememberScopes: scopesOf({ subject: base }), ...shownArgs(c.args, json) };
-  const bound = canonicalJson({ kind: "plugin", plugin, entry: c.entry, cost: cost ?? null, rules, layer: c.layer, remember: c.remember });
-  return { subject, hash: argsHash(key, { command: c.command, rpc: c.rpc, args: c.args, branches, bound }) };
+  const base = { command: c.command, rpc: c.rpc, branches, rule: c.rule, layer: c.layer, text, rules, ...(c.reason === undefined ? {} : { reason: c.reason }), plugin, entry: c.entry, ...(cost === undefined ? {} : { cost }), remember: false as const };
+  const subject: Subject = { ...base, rememberScopes: scopesOf({ subject: base }), ...shownArgs(args, json) };
+  const bound = canonicalJson({ kind: "plugin", plugin, entry: c.entry, cost: cost ?? null, rules, layer: c.layer, remember: false });
+  const hash = argsHash(key, { command: c.command, rpc: c.rpc, args, branches, bound });
+  WRITTEN.set(subject, hash);
+  return { subject, hash };
 }
 
-/** Whether `subject` is a `plugin` card's, as `pluginCardOf` writes one. */
-export const isPluginSubject = (subject: Subject): boolean => subject.plugin !== undefined && typeof subject.entry === "string" && ENTRY.test(subject.entry);
+/** Whether `subject` and `hash` are a `plugin` card `pluginCardOf` wrote, together (no other subject opens one). */
+export const isPluginCard = (subject: Subject, hash: string): boolean => WRITTEN.get(subject) === hash;
