@@ -137,6 +137,12 @@ export interface ProjectRegistryShape {
   readonly indexedDirOf: (projectId: string) => string | undefined;
   readonly listing: () => { index: ProjectIndex; live: (id: string) => boolean } | undefined; // `project.list` (#318): `app.db`, engines open now
   readonly resolveBranch: (projectId: string, branch: string) => Effect.Effect<string, FinError>;
+  /**
+   * Reads of a project open now, never opening one (#1148: the poster run, which must not bring
+   * back a project a person closed, nor may its frame job's prepare): one not open is
+   * `ENGINE_CLOSED`. `branch` is a branch id.
+   */
+  readonly whileOpen: Pick<ProjectRegistryShape, "snapshot" | "onBranch" | "prepareMediaJob">;
   /** @internal Tests only: how many live fan-out channels exist. */
   readonly hubCount: () => { ops: number; events: number };
   /** `f` on the project's engine (opened on demand) with its `Roots` JSON, its JSON answer parsed; a panic evicts it (NODE-5: never `engineOf`). */

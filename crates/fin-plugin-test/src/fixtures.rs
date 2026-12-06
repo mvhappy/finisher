@@ -119,6 +119,51 @@ pub fn outside_args() -> Value {
     json!({ "$finPluginTestUnexpected": true })
 }
 
+/// Deterministic fixture host context derived from `snapshot` for `ui.render` runs (8K Task 13).
+pub fn ui_context(snapshot: &Snapshot) -> Map<String, Value> {
+    let selected: Vec<String> = snapshot
+        .project
+        .timelines
+        .first()
+        .and_then(|tl| tl.tracks.first())
+        .map(|tr| tr.items.iter().take(2).map(|i| i.id.clone()).collect())
+        .unwrap_or_default();
+    let kinds: Vec<&str> = if selected.is_empty() {
+        Vec::new()
+    } else {
+        vec!["item"]
+    };
+    let mut ctx = Map::new();
+    ctx.insert("selection.kinds".into(), json!(kinds));
+    ctx.insert("selection.count".into(), json!(selected.len()));
+    ctx.insert("selection.ids".into(), json!(selected));
+    ctx.insert("playhead".into(), json!(1.0));
+    ctx.insert("project.id".into(), json!(snapshot.project.id));
+    ctx.insert("branch.id".into(), json!("main"));
+    ctx
+}
+
+/// Reads a JSON object of host-context paths (`path -> value`) from `path`.
+pub fn load_ui_context(path: &Path) -> Result<Map<String, Value>, HarnessError> {
+    let bytes = std::fs::read(path).map_err(|e| {
+        HarnessError::new("IO_ERROR", format!("read {}: {e}", path.display()))
+            .with("op", "read")
+            .with("path", path.display().to_string())
+    })?;
+    let v: Value = serde_json::from_slice(&bytes).map_err(|e| {
+        HarnessError::new("FIXTURE_INVALID", format!("not JSON: {e}"))
+            .with("path", path.display().to_string())
+    })?;
+    match v {
+        Value::Object(map) => Ok(map),
+        _ => Err(HarnessError::new(
+            "FIXTURE_INVALID",
+            "the UI host-context fixture must be a JSON object",
+        )
+        .with("path", path.display().to_string())),
+    }
+}
+
 /// Arguments that pass `schema`, made from it (required properties only, the first `enum`
 /// value, `const`, a number inside its bounds, a string from a pattern's literal prefix), or
 /// `None` when none of the candidates passes.

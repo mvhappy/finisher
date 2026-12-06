@@ -98,6 +98,7 @@ impl Pending {
         if e.frozen.is_none() {
             return Err(wrong_state(tx_id, e.state, "a sent tx"));
         }
+        let ord = e.ord;
         let from = self.events.len();
         self.events.push(Event::Dropped {
             tx_id: tx_id.to_string(),
@@ -105,6 +106,7 @@ impl Pending {
             because: None,
         });
         self.drop_dependants(0);
+        self.offer(ord, true);
         self.replace_head(committed, rev, None);
         self.exact = None;
         self.predict(committed, rev, m, 0);

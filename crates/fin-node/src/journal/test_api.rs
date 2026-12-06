@@ -50,6 +50,15 @@ impl JournalHandle {
         self.journal.id_ref(&raw).map(|r| r.as_str().to_owned())
     }
 
+    /// Test hook: records `error.internal` for `error` (a `CoreError` JSON) as a failed call
+    /// named `call` does: nothing for a code it does not record, or for JSON it cannot read.
+    #[napi(catch_unwind)]
+    pub fn internal_error_for_test(&self, call: String, error: String) {
+        if let Ok(e) = serde_json::from_str(&error) {
+            crate::commit_log::internal(&self.journal, None, &call, &e);
+        }
+    }
+
     /// Test hook: how often the previous panic hook ran (it is chained after ours).
     #[napi(catch_unwind)]
     pub fn previous_hook_calls_for_test(&self) -> f64 {

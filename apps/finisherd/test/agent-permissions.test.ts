@@ -6,7 +6,7 @@
 // the model gets the outcome as the tool result.
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FinError, Node, Principal, Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
@@ -40,8 +40,10 @@ const source = (rules: Rule[]): RuleSource => ({ layers: () => ({ rules, project
 const session = (mode: Session["mode"]) => ({ id: "S1", projectId: "P1", mode, role: "editor", provider: "openrouter" }) as unknown as Session;
 
 describe("decideProviderRequest", () => {
+  // On this host's own root (`D:\proj` on Windows): a workspace with no drive is never placed, so
+  // a write into it would be refused (`cwdDevice`, #228).
   const decide = (rules: Rule[], mode: Session["mode"], tool: string, input: unknown) =>
-    Effect.runPromise(providerPermissions({ rules: source(rules), dirOf: () => "/proj" }).decideProviderRequest(session(mode), { tool, input }));
+    Effect.runPromise(providerPermissions({ rules: source(rules), dirOf: () => resolve("/proj") }).decideProviderRequest(session(mode), { tool, input }));
 
   test("allows what the sandbox contains: workspace writes, reads, shell commands", async () => {
     for (const mode of ["plan", "draft", "auto"] as const) {

@@ -220,6 +220,11 @@ describe("detection", () => {
     const slow = join(tmp, "slow");
     mkdirSync(slow);
     writeFileSync(join(slow, "claude"), "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
+    // A first, untimed detection keeps the host's directory answers (the trust check's, kept
+    // across checks), so the timed one is the search, the spawn and the kill: well under the
+    // CLI's 30 s, however slowly a loaded macOS host answers `dsmemberutil`. A failed detection
+    // keeps nothing of the CLI, so the second one spawns it again.
+    expect(await failure(detectClaude(deps(slow, { timeoutMs: 300 })))).toMatchObject({ code: "PROVIDER_PROTOCOL", details: { reason: "timeout" } });
     const started = Date.now();
     const t = await failure(detectClaude(deps(slow, { timeoutMs: 300 })));
     expect(t).toMatchObject({ code: "PROVIDER_PROTOCOL", details: { reason: "timeout", step: "--version" } });

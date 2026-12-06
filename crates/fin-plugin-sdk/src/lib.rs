@@ -27,6 +27,10 @@
 //! ([`roots`]); a cold job's own files are [`Host::input`] and [`Host::output`] (feature
 //! `files`).
 //!
+//! **Codec backends** (feature `files`): [`codec`] runs a [`codec::CodecBackend`] as the job's
+//! codec helper, serving the media worker's `codec.*` and `demux.*` requests through `fin-shm`
+//! rings (pl §10.1, plan 8H Task 28).
+//!
 //! ```no_run
 //! use fin_plugin_sdk::prelude::*;
 //!
@@ -55,6 +59,8 @@
 //! ([`command::error_from_job`], [`command::error_to_job`]).
 
 pub mod analyzer;
+#[cfg(feature = "files")]
+pub mod codec;
 pub mod command;
 mod durable;
 pub mod file_command;

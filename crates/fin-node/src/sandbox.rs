@@ -206,6 +206,8 @@ pub fn sandbox_plugin_package_check(dir: String, server_data: String) -> Option<
         models: vec![],
         call_dir: tmp.clone(),
         tmp,
+        job_read: vec![],
+        job_write: vec![],
         plugin_data: None,
         gpu: vec![],
         memory_bytes: None,

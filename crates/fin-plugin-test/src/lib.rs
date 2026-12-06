@@ -29,7 +29,7 @@ use std::path::PathBuf;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-pub use report::{ContentReport, Finding, HookReport, Report};
+pub use report::{ContentReport, Finding, HookReport, Report, UiReport, UiSurfaceReport};
 
 /// A profile `fin-plugin test --profile` names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +51,11 @@ pub enum Profile {
     /// names are qualified and collide with nothing reserved, message keys exist and agent-facing
     /// text passes the scrubber.
     Content,
+    /// Headless UI (8K Task 13, fc §7.3): surfaces validate against the closed vocabulary, state
+    /// documents match their schemas under a fixture context, every button/tool/card/keybinding
+    /// names an existing command, themes pass token and contrast checks, keybindings avoid
+    /// reserved chords, and U7 agent parity and label lints hold.
+    Ui,
 }
 
 impl Profile {
@@ -61,11 +66,12 @@ impl Profile {
             Profile::Analyzer => "analyzer",
             Profile::File => "file",
             Profile::Content => "content",
+            Profile::Ui => "ui",
         }
     }
 
-    /// `command`, `hook`, `analyzer`, `file` or `content`; a later batch's profile is refused with the batch it
-    /// arrives in.
+    /// `command`, `hook`, `analyzer`, `file`, `content` or `ui`; a later batch's profile is
+    /// refused with the batch it arrives in.
     pub fn parse(name: &str) -> Result<Profile, HarnessError> {
         let later = match name {
             "command" => return Ok(Profile::Command),
@@ -73,13 +79,14 @@ impl Profile {
             "analyzer" => return Ok(Profile::Analyzer),
             "file" => return Ok(Profile::File),
             "content" => return Ok(Profile::Content),
+            "ui" => return Ok(Profile::Ui),
             "provider" => "8G",
             "codec" | "matte" => "8H",
             _ => {
                 return Err(HarnessError::new(
                     "USAGE",
                     format!(
-                        "unknown profile {name:?}; the profiles are: command, hook, analyzer, file, content"
+                        "unknown profile {name:?}; the profiles are: command, hook, analyzer, file, content, ui"
                     ),
                 ));
             }
@@ -87,7 +94,7 @@ impl Profile {
         Err(HarnessError::new(
             "USAGE",
             format!(
-                "the {name} profile arrives with sub-project {later}; this harness has: command, hook, analyzer, file, content"
+                "the {name} profile arrives with sub-project {later}; this harness has: command, hook, analyzer, file, content, ui"
             ),
         )
         .with("profile", name)
@@ -108,6 +115,13 @@ pub struct Options {
     pub exec: Option<PathBuf>,
     /// The Node that runs a `node` plugin (`node` on `PATH` when absent).
     pub node: Option<PathBuf>,
+    /// For the `ui` profile: host-context path overrides merged onto the snapshot's fixture context.
+    pub ui_context: Option<Map<String, Value>>,
+    /// For the `ui` profile: render only this named status item or pane (`UI_SURFACE_UNKNOWN` if
+    /// the manifest does not declare it; `None` renders every declared stateful surface).
+    pub ui_surface: Option<String>,
+    /// Validation provenance class (defaults to `fin_plugin_api::provenance::publishable()`).
+    pub source: Option<fin_plugin_api::SourceClass>,
 }
 
 impl Options {
@@ -118,6 +132,9 @@ impl Options {
             fixture: None,
             exec: None,
             node: None,
+            ui_context: None,
+            ui_surface: None,
+            source: None,
         }
     }
 }
@@ -169,19 +186,28 @@ pub fn run(opts: &Options) -> Result<Report, HarnessError> {
     if opts.profile == Profile::Content {
         return profiles::content::run(&opts.dir);
     }
-    let plugin = plugin::load(&opts.dir, opts.exec.as_deref(), opts.node.as_deref())?;
     let snapshot = match &opts.fixture {
         Some(path) => fixtures::Snapshot::load(path)?,
         None => fixtures::Snapshot::builtin(),
     };
+    if opts.profile == Profile::Ui {
+        return profiles::ui::run(opts, &snapshot);
+    }
+    let plugin = plugin::load(&opts.dir, opts.exec.as_deref(), opts.node.as_deref())?;
     let mut report = match opts.profile {
         Profile::Command => profiles::command::run(&plugin, &snapshot),
         Profile::Hook => profiles::hook::run(&plugin, &snapshot),
         Profile::Analyzer => profiles::analyzer::run(&plugin, &snapshot),
         Profile::File => profiles::file::run(&plugin, &snapshot),
-        Profile::Content => unreachable!(),
+        Profile::Content | Profile::Ui => unreachable!(),
     }?;
-    // No finding names a path (an error's text may carry one: a spawn error its program's).
+    scrub_findings(&mut report.findings, &plugin);
+    Ok(report)
+}
+
+/// No finding names a path (an error's text may carry one: a spawn error its program's): the
+/// plugin's folder, its program and the temp folder become `<path>`, as does any other path.
+pub(crate) fn scrub_findings(findings: &mut [Finding], plugin: &plugin::Plugin) {
     let mut roots = vec![plugin.dir.display().to_string()];
     match &plugin.program {
         plugin::Program::Native { exe } => roots.push(exe.display().to_string()),
@@ -193,11 +219,10 @@ pub fn run(opts: &Options) -> Result<Report, HarnessError> {
     roots.push(std::env::temp_dir().display().to_string());
     // Longest first, so a root inside another is not left half replaced.
     roots.sort_by_key(|r| std::cmp::Reverse(r.len()));
-    for f in &mut report.findings {
+    for f in findings {
         f.message = scan::scrub(&f.message, &roots);
         scrub_value(&mut f.details, &roots);
     }
-    Ok(report)
 }
 
 /// Every string in `v` scrubbed ([`scan::scrub`]).

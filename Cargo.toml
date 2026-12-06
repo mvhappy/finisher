@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "examples/plugins/rust-tools"]
+members = ["crates/*", "crates/fin-plugin-test/fixtures/codec-echo", "examples/plugins/rust-tools"]
 # Everything but the cross-host harness, which enables `fin-store/test-hooks`: a build or test
 # of the default members never unifies that feature into `fin` or `fin-node`
 # (`scripts/check-test-hooks.mjs`). Build the harness alone: `cargo build -p fin-store-xhost`.

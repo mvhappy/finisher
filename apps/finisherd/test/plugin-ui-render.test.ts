@@ -405,7 +405,10 @@ describe("plugin.ui through the server", () => {
     const { local, person, projectId } = await boot();
     const got = ok<PluginUiRenderResult>(await person.call("plugin.ui.render", { projectId, plugin: ID, surface: "takes", context: { "selection.count": 1 } }));
     expect(JSON.parse(got.documentJson!)).toEqual({ rows: [{ title: "Take 1" }] });
-    expect(ok<PluginUiRenderResult>(await person.call("plugin.ui.render", { projectId, plugin: ID, surface: "plain" }))).toEqual({});
+    // No state, but its button's action reference (8K Task 10: a render to a connection mints one per action).
+    expect(ok<PluginUiRenderResult>(await person.call("plugin.ui.render", { projectId, plugin: ID, surface: "plain" }))).toEqual({
+      actions: [{ actionRef: expect.stringMatching(/^[0-9a-f]{32}$/), pointer: "/surfaces/panes/9/tree/1/command", command: "search" }],
+    });
     // No surface for anyone but a person (fc §5.10 U5): `local` (fin) is refused by the chain.
     expect(code(await local.call("plugin.ui.render", { projectId, plugin: ID, surface: "takes" }))).toBe("SCOPE_DENIED");
     // Never submittable by RPC (pl §3.4): the kind is unknown to `jobs.submit`.

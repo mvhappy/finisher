@@ -356,6 +356,11 @@ fn fragment(
                 "profiles.active is a person's switch; a profile or suggestion cannot set it"
                     .to_string(),
             )
+        } else if row.is_some_and(|r| r.personal) {
+            (
+                "personalKey",
+                format!("{key} is a person's own; a profile or suggestion cannot set it"),
+            )
         } else if row.is_none_or(|r| r.class != PrecedenceClass::V) {
             (
                 "customiseValueKey",

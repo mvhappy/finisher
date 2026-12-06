@@ -74,6 +74,18 @@ pub fn plugin_confined() -> bool {
     decide(Profile::Plugin, &mechanism(), &ready()) == Decision::Apply
 }
 
+/// A spawn whose profile passes: as before 7C, except a helper that runs confined only
+/// ([`grants::needs_confinement`]).
+fn pass(req: &SpawnRequest, profile: Profile) -> Result<(), SpawnError> {
+    match grants::needs_confinement(req) {
+        Some(why) => Err(SpawnError(format!(
+            "SANDBOX_UNAVAILABLE: the {} profile is not applied on this host: {why}",
+            profile_name(profile)
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// The job host's sandbox spawner.
 #[derive(Debug, Clone)]
 pub struct SandboxSpawner {
@@ -141,7 +153,7 @@ impl SandboxSpawner {
             HostProfile::Plugin => (Profile::Plugin, &self.plugin),
         };
         match decision {
-            Decision::Pass => return Ok(vec![]),
+            Decision::Pass => return pass(req, profile).map(|()| vec![]),
             Decision::Refuse(need) => {
                 return Err(SpawnError(format!(
                     "SANDBOX_UNAVAILABLE: the {} profile needs {need}",
@@ -239,7 +251,7 @@ impl Spawner for SandboxSpawner {
             cmd.env.retain(|(k, _)| k != grants::PACKAGE_ENV);
         }
         match decision {
-            Decision::Pass => return Ok(()),
+            Decision::Pass => return pass(req, profile),
             Decision::Refuse(need) => {
                 return Err(SpawnError(format!(
                     "SANDBOX_UNAVAILABLE: the {} profile needs {need}",

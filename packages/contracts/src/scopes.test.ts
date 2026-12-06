@@ -126,6 +126,11 @@ test("diagnostics_admin_guards_consent_purge_project_default_and_content (5A Tas
   expect(Object.keys(RPC_SCOPES).filter((t) => ruleOf(t as keyof typeof RPC_SCOPES).deviceOnly !== undefined)).toEqual(["diagnostics.consent"]);
 });
 
+test("customise.set is the only rule that waives its own scopes for a personal payload (sub-project 9 P6)", () => {
+  // A second rule that gained `personal` would have its scopes waived for every person's own device.
+  expect(Object.keys(RPC_SCOPES).filter((t) => ruleOf(t as keyof typeof RPC_SCOPES).personal !== undefined)).toEqual(["customise.set"]);
+});
+
 /** The payloads that escalate to a human-only scope (each rule's escalations, by hand). */
 const ESCALATING: Array<[keyof typeof RPC_SCOPES, unknown]> = [
   ["project.open", { dir: "/d", relocate: true }],
@@ -408,6 +413,8 @@ test("branch_default_is_declared_where_a_call_may_omit_its_branch (#501)", () =>
       "media.waveform",
       "plugin.command.run",
       "plugin.file.run",
+      "plugin.ui.actions",
+      "plugin.ui.card",
       "plugin.ui.render",
       "project.takeover",
     ].sort(),
@@ -456,7 +463,7 @@ test("no rule names a kind list", () => {
     const only = (rule as { only?: string }).only;
     if (only !== undefined) expect(Object.keys(RULE_WHO), tag).toContain(only);
   }
-  expect(Object.values(RPC_SCOPES).filter((r) => (r as { only?: string }).only !== undefined)).toHaveLength(29);
+  expect(Object.values(RPC_SCOPES).filter((r) => (r as { only?: string }).only !== undefined)).toHaveLength(35);
 });
 
 /** The chain's stage-2 answer (`chain/authorize.ts`, in its order), spelled out from the kind lists. */

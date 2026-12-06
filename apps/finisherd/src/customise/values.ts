@@ -5,7 +5,9 @@
 // - **A kernel key's value** is checked as fin-plugin-api's `check_value` checks it, at every layer
 //   and for a `managed` lock: refs by its grammar (`refs.ts`, ASCII only, so no lone surrogate),
 //   ref lists each once, a provider's qualified contribution id, or exactly `{provider, model}`
-//   for generation with a non-empty model that holds no lone surrogate.
+//   for generation with a non-empty model that holds no lone surrogate; an inline value (a
+//   personal key's, sub-project 9 Task 46) by its kind and depth (`inline.ts`, which asks
+//   fin-core's language grammar through the native module).
 // - **A plugin's own setting** is checked against its declaration at every layer, as fin-plugin-api
 //   checks its default (`validate/customise.rs` `default_ok`, which has no binding here): `bool`;
 //   `int` a safe integer, `number` a finite one, each within `min`/`max`; `string` at most
@@ -19,8 +21,9 @@
 //   `~`, a drive letter) is refused at the project layer; a declared `enum` value is admitted by the
 //   declaration check above.
 
-import { CUSTOMISE_VALUE_JSON_MAX } from "@finisher/contracts";
+import { CUSTOMISE_VALUE_JSON_MAX, inlineValueBytes } from "@finisher/contracts";
 import type { AliasKind, KernelKey, SettingContribution } from "@finisher/core-types";
+import { inlineOk, LONE_SURROGATE } from "./inline.ts";
 import { isQualifiedRef, refLooksLikePath, refOk } from "./refs.ts";
 
 /**
@@ -37,6 +40,24 @@ export function valueTooLarge(v: unknown): boolean {
   }
 }
 
+/**
+ * The bytes of kernel key `row`'s value as its row's cap counts them, with the cap, when the row
+ * has one counted this way: an inline document's (contracts' `inlineValueBytes`). A language
+ * tag's bound is its own length, which its shape check asks (`isLanguageTag`).
+ */
+export function cappedBytes(row: KernelKey, v: unknown): { readonly size: number; readonly max: number } | undefined {
+  return row.type.shape === "inline" && row.type.of === "document" ? { size: inlineValueBytes(v), max: row.type.maxBytes } : undefined;
+}
+
+/**
+ * Whether kernel key `row`'s value is over what the key holds: longer than an answer carries
+ * (`valueTooLarge`), or, for an inline document, more bytes than its row's cap. Asked after the shape.
+ */
+export function kernelValueTooLarge(row: KernelKey, v: unknown): boolean {
+  const capped = cappedBytes(row, v);
+  return valueTooLarge(v) || (capped !== undefined && capped.size > capped.max);
+}
+
 /** Why a value does not apply. */
 export type ValueProblem = "invalidValue" | "pathValue";
 
@@ -45,8 +66,6 @@ export function pathLike(s: string): boolean {
   return s.includes("/") || s.includes("\\") || s.startsWith(".") || s.startsWith("~") || /^[A-Za-z]:/.test(s);
 }
 
-/** A lone UTF-16 surrogate: what Rust refuses when it decodes the JSON. */
-const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const textOk = (v: unknown): v is string => typeof v === "string" && !LONE_SURROGATE.test(v);
 
 const inRange = (s: SettingContribution, x: number) => (s.min === undefined || x >= s.min) && (s.max === undefined || x <= s.max);
@@ -115,6 +134,8 @@ export function kernelValueProblem(row: KernelKey, key: string, v: unknown): Val
       if (keys.length !== 2 || !textOk(pair.model) || pair.model === "") return "invalidValue";
       return providerProblem(pair.provider);
     }
+    case "inline":
+      return inlineOk(type, v) ? undefined : "invalidValue";
     default:
       return "invalidValue";
   }

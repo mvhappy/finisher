@@ -66,6 +66,18 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<protocol::RevealMode>();
     g.subschema_for::<protocol::UiOrigin>();
     g.subschema_for::<protocol::PluginUiStreamItem>();
+    // 8K Task 10: surface writes, their confirmation and the surfaces-edit records.
+    g.subschema_for::<protocol::ClientContext>();
+    g.subschema_for::<protocol::UiActionRef>();
+    g.subschema_for::<protocol::PluginUiActRequest>();
+    g.subschema_for::<protocol::PluginUiConfirmRequest>();
+    g.subschema_for::<protocol::PluginUiActionsRequest>();
+    g.subschema_for::<protocol::PluginUiActions>();
+    g.subschema_for::<protocol::PluginUiCardRequest>();
+    g.subschema_for::<protocol::PluginUiCard>();
+    g.subschema_for::<protocol::PluginUiEditSetRequest>();
+    g.subschema_for::<protocol::PluginUiEditListRequest>();
+    g.subschema_for::<protocol::PluginUiEditList>();
     // 8L Task 7: the file commands' client RPCs.
     g.subschema_for::<protocol::PluginFileInfo>();
     g.subschema_for::<protocol::PluginFileList>();
@@ -142,6 +154,7 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<customise::CustomiseExport>();
     g.subschema_for::<customise::KernelKey>();
     g.subschema_for::<customise::KeyValueType>();
+    g.subschema_for::<customise::InlineKind>();
     g.subschema_for::<customise::KeyDefault>();
     g.subschema_for::<customise::KeyParam>();
     g.subschema_for::<customise::PrecedenceClass>();

@@ -6,12 +6,13 @@
 use fin_errors::{Class, find};
 use serde_json::{Value, json};
 
-const CUSTOMISE: [(&str, Class); 8] = [
+const CUSTOMISE: [(&str, Class); 9] = [
     ("NAME_UNQUALIFIED", Class::Validation),
     ("PROVIDER_AMBIGUOUS", Class::Conflict),
     ("CUSTOMISE_KEY_UNKNOWN", Class::Validation),
     ("CUSTOMISE_LOCKED", Class::Denied),
     ("CUSTOMISE_NOT_PROJECT_SETTABLE", Class::Validation),
+    ("CUSTOMISE_VALUE_TOO_LARGE", Class::Validation),
     ("PROFILE_UNKNOWN", Class::Validation),
     ("PROFILE_CHANGED", Class::Unavailable),
     ("CUSTOMISE_EDITED", Class::Unavailable),
@@ -82,6 +83,20 @@ fn customise_codes_typed() {
         json!({"key": "agent.harness", "by": "user"}),
     );
     bad("CUSTOMISE_LOCKED", json!({"key": "agent.harness"}));
+
+    // A personal value over its key's cap (sub-project 9 Task 46): the key, the cap and the size.
+    ok(
+        "CUSTOMISE_VALUE_TOO_LARGE",
+        json!({"key": "ui.arrangements", "max": 32768, "size": 40000}),
+    );
+    bad(
+        "CUSTOMISE_VALUE_TOO_LARGE",
+        json!({"key": "ui.arrangements"}),
+    );
+    bad(
+        "CUSTOMISE_VALUE_TOO_LARGE",
+        json!({"key": "ui.arrangements", "max": 32768, "size": 40000, "value": "x"}),
+    );
 
     ok("PROFILE_UNKNOWN", json!({"id": "@acme/pack:studio"}));
     bad("PROFILE_UNKNOWN", json!({}));

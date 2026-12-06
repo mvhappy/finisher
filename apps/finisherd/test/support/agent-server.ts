@@ -18,9 +18,23 @@ import { serve, StderrLogger } from "../../src/server.ts";
 import { useRegistry } from "./agent-open.ts";
 import { connectProved, type Exit, hello, NdjsonClient, ok, type ServerInfo } from "./ndjson-client.ts";
 
+/** A clock the test moves. A timer set on it (`after`, as `Timers`) fires when `advance` reaches it, the earliest first. */
 export function testClock(start = Date.now()) {
   let now = start;
-  return { now: () => now, advance: (ms: number) => (now += ms) };
+  let timers: Array<{ readonly at: number; readonly f: () => void }> = [];
+  const advance = (ms: number): number => {
+    now += ms;
+    const due = timers.filter((t) => t.at <= now).sort((a, b) => a.at - b.at);
+    timers = timers.filter((t) => t.at > now);
+    for (const t of due) t.f();
+    return now;
+  };
+  const after = (ms: number, f: () => void): (() => void) => {
+    const timer = { at: now + ms, f };
+    timers.push(timer);
+    return () => void (timers = timers.filter((t) => t !== timer));
+  };
+  return { now: () => now, advance, after, /** The timers set and not yet fired or cancelled. */ pending: () => timers.length };
 }
 
 /** A fetch that reaches loopback only: a test server never asks the network for anything. */
@@ -110,6 +124,7 @@ export class AgentServer {
       serve({
         serverData: this.serverData,
         credentials: { clock: this.time.now, sweepMs: 20 },
+        timers: this.time,
         onAgentCore: (c) => (core = c),
         agents: this.agentOptions,
         jobs: { ...this.jobOptions, onEngine: (e) => (this.jobOptions?.onEngine?.(e), (this.jobEngine = e)) },

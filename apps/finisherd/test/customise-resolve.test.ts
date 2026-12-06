@@ -519,3 +519,46 @@ describe("third review (Task 8)", () => {
     expect(resolveValues(s, person).values[TEMPLATE]).toMatchObject({ value: "@aa/bb:project", layer: "project" });
   });
 });
+
+// Personal keys (sub-project 9 Task 46, plan decision P6): a person's own interface values apply
+// from the `user` layer's own values and from nowhere else.
+describe("resolveValues: personal keys", () => {
+  const LOCALE = "ui.locale";
+  const unset = { value: null, layer: "kernel", overrides: [] };
+
+  test("a_personal_value_applies_from_the_user_layer", () => {
+    const r = resolveValues(snapshot({ user: doc({ [LOCALE]: "pt-BR" }) }), person);
+    expect(r.values[LOCALE]).toEqual({ value: "pt-BR", layer: "user", overrides: [] });
+    expect(r.ignored).toEqual([]);
+  });
+
+  test.each([
+    ["the server layer", { server: doc({ [LOCALE]: "de" }) }, { layer: "server", key: LOCALE, reason: "notInScope" }],
+    ["a project's local layer", { local: doc({ [LOCALE]: "de" }) }, { layer: "local", key: LOCALE, reason: "notInScope" }],
+    ["a trusted project file", { project: { trusted: { values: { [LOCALE]: "de" } } } }, { layer: "project", key: LOCALE, reason: "notProjectSettable" }],
+    ["a plugin's profile", { packs: [pack("@acme/brand", [], [profile("p", { [LOCALE]: "de" })])], activeProfiles: [on("@acme/brand:p")] }, { layer: "plugin", key: LOCALE, profile: "@acme/brand:p", reason: "notInScope" }],
+    ["the person's own profile", { packs: [own("user", [profile("mine", { [LOCALE]: "de" })])], activeProfiles: [on("@local/user:mine")] }, { layer: "user", key: LOCALE, profile: "@local/user:mine", reason: "notInScope" }],
+  ] as const)("a_personal_value_is_never_carried_by: %s", (_name, over, ignored) => {
+    const r = resolveValues(snapshot(over as Partial<Snapshot>), person);
+    expect(r.values[LOCALE]).toEqual(unset);
+    expect(r.ignored).toEqual([ignored]);
+  });
+
+  test("an_oversize_personal_value_in_the_file_is_ignored", () => {
+    const max = 32 * 1024;
+    // The cap counts the value as its file holds it: JSON indented by two spaces.
+    const fits = { pad: "x".repeat(max - JSON.stringify({ pad: "" }, null, 2).length) };
+    const over = { pad: `${fits.pad}x` };
+    expect(resolveValues(snapshot({ user: doc({ "ui.arrangements": fits }) }), person).values["ui.arrangements"]?.layer).toBe("user");
+    const r = resolveValues(snapshot({ user: doc({ "ui.arrangements": over }) }), person);
+    expect(r.values["ui.arrangements"]).toEqual(unset);
+    expect(r.ignored).toEqual([{ layer: "user", key: "ui.arrangements", reason: "tooLarge" }]);
+  });
+
+  test("an_agent_never_reads_a_personal_value", () => {
+    const r = resolveValues(snapshot({ user: doc({ [LOCALE]: "pt-BR", "ui.arrangements": { Edit: {} } }) }), agent);
+    expect(Object.keys(r.values).filter((k) => k === LOCALE || k === "ui.arrangements")).toEqual([]);
+    expect(resolveValues(snapshot({ user: doc({ [LOCALE]: "pt-BR" }) }), { ...agent, keys: [LOCALE] }).values).toEqual({});
+  });
+});
+

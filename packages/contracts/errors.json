@@ -4159,6 +4159,31 @@
       ],
       "type": "object"
     },
+    "CustomiseValueTooLarge": {
+      "additionalProperties": false,
+      "description": "`CUSTOMISE_VALUE_TOO_LARGE` (sub-project 9 Task 46): the value sent for the personal `key` is\n`size` bytes as JSON indented by two spaces, more than the `max` its key holds; nothing was\nwritten.",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "max": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "size": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "key",
+        "max",
+        "size"
+      ],
+      "type": "object"
+    },
     "DbCorrupt": {
       "additionalProperties": false,
       "description": "`DB_CORRUPT`: the database at `path` is damaged (`problem`) and nothing rebuilds it.",
@@ -22384,6 +22409,56 @@
       ],
       "type": "object"
     },
+    "UiActionOrigin": {
+      "description": "Who a surface write comes from: a person, or an agent (a reveal it raised, a card on its result).",
+      "enum": [
+        "person",
+        "agent"
+      ],
+      "type": "string"
+    },
+    "UiActionRefField": {
+      "description": "What a `mismatch` is about.",
+      "enum": [
+        "connection",
+        "command",
+        "target"
+      ],
+      "type": "string"
+    },
+    "UiActionRefInvalid": {
+      "additionalProperties": false,
+      "description": "`UI_ACTION_REF_INVALID` (fc §5.4, §5.14; 8K Task 10): a surface write with no action\nreference (`missing`), one the server never minted or no longer knows (`unknown`), one ended\n(a fifth render since, the surface withdrawn, the plugin disabled, updated or its grants\nchanged, the connection closed, or minted on a history generation the branch has left, also\nwhen the store answers `HISTORY_REWOUND`: `ended`), or one minted for another connection, or\nfor a panel a command or target its instance holds none for (`mismatch`, `field`). Nothing\nran; re-render the surface.",
+      "properties": {
+        "field": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UiActionRefField"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/UiActionRefReason"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
+    "UiActionRefReason": {
+      "description": "Why a reference is refused.",
+      "enum": [
+        "missing",
+        "unknown",
+        "ended",
+        "mismatch"
+      ],
+      "type": "string"
+    },
     "UiAgentParity": {
       "additionalProperties": false,
       "description": "`UI_AGENT_PARITY` (fc §5.1 U7; 8K Task 6, Decision 4): a surface, tool, menu entry, card,\npanel or keybinding (`surface`: its id, or its pointer under `contributes.ui` when it has\nnone) reaches `command`, which writes and which an agent cannot call; `path` is the JSON\npointer of the command's name. Refused at validation, for every source.",
@@ -22434,6 +22509,91 @@
       "required": [
         "surface",
         "command"
+      ],
+      "type": "object"
+    },
+    "UiConfirmationInvalid": {
+      "additionalProperties": false,
+      "description": "`UI_CONFIRMATION_INVALID` (fc §5.4; 8K Task 10): a `plugin.ui.confirm` whose token is unknown,\npast its 60 s, or bound to another action reference, instance, connection or principal.\nNothing ran; act again for a new token.",
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/UiConfirmationReason"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
+    "UiConfirmationReason": {
+      "description": "Why a token is refused.",
+      "enum": [
+        "expired",
+        "unknown",
+        "mismatch"
+      ],
+      "type": "string"
+    },
+    "UiConfirmationRequired": {
+      "additionalProperties": false,
+      "description": "`UI_CONFIRMATION_REQUIRED` (fc §5.4; 8K Task 10): a write a surface started (`plugin.ui.act`)\nthat the host confirms with the person: a `writes: true` command from a surface of a plugin\nwithout the project's surfaces-edit record, or of an agent's origin (a reveal it raised, a\ncard on a result its call produced) whatever the record says. The client draws the\nconfirmation from these fields (the command's own `title` message key and the resolved\n`args`, never the button's label) and, on the person's yes, sends `plugin.ui.confirm` with\n`token` on the same connection; nothing ran.",
+      "properties": {
+        "args": {
+          "description": "The arguments the write would run with, resolved from the reference's record and the inputs."
+        },
+        "command": {
+          "description": "The command's name in its manifest.",
+          "type": "string"
+        },
+        "origin": {
+          "$ref": "#/$defs/UiActionOrigin",
+          "description": "Who the write comes from, by the server's record."
+        },
+        "plugin": {
+          "description": "The plugin that owns the command.",
+          "type": "string"
+        },
+        "title": {
+          "description": "The command's `title`, a message key of the plugin's catalogue.",
+          "type": "string"
+        },
+        "token": {
+          "description": "One-use, 60 s.",
+          "type": "string"
+        },
+        "via": {
+          "description": "Where it was started, for display only: `<kind>:<id, pointer or job>` (`pane:takes`,\n`statusItem:level`, `menus:/menus/0`, `card:<job id>`, `panel:<command>`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "plugin",
+        "command",
+        "title",
+        "args",
+        "token",
+        "origin",
+        "via"
+      ],
+      "type": "object"
+    },
+    "UiInputInvalid": {
+      "additionalProperties": false,
+      "description": "`UI_INPUT_INVALID` (fc §5.4; 8K Task 10): a surface write's gesture input `name` that its\naction does not declare, or whose value is outside the declared schema (`problems`, as the\nargument schema subset reports them, pointers into the command's arguments), or an id that\ndoes not resolve on the reference's branch. Nothing ran.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "problems": {
+          "items": {
+            "$ref": "#/$defs/UiStateProblem"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "problems"
       ],
       "type": "object"
     },
@@ -22488,10 +22648,10 @@
     },
     "UiRateLimited": {
       "additionalProperties": false,
-      "description": "`UI_RATE_LIMITED` (fc §6.4, §9; 8K Task 9): a plugin's `ui.state.set` passed 4 a second for one\nsurface, or its `ui.notify` and `ui.reveal` passed their shared budget (1 per 10 s, 6 a minute).\nThe call is dropped and counted; `retryAfterMs` says when one would be taken.",
+      "description": "`UI_RATE_LIMITED` (fc §6.4, §9; 8K Task 9): a plugin's `ui.state.set` passed 4 a second for one\nsurface, or its `ui.notify` and `ui.reveal` passed their shared budget (1 per 10 s, 6 a minute).\nThe call is dropped and counted; `retryAfterMs` says when one would be taken. Also a surface\nwrite (`plugin.ui.act`, 8K Task 10) on a connection whose 32 confirmation tokens are all\nconfirmed and still answering: nothing is reserved until one ends.",
       "properties": {
         "method": {
-          "description": "The host call (`ui.state.set`, `ui.notify`, `ui.reveal`) or RPC (`plugin.ui.reveal`).",
+          "description": "The host call (`ui.state.set`, `ui.notify`, `ui.reveal`) or RPC (`plugin.ui.reveal`, `plugin.ui.act`).",
           "type": "string"
         },
         "plugin": {
@@ -22588,7 +22748,7 @@
     },
     "UiStateProblem": {
       "additionalProperties": false,
-      "description": "One way a state document misses its schema: where (an RFC 6901 pointer into the document),\nwhy (the schema subset's reason) and a message; never the value itself.",
+      "description": "One way a state document (or a surface write's input, `UI_INPUT_INVALID`) misses its schema:\nwhere (an RFC 6901 pointer into the document, or the command's arguments), why (the schema\nsubset's reason) and a message; never the value itself.",
       "properties": {
         "message": {
           "type": "string"
@@ -24530,6 +24690,14 @@
       "code": "CUSTOMISE_NOT_PROJECT_SETTABLE",
       "details": {
         "$ref": "#/$defs/CustomiseNotProjectSettable"
+      },
+      "feature": "customise"
+    },
+    {
+      "class": "validation",
+      "code": "CUSTOMISE_VALUE_TOO_LARGE",
+      "details": {
+        "$ref": "#/$defs/CustomiseValueTooLarge"
       },
       "feature": "customise"
     },
@@ -27719,10 +27887,42 @@
       "feature": "store"
     },
     {
+      "class": "conflict",
+      "code": "UI_ACTION_REF_INVALID",
+      "details": {
+        "$ref": "#/$defs/UiActionRefInvalid"
+      },
+      "feature": "plugins"
+    },
+    {
       "class": "validation",
       "code": "UI_AGENT_PARITY",
       "details": {
         "$ref": "#/$defs/UiAgentParity"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "conflict",
+      "code": "UI_CONFIRMATION_INVALID",
+      "details": {
+        "$ref": "#/$defs/UiConfirmationInvalid"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "pending",
+      "code": "UI_CONFIRMATION_REQUIRED",
+      "details": {
+        "$ref": "#/$defs/UiConfirmationRequired"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "UI_INPUT_INVALID",
+      "details": {
+        "$ref": "#/$defs/UiInputInvalid"
       },
       "feature": "plugins"
     },

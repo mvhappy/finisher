@@ -142,6 +142,11 @@ export class Journal {
   }
 
   /** @internal Test builds only. */
+  internalErrorForTest(call, error) {
+    this.#hook("internalErrorForTest")(call, error);
+  }
+
+  /** @internal Test builds only. */
   previousHookCallsForTest() {
     return this.#hook("previousHookCallsForTest")();
   }
