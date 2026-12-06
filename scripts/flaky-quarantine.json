@@ -1,5 +1,10 @@
 [
   {
+    "added": "2026-12-06",
+    "id": "apps/finisherd/test/agent-scope-marker.test.ts > crash recovery sweeps what a crashed sandbox left a marked escapee survives the crash and is swept by the next boot, before anything resumes",
+    "issue": 1029
+  },
+  {
     "added": "2026-12-05",
     "id": "apps/finisherd/test/library/threads.test.ts > reader_never_waits_for_writer",
     "issue": 1245
@@ -8,5 +13,10 @@
     "added": "2026-12-05",
     "id": "fin-container::malformed random_mutations_never_panic",
     "issue": 1243
+  },
+  {
+    "added": "2026-12-06",
+    "id": "fin-workers::bin/fin-workers media::encoder_quality::tests::a_cancelled_read_back_is_the_jobs_error_not_a_check",
+    "issue": 1253
   }
 ]
