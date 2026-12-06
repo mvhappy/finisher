@@ -15,6 +15,7 @@ import { sandboxKeys } from "../src/agent/claude/bash-sandbox.ts";
 import { openHostSandbox, type SessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
 import { lateChild } from "./support/late-child.ts";
+import { ABSENT_HOME } from "./support/absent-home.ts";
 
 const POSIX = process.platform !== "win32";
 const saved = { hooks: process.env.FIN_TEST_HOOKS, ready: process.env.FIN_TEST_SANDBOX_READY };
@@ -40,7 +41,7 @@ afterEach(() => rmSync(tmp, { recursive: true, force: true }));
 const NOT_READY = (): SandboxStatus => ({ ...sandboxStatus(), agent: { kind: "disabled", reason: "profileNotReady" } });
 function deps(data = join(tmp, "data")): SessionSandboxDeps {
   for (const d of [data, join(tmp, "hosts")]) mkdirSync(d, { recursive: true, mode: 0o700 });
-  return { serverData: data, projectDirOf: () => undefined, finPath: "/bin/sh", localEndpoint: join(data, "run", "fin.sock"), status: NOT_READY, killGraceMs: 2000, parent: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: "/home/u", LANG: "C.UTF-8" }, hostRoot: join(tmp, "hosts") };
+  return { serverData: data, projectDirOf: () => undefined, finPath: "/bin/sh", localEndpoint: join(data, "run", "fin.sock"), status: NOT_READY, killGraceMs: 2000, parent: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: ABSENT_HOME, LANG: "C.UTF-8" }, hostRoot: join(tmp, "hosts") };
 }
 
 /** The fake as an installed `claude`: a shell wrapper running it in `mode` with this Node. */
