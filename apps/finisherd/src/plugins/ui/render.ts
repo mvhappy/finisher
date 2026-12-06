@@ -47,7 +47,7 @@ import { type FinError, type JobView, type Principal, TERMINAL_JOB_STATES } from
 import type { JobRights, Pane, Permission, PluginUiRenderRequest, PluginUiRenderResult, RevealArg, StatusItem, UiContributions, UiRender } from "@finisher/core-types";
 import { pluginUiRenderContext } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { canonicalJson } from "../../agent/approvals.ts";
+import { canonicalJson } from "../../agent/approvals/index.ts";
 import { finError, toFinError } from "../../errors.ts";
 import type { JobEngine } from "../../jobs/api.ts";
 import { UI_KIND, UI_RENDER_TIMEOUT_S } from "../../jobs/kinds/plugin.ui.ts";

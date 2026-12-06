@@ -17,7 +17,7 @@ import type { CommandContribution, FileCommandContribution, Permission, PluginCo
 import { blake3Hex, PluginCommandArgs, validateManifest } from "@finisher/fin-node";
 import { agentVisible, whatItIs } from "../provenance.ts";
 import { Effect } from "effect";
-import { canonicalJson } from "../../agent/approvals.ts";
+import { canonicalJson } from "../../agent/approvals/index.ts";
 import { finError, toFinError } from "../../errors.ts";
 import type { InstalledFull, PluginTables } from "../tables.ts";
 import { storeDirOf } from "./program.ts";

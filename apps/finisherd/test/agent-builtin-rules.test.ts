@@ -12,7 +12,7 @@ import { Effect, Schema } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { Audit } from "../src/control/audit.ts";
 import { finError } from "../src/errors.ts";
-import { AgentApprovals, scopesOf, subjectOf, type WaitOutcome } from "../src/agent/approvals.ts";
+import { AgentApprovals, scopesOf, subjectOf, type WaitOutcome } from "../src/agent/approvals/index.ts";
 import type { ModelClient, ModelResult, ModelStreamEvent } from "../src/agent/builtin/compat.ts";
 import { BuiltinAdapter } from "../src/agent/builtin/loop.ts";
 import type { ModelRequest, ToolCall as ModelToolCall } from "../src/agent/builtin/request.ts";

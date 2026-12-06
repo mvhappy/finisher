@@ -3,7 +3,7 @@
 // of. `project.read`, any principal.
 //
 // - **A session sees its own:** its default branch and tries (`session_state`), its own open
-//   cards (open and not past `expiresAt`, as the approvals' own rule, `approvals.ts`), its own
+//   cards (open and not past `expiresAt`, as the approvals' own rule, `approvals/`), its own
 //   children and its own notes, never its parent's or a sibling's (each read is by the caller's
 //   session id). Its project only: another one is `PROJECT_NOT_FOUND`, as reach answers for a
 //   project it cannot see.

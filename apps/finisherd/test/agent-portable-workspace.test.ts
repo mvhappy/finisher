@@ -13,7 +13,7 @@ import { join } from "node:path";
 import type { Approval, ListedRule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { subjectOf } from "../src/agent/approvals.ts";
+import { subjectOf } from "../src/agent/approvals/index.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { hostEnv, type PathEnv } from "../src/agent/cli-kernel.ts";
 import { providerPermissions, type ProviderRequest } from "../src/agent/permissions.ts";

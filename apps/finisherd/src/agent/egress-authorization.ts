@@ -16,7 +16,7 @@
 //  7. A remembered allow: `egressCovered` (`rules.ts`): the same plugin, version, egress
 //     fingerprint (`egressTokens`, a secret's mode included) and tick epoch.
 //  8. A one-time approval: egress gets its own card and grant (`command-rules.ts`), hashed with
-//     its rules and layer (`approvals.ts` `cardOf`).
+//     its rules and layer (`approvals/` `cardOf`).
 //  9. A plugin update: the version in every decision (`drift`, `versionRefusal`) and binding; a
 //     widening update a person accepts resets the tick (`plugins/agent-access.ts`).
 // 10. Clearing (or setting) the tick: a new epoch (plugins 0013) ends bindings, cards, grants and

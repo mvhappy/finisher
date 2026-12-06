@@ -1086,7 +1086,7 @@ describe("customise RPCs: fourth-review fixes", () => {
     const { AGENT_MIGRATIONS } = await import("../src/control/migrations/agent/index.ts");
     const { RuleStore } = await import("../src/agent/rule-store.ts");
     const { remember } = await import("../src/agent/remember.ts");
-    const { scopesOf } = await import("../src/agent/approvals.ts");
+    const { scopesOf } = await import("../src/agent/approvals/index.ts");
     const { REMEMBERED_FILE } = await import("../src/agent/remembered-file.ts");
     const adb = new DatabaseSync(":memory:");
     for (const m of AGENT_MIGRATIONS) m.up(adb);
