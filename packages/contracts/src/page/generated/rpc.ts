@@ -8425,6 +8425,8 @@ export interface RpcSuccesses {
       readonly available: boolean;
       readonly lastOpenedAt: number;
       readonly dir?: string | null;
+      readonly poster?: string | null;
+      readonly duration?: string | null;
     }>;
   };
   "project.close": {
