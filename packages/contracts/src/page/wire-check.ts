@@ -8,8 +8,11 @@
 // `Encoded` type has `undefined`. That the codec really does so is held on fixtures, through the
 // codec itself (scripts/page-contracts-wire.test.mjs).
 // "Exactly" below is `Same`: each type assignable to the other, and the same members at every
-// depth, a union's members told apart by their literals. Its limit: an optional member added to
-// one member of a union that no literal tells from another is not seen.
+// depth, a union's members told apart by their literals: a string, a number, `true`, `false` and
+// `null`. Its limit: an optional member added to one member of a union is not seen when the union
+// has another member with no key the first lacks, and no literal at a key of both, at any depth,
+// sets the two apart. Two leaves that are no literal (`string`, `number`, `undefined`) are one
+// leaf to it, so they tell no members apart.
 // - Every RPC has its two types, and no other tag has any.
 // - The error is exactly `Sent` of the encoded type of the schema the RPCs fail with.
 // - A payload is exactly `Written` of its schema's encoded type: the page's `undefined` is only
@@ -37,13 +40,21 @@ type PayloadWire<T extends string> = Of<T> extends Rpc.Rpc<infer _Tag, infer P, 
 type SuccessWire<T extends string> =
   Of<T> extends Rpc.Rpc<infer _Tag, infer _P, infer S, infer _E, infer _M> ? (S extends { readonly success: infer A extends Schema.Top } ? A["Encoded"] : S["Encoded"]) : never;
 /**
+ * Whether the tuple `A` takes an `undefined` at its element `K`: the schema wrote one there. An
+ * optional element has `undefined` in `A[K]` whether it did (`optional`) or not (`optionalKey`),
+ * and under `exactOptionalPropertyTypes` only the first takes one.
+ */
+type TakesUndefined<A, K> = { [P in keyof A]: P extends K ? undefined : A[P] } extends A ? true : false;
+/**
  * `A` as the codec sends it: `null` where `A` has `undefined`, every array and member read-only
  * (the page's always are). A member is read through `Required`, which leaves an `undefined` the
- * schema wrote and drops the one that only says the key may be missing; a tuple's element is read
- * as it is, for there `Required` drops the schema's own too. A scalar is itself, asked first: an
- * open literal union's `string & {}` would else be read as an object.
+ * schema wrote and drops the one that only says the key may be missing. A tuple's element cannot
+ * be: there `Required` drops the schema's own too. It is asked whether the tuple takes an
+ * `undefined` there (`TakesUndefined`), and keeps its own or loses the one its `?` gave it. A
+ * scalar is itself, asked first: an open literal union's `string & {}` would else be read as an
+ * object.
  */
-type Sent<A> = A extends undefined ? null : A extends string | number | boolean | null ? A : A extends ReadonlyArray<infer E> ? (number extends A["length"] ? ReadonlyArray<Sent<E>> : { readonly [K in keyof A]: Sent<A[K]> }) : A extends object ? { readonly [K in keyof A]: Sent<Required<A>[K]> } : A;
+type Sent<A> = A extends undefined ? null : A extends string | number | boolean | null ? A : A extends ReadonlyArray<infer E> ? (number extends A["length"] ? ReadonlyArray<Sent<E>> : { readonly [K in keyof A]: Sent<TakesUndefined<A, K> extends true ? A[K] : Exclude<A[K], undefined>> }) : A extends object ? { readonly [K in keyof A]: Sent<Required<A>[K]> } : A;
 /**
  * `A` as the page may write it: a required member that takes anything (`unknown`) is anything but
  * `undefined`, since JSON would leave the key out and the server refuses it missing. An optional
@@ -54,11 +65,14 @@ type Written<A> = A extends string | number | boolean | null | undefined ? A : A
  * `A` with every member required and every leaf the same but a literal: two types of one
  * `Members` have the same members at every depth. Each assignable to the other is not enough to
  * call two types the same, for an optional member only one of them has passes that both ways. A
- * literal stays itself, so that a union's member is compared with the member of the same
- * discriminant and not found among the others; beside `string` or `number` in its union (`Whole`,
- * an open literal union) it is a leaf like them.
+ * literal stays itself (a string, a number, `true`, `false`, `null`), so that a union's member is
+ * compared with the member of the same discriminant and not found among the others; beside
+ * `string` or `number` in its union (`Whole`, an open literal union) it is a leaf like them. What
+ * is still not seen: an optional member added to a union's member that fits another member of the
+ * union once every other leaf is one leaf (no key of the other is missing from it, and no literal
+ * sets them apart).
  */
-type Members<A, Whole = A> = A extends string ? (string extends Whole ? 0 : A) : A extends number ? (number extends Whole ? 0 : A) : A extends boolean | null | undefined ? 0 : A extends ReadonlyArray<infer E> ? (number extends A["length"] ? ReadonlyArray<Members<E>> : { readonly [K in keyof A]-?: Members<A[K]> }) : A extends object ? { readonly [K in keyof A]-?: Members<A[K]> } : 0;
+type Members<A, Whole = A> = A extends string ? (string extends Whole ? 0 : A) : A extends number ? (number extends Whole ? 0 : A) : A extends boolean | null ? A : A extends undefined ? 0 : A extends ReadonlyArray<infer E> ? (number extends A["length"] ? ReadonlyArray<Members<E>> : { readonly [K in keyof A]-?: Members<A[K]> }) : A extends object ? { readonly [K in keyof A]-?: Members<A[K]> } : 0;
 /** Whether `A` and `B` are one type: each assignable to the other, and with the same members. */
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? ([Members<A>] extends [Members<B>] ? ([Members<B>] extends [Members<A>] ? true : false) : false) : false) : false;
 
@@ -87,7 +101,19 @@ export const keptAnswersAreRpcs: None<KeptUnknown> = true;
 // The comparison itself, on shapes no RPC has today: each constant stops compiling when its rule goes.
 type Renamed = { readonly kind: "renamed"; readonly id: string };
 type Added = { readonly kind: "added"; readonly id: string };
+type Passed = { readonly ok: true; readonly id: string };
+type Failed = { readonly ok: false; readonly id: string; readonly why: string };
+type Unset = { readonly value: null; readonly id: string };
+type Held = { readonly value: string; readonly id: string; readonly by: string };
 /** An optional member added to one member of a union is seen, though the union's other member has every key it had. */
 export const sameSeesAMemberAddedInsideAUnion: Same<Renamed | (Added & { readonly note?: string }), Renamed | Added> = false;
+/** `true` and `false` tell a union's members apart as a string or a number literal does: the member added beside `ok: false` is seen. */
+export const sameSeesAMemberAddedBesideABooleanLiteral: Same<Passed | (Failed & { readonly note?: 1 }), Passed | Failed> = false;
+/** And so does `null`. */
+export const sameSeesAMemberAddedBesideANull: Same<Unset | (Held & { readonly note?: 1 }), Unset | Held> = false;
 /** An optional tuple element that may be `undefined` is sent as `null`, as the generator writes it. */
 export const sentKeepsTheNullOfAnOptionalElement: Same<Sent<readonly [string, (number | undefined)?]>, readonly [string, (number | null)?]> = true;
+/** An optional tuple element the schema gave no `undefined` (`optionalKey`) gets no `null`: the generator writes none there. */
+export const sentAddsNoNullToAnOptionalKeyElement: Same<Sent<readonly [string, number?]>, readonly [string, number?]> = true;
+/** The two are told apart inside one tuple, and a required element that may be `undefined` is `null` as before. */
+export const sentReadsEachElementOfATuple: Same<Sent<readonly [string | undefined, number?, (boolean | undefined)?]>, readonly [string | null, number?, (boolean | null)?]> = true;
