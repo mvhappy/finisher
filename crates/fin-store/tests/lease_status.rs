@@ -313,9 +313,14 @@ fn a_beat_alone_sends_no_status_event() {
     }
     let mut seen = 0;
     let mut ages = std::collections::BTreeSet::new();
+    let tables = integration_support::tables(&[&a, &b]);
     for i in 0..4 {
         // A beats (every 5 s); B tries `main` again (refused), so its view of A's age moves on.
-        e.advance_held(&a, 6);
+        // Stepped: each beat thread judges every second, so A beats on the second it is due and
+        // B's view, 6 s apart, ages differently each round. A plain advance outruns a thread
+        // whose 2 ms wait is a timer tick (~15.6 ms on Windows): A then beat at each round's
+        // last second, right before B looked, and every age read 0.
+        e.advance_stepped(&tables, 6);
         seen += statuses(e.poll(&mut a));
         let err = try_once(&mut b, &format!("r{i}"), MAIN, vec![asset("/m/r.mov")]).unwrap_err();
         assert_eq!(err.details["reason"], "LEASE_HELD", "{err:?}");
