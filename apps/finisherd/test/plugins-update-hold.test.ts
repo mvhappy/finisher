@@ -3,10 +3,12 @@
 // all of them (the sync). The installed version keeps running with its grants and its "agents may
 // call this plugin unasked"; the refresh's answer, `plugin.list` and `plugin.info` show a pending
 // update with the permission diff; only a person's plan and approval installs it, never an agent.
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { InstallPlan } from "@finisher/core-types";
 import { describe, expect, test } from "vitest";
 import { autoUpdatable } from "../src/plugins/plans.ts";
-import { asksMoreText, bundledAsksMoreText, pendingLines } from "../src/console/plugin-render.ts";
+import { asksMoreText, bundledAsksMoreText, pendingLines, renderPlan } from "../src/console/plugin-render.ts";
 import { AGENT, as, CONSOLE, code, failure, NET, plugins, run, type Setup } from "./support/plugins-fixture.ts";
 
 const f = plugins();
@@ -208,6 +210,95 @@ describe("the console", () => {
     expect(text).toContain("adds secrets (names: api-key; mode: brokered)");
     expect(text).toContain(`widens net (origins: ${NET.origins[0]}) → net (origins: ${NET.origins[0]}, ${ORIGIN_B})`);
   });
+
+  test("behaviour_changing_and_workflow_diff_never_auto_update_and_render", () => {
+    const base: InstallPlan = {
+      planId: "p000000000000000000000001",
+      digest: "0".repeat(64),
+      plugin: { id: "@acme/wf-pack", version: "1.1.0", kind: "content", displayName: "wf-pack", publisher: "Acme" },
+      source: { kind: "registry", registryId: "team" },
+      action: "update",
+      from: "1.0.0",
+      permissions: [],
+      diff: { added: [], widened: [], removed: [], riskUp: false },
+      risk: "low",
+      licence: { spdx: "MIT", class: "permissive" },
+      bytes: 512,
+      treeHash: "1".repeat(64),
+      expiresAt: 1_700_000_000_000,
+    };
+    // Baseline content-pack update with no behaviour-changing content or workflow diff auto-updates.
+    expect(autoUpdatable(base)).toBe(true);
+    // Any behaviour-changing contribution (workflows, profiles, suggestions, ui.keymaps, qaProfiles)
+    // must never auto-update even with zero permission diff.
+    expect(autoUpdatable({ ...base, behaviourChanging: true })).toBe(false);
+    // Even if the new version removes all workflows (behaviourChanging: false), a workflow diff
+    // must hold auto-update and be shown in the rendered plan.
+    for (const workflowDiff of [
+      { added: ["new-wf"] },
+      { changed: ["auto-cut"] },
+      { removed: ["old-wf"] },
+      { installedUnknown: true },
+    ]) {
+      expect(autoUpdatable({ ...base, workflowDiff })).toBe(false);
+    }
+    const rendered = renderPlan({
+      ...base,
+      behaviourChanging: true,
+      workflowDiff: { added: ["new-wf"], changed: ["auto-cut"], removed: ["old-wf"] },
+    });
+    expect(rendered.lines).toContain("  + adds workflow new-wf");
+    expect(rendered.lines).toContain("  ~ changes workflow auto-cut");
+    expect(rendered.lines).toContain("  - removes workflow old-wf");
+  });
+
+  /** Installed files are read-only: a new file in the old one's place. */
+  const replace = (path: string, text: string) => {
+    rmSync(path);
+    writeFileSync(path, text);
+  };
+  // A missing installed manifest, valid JSON that is not a full manifest of this plugin (`{}`, one
+  // missing `version`), and one with a `contributes` key install refuses: none reads as "no
+  // workflows".
+  const unreadable: ReadonlyArray<[string, (path: string) => void]> = [
+    ["missing", (path) => rmSync(path)],
+    ["empty_object", (path) => replace(path, "{}")],
+    ["missing_version", (path) => {
+      const { version: _v, ...rest } = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+      replace(path, JSON.stringify(rest));
+    }],
+    // A complete manifest whose workflows sit under a key install refuses (`workflow`).
+    ["unsupported_contributes_key", (path) => {
+      const m = JSON.parse(readFileSync(path, "utf8")) as { contributes?: Record<string, unknown> };
+      const steps = [{ run: "project.status", args: {} }];
+      const workflow = [{ name: "auto-cut", title: "wf.title", params: { type: "object", additionalProperties: false }, steps }];
+      replace(path, JSON.stringify({ ...m, contributes: { ...m.contributes, workflow } }));
+    }],
+  ];
+  for (const [name, spoil] of unreadable) {
+    test(`unreadable_installed_manifest_holds_auto_update_and_renders_${name}`, async () => {
+      const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
+      await run(s.life.install(await planOf(s, "@acme/pack"), CONSOLE));
+      const installed = s.tables.installedFull("@acme/pack");
+      expect(installed).toBeDefined();
+      spoil(join(f.serverData, "plugins", installed!.dir, "finisher-plugin.json"));
+      f.publish(s.reg, { packages: ["@acme/pack@1.1.0"] });
+
+      // Refresh must fail closed and NOT auto-update when prior workflows cannot be read.
+      const r = await run(s.h["registry.refresh"]({}, as(CONSOLE)));
+      expect(r.applied.updates).toEqual([]);
+      expect(s.tables.installedOne("@acme/pack")?.version).toBe("1.0.0");
+
+      // Manual plan exposes the fail-closed marker, refuses autoUpdatable, and renders clearly.
+      const plan = await run(s.h["plugin.plan"]({ id: "@acme/pack", update: true }, as(CONSOLE)));
+      expect(plan.behaviourChanging).toBe(true);
+      expect(plan.workflowDiff).toEqual({ installedUnknown: true });
+      expect(autoUpdatable(plan)).toBe(false);
+      const rendered = renderPlan(plan);
+      expect(rendered.lines).toContain("  ? workflows unknown (could not read the installed manifest to compare)");
+      await run(s.h["plugin.discard"]({ planId: plan.planId }, as(CONSOLE)));
+    });
+  }
 });
 
 /** A person's plan of `id`, as the install request that takes it with automatic updates on. */

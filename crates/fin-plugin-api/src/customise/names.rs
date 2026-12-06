@@ -4,6 +4,7 @@
 
 use std::fmt;
 
+use fin_core::analysis::canonical_language;
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -295,6 +296,10 @@ pub enum ValueProblem {
     /// An alias target, or a provider default, that is a bare name, not a qualified id (8I plan
     /// Decision 4; a provider: 8I Task 8).
     NotQualified,
+    /// Not a well-formed language tag ([`is_language_tag`]).
+    LanguageTag,
+    /// An inline value nested deeper than its key allows.
+    TooDeep,
 }
 
 impl ValueProblem {
@@ -311,6 +316,8 @@ impl ValueProblem {
             ValueProblem::Duplicate => "duplicate",
             ValueProblem::Model => "model",
             ValueProblem::NotQualified => "notQualified",
+            ValueProblem::LanguageTag => "languageTag",
+            ValueProblem::TooDeep => "tooDeep",
         }
     }
 }
@@ -345,6 +352,29 @@ pub fn check_ref(kind: AliasKind, s: &str) -> Result<(), ValueProblem> {
     } else {
         Err(ValueProblem::NotRef)
     }
+}
+
+/// The longest language tag a key holds, in bytes. RFC 5646 §4.4.1 suggests room for 35; every
+/// language an interface ships fits in far less, and a client may meet the tag where a longer
+/// one would not fit (a list, a file name it must never build from it).
+pub const LANGUAGE_TAG_MAX_BYTES: usize = 64;
+
+/// Whether `s` is a well-formed language tag that names a language: BCP 47 (RFC 5646) as
+/// fin-core reads it ([`canonical_language`], the one grammar: a language, then an optional
+/// script, region, variants, extensions and private use, a variant or an extension singleton
+/// once), in any case, as in `pt-BR` or `sr-Latn-RS`. Its form only, never a list of languages:
+/// a well-formed tag need not name a language anyone ships. The first subtag is a language, so a
+/// private-use-only tag (`x-...`) and an `i-...` legacy tag are refused; the four legacy tags
+/// that begin with a language (`en-GB-oed`, `sgn-BE-FR`, `sgn-BE-NL`, `sgn-CH-DE`) are taken as
+/// fin-core takes them. The tag is taken as written: no surrounding space, and it is stored in
+/// the case it was sent in. At most [`LANGUAGE_TAG_MAX_BYTES`] long, asked before the grammar.
+pub fn is_language_tag(s: &str) -> bool {
+    if s.len() > LANGUAGE_TAG_MAX_BYTES {
+        return false;
+    }
+    let language = s.split('-').next().is_some_and(|first| first.len() >= 2);
+    // `canonical_language` trims what it is given; a tag here is the whole value.
+    language && s.trim().len() == s.len() && canonical_language(s).is_ok()
 }
 
 /// A provider catalogue's model id (`openai/gpt-image-1`): any non-empty string. The catalogue

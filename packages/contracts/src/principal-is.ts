@@ -2,16 +2,12 @@
 // principal's `kind`, and an RPC rule names who may call it (`RpcRule.only`) as one of the
 // `RULE_WHO` predicates. Pure functions; each reads only the members it names, so a decoded
 // `Principal` and a record's `{kind, id}` (a job's owner, its rights) can both ask.
-import { Schema } from "effect";
+//
+// Nothing is imported here but types, so the page can load these predicates and ask what the
+// server asks (`cold-import.test.ts` holds the import graph empty). A subject's schema needs
+// `effect` and lives in `subject.ts`.
 import type { PrincipalKind } from "./auth.ts";
-
-/**
- * The person a principal is, as an opaque id (D53): 1–64 characters of `[a-z0-9_-]`, starting
- * with a letter or a digit, so that it is a plain path part. Only person principals carry one
- * (`local`, `console`, `device`); an agent, MCP or plugin principal is not a person.
- */
-export const SubjectIdSchema = Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,63}$/));
-export type SubjectId = typeof SubjectIdSchema.Type;
+import type { SubjectId } from "./subject.ts";
 
 /** The one subject of the open core: the server's owner (reserved; D53, plan design point 2). */
 export const OWNER_SUBJECT: SubjectId = "owner";
@@ -32,6 +28,14 @@ export const isLocalCli = (p: Kinded): boolean => p.kind === "local";
 export const isConsole = (p: Kinded): boolean => p.kind === "console";
 /** A paired device (the app). */
 export const isDevice = (p: Kinded): boolean => p.kind === "device";
+/**
+ * A person's own device (sub-project 9 plan decision P6): a paired device whose principal is a
+ * person's (it carries a subject and is `human`). The one statement of who the personal waiver
+ * admits: `mayCall` asks it as it is, and the server asks it with the person present
+ * (`apps/finisherd/src/principal.ts` `personsOwnDevice`), so a condition added here reaches both.
+ */
+// person-check: who the principal is; the server's chain asks presence beside it
+export const isPersonsOwnDevice = (p: Kinded & Subjected & { readonly human: boolean }): boolean => isDevice(p) && isPerson(p) && p.human;
 /** An agent session's own credential. */
 export const isAgentSession = (p: Kinded): boolean => p.kind === "agent";
 /** Acts for an agent: a session's credential, or an MCP client's (confined to its project). */

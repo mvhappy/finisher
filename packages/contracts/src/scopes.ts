@@ -37,6 +37,7 @@ export interface RpcRule {
   readonly unconfirmed?: "readOnly" | "service";
   readonly unconfirmedIf?: (payload: never) => "readOnly" | "service" | undefined;
   readonly only?: RuleWho;
+  readonly personal?: (payload: never) => boolean;
   readonly deviceOnly?: (payload: never) => boolean;
   readonly allProjects?: (payload: never) => boolean;
 }

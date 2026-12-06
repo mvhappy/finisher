@@ -25,6 +25,7 @@ import { rpcHandlers as m_plugins$files$rpc } from "../plugins/files/rpc.ts";
 import { rpcHandlers as m_plugins$host$command_rpc } from "../plugins/host/command-rpc.ts";
 import { rpcHandlers as m_plugins$project_rpc } from "../plugins/project-rpc.ts";
 import { rpcHandlers as m_plugins$rpc } from "../plugins/rpc.ts";
+import { rpcHandlers as m_plugins$ui$act_rpc } from "../plugins/ui/act-rpc.ts";
 import { rpcHandlers as m_plugins$ui$rpc } from "../plugins/ui/rpc.ts";
 import { rpcHandlers as m_presence_rpc } from "../presence-rpc.ts";
 import { rpcHandlers as m_project_list_rpc } from "../project-list-rpc.ts";
@@ -59,6 +60,7 @@ export const HANDLER_MODULES = [
   ["plugins/host/command-rpc.ts", m_plugins$host$command_rpc],
   ["plugins/project-rpc.ts", m_plugins$project_rpc],
   ["plugins/rpc.ts", m_plugins$rpc],
+  ["plugins/ui/act-rpc.ts", m_plugins$ui$act_rpc],
   ["plugins/ui/rpc.ts", m_plugins$ui$rpc],
   ["presence-rpc.ts", m_presence_rpc],
   ["project-list-rpc.ts", m_project_list_rpc],

@@ -29,7 +29,7 @@ import type { Enablement } from "../../customise/offered.ts";
 export interface PluginCommandsService {
   readonly registry: CommandRegistry;
   readonly host: Pick<PluginHost, "rightsOf" | "calls" | "reach" | "rootsOf" | "stageReach" | "uiDocuments" | "ui">;
-  readonly engine: Pick<JobEngine, "submit" | "wait" | "cancel">;
+  readonly engine: Pick<JobEngine, "submit" | "wait" | "cancel" | "get">;
   /** The journal's `plugin.command` (Task 15). */
   readonly onRun?: (e: CommandRunEvent) => void;
   /** Enabled, active code plugins: `server.status`'s `PLUGINS_UNCONFINED {enabled}` (Decision 17). */
@@ -121,6 +121,8 @@ export function commandHandlers(d: CommandHandlerDeps) {
           return r.run(p, req, callerOf(options), { ...(authorization === undefined ? {} : { authorization }), spend: () => spendGrant(options) });
         }),
       ),
+    /** The run of a call's connection (its commit as that connection's principal): a surface write's (8K Task 10, `ui/act-rpc.ts`). */
+    runner,
   };
 }
 
@@ -146,20 +148,26 @@ function offerOf(e: Enablement): NonNullable<CommandHandlerDeps["offer"]> {
   };
 }
 
+/** The command handlers' deps over the server's one context. */
+const depsOf = (ctx: HandlerCtx): CommandHandlerDeps => ({
+  service: ctx.pluginCommands,
+  projects: ctx.registry,
+  chained: () => ctx.chained.current,
+  sessionOf: (p) => ctx.agents.store.get(p.id),
+  authorOf: (p) => ctx.hooks.authorOf?.(p),
+  cursorOf: (a, p, b) => ctx.agents.store.cursors.get(a, p, b), // arch D41: an agent's command commits under the cursor read at invoke
+  guard: ctx.guard,
+  data: commandDataOf(ctx),
+  ...(ctx.customise === undefined ? {} : { offer: offerOf(ctx.customise.enablement) }),
+  authorizedDir: (options, projectId) => chainOf(options)?.facts.projectDirs?.[projectId],
+});
+
+/** The command run of a call's connection, as `plugin.command.run` runs it (8K Task 10's surface writes). */
+export const commandRunnerOf = (ctx: HandlerCtx) => commandHandlers(depsOf(ctx)).runner;
+
 /** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
 export const rpcHandlers = (ctx: HandlerCtx) => {
-  const commands = commandHandlers({
-    service: ctx.pluginCommands,
-    projects: ctx.registry,
-    chained: () => ctx.chained.current,
-    sessionOf: (p) => ctx.agents.store.get(p.id),
-    authorOf: (p) => ctx.hooks.authorOf?.(p),
-    cursorOf: (a, p, b) => ctx.agents.store.cursors.get(a, p, b), // arch D41: an agent's command commits under the cursor read at invoke
-    guard: ctx.guard,
-    data: commandDataOf(ctx),
-    ...(ctx.customise === undefined ? {} : { offer: offerOf(ctx.customise.enablement) }),
-    authorizedDir: (options, projectId) => chainOf(options)?.facts.projectDirs?.[projectId],
-  });
+  const commands = commandHandlers(depsOf(ctx));
   return {
     "plugin.commands": (payload: object, options: object) => commands["plugin.commands"](payload, options),
     "plugin.command.run": (payload: unknown, options: object) => commands["plugin.command.run"](payload as PluginCommandRunRequest, options),

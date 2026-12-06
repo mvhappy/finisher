@@ -42,6 +42,15 @@ pub struct InstallPlan {
     /// installs without a person's approval (§5.3).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub agent_facing: bool,
+    /// The package contributes behaviour-changing content (fc §4.7 rule 1: profiles,
+    /// suggestions, ui.keymaps, qaProfiles, workflows): an update of it never installs
+    /// without a person's approval, as for [`Self::agent_facing`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub behaviour_changing: bool,
+    /// Workflows added, changed or removed compared with the installed version (fc §3.9,
+    /// §4.7): absent when there is no workflow difference.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_diff: Option<WorkflowDiff>,
     /// "Agents may call this plugin unasked" (8J Task 2): present when the new version holds
     /// `net` or `secrets`. Not part of the digest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -107,6 +116,33 @@ pub struct PlannedPermission {
     pub permission: Permission,
     /// Within the whole set (combinations count, spec §4.3).
     pub risk: Risk,
+}
+
+/// Workflows added, changed or removed compared with the installed version (fc §3.9, §4.7;
+/// plan 8L Task 11): each list holds sorted workflow names, and `installed_unknown` is true when
+/// the installed manifest could not be read to compare against (fail closed).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowDiff {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changed: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<String>,
+    /// True when the installed manifest could not be read to compare workflows (fail closed:
+    /// holds auto-update and warns in the rendered plan).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub installed_unknown: bool,
+}
+
+impl WorkflowDiff {
+    pub fn is_empty(&self) -> bool {
+        self.added.is_empty()
+            && self.changed.is_empty()
+            && self.removed.is_empty()
+            && !self.installed_unknown
+    }
 }
 
 /// The manifest's licence, and its codec backends' own (plan 8H Task 27). `class` is the

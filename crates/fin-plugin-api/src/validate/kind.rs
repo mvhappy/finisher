@@ -1,4 +1,6 @@
-//! Identity, per-kind fields, runtimes and compatibility with the running host.
+//! Identity, per-kind fields, runtimes and compatibility with the running host. Without a host
+//! ([`super::check_manifest`]), the source's reserved scopes and the compatibility checks are
+//! skipped.
 
 use std::collections::BTreeSet;
 
@@ -8,18 +10,24 @@ use super::{Invalid, ValidateCtx};
 use crate::manifest::{Manifest, PluginKind, Runtime};
 use crate::provenance::{self, ScopeRefusal};
 
-pub(super) fn check(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
-    identity(m, ctx, out);
+pub(super) fn check(m: &Manifest, ctx: Option<&ValidateCtx>, out: &mut Vec<Invalid>) {
+    if let Some(ctx) = ctx {
+        source(m, ctx, out);
+    }
+    identity(m, out);
     match m.kind {
         PluginKind::Content => content_kind(m, out),
         PluginKind::Code => code_kind(m, out),
     }
     models(m, out);
     super::models::check(m, out);
-    compatibility(m, ctx, out);
+    if let Some(ctx) = ctx {
+        compatibility(m, ctx, out);
+    }
 }
 
-fn identity(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
+/// The id's scope and the kind, as the source admits them.
+fn source(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
     match provenance::scope_refusal(&m.id, ctx.source) {
         Some(ScopeRefusal::LocalScope) => out.push(Invalid::manifest(
             "/id",
@@ -61,6 +69,9 @@ fn identity(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
             "a local pack is content only; code needs developer mode (--plugin-dir)",
         ));
     }
+}
+
+fn identity(m: &Manifest, out: &mut Vec<Invalid>) {
     if !m.version.build.is_empty() {
         out.push(Invalid::manifest(
             "/version",

@@ -121,6 +121,27 @@ export type PluginNotEnabledBy = "server" | "managed" | "profile" | "projectFile
  */
 export type NetworkUnfilteredReason = "filterMissing" | "statusUnreadable";
 /**
+ * What a `mismatch` is about.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UiActionRefField".
+ */
+export type UiActionRefField = "connection" | "command" | "target";
+/**
+ * Why a reference is refused.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UiActionRefReason".
+ */
+export type UiActionRefReason = "missing" | "unknown" | "ended" | "mismatch";
+/**
+ * Why a token is refused.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UiConfirmationReason".
+ */
+export type UiConfirmationReason = "expired" | "unknown" | "mismatch";
+/**
  * Why a surface that exists is refused (`UI_SURFACE_UNKNOWN`).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -141,6 +162,13 @@ export type PendingFullWhat = "transactions" | "bytes" | "records" | "overlays";
  * via the `definition` "TransientTooLargeWhat".
  */
 export type TransientTooLargeWhat = "ops" | "bytes";
+/**
+ * Who a surface write comes from: a person, or an agent (a reveal it raised, a card on its result).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UiActionOrigin".
+ */
+export type UiActionOrigin = "person" | "agent";
 
 /**
  * Each code's details, by code (an untyped code's are any object).
@@ -246,6 +274,7 @@ export interface ErrorDetails {
   CUSTOMISE_KEY_UNKNOWN: CustomiseKeyUnknown;
   CUSTOMISE_LOCKED: CustomiseLocked;
   CUSTOMISE_NOT_PROJECT_SETTABLE: CustomiseNotProjectSettable;
+  CUSTOMISE_VALUE_TOO_LARGE: CustomiseValueTooLarge;
   DB_CORRUPT: DbCorrupt;
   DB_ERROR: DbError;
   DB_IN_USE: DbInUse;
@@ -766,7 +795,11 @@ export interface ErrorDetails {
   TUF_THRESHOLD: TufThreshold;
   TX_SET_ASIDE: TxSetAside;
   TX_TOO_LARGE: TxTooLarge;
+  UI_ACTION_REF_INVALID: UiActionRefInvalid;
   UI_AGENT_PARITY: UiAgentParity;
+  UI_CONFIRMATION_INVALID: UiConfirmationInvalid;
+  UI_CONFIRMATION_REQUIRED: UiConfirmationRequired;
+  UI_INPUT_INVALID: UiInputInvalid;
   UI_LABEL_MISSING: UiLabelMissing;
   UI_RATE_LIMITED: UiRateLimited;
   UI_SPACE_UNKNOWN: UiSpaceUnknown;
@@ -809,6 +842,10 @@ export interface ErrorDetails {
   };
   WORKER_PROTOCOL_MISMATCH: WorkerProtocolMismatch;
   WORKER_UNAVAILABLE: WorkerUnavailable;
+  WORKFLOW_CHANGED: WorkflowChanged;
+  WORKFLOW_NOT_ENABLED: WorkflowNotEnabled;
+  WORKFLOW_STEP_FAILED: WorkflowStepFailed;
+  WORKFLOW_UNKNOWN: WorkflowUnknown;
   WORKSPACE_FULL: WorkspaceFull;
 }
 /**
@@ -2437,6 +2474,19 @@ export interface CustomiseLocked {
  */
 export interface CustomiseNotProjectSettable {
   key: string;
+}
+/**
+ * `CUSTOMISE_VALUE_TOO_LARGE` (sub-project 9 Task 46): the value sent for the personal `key` is
+ * `size` bytes as JSON indented by two spaces, more than the `max` its key holds; nothing was
+ * written.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CustomiseValueTooLarge".
+ */
+export interface CustomiseValueTooLarge {
+  key: string;
+  max: number;
+  size: number;
 }
 /**
  * `DB_CORRUPT`: the database at `path` is damaged (`problem`) and nothing rebuilds it.
@@ -8729,6 +8779,22 @@ export interface TxTooLarge {
   txId: string;
 }
 /**
+ * `UI_ACTION_REF_INVALID` (fc §5.4, §5.14; 8K Task 10): a surface write with no action
+ * reference (`missing`), one the server never minted or no longer knows (`unknown`), one ended
+ * (a fifth render since, the surface withdrawn, the plugin disabled, updated or its grants
+ * changed, the connection closed, or minted on a history generation the branch has left, also
+ * when the store answers `HISTORY_REWOUND`: `ended`), or one minted for another connection, or
+ * for a panel a command or target its instance holds none for (`mismatch`, `field`). Nothing
+ * ran; re-render the surface.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UiActionRefInvalid".
+ */
+export interface UiActionRefInvalid {
+  field?: UiActionRefField | null;
+  reason: UiActionRefReason;
+}
+/**
  * `UI_AGENT_PARITY` (fc §5.1 U7; 8K Task 6, Decision 4): a surface, tool, menu entry, card,
  * panel or keybinding (`surface`: its id, or its pointer under `contributes.ui` when it has
  * none) reaches `command`, which writes and which an agent cannot call; `path` is the JSON
@@ -8745,6 +8811,86 @@ export interface UiAgentParity {
   plugin?: string | null;
   problems?: ManifestProblem[] | null;
   surface: string;
+}
+/**
+ * `UI_CONFIRMATION_INVALID` (fc §5.4; 8K Task 10): a `plugin.ui.confirm` whose token is unknown,
+ * past its 60 s, or bound to another action reference, instance, connection or principal.
+ * Nothing ran; act again for a new token.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UiConfirmationInvalid".
+ */
+export interface UiConfirmationInvalid {
+  reason: UiConfirmationReason;
+}
+/**
+ * `UI_CONFIRMATION_REQUIRED` (fc §5.4; 8K Task 10): a write a surface started (`plugin.ui.act`)
+ * that the host confirms with the person: a `writes: true` command from a surface of a plugin
+ * without the project's surfaces-edit record, or of an agent's origin (a reveal it raised, a
+ * card on a result its call produced) whatever the record says. The client draws the
+ * confirmation from these fields (the command's own `title` message key and the resolved
+ * `args`, never the button's label) and, on the person's yes, sends `plugin.ui.confirm` with
+ * `token` on the same connection; nothing ran.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UiConfirmationRequired".
+ */
+export interface UiConfirmationRequired {
+  /**
+   * The arguments the write would run with, resolved from the reference's record and the inputs.
+   */
+  args: unknown;
+  /**
+   * The command's name in its manifest.
+   */
+  command: string;
+  /**
+   * Who the write comes from, by the server's record.
+   */
+  origin: "person" | "agent";
+  /**
+   * The plugin that owns the command.
+   */
+  plugin: string;
+  /**
+   * The command's `title`, a message key of the plugin's catalogue.
+   */
+  title: string;
+  /**
+   * One-use, 60 s.
+   */
+  token: string;
+  /**
+   * Where it was started, for display only: `<kind>:<id, pointer or job>` (`pane:takes`,
+   * `statusItem:level`, `menus:/menus/0`, `card:<job id>`, `panel:<command>`).
+   */
+  via: string;
+}
+/**
+ * `UI_INPUT_INVALID` (fc §5.4; 8K Task 10): a surface write's gesture input `name` that its
+ * action does not declare, or whose value is outside the declared schema (`problems`, as the
+ * argument schema subset reports them, pointers into the command's arguments), or an id that
+ * does not resolve on the reference's branch. Nothing ran.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UiInputInvalid".
+ */
+export interface UiInputInvalid {
+  name: string;
+  problems: UiStateProblem[];
+}
+/**
+ * One way a state document (or a surface write's input, `UI_INPUT_INVALID`) misses its schema:
+ * where (an RFC 6901 pointer into the document, or the command's arguments), why (the schema
+ * subset's reason) and a message; never the value itself.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UiStateProblem".
+ */
+export interface UiStateProblem {
+  message: string;
+  path: string;
+  reason: string;
 }
 /**
  * `UI_LABEL_MISSING` (fc §5.16; 8K Task 6): a button, tool, handle or rail item without a
@@ -8765,14 +8911,16 @@ export interface UiLabelMissing {
 /**
  * `UI_RATE_LIMITED` (fc §6.4, §9; 8K Task 9): a plugin's `ui.state.set` passed 4 a second for one
  * surface, or its `ui.notify` and `ui.reveal` passed their shared budget (1 per 10 s, 6 a minute).
- * The call is dropped and counted; `retryAfterMs` says when one would be taken.
+ * The call is dropped and counted; `retryAfterMs` says when one would be taken. Also a surface
+ * write (`plugin.ui.act`, 8K Task 10) on a connection whose 32 confirmation tokens are all
+ * confirmed and still answering: nothing is reserved until one ends.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "UiRateLimited".
  */
 export interface UiRateLimited {
   /**
-   * The host call (`ui.state.set`, `ui.notify`, `ui.reveal`) or RPC (`plugin.ui.reveal`).
+   * The host call (`ui.state.set`, `ui.notify`, `ui.reveal`) or RPC (`plugin.ui.reveal`, `plugin.ui.act`).
    */
   method: string;
   /**
@@ -8816,18 +8964,6 @@ export interface UiStateInvalid {
    * The surface's id.
    */
   surface: string;
-}
-/**
- * One way a state document misses its schema: where (an RFC 6901 pointer into the document),
- * why (the schema subset's reason) and a message; never the value itself.
- *
- * This interface was referenced by `ErrorDetails`'s JSON-Schema
- * via the `definition` "UiStateProblem".
- */
-export interface UiStateProblem {
-  message: string;
-  path: string;
-  reason: string;
 }
 /**
  * `UI_SURFACE_UNKNOWN` (fc §5.4; 8K Task 8, the first to raise it): a request names a surface
@@ -9217,6 +9353,61 @@ export interface WorkerUnavailable {
   pool?: string | null;
   reason?: string | null;
   what?: string | null;
+}
+/**
+ * `WORKFLOW_CHANGED` (a status warning, fc §3.9, §9; plan 8L Task 11, Task 14): the enabled
+ * workflow `id` no longer matches its pinned content hash, so its triggers stopped firing until
+ * a person enables it again.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "WorkflowChanged".
+ */
+export interface WorkflowChanged {
+  /**
+   * Qualified workflow id whose content changed from its pin.
+   */
+  id: string;
+}
+/**
+ * `WORKFLOW_NOT_ENABLED` (fc §3.9, §9; plan 8L Task 11, Tasks 14–16): a workflow trigger is not
+ * enabled in the project, or cannot run because the enabler lost rights (`reason: enabler`) or
+ * read reach on the base (`reason: baseReach`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "WorkflowNotEnabled".
+ */
+export interface WorkflowNotEnabled {
+  reason?: string | null;
+}
+/**
+ * `WORKFLOW_STEP_FAILED` (fc §3.9, §9; plan 8L Task 11, Task 13): step `step` (0-based index)
+ * of a workflow failed with underlying error `code` (e.g. `APPROVAL_REQUIRED`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "WorkflowStepFailed".
+ */
+export interface WorkflowStepFailed {
+  /**
+   * Underlying error code returned by the step.
+   */
+  code: string;
+  /**
+   * 0-based index of the step that failed.
+   */
+  step: number;
+}
+/**
+ * `WORKFLOW_UNKNOWN` (fc §3.9, §9; plan 8L Task 11, Task 14): no installed, enabled pack defines
+ * the requested workflow.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "WorkflowUnknown".
+ */
+export interface WorkflowUnknown {
+  /**
+   * Qualified workflow id (`@publisher/name:<workflow>`), when given.
+   */
+  id?: string | null;
 }
 /**
  * `WORKSPACE_FULL`: the session's workspace would hold `used` bytes, past its `limit`.
@@ -10127,6 +10318,12 @@ export const CustomiseNotProjectSettableSchema = Schema.Struct({
   key: Schema.String,
 });
 export const customiseNotProjectSettableMatches: Same<typeof CustomiseNotProjectSettableSchema.Type, CustomiseNotProjectSettable> = true;
+export const CustomiseValueTooLargeSchema = Schema.Struct({
+  key: Schema.String,
+  max: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  size: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const customiseValueTooLargeMatches: Same<typeof CustomiseValueTooLargeSchema.Type, CustomiseValueTooLarge> = true;
 export const DbCorruptSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -13579,6 +13776,17 @@ export const TxTooLargeSchema = Schema.Struct({
   txId: Schema.String,
 });
 export const txTooLargeMatches: Same<typeof TxTooLargeSchema.Type, TxTooLarge> = true;
+export const UiActionOriginSchema = Schema.Literals(["person", "agent"]);
+export const uiActionOriginMatches: Same<typeof UiActionOriginSchema.Type, UiActionOrigin> = true;
+export const UiActionRefFieldSchema = Schema.Literals(["connection", "command", "target"]);
+export const uiActionRefFieldMatches: Same<typeof UiActionRefFieldSchema.Type, UiActionRefField> = true;
+export const UiActionRefReasonSchema = Schema.Literals(["missing", "unknown", "ended", "mismatch"]);
+export const uiActionRefReasonMatches: Same<typeof UiActionRefReasonSchema.Type, UiActionRefReason> = true;
+export const UiActionRefInvalidSchema = Schema.Struct({
+  field: Schema.optionalKey(Schema.NullOr(UiActionRefFieldSchema)),
+  reason: UiActionRefReasonSchema,
+});
+export const uiActionRefInvalidMatches: Same<typeof UiActionRefInvalidSchema.Type, UiActionRefInvalid> = true;
 export const UiAgentParitySchema = Schema.Struct({
   command: Schema.String,
   dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -13589,6 +13797,33 @@ export const UiAgentParitySchema = Schema.Struct({
   surface: Schema.String,
 });
 export const uiAgentParityMatches: Same<typeof UiAgentParitySchema.Type, UiAgentParity> = true;
+export const UiConfirmationReasonSchema = Schema.Literals(["expired", "unknown", "mismatch"]);
+export const uiConfirmationReasonMatches: Same<typeof UiConfirmationReasonSchema.Type, UiConfirmationReason> = true;
+export const UiConfirmationInvalidSchema = Schema.Struct({
+  reason: UiConfirmationReasonSchema,
+});
+export const uiConfirmationInvalidMatches: Same<typeof UiConfirmationInvalidSchema.Type, UiConfirmationInvalid> = true;
+export const UiConfirmationRequiredSchema = Schema.Struct({
+  args: Schema.Unknown,
+  command: Schema.String,
+  origin: UiActionOriginSchema,
+  plugin: Schema.String,
+  title: Schema.String,
+  token: Schema.String,
+  via: Schema.String,
+});
+export const uiConfirmationRequiredMatches: Same<typeof UiConfirmationRequiredSchema.Type, UiConfirmationRequired> = true;
+export const UiStateProblemSchema = Schema.Struct({
+  message: Schema.String,
+  path: Schema.String,
+  reason: Schema.String,
+});
+export const uiStateProblemMatches: Same<typeof UiStateProblemSchema.Type, UiStateProblem> = true;
+export const UiInputInvalidSchema = Schema.Struct({
+  name: Schema.String,
+  problems: Schema.mutable(Schema.Array(UiStateProblemSchema)),
+});
+export const uiInputInvalidMatches: Same<typeof UiInputInvalidSchema.Type, UiInputInvalid> = true;
 export const UiLabelMissingSchema = Schema.Struct({
   dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
   errors: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
@@ -13613,12 +13848,6 @@ export const UiSpaceUnknownSchema = Schema.Struct({
   space: Schema.String,
 });
 export const uiSpaceUnknownMatches: Same<typeof UiSpaceUnknownSchema.Type, UiSpaceUnknown> = true;
-export const UiStateProblemSchema = Schema.Struct({
-  message: Schema.String,
-  path: Schema.String,
-  reason: Schema.String,
-});
-export const uiStateProblemMatches: Same<typeof UiStateProblemSchema.Type, UiStateProblem> = true;
 export const UiStateInvalidSchema = Schema.Struct({
   plugin: Schema.String,
   problems: Schema.mutable(Schema.Array(UiStateProblemSchema)),
@@ -13837,6 +14066,23 @@ export const WorkerUnavailableSchema = Schema.Struct({
   what: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const workerUnavailableMatches: Same<typeof WorkerUnavailableSchema.Type, WorkerUnavailable> = true;
+export const WorkflowChangedSchema = Schema.Struct({
+  id: Schema.String,
+});
+export const workflowChangedMatches: Same<typeof WorkflowChangedSchema.Type, WorkflowChanged> = true;
+export const WorkflowNotEnabledSchema = Schema.Struct({
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const workflowNotEnabledMatches: Same<typeof WorkflowNotEnabledSchema.Type, WorkflowNotEnabled> = true;
+export const WorkflowStepFailedSchema = Schema.Struct({
+  code: Schema.String,
+  step: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const workflowStepFailedMatches: Same<typeof WorkflowStepFailedSchema.Type, WorkflowStepFailed> = true;
+export const WorkflowUnknownSchema = Schema.Struct({
+  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const workflowUnknownMatches: Same<typeof WorkflowUnknownSchema.Type, WorkflowUnknown> = true;
 export const WorkspaceFullSchema = Schema.Struct({
   limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   used: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
@@ -13927,6 +14173,7 @@ export const ERROR_DETAILS_SCHEMA = {
   CUSTOMISE_KEY_UNKNOWN: CustomiseKeyUnknownSchema,
   CUSTOMISE_LOCKED: CustomiseLockedSchema,
   CUSTOMISE_NOT_PROJECT_SETTABLE: CustomiseNotProjectSettableSchema,
+  CUSTOMISE_VALUE_TOO_LARGE: CustomiseValueTooLargeSchema,
   DB_CORRUPT: DbCorruptSchema,
   DB_ERROR: DbErrorSchema,
   DB_IN_USE: DbInUseSchema,
@@ -14252,7 +14499,11 @@ export const ERROR_DETAILS_SCHEMA = {
   TUF_THRESHOLD: TufThresholdSchema,
   TX_SET_ASIDE: TxSetAsideSchema,
   TX_TOO_LARGE: TxTooLargeSchema,
+  UI_ACTION_REF_INVALID: UiActionRefInvalidSchema,
   UI_AGENT_PARITY: UiAgentParitySchema,
+  UI_CONFIRMATION_INVALID: UiConfirmationInvalidSchema,
+  UI_CONFIRMATION_REQUIRED: UiConfirmationRequiredSchema,
+  UI_INPUT_INVALID: UiInputInvalidSchema,
   UI_LABEL_MISSING: UiLabelMissingSchema,
   UI_RATE_LIMITED: UiRateLimitedSchema,
   UI_SPACE_UNKNOWN: UiSpaceUnknownSchema,
@@ -14274,5 +14525,9 @@ export const ERROR_DETAILS_SCHEMA = {
   WORKER_OOM: WorkerOomSchema,
   WORKER_PROTOCOL_MISMATCH: WorkerProtocolMismatchSchema,
   WORKER_UNAVAILABLE: WorkerUnavailableSchema,
+  WORKFLOW_CHANGED: WorkflowChangedSchema,
+  WORKFLOW_NOT_ENABLED: WorkflowNotEnabledSchema,
+  WORKFLOW_STEP_FAILED: WorkflowStepFailedSchema,
+  WORKFLOW_UNKNOWN: WorkflowUnknownSchema,
   WORKSPACE_FULL: WorkspaceFullSchema,
 } as const;

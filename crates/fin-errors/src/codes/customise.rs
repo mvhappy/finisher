@@ -23,6 +23,8 @@ pub const CODES: &[Entry] = &[
     Entry::typed::<CustomiseKeyUnknown>(F, Validation),
     Entry::typed::<CustomiseLocked>(F, Denied),
     Entry::typed::<CustomiseNotProjectSettable>(F, Validation),
+    // A personal key's value over its cap (sub-project 9 Task 46, plan decision P6).
+    Entry::typed::<CustomiseValueTooLarge>(F, Validation),
     Entry::typed::<ProfileUnknown>(F, Validation),
     // Status warnings (fc §4.7, §4.2), the class of the other status warnings: an active profile
     // whose content left its pin, guarded values edited outside `customise.set`.
@@ -131,6 +133,21 @@ pub struct CustomiseNotProjectSettable {
 
 impl Details for CustomiseNotProjectSettable {
     const CODE: &'static str = "CUSTOMISE_NOT_PROJECT_SETTABLE";
+}
+
+/// `CUSTOMISE_VALUE_TOO_LARGE` (sub-project 9 Task 46): the value sent for the personal `key` is
+/// `size` bytes as JSON indented by two spaces, more than the `max` its key holds; nothing was
+/// written.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct CustomiseValueTooLarge {
+    pub key: String,
+    pub max: u64,
+    pub size: u64,
+}
+
+impl Details for CustomiseValueTooLarge {
+    const CODE: &'static str = "CUSTOMISE_VALUE_TOO_LARGE";
 }
 
 /// `PROFILE_UNKNOWN` (fc §4.7): no installed pack or `@local` pack defines the profile `id`.

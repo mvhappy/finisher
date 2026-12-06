@@ -2,7 +2,7 @@
 //! the launched program as one file each, only where its Codex looks for them
 //! (`codex_install`), and the manifest only as `packageManifest`, the program's own package's.
 
-use super::install_tests::{input, refusal, standalone};
+use super::install_tests::{input, refusal, root, standalone};
 use super::*;
 use std::path::Path;
 
@@ -14,6 +14,7 @@ fn standalone_host(home: &Path) -> PathBuf {
     )
 }
 
+#[cfg(unix)] // a macOS or Linux policy's device rules (`/dev/null`) are not absolute on Windows
 /// The standalone release's package manifest (#831): with it the release is a package.
 fn standalone_manifest(home: &Path) -> PathBuf {
     under(
@@ -22,11 +23,12 @@ fn standalone_manifest(home: &Path) -> PathBuf {
     )
 }
 
+#[cfg(unix)] // a macOS or Linux policy's device rules (`/dev/null`) are not absolute on Windows
 #[test]
 fn the_standalone_codex_host_is_granted_as_one_file_beside_the_program() {
     // A session on another `CODEX_HOME` with Codex's standalone install in `~/.codex` (#831): the
     // host Codex starts is the second file of the hole, `~/.codex` itself stays denied.
-    let root = PathBuf::from("/r");
+    let root = root();
     let home = root.join("home");
     let (bin, host) = (standalone(&home), standalone_host(&home));
     let manifest = standalone_manifest(&home);
@@ -56,7 +58,7 @@ fn the_standalone_codex_host_is_granted_as_one_file_beside_the_program() {
 
 #[test]
 fn only_the_named_helper_is_a_hole_and_only_codexs_host() {
-    let root = PathBuf::from("/r");
+    let root = root();
     let home = root.join("home");
     let (bin, host) = (standalone(&home), standalone_host(&home));
     let auth = under(&home, ".codex/auth.json");
@@ -101,11 +103,12 @@ fn only_the_named_helper_is_a_hole_and_only_codexs_host() {
     }
 }
 
+#[cfg(unix)] // a macOS or Linux policy's device rules (`/dev/null`) are not absolute on Windows
 #[test]
 fn the_helper_is_a_hole_only_where_the_launched_codex_looks_for_it() {
     // Codex review of 2e9457965: an unrelated program (`/bin/cat`) with a host-named file of the
     // Codex home, or a host of another install, is no hole; `auth.json` stays denied.
-    let root = PathBuf::from("/r");
+    let root = root();
     let home = root.join("home");
     let (bin, host) = (standalone(&home), standalone_host(&home));
     let other = under(
@@ -173,6 +176,7 @@ fn the_helper_is_a_hole_only_where_the_launched_codex_looks_for_it() {
     }
 }
 
+#[cfg(unix)] // a macOS or Linux policy's device rules (`/dev/null`) are not absolute on Windows
 /// A session on another Codex home launching `bin` with `helper` (and its manifest `m`).
 fn with_helper(root: &Path, bin: &Path, helper: &Path, m: Option<&PathBuf>) -> AgentInput {
     let mut i = input(root);
@@ -184,12 +188,13 @@ fn with_helper(root: &Path, bin: &Path, helper: &Path, m: Option<&PathBuf>) -> A
     i
 }
 
+#[cfg(unix)] // a macOS or Linux policy's device rules (`/dev/null`) are not absolute on Windows
 #[test]
 fn an_unrelated_program_in_a_codex_layout_gets_its_own_file_only() {
     // Codex review of fb9170507: any executable in the denied home shaped like a release
     // (`bin/<tool>`), launched as `program`, is granted its own file; never a file of another
     // name beside it as its host or manifest.
-    let root = PathBuf::from("/r");
+    let root = root();
     let home = root.join("home");
     let rel = under(
         &home,
@@ -236,12 +241,13 @@ fn an_unrelated_program_in_a_codex_layout_gets_its_own_file_only() {
     }
 }
 
+#[cfg(unix)] // a macOS or Linux policy's device rules (`/dev/null`) are not absolute on Windows
 #[test]
 fn the_launched_codexs_package_manifest_is_a_hole_and_no_other_file() {
     // Codex review of 2e9457965: Codex's resolver tests `<package>/codex-package.json` to find its
     // package, and so the host in `codex-resources`; inside the denied `~/.codex` that one file is
     // granted with the program, nothing beside it.
-    let root = PathBuf::from("/r");
+    let root = root();
     let home = root.join("home");
     let (bin, host) = (standalone(&home), standalone_host(&home));
     let release = under(
@@ -310,12 +316,13 @@ fn the_launched_codexs_package_manifest_is_a_hole_and_no_other_file() {
     }
 }
 
+#[cfg(unix)] // a macOS or Linux policy's device rules (`/dev/null`) are not absolute on Windows
 #[test]
 fn a_manifest_outside_the_home_is_one_file_read_and_never_in_another_denied_path() {
     // Codex review of fb9170507: the manifest is granted only as `packageManifest`, the launched
     // program's own; outside the denied home that one file is read (not a hole), inside another
     // denied path (`~/.ssh`) refused.
-    let root = PathBuf::from("/r");
+    let root = root();
     let home = root.join("home");
     let bin = root.join("opt/codex/bin/codex");
     let manifest = root.join("opt/codex/codex-package.json");
