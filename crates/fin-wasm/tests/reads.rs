@@ -211,6 +211,7 @@ impl Mirror {
     /// read. Returns what was taken.
     fn follow(&mut self, s: &mut Session) -> Changes {
         let changes = s.take_changes();
+        let mut carried = None;
         if changes.all {
             self.entities.clear();
             self.load(&s.entities());
@@ -236,12 +237,17 @@ impl Mirror {
             // Every read carries the project's own part; a store takes it when the take says so.
             let held = self.project.take();
             self.load(&s.entities_by_ids(&changes.changed));
+            carried = Some(self.project.clone());
             if !changes.project {
                 self.project = held;
             }
         }
         let all = serde_json::to_value(s.entities()).unwrap();
         assert_eq!(self.project, all["project"], "the project's own part");
+        // Taken or not, the part a read by ids carried is the current one.
+        if let Some(carried) = carried {
+            assert_eq!(carried, all["project"], "the part a read by ids carried");
+        }
         let want = all["entities"].as_array().unwrap();
         let want: BTreeMap<_, _> = want.iter().map(|e| (key(e), e.clone())).collect();
         assert_eq!(self.entities, want, "after {changes:?}");
