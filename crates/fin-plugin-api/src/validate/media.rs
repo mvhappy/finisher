@@ -20,8 +20,8 @@ use std::collections::BTreeSet;
 
 use fin_core::model::kind_name_strict;
 
-use super::{Invalid, PackageFiles, ValidateCtx};
-use crate::contribution::{ContributionKind, consumable};
+use super::{Host, Invalid, PackageFiles};
+use crate::contribution::ContributionKind;
 use crate::effect_kinds::{reserved_by, transition_reserved_by};
 use crate::manifest::Manifest;
 use crate::manifest::media::{PassSize, ShaderEntry, qualified_kind};
@@ -30,25 +30,24 @@ use crate::stage_abi::{FileRead, STAGE_ABI, StageProblem, StageRole, check_entry
 /// The most asset inputs a shader entry declares (pl §10.4 point 3).
 pub const MAX_ASSET_INPUTS: usize = 4;
 
-pub(super) fn check(
-    m: &Manifest,
-    files: &dyn PackageFiles,
-    ctx: &ValidateCtx,
-    out: &mut Vec<Invalid>,
-) {
-    let eaten = consumable(&ctx.features);
+/// Without a host ([`super::check_manifest`]) the manifest's own fields only: no stage ABI check
+/// (it reads the WGSL and textures) and no LUT file.
+pub(super) fn check(m: &Manifest, host: Option<Host>, out: &mut Vec<Invalid>) {
+    let eaten = super::eaten(host);
     let mut kinds = BTreeSet::new();
     for (key, i, e) in m.contributes.media.shaders() {
         if eaten.contains(&key) {
             let before = out.len();
             shader(m, key, i, e, &mut kinds, out);
-            if out.len() == before {
-                stage(m, files, key, i, e, out);
+            if let Some(h) = host
+                && out.len() == before
+            {
+                stage(m, h.files, key, i, e, out);
             }
         }
     }
     if eaten.contains(&ContributionKind::Luts) {
-        luts(m, files, ctx, out);
+        luts(m, host, out);
     }
 }
 
@@ -285,7 +284,7 @@ fn inputs(at: &str, e: &dyn ShaderEntry, out: &mut Vec<Invalid>) {
     }
 }
 
-fn luts(m: &Manifest, files: &dyn PackageFiles, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
+fn luts(m: &Manifest, host: Option<Host>, out: &mut Vec<Invalid>) {
     let mut names = BTreeSet::new();
     for (i, l) in m.contributes.media.luts.iter().flatten().enumerate() {
         let at = format!("/contributes/luts/{i}");
@@ -308,6 +307,9 @@ fn luts(m: &Manifest, files: &dyn PackageFiles, ctx: &ValidateCtx, out: &mut Vec
                 .with("name", l.name.clone()),
             );
         }
+        let Some(Host { files, ctx }) = host else {
+            continue;
+        };
         let bytes = match read(files, &l.file) {
             FileRead::Missing => continue,
             FileRead::Unreadable => {

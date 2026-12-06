@@ -223,4 +223,16 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<crate::manifest::ui::Editor>();
     g.subschema_for::<crate::manifest::ui::Card>();
     g.subschema_for::<crate::manifest::ui::Panel>();
+    // 8L Task 11–12: workflows contribution, closed expression form, and command outputs.
+    g.subschema_for::<crate::workflow::OutputIdKind>();
+    g.subschema_for::<crate::manifest::CommandOutput>();
+    g.subschema_for::<crate::workflow::expr::WorkflowExprOp>();
+    g.subschema_for::<crate::workflow::expr::WorkflowExpr>();
+    g.subschema_for::<crate::workflow::expr::WorkflowExprProblem>();
+    g.subschema_for::<crate::manifest::WorkflowFailPolicy>();
+    g.subschema_for::<crate::manifest::WorkflowStepOn>();
+    g.subschema_for::<crate::manifest::WorkflowStep>();
+    g.subschema_for::<crate::manifest::WorkflowTriggerBase>();
+    g.subschema_for::<crate::manifest::WorkflowTrigger>();
+    g.subschema_for::<crate::manifest::WorkflowContribution>();
 }

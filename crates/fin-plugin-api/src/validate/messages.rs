@@ -73,6 +73,13 @@ fn referenced_keys(m: &Manifest) -> Vec<(String, String)> {
             v.push((format!("{base}/args{at}"), key));
         }
     }
+    for (i, w) in m.contributes.workflows.iter().flatten().enumerate() {
+        let base = format!("/contributes/workflows/{i}");
+        v.push((format!("{base}/title"), w.title.clone()));
+        for (at, key) in w.params.descriptions() {
+            v.push((format!("{base}/params{at}"), key));
+        }
+    }
     for (i, a) in m.contributes.analyzers.iter().enumerate() {
         for (at, key) in a.params.descriptions() {
             v.push((format!("/contributes/analyzers/{i}/params{at}"), key));

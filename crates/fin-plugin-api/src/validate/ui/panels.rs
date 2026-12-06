@@ -32,7 +32,8 @@ use crate::manifest::{Manifest, PluginKind};
 
 const UI: &str = "/contributes/ui";
 
-pub(super) fn check(m: &Manifest, files: &dyn PackageFiles, out: &mut Vec<Invalid>) {
+/// Without the package's files, an entry's presence is not checked.
+pub(super) fn check(m: &Manifest, files: Option<&dyn PackageFiles>, out: &mut Vec<Invalid>) {
     let Some(ui) = &m.contributes.ui else { return };
     let editors = ui.editors.as_deref().unwrap_or_default();
     for (i, p) in ui.panels.iter().flatten().enumerate() {
@@ -164,7 +165,7 @@ fn editor_target(m: &Manifest, t: &str, at: &str, out: &mut Vec<Invalid>) -> boo
     false
 }
 
-fn entry(e: &str, files: &dyn PackageFiles, at: &str, out: &mut Vec<Invalid>) {
+fn entry(e: &str, files: Option<&dyn PackageFiles>, at: &str, out: &mut Vec<Invalid>) {
     let relative = !e.starts_with('/')
         && !e.contains(':')
         && !e.contains('\\')
@@ -174,7 +175,7 @@ fn entry(e: &str, files: &dyn PackageFiles, at: &str, out: &mut Vec<Invalid>) {
     let reserved = format!("/{e}")
         .to_ascii_lowercase()
         .starts_with(crate::panel::HOST_RESERVED_PREFIX);
-    if reserved || !(relative && e.ends_with(".html") && files.exists(e)) {
+    if reserved || !(relative && e.ends_with(".html") && files.is_none_or(|f| f.exists(e))) {
         out.push(
             Invalid::manifest(
                 at,

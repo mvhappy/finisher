@@ -220,7 +220,7 @@ fn ui_surfaces_cards_is_its_own_kind() {
 #[test]
 fn every_ui_kind_is_preview() {
     // Owner decision 2026-11-28 (fc §14.0 Q6): every `ui.*` kind is preview; the rest stable.
-    assert_eq!(ContributionKind::ALL.len(), 45);
+    assert_eq!(ContributionKind::ALL.len(), 46);
     for kind in ContributionKind::ALL {
         let want = if kind.key().starts_with("ui.") {
             Stability::Preview

@@ -47,7 +47,7 @@ mod windows;
 /// Test hooks: [`open_for_read`] acts as in an AppContainer refused the root, and a callback
 /// runs between its two opens of the file (#870).
 #[cfg(all(windows, feature = "test-hooks"))]
-pub use windows::leaf::{between_leaf_opens, pretend_contained};
+pub use windows::leaf::{between_leaf_opens, deny_dos_final_path, nt_placed, pretend_contained};
 
 #[cfg(target_os = "linux")]
 use linux as os;

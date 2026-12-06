@@ -23960,6 +23960,68 @@
       },
       "type": "object"
     },
+    "WorkflowChanged": {
+      "additionalProperties": false,
+      "description": "`WORKFLOW_CHANGED` (a status warning, fc §3.9, §9; plan 8L Task 11, Task 14): the enabled\nworkflow `id` no longer matches its pinned content hash, so its triggers stopped firing until\na person enables it again.",
+      "properties": {
+        "id": {
+          "description": "Qualified workflow id whose content changed from its pin.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "WorkflowNotEnabled": {
+      "additionalProperties": false,
+      "description": "`WORKFLOW_NOT_ENABLED` (fc §3.9, §9; plan 8L Task 11, Tasks 14–16): a workflow trigger is not\nenabled in the project, or cannot run because the enabler lost rights (`reason: enabler`) or\nread reach on the base (`reason: baseReach`).",
+      "properties": {
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "WorkflowStepFailed": {
+      "additionalProperties": false,
+      "description": "`WORKFLOW_STEP_FAILED` (fc §3.9, §9; plan 8L Task 11, Task 13): step `step` (0-based index)\nof a workflow failed with underlying error `code` (e.g. `APPROVAL_REQUIRED`).",
+      "properties": {
+        "code": {
+          "description": "Underlying error code returned by the step.",
+          "type": "string"
+        },
+        "step": {
+          "description": "0-based index of the step that failed.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "step",
+        "code"
+      ],
+      "type": "object"
+    },
+    "WorkflowUnknown": {
+      "additionalProperties": false,
+      "description": "`WORKFLOW_UNKNOWN` (fc §3.9, §9; plan 8L Task 11, Task 14): no installed, enabled pack defines\nthe requested workflow.",
+      "properties": {
+        "id": {
+          "description": "Qualified workflow id (`@publisher/name:<workflow>`), when given.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "WorkspaceFull": {
       "additionalProperties": false,
       "description": "`WORKSPACE_FULL`: the session's workspace would hold `used` bytes, past its `limit`.",
@@ -28156,6 +28218,38 @@
         "$ref": "#/$defs/WorkerUnavailable"
       },
       "feature": "jobs"
+    },
+    {
+      "class": "unavailable",
+      "code": "WORKFLOW_CHANGED",
+      "details": {
+        "$ref": "#/$defs/WorkflowChanged"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "unavailable",
+      "code": "WORKFLOW_NOT_ENABLED",
+      "details": {
+        "$ref": "#/$defs/WorkflowNotEnabled"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "conflict",
+      "code": "WORKFLOW_STEP_FAILED",
+      "details": {
+        "$ref": "#/$defs/WorkflowStepFailed"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "WORKFLOW_UNKNOWN",
+      "details": {
+        "$ref": "#/$defs/WorkflowUnknown"
+      },
+      "feature": "plugins"
     },
     {
       "class": "conflict",

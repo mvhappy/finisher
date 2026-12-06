@@ -66,6 +66,15 @@ function diffLines(plan: InstallPlan): string[] {
   for (const w of widened) out.push(`  ~ widens ${permissionText(w.from)}  →  ${permissionText(w.to)}`);
   for (const p of removed) out.push(`  - drops ${permissionText(p)}`);
   if (riskUp) out.push("  The overall risk goes up.");
+  const wf = plan.workflowDiff;
+  if (wf !== undefined) {
+    if (wf.installedUnknown === true) {
+      out.push("  ? workflows unknown (could not read the installed manifest to compare)");
+    }
+    for (const name of wf.added ?? []) out.push(`  + adds workflow ${safe(name)}`);
+    for (const name of wf.changed ?? []) out.push(`  ~ changes workflow ${safe(name)}`);
+    for (const name of wf.removed ?? []) out.push(`  - removes workflow ${safe(name)}`);
+  }
   return out;
 }
 
