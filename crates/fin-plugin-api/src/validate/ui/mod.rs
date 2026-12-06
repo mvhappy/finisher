@@ -31,30 +31,26 @@ mod tree;
 
 use std::collections::BTreeSet;
 
-use super::{Invalid, PackageFiles, ValidateCtx};
-use crate::contribution::{ContributionKind, Stability, consumable};
+use super::{Host, Invalid};
+use crate::contribution::{ContributionKind, Stability};
 use crate::manifest::{Manifest, ui};
 
-pub(super) fn check(
-    m: &Manifest,
-    files: &dyn PackageFiles,
-    ctx: &ValidateCtx,
-    out: &mut Vec<Invalid>,
-) {
+/// Without a host ([`super::check_manifest`]): no font-family, panel-file or source check.
+pub(super) fn check(m: &Manifest, host: Option<Host>, out: &mut Vec<Invalid>) {
     surfaces::check(m, out);
-    themes::check(m, files, ctx, out);
+    themes::check(m, host, out);
     layouts::check(m, out);
-    let mut seen_chords = keys::check(m, ctx, out);
+    let mut seen_chords = keys::check(m, host.map(|h| h.ctx.source), out);
     gestures::check(m, &mut seen_chords, out);
     overlays::check(m, out);
-    panels::check(m, files, out);
+    panels::check(m, host.map(|h| h.files), out);
     parity::check(m, out);
-    preview(m, ctx, out);
+    preview(m, host, out);
 }
 
 /// The `preview` key against the preview kinds contributed (module docs).
-fn preview(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
-    let eaten = consumable(&ctx.features);
+fn preview(m: &Manifest, host: Option<Host>, out: &mut Vec<Invalid>) {
+    let eaten = super::eaten(host);
     let contributed: BTreeSet<ContributionKind> = m
         .contributes
         .kinds()

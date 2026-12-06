@@ -25,6 +25,8 @@ mod plan;
 mod plan_agent_access;
 #[path = "plan_agent_content.rs"]
 mod plan_agent_content;
+#[path = "plan_workflows.rs"]
+mod plan_workflows;
 #[path = "registry.rs"]
 mod registry;
 #[path = "search_node.rs"]
