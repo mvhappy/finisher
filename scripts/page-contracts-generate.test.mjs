@@ -232,6 +232,16 @@ test("a member with a decoding default is refused: its type would say a null no 
   assert.throws(() => typeOf(schema, "fixture.rpc payload", { sent: true }), { message: "PAGE_TYPE_UNSUPPORTED a member with a decoding default at fixture.rpc payload.a" });
 });
 
+test("an Option read from a key that may be missing is no decoding default: it is written by the key's own type, as the wire carries it", () => {
+  const sent = { sent: true };
+  const key = S.Struct({ a: S.OptionFromOptionalKey(S.String) });
+  assert.equal(typeOf(key), lines("{", "  readonly a?: string;", "}"));
+  assert.equal(typeOf(key, "x", sent), lines("{", "  readonly a?: string;", "}"));
+  const member = S.Struct({ a: S.OptionFromOptional(S.String) });
+  assert.equal(typeOf(member), lines("{", "  readonly a?: string | null;", "}"));
+  assert.equal(typeOf(member, "x", sent), lines("{", "  readonly a?: string | undefined;", "}"));
+});
+
 test("a redacted value is refused: a secret gets no page type", () => {
   refused(S.Struct({ token: S.Redacted(S.String) }), "a redacted value (Redacted) at fixture.rpc payload.token");
 });

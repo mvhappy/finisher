@@ -39,6 +39,11 @@
 // PAGE_TYPE_UNSUPPORTED <what> at <where>. Two things that have a form are refused too: a member
 // with a decoding default, whose encoded side says a `null` no value sent holds (the contract has
 // none), and a redacted value, since a secret gets no page type by default.
+// A default has no mark of its own in the tree (its link is a transformation like any other), so
+// it is known by what it does: the member may be left out on the wire and is always there as
+// decoded. An `Option` read from such a key (`OptionFromOptionalKey`, `OptionFromOptional`) does
+// the same and is no default: its decoded side declares itself an `Option`, and it is written by
+// the key's own type.
 import { Schema, SchemaTransformation } from "effect";
 import { KEPT_TYPED } from "../../src/kept.ts";
 
@@ -57,6 +62,9 @@ const NUMBER_TO_JSON = Schema.toCodecJson(Schema.Number).ast.encoding.at(-1).tra
 const UNCHANGED = SchemaTransformation.passthrough();
 /** How a redacted value's declaration names itself. */
 const REDACTED = "effect/schema/Redacted";
+/** How an `Option` declares itself: the decoded side of `OptionFromOptionalKey` and `OptionFromOptional`. */
+const OPTION = "effect/schema/Option";
+const isOption = (ast) => ast._tag === "Declaration" && ast.annotations?.representation?.id === OPTION;
 /** Whether `ast` is the codec's "any JSON value", where it sends what it is given. */
 const isJson = (ast) => ast._tag === "Declaration" && ast.annotations?.representation?.id === "effect/schema/Json";
 
@@ -103,8 +111,8 @@ function objects(ast, where, options) {
     if (typeof name === "symbol") refuse("a member named by a symbol", where);
     const key = IDENTIFIER.test(String(name)) ? String(name) : JSON.stringify(String(name));
     const leftOut = optional(type, options);
-    // Required as decoded and optional on the wire: only a default fills it in.
-    if (!options.kept && leftOut && type.context?.isOptional !== true) refuse("a member with a decoding default", `${where}.${String(name)}`);
+    // Required as decoded and optional on the wire: an `Option` is none for the missing key, and anything else a default filled in.
+    if (!options.kept && leftOut && type.context?.isOptional !== true && !isOption(type)) refuse("a member with a decoding default", `${where}.${String(name)}`);
     const required = options.sent && !options.kept && !leftOut;
     return `  readonly ${key}${leftOut ? "?" : ""}: ${nest(emit(type, `${where}.${String(name)}`, options, options.kept || (options.sent && leftOut), false, required))};`;
   });

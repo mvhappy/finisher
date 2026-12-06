@@ -22,7 +22,7 @@ import { strictStruct } from "../packages/contracts/src/strict.ts";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 // effect is the contracts' dependency, not the root's: the same module the generator and the server load.
 const contracts = createRequire(join(ROOT, "packages/contracts/package.json"));
-const { Exit, Schema: S } = contracts("effect");
+const { Exit, Option, Schema: S } = contracts("effect");
 const { Rpc, RpcSerialization } = contracts("effect/rpc");
 
 /** The transport's codec for `schema`. */
@@ -88,6 +88,11 @@ const RECEIVED = [
   { name: "a record value that is undefined", schema: S.Record(S.String, S.UndefinedOr(S.String)), value: { k: undefined, j: "x" }, carries: '{"k":null,"j":"x"}' },
   { name: "a class with an optional field set to undefined", schema: Point, value: new Point({ x: 1, y: undefined }), carries: '{"x":1,"y":null}' },
   { name: "a renamed optional key set to undefined", schema: S.Struct({ at: S.optional(S.String) }).pipe(S.encodeKeys({ at: "seenAt" })), value: { at: undefined }, carries: '{"seenAt":null}' },
+  // An Option read from a key that may be missing: none is the key left out, some is the value itself.
+  { name: "an Option from an optional key that is none", schema: S.Struct({ a: S.OptionFromOptionalKey(S.String) }), value: { a: Option.none() }, carries: "{}" },
+  { name: "an Option from an optional key that is some", schema: S.Struct({ a: S.OptionFromOptionalKey(S.String) }), value: { a: Option.some("x") }, carries: '{"a":"x"}' },
+  { name: "an Option from an optional member that is none", schema: S.Struct({ a: S.OptionFromOptional(S.String) }), value: { a: Option.none() }, carries: "{}" },
+  { name: "an Option from an optional member that is some", schema: S.Struct({ a: S.OptionFromOptional(S.String) }), value: { a: Option.some("x") }, carries: '{"a":"x"}' },
   { name: "an answer of nothing (void)", schema: S.Void, value: undefined, carries: "null" },
   { name: "a bigint", schema: S.Struct({ n: S.BigInt }), value: { n: 12n }, carries: '{"n":"12"}' },
   { name: "a bigint literal and a unique symbol", schema: S.Struct({ one: S.Literal(1n), mark: S.UniqueSymbol(Symbol.for("a")) }), value: { one: 1n, mark: Symbol.for("a") }, carries: '{"one":"1","mark":"Symbol(a)"}' },
@@ -126,6 +131,8 @@ const SENT = [
   // A struct that refuses other keys reads any value unchanged: no codec rule runs inside it, and JSON leaves the undefined member out.
   { name: "a strict struct's optional member the page sets to undefined", schema: strictStruct({ a: S.optional(S.String), b: S.String }), value: { a: undefined, b: "x" }, line: '{"b":"x"}', read: { b: "x" } },
   { name: "a required member that takes anything is sent as any JSON, null too", schema: S.Struct({ a: S.Unknown, b: S.Unknown }), value: { a: null, b: { c: [1] } }, line: '{"a":null,"b":{"c":[1]}}', read: { a: null, b: { c: [1] } } },
+  { name: "an Option from an optional key is sent as the value itself", schema: S.Struct({ a: S.OptionFromOptionalKey(S.String) }), value: { a: "x" }, line: '{"a":"x"}', read: { a: Option.some("x") } },
+  { name: "an Option from an optional member the page sets to undefined is none", schema: S.Struct({ a: S.OptionFromOptional(S.String) }), value: { a: undefined }, line: "{}", read: { a: Option.none() } },
   { name: "a bigint is sent as its digits", schema: S.Struct({ n: S.BigInt }), value: { n: "12" }, line: '{"n":"12"}', read: { n: 12n } },
 ].map((row) => typed(row, "fixture.rpc payload", { sent: true }));
 
