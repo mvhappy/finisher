@@ -105,7 +105,61 @@ export const CustomiseNamesSuccess = Schema.Struct({
   shorts: Schema.optionalKey(Schema.Array(CustomiseShortName)),
 });
 
-/** `customise.set`: `value` is what the key takes; `null` removes the key from the layer. */
+// The one measure of an inline value's size (`inlineValueBytes`): the server's check and the page's
+// both call it. It lives in a module that imports nothing, which the page can load; this one cannot
+// be the page's (`effect`).
+export { inlineValueBytes } from "./inline-value.ts";
+
+/**
+ * `customise.set`: `value` is what the key takes; `null` removes the key from the layer.
+ *
+ * **A personal key** (a row of `KERNEL_KEYS` with `personal`, whose `type` is `inline`) is set at
+ * the `user` layer only, and a person's own device sets it without `settings.admin`. Its value is
+ * kept as sent, within the row's bounds:
+ * - a `document` is a JSON object at the top, nested at most `type.maxDepth` levels (a scalar is
+ *   0, `{}` is 1, arrays count), holding finite numbers and no lone surrogate; anything else is
+ *   `INVALID_REQUEST {field: value, reason: invalidValue}`. Its size, `inlineValueBytes(value)`,
+ *   is at most the row's `type.maxBytes`; over it the answer is `CUSTOMISE_VALUE_TOO_LARGE {key,
+ *   max, size}`, with `size` by that same measure;
+ * - a `languageTag` is a well-formed BCP 47 tag that begins with a language (`pt-BR`,
+ *   `sr-Latn-RS`), at most `type.maxBytes` bytes itself (64); anything else, an over-long tag
+ *   included, is `INVALID_REQUEST {field: value, reason: invalidValue}`.
+ *
+ * The server reads nothing else into the value, so **a client treats what it reads back as
+ * untrusted**. The `user` layer is one document a server: every paired device writes these keys
+ * and every device reads them, so a value read may be another device's, written by another
+ * version of the client. A write replaces the whole value (the last one wins, nothing merges), no
+ * event announces it, and a server's managed settings may lock the key (`CUSTOMISE_LOCKED`).
+ *
+ * Setting a personal key to the value the layer already holds (the same JSON text, key order
+ * included) writes nothing and is not audited, once the server's settings file passed the checks
+ * made without writing (it reads, it is not full, its folder takes a file): failing one of those,
+ * the answer is the refusal any other value gets. A file that fails only when written (no room
+ * on the disk, a file that cannot be replaced) refuses every value but the stored one, so there a
+ * refusal does say a value is not the stored one. Every other write rewrites the server's settings
+ * file and is audited, and nothing limits its rate, so a client saves when an edit settles, not
+ * while it is under way. When that file stands in the way of a write, a caller without
+ * `settings.admin` gets the refusal's code (`SETTINGS_INVALID`, `SETTINGS_WRITE_FAILED`,
+ * `INVALID_REQUEST {reason: fileFull}`, `INTERNAL`) and never the file's path or what it holds:
+ * the server's log has those. Such a caller is told whole only the refusals made from the request
+ * itself (`INVALID_REQUEST {reason: invalidValue | notForLayer | busy}`,
+ * `CUSTOMISE_VALUE_TOO_LARGE`, `CUSTOMISE_LOCKED`); any other failure is `INTERNAL` in fixed words.
+ *
+ * `ui.arrangements` (a document): check it against the client's own schema before use, and bound
+ * how many arrangements, tabs and splits are built from it. Never merge it with `Object.assign`
+ * or a recursive merge: it may hold own `__proto__`, `constructor` and `prototype` keys. Never use
+ * one of its strings as HTML, a URL, a path or a surface id without checking it against what is
+ * installed. A client that hosts plugin panels never sends `customise.set` on a panel's behalf:
+ * the server cannot tell such a call from the client's own.
+ *
+ * `ui.locale` (a language tag): a stored tag is well formed, not known and not canonical. It need
+ * not name a language the client ships, nor one `Intl` takes (`zh-cmn-Hans-CN` is well formed and
+ * `Intl.Locale` refuses it), and it is stored in the case it was sent in (`EN-us`). Resolve it
+ * against the shipped languages without regard to case, and fall back when none matches. Never
+ * build a file name, a URL or a header from it (`con`, `nul`, `aux` and `prn` are well-formed
+ * tags), and look a catalogue up in a `Map` or with `Object.hasOwn` (so are `toString` and
+ * `valueOf`).
+ */
 export const CustomiseSetPayload = Schema.Struct({
   layer: CustomiseSetLayer,
   projectId: Schema.optionalKey(Schema.String),

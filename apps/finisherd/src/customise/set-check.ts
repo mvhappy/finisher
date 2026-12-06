@@ -10,6 +10,13 @@
 //   `CUSTOMISE_KEY_UNKNOWN`.
 // - `profiles.active` is a person's `user` or `local` choice (fc §4.7): at `server` it is
 //   `INVALID_REQUEST {field: layer, reason: outsideScope}`, as the readers ignore it there.
+// - A personal key (sub-project 9 plan decision P6: a row the kernel table marks `personal`) is
+//   set at `user` only: `CUSTOMISE_NOT_PROJECT_SETTABLE` at `project`, `INVALID_REQUEST {field:
+//   layer, reason: outsideScope}` at `server` and `local`, as the readers ignore it there. Its
+//   value is inline: checked for its kind and depth (`inline.ts`; a language tag's length is part
+//   of its kind), then a document for its size (contracts' `inlineValueBytes`, the one measure a
+//   client calls too) against the row's cap, `CUSTOMISE_VALUE_TOO_LARGE {key, max, size}`, before
+//   anything is written.
 // - A value whose JSON is longer than an answer carries (`CUSTOMISE_VALUE_JSON_MAX`) is
 //   `INVALID_REQUEST {field: value, reason: tooLarge}`: `customise.get` must be able to return it.
 // - A key `managed` locks is `CUSTOMISE_LOCKED`; removing it is allowed (it changes nothing that applies).
@@ -29,7 +36,7 @@ import { finError } from "../errors.ts";
 import { findProfile, splitId } from "./packs.ts";
 import { aliasOk, isContentName, refLooksLikePath } from "./refs.ts";
 import type { Snapshot, SnapshotPack } from "./types.ts";
-import { kernelValueProblem, settingProjectProblem, settingValueOk, valueTooLarge } from "./values.ts";
+import { cappedBytes, kernelValueProblem, settingProjectProblem, settingValueOk, valueTooLarge } from "./values.ts";
 
 /** The layers `customise.set` names. */
 export type SetLayer = "server" | "user" | "local" | "project" | "folder";
@@ -54,6 +61,8 @@ export interface Checked {
   readonly guarded: boolean;
   /** The value may stand in an audit row (a boolean, a number or a ref; never a free string). */
   readonly auditable: boolean;
+  /** A personal key (its kernel row says so): a write of the value its layer already holds is not written again (`write.ts`). */
+  readonly personal: boolean;
 }
 
 const PROVIDER_PREFIX = "defaults.provider.";
@@ -62,6 +71,7 @@ const NAMES_PREFIX = "names.";
 
 const invalid = (field: string, reason: string, key?: string): FinError => finError("INVALID_REQUEST", `customise.set: ${field} ${reason}${key === undefined ? "" : ` (${key})`}`, { field, reason, ...(key === undefined ? {} : { key }) });
 const unknownKey = (key: string): FinError => finError("CUSTOMISE_KEY_UNKNOWN", `no customisable key ${key}`, { key }, "list the keys with `finisherd customise get`");
+const personalTooLarge = (key: string, max: number, size: number): FinError => finError("CUSTOMISE_VALUE_TOO_LARGE", `the value of ${key} is ${size} bytes as indented JSON, more than the ${max} it holds`, { key, max, size }, "send a smaller value");
 const notProjectSettable = (key: string): FinError => finError("CUSTOMISE_NOT_PROJECT_SETTABLE", `${key} cannot be set for a project`, { key }, "set it on the server or user layer");
 
 /** The kernel row of `key`: its own, or the capability row for `defaults.provider.<capability>`. */
@@ -102,7 +112,7 @@ function checkShape(s: Snapshot, ask: SetAsk, declared: ReadonlyArray<Pick<Snaps
     if (!isContentName(short)) throw invalid("key", "invalidAlias", key);
     if (layer === "project" && !row.projectSettable) throw notProjectSettable(key);
     if (!removing && !aliasOk(row.kind, short, value)) throw invalid("value", typeof value === "string" && refLooksLikePath(value) ? "pathValue" : "invalidValue", key);
-    return { layer, target: { where: "names", kind: row.kind, short }, value, guarded: row.guarded, auditable: !row.guarded };
+    return { layer, target: { where: "names", kind: row.kind, short }, value, guarded: row.guarded, auditable: !row.guarded, personal: false };
   }
 
   const locked = !removing && Object.hasOwn(s.managed.values ?? {}, key);
@@ -122,23 +132,26 @@ function checkShape(s: Snapshot, ask: SetAsk, declared: ReadonlyArray<Pick<Snaps
     }
     // A free string (or a secret's reference) is never an audit row's value.
     const auditable = setting.type === "bool" || setting.type === "int" || setting.type === "number" || setting.type === "enum";
-    return { layer, target: { where: "values", key }, value, guarded: false, auditable };
+    return { layer, target: { where: "values", key }, value, guarded: false, auditable, personal: false };
   }
 
   const row = kernelRow(s.kernel, key);
   if (row === undefined) throw unknownKey(key);
   if (locked) throw lockedBy(key);
   if (layer === "project" && !row.projectSettable) throw notProjectSettable(key);
+  if (row.personal === true && layer !== "user") throw layer === "project" ? notProjectSettable(key) : invalid("layer", "outsideScope", key);
   if (!removing) {
     const problem = kernelValueProblem(row, key, value);
     if (problem !== undefined) throw invalid("value", problem, key);
+    const capped = cappedBytes(row, value);
+    if (capped !== undefined && capped.size > capped.max) throw personalTooLarge(key, capped.max, capped.size);
   }
   if (key === PROFILES_ACTIVE) {
     if (layer === "server") throw invalid("layer", "outsideScope", key);
     if (!removing) for (const id of value as string[]) if (findProfile(s.packs, id) === undefined) throw finError("PROFILE_UNKNOWN", `no pack in reach defines the profile ${id}`, { id }, "install the pack that defines it, or name another profile");
-    return { layer, target: { where: "profiles" }, value, guarded: row.guarded, auditable: false };
+    return { layer, target: { where: "profiles" }, value, guarded: row.guarded, auditable: false, personal: false };
   }
-  return { layer, target: { where: "values", key }, value, guarded: row.guarded, auditable: !row.guarded && row.type.shape === "ref" };
+  return { layer, target: { where: "values", key }, value, guarded: row.guarded, auditable: !row.guarded && row.type.shape === "ref", personal: row.personal === true };
 }
 
 const lockedBy = (key: string): FinError => finError("CUSTOMISE_LOCKED", `${key} is fixed by the server's managed settings`, { key, by: "managed" }, "ask whoever manages this server to change managed-settings.json");

@@ -4,7 +4,7 @@
 // facts are given (their validation is fin-plugin-api's and Task 7's).
 
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -138,11 +138,13 @@ function harness(over: { packs?: boolean; beforeWrite?: () => void; gate?: () =>
     // for a chain that captured the index's folder (the chained tests use the real one).
     authorizedDir: (o, id) => (o as { facts?: { projectDirs?: Record<string, string> } }).facts?.projectDirs?.[id] ?? dirOf(id),
     audit: { append: (r) => void rows.push({ kind: r.kind, outcome: r.outcome, details: (r.details ?? {}) as Record<string, unknown> }) },
+    log() {},
   });
   return { h, sources, projectFiles, writer };
 }
 
-const person = { principal: { kind: "console", id: "c1", subject: "owner", human: true, scopes: [], projects: "*" } as unknown as Principal, present: true };
+// A person the chain admitted to `customise.set`: `settings.admin` held, so every refusal is told whole (`handlers.ts` `withoutSettingsFile`).
+const person = { principal: { kind: "console", id: "c1", subject: "owner", human: true, scopes: ["settings.admin"], projects: "*" } as unknown as Principal, present: true };
 const agent = { principal: { kind: "agent", id: "01eeeeeeeeeeeeeeeeeeeeeeee", scopes: [], projects: [P] } as unknown as Principal };
 
 const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
@@ -1038,7 +1040,7 @@ describe("customise RPCs: fourth-review fixes", () => {
     // A signal aborted before the call takes no slot at all.
     const ac = new AbortController();
     ac.abort();
-    await expect(writer.write({ layer: "project", target: { where: "values", key: "ui.theme" }, value: null, guarded: false, auditable: false }, P, [], "person:me", { signal: ac.signal, dir: join(projects, P) })).rejects.toMatchObject({ details: { reason: "cancelled" } });
+    await expect(writer.write({ layer: "project", target: { where: "values", key: "ui.theme" }, value: null, guarded: false, auditable: false, personal: false }, P, [], "person:me", { signal: ac.signal, dir: join(projects, P) })).rejects.toMatchObject({ details: { reason: "cancelled" } });
     expect(writer.waiting("project", P)).toBe(0);
     release();
     await held;

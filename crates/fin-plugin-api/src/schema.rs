@@ -154,6 +154,7 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<customise::CustomiseExport>();
     g.subschema_for::<customise::KernelKey>();
     g.subschema_for::<customise::KeyValueType>();
+    g.subschema_for::<customise::InlineKind>();
     g.subschema_for::<customise::KeyDefault>();
     g.subschema_for::<customise::KeyParam>();
     g.subschema_for::<customise::PrecedenceClass>();

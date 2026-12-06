@@ -582,3 +582,18 @@ fn behaviour_changing_kinds() {
         assert_eq!(ContributionKind::from_key(key), Some(k));
     }
 }
+
+/// A personal key (sub-project 9 Task 46, P6) is a person's own: no pack's profile or suggestion
+/// carries one, whatever its value.
+#[test]
+fn a_profile_or_suggestion_never_sets_a_personal_key() {
+    for make in [profile as fn(Value) -> Value, suggestion] {
+        for values in [
+            json!({ "ui.locale": "de" }),
+            json!({ "ui.arrangements": { "Edit": {} } }),
+        ] {
+            let v = make(json!({ "values": values }));
+            assert_eq!(reasons(check(&v)), ["personalKey"], "{values}");
+        }
+    }
+}
