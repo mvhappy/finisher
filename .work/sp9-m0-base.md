@@ -7,11 +7,11 @@ gates, the page contract types), merged with integration and cleaned up before i
 
 ## Status
 
-Cleanup in review.
+Reviewed; waiting to land.
 
 ## Next step
 
-- The lead reviews the cleanup, then pushes and lands the branch.
+- The lead pushes and lands the branch.
 
 ## Open items
 
@@ -30,7 +30,8 @@ Cleanup in review.
 
 ## Last verification
 
-- After the fixes of the cleanup's review (`381ac216a`): `pnpm test:client` 20 files, 159 passed; the changed
-  script tests (`node --test`, 7 files) 193 passed; `node scripts/check-typecheck.mjs` exit 0; `pnpm regen`
-  no drift; `check-i18n`, `check-logical-css` and `check-test-waits` exit 0; `node scripts/gates.mjs --fast`
-  all 39 passed.
+- After the fixes of the re-review's two findings (`34cd3c40b`): the changed script tests (`node --test`,
+  `check-logical-css`, `page-contracts-generate`, `page-contracts-wire`) 138 passed; `pnpm test:client`
+  20 files, 159 passed; `node scripts/check-typecheck.mjs` exit 0; the page generator's six files
+  byte-identical to the committed ones; `check-i18n`, `check-logical-css`, `check-client-imports` and
+  `check-test-waits` exit 0; `node scripts/gates.mjs --fast` all 39 passed.
