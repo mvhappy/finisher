@@ -4965,6 +4965,19 @@ export interface ErrorDetails {
     readonly reason?: string | null;
     readonly what?: string | null;
   };
+  WORKFLOW_CHANGED: {
+    readonly id: string;
+  };
+  WORKFLOW_NOT_ENABLED: {
+    readonly reason?: string | null;
+  };
+  WORKFLOW_STEP_FAILED: {
+    readonly code: string;
+    readonly step: number;
+  };
+  WORKFLOW_UNKNOWN: {
+    readonly id?: string | null;
+  };
   WORKSPACE_FULL: {
     readonly limit: number;
     readonly used: number;
