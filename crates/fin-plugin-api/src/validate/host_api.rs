@@ -16,12 +16,12 @@ use std::collections::BTreeSet;
 
 use semver::{Version, VersionReq};
 
-use super::{Invalid, PackageFiles};
+use super::{Host, Invalid, PackageFiles};
 use crate::contribution::ContributionKind;
 use crate::features::{
     ANALYZER_ARTIFACT_SCHEMA, ANALYZER_QUALIFIED_KIND, COMMAND_ALIASES, COMMAND_AUDIENCE,
-    COMMAND_CATEGORY, COMMAND_ICON, COMMAND_INPUT, DERIVED_FIELDS, FILE_PUBLISH, Feature,
-    FeatureId, HOOK_ON_TIMEOUT, LEGACY_MINORS, MODEL_LANGUAGES, PREVIEW, TEMPLATE_ENCODER,
+    COMMAND_CATEGORY, COMMAND_ICON, COMMAND_INPUT, COMMAND_OUTPUTS, DERIVED_FIELDS, FILE_PUBLISH,
+    Feature, FeatureId, HOOK_ON_TIMEOUT, LEGACY_MINORS, MODEL_LANGUAGES, PREVIEW, TEMPLATE_ENCODER,
     UI_SURFACE_REVEALABLE,
 };
 use crate::manifest::{AnalyzerInputs, FileDirection, Manifest};
@@ -81,6 +81,8 @@ fn uses_field(m: &Manifest, files: &dyn PackageFiles, f: Feature) -> bool {
         m.contributes.commands.iter().any(|c| c.icon.is_some())
     } else if f == COMMAND_INPUT {
         m.contributes.commands.iter().any(|c| c.input.is_some())
+    } else if f == COMMAND_OUTPUTS {
+        m.contributes.commands.iter().any(|c| c.outputs.is_some())
     } else if f == UI_SURFACE_REVEALABLE {
         m.contributes.ui.as_ref().is_some_and(|ui| {
             ui.surfaces
@@ -157,19 +159,22 @@ pub(crate) fn lowest_admitted_below(req: &VersionReq, below: u64) -> Option<Vers
     })
 }
 
-pub(super) fn check(
-    m: &Manifest,
-    files: &dyn PackageFiles,
-    host: &BTreeSet<FeatureId>,
-    out: &mut Vec<Invalid>,
-) {
-    match &m.requires {
-        None => legacy(m, files, host, out),
-        Some(list) => requires(m, list, files, out),
+/// Without a host ([`super::check_manifest`]) only `requires`' own grammar: what the manifest
+/// uses is derived from its files too, and the legacy rule from the host's features.
+pub(super) fn check(m: &Manifest, host: Option<Host>, out: &mut Vec<Invalid>) {
+    match (&m.requires, host) {
+        (None, Some(h)) => legacy(m, h.files, &h.ctx.features, out),
+        (None, None) => {}
+        (Some(list), host) => requires(m, list, host.map(|h| h.files), out),
     }
 }
 
-fn requires(m: &Manifest, list: &[FeatureId], files: &dyn PackageFiles, out: &mut Vec<Invalid>) {
+fn requires(
+    m: &Manifest,
+    list: &[FeatureId],
+    files: Option<&dyn PackageFiles>,
+    out: &mut Vec<Invalid>,
+) {
     let mut seen = BTreeSet::new();
     for (i, f) in list.iter().enumerate() {
         let path = format!("/requires/{i}");
@@ -182,6 +187,9 @@ fn requires(m: &Manifest, list: &[FeatureId], files: &dyn PackageFiles, out: &mu
             );
         }
     }
+    let Some(files) = files else {
+        return;
+    };
     let undeclared: Vec<String> = used(m, files)
         .into_iter()
         .filter(|f| !list.contains(f))

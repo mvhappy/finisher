@@ -16,11 +16,15 @@
 // declaration at every layer, a project-layer value against its kernel shape and for a path (§4.3:
 // a project-layer value is never a path); one that does not fit is listed `invalidValue` or
 // `pathValue` and the next weaker layer answers.
+//
+// A personal key (sub-project 9 plan decision P6: a row the kernel table marks `personal`) is set
+// by the `user` layer's own values only: at any other layer, and from any profile, it is listed
+// `notInScope` (`notProjectSettable` in a project file), and a value over its row's cap `tooLarge`.
 
 import { CAPABILITY_PATTERN } from "@finisher/contracts/customise-keys";
 import type { CustomiseDoc, KernelKey, SettingContribution } from "@finisher/core-types";
 import { findProfile } from "./packs.ts";
-import { kernelValueProblem, settingProjectProblem, settingValueOk, valueTooLarge as tooLarge } from "./values.ts";
+import { kernelValueProblem, kernelValueTooLarge, settingProjectProblem, settingValueOk, valueTooLarge as tooLarge } from "./values.ts";
 import type { CustomiseLayer, Ignored, Overridden, Resolved, ResolveAsk, ResolvedValues, Snapshot } from "./types.ts";
 
 /** The value layers, weakest first (`folder` is in the order and never read). */
@@ -211,7 +215,7 @@ class Resolution {
       }
       known.push(key);
       // The shape first (never recursive), then the size: a lock that fails either locks at the default.
-      const fits = (spec.kind === "kernel" ? kernelValueProblem(spec.row, key, value) === undefined : settingValueOk(spec.setting, value)) && !tooLarge(value);
+      const fits = spec.kind === "kernel" ? kernelValueProblem(spec.row, key, value) === undefined && !kernelValueTooLarge(spec.row, value) : settingValueOk(spec.setting, value) && !tooLarge(value);
       if (!fits) {
         this.badLocks.add(key);
         this.ignored.push({ layer: "managed", key, reason: "invalidValue" });
@@ -264,8 +268,10 @@ class Resolution {
     if (spec === undefined) return refuse("unknownKey");
     if (spec.kind === "kernel") {
       if (layer === "project" && !spec.row.projectSettable) return refuse("notProjectSettable");
+      // A personal key is the person's own: no other layer carries it, and no profile does.
+      if (spec.row.personal === true && (layer !== "user" || profile !== undefined)) return refuse("notInScope");
       const problem = kernelValueProblem(spec.row, key, value);
-      return problem !== undefined ? refuse(problem) : tooLarge(value) ? refuse("tooLarge") : true;
+      return problem !== undefined ? refuse(problem) : kernelValueTooLarge(spec.row, value) ? refuse("tooLarge") : true;
     }
     // A plugin's own setting is set by its default and the layers, never by a profile (fc §4.7;
     // validation refuses one in every pack's profiles, a person's own too).

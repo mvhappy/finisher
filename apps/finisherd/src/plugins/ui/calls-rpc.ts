@@ -8,7 +8,9 @@
 // it was decided on (`egress-authorization.ts` `drift`: `CONFLICT {reason: pluginChanged}`).
 // A connection is `<transport>:<client id>`: its subscriptions on a project are what `update`
 // moves, its close ends them, and it holds at most `UI_STREAMS_PER_CONNECTION` (`INVALID_REQUEST
-// {reason: tooManyStreams}` past them).
+// {reason: tooManyStreams}` past them). A surface rendered to a connection carries its actions'
+// references (8K Task 10, `actions.ts`), minted with the person's origin, or the reveal's when it
+// opens one; its close ends them and its confirmation tokens (`confirm.ts`).
 import { FinError, type Principal, RULE_WHO } from "@finisher/contracts";
 import type { PluginUiRenderRequest, PluginUiRenderResult, PluginUiStreamItem, PluginUiSubscribeRequest, RevealArg } from "@finisher/core-types";
 import { decodePluginCall } from "@finisher/fin-node";
@@ -18,6 +20,7 @@ import { wrongKind } from "../../chain/fixes.ts";
 import type { Connections } from "../../connections.ts";
 import { finError } from "../../errors.ts";
 import { ANONYMOUS } from "../../principal.ts";
+import type { ActionOrigin } from "./action-ref.ts";
 import type { UiService } from "./service.ts";
 import { UI_STREAM_BUFFER, UI_STREAMS_PER_CONNECTION } from "./subscribe.ts";
 
@@ -61,7 +64,12 @@ export function uiCallHandlers(d: UiCallHandlerDeps) {
     heard.set(d.connections, seen);
     if (!seen.has(s)) {
       seen.add(s);
-      d.connections.onClose((id) => s.hub.close(`${d.connections.transport}:${id}`));
+      d.connections.onClose((id) => {
+        const conn = `${d.connections.transport}:${id}`;
+        s.hub.close(conn);
+        if (s.gate === undefined) s.refs.closeConnection(conn);
+        else s.gate.closeConnection(conn);
+      });
     }
   }
   /** People only (module docs). */
@@ -134,14 +142,26 @@ export function uiCallHandlers(d: UiCallHandlerDeps) {
           return {};
         }),
       ),
-    /** `plugin.ui.render` of a reveal (`rpc.ts`): the open checked again, then the render with its ids. */
+    /** `plugin.ui.render` (`rpc.ts`): a person's own, with its actions' references. */
+    renderOwn: (p: Principal, req: PluginUiRenderRequest, options: object): Effect.Effect<PluginUiRenderResult, FinError> => {
+      if (s === undefined) return Effect.fail(unavailable());
+      const conn = connOf(options);
+      return s.mint.surface(conn === undefined ? undefined : { conn, principal: p }, req, { kind: "person" }, (at) => s.render.renderAt(p, req, at === undefined ? {} : { at }));
+    },
+    /**
+     * `plugin.ui.render` of a reveal (`rpc.ts`): the open checked again, then the render with its
+     * ids. Its references are of the reveal's origin: an agent's, or any reveal that supplied ids
+     * (the plugin's code passed them, which carry no provenance, fc §5.15), is an agent's.
+     */
     openReveal: (p: Principal, req: PluginUiRenderRequest & { readonly reveal: string }, options: object): Effect.Effect<PluginUiRenderResult, FinError> => {
       if (s === undefined) return Effect.fail(unavailable());
       const conn = connOf(options);
       if (conn === undefined) return Effect.fail(finError("NOT_FOUND", "there is no such reveal to open", { kind: "reveal", id: req.reveal }));
-      return Effect.flatMap(s.notices.open(conn, p, req.reveal, { projectId: req.projectId, branch: req.branch ?? "main", plugin: req.plugin, surface: req.surface }), ({ args, checked }) =>
-        s.render.render(p, req, Object.keys(args).length === 0 ? { checked } : { args, checked }),
-      );
+      return Effect.flatMap(s.notices.open(conn, p, req.reveal, { projectId: req.projectId, branch: req.branch ?? "main", plugin: req.plugin, surface: req.surface }), ({ args, checked }) => {
+        const supplied = Object.keys(args).length > 0;
+        const origin: ActionOrigin = s.notices.record(req.reveal)?.origin === "person" && !supplied ? { kind: "person" } : { kind: "agent", via: "reveal" };
+        return s.mint.surface({ conn, principal: p }, req, origin, (at) => s.render.renderAt(p, req, { ...(supplied ? { args, checked } : { checked }), ...(at === undefined ? {} : { at }) }));
+      });
     },
   };
 }

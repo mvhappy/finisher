@@ -24,7 +24,8 @@
 //    the egress broker (`egress.ts`, Task 8) with the job's approved `net` origins;
 //    `media.pcm`, `analysis.get|find` go to `calls-analysis.ts` and `job.submit` to
 //    `job-submit.ts` (8C Task 16), with the narrowed rights; `ui.state.set`, `ui.notify` and
-//    `ui.reveal` to the UI service (`plugins/ui/host-calls.ts`, 8K Task 9).
+//    `ui.reveal` to the UI service (`plugins/ui/host-calls.ts`, 8K Task 9), a state with where
+//    the job read (`snapshotAt`: its pinned or held snapshot; none, unknown: 8K Task 10).
 // Every call of a plugin job, answered or refused, is counted for `plugin.stats` (`stats.ts`,
 // Task 15) while the journal records: its method family, time, error code and bytes.
 import { randomBytes } from "node:crypto";
@@ -194,6 +195,8 @@ function capView(lines: ReadonlyArray<string>): string {
 export function makeHostCalls(h: HostCallsDeps) {
   /** Each job's pinned snapshot, released when the job ends (`release`). */
   const pins = new Map<string, Promise<Pinned>>();
+  /** The pins that were read, by job: what `pinAt` answers without waiting (released with `pins`). */
+  const read = new Map<string, Pinned>();
   /**
    * Snapshots a command run read when it was submitted (Task 9, `hold`), one per run, by the
    * handle its `CommandRun.snapshot` names: a job of that run reads exactly it, and no other
@@ -219,15 +222,35 @@ export function makeHostCalls(h: HostCallsDeps) {
       if (p === undefined && seeded !== undefined) {
         p = Promise.resolve(seeded.pin);
         pins.set(job.id, p);
+        read.set(job.id, seeded.pin);
       }
       if (p === undefined) {
-        p = Effect.runPromise(Effect.map(storeRead(() => deps.snapshot(project, branch)), (s) => pinOf(s, textRoots(project))));
-        pins.set(job.id, p);
+        const reading = Effect.runPromise(Effect.map(storeRead(() => deps.snapshot(project, branch)), (s) => pinOf(s, textRoots(project))));
+        p = reading;
+        pins.set(job.id, reading);
         // A failed read is not kept: the next call reads again.
-        p.catch(() => pins.get(job.id) === p && pins.delete(job.id));
+        reading.then(
+          (pin) => void (pins.get(job.id) === reading && read.set(job.id, pin)),
+          () => void (pins.get(job.id) === reading && pins.delete(job.id)),
+        );
       }
       const got = p;
       return Effect.tryPromise({ try: () => got, catch: (e) => toFinError(e) });
+    });
+
+  /**
+   * Where `job` reads `project`'s `branch` without reading it: the snapshot pinned for it, else the
+   * one held for its run; `undefined` when it has neither (it read nothing, so nothing says where
+   * what it sends was made), or its pin's read failed.
+   */
+  const snapshotAt = (job: JobView, project: string, branch: string): Effect.Effect<{ readonly rev: number; readonly generation: unknown } | undefined> =>
+    Effect.suspend(() => {
+      const at = (pin: Pinned) => ({ rev: pin.rev, generation: pin.generation ?? null });
+      const p = pins.get(job.id);
+      if (p !== undefined) return Effect.orElseSucceed(Effect.map(Effect.tryPromise(() => p), at), () => undefined);
+      const handle = heldOfJob(job);
+      const h = handle === undefined ? undefined : held.get(handle.id);
+      return Effect.succeed(h !== undefined && h.project === project && h.branch === branch && h.pin.rev === revOfParams(job) ? at(h.pin) : undefined);
     });
 
   /** One analysis call's view of its job (`calls-analysis.ts`): assets read through the store, refusals opaque. */
@@ -289,7 +312,9 @@ export function makeHostCalls(h: HostCallsDeps) {
         case "ui.reveal": {
           const ui = h.ui?.();
           if (ui === undefined) return yield* Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not serve plugin UI calls", { method }));
-          return yield* ui.act(ctx, narrowed, method, params, branch);
+          const project = projectOfJob(job);
+          const at = method === "ui.state.set" && project !== undefined && branch !== undefined ? yield* snapshotAt(job, project, branch) : undefined;
+          return yield* ui.act(ctx, narrowed, method, params, branch, at);
         }
       }
     });
@@ -376,9 +401,18 @@ export function makeHostCalls(h: HostCallsDeps) {
     },
     /** How many submitted snapshots are held (tests). */
     heldSnapshots: (): number => held.size,
+    /**
+     * Where `jobId` read, if its pin's read has answered (8K Task 10: a render's state is kept
+     * there, `documents.ts`); `undefined` when it read nothing yet.
+     */
+    pinAt(jobId: string): { readonly rev: number; readonly generation: unknown } | undefined {
+      const pin = read.get(jobId);
+      return pin === undefined ? undefined : { rev: pin.rev, generation: pin.generation ?? null };
+    },
     /** `jobId` ended: its pinned snapshot and its held response bodies go. */
     release(jobId: string): void {
       pins.delete(jobId);
+      read.delete(jobId);
       h.egress.release(jobId);
       analysisCalls.release(jobId);
       submits.release(jobId);

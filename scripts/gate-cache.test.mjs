@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readdirSync, rmSync, unlinkSync, utimesSync, writeFileSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { cacheDir, cacheOff, envStamp, installStamp, openCache, parseStatus, snapshot, stepKey, stepName, useCache } from "./gate-cache.mjs";
 import { steps } from "./gates.mjs";
 
@@ -188,7 +188,7 @@ test("history counts for a step unless it declares its inputs", (t) => {
 
 test("a passed step is green at the same state and runs again after a change it reads", (t) => {
   const root = repo(t);
-  const dir = join(root, "..", `${root.split("/").pop()}-cache`);
+  const dir = join(root, "..", `${basename(root)}-cache`);
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const env = { FIN_GATES_CACHE_DIR: dir };
   const first = openCache({ root, env, dir });

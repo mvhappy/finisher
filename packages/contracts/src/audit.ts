@@ -74,6 +74,9 @@ export const AUDIT_KINDS = [
   // A person switched a plugin off for one project that guards a blocking event (8I Task 11b,
   // `plugin.project.set`): its hooks stop there; `{rpc, pluginId, projectId, hooks: true}`.
   "plugin.project.disable",
+  // "Let this plugin's surfaces edit this project" set or cleared by a person (8K Task 10,
+  // `plugin.ui.edit.set`); `{rpc, pluginId, projectId, allow}`.
+  "plugin.uiEdit",
   "registry.add",
   "registry.remove",
   "registry.trust",
@@ -414,6 +417,8 @@ const PlainDetails = Schema.Struct({ ...COMMON, ...SERVER });
 const PluginDetails = Schema.Struct({ ...COMMON, ...PLUGIN_FIELDS });
 /** `plugin.project.disable` (8I Task 11b): a plugin's, and `hooks: true` (its blocking hooks stop for the project). */
 const PluginProjectDisableDetails = Schema.Struct({ ...COMMON, ...PLUGIN_FIELDS, hooks: Schema.optional(Schema.Literal(true)) });
+/** `plugin.uiEdit` (8K Task 10): a plugin's, and `allow` (the record set, or cleared). */
+const PluginUiEditDetails = Schema.Struct({ ...COMMON, ...PLUGIN_FIELDS, allow: Schema.optional(Schema.Boolean) });
 const RuleDetails = Schema.Struct({ ...COMMON, ...RULE_FIELDS });
 const DenialDetails = Schema.Struct({ ...COMMON, ...DENIAL_FIELDS });
 const SandboxDetails = Schema.Struct({ ...COMMON, ...SANDBOX });
@@ -426,7 +431,7 @@ const WorkspaceDetails = Schema.Struct({ ...COMMON, ...WORKSPACE_FIELDS });
 const CustomiseDetails = Schema.Struct({ ...COMMON, ...CUSTOMISE_FIELDS });
 const NamedDetails = Schema.Struct({ ...COMMON, ...SERVER, ...NAMES });
 const AddressedDetails = Schema.Struct({ ...COMMON, ...SERVER, ...NAMES, ...ADDRESS });
-type DetailsSchema = typeof CustomiseDetails | typeof IngestDetails | typeof WorkspaceDetails | typeof PlainDetails | typeof LibraryDetails | typeof FolderDetails | typeof NamedDetails | typeof AddressedDetails | typeof PluginDetails | typeof RuleDetails | typeof DenialDetails | typeof SandboxDetails | typeof ReviewDetails | typeof HookDetails;
+type DetailsSchema = typeof PluginUiEditDetails | typeof CustomiseDetails | typeof IngestDetails | typeof WorkspaceDetails | typeof PlainDetails | typeof LibraryDetails | typeof FolderDetails | typeof NamedDetails | typeof AddressedDetails | typeof PluginDetails | typeof RuleDetails | typeof DenialDetails | typeof SandboxDetails | typeof ReviewDetails | typeof HookDetails;
 
 /** Kinds whose details may name a plugin, a registry and a version. */
 export const AUDIT_PLUGIN_KINDS: ReadonlySet<AuditKind> = new Set<AuditKind>(AUDIT_KINDS.filter((k) => k.startsWith("plugin.") || k.startsWith("registry.")));
@@ -447,6 +452,7 @@ function detailsSchema(kind: AuditKind): DetailsSchema {
   if (AUDIT_RULE_KINDS.has(kind)) return RuleDetails;
   if (AUDIT_REVIEW_KINDS.has(kind)) return ReviewDetails;
   if (kind === "plugin.project.disable") return PluginProjectDisableDetails;
+  if (kind === "plugin.uiEdit") return PluginUiEditDetails;
   if (AUDIT_PLUGIN_KINDS.has(kind)) return PluginDetails;
   if (AUDIT_ADDRESS_KINDS.has(kind)) return AddressedDetails;
   if (AUDIT_LIBRARY_KINDS.has(kind)) return LibraryDetails;
@@ -474,6 +480,7 @@ const DECODE = {
   review: Schema.decodeUnknownExit(ReviewDetails),
   named: Schema.decodeUnknownExit(NamedDetails),
   pluginProject: Schema.decodeUnknownExit(PluginProjectDisableDetails),
+  pluginUiEdit: Schema.decodeUnknownExit(PluginUiEditDetails),
   addressed: Schema.decodeUnknownExit(AddressedDetails),
 };
 
@@ -497,6 +504,8 @@ export function auditDetailsValid(kind: AuditKind, details: unknown): boolean {
     ? DECODE.review
     : kind === "plugin.project.disable"
     ? DECODE.pluginProject
+    : kind === "plugin.uiEdit"
+    ? DECODE.pluginUiEdit
     : AUDIT_PLUGIN_KINDS.has(kind)
       ? DECODE.plugin
       : AUDIT_ADDRESS_KINDS.has(kind)

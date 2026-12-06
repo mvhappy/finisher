@@ -1,7 +1,8 @@
 //! `@example/codec-echo` (plan 8H Task 28): a codec backend that echoes, for the media worker's
 //! client tests and the codec profiles (Tasks 29–31).
 //! - **decode**: each packet comes back as one frame of the same bytes, pts, duration and key
-//!   flag, one packet late (`delay` 1), so a flush is needed for the last;
+//!   flag, one packet late (`delay` 1), so a flush is needed for the last; a packet that is not
+//!   one frame of the stream's size (a truncated one) is refused with a typed error;
 //! - **encode**: each frame comes back as one packet of the same bytes, `dts = pts`, a key frame
 //!   every `gop` frames (`config.gop`, default 1) or where the frame asks for one;
 //! - **demux**: the granted source file in [`CHUNK`]-byte packets on stream 0 (`echo`, a 1 ms
@@ -87,8 +88,10 @@ impl CodecBackend for Echo {
         _extradata: &[u8],
         _cancel: &Cancel,
     ) -> Result<(Box<dyn Decoder>, CodecCaps), PluginError> {
+        let s = &open.stream;
         let d = EchoDecoder {
             faults: Faults::of(open),
+            frame_bytes: s.format.frame_bytes(s.width, s.height),
             seen: 0,
             out_count: 0,
             held: None,
@@ -163,6 +166,8 @@ impl CodecBackend for Echo {
 
 struct EchoDecoder {
     faults: Faults,
+    /// A frame's size, when the stream's has one.
+    frame_bytes: Option<u64>,
     seen: u64,
     out_count: u64,
     held: Option<Packet>,
@@ -202,6 +207,14 @@ impl Decoder for EchoDecoder {
         }
         if self.faults.fail_send_at == Some(self.seen) {
             return Err(failed(format!("codec-echo: packet {} refused", self.seen)));
+        }
+        if let Some(want) = self.frame_bytes
+            && packet.data.len() as u64 != want
+        {
+            return Err(failed(format!(
+                "codec-echo: a packet of {} bytes is not a frame of {want}",
+                packet.data.len()
+            )));
         }
         self.seen += 1;
         if let Some(p) = self.held.replace(packet) {

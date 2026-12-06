@@ -1,0 +1,4 @@
+{
+  "greeting": { "message": "Hello, {name}", "description": "Fixture: one plain argument." },
+  "export.title": { "message": "Export clips", "description": "Fixture: no arguments." }
+}

@@ -18,6 +18,12 @@ export interface CommandKindDeps {
   readonly timeoutOf: (plugin: string, command: string) => number;
 }
 
+/** The params the plugin is given: the run's less `generation`, the host's own bookkeeping (8K Task 10: where a card on its result mints). */
+export function commandWorkerParams(p: CommandRun): Omit<CommandRun, "generation"> {
+  const { generation: _generation, ...rest } = p;
+  return rest;
+}
+
 export function pluginCommandKind(d: CommandKindDeps): KindSpec<CommandRun> {
   return {
     kind: COMMAND_KIND,
@@ -32,6 +38,7 @@ export function pluginCommandKind(d: CommandKindDeps): KindSpec<CommandRun> {
     // The manifest maximum: the RPC cancels earlier at the command's own (Decision 7).
     timeoutS: 60,
     maxAttempts: 1,
+    workerParams: commandWorkerParams,
     prepare: (ctx) =>
       Effect.try({
         try: () => ({ extra: d.contextOf(ctx.job, { timeoutS: d.timeoutOf(ctx.job.via?.plugin ?? "", ctx.job.params.command) }) }),

@@ -40,7 +40,9 @@ pub struct PluginCommandList {
     pub commands: Vec<PluginCommandInfo>,
 }
 
-/// `plugin.command.run`'s request.
+/// `plugin.command.run`'s request: the ordinary path of the console, agents and `fin`. It never
+/// carries an action reference, gesture inputs or a confirmation token (`deny_unknown_fields`
+/// refuses them): a surface write is `plugin.ui.act` (plan 8K Task 10).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PluginCommandRunRequest {
@@ -64,6 +66,11 @@ pub struct PluginCommandRunRequest {
     /// with an `agent` or `mcp` invoker's `seenRev`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen_generation: Option<SeenGeneration>,
+    /// What the caller's editor shows (arch D50), handed to the plugin with the run
+    /// ([`CommandRun::client_context`](super::CommandRun)). Context only: it names no target, and
+    /// a surface write never sends one here (its record holds the viewer's, plan 8K Task 10).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_context: Option<super::ClientContext>,
 }
 
 /// A branch generation as `plugin.command.run`'s `seenGeneration` carries it: the database's

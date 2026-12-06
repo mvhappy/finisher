@@ -23,5 +23,5 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
   // A project's folder as the chain captured and authorized it (`projectReach`): the handler reads
   // and writes there; none captured, none used (fail closed).
   const authorizedDir = (options: object, projectId: string) => chainOf(options)?.facts.projectDirs?.[projectId];
-  return customiseHandlers({ guard: ctx.guard, sources: c.sources, writer: c.writer, principalOf: ctx.principalOf, presentOf, authorizedDir, audit: ctx.audit });
+  return customiseHandlers({ guard: ctx.guard, sources: c.sources, writer: c.writer, principalOf: ctx.principalOf, presentOf, authorizedDir, audit: ctx.audit, log: c.log });
 };

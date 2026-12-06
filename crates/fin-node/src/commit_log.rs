@@ -22,7 +22,7 @@
 
 use std::time::Instant;
 
-use fin_core::events::names::{DETAIL_KEYS, OP_KINDS, RPC_METHODS};
+use fin_core::events::names::{OP_KINDS, RPC_METHODS, detail_names};
 use fin_core::events::payloads::{
     CommitOutcome, CommitRecord, Counts, ErrorInternal, LogCommit, StorageMode, StorageState,
     TxIntent,
@@ -538,7 +538,7 @@ pub(crate) fn history<R: Logged + Serialize>(
 
 /// `error.internal` for a call that failed with `INTERNAL` or one of the store's unexpected
 /// codes (`e`: the `CoreError` JSON). `call` is its RPC method (`other` when it has none);
-/// only the keys of `details` are kept.
+/// only the keys of `details` are kept, a secret one as `redacted` (`detail_names`).
 pub(crate) fn internal(j: &Journal, project: Option<&str>, call: &str, e: &Value) {
     if j.gate().is_none() {
         return;
@@ -546,18 +546,10 @@ pub(crate) fn internal(j: &Journal, project: Option<&str>, call: &str, e: &Value
     let Some(c) = e["code"].as_str().filter(|c| INTERNAL_CODES.contains(c)) else {
         return;
     };
-    let mut details: Vec<Name> = e["details"]
-        .as_object()
-        .into_iter()
-        .flat_map(|d| d.keys())
-        .map(|k| DETAIL_KEYS.get_or_other(k))
-        .collect();
-    details.sort();
-    details.dedup();
     let p = ErrorInternal {
         call: RPC_METHODS.get_or_other(call),
         code: code(c),
-        details,
+        details: detail_names(&e["details"]),
     };
     let ctx = project.and_then(|p| {
         let raw = RawCtx {

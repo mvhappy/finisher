@@ -40,10 +40,12 @@ fn a_real_grant_then_revoke_leaves_the_dacl_as_before() {
     // inheritable entries marked inherited (`OICI` becomes `OICIID`). That is the system's
     // doing on any write, not the revoke's, so one grant and revoke of another SID first brings
     // the folder to that form; from there a grant then revoke must leave it exactly as it was.
+    // The other SID's grant is still the session's own (`session:s1`): the broker refuses an
+    // owner naming another session's files (`agents/s1/`).
     let other = session_sid("s0");
-    b.grant(&grant(&t.tmp(), &other, MODIFY, "session:s0"))
+    b.grant(&grant(&t.tmp(), &other, MODIFY, "session:s1"))
         .unwrap();
-    assert_eq!(b.revoke("session:s0", None).unwrap(), 1);
+    assert_eq!(b.revoke("session:s1", None).unwrap(), 1);
     let before = acl::sddl(&t.tmp()).unwrap();
     let sid = session_sid("s1");
     b.grant(&grant(&t.tmp(), &sid, MODIFY, "session:s1"))

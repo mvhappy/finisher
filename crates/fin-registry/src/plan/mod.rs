@@ -39,6 +39,7 @@ pub use fin_plugin_api::command_history::NameSet;
 pub use types::{
     Accept, InstallPlan, InstalledPlugin, PlanAction, PlanBackendLicence, PlanLicence, PlanModel,
     PlanPlugin, PlanSource, PlanWarning, PlannedPermission, SourceKind, ValidationReport,
+    WorkflowDiff,
 };
 
 /// How long a plan can be approved.
@@ -275,6 +276,8 @@ fn build(
     if let Some(days) = stale.filter(|d| *d > 0) {
         warnings.push(PlanWarning::new("registryStale", json!({ "days": days })));
     }
+    let workflow_diff = checks::workflow_diff(&manifest, req.installed.as_ref(), base);
+    let installed_workflows_unknown = workflow_diff.as_ref().is_some_and(|d| d.installed_unknown);
     let old_tree = req.installed.as_ref().map(|i| base.join(&i.dir));
     let agent_content = agent_content::build(
         &manifest,
@@ -314,6 +317,8 @@ fn build(
         agent_facing: manifest.agent_facing()
             || req.test_agent_facing
             || agent_content.as_ref().is_some_and(|c| c.diff_too_large),
+        behaviour_changing: manifest.behaviour_changing() || installed_workflows_unknown,
+        workflow_diff,
         agent_access: agents::agent_access(&manifest.permissions, req.agents.as_ref()),
         agent_content,
         tree_hash: unpacked.tree_hash.clone(),

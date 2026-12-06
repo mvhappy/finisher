@@ -1,12 +1,17 @@
 [
   {
     "added": "2026-12-05",
-    "id": "apps/finisherd/test/agent-claude-shell.test.ts > Claude Code's own Bash (Q1(b)) rc_export_reaches_bash: the login shell sources the user's rc in finisherd's HOME (Q-A, AM-15)",
-    "issue": 1116
+    "id": "apps/finisherd/test/library/threads.test.ts > reader_never_waits_for_writer",
+    "issue": 1245
   },
   {
     "added": "2026-12-05",
-    "id": "apps/finisherd/test/agent-path-worker.test.ts > the path worker (#288) a ready that arrives past the start bound is a stuck load: its queue is denied",
-    "issue": 1117
+    "id": "apps/finisherd/test/storage.test.ts > engine events in the registry ops.subscribe ends with HISTORY_REWOUND once history it reported is rewound",
+    "issue": 1244
+  },
+  {
+    "added": "2026-12-05",
+    "id": "fin-container::malformed random_mutations_never_panic",
+    "issue": 1243
   }
 ]

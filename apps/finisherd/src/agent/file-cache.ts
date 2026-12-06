@@ -89,17 +89,39 @@ export function readCachedBytes<T>(path: string, slot: string, parse: (bytes: Bu
 /**
  * `path`'s bytes read once, with no cache (what a person binds, such as a trust's remembered
  * file, #687 P2): never through a link (`O_NOFOLLOW`) or into a blocking FIFO, a regular file of
- * at most `max` bytes, else an error.
+ * at most `max` bytes, else an error. Where there is no `O_NOFOLLOW` (Windows), `open` follows a
+ * link, so the name is looked at without following before the open (a link is never opened) and
+ * after it (`media/no-follow.ts`, #861): unless it is still the very file the handle holds, a
+ * regular file and no link, nothing is read (a swap or an unlink in between is an error).
  */
 export function readBytesOnce(path: string, max = CONFIG_FILE_MAX): { readonly absent: true } | { readonly error: string } | { readonly bytes: Buffer } {
+  const noFollow = constants.O_NOFOLLOW;
+  if (noFollow === undefined) {
+    try {
+      if (!lstatSync(path, { bigint: true }).isFile()) return { error: "not a regular file" };
+    } catch (e) {
+      const code = (e as { code?: unknown }).code;
+      return code === "ENOENT" || code === "ENOTDIR" ? { absent: true } : { error: String(code ?? e) };
+    }
+  }
   let fd: number;
   try {
-    fd = openSync(path, constants.O_RDONLY | NONBLOCK | (constants.O_NOFOLLOW ?? 0));
+    fd = openSync(path, constants.O_RDONLY | NONBLOCK | (noFollow ?? 0));
   } catch (e) {
     const code = (e as { code?: unknown }).code;
     return code === "ENOENT" || code === "ENOTDIR" ? { absent: true } : { error: String(code ?? e) };
   }
   try {
+    if (noFollow === undefined) {
+      const held = fstatSync(fd, { bigint: true });
+      if (!held.isFile()) return { error: "not a regular file" };
+      // Thrown when the name is gone since the open: caught below, an error (fail closed).
+      const named = lstatSync(path, { bigint: true });
+      if (named.isSymbolicLink() || !named.isFile() || named.dev !== held.dev || named.ino !== held.ino) return { error: "not a regular file" };
+      if (held.size > max) return { error: `larger than ${max} bytes` };
+      const bytes = readFileSync(fd);
+      return bytes.length > max ? { error: `larger than ${max} bytes` } : { bytes };
+    }
     const st = fstatSync(fd);
     if (!st.isFile()) return { error: "not a regular file" };
     if (st.size > max) return { error: `larger than ${max} bytes` };

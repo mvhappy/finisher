@@ -84,7 +84,16 @@ pub fn run(cmd: &str, args: &[&str]) -> Option<String> {
 pub fn junction(link: &Path, target: &Path) {
     let l = link.to_str().unwrap();
     let t = target.to_str().unwrap();
-    run("cmd", &["/C", "mklink", "/J", l, t]).expect("mklink /J");
+    let out = Command::new("cmd")
+        .args(["/C", "mklink", "/J", l, t])
+        .output()
+        .expect("cmd /C mklink /J");
+    assert!(
+        out.status.success(),
+        "mklink /J {l} {t}: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 /// Walks `src` fully and collects every batch.

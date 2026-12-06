@@ -27,7 +27,9 @@
     reason = "Task 31 calls the client; the tests drive it until then"
 )]
 
-mod decode;
+// `pub(crate)`: the `codec` conformance profile (`fin-plugin-test`, Task 29), which includes
+// this module, names the decode session type (`decode::PluginDecoder`).
+pub(crate) mod decode;
 mod demux;
 mod encode;
 
@@ -244,6 +246,7 @@ impl Link {
                 return Err(JobError::cancelled());
             }
             if let Some(reply) = self.read_reply(id)? {
+                self.note_reply()?;
                 return Ok(reply);
             }
             self.check_alive(asked)?;
@@ -305,10 +308,8 @@ impl Link {
         helper_failed(&self.helper, &e.code, format!("{}: {}", e.code, e.message))
     }
 
-    /// `WORKER_CRASHED` once the liveness counter stopped, `WORKER_HUNG` once the request is
-    /// older than its timeout.
-    fn check_alive(&mut self, asked: Instant) -> Result<(), JobError> {
-        let now = Instant::now();
+    /// Reads `ALIVE_SLOT` and refreshes `self.alive` when its sequence moved.
+    fn sample_alive(&mut self, now: Instant) -> Result<(), JobError> {
         let mut buf = std::mem::take(&mut self.buf);
         let state = match self.reader()? {
             Some(r) => r.read_slot(ALIVE_SLOT, &mut buf).map_err(shm)?,
@@ -324,8 +325,31 @@ impl Link {
                 seen: true,
             };
         }
+        Ok(())
+    }
+
+    /// A reply proves the helper is past startup: sample `ALIVE_SLOT` and leave `start_grace`
+    /// behind so a crash right after an early reply fails at `stale`, not `start_grace`.
+    fn note_reply(&mut self) -> Result<(), JobError> {
+        let now = Instant::now();
+        self.sample_alive(now)?;
+        if !self.alive.seen {
+            self.alive = Alive {
+                seq: 0,
+                since: now,
+                seen: true,
+            };
+        }
+        Ok(())
+    }
+
+    /// `WORKER_CRASHED` once the liveness counter stopped, `WORKER_HUNG` once the request is
+    /// older than its timeout.
+    fn check_alive(&mut self, asked: Instant) -> Result<(), JobError> {
+        let now = Instant::now();
+        self.sample_alive(now)?;
         let gone = if self.alive.seen {
-            now.duration_since(self.alive.since) > self.opts.stale
+            now.duration_since(self.alive.since.max(asked)) > self.opts.stale
         } else {
             now.duration_since(self.started) > self.opts.start_grace
         };

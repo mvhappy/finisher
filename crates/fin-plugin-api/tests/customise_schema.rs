@@ -560,11 +560,11 @@ fn behaviour_changing_kinds() {
             ContributionKind::UiKeymaps,
             ContributionKind::Profiles,
             ContributionKind::Suggestions,
+            ContributionKind::Workflows,
         ]
     );
     // Agent-facing and behaviour-changing are separate sets.
     assert!(kinds.iter().all(|k| !k.agent_facing()));
-    // `workflows` by name until 8L types it.
     assert!(behaviour_changing_key("workflows"));
     for key in ["profiles", "suggestions", "ui.keymaps", "qaProfiles"] {
         assert!(behaviour_changing_key(key), "{key}");
@@ -572,7 +572,7 @@ fn behaviour_changing_kinds() {
     for key in ["settings", "skills", "ui.themes", "nope"] {
         assert!(!behaviour_changing_key(key), "{key}");
     }
-    assert_eq!(ContributionKind::ALL.len(), 45);
+    assert_eq!(ContributionKind::ALL.len(), 46);
     for (k, key) in [
         (ContributionKind::Settings, "settings"),
         (ContributionKind::Profiles, "profiles"),
@@ -580,5 +580,20 @@ fn behaviour_changing_kinds() {
     ] {
         assert_eq!(k.key(), key);
         assert_eq!(ContributionKind::from_key(key), Some(k));
+    }
+}
+
+/// A personal key (sub-project 9 Task 46, P6) is a person's own: no pack's profile or suggestion
+/// carries one, whatever its value.
+#[test]
+fn a_profile_or_suggestion_never_sets_a_personal_key() {
+    for make in [profile as fn(Value) -> Value, suggestion] {
+        for values in [
+            json!({ "ui.locale": "de" }),
+            json!({ "ui.arrangements": { "Edit": {} } }),
+        ] {
+            let v = make(json!({ "values": values }));
+            assert_eq!(reasons(check(&v)), ["personalKey"], "{values}");
+        }
     }
 }

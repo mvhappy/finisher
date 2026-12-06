@@ -66,6 +66,18 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<protocol::RevealMode>();
     g.subschema_for::<protocol::UiOrigin>();
     g.subschema_for::<protocol::PluginUiStreamItem>();
+    // 8K Task 10: surface writes, their confirmation and the surfaces-edit records.
+    g.subschema_for::<protocol::ClientContext>();
+    g.subschema_for::<protocol::UiActionRef>();
+    g.subschema_for::<protocol::PluginUiActRequest>();
+    g.subschema_for::<protocol::PluginUiConfirmRequest>();
+    g.subschema_for::<protocol::PluginUiActionsRequest>();
+    g.subschema_for::<protocol::PluginUiActions>();
+    g.subschema_for::<protocol::PluginUiCardRequest>();
+    g.subschema_for::<protocol::PluginUiCard>();
+    g.subschema_for::<protocol::PluginUiEditSetRequest>();
+    g.subschema_for::<protocol::PluginUiEditListRequest>();
+    g.subschema_for::<protocol::PluginUiEditList>();
     // 8L Task 7: the file commands' client RPCs.
     g.subschema_for::<protocol::PluginFileInfo>();
     g.subschema_for::<protocol::PluginFileList>();
@@ -142,6 +154,7 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<customise::CustomiseExport>();
     g.subschema_for::<customise::KernelKey>();
     g.subschema_for::<customise::KeyValueType>();
+    g.subschema_for::<customise::InlineKind>();
     g.subschema_for::<customise::KeyDefault>();
     g.subschema_for::<customise::KeyParam>();
     g.subschema_for::<customise::PrecedenceClass>();
@@ -210,4 +223,16 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<crate::manifest::ui::Editor>();
     g.subschema_for::<crate::manifest::ui::Card>();
     g.subschema_for::<crate::manifest::ui::Panel>();
+    // 8L Task 11–12: workflows contribution, closed expression form, and command outputs.
+    g.subschema_for::<crate::workflow::OutputIdKind>();
+    g.subschema_for::<crate::manifest::CommandOutput>();
+    g.subschema_for::<crate::workflow::expr::WorkflowExprOp>();
+    g.subschema_for::<crate::workflow::expr::WorkflowExpr>();
+    g.subschema_for::<crate::workflow::expr::WorkflowExprProblem>();
+    g.subschema_for::<crate::manifest::WorkflowFailPolicy>();
+    g.subschema_for::<crate::manifest::WorkflowStepOn>();
+    g.subschema_for::<crate::manifest::WorkflowStep>();
+    g.subschema_for::<crate::manifest::WorkflowTriggerBase>();
+    g.subschema_for::<crate::manifest::WorkflowTrigger>();
+    g.subschema_for::<crate::manifest::WorkflowContribution>();
 }

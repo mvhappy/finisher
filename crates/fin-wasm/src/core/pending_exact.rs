@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, HashSet};
 use fin_core::rebase::Step;
 use fin_core::record::resolve_ops;
 use fin_core::{
-    Applied, ApplyEnv, CoreError, IdAlloc, IdKind, MemIds, Op, Project, TextMeasurer, Tx,
+    Applied, ApplyEnv, CoreError, IdAlloc, IdKind, MemIds, Op, Project, Shift, TextMeasurer, Tx,
     rebase_tx_env,
 };
 
@@ -185,6 +185,7 @@ impl Pending {
         };
         let mut parts = vec![form];
         let mut bindings = named.clone();
+        let mut shifts = x.applied.diff.shifts.clone();
         let project = if n == 1 {
             x.applied.project.clone()
         } else {
@@ -209,10 +210,16 @@ impl Pending {
                 at += e.form.len();
             }
             bindings.extend(r.applied.bindings);
+            // The tail's ops follow the head's in the queue's concat.
+            let head = u32::try_from(self.entries[0].form.len()).unwrap_or(u32::MAX);
+            shifts.extend(r.applied.diff.shifts.into_iter().map(|s| Shift {
+                op: s.op.saturating_add(head),
+                ..s
+            }));
             r.applied.project
         };
         self.set_drawn(&bindings, parts);
-        self.speculative = Some(project);
+        self.draw(Some(project), &shifts);
         Ok(())
     }
 }

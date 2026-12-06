@@ -61,7 +61,10 @@ const t = setInterval(() => {
     await vi.advanceTimersByTimeAsync(EVAL_START_TIMEOUT_MS - 60_000);
     expect(settled ? await starting : "still waiting").toBe("still waiting");
     writeFileSync(join(dataDir, "go"), "");
-    // Each poll of the start, until the fake has seen `go` and written its file.
+    // The fake (a real process, polling on real time) writes its file first: stepping the test's
+    // clock before then could use up the minute left while a loaded host has not yet run it.
+    await until(() => existsSync(join(dataDir, "finisherd.json")));
+    // Each poll of the start, until it has read the file.
     while (!settled) {
       await vi.advanceTimersByTimeAsync(25);
       await new Promise((r) => setImmediate(r));

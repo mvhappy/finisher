@@ -183,6 +183,16 @@ pub fn server_tests_ran_or_explicitly_skipped() {
     panic!("{failure}");
 }
 
+/// A check that needs the JS side and cannot run (`why`): skipped where
+/// `FIN_SKIP_SERVER_TESTS=1` asks for it (not under `FIN_REQUIRE_SERVER=1`), failed otherwise.
+pub fn skip_or_fail(why: &str) {
+    if env_on(SKIP_ENV) && !env_on(REQUIRE_ENV) {
+        eprintln!("SKIPPED ({SKIP_ENV}=1) {why}");
+        return;
+    }
+    panic!("{why}; or set {SKIP_ENV}=1 to skip it on purpose");
+}
+
 /// A running finisherd with its own server-data directory.
 pub struct Server {
     child: Option<Child>,

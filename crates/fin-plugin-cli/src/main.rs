@@ -18,13 +18,16 @@ USAGE:
   fin-plugin new content|code <dir>
   fin-plugin validate <dir> [--plugins <server-data>/plugins] [--features <id>…]
   fin-plugin pack <dir> -o <file.finpkg>
-  fin-plugin test <dir> [--profile command|hook|analyzer|file|content|ui] [--fixture <snapshot.json>] [--exec <path>] [--node <path>]
+  fin-plugin test <dir> [--profile command|hook|analyzer|file|content|ui|codec] [--fixture <snapshot.json>] [--exec <path>] [--node <path>]
         runs the plugin through a conformance profile on a fake host (`command`: every
         command answers in time with valid output, honours cancel, makes no call outside
         its permissions and logs no path or secret; `hook`: every hook handler answers a
         sample request of its event in time with allow, block or context; `file`: every import
         and export runs on a sample input and the fixture, answers a result of its direction, leaves
-        in out/ exactly the files it declares and has no network). --exec: a native plugin's executable
+        in out/ exactly the files it declares and has no network; `codec`: every declared decoder,
+        through its helper, decodes generated fixtures to the right frames, seeks within its
+        seekCost, reports its caps truthfully, survives truncated and corrupt input with typed
+        errors, stops within 2 s of a cancel and keeps the fin-shm ring rules). --exec: a native plugin's executable
         when <dir> is a source tree; --node: the Node a `node` plugin runs on
   fin-plugin keygen <private.pem> [--public <public.pem>]
   fin-plugin registry <command> ...        (see `fin-plugin registry --help`)

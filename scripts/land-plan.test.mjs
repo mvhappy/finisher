@@ -7,7 +7,7 @@ import { fixtureRoot } from "./gate-helpers.mjs";
 import { cargoTestInvocations, WORKFLOW } from "./check-ci-tests.mjs";
 import { fileURLToPath } from "node:url";
 import {
-  changedFiles, CI_STEPS, CLIENT_GATE_ENTRIES, CLIENT_GATE_FILES, VITEST_RUN, CLIPPY_HOOK_LINES, CLIPPY_LINES, cratesOf, dependents, isDocs, owner, patchedCrates, plan, SEPARATE_LINES, select,
+  changedFiles, CI_STEPS, CLIENT_GATE_ENTRIES, CLIENT_GATE_FILES, CLIENT_TEST_DIRS, CLIENT_TEST_FILES, VITEST_RUN, CLIPPY_HOOK_LINES, CLIPPY_LINES, cratesOf, dependents, isDocs, owner, patchedCrates, plan, SEPARATE_LINES, select,
 } from "./land-plan.mjs";
 
 // The runner exports its LAND_* settings (land.env) into the check, and so into these tests: drop them, so a
@@ -239,6 +239,58 @@ test("global triggers select everything", () => {
     assert.equal(p.packages.length, PACKAGES.length, f);
     assert.equal(cmd(p, "vitest"), `FIN_REQUIRE_WASM=1 FIN_REQUIRE_SERVER=1 FIN_FONT_CACHE="$FIN_LAND_FONT_CACHE" FIN_REQUIRE_FONTS=1 ${VITEST_RUN}`, f);
   }
+});
+
+// The client side: ui and client-core build on the contracts; the client app on both and on i18n;
+// the desktop app on the client app.
+const CLIENT_SIDE = [
+  pkg("@finisher/ui", "packages/ui", ["@finisher/contracts"]),
+  pkg("@finisher/i18n", "packages/i18n"),
+  pkg("@finisher/client-core", "packages/client-core", ["@finisher/contracts"]),
+  pkg("@finisher/client", "apps/client", ["@finisher/ui", "@finisher/client-core", "@finisher/i18n"]),
+  pkg("@finisher/desktop", "apps/desktop", ["@finisher/client"]),
+];
+const runClient = (changed) => run(changed, { packages: [...PACKAGES, ...CLIENT_SIDE] });
+const CLIENT_VITEST = `${VITEST_RUN} --project client --project client-dom`;
+
+test("a client package's change runs the client projects on it and its dependents, and builds nothing", () => {
+  const p = runClient(["packages/ui/src/components/Button.tsx"]);
+  assert.deepEqual(p.packages, ["@finisher/client", "@finisher/desktop", "@finisher/ui"]);
+  assert.deepEqual(p.crates, []);
+  assert.deepEqual(names(p), ["golden-schema", "gates", "vitest"]);
+  const step = p.steps.find((s) => s.name === "vitest");
+  assert.deepEqual(step, { name: "vitest", group: "tests", run: `${CLIENT_VITEST} packages/ui apps/client apps/desktop`, rerun: 'node scripts/land-vitest.mjs rerun "$LAND_VITEST_JSON"' });
+  assert.deepEqual(p.vitestDirs, ["packages/ui", "apps/client", "apps/desktop"]);
+  assert.equal(isDocs(p), false);
+  // A leaf: only itself. A package with no dependents among the apps' closure: itself and the apps.
+  assert.equal(cmd(runClient(["apps/desktop/src/main.ts"]), "vitest"), `${CLIENT_VITEST} apps/desktop`);
+  assert.equal(cmd(runClient(["packages/i18n/src/en.ts"]), "vitest"), `${CLIENT_VITEST} packages/i18n apps/client apps/desktop`);
+  // The presubmit's scope still typechecks them.
+  assert.match(cmd(plan({ changed: ["packages/ui/src/index.ts"], crates: CRATES, packages: [...PACKAGES, ...CLIENT_SIDE] }, { scope: "diff" }), "gates"), / --ts$/);
+});
+
+test("a change that reaches a server package keeps the builds: one vitest step, the client packages' dirs in it", () => {
+  const p = runClient(["packages/contracts/src/x.ts"]);
+  for (const name of ["@finisher/ui", "@finisher/client-core", "@finisher/client", "@finisher/desktop", "finisherd"]) assert.ok(p.packages.includes(name), name);
+  for (const step of ["fin-node build:test", "font cache", "rust build"]) assert.ok(names(p).includes(step), step);
+  assert.equal(names(p).filter((n) => n === "vitest").length, 1);
+  assert.match(cmd(p, "vitest"), /^FIN_REQUIRE_WASM=1 FIN_REQUIRE_SERVER=1 .* packages\/ui packages\/client-core apps\/client apps\/desktop$/);
+  assert.doesNotMatch(cmd(p, "vitest"), /--project/);
+});
+
+test("the client projects' own files select every client package, and their proofs in the gate tests", () => {
+  for (const f of CLIENT_TEST_FILES) {
+    const p = runClient([f]);
+    assert.deepEqual(p.packages, ["@finisher/client", "@finisher/client-core", "@finisher/desktop", "@finisher/i18n", "@finisher/ui"], f);
+    assert.deepEqual(names(p), ["golden-schema", "gate tests", "gates", "vitest"], f);
+    assert.equal(cmd(p, "vitest"), `${CLIENT_VITEST} packages/ui packages/i18n packages/client-core apps/client apps/desktop`, f);
+  }
+  for (const f of CLIENT_TEST_FILES) assert.ok(existsSync(fileURLToPath(new URL(`../${f}`, import.meta.url))), f);
+});
+
+test("the plan's client dirs are the client projects' roots", async () => {
+  const { CLIENT_ROOTS } = await import("../client.vitest.config.ts");
+  assert.deepEqual(CLIENT_TEST_DIRS, CLIENT_ROOTS);
 });
 
 test("vendored sources: a submodule selects the crate that builds it; a patched crate its dependents; an unnamed one everything", () => {
