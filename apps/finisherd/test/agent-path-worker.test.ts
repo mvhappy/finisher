@@ -13,11 +13,12 @@ import { join } from "node:path";
 import type { Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { deadline } from "./support/hang-guard.ts";
 import { linkOrSkip } from "./support/link-or-skip.ts";
 import { resolveCliHome } from "../src/agent/cli-home-core.ts";
 import { type CliHomeRule, cliHomeRule, ruleFor } from "../src/agent/cli-home-rule.ts";
 import { hostEnv } from "../src/agent/cli-paths.ts";
-import { guardJob, type PathJob } from "../src/agent/path-job.ts";
+import { guardJob, LATE, type PathJob } from "../src/agent/path-job.ts";
 import { GUARD_DEADLINE_MS, PathWorker, POOL_MAX, QUEUE_MS, STUCK_MAX } from "../src/agent/path-worker.ts";
 import { type ProviderRequest, providerPermissions } from "../src/agent/permissions.ts";
 import type { RuleSource } from "../src/agent/rules.ts";
@@ -49,8 +50,9 @@ beforeEach(() => {
 });
 afterEach(async () => {
   // Every stuck worker is let go (its FIFO gets a writer) and waited for, so none outlives the test.
-  const deadline = Date.now() + 10_000;
-  while (clients.some((c) => c.stuck > 0) && Date.now() < deadline) {
+  // Under load a worker's exit may take long: the floor is the hook's own timeout (`hang-guard.ts`).
+  const end = deadline(10_000);
+  while (clients.some((c) => c.stuck > 0) && Date.now() < end) {
     for (const f of fifos) release(f);
     await new Promise((r) => setTimeout(r, 20));
   }
@@ -251,16 +253,18 @@ describe.skipIf(HOST === "win32")("the path worker (#288)", () => {
   test("a ready that arrives past the start bound is a stuck load: its queue is denied", async () => {
     const r = await rule();
     let skew = 0;
-    // A real start timer far away (2 s); the clock jumps past the start bound while the worker loads (400 ms).
-    const paths = client({ entry: LATE_ENTRY, workerData: { ms: 400 }, startMs: 2_000, now: () => performance.now() + skew });
+    // The real start timer is out of reach (10 min): only the ready can end this load. The clock
+    // jumps past the start bound while the worker loads (400 ms), so its ready is a stuck load.
+    // How long the load takes on a busy host changes nothing (#1117).
+    const startMs = 600_000;
+    const paths = client({ entry: LATE_ENTRY, workerData: { ms: 400 }, startMs, now: () => performance.now() + skew });
     const job = { workspace: { real: ws, given: ws }, platform: HOST, guard: guardJob(ruleFor(r, false), "Read", { file_path: join(ws, "a.txt") }) };
     const warm = paths.prewarm();
     const answer = paths.run(job);
-    skew = 10_000;
-    const t0 = Date.now();
+    skew = 10 * startMs;
     expect(await warm).toBe(false);
-    expect(await answer).toEqual({ verdict: "unresolvable", inside: false });
-    expect(Date.now() - t0).toBeLessThan(1_500);
+    // `LATE` by identity: a load that crashed would answer the deep-equal `DENIED`.
+    expect(await answer).toBe(LATE);
   });
 
   test("a replacement's start never revives a queued job already past its deadline", async () => {
