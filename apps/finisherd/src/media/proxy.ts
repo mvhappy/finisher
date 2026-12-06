@@ -24,10 +24,10 @@
 //   for once its proxy was submitted or found, or it failed for good; a transient failure is
 //   tried again at the next open or commit.
 import { type FinError, type JobOwner, type JobView, type WireKeys, itemResultToWire } from "@finisher/contracts";
+import { BUDGETS } from "@finisher/contracts/budgets";
 import type { EntryMeta, ProxyParams, ProxyResult, ProxyStatus, ProxyTierStatus } from "@finisher/core-types";
 import { type MediaCache, mediaProxyPlan } from "@finisher/fin-node";
 import { mediaProbeWorker, workerBackedProbe } from "./probe-worker.ts";
-import { BUDGETS } from "@finisher/contracts/budgets";
 import { Context, Effect } from "effect";
 import { retryBusy } from "../busy-retry.ts";
 import { attempt, finError, finErrorRaw } from "../errors.ts";

@@ -20,10 +20,10 @@
 //   build decodes; its version is `<recipe version>.<RENDER_VERSION>.<AUDIO_VERSION>`, so either
 //   version moving makes every feed again (their keys move too).
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
+import { BUDGETS } from "@finisher/contracts/budgets";
 import type { CommittedTx, EntryMeta, PcmParams, PcmResult } from "@finisher/core-types";
 import { type MediaCache, mediaPcmPlan, mediaVersions } from "@finisher/fin-node";
 import { mediaProbeWorker, workerBackedProbe } from "./probe-worker.ts";
-import { BUDGETS } from "@finisher/contracts/budgets";
 import { Effect } from "effect";
 import { retryBusy } from "../busy-retry.ts";
 import { attempt, finError, finErrorRaw } from "../errors.ts";
