@@ -20,6 +20,7 @@ import { AgentServer, open } from "./support/agent-server.ts";
 import { claudeHomeOf, signInClaude } from "./support/claude-sign-in.ts";
 import { addAsset, commit, confirmed, type Exit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 import { debugBin } from "./support/debug-bin.ts";
+import { deadline, TEST_TIMEOUT_MS } from "./support/hang-guard.ts";
 
 const WIN = process.platform === "win32";
 const FAKE = debugBin("fake-claude");
@@ -27,6 +28,8 @@ const FIN = resolveFinPath({ models: [] } as unknown as Parameters<typeof resolv
 const REQUIRE = process.env.FIN_REQUIRE_SERVER === "1";
 const VERSION = "2.1.321";
 const CHILD = fileURLToPath(new URL("./support/agent-process-child.ts", import.meta.url));
+/** Each case starts a server and a CLI: a minute on a quiet host, and never less than the run's test timeout. */
+const SLOW = Math.max(60_000, TEST_TIMEOUT_MS);
 
 /** `test`, or skipped with its reason in the name. Off Windows only: the fake's `Bash` is a POSIX login shell. */
 const skipNamed =
@@ -84,6 +87,9 @@ type Observed = { argv: string[]; spawned?: { argv: string[] }[] }[];
 
 /** One turn of `Bash` calls (auto mode: the classifier allows each unless the call says otherwise), then its result. */
 const bashTurn = (...calls: Record<string, unknown>[]) => ({
+  // The fake's wait for finisherd's MCP handshake (1 s by default) when the turn's `user` line
+  // comes first, as it may on a loaded host (#1116): the turn starts as soon as the handshake ends.
+  mcpTimeoutMs: SLOW,
   steps: [...calls.map((c, i) => ({ ...(i === 0 ? { expect: "user" } : {}), ask: { tool: "Bash", bash: true, classifier: "allow", ...c } })), { cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }],
 });
 
@@ -116,8 +122,11 @@ async function claudeServer(script: Record<string, unknown>, opts: { autoMode?: 
 
 const start = async (r: Running) => ok<{ sessionInfo: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", prompt: "go" })).sessionInfo;
 
+// A wait asserts that its condition comes, not how fast (#1116): on a loaded host a turn that takes
+// a second alone takes tens, so its floor is the test's timeout (`hang-guard.ts`), which is what
+// catches a hang.
 async function until<T>(f: () => T | undefined, ms = 20_000): Promise<T> {
-  const end = Date.now() + ms;
+  const end = deadline(ms);
   for (;;) {
     const v = f();
     if (v !== undefined) return v;
@@ -166,14 +175,14 @@ describe("Claude Code's own Bash (Q1(b))", () => {
     expect(approvalNodes(s.id)).toEqual([expect.objectContaining({ by: "harness", decision: "allow" })]);
     // No FIN_CALL reaches the CLI's commands.
     expect(observed(r)[0]!.argv.join(" ")).not.toContain("FIN_CALL");
-  }, 60_000);
+  }, SLOW);
 
   withFin("opaque_bash_call_is_ambiguous: a command whose fin run is hidden (an expansion) is ambiguous, never inferred", async () => {
     const r = await claudeServer(bashTurn({ input: { command: `X='${FIN}'; "$X" bin add --name opaque > out.json` } }));
     const s = await start(r);
     expect((await settle(s.id)).status).toBe("idle");
     expect(store().txsOfSession(s.id)).toEqual([expect.objectContaining({ callId: null, attribution: "ambiguous" })]);
-  }, 60_000);
+  }, SLOW);
 
   withFin("window_opens_at_tool_use: the CLI commits before the runtime stores the call node: still inferred", async () => {
     const r = await claudeServer(bashTurn({ input: { command: `'${FIN}' bin add --name early > out.json` }, commitBeforeResultAck: true }));
@@ -184,7 +193,7 @@ describe("Claude Code's own Bash (Q1(b))", () => {
     // Joined exactly all the same: on the commit, or named on the call's tool result.
     const [call] = callIds(s.id);
     expect(tx1?.callId === call || JSON.stringify(nodes(s.id)).includes(tx1!.txId)).toBe(true);
-  }, 60_000);
+  }, SLOW);
 
   withFake("background_bash_rejected: run_in_background is refused by the CLI under CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", async () => {
     const r = await claudeServer(bashTurn({ input: { command: "sleep 30", run_in_background: true } }));
@@ -193,7 +202,7 @@ describe("Claude Code's own Bash (Q1(b))", () => {
     expect(results(s.id)).toEqual([expect.objectContaining({ ok: false })]);
     expect(outputOf(s.id)[0]).toMatch(/run_in_background/);
     expect(observed(r).flatMap((o) => o.spawned ?? [])).toEqual([]);
-  }, 60_000);
+  }, SLOW);
 
   withFake("rc_export_reaches_bash: the login shell sources the user's rc in finisherd's HOME (Q-A, AM-15)", async () => {
     writeFileSync(join(tmp, "home", ".bash_profile"), "export FAKE_RC_PROBE=from-the-users-rc\n");
@@ -201,7 +210,7 @@ describe("Claude Code's own Bash (Q1(b))", () => {
     const s = await start(r);
     expect((await settle(s.id)).status).toBe("idle");
     expect(outputOf(s.id)[0]).toContain("rc=from-the-users-rc");
-  }, 60_000);
+  }, SLOW);
 
   // Review S6 (coordinator's acceptance): the user's rc may override the session's keys in the
   // shell (the fake sources it after the CLI's environment, the strictest reading; TODO(7D Task
@@ -216,7 +225,7 @@ describe("Claude Code's own Bash (Q1(b))", () => {
     expect(outputOf(s.id)[0]).toContain(`session=${other}`);
     expect(store().txsOfSession(s.id)).toHaveLength(1);
     expect(store().txsOfSession(other)).toEqual([]);
-  }, 60_000);
+  }, SLOW);
 
   for (const [key, value] of [
     ["FIN_CREDENTIAL", "/nonexistent/credential.json"],
@@ -233,7 +242,7 @@ describe("Claude Code's own Bash (Q1(b))", () => {
       // Refused: no commit in this session, nor anywhere else on the server.
       expect(store().txsOfSession(s.id)).toEqual([]);
       expect(allTxs()).toEqual([]);
-    }, 60_000);
+    }, SLOW);
   }
 
   withFake("manual_bash_asks_a_person: in manual mode a Bash call is a card under sandbox.notEnforced, with no remember", async () => {
@@ -245,7 +254,7 @@ describe("Claude Code's own Bash (Q1(b))", () => {
     expect((await settle(s.id)).status).toBe("idle");
     expect(outputOf(s.id)[0]).toContain("manual");
     expect(approvalNodes(s.id).filter((p) => p.decision !== undefined)).toEqual([expect.objectContaining({ tool: "Bash", decision: "allow", by: "user" })]);
-  }, 60_000);
+  }, SLOW);
 
   withFake("interrupt_ends_bash: the interrupt ends the running command with the CLI's process group", async () => {
     const pidFile = join(tmp, "bash.pid");
@@ -264,7 +273,7 @@ describe("Claude Code's own Bash (Q1(b))", () => {
         return true;
       }
     });
-  }, 60_000);
+  }, SLOW);
 
   withFake("bash_cannot_answer_approval: a Bash command with console.key cannot answer a card, ask a code or mint a ticket (AM-16)", async () => {
     const r = await claudeServer(bashTurn({ input: { command: "true" } }));
@@ -286,5 +295,5 @@ describe("Claude Code's own Bash (Q1(b))", () => {
       if (!e.ok) expect({ code: e.error.code, ...(e.error.details as Record<string, unknown>) }, k).toMatchObject({ code: "HUMAN_ONLY", reason: "agentProcess", session: s.id });
     }
     expect(store().approval(approval.id)?.status).toBe("open");
-  }, 60_000);
+  }, SLOW);
 });

@@ -19,6 +19,13 @@ export function inline(s: Schema.Top): Record<string, unknown> {
 export const strictPayloads = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.FIN_STRICT_ERRORS === "1";
 
 /**
+ * The annotation of a kept value's check that holds the schema it is typed by: the check's own
+ * schema is `Any`, so what reads types from schemas (the page contracts' generator,
+ * `scripts/generate-page.mjs`) finds the typed one here.
+ */
+export const KEPT_TYPED = "keptTyped";
+
+/**
  * An object passed through untouched (its key order and members it does not name kept): typed as
  * `typed`'s type; its JSON Schema `typed`'s. Checked against `typed` only when `strictPayloads()`:
  * a test fails on a writer that broke its kind's record, production relays the payload as stored.
@@ -27,7 +34,7 @@ export function kept<S extends Schema.Top>(typed: S): Schema.Codec<S["Type"], { 
   const is = Schema.is(typed as unknown as Schema.Codec<unknown>);
   const json = inline(typed);
   // On `Any` (`{}`), the filter's JSON Schema is the whole schema, not an `allOf` member (`Unknown` drops it).
-  return Schema.Any.check(Schema.makeFilter((v) => !strictPayloads() || is(v), { expected: "the payload of its kind", toJsonSchema: () => json })) as unknown as Schema.Codec<S["Type"], { readonly [k: string]: unknown }>;
+  return Schema.Any.check(Schema.makeFilter((v) => !strictPayloads() || is(v), { expected: "the payload of its kind", toJsonSchema: () => json, [KEPT_TYPED]: typed })) as unknown as Schema.Codec<S["Type"], { readonly [k: string]: unknown }>;
 }
 
 
@@ -36,5 +43,6 @@ export const EmptyObject: Schema.Codec<Record<string, never>> = Schema.Any.check
   Schema.makeFilter((v) => !strictPayloads() || (typeof v === "object" && v !== null && !Array.isArray(v) && Object.keys(v).length === 0), {
     expected: "an empty object",
     toJsonSchema: () => ({ type: "object", additionalProperties: false }),
+    [KEPT_TYPED]: Schema.Struct({}),
   }),
 ) as unknown as Schema.Codec<Record<string, never>>;

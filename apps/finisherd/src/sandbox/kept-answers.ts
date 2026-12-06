@@ -1,8 +1,9 @@
 // The directory answers the CLI trust check asks of the host (`acl.ts`'s `dsmemberutil`,
 // `account-db.ts`'s `dscl` and `getent`), kept across checks. Every detection, and every spawn's
-// re-check, builds a fresh check; on a loaded macOS host each `dsmemberutil` run can take seconds
+// re-check, builds a fresh check; on a loaded macOS host a `dsmemberutil` run can take seconds
 // (and a stalled one is tried twice, `acl.ts`'s `retryingExec`), all of it synchronous on the event
-// loop, so asking again each time cost a detection about 10 s on a CI runner.
+// loop, so the answers are not asked again each time. (The ~10 s detections on macOS CI were not
+// these: the tests' `HOME` lay under the autofs `/home`, `test/support/absent-home.ts`.)
 //
 // What is kept, and why it stays fail-closed:
 // - Only an answer the command gave and the caller's `keep` accepts (a well-formed one). A run that

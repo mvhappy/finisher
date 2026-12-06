@@ -114,6 +114,16 @@ test("scope: shipped code is never checked, test tooling is", () => {
   assert.deepEqual(run({ "apps/desktop/src/spawn.ts": `${MAIN_DEF}spawn(process.execPath, [MAIN], { env: process.env });` }), []);
 });
 
+test("the client and desktop packages' test tooling is checked, .tsx too; their shipped code is not", () => {
+  for (const p of ["apps/desktop/test/launch.test.tsx", "apps/client/test/support/server.tsx", "apps/client/src/app.test.tsx", "packages/client-core/test/support/server.ts", "packages/client-core/src/session.test.tsx"]) assert.ok(checked(p), p);
+  for (const p of ["apps/client/src/App.tsx", "apps/desktop/src/main/server.tsx", "packages/client-core/src/session.ts"]) assert.ok(!checked(p), p);
+  const bare = `${MAIN_DEF}spawn(process.execPath, [MAIN], { env: { PATH: "/usr/bin" } });`;
+  const out = run({ "apps/desktop/test/launch.test.tsx": bare, "apps/client/src/app.test.tsx": bare, "packages/client-core/test/support/server.ts": bare, "apps/desktop/src/main/server.tsx": bare });
+  assert.deepEqual(out.map((l) => l.split(": starts finisherd")[0]).sort(), ["TEST_SECRETS apps/client/src/app.test.tsx", "TEST_SECRETS apps/desktop/test/launch.test.tsx", "TEST_SECRETS packages/client-core/test/support/server.ts"]);
+  // A .test.tsx is a file vitest runs: the config's pin reaches a launch on process.env.
+  assert.deepEqual(run({ "apps/client/src/app.test.tsx": `${MAIN_DEF}spawn(process.execPath, [MAIN], { env: process.env });` }), []);
+});
+
 test("an env passed by parameter: a local helper whose callers all pin", () => {
   const helper = `${MAIN_DEF}function launch(dir, env) {\n  return spawn(process.execPath, [MAIN, "--server-data", dir], { env });\n}\n`;
   assert.deepEqual(run({ "scripts/a.mjs": `${helper}launch("a", { ...process.env, FIN_SECRETS: "file" });\nlaunch("b", { ...process.env, FIN_SECRETS: "file" });` }), []);

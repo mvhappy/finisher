@@ -45,14 +45,18 @@ export const FORMS =
   'accepted: an env object whose FIN_SECRETS: "file" no later spread overrides (inline, in an options object or a const), a pinning constant spread last, a function of the file returning such an env, process.env.FIN_SECRETS = "file", a pinned argument at a helper\'s env parameter, or (Rust) .env("FIN_SECRETS", "file") after any .envs';
 
 /** Test tooling: the paths checked. */
-const TOOLING = [/^scripts\//, /^crates\/[^/]+\/tests\//, /^crates\/[^/]+\/src\/(?:.*\/)?tests?(?:\/|\.rs$)/, /^packages\/preview\/harness\//, /^packages\/eval\//, /^apps\/[^/]+\/scripts\//, /^apps\/[^/]+\/test\//];
+const TOOLING = [
+  /^scripts\//, /^crates\/[^/]+\/tests\//, /^crates\/[^/]+\/src\/(?:.*\/)?tests?(?:\/|\.rs$)/, /^packages\/preview\/harness\//, /^packages\/eval\//, /^apps\/[^/]+\/scripts\//, /^apps\/[^/]+\/test\//,
+  // The client and desktop packages keep tests beside their sources too (client.vitest.config.ts).
+  /^packages\/client-core\/test\//, /^(?:packages\/client-core|apps\/[^/]+)\/src\/.*\.test\.tsx?$/,
+];
 /** Files vitest runs, whose `process.env` its configs pin. */
-const VITEST_RUN = /^(?:apps|packages)\/[^/]+\/test\/|\.test\.(?:mjs|cjs|js|ts)$/;
+const VITEST_RUN = /^(?:apps|packages)\/[^/]+\/test\/|\.test\.(?:mjs|cjs|js|ts|tsx)$/;
 const VITEST_CONFIG = /(?:^|\/)[^/]*vitest\.config\.(?:ts|mts|mjs|js)$/;
 
 /** Whether `path` (repo-relative, "/") is test tooling to check. */
 export function checked(path) {
-  if (!/\.(?:mjs|cjs|js|ts|rs)$/.test(path) || VITEST_CONFIG.test(path)) return false;
+  if (!/\.(?:mjs|cjs|js|ts|tsx|rs)$/.test(path) || VITEST_CONFIG.test(path)) return false;
   if (path === "scripts/check-test-secrets.mjs" || path === "scripts/check-test-secrets.test.mjs") return false;
   return TOOLING.some((r) => r.test(path));
 }

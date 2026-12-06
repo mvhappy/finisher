@@ -81,3 +81,14 @@ test("hand-written C under crates/ is capped; libvpx's generated config and thir
   assert.match(r.out, /crates\/fin-vpx-sys\/shim\/fin_vpx\.h: 601 lines/);
   assert.doesNotMatch(r.out, /config|third_party/);
 });
+
+test("a .tsx file of the client and desktop packages is capped as source, its test as a test", () => {
+  const r = gate(fixtureRoot({
+    "apps/client/src/Editor.tsx": lines(601),
+    "apps/desktop/src/window.test.tsx": lines(1501),
+    "packages/client-core/src/Session.tsx": lines(600),
+    "packages/client-core/src/session.test.tsx": lines(1500),
+  }));
+  assert.equal(r.code, 1);
+  assert.deepEqual(r.out.trim().split("\n").sort(), ["apps/client/src/Editor.tsx: 601 lines > 600", "apps/desktop/src/window.test.tsx: 1501 lines > 1500"]);
+});
