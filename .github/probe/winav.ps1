@@ -1,9 +1,19 @@
 # The #823 probe: how often tests/all.rs crashes on WARP with parallel and serial test threads,
-# then one crash's stack under cdb (second-chance access violation; every thread's stack).
+# with a WER full dump of the first crashes (uploaded with the exe and PDB), then one crash under cdb.
 $ErrorActionPreference = 'Continue'
 $out = New-Item -ItemType Directory -Force winav-out
 $exe = (Get-ChildItem target/release/deps/all-*.exe | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
 "exe: $exe" | Tee-Object -Append "$out/summary.txt"
+# WER LocalDumps: a full dump of each crash (at most 2) into winav-out/dumps, with the exe and
+# its PDB beside it, for the stack offline.
+$dumps = New-Item -ItemType Directory -Force "$out/dumps"
+$key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps'
+New-Item -Force -Path $key | Out-Null
+New-ItemProperty -Force -Path $key -Name DumpFolder -PropertyType ExpandString -Value $dumps.FullName | Out-Null
+New-ItemProperty -Force -Path $key -Name DumpType -PropertyType DWord -Value 2 | Out-Null
+New-ItemProperty -Force -Path $key -Name DumpCount -PropertyType DWord -Value 2 | Out-Null
+Copy-Item $exe $dumps
+Copy-Item ($exe -replace '\.exe$', '.pdb') $dumps -ErrorAction SilentlyContinue
 Get-CimInstance Win32_Processor | Select-Object Name, NumberOfLogicalProcessors | Out-String | Tee-Object -Append "$out/summary.txt"
 
 function Run-Rate($label, $n, $extra) {
@@ -18,7 +28,7 @@ function Run-Rate($label, $n, $extra) {
 }
 
 Run-Rate 'parallel' 10 @()
-Run-Rate 'serial' 6 @('--test-threads=1')
+Run-Rate 'serial' 10 @('--test-threads=1')
 
 $cdb = @(
   "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe",
