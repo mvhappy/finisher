@@ -27,6 +27,7 @@ use crate::ops::mask_remove::MaskRemove;
 use crate::ops::mask_set::MaskSet;
 use crate::ops::mask_update::MaskUpdate;
 use crate::ops::param_set::ParamSet;
+use crate::ops::project_set_content_language::ProjectSetContentLanguage;
 use crate::ops::style_set_safe_area::StyleSetSafeArea;
 use crate::ops::timeline_add::TimelineAdd;
 use crate::ops::timeline_remove::TimelineRemove;
@@ -252,6 +253,9 @@ pub enum Op {
     /// Points a clip or image item at another asset of the same kind, keeping everything else.
     #[serde(rename = "item.relink")]
     ItemRelink(ItemRelink),
+    /// Sets the project's content language, or returns it to unset (schema 15).
+    #[serde(rename = "project.setContentLanguage")]
+    ProjectSetContentLanguage(ProjectSetContentLanguage),
     /// Client alias of `item.insert` of a clip in ripple mode.
     #[serde(rename = "clip.insert")]
     ClipInsert {

@@ -25,10 +25,10 @@ pub use fin_core::{
     ItemDelete, ItemInsert, ItemLink, ItemMove, ItemRelink, ItemRemove, ItemRestore, ItemSlide,
     ItemSlip, ItemSplit, ItemTrim, ItemUnlink, KeyframeRemove, KeyframeRestore, KeyframeSet,
     MarkerAdd, MarkerRemove, MarkerSet, MaskAdd, MaskDrop, MaskMove, MaskRemove, MaskSet,
-    MaskUpdate, Op, ParamSet, SlideSides, StyleAdd, StyleRemove, StyleSet, StyleSetSafeArea,
-    TimelineAdd, TimelineRemove, TimelineRestore, TimelineSet, TrackAdd, TrackCloseRange,
-    TrackMove, TrackOpenRange, TrackRemove, TrackRestore, TrackSet, TransitionRemove,
-    TransitionSet, TrimMode,
+    MaskUpdate, Op, ParamSet, ProjectSetContentLanguage, SlideSides, StyleAdd, StyleRemove,
+    StyleSet, StyleSetSafeArea, TimelineAdd, TimelineRemove, TimelineRestore, TimelineSet,
+    TrackAdd, TrackCloseRange, TrackMove, TrackOpenRange, TrackRemove, TrackRestore, TrackSet,
+    TransitionRemove, TransitionSet, TrimMode,
 };
 // A caption style's text (`CaptionStyle.text`).
 pub use fin_core::layout::{Align, TextStyle};

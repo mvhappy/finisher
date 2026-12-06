@@ -719,6 +719,8 @@ fn every_model_string_is_classified() {
         "LottieInfo.fonts",
         "Marker.color",
         "MaskSource.kind",
+        // A BCP 47 tag the core validates (sub-project 9 O19), not free text.
+        "Project.contentLanguage",
         "SlotSpec.id",
         "SlotSpec.kind",
         "Stroke.color",

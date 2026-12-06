@@ -474,3 +474,48 @@ fn keyed_style_zone_retry_echoes_the_committed_area() {
     assert!(first["resolved"]["fonts"].is_object(), "{first}");
     assert_eq!(again, first, "a retry echoes the commit");
 }
+
+/// A keyed retry of `project set contentLanguage` echoes the commit and commits nothing, a
+/// `--reset` too; the record holds the one op, with the tag as given, or none to unset.
+#[test]
+fn keyed_project_set_retry_echoes_the_commit() {
+    let (server, dir, tag) = setup!("keyed_project_set_retry_echoes_the_commit");
+    let t = T(&server, &dir, &tag);
+    let set = [
+        "--idem-key",
+        "lang-key",
+        "project",
+        "set",
+        "contentLanguage",
+        "uk",
+    ];
+    let first = t.retried(&set);
+    assert_eq!(
+        first["resolved"],
+        json!({ "path": "contentLanguage", "value": "uk" }),
+        "{first}"
+    );
+    let ops = |doc: &Value| {
+        let tx_id = doc["txId"].as_str().unwrap();
+        t.run(&["log", tx_id])["tx"]["ops"].clone()
+    };
+    assert_eq!(
+        ops(&first),
+        json!([{ "op": "project.setContentLanguage", "language": "uk" }])
+    );
+    let reset = [
+        "--idem-key",
+        "unset-key",
+        "project",
+        "set",
+        "contentLanguage",
+        "--reset",
+    ];
+    let first = t.retried(&reset);
+    assert_eq!(
+        first["resolved"],
+        json!({ "path": "contentLanguage", "value": null }),
+        "{first}"
+    );
+    assert_eq!(ops(&first), json!([{ "op": "project.setContentLanguage" }]));
+}

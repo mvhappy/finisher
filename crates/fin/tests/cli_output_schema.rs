@@ -568,6 +568,16 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
         &["timeline", "remove", "%timeline"],
     ),
     (
+        "project.set",
+        By::Person,
+        &["project", "set", "contentLanguage", "pt-BR"],
+    ),
+    (
+        "project.set",
+        By::Person,
+        &["project", "set", "contentLanguage", "--reset"],
+    ),
+    (
         "marker.add",
         By::Person,
         &["--dry-run", "marker", "add", "--at", "1s", "--label", "M"],

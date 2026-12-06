@@ -20,6 +20,7 @@ pub fn own_part(project: &Project) -> PatchProject {
         assets: _,
         styles: _,
         fonts,
+        content_language,
         #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
         skew_probe,
     } = project;
@@ -30,6 +31,7 @@ pub fn own_part(project: &Project) -> PatchProject {
         rate: *rate,
         timelines: timelines.iter().map(|t| t.id.clone()).collect(),
         fonts: fonts.clone(),
+        content_language: content_language.clone(),
         #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
         skew_probe: *skew_probe,
     }
@@ -135,6 +137,7 @@ pub fn same_own_part(a: &Project, b: &Project) -> bool {
         assets: _,
         styles: _,
         fonts,
+        content_language,
         #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
         skew_probe,
     } = a;
@@ -142,8 +145,15 @@ pub fn same_own_part(a: &Project, b: &Project) -> bool {
     if *skew_probe != b.skew_probe {
         return false;
     }
-    (id, name, schema_version, rate, fonts)
-        == (&b.id, &b.name, &b.schema_version, &b.rate, &b.fonts)
+    (id, name, schema_version, rate, fonts, content_language)
+        == (
+            &b.id,
+            &b.name,
+            &b.schema_version,
+            &b.rate,
+            &b.fonts,
+            &b.content_language,
+        )
         && timelines.len() == b.timelines.len()
         && timelines
             .iter()

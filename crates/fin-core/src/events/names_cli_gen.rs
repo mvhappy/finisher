@@ -144,6 +144,7 @@ pub(super) const CLI_COMMAND_NAMES: &[&str] = &[
     "project.open",
     "project.rebuild",
     "project.recover",
+    "project.set",
     "project.status",
     "project.takeover",
     "project.verify",

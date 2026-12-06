@@ -44,8 +44,14 @@ mod common;
 mod compose;
 #[path = "compose_styles.rs"]
 mod compose_styles;
+#[path = "conflict_footprints.rs"]
+mod conflict_footprints;
 #[path = "conflict_rules.rs"]
 mod conflict_rules;
+#[path = "content_language.rs"]
+mod content_language;
+#[path = "content_language_seen.rs"]
+mod content_language_seen;
 #[path = "content_map.rs"]
 mod content_map;
 #[path = "device_ids.rs"]

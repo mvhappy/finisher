@@ -39,6 +39,7 @@ pub use error::{CoreError, Details};
 pub use ids::{ID_KINDS, IdAlloc, IdKind, MemIds};
 pub use layout::{FaceRef, Measured, TextLayout, TextMeasurer, TextRequest, TextStyle};
 pub use model::*;
+pub use ops::ProjectSetContentLanguage;
 pub use ops::{
     AssetAdd, AssetHash, AssetMove, AssetReprobe, AssetUpdate, BinAdd, BinMove, BinRemove,
     DeleteMode, Edge, InsertMode, ItemDelete, ItemInsert, ItemLink, ItemMove, ItemRelink,

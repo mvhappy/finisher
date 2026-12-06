@@ -24,7 +24,7 @@ fn golden(name: &str) -> Value {
 #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn the_step_to_11_is_breaking_and_the_floor_is_the_version() {
-    assert_eq!(SCHEMA_VERSION, 14);
+    assert_eq!(SCHEMA_VERSION, 15);
     assert_eq!(step_class(10), Some(StepClass::Breaking));
     // The floor it set (11) held through the additive 11 → 12 (#314); the breaking 12 → 13
     // (#728) raised it to 13.
@@ -47,7 +47,7 @@ fn current(name: &str) -> Value {
 #[test]
 fn a_v10_record_upcasts_to_the_v11_golden() {
     let got = upcast_record(golden("record_v10.json")).unwrap();
-    assert_eq!(got.schema_version, 14);
+    assert_eq!(got.schema_version, 15);
     let bytes: Value = serde_json::from_slice(&encode_record(&got)).unwrap();
     assert_eq!(bytes, current("record_v11.json"));
 }

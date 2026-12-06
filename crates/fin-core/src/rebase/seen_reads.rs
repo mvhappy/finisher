@@ -163,6 +163,7 @@ pub(super) fn kinds(op: &Op) -> Kinds {
         | Op::CaptionSplit { .. }
         | Op::CaptionSetStyle { .. }
         | Op::MaskRemove { .. }
+        | Op::ProjectSetContentLanguage { .. }
         | Op::ClipDelete { .. } => NONE,
         // Reads no entity (test-only, #317).
         #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]

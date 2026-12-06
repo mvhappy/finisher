@@ -94,6 +94,8 @@ pub struct PatchProject {
     pub timelines: Vec<String>,
     #[serde(default, skip_serializing_if = "Fonts::is_empty")]
     pub fonts: Fonts,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_language: Option<String>,
     /// The synthetic member of the test-only skew step (#317).
     #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -460,6 +462,7 @@ pub fn unflatten(flat: &Flat) -> Result<Project, CoreError> {
         rate,
         timelines: _,
         fonts,
+        content_language,
         #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
         skew_probe,
     } = &flat.project;
@@ -473,6 +476,7 @@ pub fn unflatten(flat: &Flat) -> Result<Project, CoreError> {
         assets,
         styles,
         fonts: fonts.clone(),
+        content_language: content_language.clone(),
         #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
         skew_probe: *skew_probe,
     })

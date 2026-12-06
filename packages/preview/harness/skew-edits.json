@@ -1,5 +1,5 @@
 {
-  "note": "The edits the skew rows write, keyed by model schema version (#317, arch D49). `plain`: an edit that uses nothing new in that version, in that version's edit shape. `new`: the first edit that uses what the version added; null when its step added nothing a row writes. `{timeline}` is the project's first timeline. 10 is the real additive step of arch D48 (#316): a style with a copied safe area. 11 (`track.closeRange`, #724), 12 (the mask list, #314), 13 (`caption.merge` drops the source, #728) and 14 (`item.relink`, a breaking step) are real steps whose new ops need items no row makes: their `new` is null. 15 is the synthetic step of the skew-next builds (`skew.probe`). A real step moves the pin and adds its version here, and the synthetic step moves one up.",
+  "note": "The edits the skew rows write, keyed by model schema version (#317, arch D49). `plain`: an edit that uses nothing new in that version, in that version's edit shape. `new`: the first edit that uses what the version added; null when its step added nothing a row writes. `{timeline}` is the project's first timeline. 10 is the real additive step of arch D48 (#316): a style with a copied safe area. 11 (`track.closeRange`, #724), 12 (the mask list, #314), 13 (`caption.merge` drops the source, #728) and 14 (`item.relink`, a breaking step) are real steps whose new ops need items no row makes: their `new` is null. 15 is the real additive step of sub-project 9 O19: the project's content language. 16 is the synthetic step of the skew-next builds (`skew.probe`). A real step moves the pin and adds its version here, and the synthetic step moves one up.",
   "bySchema": {
     "9": { "plain": [{ "op": "marker.add", "id": "$m", "timeline": "{timeline}", "at": "0", "label": "from model 9" }], "new": null },
     "10": {
@@ -24,6 +24,10 @@
     },
     "15": {
       "plain": [{ "op": "marker.add", "id": "$m", "timeline": "{timeline}", "at": "1/5", "label": "from model 15" }],
+      "new": [{ "op": "project.setContentLanguage", "language": "uk" }]
+    },
+    "16": {
+      "plain": [{ "op": "marker.add", "id": "$m", "timeline": "{timeline}", "at": "7/30", "label": "from model 16" }],
       "new": [{ "op": "skew.probe", "value": "seen" }]
     }
   }

@@ -49,6 +49,7 @@ const INPUT_ONLY: &[&str] = &[
     "mask.move",
     "mask.drop",
     "param.set",
+    "project.set",
     "timeline.add",
     "timeline.set",
     "timeline.remove",

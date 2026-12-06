@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 /// The bytes of [`common::tx`] with no ops, as written before these fields existed.
 const PINNED: &str = concat!(
-    r#"{"txId":"tx-test","author":"test","branch":"main","baseRev":0,"schemaVersion":14,"#,
+    r#"{"txId":"tx-test","author":"test","branch":"main","baseRev":0,"schemaVersion":15,"#,
     r#""ops":[]}"#,
 );
 
