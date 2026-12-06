@@ -6,11 +6,6 @@
   },
   {
     "added": "2026-12-05",
-    "id": "apps/finisherd/test/storage.test.ts > engine events in the registry ops.subscribe ends with HISTORY_REWOUND once history it reported is rewound",
-    "issue": 1244
-  },
-  {
-    "added": "2026-12-05",
     "id": "fin-container::malformed random_mutations_never_panic",
     "issue": 1243
   }
