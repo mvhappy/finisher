@@ -292,6 +292,15 @@ test("the [dir] escape holds only when every selector of a rule's list carries a
   assert.deepEqual(css(text), ["2: left -> inset-inline-start"]);
 });
 
+test("a direction inside a parenthesised list with a comma does not say the rule is meant: :is(), :where() and :not() with one are read", () => {
+  const text = [':is([dir="rtl"] .a, .b) { left: 0; }', ":where(.c:dir(rtl), .d) { right: 0; }", '.e:not([dir="ltr"], .f) { margin-left: 0; }', ':is([dir="rtl"] .g) { left: 0; }'].join("\n");
+  assert.deepEqual(css(text), ["1: left -> inset-inline-start", "2: right -> inset-inline-end", "3: margin-left -> margin-inline-start"]);
+});
+
+test("a comma inside quotes does not split a selector: the rule's one selector carries its direction", () => {
+  assert.deepEqual(css('[dir="rtl"] [data-x="a,b"] { left: 0; }\n[dir="rtl"] [data-y=\'c,d\'] { right: 0; }'), []);
+});
+
 test("tripwire: every named spacing value of the design system's tokens is one the gate reads after a physical utility", () => {
   // A token `--spacing-gutter` makes `ml-gutter` a utility, and the gate reads only the values it knows.
   const tokens = readFileSync(new URL("../packages/ui/src/styles/tokens.css", import.meta.url), "utf8");

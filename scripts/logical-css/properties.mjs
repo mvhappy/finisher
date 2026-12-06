@@ -23,15 +23,25 @@ export function logicalValue(property, value) {
   return null;
 }
 
-/** A value cut at the spaces (or at `separator`) outside its parentheses. */
+/** A value cut at the spaces (or at `separator`) outside its parentheses and its quotes. */
 export function pieces(value, separator = /\s/) {
   const out = [];
   let depth = 0;
+  let quote = "";
   let piece = "";
-  for (const c of value) {
-    if (c === "(") depth++;
+  for (let i = 0; i < value.length; i++) {
+    const c = value[i];
+    if (quote !== "") {
+      // An escaped character, a quote too, is taken with its backslash.
+      if (c === "\\" && i + 1 < value.length) piece += value[i++];
+      else if (c === quote) quote = "";
+      piece += value[i];
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === "(") depth++;
     else if (c === ")") depth--;
-    if (depth === 0 && separator.test(c)) {
+    if (quote === "" && depth === 0 && separator.test(c)) {
       if (piece !== "") out.push(piece);
       piece = "";
     } else piece += c;

@@ -2,7 +2,10 @@
 // that names its sides, a transition of a physical property, and the utilities of an `@apply`.
 // A declaration is read to its `;`, over as many lines as it is written on.
 // Its escape is a rule under `[dir="rtl"]`, `[dir="ltr"]` or `:dir()`, which says a side is meant:
-// every selector of the rule's list carries one, or the rule is read.
+// every selector of the rule's list carries one, or the rule is read. The list is cut at its
+// commas outside parentheses and quotes, and a direction inside a parenthesised list with a comma
+// (`:is(a, b)`, `:where()`, `:not()`) is not one the selector carries: it holds for one of that
+// list only.
 import { logicalProperty, logicalShorthand, logicalTransition, logicalValue, pieces } from "./properties.mjs";
 import { utilitiesIn } from "./utilities.mjs";
 
@@ -26,6 +29,27 @@ function declarationFindings(property, value) {
 /** A selector that says a side is meant: `[dir="rtl"]`, `[dir=ltr]`, `:dir(rtl)`. */
 const MEANT = /\[dir\s*=\s*["']?(?:rtl|ltr)["']?\s*\]|:dir\(\s*(?:rtl|ltr)\s*\)/;
 
+/** `selector` with each parenthesised list that has a comma blanked: what stands in one holds for one of the list, not for the selector. */
+function outsideLists(selector) {
+  const out = selector.split("");
+  const open = [];
+  let quote = "";
+  for (let i = 0; i < selector.length; i++) {
+    const c = selector[i];
+    if (quote !== "") {
+      if (c === "\\") i++;
+      else if (c === quote) quote = "";
+    } else if (c === '"' || c === "'") quote = c;
+    else if (c === "(") open.push({ at: i, list: false });
+    else if (c === "," && open.length > 0) open.at(-1).list = true;
+    else if (c === ")") {
+      const group = open.pop();
+      if (group?.list === true) out.fill(" ", group.at, i + 1);
+    }
+  }
+  return out.join("");
+}
+
 /** Where the rules under such a selector are, `[from, to]` each: the stylesheet's escape. A rule's range holds the rules nested in it. */
 function meantRanges(code) {
   const ranges = [];
@@ -34,7 +58,7 @@ function meantRanges(code) {
   for (let i = 0; i < code.length; i++) {
     if (code[i] === "{") {
       const selectors = pieces(code.slice(from, i), /,/);
-      open.push({ at: i, meant: selectors.length > 0 && selectors.every((selector) => MEANT.test(selector)) });
+      open.push({ at: i, meant: selectors.length > 0 && selectors.every((selector) => MEANT.test(outsideLists(selector))) });
       from = i + 1;
     } else if (code[i] === "}") {
       const rule = open.pop();
