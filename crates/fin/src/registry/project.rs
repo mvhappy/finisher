@@ -2,10 +2,12 @@
 //! row. A new `project` command is a row in both lists here; `pnpm regen` lists the module in
 //! `index_gen.rs`.
 
-use crate::commands::project;
-use crate::registry::{Command, Mark, one_of, schema_of};
+use crate::commands::item::out as i;
+use crate::commands::{project, project_set};
+use crate::registry::{Command, Example, Mark, edit, one_of, schema_of};
 use crate::registry_output::output_of;
 use crate::registry_rpcs::{NONE, P, Row, row, rpc};
+use crate::registry_rpcs_edit::{TX, op};
 
 /// The module's place in the generated index; registry order is each row's `ord`.
 pub const ORDER: u32 = 10;
@@ -187,6 +189,31 @@ pub const COMMANDS: &[Command] = &[
         sample: "project acknowledge --rewind 2 --branch main",
         examples: &[],
     },
+    edit::<i::ProjectSet>(
+        105,
+        "project.set",
+        "project",
+        "<path> (<value>|--reset)",
+        "set a project setting by its path: contentLanguage, the language of its speech and captions (BCP 47)",
+        || {
+            one_of(
+                schema_of::<project_set::SetArgs>("project.set"),
+                "value",
+                "reset",
+            )
+        },
+    )
+    .with_sample("project set contentLanguage en")
+    .with_examples(&[
+        Example {
+            args: r#"{"path":"contentLanguage","value":"pt-BR"}"#,
+            shell: "project|set|contentLanguage|pt-BR",
+        },
+        Example {
+            args: r#"{"path":"contentLanguage","reset":true}"#,
+            shell: "project|set|contentLanguage|--reset",
+        },
+    ]),
 ];
 
 pub const ROWS: &[Row] = &[
@@ -208,4 +235,5 @@ pub const ROWS: &[Row] = &[
         rpc!("project.acknowledgeRewind", "project.acknowledgeSalvage"),
         P
     ),
+    row!("project.set", op!("project.setContentLanguage"), TX),
 ];

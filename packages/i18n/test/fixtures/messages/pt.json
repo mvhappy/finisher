@@ -1,0 +1,4 @@
+{
+  "greeting": { "message": "Olá, {name}" },
+  "export.title": { "message": "Exportar clipes" }
+}

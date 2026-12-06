@@ -660,6 +660,9 @@ export type Op =
   | (ItemRelink & {
       op: "item.relink";
     })
+  | (ProjectSetContentLanguage & {
+      op: "project.setContentLanguage";
+    })
   | {
       asset: string;
       at: Rational;
@@ -1432,7 +1435,18 @@ export type ChangeKind = "added" | "removed" | "updated";
  * via the `definition` "EntityKind".
  */
 export type EntityKind =
-  "asset" | "track" | "timeline" | "item" | "transition" | "link" | "marker" | "bin" | "effect" | "style" | "font";
+  | "asset"
+  | "track"
+  | "timeline"
+  | "item"
+  | "transition"
+  | "link"
+  | "marker"
+  | "bin"
+  | "effect"
+  | "style"
+  | "font"
+  | "project";
 /**
  * How a caption's words animate (schema 7, plan 6D Decision 19): `none`, `pop` (the spoken
  * word bumps in scale), `karaoke` (spoken words take the highlight), `fade` (each word fades
@@ -6809,6 +6823,18 @@ export interface ItemRelink {
   item: string;
 }
 /**
+ * `project.setContentLanguage`: the project's content language is `language`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ProjectSetContentLanguage".
+ */
+export interface ProjectSetContentLanguage {
+  /**
+   * A BCP 47 tag in canonical case (`en`, `pt-BR`); absent returns the project to unset.
+   */
+  language?: string;
+}
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "CliCommand".
  */
@@ -7638,6 +7664,11 @@ export interface Project {
   bins?: {
     [k: string]: Bin;
   };
+  /**
+   * The language of the project's speech and captions (not of the interface), a canonical
+   * BCP 47 tag; absent while none is set (schema 15, `project.setContentLanguage`).
+   */
+  contentLanguage?: string;
   fonts?: Fonts;
   id: string;
   name: string;
@@ -15333,6 +15364,7 @@ export interface ParamSpec {
  * via the `definition` "PatchProject".
  */
 export interface PatchProject {
+  contentLanguage?: string;
   fonts?: Fonts;
   id: string;
   name: string;
@@ -19908,4 +19940,4 @@ export interface WriteGuard {
 /**
  * The schema version of the model and ops (fin-core's `SCHEMA_VERSION`): a client's `Tx.schemaVersion`.
  */
-export const SCHEMA_VERSION = 14;
+export const SCHEMA_VERSION = 15;

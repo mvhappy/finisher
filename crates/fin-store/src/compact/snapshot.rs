@@ -67,7 +67,7 @@ impl Placed {
 
 enum Choice {
     Use(String),
-    Write(fin_core::Project),
+    Write(Box<fin_core::Project>),
     Skip,
 }
 
@@ -114,7 +114,7 @@ pub(super) fn place<A: StoreAccess, T>(
         if crate::partial::mark_at(&s.conn, branch, seq)?.is_some_and(|m| m.covers(seq)) {
             return Ok(Ok(Choice::Skip));
         }
-        Ok(Ok(Choice::Write(view::state_at(s, branch, seq)?)))
+        Ok(Ok(Choice::Write(Box::new(view::state_at(s, branch, seq)?))))
     })?;
     let project = match chosen {
         Err(step) => return Ok(Some(Err(step))),

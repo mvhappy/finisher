@@ -71,7 +71,10 @@ pub use transition_kind::{
 /// step: the ops write only the list and its keyframes). 13: a merged caption has no source,
 /// and `caption.merge`'s internal `keepSource` for merges stored before (#728; a breaking step:
 /// an existing op changes meaning). 14: the op `item.relink` (6E Task 28, OD2d; a breaking step:
-/// it changes the asset of an item older readers know).
+/// it changes the asset of an item older readers know). 15: the project's `contentLanguage`,
+/// the op `project.setContentLanguage` and the entity kind `project` in a record's diff
+/// (sub-project 9 O19, arch §17.1; an additive step: the op writes only that member, and an
+/// older reader leaves a diff entry of the kind it does not know out).
 #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 pub const SCHEMA_VERSION: u32 = REAL_SCHEMA_VERSION;
 /// Version of the serialized model and op format: under the test-only skew features (#317),
@@ -81,7 +84,7 @@ pub const SCHEMA_VERSION: u32 = REAL_SCHEMA_VERSION + 1;
 
 /// The schema of the real model steps: [`SCHEMA_VERSION`] in every build but the test-only
 /// skew ones (#317), whose synthetic step goes from here. A real bump changes this one.
-pub const REAL_SCHEMA_VERSION: u32 = 14;
+pub const REAL_SCHEMA_VERSION: u32 = 15;
 
 /// The oldest model schema that reads every value this code writes (arch D39): one above the
 /// last breaking step of the upgrade tables.
@@ -115,6 +118,10 @@ pub struct Project {
     pub styles: BTreeMap<String, CaptionStyle>,
     #[serde(default, skip_serializing_if = "Fonts::is_empty")]
     pub fonts: Fonts,
+    /// The language of the project's speech and captions (not of the interface), a canonical
+    /// BCP 47 tag; absent while none is set (schema 15, `project.setContentLanguage`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_language: Option<String>,
     /// The synthetic step's member (test-only, #317), absent at its default.
     #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -192,6 +199,7 @@ pub fn new_project(id: String, name: String, rate: Rational) -> Result<Project, 
         assets: BTreeMap::new(),
         styles: BTreeMap::new(),
         fonts: Fonts::default(),
+        content_language: None,
         #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
         skew_probe: None,
     })

@@ -23,6 +23,7 @@ import { runConsole } from "../src/console/main.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
 import { FAKE_CODEX, installFakeCodex } from "./support/fake-codex.ts";
 import { until } from "./support/jobs.ts";
+import { ABSENT_HOME } from "./support/absent-home.ts";
 import { detectionRefusal } from "../src/agent/codex/adapter.ts";
 import { checkInitialize } from "../src/agent/codex/probe-check.ts";
 import type { DeadlineTimer } from "../src/agent/codex/drift.ts";
@@ -60,7 +61,7 @@ const codexHome = () => join(tmp, "codex-home");
 const parent = () =>
   WIN
     ? { Path: process.env.Path ?? process.env.PATH ?? "", SystemRoot: process.env.SystemRoot ?? "C:\\Windows", CODEX_HOME: codexHome() }
-    : { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: "/home/u", LANG: "C.UTF-8", CODEX_HOME: codexHome() };
+    : { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: ABSENT_HOME, LANG: "C.UTF-8", CODEX_HOME: codexHome() };
 
 function sandboxDeps(): SessionSandboxDeps {
   const data = join(tmp, "data");

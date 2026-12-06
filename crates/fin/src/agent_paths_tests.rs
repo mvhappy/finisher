@@ -82,6 +82,7 @@ const PARAMETER_PATHS: &[&str] = &[
     "keyframe.set",
     "marker.set",
     "param.set",
+    "project.set",
     "style.set",
     "timeline.set",
     "track.set",

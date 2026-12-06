@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum CreateOutput {
     Created(Created),
-    Planned(Planned),
+    Planned(Box<Planned>),
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]

@@ -248,14 +248,14 @@ fn this_reader_keeps_a_track_restore_holding_an_unknown_pack_kind() {
     let t = &a.project.timelines[0].tracks.last().unwrap().transitions[0];
     assert_eq!(t.kind.as_str(), "@future/pack:ripple");
     assert_eq!(t.params.len(), 1);
-    // The record carries no floor below 13 (the breaking 12 → 13, #728): a schema-8 reader
-    // refuses it whole. At 13 the floor is the version, so it is omitted; the test-only
-    // additive skew build (#317), one version up, stamps 13; the breaking one omits it.
+    // The record carries no floor below 14 (the breaking 13 → 14): a schema-8 reader refuses
+    // it whole. At 15 (the additive 14 → 15, sub-project 9 O19) the floor is 14, and so it is
+    // in the test-only additive skew build (#317); the breaking one omits it (the version).
     let v = stored(&undone);
     assert_eq!(v["schemaVersion"], SCHEMA_VERSION);
-    #[cfg(feature = "test-skew-additive")]
-    assert_eq!(v[RECORD_FLOOR_KEY], 13, "the floor is 13");
-    #[cfg(not(feature = "test-skew-additive"))]
+    #[cfg(not(feature = "test-skew-breaking"))]
+    assert_eq!(v[RECORD_FLOOR_KEY], 14, "the floor is 14");
+    #[cfg(feature = "test-skew-breaking")]
     assert_eq!(v[RECORD_FLOOR_KEY], json!(null), "the floor is the version");
 }
 

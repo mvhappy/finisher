@@ -296,8 +296,8 @@ mod tests {
     /// The window: the current schema and every older one from 2 read (through the
     /// identities and the 8 → 9 and 12 → 13 steps); schema 1 and a newer one do not.
     /// `client_tx_upgrades` (the identity-only rule `fin` and the WASM client keep until
-    /// sub-project 9) reads none below 13 (the step from 12 is no identity, #728), and the real
-    /// schema through the test-only additive skew step.
+    /// sub-project 9) reads none below 14 (the step from 13 is no identity), 14 through the
+    /// additive 14 → 15, and the real schema through the test-only additive skew step.
     // The breaking skew step (#317) closes the window at its own schema.
     #[cfg(not(feature = "test-skew-breaking"))]
     #[test]
@@ -305,8 +305,7 @@ mod tests {
         assert!(client_ops_readable(SCHEMA_VERSION));
         for v in 2..SCHEMA_VERSION {
             assert!(client_ops_readable(v), "{v}");
-            let real = crate::model::REAL_SCHEMA_VERSION;
-            assert_eq!(super::super::client_tx_upgrades(v), v >= real, "{v}");
+            assert_eq!(super::super::client_tx_upgrades(v), v >= 14, "{v}");
         }
         assert!(!client_ops_readable(1) && !client_ops_readable(SCHEMA_VERSION + 1));
         let ops = json!([{ "op": "marker.add", "id": "m" }]);

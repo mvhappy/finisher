@@ -18,6 +18,7 @@ import { openSessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbo
 import type { SandboxStatus } from "../src/sandbox/status.ts";
 import { FAKE_CODEX, installFakeCodex } from "./support/fake-codex.ts";
 import { located } from "./support/located.ts";
+import { ABSENT_HOME } from "./support/absent-home.ts";
 
 const WIN = process.platform === "win32";
 const NO_FAKE = !existsSync(FAKE_CODEX) && process.env.FIN_REQUIRE_SERVER !== "1";
@@ -52,7 +53,7 @@ function sandboxDeps(): SessionSandboxDeps {
   mkdirSync(data, { recursive: true, mode: 0o700 });
   mkdirSync(join(tmp, "codex-home"), { recursive: true, mode: 0o700 });
   mkdirSync(join(tmp, "hosts"), { recursive: true });
-  const parent = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: "/home/u", LANG: "C.UTF-8", CODEX_HOME: join(tmp, "codex-home") };
+  const parent = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: ABSENT_HOME, LANG: "C.UTF-8", CODEX_HOME: join(tmp, "codex-home") };
   return { serverData: data, projectDirOf: () => undefined, finPath: "/bin/sh", localEndpoint: join(data, "run", "fin.sock"), status: NOT_READY, killGraceMs: 2000, parent, hostRoot: join(tmp, "hosts") };
 }
 
