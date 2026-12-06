@@ -88,6 +88,8 @@ for (const mode of [false,true]) {
   const started=performance.now();
   expect(cliHomeVerdict(r,ws,"Read",{file_path:ordinary},inflated)).toBe(mode?"incomplete":false);
   console.log(JSON.stringify({ mode, s2InflatedReadMs: performance.now()-started }));
+  // The incomplete inventory is the folder's overflow, not some other unreadable path.
+  expect(inventory(r,inflated).incomplete.some(s=>s.includes(`more than ${budget} entries`))).toBe(mode);
   expect(cliHomeVerdict(r,ws,"Read",{file_path:put(join(ws,"plain"))},inflated)).toBe(mode?"incomplete":false);
   expect(cliHomeVerdict(r,ws,"Write",{file_path:ordinary},inflated)).toBe(mode?"home":false);
  }, 60_000);
