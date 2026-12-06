@@ -35,7 +35,8 @@ type Touched = {
   touchedLabel?: string | undefined;
 };
 
-const ROW = "grid min-h-8 grid-cols-[minmax(0,5fr)_minmax(0,6fr)] items-center gap-(--control-gap) pointer-coarse:min-h-10";
+/** A row is at least a small control high: the density makes it shorter, and the control size's floor covers a coarse pointer. */
+const ROW = "grid min-h-(--control-sm) grid-cols-[minmax(0,5fr)_minmax(0,6fr)] items-center gap-(--control-gap)";
 const LABEL = "type-ui flex min-w-0 items-center gap-1.5 text-ink-muted";
 
 function Mark({ hue, touchedLabel }: Touched) {
