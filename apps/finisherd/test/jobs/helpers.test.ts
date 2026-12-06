@@ -57,22 +57,28 @@ describe("helpers", () => {
     expect(helper?.cwd).toMatch(/helpers[\\/]test$/);
   });
 
-  test("a_helper_reads_the_files_its_spec_makes_read_only", async () => {
-    // A codec helper's request ring: the worker writes it, the helper only reads it (one writer).
-    const reqs: JobSpawnRequest[] = [];
-    const sent: Array<{ proc: number; msg: HostMsg }> = [];
-    const files = ["out/codec-test.requests", "out/codec-test.replies"];
-    const t = await testEngine({
+  // A codec helper's request ring: the worker writes it, the helper only reads it (one writer).
+  const RING = ["out/codec-test.requests", "out/codec-test.replies"];
+  const ringHelper = (reqs: JobSpawnRequest[], sent: Array<{ proc: number; msg: HostMsg }>) =>
+    testEngine({
       jobHost: recordingHost(reqs, sent),
       testKinds: {
         overrides: {
           "test.helper": {
-            files: files.map((name) => ({ name, bytes: 4096, mode: "readWrite" as const })),
-            helpers: () => [{ kind: "codec", id: "test", profile: "worker", files, read: ["out/codec-test.requests"] }],
+            files: RING.map((name) => ({ name, bytes: 4096, mode: "readWrite" as const })),
+            helpers: () => [{ kind: "codec", id: "test", profile: "worker", files: RING, read: ["out/codec-test.requests"] }],
           },
         },
       },
     });
+
+  test("a_helper_reads_the_files_its_spec_makes_read_only", async (ctx) => {
+    // Confined only: unconfined, the spawner refuses a helper granted a ring (the next test),
+    // as on Windows until its worker row is ready (#870).
+    const reqs: JobSpawnRequest[] = [];
+    const sent: Array<{ proc: number; msg: HostMsg }> = [];
+    const t = await ringHelper(reqs, sent);
+    workerEnforced(t.engine.workers().caps, "a_helper_reads_the_files_its_spec_makes_read_only", ctx.skip);
     expect(await t.runJob("test.helper", { helper: "ok" })).toMatchObject({ state: "succeeded" });
     const helper = reqs.find((r) => r.role === "helper");
     expect(helper?.grants?.map((g) => g.mode)).toEqual(["readWrite", "read", "readWrite"]);
@@ -84,6 +90,21 @@ describe("helpers", () => {
     // The worker keeps its own modes.
     const start = sent.find((s) => s.msg.t === "start")?.msg;
     expect(start?.t === "start" ? start.files?.map((f) => f.mode) : undefined).toEqual(["readWrite", "readWrite"]);
+  });
+
+  test("unconfined_a_helper_granted_a_codec_ring_is_refused", async () => {
+    // Nothing would keep the ring's one writer, so the spawner refuses the helper rather than
+    // start it unconfined (fin-sandbox `needs_confinement`); the worker never starts.
+    unconfinedHost();
+    const sent: Array<{ proc: number; msg: HostMsg }> = [];
+    const t = await ringHelper([], sent);
+    const v = await t.runJob("test.helper", { helper: "ok" }, { maxAttempts: 1 });
+    // Spelled alike from the spawner (Linux, macOS) and from fin-node's `aclGrants` (Windows).
+    expect(v).toMatchObject({
+      state: "failed",
+      error: { code: "SANDBOX_UNAVAILABLE", message: expect.stringMatching(/^spawner refused: SANDBOX_UNAVAILABLE: the worker profile .*codec ring .*runs confined only$/) },
+    });
+    expect(sent.map((s) => s.msg.t)).not.toContain("start");
   });
 
   test("a_helper_read_only_file_must_be_one_of_its_files", async () => {
