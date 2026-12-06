@@ -14,6 +14,11 @@
 // rejected for what landed meanwhile.
 // A wait that is the point of the test (a timer's own test, a stall the test provokes on purpose)
 // says so on its line or the line above: `// wall-clock: <why>`; it is not counted.
+// A component test (`.tsx`) also counts Testing Library's waits, which poll against a 1 s real-time
+// deadline: `waitFor`, `findBy*`, `findAllBy*`, `waitForElementToBeRemoved`
+// (docs/engineering/testing-client.md says what to write instead). So does a `.ts` helper under a
+// client package's `test/support`, which a component test calls. Nowhere else: a `.ts` test may
+// have a `waitFor` helper of its own that waits on an event.
 // Not covered: Rust `#[cfg(test)]` modules inside `src/` (their files are product code too).
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -28,6 +33,8 @@ const RS_TEST = /^crates\/.+\/tests\/.+\.rs$/;
 // tests, whose waits are strings it counts.
 const EXEMPT = new Set(["apps/finisherd/test/support/hang-guard.ts", "scripts/check-test-waits.test.mjs"]);
 const MARK = /wall-clock:/;
+/** The packages whose tests run on a page (the client test project's own list; the gate's test holds the two equal). */
+export const CLIENT_ROOTS = ["packages/ui", "packages/i18n", "packages/client-core", "apps/client", "apps/desktop"];
 
 /** What counts, per language: each pattern's every match on a line that is not a comment. */
 export const PATTERNS = {
@@ -38,6 +45,12 @@ export const PATTERNS = {
     /\b(?:Date|performance)\.now\(\)\s*-\s*[\w(]/g, // an elapsed time (a budget or a pace)
     /\bvi\.(?:waitFor|waitUntil)\(/g, // `vi.waitFor`'s 1 s default deadline
   ],
+  // What a component test adds to `ts` (below): Testing Library's waits, 1 s of real time each by default.
+  tsx: [
+    /(?<!\bvi\.)\bwaitFor\(/g, // not `vi.waitFor`, which `ts` counts
+    /\bfind(?:All)?By(?:Role|LabelText|PlaceholderText|Text|DisplayValue|AltText|Title|TestId)\(/g,
+    /\bwaitForElementToBeRemoved\(/g,
+  ],
   rs: [
     /\bsleep\(/g, // `thread::sleep`, `tokio::time::sleep`
     /\bInstant::now\(\)\s*\+/g, // a wall-clock deadline
@@ -45,11 +58,19 @@ export const PATTERNS = {
   ],
 };
 
-/** The language of a test file at `path`, or undefined for any other file. */
+PATTERNS.tsx.unshift(...PATTERNS.ts);
+
+/** Whether `path` is a helper of a client package's component tests: under its `test/support`. */
+const isClientSupport = (path) => CLIENT_ROOTS.some((root) => path.startsWith(`${root}/test/support/`));
+
+/**
+ * The language of a test file at `path`, or undefined for any other file. `tsx` is a component
+ * test's rules: a `.tsx` file, and any helper under a client package's `test/support`.
+ */
 export function testLanguage(path) {
   if (EXEMPT.has(path)) return undefined;
   if (RS_TEST.test(path)) return "rs";
-  if (TS.test(path) && TS_TEST.test(path) && !path.includes("/generated/")) return "ts";
+  if (TS.test(path) && TS_TEST.test(path) && !path.includes("/generated/")) return path.endsWith(".tsx") || isClientSupport(path) ? "tsx" : "ts";
   return undefined;
 }
 
@@ -120,6 +141,9 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
       "check-test-waits: wait on a condition or an event instead (until, a rig's wait, expect.poll: test/support/hang-guard.ts), a latch the code opens, or a test clock;" +
         " or mark a wait that is the test's point `// wall-clock: <why>`",
     );
+    if (res.violations.some((v) => testLanguage(v.slice(0, v.indexOf(":"))) === "tsx")) {
+      violations.push("check-test-waits: in a component test, flush inside act (advance fake timers there, or await there the promise the code returns), then query with getBy* or queryBy* (docs/engineering/testing-client.md)");
+    }
   }
   report(violations);
 }
