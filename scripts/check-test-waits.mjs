@@ -33,7 +33,7 @@ const RS_TEST = /^crates\/.+\/tests\/.+\.rs$/;
 // tests, whose waits are strings it counts.
 const EXEMPT = new Set(["apps/finisherd/test/support/hang-guard.ts", "scripts/check-test-waits.test.mjs"]);
 const MARK = /wall-clock:/;
-/** The packages whose tests run on a page (client.vitest.config.ts; the gate's test holds the two lists equal). */
+/** The packages whose tests run on a page (the client test project's own list; the gate's test holds the two equal). */
 export const CLIENT_ROOTS = ["packages/ui", "packages/i18n", "packages/client-core", "apps/client", "apps/desktop"];
 
 /** What counts, per language: each pattern's every match on a line that is not a comment. */

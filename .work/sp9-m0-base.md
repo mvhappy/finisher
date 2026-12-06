@@ -33,3 +33,4 @@ Reviewed; waiting to land.
   `pnpm test:client` 159 passed; `packages/contracts` vitest 330 passed, 1 skipped; type check exit 0;
   `pnpm regen` then the drift gate exit 0; `check-client-imports` exit 0; `node scripts/gates.mjs --fast`
   all 39 passed.
+- After `fix(gates)` for the gate-runner row: `pnpm test:gates` 1991 tests, 0 failed.
