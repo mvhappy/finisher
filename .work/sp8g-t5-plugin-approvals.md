@@ -7,10 +7,10 @@ Approvals of kind `plugin` (plan 8G Decision 5, OD3): server-written subject wit
 - Done: refactor split, plugin kind, console cost sentence, D53 predicate fix, spec §7.3 as built. The plan's 9 tests and the regression set pass.
 
 ## Next step
-- Confirm refactor commit d1ef1d2f2 green alone (scratch worktree run); then `pnpm regen` no diff, `gates.mjs --fast`; push. L2 reviews and lands.
+- L2 reviews and lands.
 
 ## Blockers/questions
 None.
 
 ## Last verification
-vitest 18 files / 445 tests passed (approvals-plugin + approval, budget, provider, rules regression set); tsc 0; check-file-size 0; check-test-waits 0; cargo fmt --check 0; check-principal-kind 0.
+vitest 18 files / 445 tests passed (approvals-plugin + approval, budget, provider, rules regression set); tsc 0; check-file-size 0; check-test-waits 0; cargo fmt --check 0; check-principal-kind 0; refactor commit d1ef1d2f2 alone: 14 files / 379 tests passed; pnpm regen 0, no diff; gates --fast 36 passed.
